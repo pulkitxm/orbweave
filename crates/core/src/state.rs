@@ -113,8 +113,8 @@ pub struct Space {
     pub theme: Theme,
     #[serde(default)]
     pub ephemeral: bool,
-    #[serde(default)]
-    pub agent_access: Option<crate::settings::AgentAccess>,
+    #[serde(flatten)]
+    pub policy: crate::space_policy::SpacePolicy,
     pub store_key: String,
     #[serde(default)]
     pub pinned: Vec<Node>,
@@ -132,7 +132,7 @@ impl Space {
             icon: icon.into(),
             theme: Theme::default(),
             ephemeral: false,
-            agent_access: None,
+            policy: crate::space_policy::SpacePolicy::default(),
             store_key: uuid_like(),
             pinned: Vec::new(),
             today: Vec::new(),
