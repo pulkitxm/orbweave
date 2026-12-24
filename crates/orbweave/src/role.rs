@@ -1,0 +1,288 @@
+pub const HIDDEN_ENV: &str = "ORBWEAVE_HIDDEN";
+pub const AGENT_ENV: &str = "ORBWEAVE_AGENT";
+pub const WATCH_PID_ENV: &str = "ORBWEAVE_WATCH_PID";
+
+const AGENT_MARKERS: &[(&str, &str)] = &[
+    ("CLAUDECODE", "claude-code"),
+    ("CLAUDE_CODE_ENTRYPOINT", "claude-code"),
+    ("CODEX_SANDBOX", "codex"),
+    ("CODEX_THREAD_ID", "codex"),
+    ("CURSOR_AGENT", "cursor"),
+    ("GEMINI_CLI", "gemini"),
+];
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LaunchOptions {
+    pub urls: Vec<String>,
+    pub hidden: bool,
+    pub agents_only: bool,
+    pub headless: Option<String>,
+    pub listen: Option<String>,
+    pub instance: Option<String>,
+    pub watch_pid: Option<u32>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ClientOptions {
+    pub json: bool,
+    pub no_launch: bool,
+    pub agent: Option<String>,
+    pub human: bool,
+    pub instance: Option<String>,
+    pub remote: Option<String>,
+    pub token_file: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CliOptions {
+    pub words: Vec<String>,
+    pub client: ClientOptions,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpOptions {
+    pub profile: String,
+    pub packs: Vec<String>,
+    pub client: ClientOptions,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Role {
+    Browser(LaunchOptions),
+    Cli(CliOptions),
+    Mcp(McpOptions),
+    Version,
+}
+
+pub trait Environment {
+    fn var(&self, key: &str) -> Option<String>;
+    fn interactive(&self) -> bool;
+}
+
+pub struct ProcessEnvironment;
+
+impl Environment for ProcessEnvironment {
+    fn var(&self, key: &str) -> Option<String> {
+        std::env::var(key).ok().filter(|value| !value.is_empty())
+    }
+
+    fn interactive(&self) -> bool {
+        use std::io::IsTerminal;
+        std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
+    }
+}
+
+pub fn looks_like_url(word: &str) -> bool {
+    word.contains("://") || word.starts_with("about:") || word.starts_with("data:")
+}
+
+fn truthy(value: Option<String>) -> bool {
+    value.is_some_and(|v| !matches!(v.as_str(), "0" | "false" | "no" | "off"))
+}
+
+pub fn parse(args: &[String], env: &dyn Environment) -> Result<Role, String> {
+    let mut client = ClientOptions::default();
+    let mut hidden = truthy(env.var(HIDDEN_ENV));
+    let mut rest: Vec<String> = Vec::new();
+    let mut index = 0;
+    let mut leading = true;
+    while index < args.len() {
+        let word = args[index].as_str();
+        index += 1;
+        let mut value = |name: &str| -> Result<String, String> {
+            let value = args.get(index).cloned().ok_or_else(|| format!("--{name} expects a value"))?;
+            index += 1;
+            Ok(value)
+        };
+        match word {
+            "--json" => client.json = true,
+            "--no-launch" => client.no_launch = true,
+            "--hidden" => hidden = true,
+            "--version" | "-V" if leading => return Ok(Role::Version),
+            "--agent" if leading => client.agent = Some(value("agent")?),
+            "--instance" if leading => client.instance = Some(value("instance")?),
+            "--remote" if leading => client.remote = Some(value("remote")?),
+            "--token-file" if leading => client.token_file = Some(value("token-file")?),
+            _ => {
+                if !word.starts_with('-') {
+                    leading = false;
+                }
+                rest.push(word.to_owned());
+            }
+        }
+    }
+    if client.agent.is_none() {
+        client.agent = env.var(AGENT_ENV);
+    }
+    if client.agent.is_none() {
+        client.agent = AGENT_MARKERS.iter().find(|(key, _)| env.var(key).is_some()).map(|(_, name)| (*name).to_owned());
+    }
+    client.human = client.agent.is_none() && env.interactive();
+    let watch_pid = env.var(WATCH_PID_ENV).and_then(|pid| pid.parse().ok());
+    let browser =
+        |urls: Vec<String>| LaunchOptions { urls, hidden, instance: client.instance.clone(), watch_pid, ..LaunchOptions::default() };
+    match rest.first().map(String::as_str) {
+        None => Ok(Role::Browser(browser(Vec::new()))),
+        Some("version") if rest.len() == 1 => Ok(Role::Version),
+        Some(first) if looks_like_url(first) => Ok(Role::Browser(browser(rest))),
+        Some("serve") => serve(&rest[1..], browser(Vec::new())),
+        Some("mcp") => mcp(&rest[1..], client),
+        Some(_) => Ok(Role::Cli(CliOptions { words: rest, client })),
+    }
+}
+
+fn serve(args: &[String], mut options: LaunchOptions) -> Result<Role, String> {
+    let mut index = 0;
+    while index < args.len() {
+        let word = args[index].as_str();
+        index += 1;
+        match word {
+            "--agents-only" => options.agents_only = true,
+            "--headless" => {
+                options.agents_only = true;
+                options.headless = Some("auto".into());
+            }
+            "--listen" => {
+                options.listen = Some(args.get(index).cloned().ok_or("--listen expects an address")?);
+                index += 1;
+            }
+            other => match other.strip_prefix("--headless=") {
+                Some(mode) => {
+                    options.agents_only = true;
+                    options.headless = Some(mode.to_owned());
+                }
+                None if looks_like_url(other) => options.urls.push(other.to_owned()),
+                None => return Err(format!("unknown serve flag {other}")),
+            },
+        }
+    }
+    Ok(Role::Browser(options))
+}
+
+fn mcp(args: &[String], client: ClientOptions) -> Result<Role, String> {
+    let mut options = McpOptions { profile: "core".into(), packs: Vec::new(), client };
+    let mut index = 0;
+    while index < args.len() {
+        let word = args[index].as_str();
+        index += 1;
+        let mut value = || -> Result<String, String> {
+            let value = args.get(index).cloned().ok_or_else(|| format!("{word} expects a value"))?;
+            index += 1;
+            Ok(value)
+        };
+        match word {
+            "--profile" => options.profile = value()?,
+            "--packs" => options.packs.extend(value()?.split(',').map(str::trim).filter(|p| !p.is_empty()).map(str::to_owned)),
+            other => return Err(format!("unknown mcp flag {other}")),
+        }
+    }
+    if !matches!(options.profile.as_str(), "core" | "full") {
+        return Err(format!("unknown profile {}; use core or full", options.profile));
+    }
+    Ok(Role::Mcp(options))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::*;
+
+    struct FakeEnv {
+        vars: HashMap<&'static str, &'static str>,
+        interactive: bool,
+    }
+
+    impl Environment for FakeEnv {
+        fn var(&self, key: &str) -> Option<String> {
+            self.vars.get(key).map(|v| (*v).to_owned())
+        }
+
+        fn interactive(&self) -> bool {
+            self.interactive
+        }
+    }
+
+    fn env(vars: &[(&'static str, &'static str)], interactive: bool) -> FakeEnv {
+        FakeEnv { vars: vars.iter().copied().collect(), interactive }
+    }
+
+    fn words(text: &str) -> Vec<String> {
+        text.split_whitespace().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn no_arguments_starts_the_browser() {
+        assert_eq!(parse(&[], &env(&[], true)), Ok(Role::Browser(LaunchOptions::default())));
+    }
+
+    #[test]
+    fn a_bare_url_starts_or_hands_off_to_the_browser() {
+        let Ok(Role::Browser(options)) = parse(&words("https://example.com"), &env(&[], true)) else { panic!("browser") };
+        assert_eq!(options.urls, vec!["https://example.com".to_string()]);
+    }
+
+    #[test]
+    fn hidden_mode_comes_from_the_flag_or_the_environment() {
+        let Ok(Role::Browser(options)) = parse(&words("--hidden"), &env(&[], true)) else { panic!("browser") };
+        assert!(options.hidden);
+        let Ok(Role::Browser(options)) = parse(&[], &env(&[(HIDDEN_ENV, "1"), (WATCH_PID_ENV, "42")], true)) else { panic!("browser") };
+        assert!(options.hidden);
+        assert_eq!(options.watch_pid, Some(42));
+    }
+
+    #[test]
+    fn serve_flags_configure_agent_only_and_headless_runs() {
+        let Ok(Role::Browser(options)) = parse(&words("serve --agents-only"), &env(&[], false)) else { panic!("browser") };
+        assert!(options.agents_only);
+        assert_eq!(options.headless, None);
+        let Ok(Role::Browser(options)) = parse(&words("serve --headless=xvfb --listen 0.0.0.0:7777"), &env(&[], false)) else {
+            panic!("browser")
+        };
+        assert_eq!(options.headless.as_deref(), Some("xvfb"));
+        assert_eq!(options.listen.as_deref(), Some("0.0.0.0:7777"));
+        assert!(parse(&words("serve --bogus"), &env(&[], false)).is_err());
+    }
+
+    #[test]
+    fn command_words_make_a_cli_call_with_global_flags_removed() {
+        let Ok(Role::Cli(cli)) = parse(&words("--agent codex tab open https://a.test --json"), &env(&[], true)) else { panic!("cli") };
+        assert_eq!(cli.words, words("tab open https://a.test"));
+        assert!(cli.client.json);
+        assert_eq!(cli.client.agent.as_deref(), Some("codex"));
+        assert!(!cli.client.human);
+    }
+
+    #[test]
+    fn agent_flags_after_the_command_belong_to_the_command() {
+        let Ok(Role::Cli(cli)) = parse(&words("skills install --agent claude"), &env(&[], true)) else { panic!("cli") };
+        assert_eq!(cli.words, words("skills install --agent claude"));
+        assert_eq!(cli.client.agent, None);
+        assert!(cli.client.human);
+    }
+
+    #[test]
+    fn agent_environments_are_never_human() {
+        let Ok(Role::Cli(cli)) = parse(&words("tabs list"), &env(&[("CODEX_SANDBOX", "1")], true)) else { panic!("cli") };
+        assert!(!cli.client.human);
+        assert_eq!(cli.client.agent.as_deref(), Some("codex"));
+        let Ok(Role::Cli(cli)) = parse(&words("tabs list"), &env(&[], false)) else { panic!("cli") };
+        assert!(!cli.client.human);
+        let Ok(Role::Cli(cli)) = parse(&words("tabs list"), &env(&[(AGENT_ENV, "ci")], true)) else { panic!("cli") };
+        assert_eq!(cli.client.agent.as_deref(), Some("ci"));
+    }
+
+    #[test]
+    fn mcp_takes_a_profile_and_packs() {
+        let Ok(Role::Mcp(mcp)) = parse(&words("mcp --profile core --packs forms,network"), &env(&[], false)) else { panic!("mcp") };
+        assert_eq!(mcp.profile, "core");
+        assert_eq!(mcp.packs, vec!["forms".to_string(), "network".to_string()]);
+        assert!(parse(&words("mcp --profile tiny"), &env(&[], false)).is_err());
+    }
+
+    #[test]
+    fn version_is_printed_without_a_browser() {
+        assert_eq!(parse(&words("--version"), &env(&[], true)), Ok(Role::Version));
+        assert_eq!(parse(&words("version"), &env(&[], true)), Ok(Role::Version));
+    }
+}

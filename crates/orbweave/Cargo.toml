@@ -8,13 +8,26 @@ rust-version.workspace = true
 repository.workspace = true
 homepage.workspace = true
 
+[lib]
+name = "orbweave"
+path = "src/lib.rs"
+
 [[bin]]
 name = "orbweave"
 path = "src/main.rs"
 
 [dependencies]
-orbweave-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 orbweave-sys.workspace = true
+orbweave-core.workspace = true
+orbweave-registry.workspace = true
+orbweave-net.workspace = true
+orbweave-engine.workspace = true
+orbweave-backup.workspace = true
+orbweave-ui.workspace = true
+orbweave-platform.workspace = true
+orbweave-update.workspace = true
 
 [lints]
 workspace = true
