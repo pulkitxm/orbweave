@@ -7,6 +7,9 @@ license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 homepage.workspace = true
+readme = "../../README.md"
+keywords = ["browser", "agent", "mcp", "webview", "cli"]
+categories = ["command-line-utilities", "gui", "web-programming"]
 
 [[bin]]
 name = "orbweave"
@@ -18,3 +21,35 @@ orbweave-sys.workspace = true
 
 [lints]
 workspace = true
+
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/orbweave-{ version }-{ target }{ archive-suffix }"
+pkg-fmt = "tgz"
+bin-dir = "orbweave-{ version }-{ target }/bin/{ bin }{ binary-ext }"
+disabled-strategies = ["quick-install"]
+
+[package.metadata.binstall.overrides.aarch64-apple-darwin]
+pkg-url = "{ repo }/releases/download/v{ version }/orbweave-{ version }-macos-universal{ archive-suffix }"
+bin-dir = "orbweave-{ version }-macos-universal/bin/{ bin }{ binary-ext }"
+
+[package.metadata.binstall.overrides.x86_64-apple-darwin]
+pkg-url = "{ repo }/releases/download/v{ version }/orbweave-{ version }-macos-universal{ archive-suffix }"
+bin-dir = "orbweave-{ version }-macos-universal/bin/{ bin }{ binary-ext }"
+
+[package.metadata.binstall.overrides.x86_64-unknown-linux-gnu]
+pkg-url = "{ repo }/releases/download/v{ version }/orbweave-{ version }-linux-x64{ archive-suffix }"
+bin-dir = "orbweave-{ version }-linux-x64/bin/{ bin }{ binary-ext }"
+
+[package.metadata.binstall.overrides.aarch64-unknown-linux-gnu]
+pkg-url = "{ repo }/releases/download/v{ version }/orbweave-{ version }-linux-arm64{ archive-suffix }"
+bin-dir = "orbweave-{ version }-linux-arm64/bin/{ bin }{ binary-ext }"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-url = "{ repo }/releases/download/v{ version }/orbweave-{ version }-windows-x64{ archive-suffix }"
+pkg-fmt = "zip"
+bin-dir = "orbweave-{ version }-windows-x64/{ bin }{ binary-ext }"
+
+[package.metadata.binstall.overrides.aarch64-pc-windows-msvc]
+pkg-url = "{ repo }/releases/download/v{ version }/orbweave-{ version }-windows-arm64{ archive-suffix }"
+pkg-fmt = "zip"
+bin-dir = "orbweave-{ version }-windows-arm64/{ bin }{ binary-ext }"
