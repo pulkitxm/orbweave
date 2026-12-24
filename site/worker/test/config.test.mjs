@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { isPublicKeyHex } from "../envelope.mjs";
+import { hexToBytes, isPublicKeyHex } from "../envelope.mjs";
 import { KEYS } from "../keys.mjs";
 
 const wrangler = JSON.parse(readFileSync(new URL("../../wrangler.json", import.meta.url), "utf8"));
@@ -35,6 +35,29 @@ test("embedded keys use year-letter ids and 65-byte uncompressed points", () => 
     assert.match(id, /^\d{4}[a-z]$/);
     assert.equal(isPublicKeyHex(hex), true, id);
   }
+});
+
+test("the current and next release keys are embedded, frozen, and valid P-256 points", async () => {
+  assert.deepEqual(Object.keys(KEYS), ["2026a", "2027a"]);
+  assert.equal(Object.isFrozen(KEYS), true);
+  assert.notEqual(KEYS["2026a"], KEYS["2027a"]);
+  for (const hex of Object.values(KEYS)) {
+    const key = await crypto.subtle.importKey("raw", hexToBytes(hex), { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+    assert.equal(key.type, "public");
+  }
+});
+
+test("the browser embeds the same keys as the Worker", () => {
+  const rust = readFileSync(new URL("../../../crates/update/src/keys.rs", import.meta.url), "utf8");
+  const start = rust.indexOf("pub const KEYS");
+  const table = rust.slice(start, rust.indexOf("];", start));
+  const embedded = {};
+  for (const [, id, body] of table.matchAll(/\(\s*"([^"]+)",\s*\[([^\]]*)\]/g)) {
+    const bytes = [...body.matchAll(/0x([0-9a-f]{2})/g)].map((m) => m[1]);
+    assert.equal(bytes.length, 65, id);
+    embedded[id] = bytes.join("");
+  }
+  assert.deepEqual(embedded, { ...KEYS });
 });
 
 const workflow = (name) => readFileSync(new URL(`../../../.github/workflows/${name}`, import.meta.url), "utf8");
