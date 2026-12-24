@@ -1,0 +1,111 @@
+(function () {
+  'use strict';
+  const G = globalThis.OrbGesture;
+  const Th = globalThis.OrbTheme;
+  const Fm = globalThis.OrbFormat;
+  const S = globalThis.OrbSettingsModel;
+
+  test('swipe fires once per gesture past the threshold', () => {
+    const swipe = G.createSwipe({ threshold: 100, idle: 200 });
+    eq(swipe.feed(40, 0, 0), 0);
+    eq(swipe.progress(), 0.4);
+    eq(swipe.feed(70, 0, 10), 1);
+    eq(swipe.feed(200, 0, 20), 0);
+    eq(swipe.feed(-120, 0, 500), -1);
+  });
+
+  test('vertical scrolling cancels a swipe', () => {
+    const swipe = G.createSwipe({ threshold: 100, idle: 200 });
+    eq(swipe.feed(5, 40, 0), 0);
+    eq(swipe.feed(150, 0, 10), 0);
+  });
+
+  test('neighbor stops at the ends', () => {
+    eq(G.neighbor(['a', 'b', 'c'], 'b', 1), 'c');
+    eq(G.neighbor(['a', 'b', 'c'], 'a', -1), null);
+    eq(G.neighbor(['a'], 'x', 1), null);
+  });
+
+  test('theme parses, mixes and sanitizes colors', () => {
+    eq(Th.parseHex('#abc'), [170, 187, 204]);
+    eq(Th.parseHex('red'), null);
+    eq(Th.parseHex('#12345g'), null);
+    eq(Th.toHex([300, -2, 16]), '#ff0010');
+    eq(Th.safeColor('url(x)', '#000000'), '#000000');
+    eq(Th.safeColor('#FFF', '#000000'), '#ffffff');
+  });
+
+  test('theme vars differ between light and dark and pick readable ink', () => {
+    const light = Th.themeVars({ color: '#7c6cf2', accent: '#f26c9c' }, false);
+    const dark = Th.themeVars({ color: '#7c6cf2', accent: '#f26c9c' }, true);
+    ok(light['--space-start'] !== dark['--space-start']);
+    eq(light['--space-ink'], '#1d1b22');
+    eq(dark['--space-ink'], '#f4f2f8');
+    eq(Th.themeVars(null, false)['--space-color'], '#7c6cf2');
+  });
+
+  test('url display helpers', () => {
+    eq(Fm.hostOf('https://www.example.com/a?b'), 'example.com');
+    eq(Fm.hostOf('orbweave://settings'), 'settings');
+    eq(Fm.hostOf('about:blank'), 'about:blank');
+    eq(Fm.displayUrl('https://user@example.com:8080/'), 'example.com:8080');
+    eq(Fm.displayUrl('https://example.com/a/b'), 'example.com/a/b');
+    eq(Fm.displayTitle({ title: '  ', url: 'https://x.dev/' }), 'x.dev');
+    eq(Fm.displayTitle({ title: '', url: '' }), 'New Tab');
+  });
+
+  test('url detection', () => {
+    ok(Fm.looksLikeUrl('example.com'));
+    ok(Fm.looksLikeUrl('localhost:3000/x'));
+    ok(Fm.looksLikeUrl('10.0.0.1'));
+    ok(Fm.looksLikeUrl('https://a.b'));
+    ok(!Fm.looksLikeUrl('how to cook'));
+    ok(!Fm.looksLikeUrl('javascript:alert(1)'));
+    ok(!Fm.looksLikeUrl('hello'));
+  });
+
+  test('byte and download captions', () => {
+    eq(Fm.bytes(0), '0 B');
+    eq(Fm.bytes(1536), '1.5 KB');
+    eq(Fm.bytes(250 * 1024 * 1024), '250 MB');
+    eq(Fm.bytes(-1), '');
+    eq(Fm.fraction(5, 10), 0.5);
+    eq(Fm.fraction(5, 0), null);
+    eq(Fm.downloadCaption({ state: 'active', received: 1024, total: 2048 }), '1.0 KB of 2.0 KB');
+    eq(Fm.downloadCaption({ state: 'failed', error: 'Disk full' }), 'Disk full');
+    eq(Fm.initials('research agent'), 'RA');
+    eq(Fm.initials(''), '?');
+  });
+
+  test('settings fields are addressable by key', () => {
+    eq(S.field('appearance.page_inset').type, 'number');
+    eq(S.field('nope'), null);
+    eq(S.get({ a: { b: { c: 3 } } }, 'a.b.c'), 3);
+    eq(S.get({}, 'a.b'), undefined);
+    const keys = S.SECTIONS.flatMap((s) => s.fields.map((f) => f.key));
+    eq(new Set(keys).size, keys.length);
+  });
+
+  test('settings values are coerced before settings.set', () => {
+    eq(S.coerce(S.field('appearance.page_inset'), '12'), { ok: true, value: 12 });
+    eq(S.coerce(S.field('appearance.page_inset'), '99').ok, false);
+    eq(S.coerce(S.field('appearance.page_inset'), '').ok, false);
+    eq(S.coerce(S.field('tabs.archive_after_hours'), '168'), { ok: true, value: 168 });
+    eq(S.coerce(S.field('appearance.mode'), 'neon').ok, false);
+    eq(S.coerce(S.field('privacy.block_trackers'), true), { ok: true, value: true });
+    eq(S.coerce(S.field('general.downloads_dir'), '  '), { ok: true, value: null });
+    eq(S.coerce(S.field('general.new_tab_url'), ' x '), { ok: true, value: 'x' });
+    eq(S.coerce(S.field('backup.target'), { kind: 'folder', path: ' /b ' }), { ok: true, value: { kind: 'folder', path: '/b' } });
+    eq(S.coerce(S.field('backup.target'), { kind: 'folder' }).ok, false);
+    eq(S.coerce(S.field('backup.target'), { kind: 'icloud', path: 'x' }), { ok: true, value: { kind: 'icloud' } });
+    eq(S.command('a.b', 1), { command: 'settings.set', args: { key: 'a.b', value: 1 } });
+  });
+
+  test('relative backup time', () => {
+    eq(S.relativeTime(null, 0), 'Never');
+    eq(S.relativeTime(0, 30 * 1000), 'Just now');
+    eq(S.relativeTime(0, 5 * 60 * 1000), '5 min ago');
+    eq(S.relativeTime(0, 3600 * 1000), '1 hour ago');
+    eq(S.relativeTime(0, 72 * 3600 * 1000), '3 days ago');
+  });
+})();

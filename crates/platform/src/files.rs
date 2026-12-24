@@ -1,0 +1,82 @@
+use std::path::{Path, PathBuf};
+
+pub fn downloads_dir() -> PathBuf {
+    orbweave_sys::paths::home_dir().join("Downloads")
+}
+
+pub fn sanitize_file_name(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_start_matches('.').trim_end_matches(['.', ' ']);
+    if trimmed.is_empty() { "download".to_string() } else { trimmed.to_string() }
+}
+
+pub fn is_attachment_disposition(disposition: &str) -> bool {
+    disposition.split(';').next().is_some_and(|kind| kind.trim().eq_ignore_ascii_case("attachment"))
+}
+
+fn split_extension(name: &str) -> (&str, &str) {
+    match name.rfind('.') {
+        Some(dot) if dot > 0 => (&name[..dot], &name[dot..]),
+        _ => (name, ""),
+    }
+}
+
+pub fn unique_path(dir: &Path, name: &str, exists: impl Fn(&Path) -> bool) -> PathBuf {
+    let name = sanitize_file_name(name);
+    let first = dir.join(&name);
+    if !exists(&first) {
+        return first;
+    }
+    let (stem, extension) = split_extension(&name);
+    let mut counter = 1u32;
+    loop {
+        let candidate = dir.join(format!("{stem} ({counter}){extension}"));
+        if !exists(&candidate) {
+            return candidate;
+        }
+        counter += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn sanitizes_separators_controls_and_dots() {
+        assert_eq!(sanitize_file_name("a/b:c.txt"), "a_b_c.txt");
+        assert_eq!(sanitize_file_name("..hidden"), "hidden");
+        assert_eq!(sanitize_file_name("name. "), "name");
+        assert_eq!(sanitize_file_name("\u{0}"), "_");
+        assert_eq!(sanitize_file_name("   "), "download");
+        assert_eq!(sanitize_file_name(""), "download");
+    }
+
+    #[test]
+    fn attachment_dispositions_are_recognised() {
+        assert!(is_attachment_disposition("attachment"));
+        assert!(is_attachment_disposition("Attachment; filename=\"a.pdf\""));
+        assert!(is_attachment_disposition("  attachment ;filename=x"));
+        assert!(!is_attachment_disposition("inline; filename=\"a.pdf\""));
+        assert!(!is_attachment_disposition("filename=attachment"));
+        assert!(!is_attachment_disposition(""));
+    }
+
+    #[test]
+    fn unique_paths_count_up_before_the_extension() {
+        let dir = Path::new("/d");
+        let taken: HashSet<PathBuf> = ["/d/report.pdf", "/d/report (1).pdf", "/d/README"].iter().map(PathBuf::from).collect();
+        let exists = |p: &Path| taken.contains(p);
+        assert_eq!(unique_path(dir, "new.pdf", exists), PathBuf::from("/d/new.pdf"));
+        assert_eq!(unique_path(dir, "report.pdf", exists), PathBuf::from("/d/report (2).pdf"));
+        assert_eq!(unique_path(dir, "README", exists), PathBuf::from("/d/README (1)"));
+    }
+}

@@ -1,5 +1,6 @@
 [package]
 name = "orbweave-platform"
+description = "Windows, menus and system web views for orbweave"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -7,6 +8,118 @@ rust-version.workspace = true
 repository.workspace = true
 
 [dependencies]
+orbweave-sys.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.6", default-features = false, features = ["std"] }
+block2 = { version = "0.6", default-features = false, features = ["std"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGEvent", "CGEventTypes"] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "block2",
+    "objc2-core-foundation",
+    "NSArray",
+    "NSData",
+    "NSDate",
+    "NSDictionary",
+    "NSEnumerator",
+    "NSError",
+    "NSGeometry",
+    "NSHTTPCookie",
+    "NSJSONSerialization",
+    "NSKeyValueCoding",
+    "NSKeyValueObserving",
+    "NSKeyedArchiver",
+    "NSCoder",
+    "NSNotification",
+    "NSObjCRuntime",
+    "NSObject",
+    "NSProcessInfo",
+    "NSProgress",
+    "NSRange",
+    "NSString",
+    "NSURL",
+    "NSURLError",
+    "NSURLRequest",
+    "NSURLResponse",
+    "NSUUID",
+    "NSValue",
+    "NSZone",
+] }
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "block2",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+    "NSAppearance",
+    "NSApplication",
+    "NSBitmapImageRep",
+    "NSColor",
+    "NSEvent",
+    "NSGraphics",
+    "NSGraphicsContext",
+    "NSImage",
+    "NSImageRep",
+    "NSMenu",
+    "NSMenuItem",
+    "NSPasteboard",
+    "NSResponder",
+    "NSRunningApplication",
+    "NSScreen",
+    "NSUserInterfaceValidation",
+    "NSView",
+    "NSWindow",
+    "NSWorkspace",
+] }
+objc2-web-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "block2",
+    "objc2-app-kit",
+    "objc2-core-foundation",
+    "WKContentWorld",
+    "WKDownload",
+    "WKDownloadDelegate",
+    "WKError",
+    "WKFindConfiguration",
+    "WKFindResult",
+    "WKFrameInfo",
+    "WKHTTPCookieStore",
+    "WKNavigation",
+    "WKNavigationAction",
+    "WKNavigationDelegate",
+    "WKNavigationResponse",
+    "WKOpenPanelParameters",
+    "WKPDFConfiguration",
+    "WKPreferences",
+    "WKScriptMessage",
+    "WKScriptMessageHandler",
+    "WKScriptMessageHandlerWithReply",
+    "WKSecurityOrigin",
+    "WKSnapshotConfiguration",
+    "WKUIDelegate",
+    "WKURLSchemeHandler",
+    "WKURLSchemeTask",
+    "WKUserContentController",
+    "WKUserScript",
+    "WKWebView",
+    "WKWebViewConfiguration",
+    "WKWebsiteDataRecord",
+    "WKWebsiteDataStore",
+    "WKWindowFeatures",
+] }
+
+[[test]]
+name = "macos_webview"
+path = "tests/macos_webview.rs"
+harness = false
+
+[[example]]
+name = "shell"
+path = "examples/shell.rs"
 
 [lints]
 workspace = true

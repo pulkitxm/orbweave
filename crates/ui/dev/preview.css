@@ -1,0 +1,62 @@
+.mock-page {
+  padding: 48px 64px;
+  max-width: 760px;
+  color: #1d1b22;
+  font-family: Georgia, 'Iowan Old Style', serif;
+  line-height: 1.6;
+  font-size: 16px;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+:root[data-mode='dark'] .mock-page {
+  color: #e9e6f0;
+}
+
+.mock-page h1 {
+  font-family: -apple-system, system-ui, sans-serif;
+  font-size: 34px;
+  letter-spacing: -0.03em;
+  margin: 0 0 12px;
+}
+
+.mock-page h2 {
+  font-family: -apple-system, system-ui, sans-serif;
+  font-size: 19px;
+  margin: 28px 0 6px;
+}
+
+.mock-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px;
+  margin-top: 26px;
+}
+
+.mock-grid span {
+  height: 96px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(124, 108, 242, 0.14), rgba(242, 108, 156, 0.14));
+}
+
+.echo {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  width: 380px;
+  font: 11px/1.5 ui-monospace, Menlo, monospace;
+  color: rgba(29, 27, 34, 0.55);
+  background: rgba(127, 127, 127, 0.08);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.echo:empty {
+  display: none;
+}
+
+.echo div {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Shadow DOM</title>
+</head>
+<body>
+<main>
+<h1>Widgets</h1>
+<fancy-card id="card">
+<template shadowrootmode="open">
+<section aria-label="Card"><h2>Card title</h2><slot></slot><button id="inner">Shadow action</button><input aria-label="Shadow field"></section>
+</template>
+<span>Slotted text</span>
+</fancy-card>
+<div id="host"></div>
+</main>
+<script>
+(function () {
+  var host = document.getElementById("host");
+  var root = host.attachShadow({ mode: "open" });
+  root.innerHTML = "<button id=\"scripted\">Scripted button</button>";
+  root.getElementById("scripted").addEventListener("click", function () {
+    host.setAttribute("data-clicked", "yes");
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,167 @@
+(function (root) {
+  'use strict';
+
+  const toggle = (key, label, hint) => ({ key, label, hint: hint || '', type: 'toggle' });
+  const number = (key, label, min, max, unit, hint) => ({ key, label, hint: hint || '', type: 'number', min, max, unit: unit || '' });
+  const select = (key, label, options, hint) => ({ key, label, hint: hint || '', type: 'select', options });
+  const text = (key, label, placeholder, hint) => ({ key, label, hint: hint || '', type: 'text', placeholder: placeholder || '' });
+  const option = (value, label) => ({ value, label });
+
+  const SECTIONS = [
+    {
+      id: 'general',
+      title: 'General',
+      icon: 'gear',
+      fields: [
+        { key: 'general.default_search', label: 'Search engine', hint: 'Used by the command bar for plain text.', type: 'engine' },
+        toggle('general.restore_session', 'Restore tabs on launch'),
+        text('general.new_tab_url', 'New tab page', 'Command bar'),
+        toggle('general.ask_where_to_save', 'Ask where to save downloads'),
+        text('general.downloads_dir', 'Downloads folder', 'System Downloads folder'),
+      ],
+    },
+    {
+      id: 'appearance',
+      title: 'Appearance',
+      icon: 'palette',
+      fields: [
+        select('appearance.mode', 'Theme', [option('system', 'System'), option('light', 'Light'), option('dark', 'Dark')]),
+        select('appearance.sidebar_side', 'Sidebar position', [option('left', 'Left'), option('right', 'Right')]),
+        number('appearance.sidebar_width', 'Sidebar width', 200, 480, 'px'),
+        toggle('appearance.sidebar_hidden', 'Hide sidebar', 'Reveal it by moving the pointer to the window edge.'),
+        toggle('appearance.show_url_bar', 'Show address in sidebar'),
+        number('appearance.page_inset', 'Page inset', 0, 32, 'px', 'Space around the page frame.'),
+        toggle('appearance.reduce_motion', 'Reduce motion'),
+      ],
+    },
+    {
+      id: 'tabs',
+      title: 'Tabs',
+      icon: 'tabs',
+      fields: [
+        toggle('tabs.sleep_enabled', 'Put inactive tabs to sleep'),
+        number('tabs.sleep_after_minutes', 'Sleep after', 1, 720, 'min'),
+        number('tabs.max_awake_tabs', 'Most awake tabs', 1, 100),
+        toggle('tabs.never_sleep_audible', 'Keep tabs playing audio awake'),
+        toggle('tabs.never_sleep_pinned', 'Keep pinned tabs awake'),
+        toggle('tabs.archive_enabled', 'Archive idle Today tabs'),
+        select('tabs.archive_after_hours', 'Archive after', [option(12, '12 hours'), option(24, '24 hours'), option(168, '7 days'), option(720, '30 days')]),
+        number('tabs.archive_keep_days', 'Keep archive for', 1, 365, 'days'),
+        toggle('tabs.lazy_restore', 'Load restored tabs when opened'),
+      ],
+    },
+    {
+      id: 'privacy',
+      title: 'Privacy',
+      icon: 'shield',
+      fields: [
+        toggle('privacy.https_upgrade', 'Upgrade to HTTPS'),
+        toggle('privacy.block_trackers', 'Block trackers'),
+        toggle('privacy.send_do_not_track', 'Send Do Not Track'),
+        toggle('privacy.record_history', 'Record history'),
+        toggle('privacy.clear_history_on_exit', 'Clear history on quit'),
+      ],
+    },
+    {
+      id: 'agents',
+      title: 'Agents',
+      icon: 'agent',
+      fields: [
+        toggle('agents.enabled', 'Allow agents', 'Agents connect through the CLI, MCP or HTTP.'),
+        select('agents.default_access', 'Default access', [option('full', 'Full'), option('readonly', 'Read only'), option('off', 'Off')]),
+        toggle('agents.confirm_sensitive', 'Ask before sensitive actions'),
+        toggle('agents.show_activity', 'Show agent activity'),
+        toggle('agents.background_tabs', 'Run agent tabs in the background'),
+        number('agents.port', 'HTTP port', 0, 65535, '', '0 picks a free port.'),
+      ],
+    },
+    {
+      id: 'backup',
+      title: 'Backup',
+      icon: 'cloud',
+      fields: [
+        toggle('backup.auto', 'Back up automatically'),
+        number('backup.interval_hours', 'Every', 1, 720, 'hours'),
+        { key: 'backup.target', label: 'Destination', hint: '', type: 'target' },
+        number('backup.keep', 'Keep', 1, 100, 'backups'),
+        toggle('backup.include_sessions', 'Include logins and cookies'),
+        toggle('backup.include_history', 'Include history'),
+        toggle('backup.encrypt', 'Encrypt backups'),
+        toggle('backup.sync_settings', 'Sync settings'),
+        { key: 'backup.last_backup_ms', label: 'Last backup', hint: '', type: 'time' },
+      ],
+    },
+  ];
+
+  const TARGETS = [
+    option('local', 'This Mac'),
+    option('icloud', 'iCloud Drive'),
+    option('one_drive', 'OneDrive'),
+    option('dropbox', 'Dropbox'),
+    option('google_drive', 'Google Drive'),
+    option('folder', 'Folder'),
+  ];
+
+  function get(object, key) {
+    return key.split('.').reduce((value, part) => (value == null ? undefined : value[part]), object);
+  }
+
+  function field(key) {
+    for (const section of SECTIONS) {
+      const found = section.fields.find((f) => f.key === key);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  function coerce(spec, raw) {
+    switch (spec.type) {
+      case 'toggle':
+        return { ok: true, value: raw === true || raw === 'true' || raw === 'on' };
+      case 'number': {
+        const n = typeof raw === 'number' ? raw : Number(String(raw).trim());
+        if (String(raw).trim() === '' || !isFinite(n)) return { ok: false, error: 'Enter a number' };
+        const rounded = Math.round(n);
+        if (rounded < spec.min || rounded > spec.max) return { ok: false, error: 'Between ' + spec.min + ' and ' + spec.max };
+        return { ok: true, value: rounded };
+      }
+      case 'select': {
+        const match = spec.options.find((o) => String(o.value) === String(raw));
+        return match ? { ok: true, value: match.value } : { ok: false, error: 'Unknown choice' };
+      }
+      case 'text': {
+        const value = String(raw == null ? '' : raw).trim();
+        return { ok: true, value: value === '' && /dir$|user_agent$/.test(spec.key) ? null : value };
+      }
+      case 'engine':
+        return typeof raw === 'string' && raw ? { ok: true, value: raw } : { ok: false, error: 'Pick an engine' };
+      case 'target': {
+        if (!raw || typeof raw !== 'object' || !TARGETS.some((t) => t.value === raw.kind)) return { ok: false, error: 'Unknown destination' };
+        if (raw.kind === 'folder') {
+          const path = String(raw.path || '').trim();
+          return path ? { ok: true, value: { kind: 'folder', path } } : { ok: false, error: 'Choose a folder' };
+        }
+        return { ok: true, value: { kind: raw.kind } };
+      }
+      default:
+        return { ok: false, error: 'Read only' };
+    }
+  }
+
+  function command(key, value) {
+    return { command: 'settings.set', args: { key, value } };
+  }
+
+  function relativeTime(ms, now) {
+    if (typeof ms !== 'number') return 'Never';
+    const seconds = Math.max(0, Math.round((now - ms) / 1000));
+    if (seconds < 60) return 'Just now';
+    const minutes = Math.round(seconds / 60);
+    if (minutes < 60) return minutes + ' min ago';
+    const hours = Math.round(minutes / 60);
+    if (hours < 48) return hours + (hours === 1 ? ' hour ago' : ' hours ago');
+    return Math.round(hours / 24) + ' days ago';
+  }
+
+  root.OrbSettingsModel = { SECTIONS, TARGETS, get, field, coerce, command, relativeTime };
+})(globalThis);

@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Controlled inputs</title>
+</head>
+<body>
+<main>
+<h1>Profile</h1>
+<label for="name">Name</label>
+<input id="name" type="text">
+<label for="plan">Plan</label>
+<select id="plan">
+<option value="free">Free</option>
+<option value="pro">Pro</option>
+<option value="team">Team</option>
+</select>
+<label><input id="terms" type="checkbox"> Accept terms</label>
+<div id="editor" contenteditable="true" aria-label="Bio"></div>
+<p id="greeting">Hello, stranger</p>
+<p id="changes">0</p>
+<p id="summary"></p>
+</main>
+<script>
+(function () {
+  var changes = 0;
+  function bump() {
+    changes += 1;
+    document.getElementById("changes").textContent = String(changes);
+  }
+  function track(input, onChange) {
+    var proto = Object.getPrototypeOf(input);
+    var descriptor = Object.getOwnPropertyDescriptor(proto, "value");
+    var tracked = descriptor.get.call(input);
+    Object.defineProperty(input, "value", {
+      configurable: true,
+      get: function () {
+        return descriptor.get.call(this);
+      },
+      set: function (next) {
+        tracked = String(next);
+        descriptor.set.call(this, next);
+      }
+    });
+    input.addEventListener("input", function () {
+      var current = descriptor.get.call(input);
+      if (current !== tracked) {
+        tracked = current;
+        onChange(current);
+      }
+    });
+  }
+  var name = document.getElementById("name");
+  track(name, function (value) {
+    bump();
+    document.getElementById("greeting").textContent = "Hello, " + value;
+  });
+  document.getElementById("plan").addEventListener("change", function (event) {
+    bump();
+    document.getElementById("summary").textContent = "Plan " + event.target.value;
+  });
+  document.getElementById("terms").addEventListener("change", function (event) {
+    bump();
+    document.getElementById("summary").textContent = event.target.checked ? "Terms accepted" : "Terms declined";
+  });
+  document.getElementById("editor").addEventListener("input", function (event) {
+    bump();
+    document.getElementById("summary").textContent = "Bio " + event.target.textContent;
+  });
+})();
+</script>
+</body>
+</html>

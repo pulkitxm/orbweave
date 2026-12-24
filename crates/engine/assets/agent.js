@@ -1,0 +1,3374 @@
+(function (config) {
+  "use strict";
+  const host = globalThis;
+  if (host.__orbweave && typeof host.__orbweave.run === "function") return host.__orbweave;
+  const channel = String((config && config.channel) || "");
+
+  const ELEMENT_NODE = 1;
+  const TEXT_NODE = 3;
+  const DOCUMENT_NODE = 9;
+  const FRAGMENT_NODE = 11;
+  const NAME_MAX = 100;
+  const VALUE_MAX = 60;
+  const TEXT_MAX = 200;
+  const ACTION_TIMEOUT = 2000;
+  const WAIT_TIMEOUT = 5000;
+  const LOG_LIMIT = 1000;
+  const SNAPSHOT_KEEP = 8;
+
+  const errors = (() => {
+    function fail(code, message) {
+      return { code, message: String(message) };
+    }
+    function normalize(error, fallbackCode) {
+      if (error && typeof error === "object" && typeof error.code === "string" && typeof error.message === "string") return error;
+      const message = error && typeof error === "object" && "message" in error ? String(error.message) : String(error);
+      return fail(fallbackCode, message);
+    }
+    return { fail, normalize };
+  })();
+  const fail = errors.fail;
+
+  const text = (() => {
+    function norm(value) {
+      return String(value == null ? "" : value)
+        .replace(/\s+/g, " ")
+        .trim();
+    }
+    function sliceWhole(value, end) {
+      const code = value.charCodeAt(end - 1);
+      return value.slice(0, code >= 0xd800 && code <= 0xdbff ? end - 1 : end);
+    }
+    function clip(value, limit) {
+      return value.length > limit ? sliceWhole(value, Math.max(0, limit - 3)) + "..." : value;
+    }
+    function quote(value) {
+      return JSON.stringify(value);
+    }
+    function matcher(pattern, exact) {
+      const source = String(pattern);
+      const slash = source.lastIndexOf("/");
+      if (source.length > 2 && source[0] === "/" && slash > 0) {
+        let expression;
+        try {
+          expression = new RegExp(source.slice(1, slash), source.slice(slash + 1).replace(/[gy]/g, ""));
+        } catch (error) {
+          throw fail("invalid_args", "bad pattern " + source + ": " + error.message);
+        }
+        return (value) => expression.test(value);
+      }
+      const wanted = norm(source).toLowerCase();
+      if (exact) return (value) => norm(value).toLowerCase() === wanted;
+      return (value) => norm(value).toLowerCase().includes(wanted);
+    }
+    function globMatcher(pattern) {
+      const source = String(pattern);
+      const slash = source.lastIndexOf("/");
+      if (source.length > 2 && source[0] === "/" && slash > 0) return matcher(source, false);
+      if (!source.includes("*")) return (value) => value.includes(source);
+      const escaped = source
+        .split("*")
+        .map((piece) => piece.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
+        .join(".*");
+      const expression = new RegExp("^" + escaped + "$");
+      return (value) => expression.test(value);
+    }
+    return { norm, clip, sliceWhole, quote, matcher, globMatcher };
+  })();
+  const norm = text.norm;
+  const clip = text.clip;
+
+  function attempt(action, fallback) {
+    try {
+      return action();
+    } catch (error) {
+      return fallback;
+    }
+  }
+
+  const clock = {
+    now: () => (host.performance && typeof performance.now === "function" ? performance.now() : Date.now()),
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    frame: () =>
+      new Promise((resolve) => {
+        let done = false;
+        const finish = () => {
+          if (!done) {
+            done = true;
+            resolve();
+          }
+        };
+        if (typeof host.requestAnimationFrame === "function") host.requestAnimationFrame(finish);
+        setTimeout(finish, 50);
+      }),
+  };
+
+  const args = (() => {
+    function object(value, name) {
+      if (value == null) return {};
+      if (typeof value !== "object" || Array.isArray(value)) throw fail("invalid_args", name + " must be an object");
+      return value;
+    }
+    function string(source, key, fallback) {
+      const value = source[key];
+      if (value == null) return fallback;
+      if (typeof value !== "string") throw fail("invalid_args", key + " must be a string");
+      return value;
+    }
+    function number(source, key, fallback) {
+      const value = source[key];
+      if (value == null) return fallback;
+      if (typeof value !== "number" || !Number.isFinite(value)) throw fail("invalid_args", key + " must be a number");
+      return value;
+    }
+    function flag(source, key, fallback) {
+      const value = source[key];
+      if (value == null) return fallback;
+      if (typeof value !== "boolean") throw fail("invalid_args", key + " must be a boolean");
+      return value;
+    }
+    function list(source, key) {
+      const value = source[key];
+      if (value == null) return null;
+      if (!Array.isArray(value)) throw fail("invalid_args", key + " must be an array");
+      return value;
+    }
+    return { object, string, number, flag, list };
+  })();
+
+  const dom = (() => {
+    const own = new WeakSet();
+    function viewOf(node) {
+      const doc = node && (node.nodeType === DOCUMENT_NODE ? node : node.ownerDocument);
+      return (doc && doc.defaultView) || host;
+    }
+    function docOf(node) {
+      return node.nodeType === DOCUMENT_NODE ? node : node.ownerDocument;
+    }
+    function style(el, cache) {
+      if (cache && cache.has(el)) return cache.get(el);
+      let computed = null;
+      try {
+        computed = viewOf(el).getComputedStyle(el);
+      } catch (error) {
+        computed = null;
+      }
+      const result = computed || { display: "", visibility: "", cursor: "", opacity: "1" };
+      if (cache) cache.set(el, result);
+      return result;
+    }
+    function frameDocument(frame) {
+      try {
+        const doc = frame.contentDocument;
+        return doc && doc.documentElement ? doc : null;
+      } catch (error) {
+        return null;
+      }
+    }
+    function isFrame(el) {
+      return el.localName === "iframe" || el.localName === "frame";
+    }
+    function flatChildren(node) {
+      if (node.nodeType === ELEMENT_NODE) {
+        if (node.shadowRoot) return Array.from(node.shadowRoot.childNodes);
+        if (node.localName === "slot" && typeof node.assignedNodes === "function") {
+          const assigned = node.assignedNodes({ flatten: true });
+          if (assigned.length) return Array.from(assigned);
+        }
+      }
+      return Array.from(node.childNodes || []);
+    }
+    function flatParent(node) {
+      if (node.assignedSlot) return node.assignedSlot;
+      if (node.parentNode && node.parentNode.nodeType === FRAGMENT_NODE && node.parentNode.host) return node.parentNode.host;
+      return node.parentNode;
+    }
+    function contains(ancestor, node) {
+      for (let current = node; current; current = flatParent(current)) if (current === ancestor) return true;
+      return false;
+    }
+    function deepActive(doc) {
+      let active = doc.activeElement;
+      for (;;) {
+        if (!active) return null;
+        if (active.shadowRoot && active.shadowRoot.activeElement) {
+          active = active.shadowRoot.activeElement;
+          continue;
+        }
+        if (isFrame(active)) {
+          const inner = frameDocument(active);
+          if (inner && inner.activeElement && inner.activeElement !== inner.body) {
+            active = inner.activeElement;
+            continue;
+          }
+        }
+        return active;
+      }
+    }
+    function eachElement(scope, visit) {
+      const stack = [scope];
+      while (stack.length) {
+        const node = stack.pop();
+        if (node.nodeType === ELEMENT_NODE) {
+          if (own.has(node)) continue;
+          if (visit(node) === false) return;
+        }
+        const pending = [];
+        const kids = node.children || [];
+        for (let i = 0; i < kids.length; i++) pending.push(kids[i]);
+        if (node.nodeType === ELEMENT_NODE) {
+          if (node.shadowRoot) pending.unshift(node.shadowRoot);
+          if (isFrame(node)) {
+            const inner = frameDocument(node);
+            if (inner) pending.push(inner.documentElement);
+          }
+        } else if (node.nodeType === DOCUMENT_NODE && !node.children && node.documentElement) {
+          pending.push(node.documentElement);
+        }
+        for (let i = pending.length - 1; i >= 0; i--) stack.push(pending[i]);
+      }
+    }
+    function queryAll(selector, scope, enough) {
+      const parts = selector.split(">>>").map((part) => part.trim());
+      if (parts.some((part) => !part)) throw fail("invalid_args", "bad selector " + selector);
+      let roots = [scope];
+      for (let index = 0; index < parts.length; index++) {
+        const next = [];
+        const seen = new Set();
+        for (const root of roots) {
+          const base = index === 0 ? root : root.shadowRoot;
+          if (!base) continue;
+          const found = index === 0 && parts.length === 1 ? deepSelect(base, parts[index], enough) : select(base, parts[index]);
+          for (const el of found) {
+            if (seen.has(el)) continue;
+            seen.add(el);
+            next.push(el);
+          }
+        }
+        roots = next;
+      }
+      return roots;
+    }
+    function select(base, selector) {
+      try {
+        return Array.from(base.querySelectorAll(selector));
+      } catch (error) {
+        throw fail("invalid_args", "bad selector " + selector + ": " + error.message);
+      }
+    }
+    function deepSelect(scope, selector, enough) {
+      const found = select(scope, selector).filter((el) => !own.has(el));
+      if (enough && found.length >= enough) return found;
+      const nested = [];
+      eachElement(scope, (el) => {
+        if (el.shadowRoot) nested.push(el.shadowRoot);
+        if (isFrame(el)) {
+          const inner = frameDocument(el);
+          if (inner) nested.push(inner);
+        }
+      });
+      const seen = new Set(found);
+      for (const root of nested) {
+        for (const el of select(root, selector)) {
+          if (seen.has(el) || own.has(el)) continue;
+          seen.add(el);
+          found.push(el);
+        }
+      }
+      return found;
+    }
+    function frameOffset(doc) {
+      let x = 0;
+      let y = 0;
+      let view = doc.defaultView;
+      while (view) {
+        let frame = null;
+        try {
+          frame = view.frameElement;
+        } catch (error) {
+          frame = null;
+        }
+        if (!frame) break;
+        const rect = frame.getBoundingClientRect();
+        const frameStyle = style(frame, null);
+        x += rect.left + (frame.clientLeft || 0) + (parseFloat(frameStyle.paddingLeft) || 0);
+        y += rect.top + (frame.clientTop || 0) + (parseFloat(frameStyle.paddingTop) || 0);
+        view = viewOf(frame);
+      }
+      return { x, y };
+    }
+    function topView(doc) {
+      let view = doc.defaultView || host;
+      for (;;) {
+        let frame = null;
+        try {
+          frame = view.frameElement;
+        } catch (error) {
+          frame = null;
+        }
+        if (!frame) return view;
+        view = viewOf(frame);
+      }
+    }
+    function isEditable(el) {
+      if (el.isContentEditable) return true;
+      const value = el.getAttribute && el.getAttribute("contenteditable");
+      return value === "" || value === "true" || value === "plaintext-only";
+    }
+    return { own, viewOf, docOf, style, frameDocument, isFrame, flatChildren, flatParent, contains, deepActive, eachElement, queryAll, frameOffset, topView, isEditable };
+  })();
+
+  const refs = (() => {
+    const refOf = new WeakMap();
+    const records = new Map();
+    const nodeIds = new WeakMap();
+    let refSequence = 0;
+    let nodeSequence = 0;
+    const weak = typeof WeakRef === "function";
+    const REF_PATTERN = /^(f\d+)?e\d+$/;
+    function isRef(value) {
+      return typeof value === "string" && REF_PATTERN.test(value);
+    }
+    function nodeId(el) {
+      let id = nodeIds.get(el);
+      if (!id) {
+        id = ++nodeSequence;
+        nodeIds.set(el, id);
+      }
+      return id;
+    }
+    function refFor(el, hint) {
+      let ref = refOf.get(el);
+      if (!ref) {
+        ref = "e" + ++refSequence;
+        refOf.set(el, ref);
+        const print = hint ? { tag: el.localName, role: hint.role, name: hint.name } : roles.fingerprint(el);
+        const doc = el.ownerDocument;
+        records.set(ref, { holder: weak ? new WeakRef(el) : el, print, doc: weak && doc ? new WeakRef(doc) : doc });
+        if (refSequence % 500 === 0) prune();
+      }
+      return ref;
+    }
+    function existing(el) {
+      return refOf.get(el) || null;
+    }
+    function prune() {
+      for (const [ref, record] of records) {
+        const el = weak ? record.holder.deref() : record.holder;
+        if (!el) records.delete(ref);
+      }
+    }
+    function deref(ref) {
+      if (!isRef(ref)) throw fail("invalid_args", "bad ref " + ref);
+      const record = records.get(ref);
+      if (!record) throw fail("not_found", "unknown ref " + ref + "; take a new snapshot");
+      const el = weak ? record.holder.deref() : record.holder;
+      if (el && el.isConnected) return el;
+      const doc = weak && record.doc ? record.doc.deref() : record.doc;
+      const again = doc ? roles.refind(record.print, doc) : null;
+      if (again) {
+        record.holder = weak ? new WeakRef(again) : again;
+        refOf.set(again, ref);
+        return again;
+      }
+      throw fail("detached", ref + " is no longer in the page; take a new snapshot");
+    }
+    return { isRef, nodeId, refFor, existing, deref };
+  })();
+
+  const roles = (() => {
+    const named = (el) => !!(norm(el.getAttribute("aria-label")) || norm(el.getAttribute("aria-labelledby")) || norm(el.getAttribute("title")));
+    const SECTIONING = new Set(["article", "aside", "main", "nav", "section"]);
+    function inSectioning(el) {
+      for (let node = el.parentElement; node; node = node.parentElement) {
+        if (SECTIONING.has(node.localName)) return true;
+        const role = node.getAttribute("role");
+        if (role === "article" || role === "complementary" || role === "main" || role === "navigation" || role === "region") return true;
+      }
+      return false;
+    }
+    function inputRole(el) {
+      const type = (el.getAttribute("type") || "text").toLowerCase();
+      if (type === "hidden") return null;
+      if (type === "button" || type === "submit" || type === "reset" || type === "image") return "button";
+      if (type === "checkbox") return el.hasAttribute("switch") ? "switch" : "checkbox";
+      if (type === "radio") return "radio";
+      if (type === "range") return "slider";
+      if (type === "number") return "spinbutton";
+      if (type === "file") return "button";
+      if (type === "search") return el.hasAttribute("list") ? "combobox" : "searchbox";
+      if (type === "color" || type === "date" || type === "datetime-local" || type === "month" || type === "time" || type === "week") return "textbox";
+      return el.hasAttribute("list") ? "combobox" : "textbox";
+    }
+    function cellRole(el) {
+      for (let node = el.parentElement; node; node = node.parentElement) {
+        if (node.localName === "table") {
+          const role = node.getAttribute("role");
+          return role === "grid" || role === "treegrid" ? "gridcell" : "cell";
+        }
+      }
+      return "cell";
+    }
+    function headerRole(el) {
+      const scope = (el.getAttribute("scope") || "").toLowerCase();
+      if (scope === "row" || scope === "rowgroup") return "rowheader";
+      if (scope === "col" || scope === "colgroup") return "columnheader";
+      const row = el.parentElement;
+      if (row && row.parentElement && row.parentElement.localName === "tbody") {
+        const cells = row.children;
+        if (cells.length > 1 && cells[0] === el) {
+          for (let i = 1; i < cells.length; i++) if (cells[i].localName === "td") return "rowheader";
+        }
+      }
+      return "columnheader";
+    }
+    const IMPLICIT = {
+      a: (el) => (el.hasAttribute("href") ? "link" : null),
+      area: (el) => (el.hasAttribute("href") ? "link" : null),
+      article: () => "article",
+      aside: () => "complementary",
+      blockquote: () => "blockquote",
+      button: () => "button",
+      caption: () => "caption",
+      datalist: () => "listbox",
+      dd: () => "definition",
+      details: () => "group",
+      dialog: () => "dialog",
+      dt: () => "term",
+      fieldset: () => "group",
+      figure: () => "figure",
+      footer: (el) => (inSectioning(el) ? null : "contentinfo"),
+      form: (el) => (named(el) ? "form" : null),
+      h1: () => "heading",
+      h2: () => "heading",
+      h3: () => "heading",
+      h4: () => "heading",
+      h5: () => "heading",
+      h6: () => "heading",
+      header: (el) => (inSectioning(el) ? null : "banner"),
+      hr: () => "separator",
+      iframe: () => "iframe",
+      frame: () => "iframe",
+      img: (el) => (el.getAttribute("alt") === "" && !named(el) ? "presentation" : "img"),
+      input: inputRole,
+      li: () => "listitem",
+      main: () => "main",
+      menu: () => "list",
+      meter: () => "meter",
+      nav: () => "navigation",
+      ol: () => "list",
+      optgroup: () => "group",
+      option: () => "option",
+      output: () => "status",
+      p: () => "paragraph",
+      progress: () => "progressbar",
+      search: () => "search",
+      section: (el) => (named(el) ? "region" : null),
+      select: (el) => (el.hasAttribute("multiple") || Number(el.getAttribute("size")) > 1 ? "listbox" : "combobox"),
+      summary: () => "button",
+      svg: (el) => (named(el) || Array.from(el.children || []).some((child) => child.localName === "title") ? "img" : null),
+      table: () => "table",
+      tbody: () => "rowgroup",
+      td: cellRole,
+      textarea: () => "textbox",
+      tfoot: () => "rowgroup",
+      th: headerRole,
+      thead: () => "rowgroup",
+      tr: () => "row",
+      ul: () => "list",
+    };
+    function isFocusable(el) {
+      if (el.hasAttribute("tabindex")) return true;
+      const tag = el.localName;
+      if (tag === "a" || tag === "area") return el.hasAttribute("href");
+      if (tag === "button" || tag === "input" || tag === "select" || tag === "textarea") return !el.hasAttribute("disabled");
+      if (tag === "summary" || tag === "iframe") return true;
+      return dom.isEditable(el);
+    }
+    function implicit(el) {
+      const make = Object.prototype.hasOwnProperty.call(IMPLICIT, el.localName) ? IMPLICIT[el.localName] : null;
+      return make ? make(el) : null;
+    }
+    function roleOf(el) {
+      const explicit = el.getAttribute("role");
+      if (explicit && explicit.trim()) {
+        const first = explicit.trim().split(/\s+/)[0].toLowerCase();
+        if (first === "none" || first === "presentation") return isFocusable(el) ? implicit(el) : "presentation";
+        return first;
+      }
+      if (dom.isEditable(el)) {
+        const parent = el.parentElement;
+        if (!parent || !dom.isEditable(parent)) return "textbox";
+      }
+      return implicit(el);
+    }
+    function level(el) {
+      const aria = Number(el.getAttribute("aria-level"));
+      if (aria >= 1) return Math.floor(aria);
+      const match = /^h([1-6])$/.exec(el.localName);
+      return match ? Number(match[1]) : 2;
+    }
+    function fingerprint(el) {
+      const role = roleOf(el);
+      return { tag: el.localName, role, name: names.accessibleName(el, role) };
+    }
+    function refind(print, doc) {
+      if (!print || !print.name || !doc || !doc.documentElement) return null;
+      const found = [];
+      dom.eachElement(doc.documentElement, (el) => {
+        if (el.localName !== print.tag) return;
+        const role = roleOf(el);
+        if (role === print.role && names.accessibleName(el, role) === print.name) found.push(el);
+        if (found.length > 1) return false;
+      });
+      return found.length === 1 ? found[0] : null;
+    }
+    return { roleOf, level, isFocusable, fingerprint, refind };
+  })();
+
+  const visibility = (() => {
+    function closedDetails(el) {
+      const parent = el.parentElement;
+      return !!parent && parent.localName === "details" && !parent.hasAttribute("open") && el.localName !== "summary";
+    }
+    function hiddenSubtree(el, cache) {
+      if (el.getAttribute("aria-hidden") === "true") return true;
+      if (el.hasAttribute("inert")) return true;
+      if (closedDetails(el)) return true;
+      return dom.style(el, cache).display === "none";
+    }
+    function hiddenByStyle(el, cache) {
+      for (let node = el; node && node.nodeType === ELEMENT_NODE; node = node.parentElement) {
+        if (dom.style(node, cache).display === "none" || closedDetails(node)) return true;
+      }
+      return hiddenSelf(el, cache);
+    }
+    function hiddenSelf(el, cache) {
+      const value = dom.style(el, cache).visibility;
+      return value === "hidden" || value === "collapse";
+    }
+    function hiddenForName(el, cache) {
+      for (let node = el; node && node.nodeType === ELEMENT_NODE; node = node.parentElement) {
+        if (hiddenSubtree(node, cache)) return true;
+      }
+      return hiddenSelf(el, cache);
+    }
+    function hasBox(el) {
+      const rects = el.getClientRects ? el.getClientRects() : [];
+      for (let i = 0; i < rects.length; i++) if (rects[i].width > 0 && rects[i].height > 0) return true;
+      return false;
+    }
+    function isVisible(el, cache) {
+      if (!el.isConnected) return false;
+      if (typeof el.checkVisibility === "function") {
+        try {
+          if (!el.checkVisibility({ visibilityProperty: true })) return false;
+        } catch (error) {
+          if (hiddenByStyle(el, cache)) return false;
+        }
+      } else if (hiddenByStyle(el, cache)) return false;
+      if (dom.style(el, cache).display === "contents") return Array.from(el.children || []).some((child) => isVisible(child, cache));
+      return hasBox(el);
+    }
+    function inViewport(el, margin) {
+      const view = dom.viewOf(el);
+      const rect = el.getBoundingClientRect();
+      const width = view.innerWidth || 0;
+      const height = view.innerHeight || 0;
+      if (rect.bottom < -margin) return "above";
+      if (rect.top > height + margin) return "below";
+      if (rect.right < -margin || rect.left > width + margin) return "side";
+      return "inside";
+    }
+    return { hiddenSubtree, hiddenSelf, hiddenForName, isVisible, inViewport };
+  })();
+
+  const names = (() => {
+    const NAME_FROM_CONTENT = new Set([
+      "button", "cell", "checkbox", "columnheader", "gridcell", "heading", "link", "menuitem", "menuitemcheckbox", "menuitemradio",
+      "option", "radio", "rowheader", "switch", "tab", "tooltip", "treeitem", "caption", "term",
+    ]);
+    const EMBEDDED = new Set(["textbox", "searchbox", "combobox", "listbox", "slider", "spinbutton"]);
+    const BLOCK = new Set([
+      "address", "article", "aside", "blockquote", "br", "dd", "details", "dialog", "div", "dl", "dt", "fieldset", "figcaption", "figure",
+      "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "li", "main", "nav", "ol", "p", "pre", "section", "summary",
+      "table", "tbody", "td", "tfoot", "th", "thead", "tr", "ul",
+    ]);
+    function byId(el, id) {
+      const root = el.getRootNode ? el.getRootNode() : el.ownerDocument;
+      const found = root && typeof root.getElementById === "function" ? root.getElementById(id) : null;
+      return found || (el.ownerDocument ? el.ownerDocument.getElementById(id) : null);
+    }
+    function labelsOf(el) {
+      if (el.labels && el.labels.length) return Array.from(el.labels);
+      const found = [];
+      for (let node = el.parentElement; node; node = node.parentElement) {
+        if (node.localName === "label") {
+          found.push(node);
+          break;
+        }
+      }
+      return found;
+    }
+    function optionLabel(option) {
+      return norm(option.getAttribute("label") || option.label || option.textContent);
+    }
+    function embeddedValue(el, role) {
+      if (role === "textbox" || role === "searchbox") {
+        if (el.localName === "input" || el.localName === "textarea") return String(el.value == null ? "" : el.value);
+        return norm(el.textContent);
+      }
+      if (role === "combobox" || role === "listbox") {
+        if (el.localName === "select") {
+          const chosen = Array.from(el.options || []).filter((option) => option.selected);
+          return chosen.map(optionLabel).join(", ");
+        }
+        if (el.localName === "input") return String(el.value == null ? "" : el.value);
+        return "";
+      }
+      if (role === "slider" || role === "spinbutton") {
+        return el.getAttribute("aria-valuetext") || el.getAttribute("aria-valuenow") || String(el.value == null ? "" : el.value);
+      }
+      return null;
+    }
+    function nativeName(el, context) {
+      const tag = el.localName;
+      if (tag === "input" || tag === "textarea" || tag === "select" || tag === "meter" || tag === "progress" || tag === "output") {
+        const type = (el.getAttribute("type") || "").toLowerCase();
+        if (tag === "input" && (type === "button" || type === "submit" || type === "reset")) {
+          const value = el.getAttribute("value");
+          if (value) return value;
+          return type === "submit" ? "Submit" : type === "reset" ? "Reset" : "";
+        }
+        if (tag === "input" && type === "image") return el.getAttribute("alt") || el.getAttribute("value") || "Submit";
+        const labels = labelsOf(el);
+        if (labels.length) return labels.map((label) => contentText(label, { ...context, top: false })).join(" ");
+        return "";
+      }
+      if (tag === "img" || tag === "area") return el.getAttribute("alt") || "";
+      if (tag === "fieldset" || tag === "table" || tag === "figure") {
+        const wanted = tag === "fieldset" ? "legend" : tag === "table" ? "caption" : "figcaption";
+        const child = Array.from(el.children || []).find((node) => node.localName === wanted);
+        return child ? contentText(child, { ...context, top: false }) : "";
+      }
+      if (tag === "svg") {
+        const title = Array.from(el.children || []).find((node) => node.localName === "title");
+        return title ? title.textContent : "";
+      }
+      if (tag === "iframe" || tag === "frame") return el.getAttribute("title") || "";
+      if (tag === "option") return el.getAttribute("label") || "";
+      return "";
+    }
+    function contentText(el, context) {
+      let out = "";
+      for (const child of dom.flatChildren(el)) {
+        if (child.nodeType === TEXT_NODE) {
+          out += child.data;
+          continue;
+        }
+        if (child.nodeType !== ELEMENT_NODE || context.visited.has(child) || dom.own.has(child)) continue;
+        if (child.localName === "script" || child.localName === "style" || child.localName === "template") continue;
+        if (!context.viaRef && visibility.hiddenForName(child, context.styles)) continue;
+        const role = roles.roleOf(child);
+        let piece;
+        if (EMBEDDED.has(role)) {
+          context.visited.add(child);
+          piece = embeddedValue(child, role) || "";
+        } else {
+          piece = compute(child, role, { ...context, top: false });
+        }
+        out += BLOCK.has(child.localName) ? " " + piece + " " : piece;
+      }
+      return out;
+    }
+    function compute(el, role, context) {
+      if (context.visited.has(el)) return "";
+      context.visited.add(el);
+      if (!context.top && !context.viaRef && visibility.hiddenForName(el, context.styles)) return "";
+      const labelledBy = context.viaRef ? null : el.getAttribute("aria-labelledby");
+      if (labelledBy && labelledBy.trim()) {
+        const parts = labelledBy
+          .trim()
+          .split(/\s+/)
+          .map((id) => byId(el, id))
+          .filter(Boolean)
+          .map((node) => compute(node, roles.roleOf(node), { ...context, visited: context.visited, top: false, viaRef: true }));
+        const joined = norm(parts.join(" "));
+        if (joined) return joined;
+      }
+      if (!context.top && EMBEDDED.has(role)) {
+        const value = embeddedValue(el, role);
+        if (value != null) return value;
+      }
+      const label = el.getAttribute("aria-label");
+      if (label && label.trim()) return label;
+      if (role !== "presentation" && role !== "none") {
+        const native = norm(nativeName(el, context));
+        if (native) return native;
+      }
+      if (!context.top || context.viaRef || NAME_FROM_CONTENT.has(role)) {
+        const content = norm(contentText(el, context));
+        if (content) return content;
+      }
+      const tag = el.localName;
+      const fallback = el.getAttribute("title") || (tag === "input" || tag === "textarea" ? el.getAttribute("placeholder") : "") || el.getAttribute("aria-placeholder");
+      return fallback || "";
+    }
+    function accessibleName(el, role, styles) {
+      const resolved = role === undefined ? roles.roleOf(el) : role;
+      return clip(norm(compute(el, resolved, { visited: new Set(), top: true, viaRef: false, styles: styles || new Map() })), NAME_MAX);
+    }
+    function contentName(el, styles) {
+      return clip(norm(contentText(el, { visited: new Set([el]), top: false, viaRef: false, styles: styles || new Map() })), NAME_MAX);
+    }
+    return { accessibleName, contentName, embeddedValue, labelsOf, optionLabel, NAME_FROM_CONTENT, EMBEDDED, BLOCK };
+  })();
+
+  const states = (() => {
+    const CHECKABLE = new Set(["checkbox", "radio", "switch", "menuitemcheckbox", "menuitemradio"]);
+    const SELECTABLE = new Set(["option", "tab", "row", "gridcell", "treeitem"]);
+    function matches(el, selector) {
+      try {
+        return typeof el.matches === "function" && el.matches(selector);
+      } catch (error) {
+        return false;
+      }
+    }
+    function isDisabled(el) {
+      const tag = el.localName;
+      if (tag === "button" || tag === "input" || tag === "select" || tag === "textarea" || tag === "option" || tag === "optgroup" || tag === "fieldset") {
+        if (el.hasAttribute("disabled") || matches(el, ":disabled")) return true;
+      }
+      for (let node = el; node && node.nodeType === ELEMENT_NODE; node = node.parentElement) {
+        if (node.getAttribute("aria-disabled") === "true") return true;
+      }
+      return false;
+    }
+    function checkedState(el, role) {
+      if (el.localName === "input" && (el.type === "checkbox" || el.type === "radio")) {
+        if (el.indeterminate) return "mixed";
+        return el.checked ? "checked" : "unchecked";
+      }
+      const aria = el.getAttribute("aria-checked");
+      if (aria === "true") return "checked";
+      if (aria === "mixed") return "mixed";
+      return CHECKABLE.has(role) ? "unchecked" : null;
+    }
+    function isReadOnly(el) {
+      if (el.getAttribute("aria-readonly") === "true") return true;
+      return (el.localName === "input" || el.localName === "textarea") && (el.readOnly === true || el.hasAttribute("readonly"));
+    }
+    function statesOf(el, role, active) {
+      const out = [];
+      if (isDisabled(el)) out.push("disabled");
+      if (CHECKABLE.has(role)) {
+        const checked = checkedState(el, role);
+        if (checked === "checked" || checked === "mixed") out.push(checked);
+      }
+      if (SELECTABLE.has(role)) {
+        if ((el.localName === "option" && el.selected) || el.getAttribute("aria-selected") === "true") out.push("selected");
+      }
+      const expanded = el.getAttribute("aria-expanded");
+      if (expanded === "true") out.push("expanded");
+      else if (expanded === "false") out.push("collapsed");
+      else if (el.localName === "summary" && el.parentElement && el.parentElement.localName === "details") {
+        out.push(el.parentElement.hasAttribute("open") ? "expanded" : "collapsed");
+      }
+      const pressed = el.getAttribute("aria-pressed");
+      if (pressed === "true") out.push("pressed");
+      else if (pressed === "mixed") out.push("mixed");
+      if (el.required === true || el.hasAttribute("required") || el.getAttribute("aria-required") === "true") out.push("required");
+      if (names.EMBEDDED.has(role) && isReadOnly(el)) out.push("readonly");
+      const invalid = el.getAttribute("aria-invalid");
+      if ((invalid && invalid !== "false") || matches(el, ":user-invalid")) out.push("invalid");
+      if (el.localName === "input" && (el.getAttribute("type") || "").toLowerCase() === "password") out.push("secret");
+      if (active && el === active) out.push("focused");
+      return out;
+    }
+    return { statesOf, isDisabled, isReadOnly, checkedState };
+  })();
+
+  const snapshot = (() => {
+    const SKIP = new Set(["script", "style", "noscript", "template", "head", "meta", "link", "title", "base"]);
+    const INTERACTIVE = new Set([
+      "button", "link", "textbox", "searchbox", "combobox", "checkbox", "radio", "switch", "slider", "spinbutton", "menuitem",
+      "menuitemcheckbox", "menuitemradio", "option", "tab", "treeitem", "listbox",
+    ]);
+    const LANDMARKS = new Set(["banner", "main", "navigation", "complementary", "contentinfo", "search", "form", "region"]);
+    const ALWAYS = new Set(["heading", "dialog", "alertdialog", "alert", "iframe"]);
+    const CONTAINERS = new Set([
+      "list", "listitem", "table", "row", "group", "radiogroup", "tablist", "tabpanel", "menu", "menubar", "tree", "grid", "treegrid",
+      "toolbar", "article", "feed", "figure", "status", "log", "note", "tooltip", "definition", "term", "blockquote",
+    ]);
+    const LEAVES = new Set(["img", "cell", "columnheader", "rowheader", "gridcell", "progressbar", "meter", "separator", "timer", "marquee"]);
+    const VALUED = new Set(["textbox", "searchbox", "combobox", "spinbutton", "slider", "listbox"]);
+    const OPAQUE = new Set(["textarea", "select", "input", "img", "svg", "video", "audio", "canvas", "math", "datalist", "object", "embed"]);
+    const store = new Map();
+    let sequence = 0;
+
+    function cursorPointer(el, cache) {
+      return dom.style(el, cache).cursor === "pointer";
+    }
+    function isInteractive(el, role, cache) {
+      if (role && INTERACTIVE.has(role)) return true;
+      if (dom.isEditable(el)) {
+        const parent = el.parentElement;
+        return !parent || !dom.isEditable(parent);
+      }
+      const tabindex = el.getAttribute("tabindex");
+      if (tabindex != null && tabindex.trim() !== "" && Number(tabindex) >= 0) return true;
+      if (el.hasAttribute("onclick")) return true;
+      if (role == null && el.localName !== "label" && el.localName !== "body" && el.localName !== "html" && cursorPointer(el, cache)) {
+        const parent = el.parentElement;
+        return !parent || !cursorPointer(parent, cache);
+      }
+      return false;
+    }
+    function shortHref(el) {
+      const raw = el.getAttribute("href");
+      if (raw == null) return null;
+      if (/^\s*javascript:/i.test(raw)) return null;
+      let href = raw;
+      try {
+        const base = dom.docOf(el).baseURI;
+        const url = new URL(raw, base);
+        const page = new URL(base);
+        if (url.origin === page.origin) {
+          href = url.pathname + url.search + url.hash;
+          if (url.pathname === page.pathname && url.search === page.search && url.hash) href = url.hash;
+        } else href = url.host + url.pathname + url.search + url.hash;
+      } catch (error) {
+        href = raw;
+      }
+      return clip(href, 80);
+    }
+    function frameHost(frame) {
+      const src = frame.getAttribute("src") || "";
+      try {
+        return new URL(src, dom.docOf(frame).baseURI).host || src.split(":")[0] || "opaque";
+      } catch (error) {
+        return "opaque";
+      }
+    }
+    function makeNode(el, role, interactive, ctx) {
+      const node = { kind: "el", el, id: refs.nodeId(el), role, label: role || "generic", name: "", value: null, states: [], extra: [], ref: null, children: [] };
+      if (role === "heading") node.label = "h" + roles.level(el);
+      else if (!role && interactive) node.label = el.hasAttribute("onclick") || cursorPointer(el, ctx.styles) ? "clickable" : "focusable";
+      node.name = names.accessibleName(el, role, ctx.styles);
+      if (!node.name && interactive && !role) node.name = names.contentName(el, ctx.styles);
+      if (interactive || role === "iframe" || ctx.options.refsAll) node.ref = refs.refFor(el, { role, name: node.name });
+      if (VALUED.has(role)) {
+        const value = names.embeddedValue(el, role);
+        const secret = el.localName === "input" && (el.getAttribute("type") || "").toLowerCase() === "password";
+        if (value) node.value = secret ? "***" : clip(String(value), VALUE_MAX);
+        if (node.value != null && node.name && node.value === node.name) node.value = null;
+      }
+      node.states = states.statesOf(el, role || null, ctx.active);
+      if (role === "link") {
+        const href = shortHref(el);
+        if (href) node.extra.push(href);
+      }
+      return node;
+    }
+    function keepStructural(role, children, options) {
+      if (!role) return false;
+      if (LANDMARKS.has(role)) return role === "form" || role === "region" ? children.length > 0 : true;
+      if (ALWAYS.has(role)) return true;
+      if (CONTAINERS.has(role)) return children.length > 0;
+      if (LEAVES.has(role)) return !options.interactive;
+      return false;
+    }
+    function collect(node, ctx) {
+      if (node.nodeType === TEXT_NODE) {
+        if (ctx.options.interactive) return [];
+        const value = String(node.data).replace(/\s+/g, " ");
+        if (!value) return [];
+        const parent = node.parentElement;
+        if (value !== " " && ctx.options.viewport && parent && placeOf(parent, ctx) !== "inside") return [];
+        return [{ kind: "text", text: value }];
+      }
+      if (node.nodeType === DOCUMENT_NODE) return collect(node.body || node.documentElement, ctx);
+      if (node.nodeType === FRAGMENT_NODE) return collectChildren(node, ctx);
+      if (node.nodeType !== ELEMENT_NODE) return [];
+      const el = node;
+      if (SKIP.has(el.localName) || dom.own.has(el)) return [];
+      if (visibility.hiddenSubtree(el, ctx.styles)) return [];
+      const role = roles.roleOf(el);
+      const frame = dom.isFrame(el);
+      let children;
+      let crossOrigin = false;
+      if (frame) {
+        const inner = dom.frameDocument(el);
+        if (inner) children = ctx.options.viewport && placeOf(el, ctx) !== "inside" ? [] : collect(inner, ctx);
+        else {
+          children = [];
+          crossOrigin = true;
+        }
+      } else children = OPAQUE.has(el.localName) ? [] : collectChildren(el, ctx);
+      if (el.localName === "label" && labelsControl(el)) children = children.filter((child) => child.kind !== "text");
+      if (visibility.hiddenSelf(el, ctx.styles)) return children;
+      if (role === "presentation" || role === "none") return children;
+      const interactive = isInteractive(el, role, ctx.styles);
+      let keep = interactive || keepStructural(role, children, ctx.options);
+      if (keep && ctx.options.viewport && (interactive || LEAVES.has(role) || role === "heading")) {
+        const place = placeOf(el, ctx);
+        if (place !== "inside") {
+          if (interactive && place === "above") ctx.above++;
+          if (interactive && place !== "above") ctx.below++;
+          keep = false;
+        }
+      }
+      if (!keep) return children;
+      const made = makeNode(el, role, interactive, ctx);
+      if (frame && crossOrigin) made.extra.push("cross-origin", frameHost(el));
+      if (names.NAME_FROM_CONTENT.has(role) && made.name) made.children = children.filter((child) => child.kind !== "text");
+      else made.children = made.name ? children.filter((child) => child.kind !== "text" || norm(child.text) !== made.name) : children;
+      if (role === "list") made.extra.push("items=" + children.filter((child) => child.kind === "el" && child.role === "listitem").length);
+      if (el.localName === "select") made.extra.push("options=" + (el.options ? el.options.length : 0));
+      return [made];
+    }
+    function placeOf(el, ctx) {
+      let place = ctx.places.get(el);
+      if (!place) {
+        place = visibility.inViewport(el, 100);
+        ctx.places.set(el, place);
+      }
+      return place;
+    }
+    function labelsControl(label) {
+      if (label.hasAttribute("for")) return true;
+      let found = false;
+      dom.eachElement(label, (el) => {
+        if (el !== label && (el.localName === "input" || el.localName === "select" || el.localName === "textarea" || el.localName === "button")) found = true;
+        return !found;
+      });
+      return found;
+    }
+    function collectChildren(node, ctx) {
+      const out = [];
+      for (const child of dom.flatChildren(node)) {
+        const block = child.nodeType === ELEMENT_NODE && names.BLOCK.has(child.localName);
+        let first = true;
+        for (const item of collect(child, ctx)) {
+          const last = out[out.length - 1];
+          const joinable = item.kind === "text" && last && last.kind === "text" && !last.sealed && !(block && first);
+          if (joinable) last.text += item.text;
+          else out.push(item.kind === "text" ? { kind: "text", text: item.text } : item);
+          first = false;
+        }
+        if (block && out.length && out[out.length - 1].kind === "text") out[out.length - 1].sealed = true;
+      }
+      const cleaned = [];
+      for (const item of out) {
+        if (item.kind !== "text") {
+          cleaned.push(item);
+          continue;
+        }
+        if (norm(item.text)) cleaned.push({ kind: "text", text: item.text, sealed: item.sealed });
+      }
+      return cleaned;
+    }
+    function build(root, options) {
+      const doc = dom.docOf(root);
+      const ctx = { options, styles: new Map(), places: new Map(), active: dom.deepActive(doc), above: 0, below: 0 };
+      const nodes = collect(root, ctx);
+      return { nodes, above: ctx.above, below: ctx.below };
+    }
+    function partsOf(node) {
+      const parts = [node.label];
+      if (node.name) parts.push(text.quote(node.name));
+      if (node.ref) parts.push("[" + node.ref + "]");
+      if (node.value != null) parts.push("=" + text.quote(node.value));
+      for (const state of node.states) parts.push(state);
+      for (const extra of node.extra) parts.push(extra);
+      return parts;
+    }
+    function shape(node, depth) {
+      if (node.kind !== "el") return node.kind;
+      if (depth >= 2 || !node.children.length) return node.label;
+      return node.label + "(" + node.children.map((child) => shape(child, depth + 1)).join(",") + ")";
+    }
+    function collapse(list, repeat) {
+      if (!repeat || repeat <= 0 || list.length <= repeat + 1) return list;
+      const out = [];
+      let index = 0;
+      while (index < list.length) {
+        const item = list[index];
+        if (item.kind !== "el") {
+          out.push(item);
+          index++;
+          continue;
+        }
+        const key = shape(item, 0);
+        let end = index + 1;
+        while (end < list.length && list[end].kind === "el" && shape(list[end], 0) === key) end++;
+        const run = end - index;
+        if (run > repeat + 1) {
+          for (let i = index; i < index + repeat; i++) out.push(list[i]);
+          out.push({ kind: "more", count: run - repeat, label: item.label });
+        } else for (let i = index; i < end; i++) out.push(list[i]);
+        index = end;
+      }
+      return out;
+    }
+    function countNodes(list) {
+      let total = 0;
+      for (const item of list) total += 1 + (item.children ? countNodes(item.children) : 0);
+      return total;
+    }
+    function render(nodes, options) {
+      const lines = [];
+      const entries = new Map();
+      const maxDepth = options.maxDepth;
+      const maxLines = options.maxLines;
+      let omitted = 0;
+      let refCount = 0;
+      const walk = (list, depth, parent) => {
+        for (const item of collapse(list, options.repeat)) {
+          if (lines.length >= maxLines) {
+            omitted += 1 + (item.children ? countNodes(item.children) : 0);
+            continue;
+          }
+          const indent = " ".repeat(depth);
+          if (item.kind === "text") {
+            const value = norm(item.text);
+            if (value) lines.push(indent + text.quote(clip(value, options.textMax)));
+            continue;
+          }
+          if (item.kind === "more") {
+            lines.push(indent + "... " + item.count + " more " + item.label);
+            continue;
+          }
+          const parts = partsOf(item);
+          if (item.ref) refCount++;
+          entries.set(item.id, { parts, parent, ref: item.ref });
+          if (item.children.length && depth + 1 >= maxDepth) {
+            lines.push(indent + parts.join(" ") + " (+" + countNodes(item.children) + ")");
+            continue;
+          }
+          lines.push(indent + parts.join(" "));
+          walk(item.children, depth + 1, item.id);
+        }
+      };
+      walk(nodes, 0, null);
+      return { lines, entries, omitted, refCount };
+    }
+    function anchorOf(entries, id) {
+      const entry = entries.get(id);
+      if (!entry) return null;
+      return entry.ref || entry.parts.slice(0, 2).join(" ");
+    }
+    function diff(previous, current) {
+      const lines = [];
+      let added = 0;
+      let changed = 0;
+      let removed = 0;
+      const addedDepth = new Map();
+      for (const [id, entry] of current) {
+        const old = previous.get(id);
+        if (!old) {
+          added++;
+          const parentDepth = entry.parent != null && addedDepth.has(entry.parent) ? addedDepth.get(entry.parent) : -1;
+          const depth = parentDepth + 1;
+          addedDepth.set(id, depth);
+          let line = "+ " + " ".repeat(depth) + entry.parts.join(" ");
+          if (depth === 0 && entry.parent != null) {
+            const anchor = anchorOf(current, entry.parent);
+            if (anchor) line += " in " + anchor;
+          }
+          lines.push(line);
+          continue;
+        }
+        const before = old.parts.join(" ");
+        const after = entry.parts.join(" ");
+        if (before !== after) {
+          changed++;
+          const gone = old.parts.filter((part) => entry.parts.indexOf(part) === -1);
+          lines.push("~ " + after + (gone.length ? " (was " + gone.join(" ") + ")" : ""));
+        }
+      }
+      for (const [id, entry] of previous) {
+        if (current.has(id)) continue;
+        if (entry.parent != null && previous.has(entry.parent) && !current.has(entry.parent)) continue;
+        removed++;
+        lines.push("- " + (entry.ref || entry.parts.join(" ")));
+      }
+      return { lines, added, changed, removed };
+    }
+    function remember(id, entries) {
+      store.set(id, entries);
+      while (store.size > SNAPSHOT_KEEP) store.delete(store.keys().next().value);
+    }
+    function header(id, doc, extra) {
+      const view = doc.defaultView || host;
+      const scrolling = doc.scrollingElement || doc.documentElement;
+      const title = norm(doc.title);
+      const parts = ["# s" + id];
+      if (title) parts.push(text.quote(clip(title, 80)));
+      parts.push(String(doc.URL || (view.location && view.location.href) || ""));
+      parts.push(Math.round(view.innerWidth || 0) + "x" + Math.round(view.innerHeight || 0));
+      if (scrolling) parts.push("y=" + Math.round(scrolling.scrollTop || 0) + "/" + Math.round(scrolling.scrollHeight || 0));
+      if (extra) parts.push(extra);
+      return parts.join(" ");
+    }
+    function options(input) {
+      return {
+        interactive: args.flag(input, "interactive", false),
+        viewport: args.flag(input, "viewport_only", false),
+        refsAll: args.flag(input, "all_refs", false),
+        maxDepth: Math.max(1, args.number(input, "max_depth", 40)),
+        maxLines: Math.max(1, args.number(input, "max_lines", 1500)),
+        repeat: Math.max(0, args.number(input, "repeat", 5)),
+        textMax: Math.max(10, args.number(input, "text_max", TEXT_MAX)),
+      };
+    }
+    function take(input) {
+      const opts = options(input);
+      const root = targets.scope(input) || document.body || document.documentElement;
+      const doc = dom.docOf(root);
+      const built = build(root, opts);
+      const rendered = render(built.nodes, opts);
+      const id = ++sequence;
+      const base = args.number(input, "diff_from", null);
+      const footer = [];
+      if (rendered.omitted) footer.push("# truncated: " + rendered.omitted + " more nodes, narrow with selector, ref, max_depth or viewport_only");
+      if (opts.viewport && (built.above || built.below)) footer.push("# offscreen interactive: " + built.above + " above, " + built.below + " below");
+      remember(id, rendered.entries);
+      const result = { id, url: String(doc.URL || ""), title: norm(doc.title), refs: rendered.refCount, lines: rendered.lines.length, truncated: rendered.omitted > 0, diff: false, base: null, text: "" };
+      if (base != null) {
+        const previous = store.get(base);
+        if (previous) {
+          const delta = diff(previous, rendered.entries);
+          const small = delta.lines.length <= Math.max(10, rendered.lines.length * 0.4);
+          if (small) {
+            const summary = delta.lines.length ? "(+" + delta.added + " ~" + delta.changed + " -" + delta.removed + ")" : "(no changes)";
+            result.diff = true;
+            result.base = base;
+            result.text = [header(id, doc, "diff from s" + base + " " + summary)].concat(delta.lines, footer).join("\n");
+            return result;
+          }
+          result.text = [header(id, doc, "full (diff too large)")].concat(rendered.lines, footer).join("\n");
+          return result;
+        }
+        result.text = [header(id, doc, "full (s" + base + " unknown)")].concat(rendered.lines, footer).join("\n");
+        return result;
+      }
+      result.text = [header(id, doc, "")].concat(rendered.lines, footer).join("\n");
+      return result;
+    }
+    function describe(el) {
+      const role = roles.roleOf(el);
+      const styles = new Map();
+      const node = makeNode(el, role, isInteractive(el, role, styles), { options: { refsAll: false }, styles, active: dom.deepActive(dom.docOf(el)) });
+      if (!node.ref) node.ref = refs.refFor(el, { role, name: node.name });
+      return partsOf(node).join(" ");
+    }
+    const MEANINGFUL = new Set(["dialog", "alertdialog", "alert", "banner", "navigation", "main", "complementary", "contentinfo", "form", "region", "menu", "listbox", "tooltip"]);
+    function meaningful(el) {
+      for (let node = el; node; node = dom.flatParent(node)) {
+        if (node.nodeType !== ELEMENT_NODE) continue;
+        const role = roles.roleOf(node);
+        if ((role && (MEANINGFUL.has(role) || INTERACTIVE.has(role))) || isInteractive(node, role, null)) return node;
+        if (node.localName === "body" || node.localName === "html") break;
+      }
+      return el;
+    }
+    return { take, build, render, diff, partsOf, collapse, describe, meaningful, isInteractive, options };
+  })();
+
+  const targets = (() => {
+    function resolve(input, label) {
+      const ref = args.string(input, "ref", null);
+      if (ref != null) return refs.deref(ref);
+      const selector = args.string(input, "selector", null);
+      if (selector != null) {
+        const nth = args.number(input, "nth", 0);
+        if (!Number.isInteger(nth) || nth < 0) throw fail("invalid_args", "nth must be a non-negative integer");
+        const found = dom.queryAll(selector, document, nth + 1);
+        if (!found.length) throw fail("not_found", "no element matches " + selector);
+        if (nth >= found.length) throw fail("not_found", selector + " matched " + found.length + " elements, nth " + nth + " is out of range");
+        return found[nth];
+      }
+      throw fail("invalid_args", (label || "target") + " needs ref or selector");
+    }
+    function scope(input) {
+      if (input.ref == null && input.selector == null) return null;
+      return resolve(input);
+    }
+    function within(input) {
+      const value = args.string(input, "within", null);
+      if (value == null) return document.documentElement;
+      if (refs.isRef(value)) return refs.deref(value);
+      const found = dom.queryAll(value, document);
+      if (!found.length) throw fail("not_found", "no element matches " + value);
+      return found[0];
+    }
+    return { resolve, scope, within };
+  })();
+
+  const finder = (() => {
+    const TEST_ATTRIBUTES = ["data-testid", "data-test-id", "data-test", "data-qa", "data-cy"];
+    const CONTROLS = new Set(["input", "select", "textarea"]);
+    function ownTextMatches(el, test) {
+      if (!test(el.textContent || "")) return false;
+      for (const child of Array.from(el.children || [])) if (test(child.textContent || "")) return false;
+      return true;
+    }
+    function labelText(el, styles) {
+      const parts = [];
+      const aria = el.getAttribute("aria-label");
+      if (aria) parts.push(aria);
+      if (el.getAttribute("aria-labelledby")) parts.push(names.accessibleName(el, roles.roleOf(el), styles));
+      for (const label of names.labelsOf(el)) parts.push(label.textContent || "");
+      return parts;
+    }
+    function find(input) {
+      const role = args.string(input, "role", null);
+      const name = args.string(input, "name", null);
+      const textQuery = args.string(input, "text", null);
+      const label = args.string(input, "label", null);
+      const placeholder = args.string(input, "placeholder", null);
+      const testId = args.string(input, "test_id", null);
+      const css = args.string(input, "css", null);
+      const exact = args.flag(input, "exact", false);
+      const limit = Math.max(1, args.number(input, "limit", 10));
+      const includeHidden = args.flag(input, "include_hidden", false);
+      if (role == null && name == null && textQuery == null && label == null && placeholder == null && testId == null && css == null) {
+        throw fail("invalid_args", "find needs at least one of role, name, text, label, placeholder, test_id, css");
+      }
+      const scope = targets.within(input);
+      const styles = new Map();
+      const nameTest = name == null ? null : text.matcher(name, exact);
+      const textTest = textQuery == null ? null : text.matcher(textQuery, exact);
+      const labelTest = label == null ? null : text.matcher(label, exact);
+      const placeholderTest = placeholder == null ? null : text.matcher(placeholder, exact);
+      const candidates = [];
+      if (css != null) for (const el of dom.queryAll(css, scope)) candidates.push(el);
+      else dom.eachElement(scope, (el) => void candidates.push(el));
+      const found = [];
+      for (const el of candidates) {
+        if (dom.own.has(el)) continue;
+        const tag = el.localName;
+        if (tag === "script" || tag === "style" || tag === "head" || tag === "template") continue;
+        const elRole = roles.roleOf(el);
+        if (role != null && elRole !== role.toLowerCase()) continue;
+        if (testId != null && !TEST_ATTRIBUTES.some((attribute) => el.getAttribute(attribute) === testId)) continue;
+        if (placeholderTest && !placeholderTest(el.getAttribute("placeholder") || el.getAttribute("aria-placeholder") || "")) continue;
+        if (labelTest) {
+          const control = CONTROLS.has(tag) || dom.isEditable(el);
+          if (!control || !labelText(el, styles).some((value) => labelTest(value))) continue;
+        }
+        if (textTest && !ownTextMatches(el, textTest)) continue;
+        let accessible = null;
+        if (nameTest) {
+          accessible = names.accessibleName(el, elRole, styles);
+          if (!nameTest(accessible)) continue;
+        }
+        if (!includeHidden && !visibility.isVisible(el, styles)) continue;
+        found.push(el);
+      }
+      const matches = found.slice(0, limit).map((el) => ({ ref: refs.refFor(el), line: snapshot.describe(el) }));
+      return { matches, total: found.length };
+    }
+    return { find };
+  })();
+
+  const input = (() => {
+    const BUTTONS = { left: 0, middle: 1, right: 2 };
+    const BUTTON_MASK = [1, 4, 2];
+    const MODIFIER_NAMES = {
+      shift: "shift", control: "ctrl", ctrl: "ctrl", alt: "alt", option: "alt", meta: "meta", cmd: "meta", command: "meta",
+    };
+    const hovered = new WeakMap();
+    function isMac() {
+      const nav = host.navigator;
+      return !!(nav && /mac|iphone|ipad/i.test(String(nav.platform || nav.userAgent || "")));
+    }
+    function modifiers(list) {
+      const out = { ctrl: false, shift: false, alt: false, meta: false };
+      for (const raw of list || []) {
+        const key = String(raw).toLowerCase();
+        if (key === "controlormeta") out[isMac() ? "meta" : "ctrl"] = true;
+        else if (MODIFIER_NAMES[key]) out[MODIFIER_NAMES[key]] = true;
+        else throw fail("invalid_args", "unknown modifier " + raw);
+      }
+      return out;
+    }
+    function mouseEvent(el, type, x, y, init) {
+      const view = dom.viewOf(el);
+      const pointer = type.startsWith("pointer");
+      const boundary = type === "mouseenter" || type === "mouseleave" || type === "pointerenter" || type === "pointerleave";
+      const Constructor = pointer && typeof view.PointerEvent === "function" ? view.PointerEvent : view.MouseEvent;
+      const mods = init.mods || {};
+      const options = {
+        bubbles: !boundary,
+        cancelable: !boundary,
+        composed: !boundary,
+        view,
+        clientX: x,
+        clientY: y,
+        screenX: x + (view.screenX || 0),
+        screenY: y + (view.screenY || 0),
+        button: init.button || 0,
+        buttons: init.buttons || 0,
+        detail: init.detail || 0,
+        ctrlKey: !!mods.ctrl,
+        shiftKey: !!mods.shift,
+        altKey: !!mods.alt,
+        metaKey: !!mods.meta,
+      };
+      if (pointer) Object.assign(options, { pointerId: 1, pointerType: "mouse", isPrimary: true, width: 1, height: 1, pressure: init.buttons ? 0.5 : 0 });
+      return new Constructor(type, options);
+    }
+    function fire(el, type, x, y, init) {
+      return el.dispatchEvent(mouseEvent(el, type, x, y, init || {}));
+    }
+    function hitAt(doc, x, y) {
+      let hit = doc.elementFromPoint(x, y);
+      while (hit && hit.shadowRoot && typeof hit.shadowRoot.elementFromPoint === "function") {
+        const inner = hit.shadowRoot.elementFromPoint(x, y);
+        if (!inner || inner === hit) break;
+        hit = inner;
+      }
+      return hit;
+    }
+    function hoverTo(target, x, y, mods) {
+      const doc = target.ownerDocument;
+      const previous = hovered.get(doc);
+      if (previous && previous !== target && previous.isConnected) {
+        fire(previous, "pointerout", x, y, { mods });
+        fire(previous, "pointerleave", x, y, { mods });
+        fire(previous, "mouseout", x, y, { mods });
+        fire(previous, "mouseleave", x, y, { mods });
+      }
+      if (previous !== target) {
+        fire(target, "pointerover", x, y, { mods });
+        fire(target, "pointerenter", x, y, { mods });
+        fire(target, "mouseover", x, y, { mods });
+        fire(target, "mouseenter", x, y, { mods });
+      }
+      fire(target, "pointermove", x, y, { mods });
+      fire(target, "mousemove", x, y, { mods });
+      hovered.set(doc, target);
+    }
+    function focusFromClick(target) {
+      for (let node = target; node; node = dom.flatParent(node)) {
+        if (node.nodeType !== ELEMENT_NODE) continue;
+        if (roles.isFocusable(node) && !states.isDisabled(node)) {
+          if (typeof node.focus === "function") node.focus({ preventScroll: true });
+          return;
+        }
+      }
+      const doc = target.ownerDocument;
+      const active = doc && doc.activeElement;
+      if (active && active !== doc.body && typeof active.blur === "function") active.blur();
+    }
+    function pick(el, x, y) {
+      const hit = hitAt(el.ownerDocument, x, y);
+      return hit && dom.contains(el, hit) ? hit : el;
+    }
+    function click(el, x, y, options) {
+      const target = pick(el, x, y);
+      const button = options.button || 0;
+      const mask = BUTTON_MASK[button] || 1;
+      const count = options.count || 1;
+      const mods = options.mods;
+      hoverTo(target, x, y, mods);
+      for (let detail = 1; detail <= count; detail++) {
+        const pointerDown = fire(target, "pointerdown", x, y, { button, buttons: mask, detail, mods });
+        const mouseDown = pointerDown && fire(target, "mousedown", x, y, { button, buttons: mask, detail, mods });
+        if (mouseDown && detail === 1 && button === 0) focusFromClick(target);
+        fire(target, "pointerup", x, y, { button, buttons: 0, detail, mods });
+        if (pointerDown) fire(target, "mouseup", x, y, { button, buttons: 0, detail, mods });
+        if (button === 0) fire(target, "click", x, y, { button, detail, mods });
+        else if (button === 2) fire(target, "contextmenu", x, y, { button, buttons: 0, detail, mods });
+        else fire(target, "auxclick", x, y, { button, detail, mods });
+      }
+      if (count === 2 && button === 0) fire(target, "dblclick", x, y, { button, detail: 2, mods });
+      return target;
+    }
+    const NAMED_KEYS = {
+      Enter: ["Enter", 13], Tab: ["Tab", 9], Escape: ["Escape", 27], Backspace: ["Backspace", 8], Delete: ["Delete", 46],
+      ArrowLeft: ["ArrowLeft", 37], ArrowUp: ["ArrowUp", 38], ArrowRight: ["ArrowRight", 39], ArrowDown: ["ArrowDown", 40],
+      Home: ["Home", 36], End: ["End", 35], PageUp: ["PageUp", 33], PageDown: ["PageDown", 34], Insert: ["Insert", 45],
+      Space: ["Space", 32], Shift: ["ShiftLeft", 16], Control: ["ControlLeft", 17], Alt: ["AltLeft", 18], Meta: ["MetaLeft", 91],
+    };
+    const ALIASES = { esc: "Escape", return: "Enter", del: "Delete", up: "ArrowUp", down: "ArrowDown", left: "ArrowLeft", right: "ArrowRight", space: "Space" };
+    function keyInfo(name) {
+      if (name.length === 1) {
+        const upper = name.toUpperCase();
+        let code = "";
+        if (/[a-z]/i.test(name)) code = "Key" + upper;
+        else if (/[0-9]/.test(name)) code = "Digit" + name;
+        else if (name === " ") code = "Space";
+        const keyCode = /[a-z0-9]/i.test(name) ? upper.charCodeAt(0) : name === " " ? 32 : 0;
+        return { key: name, code, keyCode, printable: true };
+      }
+      const alias = ALIASES[name.toLowerCase()];
+      const canonical = alias || name;
+      if (/^F([1-9]|1[0-2])$/.test(canonical)) return { key: canonical, code: canonical, keyCode: 111 + Number(canonical.slice(1)), printable: false };
+      const named = NAMED_KEYS[canonical];
+      if (!named) throw fail("invalid_args", "unknown key " + name);
+      if (canonical === "Space") return { key: " ", code: "Space", keyCode: 32, printable: true };
+      return { key: canonical, code: named[0], keyCode: named[1], printable: false };
+    }
+    function parseCombo(combo) {
+      const source = String(combo);
+      if (!source) throw fail("invalid_args", "empty key");
+      const pieces = source === "+" ? ["+"] : source.endsWith("++") ? source.slice(0, -2).split("+").concat("+") : source.split("+");
+      const keyName = pieces.pop();
+      const mods = modifiers(pieces);
+      return { info: keyInfo(keyName), mods };
+    }
+    function keyEvent(el, type, info, mods) {
+      const view = dom.viewOf(el);
+      return new view.KeyboardEvent(type, {
+        key: info.key,
+        code: info.code,
+        keyCode: info.keyCode,
+        which: info.keyCode,
+        charCode: type === "keypress" ? info.key.charCodeAt(0) : 0,
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        view,
+        ctrlKey: !!mods.ctrl,
+        shiftKey: !!mods.shift,
+        altKey: !!mods.alt,
+        metaKey: !!mods.meta,
+      });
+    }
+    function inputEvent(el, type, inputType, data) {
+      const view = dom.viewOf(el);
+      const Constructor = typeof view.InputEvent === "function" ? view.InputEvent : view.Event;
+      return new Constructor(type, { bubbles: true, cancelable: type === "beforeinput", composed: true, inputType, data });
+    }
+    function plainEvent(el, type) {
+      const view = dom.viewOf(el);
+      return new view.Event(type, { bubbles: true });
+    }
+    function setNative(el, property, value) {
+      for (let proto = Object.getPrototypeOf(el); proto; proto = Object.getPrototypeOf(proto)) {
+        const descriptor = Object.getOwnPropertyDescriptor(proto, property);
+        if (descriptor && descriptor.set) {
+          descriptor.set.call(el, value);
+          return;
+        }
+      }
+      el[property] = value;
+    }
+    function isTextField(el) {
+      if (el.localName === "textarea") return true;
+      if (el.localName !== "input") return false;
+      const type = (el.getAttribute("type") || "text").toLowerCase();
+      return !["checkbox", "radio", "file", "button", "submit", "reset", "image", "hidden", "range", "color"].includes(type);
+    }
+    function insertText(el, value, inputType) {
+      const current = String(el.value == null ? "" : el.value);
+      let start = null;
+      let end = null;
+      try {
+        start = el.selectionStart;
+        end = el.selectionEnd;
+      } catch (error) {
+        start = null;
+      }
+      if (start == null) {
+        start = current.length;
+        end = current.length;
+      }
+      let insert = value;
+      const limit = Number(el.maxLength);
+      if (limit >= 0 && el.hasAttribute && el.hasAttribute("maxlength")) insert = insert.slice(0, Math.max(0, limit - (current.length - (end - start))));
+      if (!insert && value) return false;
+      try {
+        if (typeof el.setRangeText !== "function") throw fail("unsupported", "no setRangeText");
+        el.setRangeText(insert, start, end, "end");
+      } catch (error) {
+        setNative(el, "value", current.slice(0, start) + insert + current.slice(end));
+      }
+      el.dispatchEvent(inputEvent(el, "input", inputType, insert));
+      return true;
+    }
+    function deleteText(el, forward) {
+      const current = String(el.value == null ? "" : el.value);
+      let start = current.length;
+      let end = current.length;
+      try {
+        if (el.selectionStart != null) {
+          start = el.selectionStart;
+          end = el.selectionEnd;
+        }
+      } catch (error) {
+        start = current.length;
+      }
+      if (start === end) {
+        if (forward) end = Math.min(current.length, end + 1);
+        else start = Math.max(0, start - 1);
+      }
+      if (start === end) return;
+      const inputType = forward ? "deleteContentForward" : "deleteContentBackward";
+      if (!el.dispatchEvent(inputEvent(el, "beforeinput", inputType, null))) return;
+      try {
+        el.setRangeText("", start, end, "end");
+      } catch (error) {
+        setNative(el, "value", current.slice(0, start) + current.slice(end));
+      }
+      el.dispatchEvent(inputEvent(el, "input", inputType, null));
+    }
+    function selectContents(el) {
+      const doc = el.ownerDocument;
+      const selection = doc.getSelection ? doc.getSelection() : null;
+      if (!selection || !doc.createRange) return null;
+      const range = doc.createRange();
+      range.selectNodeContents(el);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      return range;
+    }
+    function fillEditable(el, value) {
+      if (typeof el.focus === "function") el.focus({ preventScroll: true });
+      const range = selectContents(el);
+      const doc = el.ownerDocument;
+      let done = false;
+      try {
+        done = value ? doc.execCommand("insertText", false, value) : doc.execCommand("delete", false);
+      } catch (error) {
+        done = false;
+      }
+      if (!done) {
+        const inputType = value ? "insertText" : "deleteContentBackward";
+        if (!el.dispatchEvent(inputEvent(el, "beforeinput", inputType, value || null))) return;
+        if (range) range.deleteContents();
+        else el.textContent = "";
+        if (value) {
+          const node = doc.createTextNode(value);
+          if (range) range.insertNode(node);
+          else el.appendChild(node);
+        }
+        el.dispatchEvent(inputEvent(el, "input", inputType, value || null));
+      }
+    }
+    function fill(el, value) {
+      if (dom.isEditable(el) && !isTextField(el)) {
+        fillEditable(el, value);
+        return;
+      }
+      if (el.localName === "select") throw fail("invalid_args", "use select for <select> elements");
+      if (el.localName !== "input" && el.localName !== "textarea") throw fail("not_editable", "element is not a text field or contenteditable");
+      const type = (el.getAttribute("type") || "text").toLowerCase();
+      if (["checkbox", "radio"].includes(type)) throw fail("invalid_args", "use check or uncheck for " + type + " inputs");
+      if (type === "file") throw fail("invalid_args", "use upload for file inputs");
+      if (["button", "submit", "reset", "image", "hidden"].includes(type)) throw fail("not_editable", "input type " + type + " cannot be filled");
+      if (typeof el.focus === "function") el.focus({ preventScroll: true });
+      if (isTextField(el) && typeof el.select === "function") attempt(() => el.select());
+      const inputType = value ? "insertReplacementText" : "deleteContentBackward";
+      if (!el.dispatchEvent(inputEvent(el, "beforeinput", inputType, value || null))) return;
+      setNative(el, "value", value);
+      if (value && String(el.value) !== value && type !== "email" && type !== "password") {
+        if (type === "number" || type === "date" || type === "time" || type === "datetime-local" || type === "month" || type === "week" || type === "color" || type === "range") {
+          throw fail("invalid_args", "input type " + type + " rejected value " + JSON.stringify(value));
+        }
+      }
+      el.dispatchEvent(inputEvent(el, "input", inputType, value || null));
+      el.dispatchEvent(plainEvent(el, "change"));
+    }
+    function typeChar(el, ch) {
+      if (ch === "\n") {
+        press(el, "Enter");
+        return;
+      }
+      const info = ch.length === 1 ? keyInfo(ch) : { key: ch, code: "", keyCode: 0, printable: true };
+      const mods = { shift: ch !== ch.toLowerCase() };
+      if (!el.dispatchEvent(keyEvent(el, "keydown", info, mods))) {
+        el.dispatchEvent(keyEvent(el, "keyup", info, mods));
+        return;
+      }
+      el.dispatchEvent(keyEvent(el, "keypress", info, mods));
+      const editable = dom.isEditable(el) && !isTextField(el);
+      if (el.dispatchEvent(inputEvent(el, "beforeinput", "insertText", ch))) {
+        if (editable) {
+          let done = false;
+          try {
+            done = el.ownerDocument.execCommand("insertText", false, ch);
+          } catch (error) {
+            done = false;
+          }
+          if (!done) {
+            el.appendChild(el.ownerDocument.createTextNode(ch));
+            el.dispatchEvent(inputEvent(el, "input", "insertText", ch));
+          }
+        } else if (isTextField(el)) insertText(el, ch, "insertText");
+      }
+      el.dispatchEvent(keyEvent(el, "keyup", info, mods));
+    }
+    function tabbables(doc) {
+      const list = [];
+      const styles = new Map();
+      dom.eachElement(doc.documentElement, (el) => {
+        if (!roles.isFocusable(el) || states.isDisabled(el)) return;
+        const index = Number(el.getAttribute("tabindex") || (el.tabIndex == null ? 0 : el.tabIndex));
+        if (index < 0) return;
+        if (!visibility.isVisible(el, styles)) return;
+        list.push({ el, index });
+      });
+      const positive = list.filter((item) => item.index > 0).sort((a, b) => a.index - b.index);
+      return positive.concat(list.filter((item) => item.index === 0)).map((item) => item.el);
+    }
+    function moveFocus(el, backwards) {
+      const doc = el.ownerDocument;
+      const list = tabbables(doc);
+      if (!list.length) return;
+      const index = list.indexOf(el);
+      const next = index === -1 ? list[0] : list[(index + (backwards ? -1 : 1) + list.length) % list.length];
+      next.focus({ preventScroll: false });
+    }
+    function implicitSubmit(el) {
+      const form = el.form;
+      if (!form) return false;
+      const submitter = Array.from(form.elements || []).find((item) => (item.type === "submit" || item.type === "image" || (item.localName === "button" && !item.getAttribute("type"))) && !item.disabled);
+      if (submitter) {
+        submitter.click();
+        return true;
+      }
+      const fields = Array.from(form.elements || []).filter((item) => isTextField(item) && item.localName === "input");
+      if (fields.length !== 1) return false;
+      if (typeof form.requestSubmit === "function") form.requestSubmit();
+      else if (form.dispatchEvent(new (dom.viewOf(el).Event)("submit", { bubbles: true, cancelable: true }))) form.submit();
+      return true;
+    }
+    function emulate(el, info, mods) {
+      const key = info.key;
+      const text = isTextField(el);
+      const editable = dom.isEditable(el) && !text;
+      if ((mods.ctrl || mods.meta) && key.toLowerCase() === "a") {
+        if (text && typeof el.select === "function") el.select();
+        else if (editable) selectContents(el);
+        return;
+      }
+      if (mods.ctrl || mods.meta || mods.alt) return;
+      const role = roles.roleOf(el);
+      if (key === "Enter") {
+        if (el.localName === "textarea") insertText(el, "\n", "insertLineBreak");
+        else if (editable) el.ownerDocument.execCommand("insertParagraph", false);
+        else if (el.localName === "input" && text) implicitSubmit(el);
+        else if (role === "button" || role === "link" || role === "checkbox" || role === "menuitem" || role === "tab" || role === "option") el.click();
+        return;
+      }
+      if (key === " ") {
+        if (text) insertText(el, " ", "insertText");
+        else if (editable) el.ownerDocument.execCommand("insertText", false, " ");
+        else if (role === "button" || role === "checkbox" || role === "switch" || role === "radio") el.click();
+        return;
+      }
+      if (key === "Tab") {
+        moveFocus(el, !!mods.shift);
+        return;
+      }
+      if (key === "Backspace" || key === "Delete") {
+        if (text) deleteText(el, key === "Delete");
+        else if (editable) el.ownerDocument.execCommand(key === "Delete" ? "forwardDelete" : "delete", false);
+        return;
+      }
+      if (text && (key === "ArrowLeft" || key === "ArrowRight" || key === "Home" || key === "End")) {
+        try {
+          const length = String(el.value).length;
+          const at = key === "Home" ? 0 : key === "End" ? length : Math.max(0, Math.min(length, el.selectionStart + (key === "ArrowLeft" ? -1 : 1)));
+          el.setSelectionRange(at, at);
+        } catch (error) {
+          return;
+        }
+        return;
+      }
+      if (el.localName === "select" && (key === "ArrowDown" || key === "ArrowUp")) {
+        const next = el.selectedIndex + (key === "ArrowDown" ? 1 : -1);
+        if (next >= 0 && next < el.options.length) {
+          el.selectedIndex = next;
+          el.dispatchEvent(plainEvent(el, "input"));
+          el.dispatchEvent(plainEvent(el, "change"));
+        }
+        return;
+      }
+      if (info.printable && key.length === 1) {
+        if (text) insertText(el, key, "insertText");
+        else if (editable) el.ownerDocument.execCommand("insertText", false, key);
+      }
+    }
+    function press(el, combo) {
+      const parsed = parseCombo(combo);
+      const info = parsed.info;
+      const mods = parsed.mods;
+      const allowed = el.dispatchEvent(keyEvent(el, "keydown", info, mods));
+      if (allowed && info.printable && !mods.ctrl && !mods.meta) {
+        el.dispatchEvent(keyEvent(el, "keypress", info, mods));
+        if (el.dispatchEvent(inputEvent(el, "beforeinput", "insertText", info.key))) emulate(el, info, mods);
+      } else if (allowed) emulate(el, info, mods);
+      el.dispatchEvent(keyEvent(el, "keyup", info, mods));
+    }
+    return { BUTTONS, modifiers, fire, hitAt, hoverTo, click, fill, typeChar, press, parseCombo, keyInfo, inputEvent, plainEvent, setNative, isTextField, focusFromClick };
+  })();
+
+  const actionability = (() => {
+    const BACKOFF = [0, 20, 50, 100, 100, 250, 500];
+    function rectKey(rect) {
+      return [rect.left, rect.top, rect.width, rect.height].map((value) => Math.round(value * 10)).join(",");
+    }
+    function actionPoint(el, position) {
+      const rect = el.getBoundingClientRect();
+      if (position) return { x: rect.left + position.x, y: rect.top + position.y };
+      const view = dom.viewOf(el);
+      const rects = el.getClientRects ? Array.from(el.getClientRects()) : [rect];
+      const width = view.innerWidth || Infinity;
+      const height = view.innerHeight || Infinity;
+      const box = rects.find((item) => item.width > 0 && item.height > 0 && item.right > 0 && item.bottom > 0 && item.left < width && item.top < height) || rect;
+      return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    }
+    function outside(el, point) {
+      const view = dom.viewOf(el);
+      return point.x < 0 || point.y < 0 || point.x > (view.innerWidth || 0) || point.y > (view.innerHeight || 0);
+    }
+    function scrollIntoView(el) {
+      try {
+        el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+      } catch (error) {
+        el.scrollIntoView({ block: "center", inline: "center" });
+      }
+    }
+    function labelTarget(el, styles) {
+      for (const label of names.labelsOf(el)) if (visibility.isVisible(label, styles)) return label;
+      return null;
+    }
+    function hitCheck(el, point) {
+      const hit = input.hitAt(el.ownerDocument, point.x, point.y);
+      if (!hit) return { ok: false, code: "not_visible", message: "nothing at the action point, element may be off screen" };
+      if (dom.contains(el, hit)) return { ok: true };
+      for (let node = hit; node; node = dom.flatParent(node)) {
+        if (node.localName === "label" && names.labelsOf(el).indexOf(node) !== -1) return { ok: true };
+      }
+      return { ok: false, code: "covered", message: "covered by " + snapshot.describe(snapshot.meaningful(hit)) + " at (" + Math.round(point.x) + "," + Math.round(point.y) + ")" };
+    }
+    async function check(el, needs, options) {
+      if (!el.isConnected) return { ok: false, code: "detached", message: "element is detached" };
+      const styles = new Map();
+      let target = el;
+      if (needs.visible && !visibility.isVisible(el, styles)) {
+        const label = needs.label ? labelTarget(el, styles) : null;
+        if (!label) return { ok: false, code: "not_visible", message: snapshot.describe(el) + " is not visible" };
+        target = label;
+      }
+      if (needs.enabled && states.isDisabled(el)) return { ok: false, code: "not_enabled", message: snapshot.describe(el) + " is disabled" };
+      if (needs.editable) {
+        const editable = input.isTextField(el) || dom.isEditable(el) || el.localName === "select";
+        if (!editable) return { ok: false, code: "not_editable", message: snapshot.describe(el) + " is not editable" };
+        if (states.isReadOnly(el)) return { ok: false, code: "not_editable", message: snapshot.describe(el) + " is read-only" };
+      }
+      if (!needs.point) return { ok: true, target, point: null };
+      let point = actionPoint(target, options.position);
+      if (outside(target, point)) {
+        scrollIntoView(target);
+        point = actionPoint(target, options.position);
+      }
+      if (needs.stable) {
+        const before = rectKey(target.getBoundingClientRect());
+        await clock.frame();
+        if (!target.isConnected) return { ok: false, code: "detached", message: "element was removed" };
+        if (rectKey(target.getBoundingClientRect()) !== before) return { ok: false, code: "not_stable", message: snapshot.describe(el) + " is still moving" };
+        point = actionPoint(target, options.position);
+      }
+      if (needs.hit) {
+        const hit = hitCheck(target, point);
+        if (!hit.ok) return hit;
+      }
+      return { ok: true, target, point };
+    }
+    async function wait(source, needs) {
+      const timeout = Math.max(0, args.number(source, "timeout_ms", ACTION_TIMEOUT));
+      const force = args.flag(source, "force", false);
+      const position = source.position == null ? null : args.object(source.position, "position");
+      if (position && (typeof position.x !== "number" || typeof position.y !== "number")) throw fail("invalid_args", "position needs numeric x and y");
+      const started = clock.now();
+      let last = null;
+      for (let attempt = 0; ; attempt++) {
+        let el = null;
+        try {
+          el = targets.resolve(source);
+          if (force) {
+            if (!needs.point) return { el, target: el, point: null };
+            const point = actionPoint(el, position);
+            if (outside(el, point)) scrollIntoView(el);
+            return { el, target: el, point: actionPoint(el, position) };
+          }
+          const result = await check(el, needs, { position });
+          if (result.ok) return { el, target: result.target, point: result.point };
+          last = result;
+        } catch (error) {
+          const normalized = errors.normalize(error, "internal");
+          if (normalized.code === "invalid_args") throw normalized;
+          if (normalized.code === "not_found" && source.ref != null) throw normalized;
+          last = normalized;
+        }
+        if (clock.now() - started >= timeout) throw fail(last.code, last.message);
+        await clock.sleep(BACKOFF[Math.min(attempt, BACKOFF.length - 1)]);
+      }
+    }
+    return { wait, actionPoint, scrollIntoView };
+  })();
+
+  const geometry = (() => {
+    function rectOf(el) {
+      const rect = el.getBoundingClientRect();
+      const offset = dom.frameOffset(dom.docOf(el));
+      return { x: rect.left + offset.x, y: rect.top + offset.y, width: rect.width, height: rect.height };
+    }
+    function pointOf(el, point) {
+      const offset = dom.frameOffset(dom.docOf(el));
+      return { x: point.x + offset.x, y: point.y + offset.y };
+    }
+    function viewportInfo(doc) {
+      const view = dom.topView(doc);
+      return { dpr: view.devicePixelRatio || 1, scroll: { x: view.scrollX || 0, y: view.scrollY || 0 }, viewport: { width: view.innerWidth || 0, height: view.innerHeight || 0 } };
+    }
+    return { rectOf, pointOf, viewportInfo };
+  })();
+
+  const telemetry = (() => {
+    const consoleLog = [];
+    const requests = new Map();
+    const dialogs = [];
+    let consoleSequence = 0;
+    let droppedConsole = 0;
+    let droppedNetwork = 0;
+    let lastActivity = 0;
+    let observer = null;
+    let policy = { mode: "native", prompt_text: null };
+    function control(message) {
+      if (!channel || typeof document === "undefined") return;
+      try {
+        document.dispatchEvent(new CustomEvent(channel + ":control", { detail: JSON.stringify(message) }));
+      } catch (error) {
+        return;
+      }
+    }
+    function receive(record) {
+      if (!record || typeof record !== "object") return;
+      if (record.k === "hello") {
+        control({ type: "hello" });
+        if (policy.mode !== "native") control({ type: "dialogs", policy });
+        return;
+      }
+      if (record.k === "console") {
+        consoleLog.push({ seq: ++consoleSequence, level: String(record.level), text: String(record.text), t: record.t, source: record.source || null, line: record.line || null, stack: record.stack || null });
+        if (consoleLog.length > LOG_LIMIT) {
+          consoleLog.shift();
+          droppedConsole++;
+        }
+        return;
+      }
+      if (record.k === "req") {
+        lastActivity = clock.now();
+        requests.set(record.id, { id: record.id, type: record.type, method: record.method, url: record.url, status: null, start: record.t, end: null, duration_ms: null, size: null, error: null });
+        if (requests.size > LOG_LIMIT) {
+          requests.delete(requests.keys().next().value);
+          droppedNetwork++;
+        }
+        return;
+      }
+      if (record.k === "res" || record.k === "fail") {
+        lastActivity = clock.now();
+        const entry = requests.get(record.id);
+        if (!entry) return;
+        entry.end = record.t;
+        entry.duration_ms = Math.max(0, record.t - entry.start);
+        if (record.k === "res") {
+          entry.status = record.status;
+          entry.size = record.size;
+        } else entry.error = record.error || "failed";
+        return;
+      }
+      if (record.k === "dialog") {
+        dialogs.push({ kind: record.kind, message: record.message, default: record.default == null ? null : record.default, mode: record.mode, result: record.result === undefined ? null : record.result, t: record.t });
+        if (dialogs.length > 100) dialogs.shift();
+      }
+    }
+    function onEvent(event) {
+      let record;
+      try {
+        record = JSON.parse(String(event.detail));
+      } catch (error) {
+        return;
+      }
+      receive(record);
+    }
+    function install() {
+      if (!channel || typeof document === "undefined" || typeof document.addEventListener !== "function") return;
+      document.addEventListener(channel, onEvent, true);
+      control({ type: "hello" });
+    }
+    function inflight() {
+      const now = Date.now();
+      let count = 0;
+      for (const entry of requests.values()) if (entry.end == null && now - entry.start < 10000) count++;
+      return count;
+    }
+    function watchResources() {
+      if (observer || typeof host.PerformanceObserver !== "function") return;
+      try {
+        observer = new PerformanceObserver(() => (lastActivity = clock.now()));
+        observer.observe({ type: "resource", buffered: false });
+      } catch (error) {
+        observer = null;
+      }
+    }
+    function quietFor() {
+      return clock.now() - lastActivity;
+    }
+    function readConsole(source) {
+      const level = args.string(source, "level", null);
+      const since = args.number(source, "since", 0);
+      const limit = Math.max(1, args.number(source, "limit", 200));
+      const contains = args.string(source, "filter", null);
+      const order = { debug: 0, log: 1, info: 1, trace: 1, warn: 2, error: 3, pageerror: 3 };
+      let entries = consoleLog.filter((entry) => entry.seq > since);
+      if (level) entries = entries.filter((entry) => (order[entry.level] == null ? 1 : order[entry.level]) >= (order[level] == null ? 1 : order[level]));
+      if (contains) entries = entries.filter((entry) => entry.text.includes(contains));
+      const total = entries.length;
+      entries = entries.slice(-limit);
+      const result = { entries, total, dropped: droppedConsole, last: consoleSequence };
+      if (args.flag(source, "clear", false)) {
+        consoleLog.length = 0;
+        droppedConsole = 0;
+      }
+      return result;
+    }
+    function readNetwork(source) {
+      const since = args.number(source, "since", 0);
+      const limit = Math.max(1, args.number(source, "limit", 200));
+      const contains = args.string(source, "filter", null);
+      const failedOnly = args.flag(source, "failed_only", false);
+      let entries = Array.from(requests.values()).filter((entry) => entry.id > since);
+      if (contains) entries = entries.filter((entry) => entry.url.includes(contains));
+      if (failedOnly) entries = entries.filter((entry) => entry.error || (entry.status != null && entry.status >= 400));
+      const total = entries.length;
+      const result = { entries: entries.slice(-limit).map((entry) => Object.assign({}, entry, { pending: entry.end == null })), total, inflight: inflight(), dropped: droppedNetwork };
+      if (args.flag(source, "clear", false)) {
+        for (const [id, entry] of requests) if (entry.end != null) requests.delete(id);
+        droppedNetwork = 0;
+      }
+      return result;
+    }
+    function dialogOp(source) {
+      const mode = args.string(source, "policy", null);
+      if (mode != null) {
+        if (mode !== "native" && mode !== "accept" && mode !== "dismiss") throw fail("invalid_args", "policy must be native, accept or dismiss");
+        policy = { mode, prompt_text: args.string(source, "prompt_text", null) };
+        control({ type: "dialogs", policy });
+      }
+      const result = { policy: policy.mode, prompt_text: policy.prompt_text, history: dialogs.slice() };
+      if (args.flag(source, "clear", false)) dialogs.length = 0;
+      return result;
+    }
+    return { install, receive, inflight, watchResources, quietFor, readConsole, readNetwork, dialogOp };
+  })();
+
+  const waiting = (() => {
+    function elementState(el, state, styles) {
+      if (state === "attached") return !!el;
+      if (state === "detached") return !el;
+      if (state === "hidden") return !el || !visibility.isVisible(el, styles);
+      if (state === "enabled") return !!el && !states.isDisabled(el);
+      if (state === "disabled") return !!el && states.isDisabled(el);
+      return !!el && visibility.isVisible(el, styles);
+    }
+    function lookup(source) {
+      try {
+        return targets.resolve(source);
+      } catch (error) {
+        const normalized = errors.normalize(error, "internal");
+        if (normalized.code === "invalid_args") throw normalized;
+        return null;
+      }
+    }
+    function textPresent(doc, test, styles) {
+      const root = doc.body || doc.documentElement;
+      if (!root || !test(root.textContent || "")) return null;
+      let found = null;
+      dom.eachElement(root, (el) => {
+        if (found) return false;
+        if (el.localName === "script" || el.localName === "style") return;
+        for (const child of Array.from(el.childNodes || [])) {
+          if (child.nodeType === TEXT_NODE && test(child.data) && visibility.isVisible(el, styles)) {
+            found = el;
+            return false;
+          }
+        }
+        if (test(el.textContent || "") && !Array.from(el.children || []).some((child) => test(child.textContent || "")) && visibility.isVisible(el, styles)) found = el;
+      });
+      return found;
+    }
+    function conditions(source) {
+      const list = [];
+      const state = args.string(source, "state", null);
+      if (state != null && !["attached", "detached", "visible", "hidden", "enabled", "disabled"].includes(state)) throw fail("invalid_args", "unknown state " + state);
+      if (source.ref != null || source.selector != null) {
+        const wanted = state || "visible";
+        list.push({
+          label: (source.ref || source.selector) + " " + wanted,
+          test: (styles) => {
+            const el = lookup(source);
+            return elementState(el, wanted, styles) ? { ref: el ? refs.refFor(el) : null } : null;
+          },
+        });
+      }
+      const wantedText = args.string(source, "text", null);
+      if (wantedText != null) {
+        const test = text.matcher(wantedText, false);
+        list.push({
+          label: "text " + JSON.stringify(wantedText),
+          test: (styles) => {
+            const el = textPresent(document, test, styles);
+            return el ? { ref: refs.refFor(el) } : null;
+          },
+        });
+      }
+      const goneText = args.string(source, "text_gone", null);
+      if (goneText != null) {
+        const test = text.matcher(goneText, false);
+        list.push({ label: "text gone " + JSON.stringify(goneText), test: (styles) => (textPresent(document, test, styles) ? null : {}) });
+      }
+      const url = args.string(source, "url", null);
+      if (url != null) {
+        const test = text.globMatcher(url);
+        list.push({ label: "url " + url, test: () => (test(String(location.href)) ? { url: String(location.href) } : null) });
+      }
+      const load = args.string(source, "load", null);
+      if (load != null) {
+        if (load !== "domcontentloaded" && load !== "load") throw fail("invalid_args", "load must be domcontentloaded or load");
+        list.push({ label: "load " + load, test: () => ((load === "load" ? document.readyState === "complete" : document.readyState !== "loading") ? {} : null) });
+      }
+      if (args.flag(source, "network_idle", false)) {
+        const idle = Math.max(0, args.number(source, "idle_ms", 500));
+        telemetry.watchResources();
+        list.push({
+          label: "network idle " + idle + "ms",
+          test: () => (document.readyState === "complete" && telemetry.inflight() === 0 && telemetry.quietFor() >= idle ? {} : null),
+        });
+      }
+      const expression = args.string(source, "function", null);
+      if (expression != null) {
+        let predicate;
+        try {
+          predicate = new Function("return (" + expression + ")");
+        } catch (error) {
+          throw fail("invalid_args", "function does not compile: " + error.message);
+        }
+        list.push({ label: "function", test: () => (predicate() ? {} : null) });
+      }
+      if (!list.length) {
+        const ms = args.number(source, "ms", null);
+        if (ms == null) throw fail("invalid_args", "wait needs ref, selector, text, text_gone, url, load, network_idle, function or ms");
+        list.push({ label: "time", delay: ms });
+      }
+      return list;
+    }
+    function wait(source) {
+      const list = conditions(source);
+      const started = clock.now();
+      if (list.length === 1 && list[0].delay != null) return clock.sleep(list[0].delay).then(() => ({ elapsed_ms: Math.round(clock.now() - started) }));
+      const timeout = Math.max(0, args.number(source, "timeout_ms", WAIT_TIMEOUT));
+      return new Promise((resolve, reject) => {
+        let observer = null;
+        let interval = null;
+        let timer = null;
+        let finished = false;
+        let pending = list.map((item) => item.label);
+        const finish = (value, error) => {
+          if (finished) return;
+          finished = true;
+          if (observer) observer.disconnect();
+          clearInterval(interval);
+          clearTimeout(timer);
+          if (error) reject(error);
+          else resolve(value);
+        };
+        const evaluate = () => {
+          if (finished) return;
+          const styles = new Map();
+          const merged = { elapsed_ms: 0 };
+          const missing = [];
+          try {
+            for (const item of list) {
+              const outcome = item.test(styles);
+              if (!outcome) missing.push(item.label);
+              else Object.assign(merged, outcome);
+            }
+          } catch (error) {
+            finish(null, errors.normalize(error, "internal"));
+            return;
+          }
+          pending = missing;
+          if (!missing.length) {
+            merged.elapsed_ms = Math.round(clock.now() - started);
+            finish(merged, null);
+          }
+        };
+        if (typeof host.MutationObserver === "function" && document.documentElement) {
+          observer = new MutationObserver(evaluate);
+          observer.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+        }
+        interval = setInterval(evaluate, 100);
+        timer = setTimeout(() => finish(null, fail("timeout", "waited " + timeout + "ms for " + pending.join(", "))), timeout);
+        evaluate();
+      });
+    }
+    return { wait };
+  })();
+
+  const markdown = (() => {
+    const SKIP = new Set(["script", "style", "noscript", "template", "svg", "canvas", "head", "meta", "link", "title", "object", "embed", "audio", "video", "map"]);
+    const CLEAN = new Set(["nav", "aside", "footer", "form", "button", "input", "select", "textarea", "dialog", "menu"]);
+    const SPACED = new Set(["label", "button", "input", "select", "textarea", "img"]);
+    const POSITIVE = /article|body|content|entry|hentry|main|page|post|text|blog|story/i;
+    const NEGATIVE = /comment|footer|footnote|masthead|nav|related|share|sidebar|sponsor|ad-|advert|promo|cookie|banner|modal|menu|social|subscribe|newsletter|breadcrumb/i;
+    function hidden(el, styles) {
+      return visibility.hiddenSubtree(el, styles) || visibility.hiddenSelf(el, styles);
+    }
+    function textLength(el) {
+      return norm(el.textContent).length;
+    }
+    function linkDensity(el) {
+      const total = textLength(el);
+      if (!total) return 0;
+      let links = 0;
+      for (const link of Array.from(el.querySelectorAll("a"))) links += textLength(link);
+      return links / total;
+    }
+    function classWeight(el) {
+      let weight = 0;
+      const hint = (el.getAttribute("class") || "") + " " + (el.getAttribute("id") || "");
+      if (!hint.trim()) return 0;
+      if (NEGATIVE.test(hint)) weight -= 25;
+      if (POSITIVE.test(hint)) weight += 25;
+      return weight;
+    }
+    function baseScore(el) {
+      const tag = el.localName;
+      if (tag === "div" || tag === "article" || tag === "main" || tag === "section") return 5;
+      if (tag === "pre" || tag === "td" || tag === "blockquote") return 3;
+      if (tag === "form" || tag === "ol" || tag === "ul" || tag === "dl" || tag === "li") return -3;
+      if (/^h[1-6]$/.test(tag) || tag === "th") return -5;
+      return 0;
+    }
+    function score(doc) {
+      const body = doc.body || doc.documentElement;
+      const scores = new Map();
+      const credit = (el, amount) => {
+        if (!el || el.nodeType !== ELEMENT_NODE) return;
+        if (!scores.has(el)) scores.set(el, baseScore(el) + classWeight(el));
+        scores.set(el, scores.get(el) + amount);
+      };
+      for (const block of Array.from(body.querySelectorAll("p, pre, td, li, blockquote"))) {
+        const content = norm(block.textContent);
+        if (content.length < 25) continue;
+        const points = 1 + content.split(",").length - 1 + Math.min(Math.floor(content.length / 100), 3);
+        credit(block.parentElement, points);
+        if (block.parentElement) credit(block.parentElement.parentElement, points / 2);
+      }
+      let best = null;
+      let bestScore = 0;
+      for (const [el, value] of scores) {
+        const adjusted = value * (1 - linkDensity(el));
+        scores.set(el, adjusted);
+        if (adjusted > bestScore) {
+          best = el;
+          bestScore = adjusted;
+        }
+      }
+      if (!best) return [body];
+      const parent = best.parentElement;
+      if (!parent) return [best];
+      const threshold = Math.max(10, bestScore * 0.2);
+      const chosen = [];
+      for (const sibling of Array.from(parent.children)) {
+        if (sibling === best) chosen.push(sibling);
+        else if (scores.has(sibling) && scores.get(sibling) >= threshold && !NEGATIVE.test((sibling.getAttribute("class") || "") + " " + (sibling.getAttribute("id") || ""))) chosen.push(sibling);
+      }
+      return chosen;
+    }
+    function mainContent(doc, styles) {
+      const body = doc.body || doc.documentElement;
+      const articles = Array.from(body.querySelectorAll("article")).filter((el) => !hidden(el, styles));
+      if (articles.length === 1 && textLength(articles[0]) >= 200) return [articles[0]];
+      for (const selector of ["[itemprop=articleBody]", "main", "[role=main]"]) {
+        const found = Array.from(body.querySelectorAll(selector)).filter((el) => !hidden(el, styles));
+        if (found.length === 1 && textLength(found[0]) >= 200) return [found[0]];
+      }
+      return score(doc);
+    }
+    function shortUrl(raw, base) {
+      if (!raw) return "";
+      try {
+        const url = new URL(raw, base);
+        const page = new URL(base);
+        if (url.origin === page.origin) return url.pathname + url.search + url.hash;
+        return url.href;
+      } catch (error) {
+        return raw;
+      }
+    }
+    function writer() {
+      const parts = [];
+      let last = "\n";
+      let pendingSpace = false;
+      const push = (piece) => {
+        parts.push(piece);
+        last = piece[piece.length - 1];
+      };
+      const trailingNewlines = () => {
+        let count = 0;
+        for (let index = parts.length - 1; index >= 0; index--) {
+          const piece = parts[index];
+          let at = piece.length - 1;
+          while (at >= 0 && piece[at] === "\n") {
+            count++;
+            at--;
+          }
+          if (at >= 0) return count;
+        }
+        return count;
+      };
+      return {
+        text(value) {
+          let piece = value.replace(/\s+/g, " ");
+          if (!piece) return;
+          if (piece[0] === " ") {
+            pendingSpace = true;
+            piece = piece.slice(1);
+          }
+          if (!piece) return;
+          const trailing = piece.endsWith(" ");
+          if (trailing) piece = piece.slice(0, -1);
+          if (pendingSpace && last !== "\n" && last !== " ") push(" ");
+          push(piece);
+          pendingSpace = trailing;
+        },
+        raw(value) {
+          if (!value) return;
+          if (pendingSpace && last !== "\n" && last !== " " && value[0] !== "\n") push(" ");
+          pendingSpace = false;
+          push(value);
+        },
+        space() {
+          pendingSpace = true;
+        },
+        newline(count) {
+          pendingSpace = false;
+          while (parts.length) {
+            const piece = parts[parts.length - 1];
+            const trimmed = piece.replace(/[ \t]+$/, "");
+            if (trimmed === piece) break;
+            if (trimmed) {
+              parts[parts.length - 1] = trimmed;
+              break;
+            }
+            parts.pop();
+          }
+          if (!parts.length) {
+            last = "\n";
+            return;
+          }
+          const have = trailingNewlines();
+          if (count > have) push("\n".repeat(count - have));
+          last = "\n";
+        },
+        toString() {
+          return parts.join("");
+        },
+      };
+    }
+    function inline(el, ctx) {
+      const out = writer();
+      walk(el, out, ctx);
+      return norm(out.toString().replace(/\n+/g, " "));
+    }
+    function escapeCell(value) {
+      return value.replace(/\|/g, "\\|");
+    }
+    function table(el, ctx) {
+      const rows = [];
+      let headerRow = null;
+      for (const row of Array.from(el.querySelectorAll("tr"))) {
+        let owner = row.parentElement;
+        while (owner && owner.localName !== "table") owner = owner.parentElement;
+        if (owner !== el) continue;
+        const cells = Array.from(row.children).filter((cell) => cell.localName === "td" || cell.localName === "th");
+        if (!cells.length) continue;
+        const values = cells.map((cell) => escapeCell(inline(cell, ctx)));
+        const isHeader = cells.every((cell) => cell.localName === "th") || (row.parentElement && row.parentElement.localName === "thead");
+        if (isHeader && !headerRow && !rows.length) headerRow = values;
+        else rows.push(values);
+      }
+      if (!headerRow && !rows.length) return "";
+      const header = headerRow || rows.shift();
+      const width = Math.max(header.length, ...rows.map((row) => row.length));
+      const pad = (row) => row.concat(Array(Math.max(0, width - row.length)).fill(""));
+      const lines = ["| " + pad(header).join(" | ") + " |", "|" + Array(width).fill(" --- ").join("|") + "|"];
+      for (const row of rows) lines.push("| " + pad(row).join(" | ") + " |");
+      return lines.join("\n");
+    }
+    function list(el, out, ctx, ordered) {
+      let index = Number(el.getAttribute("start")) || 1;
+      const indent = "  ".repeat(ctx.depth);
+      for (const item of dom.flatChildren(el)) {
+        if (item.nodeType !== ELEMENT_NODE || item.localName !== "li" || hidden(item, ctx.styles)) continue;
+        out.newline(1);
+        out.raw(indent + (ordered ? index++ + ". " : "- "));
+        walk(item, out, Object.assign({}, ctx, { depth: ctx.depth + 1 }));
+      }
+      out.newline(ctx.depth ? 1 : 2);
+    }
+    function walk(node, out, ctx) {
+      for (const child of dom.flatChildren(node)) {
+        if (child.nodeType === TEXT_NODE) {
+          out.text(child.data);
+          continue;
+        }
+        if (child.nodeType !== ELEMENT_NODE) continue;
+        const tag = child.localName;
+        if (SKIP.has(tag) || dom.own.has(child) || hidden(child, ctx.styles)) continue;
+        if (ctx.clean && CLEAN.has(tag)) continue;
+        if (ctx.clean && child.getAttribute("role") === "navigation") continue;
+        const heading = /^h([1-6])$/.exec(tag);
+        if (heading) {
+          const content = inline(child, ctx);
+          if (content) {
+            out.newline(2);
+            out.raw("#".repeat(Number(heading[1])) + " " + content);
+            out.newline(2);
+          }
+        } else if (tag === "br") out.newline(1);
+        else if (tag === "hr") {
+          out.newline(2);
+          out.raw("---");
+          out.newline(2);
+        } else if (tag === "a") {
+          const content = inline(child, ctx);
+          const href = child.getAttribute("href");
+          if (!content) continue;
+          if (!href || /^\s*javascript:/i.test(href)) out.text(content);
+          else out.raw("[" + content + "](" + (ctx.refs ? refs.refFor(child) : shortUrl(href, ctx.base)) + ")");
+        } else if (tag === "strong" || tag === "b") {
+          const content = inline(child, ctx);
+          if (content) out.raw("**" + content + "**");
+        } else if (tag === "em" || tag === "i") {
+          const content = inline(child, ctx);
+          if (content) out.raw("_" + content + "_");
+        } else if (tag === "del" || tag === "s") {
+          const content = inline(child, ctx);
+          if (content) out.raw("~~" + content + "~~");
+        } else if (tag === "code") {
+          const content = (child.textContent || "").replace(/\s+/g, " ").trim();
+          if (content) out.raw("`" + content.replace(/`/g, "'") + "`");
+        } else if (tag === "pre") {
+          const codeChild = Array.from(child.children || []).find((item) => item.localName === "code");
+          const classes = ((codeChild && codeChild.getAttribute("class")) || child.getAttribute("class") || "").split(/\s+/);
+          const language = (classes.find((name) => name.startsWith("language-")) || "").slice(9);
+          out.newline(2);
+          out.raw("```" + language + "\n" + String(child.textContent || "").replace(/\n+$/, "") + "\n```");
+          out.newline(2);
+        } else if (tag === "ul" || tag === "ol") {
+          if (!ctx.depth) out.newline(2);
+          list(child, out, ctx, tag === "ol");
+        } else if (tag === "blockquote") {
+          const inner = writer();
+          walk(child, inner, ctx);
+          const content = inner.toString().trim();
+          if (content) {
+            out.newline(2);
+            out.raw(content.split("\n").map((line) => (line ? "> " + line : ">")).join("\n"));
+            out.newline(2);
+          }
+        } else if (tag === "table") {
+          const rendered = table(child, ctx);
+          if (rendered) {
+            out.newline(2);
+            out.raw(rendered);
+            out.newline(2);
+          }
+        } else if (tag === "img") {
+          const alt = norm(child.getAttribute("alt"));
+          if (ctx.images && alt) out.raw("![" + alt + "](" + shortUrl(child.getAttribute("src") || "", ctx.base) + ")");
+        } else if (tag === "dt") {
+          const content = inline(child, ctx);
+          if (content) {
+            out.newline(1);
+            out.raw("**" + content + "**");
+            out.newline(1);
+          }
+        } else if (tag === "dd") {
+          out.newline(1);
+          out.raw(": ");
+          walk(child, out, ctx);
+          out.newline(1);
+        } else if (tag === "iframe" || tag === "frame") {
+          const inner = dom.frameDocument(child);
+          if (inner && inner.body) {
+            out.newline(2);
+            walk(inner.body, out, Object.assign({}, ctx, { base: inner.baseURI }));
+            out.newline(2);
+          } else {
+            const title = norm(child.getAttribute("title")) || "untitled";
+            let origin = "";
+            try {
+              origin = new URL(child.getAttribute("src") || "", ctx.base).host;
+            } catch (error) {
+              origin = "";
+            }
+            out.newline(2);
+            out.raw("[iframe: " + title + (origin ? " (" + origin + ")" : "") + "]");
+            out.newline(2);
+          }
+        } else if (names.BLOCK.has(tag) && tag !== "td" && tag !== "th") {
+          out.newline(tag === "div" || tag === "section" || tag === "article" || tag === "main" || tag === "header" || tag === "footer" || tag === "nav" || tag === "aside" ? 1 : 2);
+          walk(child, out, ctx);
+          out.newline(tag === "div" || tag === "section" || tag === "article" || tag === "main" || tag === "header" || tag === "footer" || tag === "nav" || tag === "aside" ? 1 : 2);
+        } else if (tag === "td" || tag === "th" || SPACED.has(tag)) {
+          out.space();
+          walk(child, out, ctx);
+          out.space();
+        } else walk(child, out, ctx);
+      }
+    }
+    function tidy(value) {
+      const fences = [];
+      const masked = value.replace(/```[\s\S]*?```/g, (block) => {
+        fences.push(block);
+        return "\u0000" + (fences.length - 1) + "\u0000";
+      });
+      const cleaned = masked
+        .split("\n")
+        .map((line) => line.replace(/[ \t]+$/, ""))
+        .join("\n")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+      return cleaned.replace(/\u0000(\d+)\u0000/g, (match, index) => fences[Number(index)]);
+    }
+    function convert(roots, options) {
+      const out = writer();
+      const ctx = { styles: new Map(), refs: !!options.refs, images: !!options.images, clean: !!options.clean, depth: 0, base: options.base };
+      for (const root of roots) {
+        out.newline(2);
+        if (root.nodeType === ELEMENT_NODE && root.localName !== "body" && root.localName !== "html") {
+          const holder = { childNodes: [root], nodeType: FRAGMENT_NODE };
+          walk(holder, out, ctx);
+        } else walk(root, out, ctx);
+      }
+      return tidy(out.toString());
+    }
+    function chunk(value, offset, max) {
+      const start = Math.max(0, Math.min(offset, value.length));
+      if (value.length - start <= max) return { content: value.slice(start), next: null };
+      let end = start + max;
+      const boundary = value.lastIndexOf("\n\n", end);
+      if (boundary > start + max * 0.5) end = boundary;
+      return { content: value.slice(start, end).trim(), next: end };
+    }
+    function extract(doc, source, root) {
+      const readability = args.flag(source, "readability", true);
+      const maxChars = Math.max(100, args.number(source, "max_chars", 20000));
+      const offset = Math.max(0, args.number(source, "offset", 0));
+      const styles = new Map();
+      const roots = root ? [root] : readability ? mainContent(doc, styles) : [doc.body || doc.documentElement];
+      const full = convert(roots, { refs: args.flag(source, "refs", false), images: args.flag(source, "images", false), clean: readability && !root, base: doc.baseURI });
+      const hasTitle = full.startsWith("# ") || full.includes("\n# ");
+      const titled = !root && readability && norm(doc.title) && !hasTitle ? "# " + norm(doc.title) + "\n\n" + full : full;
+      const piece = chunk(titled, offset, maxChars);
+      return { markdown: piece.content, length: titled.length, offset, next_offset: piece.next, truncated: piece.next != null };
+    }
+    function plainText(root, maxChars, offset) {
+      const out = writer();
+      const ctx = { styles: new Map() };
+      const visit = (node) => {
+        for (const child of dom.flatChildren(node)) {
+          if (child.nodeType === TEXT_NODE) {
+            out.text(child.data);
+            continue;
+          }
+          if (child.nodeType !== ELEMENT_NODE) continue;
+          const tag = child.localName;
+          if (SKIP.has(tag) || dom.own.has(child) || hidden(child, ctx.styles)) continue;
+          if (tag === "br") {
+            out.newline(1);
+            continue;
+          }
+          if (tag === "iframe" || tag === "frame") {
+            const inner = dom.frameDocument(child);
+            if (inner && inner.body) visit(inner.body);
+            continue;
+          }
+          const block = names.BLOCK.has(tag) && tag !== "td" && tag !== "th";
+          if (block) out.newline(1);
+          else if (tag === "td" || tag === "th") out.space();
+          visit(child);
+          if (block) out.newline(1);
+          else if (tag === "td" || tag === "th") out.space();
+        }
+      };
+      if (root.nodeType === ELEMENT_NODE && root.localName !== "body") visit({ childNodes: [root], nodeType: FRAGMENT_NODE });
+      else visit(root);
+      const value = tidy(out.toString().replace(/\n{2,}/g, "\n"));
+      const piece = chunk(value, offset, maxChars);
+      return { text: piece.content, length: value.length, offset, next_offset: piece.next, truncated: piece.next != null };
+    }
+    return { extract, convert, plainText, mainContent, chunk, tidy };
+  })();
+
+  const extraction = (() => {
+    const SECRET_AUTOCOMPLETE = /password|cc-number|cc-csc|one-time-code/;
+    function rootFor(source) {
+      return targets.scope(source) || document.body || document.documentElement;
+    }
+    function links(source) {
+      const root = rootFor(source);
+      const filter = args.string(source, "filter", null);
+      const limit = Math.max(1, args.number(source, "limit", 200));
+      const test = filter == null ? null : text.matcher(filter, false);
+      const seen = new Set();
+      const out = [];
+      let total = 0;
+      dom.eachElement(root, (el) => {
+        if ((el.localName !== "a" && el.localName !== "area") || !el.hasAttribute("href")) return;
+        const raw = el.getAttribute("href");
+        if (/^\s*javascript:/i.test(raw)) return;
+        let href = raw;
+        try {
+          href = new URL(raw, dom.docOf(el).baseURI).href;
+        } catch (error) {
+          href = raw;
+        }
+        const label = names.accessibleName(el, "link");
+        if (test && !test(label) && !test(href)) return;
+        const key = href + "\u0000" + label;
+        if (seen.has(key)) return;
+        seen.add(key);
+        total++;
+        if (out.length < limit) out.push({ text: label, href, ref: refs.refFor(el) });
+      });
+      return { links: out, total };
+    }
+    function cellText(cell) {
+      return norm(markdown.plainText(cell, 100000, 0).text.replace(/\n/g, " "));
+    }
+    function tables(source) {
+      const root = rootFor(source);
+      const maxRows = Math.max(1, args.number(source, "max_rows", 100));
+      const out = [];
+      const styles = new Map();
+      dom.eachElement(root, (el) => {
+        if (el.localName !== "table" || out.length >= 20) return;
+        if (!visibility.isVisible(el, styles)) return;
+        let headers = [];
+        const rows = [];
+        let total = 0;
+        for (const row of Array.from(el.querySelectorAll("tr"))) {
+          let owner = row.parentElement;
+          while (owner && owner.localName !== "table") owner = owner.parentElement;
+          if (owner !== el) continue;
+          const cells = Array.from(row.children).filter((cell) => cell.localName === "td" || cell.localName === "th");
+          if (!cells.length) continue;
+          const values = cells.map(cellText);
+          const headerRow = cells.every((cell) => cell.localName === "th") || (row.parentElement && row.parentElement.localName === "thead");
+          if (headerRow && !headers.length && !rows.length) headers = values;
+          else {
+            total++;
+            if (rows.length < maxRows) rows.push(values);
+          }
+        }
+        const caption = Array.from(el.children).find((child) => child.localName === "caption");
+        out.push({ ref: refs.refFor(el), caption: caption ? norm(caption.textContent) : null, headers, rows, total_rows: total });
+      });
+      return { tables: out };
+    }
+    function maskValue(el) {
+      const type = (el.getAttribute("type") || "").toLowerCase();
+      const autocomplete = (el.getAttribute("autocomplete") || "").toLowerCase();
+      const value = String(el.value == null ? "" : el.value);
+      if (!value) return "";
+      if (type === "password" || SECRET_AUTOCOMPLETE.test(autocomplete)) return "***";
+      return clip(value, 200);
+    }
+    function describeField(el, styles) {
+      const tag = el.localName;
+      const type = tag === "input" ? (el.getAttribute("type") || "text").toLowerCase() : tag === "select" ? (el.hasAttribute("multiple") ? "select-multiple" : "select") : tag === "textarea" ? "textarea" : "contenteditable";
+      const role = roles.roleOf(el);
+      const field = {
+        ref: refs.refFor(el),
+        type,
+        name: el.getAttribute("name") || null,
+        id: el.getAttribute("id") || null,
+        label: names.accessibleName(el, role, styles) || null,
+        autocomplete: el.getAttribute("autocomplete") || null,
+        placeholder: el.getAttribute("placeholder") || null,
+        required: el.hasAttribute("required") || el.getAttribute("aria-required") === "true",
+        disabled: states.isDisabled(el),
+        visible: visibility.isVisible(el, styles),
+        value: tag === "select" ? null : type === "contenteditable" ? clip(norm(el.textContent), 200) : type === "checkbox" || type === "radio" ? el.getAttribute("value") || "on" : maskValue(el),
+      };
+      if (type === "checkbox" || type === "radio") field.checked = !!el.checked;
+      if (tag === "select") {
+        const options = Array.from(el.options || []);
+        field.options = options.slice(0, 50).map((option) => ({ value: option.value, label: names.optionLabel(option), selected: !!option.selected }));
+        if (options.length > 50) field.more_options = options.length - 50;
+      }
+      let invalid = el.getAttribute("aria-invalid") === "true";
+      let message = null;
+      try {
+        if (el.validity && !el.validity.valid && el.value) {
+          invalid = true;
+          message = el.validationMessage || null;
+        }
+      } catch (error) {
+        message = null;
+      }
+      if (invalid) {
+        field.invalid = true;
+        if (message) field.message = message;
+      }
+      return field;
+    }
+    function isField(el) {
+      const tag = el.localName;
+      if (tag === "select" || tag === "textarea") return true;
+      if (tag === "input") {
+        const type = (el.getAttribute("type") || "text").toLowerCase();
+        return !["hidden", "submit", "button", "reset", "image"].includes(type);
+      }
+      return dom.isEditable(el) && !(el.parentElement && dom.isEditable(el.parentElement));
+    }
+    function isSubmit(el) {
+      if (el.localName === "button") return (el.getAttribute("type") || "submit").toLowerCase() === "submit";
+      if (el.localName === "input") {
+        const type = (el.getAttribute("type") || "").toLowerCase();
+        return type === "submit" || type === "image";
+      }
+      return false;
+    }
+    function forms(source) {
+      const root = rootFor(source);
+      const includeHidden = args.flag(source, "include_hidden", false);
+      const styles = new Map();
+      const groups = new Map();
+      const order = [];
+      const groupFor = (el) => {
+        let form = el.form || null;
+        if (!form) for (let node = el.parentElement; node; node = node.parentElement) if (node.localName === "form") form = node;
+        const key = form || "none";
+        if (!groups.has(key)) {
+          const entry = form
+            ? { ref: refs.refFor(form), name: form.getAttribute("name") || form.getAttribute("aria-label") || form.getAttribute("id") || null, action: form.getAttribute("action") || null, method: (form.getAttribute("method") || "get").toLowerCase(), fields: [], submit: [] }
+            : { ref: null, name: null, action: null, method: null, fields: [], submit: [] };
+          groups.set(key, entry);
+          order.push(entry);
+        }
+        return groups.get(key);
+      };
+      dom.eachElement(root, (el) => {
+        if (isSubmit(el)) {
+          if (!includeHidden && !visibility.isVisible(el, styles)) return;
+          groupFor(el).submit.push({ ref: refs.refFor(el), name: names.accessibleName(el, "button", styles), disabled: states.isDisabled(el) });
+          return;
+        }
+        if (!isField(el)) return;
+        const field = describeField(el, styles);
+        if (!includeHidden && !field.visible && !(el.labels && Array.from(el.labels).some((label) => visibility.isVisible(label, styles)))) return;
+        groupFor(el).fields.push(field);
+      });
+      return { forms: order.filter((group) => group.fields.length || group.submit.length) };
+    }
+    function meta(source) {
+      const doc = document;
+      const map = {};
+      let count = 0;
+      for (const tag of Array.from(doc.querySelectorAll("meta"))) {
+        const key = tag.getAttribute("property") || tag.getAttribute("name") || tag.getAttribute("itemprop");
+        const content = tag.getAttribute("content");
+        if (!key || content == null || count >= 60) continue;
+        if (!(key in map)) count++;
+        map[key] = clip(content, 500);
+      }
+      const jsonLd = [];
+      for (const script of Array.from(doc.querySelectorAll("script[type=\"application/ld+json\"]")).slice(0, 10)) {
+        try {
+          jsonLd.push(JSON.parse(script.textContent || "null"));
+        } catch (error) {
+          continue;
+        }
+      }
+      const canonical = doc.querySelector("link[rel=canonical]");
+      const feeds = Array.from(doc.querySelectorAll("link[rel=alternate]"))
+        .filter((link) => /rss|atom|json/i.test(link.getAttribute("type") || ""))
+        .map((link) => ({ title: link.getAttribute("title") || null, href: link.href || link.getAttribute("href") }));
+      const keep = args.flag(source, "json_ld", true);
+      return {
+        title: norm(doc.title),
+        url: String(doc.URL || ""),
+        lang: doc.documentElement ? doc.documentElement.getAttribute("lang") : null,
+        description: map.description || map["og:description"] || null,
+        canonical: canonical ? canonical.href || canonical.getAttribute("href") : null,
+        meta: map,
+        json_ld: keep ? jsonLd : [],
+        feeds,
+      };
+    }
+    const ACCESSOR = /^(text|html|value|href|src|number|exists|attr:[^\s@]+)$/;
+    function accessor(spec) {
+      const at = spec.lastIndexOf("@");
+      const read = at >= 0 ? spec.slice(at + 1).trim() : "";
+      if (at < 0 || !ACCESSOR.test(read)) return { selector: spec.trim(), read: "text" };
+      return { selector: spec.slice(0, at).trim(), read };
+    }
+    function read(el, how) {
+      if (how === "text") return norm(markdown.plainText(el, 100000, 0).text);
+      if (how === "html") return clip(String(el.innerHTML || ""), 5000);
+      if (how === "value") return el.value == null ? null : String(el.value);
+      if (how === "href" || how === "src") {
+        const raw = el.getAttribute(how);
+        if (raw == null) return null;
+        try {
+          return new URL(raw, dom.docOf(el).baseURI).href;
+        } catch (error) {
+          return raw;
+        }
+      }
+      if (how === "number") {
+        const cleaned = norm(el.textContent).replace(/[^0-9.,-]/g, "");
+        const normalized = /,\d{1,2}$/.test(cleaned) && !/\.\d{1,2}$/.test(cleaned) ? cleaned.replace(/\./g, "").replace(",", ".") : cleaned.replace(/,/g, "");
+        const value = parseFloat(normalized);
+        return Number.isFinite(value) ? value : null;
+      }
+      if (how === "exists") return true;
+      if (how.startsWith("attr:")) return el.getAttribute(how.slice(5));
+      throw fail("invalid_args", "unknown accessor @" + how);
+    }
+    function pickFields(scope, specs) {
+      const record = {};
+      for (const key of Object.keys(specs)) {
+        const spec = specs[key];
+        if (typeof spec !== "string") throw fail("invalid_args", "field " + key + " must be a selector string");
+        const parsed = accessor(spec);
+        const found = parsed.selector ? dom.queryAll(parsed.selector, scope)[0] : scope;
+        record[key] = found ? read(found, parsed.read) : parsed.read === "exists" ? false : null;
+      }
+      return record;
+    }
+    function fields(source) {
+      const specs = args.object(source.fields, "fields");
+      if (!Object.keys(specs).length) throw fail("invalid_args", "fields needs at least one entry");
+      const listSelector = args.string(source, "list", null);
+      const root = rootFor(source);
+      if (listSelector == null) return { record: pickFields(root, specs) };
+      const limit = Math.max(1, args.number(source, "limit", 100));
+      const items = dom.queryAll(listSelector, root);
+      return { records: items.slice(0, limit).map((item) => pickFields(item, specs)), total: items.length };
+    }
+    function extract(source) {
+      const kind = args.string(source, "kind", "markdown");
+      if (kind === "markdown") return markdown.extract(document, source, targets.scope(source));
+      if (kind === "text") return markdown.plainText(rootFor(source), Math.max(100, args.number(source, "max_chars", 20000)), Math.max(0, args.number(source, "offset", 0)));
+      if (kind === "links") return links(source);
+      if (kind === "tables") return tables(source);
+      if (kind === "forms") return forms(source);
+      if (kind === "meta") return meta(source);
+      if (kind === "fields") return fields(source);
+      throw fail("invalid_args", "kind must be text, markdown, links, tables, forms, meta or fields");
+    }
+    return { extract, forms, describeField, isField };
+  })();
+
+  const smartFill = (() => {
+    const TRUE_WORDS = new Set(["true", "yes", "on", "1", "checked", "y"]);
+    function matchField(key, fields) {
+      const wanted = norm(key).toLowerCase();
+      const tiers = [
+        (field) => field.ref === key,
+        (field) => (field.autocomplete || "").toLowerCase().split(/\s+/).indexOf(wanted) !== -1,
+        (field) => (field.name || "").toLowerCase() === wanted || (field.id || "").toLowerCase() === wanted,
+        (field) => norm(field.label).toLowerCase() === wanted,
+        (field) => norm(field.placeholder).toLowerCase() === wanted,
+        (field) => norm(field.label).toLowerCase().includes(wanted) || (field.name || "").toLowerCase().includes(wanted),
+      ];
+      for (const tier of tiers) {
+        const hits = fields.filter(tier);
+        if (hits.length) return hits;
+      }
+      return [];
+    }
+    function truthy(value) {
+      return value === true || TRUE_WORDS.has(String(value).toLowerCase());
+    }
+    function missingRequired(field, siblings) {
+      if (!field.required) return false;
+      if (field.type === "checkbox") return !field.checked;
+      if (field.type === "radio") {
+        const group = field.name ? siblings.filter((other) => other.type === "radio" && other.name === field.name) : [field];
+        return group[0] === field && !group.some((other) => other.checked);
+      }
+      if (field.type === "select" || field.type === "select-multiple") return !(field.options || []).some((option) => option.selected && option.value !== "");
+      return !field.value;
+    }
+    return { matchField, truthy, missingRequired };
+  })();
+
+  const highlight = (() => {
+    const overlays = new WeakMap();
+    function overlayFor(doc) {
+      let overlay = overlays.get(doc);
+      if (overlay && overlay.host.isConnected) return overlay;
+      const holder = doc.createElement("div");
+      dom.own.add(holder);
+      holder.setAttribute("style", "position:fixed;inset:0;pointer-events:none;z-index:2147483647;contain:strict;");
+      const shadow = holder.attachShadow({ mode: "closed" });
+      const box = doc.createElement("div");
+      box.setAttribute("style", "position:fixed;box-sizing:border-box;border:2px solid #7c5cff;border-radius:4px;background:rgba(124,92,255,0.12);display:none;transition:all 120ms ease-out;");
+      const tag = doc.createElement("div");
+      tag.setAttribute("style", "position:absolute;left:-2px;top:-22px;font:600 11px/18px -apple-system,system-ui,sans-serif;color:#fff;background:#7c5cff;border-radius:3px;padding:0 6px;white-space:nowrap;");
+      box.appendChild(tag);
+      const cursor = doc.createElement("div");
+      cursor.setAttribute("style", "position:fixed;width:18px;height:18px;margin:-2px 0 0 -2px;display:none;transition:left 160ms ease-out,top 160ms ease-out;");
+      const svgNamespace = "http://www.w3.org/2000/svg";
+      const icon = doc.createElementNS(svgNamespace, "svg");
+      icon.setAttribute("width", "18");
+      icon.setAttribute("height", "18");
+      icon.setAttribute("viewBox", "0 0 18 18");
+      const arrow = doc.createElementNS(svgNamespace, "path");
+      arrow.setAttribute("d", "M2 2 L2 15 L6 11 L9 17 L11 16 L8 10 L14 10 Z");
+      arrow.setAttribute("fill", "#111");
+      arrow.setAttribute("stroke", "#fff");
+      arrow.setAttribute("stroke-width", "1.2");
+      icon.appendChild(arrow);
+      cursor.appendChild(icon);
+      shadow.appendChild(box);
+      shadow.appendChild(cursor);
+      (doc.documentElement || doc.body).appendChild(holder);
+      overlay = { host: holder, box, tag, cursor, timer: 0 };
+      overlays.set(doc, overlay);
+      return overlay;
+    }
+    function clear(doc) {
+      const overlay = overlays.get(doc);
+      if (overlay) {
+        clearTimeout(overlay.timer);
+        overlay.host.remove();
+        overlays.delete(doc);
+      }
+    }
+    function show(source) {
+      if (args.flag(source, "clear", false)) {
+        clear(document);
+        return { cleared: true };
+      }
+      const el = targets.resolve(source);
+      const doc = el.ownerDocument;
+      const rect = el.getBoundingClientRect();
+      const overlay = overlayFor(doc);
+      const color = args.string(source, "color", "#7c5cff");
+      if (!/^#[0-9a-f]{3,8}$|^[a-z]+$/i.test(color)) throw fail("invalid_args", "color must be a hex value or a color name");
+      const label = args.string(source, "label", null);
+      overlay.box.style.borderColor = color;
+      overlay.tag.style.background = color;
+      overlay.box.style.left = rect.left - 3 + "px";
+      overlay.box.style.top = rect.top - 3 + "px";
+      overlay.box.style.width = rect.width + 6 + "px";
+      overlay.box.style.height = rect.height + 6 + "px";
+      overlay.box.style.display = "block";
+      overlay.tag.textContent = label || "";
+      overlay.tag.style.display = label ? "block" : "none";
+      if (args.flag(source, "cursor", true)) {
+        overlay.cursor.style.left = rect.left + rect.width / 2 + "px";
+        overlay.cursor.style.top = rect.top + rect.height / 2 + "px";
+        overlay.cursor.style.display = "block";
+      } else overlay.cursor.style.display = "none";
+      const duration = Math.max(0, args.number(source, "duration_ms", 1500));
+      clearTimeout(overlay.timer);
+      if (duration > 0) overlay.timer = setTimeout(() => clear(doc), duration);
+      return { ref: refs.refFor(el), rect: geometry.rectOf(el) };
+    }
+    return { show, clear };
+  })();
+
+  const serialize = (() => {
+    function safe(value, depth, seen) {
+      if (value === null || value === undefined) return null;
+      const kind = typeof value;
+      if (kind === "string") return value.length > 100000 ? text.sliceWhole(value, 100000) : value;
+      if (kind === "number") return Number.isFinite(value) ? value : null;
+      if (kind === "boolean") return value;
+      if (kind === "bigint") return String(value);
+      if (kind === "function" || kind === "symbol") return null;
+      if (value.nodeType === ELEMENT_NODE && typeof value.getAttribute === "function") return { ref: refs.refFor(value), element: snapshot.describe(value) };
+      if (value.nodeType) return { node: String(value.nodeName) };
+      if (seen.indexOf(value) !== -1) return "[Circular]";
+      if (depth > 20) return "[Deep]";
+      seen.push(value);
+      let out;
+      if (Array.isArray(value) || (typeof value.length === "number" && typeof value.item === "function")) out = Array.from(value).slice(0, 10000).map((item) => safe(item, depth + 1, seen));
+      else if (value instanceof Map) out = Array.from(value.entries()).slice(0, 10000).map((pair) => [safe(pair[0], depth + 1, seen), safe(pair[1], depth + 1, seen)]);
+      else if (value instanceof Set) out = Array.from(value).slice(0, 10000).map((item) => safe(item, depth + 1, seen));
+      else if (value instanceof Date) out = value.toISOString();
+      else if (value instanceof Error) out = { name: value.name, message: value.message };
+      else {
+        out = {};
+        for (const key of Object.keys(value).slice(0, 10000)) out[key] = safe(value[key], depth + 1, seen);
+      }
+      seen.pop();
+      return out;
+    }
+    return { safe: (value) => safe(value, 0, []) };
+  })();
+
+  const operations = (() => {
+    const POINTER = { visible: true, enabled: true, stable: true, point: true, hit: true };
+    function mouseOptions(source) {
+      const button = args.string(source, "button", "left");
+      if (!(button in input.BUTTONS)) throw fail("invalid_args", "button must be left, middle or right");
+      return { button: input.BUTTONS[button], mods: input.modifiers(args.list(source, "modifiers") || []) };
+    }
+    function nativeReply(found) {
+      return Object.assign({ ref: refs.refFor(found.el), point: geometry.pointOf(found.target, found.point), rect: geometry.rectOf(found.target) }, geometry.viewportInfo(dom.docOf(found.el)));
+    }
+    async function pointer(source, count) {
+      const options = mouseOptions(source);
+      const found = await actionability.wait(source, POINTER);
+      if (args.flag(source, "native", false)) return nativeReply(found);
+      input.click(found.target, found.point.x, found.point.y, { button: options.button, count, mods: options.mods });
+      return { ref: refs.refFor(found.el), point: geometry.pointOf(found.target, found.point) };
+    }
+    async function hover(source) {
+      const options = mouseOptions(source);
+      const found = await actionability.wait(source, { visible: true, stable: true, point: true, hit: true });
+      if (args.flag(source, "native", false)) return nativeReply(found);
+      input.hoverTo(found.target, found.point.x, found.point.y, options.mods);
+      return { ref: refs.refFor(found.el), point: geometry.pointOf(found.target, found.point) };
+    }
+    async function focus(source) {
+      const found = await actionability.wait(source, { visible: false, enabled: true });
+      if (typeof found.el.focus !== "function") throw fail("invalid_args", "element cannot take focus");
+      found.el.focus({ preventScroll: false });
+      const active = dom.deepActive(found.el.ownerDocument);
+      return { ref: refs.refFor(found.el), focused: active === found.el };
+    }
+    function reportValue(el) {
+      if (dom.isEditable(el) && !input.isTextField(el)) return clip(norm(el.textContent), 200);
+      const type = (el.getAttribute("type") || "").toLowerCase();
+      if (type === "password") return el.value ? "***" : "";
+      return String(el.value == null ? "" : el.value);
+    }
+    async function fill(source) {
+      const value = args.string(source, "value", null);
+      if (value == null) throw fail("invalid_args", "fill needs value");
+      const found = await actionability.wait(source, { visible: true, enabled: true, editable: true });
+      input.fill(found.el, value);
+      return { ref: refs.refFor(found.el), value: reportValue(found.el) };
+    }
+    async function clear(source) {
+      const found = await actionability.wait(source, { visible: true, enabled: true, editable: true });
+      input.fill(found.el, "");
+      return { ref: refs.refFor(found.el), value: reportValue(found.el) };
+    }
+    async function type(source) {
+      const value = args.string(source, "text", null);
+      if (value == null) throw fail("invalid_args", "type needs text");
+      const delay = Math.max(0, args.number(source, "delay_ms", 0));
+      let el;
+      if (source.ref != null || source.selector != null) {
+        el = (await actionability.wait(source, { visible: true, enabled: true, editable: true })).el;
+        if (dom.deepActive(el.ownerDocument) !== el && typeof el.focus === "function") el.focus({ preventScroll: true });
+        if (input.isTextField(el)) attempt(() => el.setSelectionRange(String(el.value).length, String(el.value).length));
+      } else el = dom.deepActive(document) || document.body;
+      for (const ch of Array.from(value)) {
+        input.typeChar(el, ch);
+        if (delay) await clock.sleep(delay);
+      }
+      return { ref: refs.refFor(el), value: reportValue(el) };
+    }
+    async function press(source) {
+      const key = args.string(source, "key", null);
+      if (!key) throw fail("invalid_args", "press needs key");
+      const sequence = key.split(" ").filter(Boolean);
+      if (!sequence.length) throw fail("invalid_args", "press needs a key name such as Enter, Space or Control+A");
+      let el;
+      if (source.ref != null || source.selector != null) {
+        el = (await actionability.wait(source, { visible: false, enabled: true })).el;
+        if (dom.deepActive(el.ownerDocument) !== el && typeof el.focus === "function") el.focus({ preventScroll: true });
+      }
+      for (const combo of sequence) {
+        const target = el && dom.deepActive(el.ownerDocument) === el ? el : dom.deepActive(document) || document.body;
+        input.press(target, combo);
+        el = null;
+      }
+      const active = dom.deepActive(document);
+      return { focused: active && active !== document.body ? refs.refFor(active) : null };
+    }
+    function optionMatches(option, wanted) {
+      const label = names.optionLabel(option);
+      return wanted.some((item) => item === option.value || item === label) || wanted.some((item) => item.toLowerCase() === label.toLowerCase() || item.toLowerCase() === String(option.value).toLowerCase());
+    }
+    async function select(source) {
+      const raw = source.values != null ? args.list(source, "values") : source.value != null ? [args.string(source, "value", "")] : null;
+      if (!raw || !raw.length) throw fail("invalid_args", "select needs values or value");
+      const wanted = raw.map((item) => {
+        if (typeof item !== "string") throw fail("invalid_args", "values must be strings");
+        return item;
+      });
+      const found = await actionability.wait(source, { visible: true, enabled: true });
+      const el = found.el;
+      if (el.localName === "select") {
+        const options = Array.from(el.options || []);
+        const chosen = [];
+        for (const option of options) {
+          const on = optionMatches(option, wanted) && !option.disabled && (el.multiple || !chosen.length);
+          if (el.multiple || on) option.selected = on;
+          if (on) chosen.push(option);
+        }
+        if (!chosen.length) throw fail("no_option", "no option matches " + wanted.join(", ") + "; options are: " + options.slice(0, 20).map(names.optionLabel).join(" | "));
+        if (!el.multiple) input.setNative(el, "value", chosen[0].value);
+        el.dispatchEvent(input.plainEvent(el, "input"));
+        el.dispatchEvent(input.plainEvent(el, "change"));
+        return { ref: refs.refFor(el), values: chosen.map((option) => option.value), labels: chosen.map(names.optionLabel) };
+      }
+      const role = roles.roleOf(el);
+      if (role !== "combobox" && role !== "listbox" && role !== "button") throw fail("invalid_args", "select needs a <select>, combobox or listbox");
+      if (role !== "listbox") {
+        const opened = await actionability.wait(Object.assign({}, source), POINTER);
+        input.click(opened.target, opened.point.x, opened.point.y, { button: 0, count: 1, mods: {} });
+      }
+      const picked = [];
+      for (const item of wanted) {
+        const option = await findOption(el, item, args.number(source, "timeout_ms", ACTION_TIMEOUT));
+        const optionRef = refs.refFor(option);
+        const reached = await actionability.wait({ ref: optionRef, timeout_ms: args.number(source, "timeout_ms", ACTION_TIMEOUT) }, POINTER);
+        input.click(reached.target, reached.point.x, reached.point.y, { button: 0, count: 1, mods: {} });
+        picked.push(names.accessibleName(option, "option"));
+      }
+      return { ref: refs.refFor(el), values: picked, labels: picked };
+    }
+    async function findOption(owner, wanted, timeout) {
+      const started = clock.now();
+      const test = text.matcher(wanted, true);
+      const loose = text.matcher(wanted, false);
+      const controls = owner.getAttribute("aria-controls") || owner.getAttribute("aria-owns");
+      for (;;) {
+        const styles = new Map();
+        let scope = owner.ownerDocument.documentElement;
+        if (controls) {
+          const target = owner.ownerDocument.getElementById(controls.split(/\s+/)[0]);
+          if (target) scope = target;
+        }
+        const options = [];
+        dom.eachElement(scope, (el) => {
+          if (roles.roleOf(el) === "option" && visibility.isVisible(el, styles)) options.push(el);
+        });
+        const exact = options.find((el) => test(names.accessibleName(el, "option", styles)));
+        const partial = exact || options.find((el) => loose(names.accessibleName(el, "option", styles)));
+        if (partial) return partial;
+        if (clock.now() - started >= timeout) {
+          const listed = options.slice(0, 20).map((el) => names.accessibleName(el, "option", styles));
+          throw fail("no_option", "no option matches " + wanted + (listed.length ? "; options are: " + listed.join(" | ") : "; no visible options"));
+        }
+        await clock.sleep(50);
+      }
+    }
+    function isChecked(el) {
+      return states.checkedState(el, roles.roleOf(el)) === "checked";
+    }
+    async function setChecked(source, want) {
+      const found = await actionability.wait(source, { visible: true, enabled: true, stable: true, point: true, hit: true, label: true });
+      const el = found.el;
+      const role = roles.roleOf(el);
+      if (!["checkbox", "radio", "switch", "menuitemcheckbox", "menuitemradio"].includes(role) && !(el.localName === "input" && (el.type === "checkbox" || el.type === "radio"))) {
+        throw fail("invalid_args", snapshot.describe(el) + " is not a checkbox, radio or switch");
+      }
+      if (isChecked(el) === want) return { ref: refs.refFor(el), checked: want, changed: false };
+      if (!want && role === "radio") throw fail("invalid_args", "a radio button cannot be unchecked directly, check another option");
+      if (args.flag(source, "native", false)) return nativeReply(found);
+      input.click(found.target, found.point.x, found.point.y, { button: 0, count: 1, mods: {} });
+      if (isChecked(el) !== want) throw fail("not_changed", snapshot.describe(el) + " did not change after the click; the page may need native input");
+      return { ref: refs.refFor(el), checked: want, changed: true };
+    }
+    function scrollerOf(el) {
+      for (let node = el; node; node = node.parentElement) {
+        if (node.localName === "body" || node.localName === "html") return null;
+        const style = dom.style(node, null);
+        const overflow = String(style.overflowY || "") + String(style.overflowX || "") + String(style.overflow || "");
+        if (/auto|scroll|overlay/.test(overflow) && (node.scrollHeight > node.clientHeight || node.scrollWidth > node.clientWidth)) return node;
+      }
+      return null;
+    }
+    function position(scroller, doc) {
+      const view = doc.defaultView || host;
+      const page = !scroller || scroller === doc.scrollingElement || scroller === doc.documentElement || scroller === doc.body;
+      const target = page ? doc.scrollingElement || doc.documentElement : scroller;
+      return {
+        x: Math.round(page ? view.scrollX || 0 : target.scrollLeft),
+        y: Math.round(page ? view.scrollY || 0 : target.scrollTop),
+        width: Math.round(page ? view.innerWidth || 0 : target.clientWidth),
+        height: Math.round(page ? view.innerHeight || 0 : target.clientHeight),
+        scroll_width: Math.round(target.scrollWidth || 0),
+        scroll_height: Math.round(target.scrollHeight || 0),
+      };
+    }
+    async function scroll(source) {
+      const dx = args.number(source, "dx", 0);
+      const dy = args.number(source, "dy", 0);
+      const to = args.string(source, "to", null);
+      if (to != null && !["top", "bottom", "left", "right", "into_view"].includes(to)) throw fail("invalid_args", "to must be top, bottom, left, right or into_view");
+      const hasTarget = source.ref != null || source.selector != null;
+      const el = hasTarget ? targets.resolve(source) : null;
+      const doc = el ? el.ownerDocument : document;
+      if (el && (to === "into_view" || (!dx && !dy && to == null))) {
+        actionability.scrollIntoView(el);
+        return Object.assign({ ref: refs.refFor(el), rect: geometry.rectOf(el) }, position(null, doc));
+      }
+      const scroller = el ? scrollerOf(el) : null;
+      const view = doc.defaultView || host;
+      const page = !scroller;
+      const target = page ? doc.scrollingElement || doc.documentElement : scroller;
+      const wheelTarget = el || doc.elementFromPoint((view.innerWidth || 0) / 2, (view.innerHeight || 0) / 2) || doc.body;
+      if (wheelTarget && (dx || dy)) {
+        try {
+          wheelTarget.dispatchEvent(new view.WheelEvent("wheel", { deltaX: dx, deltaY: dy, deltaMode: 0, bubbles: true, cancelable: true, composed: true }));
+        } catch (error) {
+          wheelTarget.dispatchEvent(new view.Event("wheel", { bubbles: true }));
+        }
+      }
+      if (to === "top") target.scrollTop = 0;
+      else if (to === "bottom") target.scrollTop = target.scrollHeight;
+      else if (to === "left") target.scrollLeft = 0;
+      else if (to === "right") target.scrollLeft = target.scrollWidth;
+      else if (page) view.scrollBy(dx, dy);
+      else {
+        target.scrollLeft += dx;
+        target.scrollTop += dy;
+      }
+      await clock.frame();
+      return position(scroller, doc);
+    }
+    function bytes(base64) {
+      let binary;
+      try {
+        binary = atob(base64);
+      } catch (error) {
+        throw fail("invalid_args", "file content is not valid base64");
+      }
+      const out = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
+      return out;
+    }
+    function transfer(view, files) {
+      const data = new view.DataTransfer();
+      for (const file of files) {
+        if (!file || typeof file.name !== "string" || typeof file.base64 !== "string") throw fail("invalid_args", "each file needs name and base64");
+        const options = { type: typeof file.mime === "string" ? file.mime : "application/octet-stream" };
+        if (typeof file.last_modified === "number") options.lastModified = file.last_modified;
+        data.items.add(new view.File([bytes(file.base64)], file.name, options));
+      }
+      return data;
+    }
+    async function upload(source) {
+      const files = args.list(source, "files");
+      if (!files || !files.length) throw fail("invalid_args", "upload needs files");
+      const found = await actionability.wait(source, { visible: false, enabled: true });
+      const el = found.el;
+      const view = dom.viewOf(el);
+      const data = transfer(view, files);
+      if (el.localName === "input" && (el.getAttribute("type") || "").toLowerCase() === "file") {
+        if (files.length > 1 && !el.multiple) throw fail("invalid_args", "this file input accepts a single file");
+        el.files = data.files;
+        el.dispatchEvent(input.plainEvent(el, "input"));
+        el.dispatchEvent(input.plainEvent(el, "change"));
+        return { ref: refs.refFor(el), mode: "input", files: Array.from(el.files).map((file) => file.name) };
+      }
+      const rect = el.getBoundingClientRect();
+      const x = rect.left + rect.width / 2;
+      const y = rect.top + rect.height / 2;
+      const drag = (type) => el.dispatchEvent(new view.DragEvent(type, { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, dataTransfer: data }));
+      drag("dragenter");
+      const accepted = !drag("dragover");
+      if (accepted) drag("drop");
+      else drag("dragleave");
+      return { ref: refs.refFor(el), mode: "drop", accepted, files: files.map((file) => file.name) };
+    }
+    async function drag(source) {
+      const from = args.object(source.from, "from");
+      const to = args.object(source.to, "to");
+      const timeout = args.number(source, "timeout_ms", ACTION_TIMEOUT);
+      const strategy = args.string(source, "strategy", "auto");
+      if (!["auto", "html5", "pointer"].includes(strategy)) throw fail("invalid_args", "strategy must be auto, html5 or pointer");
+      const steps = Math.max(1, Math.min(50, args.number(source, "steps", 10)));
+      const start = await actionability.wait(Object.assign({ timeout_ms: timeout }, from), POINTER);
+      const end = await actionability.wait(Object.assign({ timeout_ms: timeout }, to), { visible: true, point: true });
+      const src = start.target;
+      const dst = end.target;
+      const p0 = start.point;
+      const p1 = end.point;
+      const view = dom.viewOf(src);
+      const html5 = strategy === "html5" || (strategy === "auto" && (src.getAttribute("draggable") === "true" || src.localName === "img" || (src.localName === "a" && src.hasAttribute("href"))));
+      if (html5) {
+        const data = new view.DataTransfer();
+        const fireDrag = (type, target, point) => target.dispatchEvent(new view.DragEvent(type, { bubbles: true, cancelable: true, composed: true, clientX: point.x, clientY: point.y, dataTransfer: data }));
+        input.fire(src, "pointerdown", p0.x, p0.y, { buttons: 1 });
+        input.fire(src, "mousedown", p0.x, p0.y, { buttons: 1, detail: 1 });
+        const started = fireDrag("dragstart", src, p0);
+        if (!started) return { strategy: "html5", accepted: false, cancelled: true };
+        fireDrag("drag", src, p0);
+        fireDrag("dragenter", dst, p1);
+        const accepted = !fireDrag("dragover", dst, p1);
+        if (accepted) fireDrag("drop", dst, p1);
+        else fireDrag("dragleave", dst, p1);
+        fireDrag("dragend", src, p1);
+        return { strategy: "html5", accepted, from: refs.refFor(start.el), to: refs.refFor(end.el) };
+      }
+      input.hoverTo(src, p0.x, p0.y, {});
+      input.fire(src, "pointerdown", p0.x, p0.y, { buttons: 1, detail: 1 });
+      input.fire(src, "mousedown", p0.x, p0.y, { buttons: 1, detail: 1 });
+      let current = src;
+      for (let step = 1; step <= steps; step++) {
+        const x = p0.x + ((p1.x - p0.x) * step) / steps;
+        const y = p0.y + ((p1.y - p0.y) * step) / steps;
+        const under = input.hitAt(src.ownerDocument, x, y) || dst;
+        if (under !== current) {
+          input.fire(current, "pointerout", x, y, { buttons: 1 });
+          input.fire(current, "mouseout", x, y, { buttons: 1 });
+          input.fire(under, "pointerover", x, y, { buttons: 1 });
+          input.fire(under, "mouseover", x, y, { buttons: 1 });
+          current = under;
+        }
+        input.fire(under, "pointermove", x, y, { buttons: 1 });
+        input.fire(under, "mousemove", x, y, { buttons: 1 });
+        await clock.frame();
+      }
+      const last = input.hitAt(src.ownerDocument, p1.x, p1.y) || dst;
+      input.fire(last, "pointerup", p1.x, p1.y, { buttons: 0, detail: 1 });
+      input.fire(last, "mouseup", p1.x, p1.y, { buttons: 0, detail: 1 });
+      return { strategy: "pointer", from: refs.refFor(start.el), to: refs.refFor(end.el) };
+    }
+    async function evaluate(source, compiled) {
+      let fn = compiled;
+      if (typeof fn !== "function") {
+        const body = args.string(source, "body", null);
+        if (body == null) throw fail("invalid_args", "eval needs body");
+        const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+        try {
+          fn = new AsyncFunction("args", "resolve", body);
+        } catch (error) {
+          throw fail("eval_error", "body does not compile: " + (error && error.message));
+        }
+      }
+      const resolve = (ref) => refs.deref(ref);
+      let value;
+      try {
+        value = await fn(source.args === undefined ? null : source.args, resolve);
+      } catch (error) {
+        const normalized = errors.normalize(error, "eval_error");
+        throw fail(normalized.code === "eval_error" || !normalized.code ? "eval_error" : normalized.code, normalized.message);
+      }
+      return { value: serialize.safe(value) };
+    }
+    function rect(source) {
+      const list = args.list(source, "refs");
+      const doc = document;
+      const scrollFirst = args.flag(source, "scroll_into_view", false);
+      const elements = list ? list.map((ref) => refs.deref(String(ref))) : [targets.resolve(source)];
+      if (scrollFirst && elements.length) actionability.scrollIntoView(elements[0]);
+      const rects = elements.map((el) => Object.assign({ ref: refs.refFor(el) }, geometry.rectOf(el)));
+      return Object.assign({ rects }, geometry.viewportInfo(doc));
+    }
+    async function forms(source) {
+      const values = source.values == null ? null : args.object(source.values, "values");
+      const described = extraction.forms(source);
+      if (!values) return described;
+      const fields = [];
+      for (const form of described.forms) for (const field of form.fields) fields.push(field);
+      const results = [];
+      for (const key of Object.keys(values)) {
+        const value = values[key];
+        const hits = smartFill.matchField(key, fields);
+        if (!hits.length) {
+          results.push({ key, status: "not_found" });
+          continue;
+        }
+        try {
+          const field = hits[0].type === "radio" ? hits.find((hit) => norm(hit.label).toLowerCase() === norm(value).toLowerCase() || hit.value === String(value)) || null : hits[0];
+          if (!field) {
+            results.push({ key, status: "not_found", message: "no radio option " + value });
+            continue;
+          }
+          if (field.type === "checkbox") await setChecked({ ref: field.ref }, smartFill.truthy(value));
+          else if (field.type === "radio") await setChecked({ ref: field.ref }, true);
+          else if (field.type === "select" || field.type === "select-multiple") await select({ ref: field.ref, values: Array.isArray(value) ? value.map(String) : [String(value)] });
+          else if (field.type === "file") throw fail("invalid_args", "use upload for file inputs");
+          else await fill({ ref: field.ref, value: String(value) });
+          results.push({ key, ref: field.ref, status: "filled" });
+        } catch (error) {
+          const normalized = errors.normalize(error, "internal");
+          results.push({ key, ref: hits[0].ref, status: "error", code: normalized.code, message: normalized.message });
+        }
+      }
+      const after = extraction.forms(source);
+      const missing = [];
+      for (const form of after.forms) for (const field of form.fields) if (smartFill.missingRequired(field, form.fields)) missing.push(field.ref);
+      const submit = after.forms.map((form) => form.submit[0]).filter(Boolean)[0] || null;
+      return { results, missing_required: missing, submit: submit ? submit.ref : null };
+    }
+    return {
+      snapshot: (source) => snapshot.take(source),
+      find: (source) => finder.find(source),
+      click: (source) => pointer(source, 1),
+      dblclick: (source) => pointer(source, 2),
+      hover,
+      focus,
+      fill,
+      type,
+      clear,
+      press,
+      select,
+      check: (source) => setChecked(source, true),
+      uncheck: (source) => setChecked(source, false),
+      scroll,
+      upload,
+      drag,
+      wait: (source) => waiting.wait(source),
+      extract: (source) => extraction.extract(source),
+      eval: evaluate,
+      rect,
+      console: (source) => telemetry.readConsole(source),
+      network: (source) => telemetry.readNetwork(source),
+      dialogs: (source) => telemetry.dialogOp(source),
+      forms,
+      highlight: (source) => highlight.show(source),
+    };
+  })();
+
+  async function run(request, compiled) {
+    if (!request || typeof request !== "object") throw fail("invalid_args", "request must be an object with op and args");
+    const op = request.op;
+    if (typeof op !== "string" || !Object.prototype.hasOwnProperty.call(operations, op)) throw fail("unknown_op", "unknown op " + String(op));
+    const source = args.object(request.args, "args");
+    try {
+      return await operations[op](source, compiled);
+    } catch (error) {
+      throw errors.normalize(error, "internal");
+    }
+  }
+
+  const api = { run, version: 1 };
+  try {
+    Object.defineProperty(host, "__orbweave", { value: api, configurable: false, enumerable: false, writable: false });
+  } catch (error) {
+    host.__orbweave = api;
+  }
+  telemetry.install();
+  return {
+    run,
+    internals: { text, roles, names, states, snapshot, markdown, smartFill, telemetry, input, refs, dom, visibility, serialize },
+  };
+})
