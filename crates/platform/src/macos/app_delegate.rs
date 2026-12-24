@@ -29,7 +29,9 @@ define_class!(
         fn did_finish_launching(&self, _notification: &NSNotification) {
             let mtm = self.mtm();
             let app = NSApplication::sharedApplication(mtm);
-            app.activate();
+            if !crate::hidden::is_hidden() {
+                app.activate();
+            }
             let early_urls = self.ivars().borrow_mut().finish_launching();
             runtime::emit(Event::Ready);
             self.report_theme(&app);

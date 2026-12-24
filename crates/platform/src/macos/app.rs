@@ -137,6 +137,9 @@ impl App {
     }
 
     pub fn focus_window(&mut self, id: WindowId) {
+        if crate::hidden::is_hidden() {
+            return;
+        }
         if let Some(parts) = self.windows.get(&id) {
             NSApplication::sharedApplication(self.mtm).activate();
             parts.window.makeKeyAndOrderFront(None);
@@ -144,6 +147,9 @@ impl App {
     }
 
     pub fn set_fullscreen(&mut self, id: WindowId, on: bool) {
+        if crate::hidden::is_hidden() {
+            return;
+        }
         if let Some(parts) = self.windows.get(&id) {
             let fullscreen = parts.window.styleMask().contains(NSWindowStyleMask::FullScreen);
             if fullscreen != on {

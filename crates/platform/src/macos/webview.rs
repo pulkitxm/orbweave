@@ -134,7 +134,7 @@ pub(crate) fn build(build: Build<'_>) -> (WebViewEntry, bool) {
         view.setInspectable(cfg!(debug_assertions));
     }
     let observer = WebViewObserver::attach(mtm, build.id, &view);
-    if matches!(options.parent, Parent::Host(_)) {
+    if matches!(options.parent, Parent::Host(_)) || crate::hidden::is_hidden() {
         set_occlusion_detection(&view, false);
     }
     build.parent_view.addSubview(&view);

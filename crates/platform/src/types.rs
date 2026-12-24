@@ -2,6 +2,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 use crate::App;
+use crate::slices::{BrowseEvent, DataEvent, EnvEvent, PageEvent, SurfacesEvent};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct WindowId(pub u32);
@@ -194,6 +195,11 @@ pub enum Event {
     FileChooser { webview: WebViewId, multiple: bool, reply: Box<dyn FnOnce(Vec<PathBuf>)> },
     WebProcessTerminated { webview: WebViewId },
     QuitRequested,
+    Browse(BrowseEvent),
+    Data(DataEvent),
+    Surfaces(SurfacesEvent),
+    Page(PageEvent),
+    Env(EnvEvent),
 }
 
 impl fmt::Debug for Event {
@@ -271,6 +277,11 @@ impl fmt::Debug for Event {
             }
             Event::WebProcessTerminated { webview } => f.debug_struct("WebProcessTerminated").field("webview", webview).finish(),
             Event::QuitRequested => f.write_str("QuitRequested"),
+            Event::Browse(event) => f.debug_tuple("Browse").field(event).finish(),
+            Event::Data(event) => f.debug_tuple("Data").field(event).finish(),
+            Event::Surfaces(event) => f.debug_tuple("Surfaces").field(event).finish(),
+            Event::Page(event) => f.debug_tuple("Page").field(event).finish(),
+            Event::Env(event) => f.debug_tuple("Env").field(event).finish(),
         }
     }
 }
