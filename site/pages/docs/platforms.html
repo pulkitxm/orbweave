@@ -105,7 +105,7 @@ description: orbweave on macOS 26+, Windows 11 and Linux with GTK 4 and WebKitGT
 <tbody>
 <tr><td>Spaces with separate storage</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
 <tr><td>Agent tabs sharing your logins</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
-<tr><td>Background agent tabs at full speed</td><td class="yes">Yes</td><td class="part">Planned; spike pending</td><td class="part">Planned; design open</td></tr>
+<tr><td>Background agent tabs at full speed</td><td class="yes">Yes</td><td class="part">Planned; spike pending</td><td class="part">Yes while a window is open</td></tr>
 <tr><td>Isolated agent world</td><td class="yes">Yes</td><td class="yes">Yes, through in-process CDP</td><td class="yes">Yes</td></tr>
 <tr><td>Trusted native input</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="part">Synthetic events only on GTK 4</td></tr>
 <tr><td>Viewport screenshots</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
@@ -120,7 +120,7 @@ description: orbweave on macOS 26+, Windows 11 and Linux with GTK 4 and WebKitGT
 </table>
 <h3>Known gaps</h3>
 <ul>
-<li><strong>Linux background hosts.</strong> GTK 4 has no off-screen window, so the hidden host for agent tabs is still to be prototyped. Until it is proven, agent tabs on Linux may be throttled while hidden.</li>
+<li><strong>Linux background hosts.</strong> GTK 4 has no off-screen window, so agent tabs run at full speed on an invisible stage inside an open browser window. With no window open, or with the window minimized, they keep working but are throttled until a window is back.</li>
 <li><strong>Linux trusted input.</strong> GTK 4 cannot synthesize trusted input events. Agent clicks on Linux are DOM events, which most sites accept and a few reject.</li>
 <li><strong>macOS network bodies.</strong> WKWebView has no public network observation API, so request bodies are captured only for <code>fetch</code> and XHR.</li>
 <li><strong>Engine differences.</strong> macOS and Linux render with WebKit and Windows with Chromium, so a site can behave differently across OSes.</li>
