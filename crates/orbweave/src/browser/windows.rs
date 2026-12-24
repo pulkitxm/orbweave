@@ -16,6 +16,7 @@ const QUICK_MIN_SIZE: (f64, f64) = (420.0, 320.0);
 const QUICK_SIZE: (f64, f64) = (760.0, 560.0);
 pub const PANE_GAP: f64 = 1.0;
 pub const FOCUS_EDGE: f64 = 2.0;
+pub const SIDEBAR_WIDTH: f64 = 240.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowKind {
@@ -96,7 +97,7 @@ impl Windows {
 }
 
 fn initial_content(width: f64, height: f64) -> Rect {
-    Rect::new(268.0, 8.0, (width - 276.0).max(1.0), (height - 16.0).max(1.0))
+    Rect::new(SIDEBAR_WIDTH, 0.0, (width - SIDEBAR_WIDTH).max(1.0), height.max(1.0))
 }
 
 pub fn pane_rects(content: Rect, layout: SplitLayout, count: usize) -> Vec<Rect> {
@@ -303,7 +304,7 @@ pub fn present(browser: &mut Browser, app: &mut App, window: WindowId) {
             None => browser.wake_tab(app, tab, Parent::Window(window), rect),
         };
         if let Some(webview) = webview {
-            app.set_visible(webview, !entry.overlay && peek.is_none());
+            app.set_visible(webview, !entry.overlay && (peek.is_none() || entry.peek_pip));
             app.raise(webview);
         }
     }
@@ -427,6 +428,11 @@ pub fn on_chrome_message(browser: &mut Browser, app: &mut App, chrome: WebViewId
             browser.windows.mark_dirty();
         }
         Some("layout") => apply_layout(browser, app, chrome, &message),
+        Some("drag") => {
+            if let Some(window) = browser.windows.list.iter().find(|window| window.chrome == chrome).map(|window| window.id) {
+                app.start_window_drag(window);
+            }
+        }
         Some("invoke") => {
             let window = browser.windows.list.iter().find(|window| window.chrome == chrome).map(|window| window.id).or(page_window);
             if let Some(window) = window {
@@ -623,7 +629,7 @@ mod tests {
     #[test]
     fn the_initial_content_rect_leaves_room_for_the_sidebar() {
         let rect = initial_content(1280.0, 800.0);
-        assert!(rect.x > 0.0 && rect.width < 1280.0 && rect.height < 800.0);
+        assert_eq!(rect, Rect::new(SIDEBAR_WIDTH, 0.0, 1280.0 - SIDEBAR_WIDTH, 800.0));
     }
 
     #[test]

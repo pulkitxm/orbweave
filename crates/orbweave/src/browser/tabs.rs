@@ -207,7 +207,7 @@ impl Browser {
         let mut user_scripts = page::user_scripts(self, tab);
         user_scripts.extend(browse::engines::boost_scripts(&self.settings));
         let content = match chrome_page(&url) {
-            Some(path) => Content::Chrome { path: path.to_owned() },
+            Some(path) => Content::Chrome { path: format!("{path}{}", url.find('#').map_or("", |at| &url[at..])) },
             None => Content::Url(url),
         };
         let webview = app.create_webview(WebViewOptions {
@@ -336,10 +336,11 @@ impl Browser {
     }
 
     pub fn navigate_tab(&mut self, app: &mut App, tab: &str, url: &str) -> bool {
+        let was_chrome = chrome_page(&self.tab_url(tab)).is_some();
         if let Some(entry) = self.state.find_tab_mut(tab) {
             entry.url = url.to_owned();
         }
-        let rebuild = chrome_page(url).is_some() || self.tabs.webview(tab).is_some_and(|_| chrome_page(&self.tab_url(tab)).is_some());
+        let rebuild = chrome_page(url).is_some() || was_chrome;
         match self.tabs.webview(tab) {
             Some(webview) if !rebuild => {
                 if let Some(live) = self.tabs.live_mut(tab) {

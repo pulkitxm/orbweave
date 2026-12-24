@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::util::{caller_window, describe, ensure_window, flag, main_window, spec, text};
 use crate::browser::Browser;
-use crate::browser::tabs::{OpenTab, page_url};
+use crate::browser::tabs::{OpenTab, chrome_page, page_url};
 use crate::browser::windows::{self, WindowKind};
 use crate::command::{Command, Ctx, Responder};
 use crate::error::CommandError;
@@ -253,10 +253,12 @@ pub fn show_page(ctx: &mut Ctx<'_>, responder: Responder, name: &str, fragment: 
         .browser
         .state
         .space(&space)
-        .and_then(|record| record.tabs().into_iter().find(|tab| tab.is_user_tab() && (tab.url == base || tab.url.starts_with(&format!("{base}#")))).map(|tab| tab.id.clone()));
+        .and_then(|record| record.tabs().into_iter().find(|tab| tab.is_user_tab() && chrome_page(&tab.url).is_some() && chrome_page(&tab.url) == chrome_page(&base)).map(|tab| tab.id.clone()));
     let tab = match existing {
         Some(tab) => {
-            if ctx.browser.tab_url(&tab) != url {
+            if let Some(fragment) = fragment
+                && !ctx.browser.tab_url(&tab).ends_with(&format!("#{fragment}"))
+            {
                 ctx.browser.navigate_tab(ctx.app, &tab, &url);
             }
             tab
