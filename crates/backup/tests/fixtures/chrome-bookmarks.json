@@ -1,0 +1,54 @@
+{
+   "checksum": "00000000000000000000000000000000",
+   "roots": {
+      "bookmark_bar": {
+         "children": [ {
+            "date_added": "13300000000000000",
+            "guid": "00000000-0000-4000-8000-000000000001",
+            "id": "5",
+            "name": "Example Docs",
+            "type": "url",
+            "url": "https://docs.example.com/start"
+         }, {
+            "children": [ {
+               "guid": "00000000-0000-4000-8000-000000000003",
+               "id": "7",
+               "name": "Search",
+               "type": "url",
+               "url": "https://search.example.org/?q=orbweave"
+            }, {
+               "guid": "00000000-0000-4000-8000-000000000004",
+               "id": "8",
+               "name": "Bookmarklet",
+               "type": "url",
+               "url": "javascript:void(0)"
+            } ],
+            "guid": "00000000-0000-4000-8000-000000000002",
+            "id": "6",
+            "name": "Tools",
+            "type": "folder"
+         } ],
+         "id": "1",
+         "name": "Bookmarks bar",
+         "type": "folder"
+      },
+      "other": {
+         "children": [ {
+            "id": "9",
+            "name": "Local Page",
+            "type": "url",
+            "url": "file:///Users/example/page.html"
+         } ],
+         "id": "2",
+         "name": "Other bookmarks",
+         "type": "folder"
+      },
+      "synced": {
+         "children": [ ],
+         "id": "3",
+         "name": "Mobile bookmarks",
+         "type": "folder"
+      }
+   },
+   "version": 1
+}
