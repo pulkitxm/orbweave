@@ -196,8 +196,8 @@ mod scenario {
             eventually(
                 app,
                 World::Page,
-                "document.documentElement.requestFullscreen().catch(() => {}); await new Promise((r) => setTimeout(r, 500)); return [document.fullscreenElement === null, innerWidth];",
-                "[true,640]",
+                "const refused = await document.documentElement.requestFullscreen().then(() => false, () => true); return [document.fullscreenEnabled, refused, document.fullscreenElement === null, innerWidth];",
+                "[false,true,true,640]",
                 "hosted fullscreen refused",
             );
         });

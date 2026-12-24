@@ -6,12 +6,12 @@ use super::ffi::{
     GValue, GdkRgba, Ptr, cstring, disconnect_data, g_object_new_with_properties, g_object_ref, g_object_ref_sink, g_object_unref,
     g_value_init, g_value_set_object, g_value_unset, gbool, gtk_widget_set_parent, gtk_widget_unparent, webkit_network_session_get_type,
     webkit_settings_get_type, webkit_settings_new, webkit_settings_set_enable_back_forward_navigation_gestures,
-    webkit_settings_set_enable_developer_extras, webkit_settings_set_user_agent, webkit_user_content_manager_add_script,
-    webkit_user_content_manager_get_type, webkit_user_content_manager_new, webkit_user_content_manager_register_script_message_handler,
-    webkit_user_content_manager_register_script_message_handler_with_reply, webkit_user_content_manager_remove_all_scripts,
-    webkit_user_content_manager_unregister_script_message_handler, webkit_user_script_new, webkit_user_script_new_for_world,
-    webkit_user_script_unref, webkit_web_view_get_find_controller, webkit_web_view_get_type, webkit_web_view_load_uri,
-    webkit_web_view_set_background_color, webkit_web_view_stop_loading,
+    webkit_settings_set_enable_developer_extras, webkit_settings_set_enable_fullscreen, webkit_settings_set_user_agent,
+    webkit_user_content_manager_add_script, webkit_user_content_manager_get_type, webkit_user_content_manager_new,
+    webkit_user_content_manager_register_script_message_handler, webkit_user_content_manager_register_script_message_handler_with_reply,
+    webkit_user_content_manager_remove_all_scripts, webkit_user_content_manager_unregister_script_message_handler, webkit_user_script_new,
+    webkit_user_script_new_for_world, webkit_user_script_unref, webkit_web_view_get_find_controller, webkit_web_view_get_settings,
+    webkit_web_view_get_type, webkit_web_view_load_uri, webkit_web_view_set_background_color, webkit_web_view_stop_loading,
 };
 use super::fullscreen;
 use super::layout;
@@ -77,6 +77,7 @@ fn settings(options: &WebViewOptions, chrome: bool) -> Ptr {
     unsafe {
         webkit_settings_set_enable_developer_extras(settings, gbool(cfg!(debug_assertions)));
         webkit_settings_set_enable_back_forward_navigation_gestures(settings, gbool(!chrome));
+        webkit_settings_set_enable_fullscreen(settings, gbool(!matches!(options.parent, Parent::Host(_))));
         if let Some(agent) = &options.user_agent {
             let agent = cstring(agent);
             webkit_settings_set_user_agent(settings, agent.as_ptr());
@@ -156,6 +157,10 @@ pub(crate) fn load_address(view: Ptr, address: &str) -> bool {
     let address = cstring(address);
     unsafe { webkit_web_view_load_uri(view, address.as_ptr()) };
     true
+}
+
+pub(crate) fn allow_fullscreen(view: Ptr, allowed: bool) {
+    unsafe { webkit_settings_set_enable_fullscreen(webkit_web_view_get_settings(view), gbool(allowed)) };
 }
 
 pub(crate) fn move_to(view: Ptr, container: Ptr) {

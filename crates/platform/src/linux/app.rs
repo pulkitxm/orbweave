@@ -297,7 +297,9 @@ impl App {
         let previous = entry.parent;
         webview::move_to(entry.view, target);
         entry.parent = parent;
-        registry::set_hosted(id, matches!(parent, Parent::Host(_)));
+        let hosted = matches!(parent, Parent::Host(_));
+        registry::set_hosted(id, hosted);
+        webview::allow_fullscreen(entry.view, !hosted);
         unsafe { gtk_widget_queue_allocate(target) };
         self.refresh(previous);
         self.refresh(parent);
