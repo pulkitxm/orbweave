@@ -10,6 +10,9 @@ pub const TOKEN_FILE: &str = "token";
 pub const LOCK_FILE: &str = "instance.lock";
 pub const IPC_PROTOCOL: u32 = 1;
 
+const LOCK_ATTEMPTS: u32 = 10;
+const LOCK_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(5);
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EndpointInfo {
     pub pid: u32,
@@ -217,11 +220,15 @@ impl RunDir {
     pub fn acquire_lock(&self) -> Result<InstanceLock, LockError> {
         self.ensure()?;
         let file = self.open_lock_file()?;
-        match file.try_lock() {
-            Ok(()) => Ok(InstanceLock { file, path: self.lock_file() }),
-            Err(TryLockError::WouldBlock) => Err(LockError::AlreadyRunning),
-            Err(TryLockError::Error(e)) => Err(LockError::Io(e)),
+        for attempt in 0..LOCK_ATTEMPTS {
+            match file.try_lock() {
+                Ok(()) => return Ok(InstanceLock { file, path: self.lock_file() }),
+                Err(TryLockError::WouldBlock) if attempt + 1 < LOCK_ATTEMPTS => std::thread::sleep(LOCK_RETRY_DELAY),
+                Err(TryLockError::WouldBlock) => break,
+                Err(TryLockError::Error(e)) => return Err(LockError::Io(e)),
+            }
         }
+        Err(LockError::AlreadyRunning)
     }
 
     pub fn lock_is_held(&self) -> io::Result<bool> {
@@ -349,6 +356,28 @@ mod tests {
         assert!(!dir.lock_is_held().unwrap());
         let again = dir.acquire_lock().unwrap();
         again.release().unwrap();
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn liveness_probes_do_not_make_startup_think_another_instance_runs() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let dir = temp_run_dir("probe");
+        drop(dir.acquire_lock().unwrap());
+        let stop = Arc::new(AtomicBool::new(false));
+        let probe_dir = dir.clone();
+        let probe_stop = Arc::clone(&stop);
+        let prober = std::thread::spawn(move || {
+            while !probe_stop.load(Ordering::SeqCst) {
+                let _ = probe_dir.lock_is_held();
+            }
+        });
+        for _ in 0..300 {
+            drop(dir.acquire_lock().expect("no other instance is running"));
+        }
+        stop.store(true, Ordering::SeqCst);
+        prober.join().unwrap();
         cleanup(&dir);
     }
 
