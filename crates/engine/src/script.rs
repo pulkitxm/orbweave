@@ -1,0 +1,117 @@
+use serde::Serialize;
+use serde_json::{Map, json};
+
+use crate::request::Request;
+
+pub const AGENT_JS: &str = include_str!("../assets/agent.js");
+pub const PAGE_SHIM_JS: &str = include_str!("../assets/page_shim.js");
+
+const NOT_READY: &str = r#"{"ok":false,"error":{"code":"not_ready","message":"the agent runtime is not installed in this frame yet"}}"#;
+
+pub fn js_literal<T: Serialize + ?Sized>(value: &T) -> String {
+    serde_json::to_string(value).unwrap_or_else(|_| "null".into()).replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029")
+}
+
+fn installer(source: &str, channel: &str) -> String {
+    let config = json!({ "channel": channel });
+    let mut script = String::with_capacity(source.len() + channel.len() + 32);
+    script.push_str(source.trim_end());
+    script.push('(');
+    script.push_str(&js_literal(&config));
+    script.push_str(");\n");
+    script
+}
+
+pub fn agent_script(channel: &str) -> String {
+    installer(AGENT_JS, channel)
+}
+
+pub fn page_shim_script(channel: &str) -> String {
+    installer(PAGE_SHIM_JS, channel)
+}
+
+pub fn call_body(request: &Request) -> String {
+    let (payload, compiled) = match request {
+        Request::Eval(eval) => {
+            let mut args = Map::new();
+            if !eval.args.is_null() {
+                args.insert("args".into(), eval.args.clone());
+            }
+            (format!("{{\"op\":\"eval\",\"args\":{}}}", js_literal(&args)), Some(eval.body.as_str()))
+        }
+        other => (js_literal(other), None),
+    };
+    let mut body = String::new();
+    body.push_str("if (typeof __orbweave === \"undefined\" || typeof __orbweave.run !== \"function\") return ");
+    body.push_str(&js_literal(NOT_READY));
+    body.push_str(";\n");
+    if let Some(source) = compiled {
+        body.push_str("const __orbweaveCompiled = async function (args, resolve) {\n");
+        body.push_str(source);
+        body.push_str("\n};\n");
+    }
+    body.push_str("try {\n  return JSON.stringify({ ok: true, value: await __orbweave.run(");
+    body.push_str(&payload);
+    if compiled.is_some() {
+        body.push_str(", __orbweaveCompiled");
+    }
+    body.push_str(") });\n} catch (error) {\n");
+    body.push_str("  const code = error && typeof error.code === \"string\" ? error.code : \"internal\";\n");
+    body.push_str("  const message = error && error.message !== undefined ? String(error.message) : String(error);\n");
+    body.push_str("  return JSON.stringify({ ok: false, error: { code, message } });\n}\n");
+    body
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::request::{EvalArgs, FillArgs, SnapshotArgs, Target};
+    use serde_json::Value;
+
+    #[test]
+    fn assets_are_wrapped_installers() {
+        assert!(AGENT_JS.starts_with("(function (config) {"));
+        assert!(AGENT_JS.trim_end().ends_with("})"));
+        assert!(PAGE_SHIM_JS.starts_with("(function (config) {"));
+        assert!(PAGE_SHIM_JS.trim_end().ends_with("})"));
+        assert!(AGENT_JS.contains("__orbweave"));
+    }
+
+    #[test]
+    fn installers_pass_the_channel_as_config() {
+        let agent = agent_script("ow-1234");
+        assert!(agent.ends_with("})({\"channel\":\"ow-1234\"});\n"), "{}", &agent[agent.len() - 60..]);
+        let shim = page_shim_script("a\"b\u{2028}");
+        assert!(shim.ends_with("})({\"channel\":\"a\\\"b\\u2028\"});\n"));
+    }
+
+    #[test]
+    fn call_body_embeds_the_request_and_wraps_errors() {
+        let request = Request::Snapshot(SnapshotArgs { interactive: Some(true), ..SnapshotArgs::default() });
+        let body = call_body(&request);
+        assert!(body.contains(r#"await __orbweave.run({"op":"snapshot","args":{"interactive":true}})"#), "{body}");
+        assert!(body.contains("ok: false, error: { code, message }"));
+        assert!(body.starts_with("if (typeof __orbweave === \"undefined\""));
+        assert!(body.contains("not_ready"));
+        assert!(!body.contains("__orbweaveCompiled"));
+    }
+
+    #[test]
+    fn call_body_escapes_untrusted_strings() {
+        let request =
+            Request::Fill(FillArgs { target: Target::selector("#q"), value: "\"); alert(1); (\"\u{2029}".into(), ..FillArgs::default() });
+        let body = call_body(&request);
+        assert!(body.contains(r#""value":"\"); alert(1); (\"\u2029""#), "{body}");
+    }
+
+    #[test]
+    fn eval_inlines_the_function_body_and_passes_args() {
+        let request = Request::Eval(EvalArgs { body: "return args.n * 2;".into(), args: json!({ "n": 21 }) });
+        let body = call_body(&request);
+        assert!(body.contains("const __orbweaveCompiled = async function (args, resolve) {\nreturn args.n * 2;\n};"), "{body}");
+        assert!(body.contains(r#"__orbweave.run({"op":"eval","args":{"args":{"n":21}}}, __orbweaveCompiled)"#), "{body}");
+        assert!(!body.contains("return args.n * 2;\"}"), "the body is not sent twice");
+        let bare = call_body(&Request::Eval(EvalArgs { body: "return 1;".into(), args: Value::Null }));
+        assert!(bare.contains(r#"__orbweave.run({"op":"eval","args":{}}, __orbweaveCompiled)"#), "{bare}");
+    }
+}
