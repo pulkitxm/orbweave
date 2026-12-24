@@ -190,6 +190,30 @@
       case 'find.open':
         setTimeout(() => deliver({ type: 'overlay', kind: 'find' }), 30);
         return {};
+      case 'agent.pause':
+      case 'agent.resume': {
+        const agent = state.agents.find((a) => a.id === args.id);
+        if (agent) agent.paused = command === 'agent.pause';
+        return {};
+      }
+      case 'agent.takeover': {
+        const owner = (find(args.tab) || {}).node;
+        const agent = owner && state.agents.find((a) => a.id === owner.owner);
+        if (agent) agent.paused = true;
+        return {};
+      }
+      case 'agent.stop':
+        state.agents = state.agents.filter((a) => a.id !== args.id);
+        return {};
+      case 'agents.stop_all':
+        state.agents = [];
+        return {};
+      case 'tab.peek': {
+        const found = find(args.id);
+        const tab = found ? Object.assign({}, found.node, state.tabs[args.id]) : {};
+        setTimeout(() => deliver({ type: 'overlay', kind: 'peek', tab: args.id, url: tab.url, title: tab.title }), 30);
+        return {};
+      }
       case 'agent.approval':
       case 'permission.respond':
         state.prompts = state.prompts.filter((p) => p.id !== args.id);

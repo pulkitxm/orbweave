@@ -42,6 +42,7 @@
     if (p.has('palette')) setTimeout(() => chrome.openPalette(p.get('palette') || '', 'search'), 120);
     if (p.has('find')) setTimeout(() => chrome.openFind(), 120);
     if (p.has('downloads')) setTimeout(() => core.deliver({ type: 'overlay', kind: 'downloads' }), 120);
+    if (p.has('peek')) setTimeout(() => core.deliver({ type: 'overlay', kind: 'peek', tab: 't_peek', url: 'https://wiki.example.org/wiki/Orb-weaver_spider', title: 'Orb-weaver spider' }), 120);
     if (p.has('toast')) setTimeout(() => core.deliver({ type: 'toast', message: 'Copied link' }), 120);
     if (p.has('menu')) {
       setTimeout(() => {

@@ -10,6 +10,7 @@
   const Theme = root.OrbTheme;
   const Format = root.OrbFormat;
   const Icons = root.OrbIcons;
+  const Agents = root.OrbAgents;
   const bridge = root.orbweave;
 
   const LANE_HEIGHT = 44;
@@ -43,6 +44,7 @@
     findResult: null,
     findSeq: Palette.createSequencer(),
     downloadsOpen: false,
+    peek: null,
     menu: null,
     palette: { open: false, model: { groups: [], flat: [] }, selected: 0, seq: Palette.createSequencer(), mode: 'search' },
     rows: [],
@@ -164,6 +166,7 @@
     el.dropLine = h('div', { class: 'drop-line' });
     el.list.appendChild(el.dropLine);
     el.listWrap = h('div', { class: 'list-wrap' }, [el.list]);
+    el.agents = h('div', { class: 'agents', hidden: true });
     el.toasts = h('div', { class: 'toasts', 'aria-live': 'polite' });
     el.downloads = h('div', { class: 'popover downloads', hidden: true });
     el.downloadButton = button('tool footer-tool', 'download', 'Downloads', () => toggleDownloads());
@@ -180,15 +183,16 @@
       if (event.button === 0 && event.target === el.footer) fire('window.drag');
     });
     el.resizer = h('div', { class: 'resizer', title: 'Drag to resize' });
-    el.sidebar = h('aside', { class: 'sidebar' }, [el.toolbar, el.urlbar, el.prompts, el.favorites, el.listWrap, el.toasts, el.downloads, el.footer, el.resizer]);
+    el.sidebar = h('aside', { class: 'sidebar' }, [el.toolbar, el.urlbar, el.prompts, el.favorites, el.listWrap, el.agents, el.toasts, el.downloads, el.footer, el.resizer]);
     el.lane = h('div', { class: 'lane' });
     el.frame = h('div', { class: 'frame', id: 'frame' });
     el.edge = h('div', { class: 'edge' });
     el.scrim = h('div', { class: 'scrim' });
     el.palette = buildPalette();
+    el.peek = buildPeek();
     el.menu = h('div', { class: 'menu', role: 'menu', hidden: true });
     el.ghost = h('div', { class: 'ghost' });
-    el.app.append(el.frame, el.lane, el.sidebar, el.edge, el.scrim, el.palette, el.menu, el.ghost);
+    el.app.append(el.frame, el.lane, el.sidebar, el.edge, el.scrim, el.peek, el.palette, el.menu, el.ghost);
     doc.body.appendChild(el.app);
     ui.favorites = Diff.createKeyedList(el.favorites, createFavorite, updateFavorite);
     ui.spaces = Diff.createKeyedList(el.spaces, createSpaceButton, updateSpaceButton);
@@ -229,6 +233,7 @@
     renderList(true);
     renderSpaces();
     renderDownloads();
+    renderAgents();
     renderPrompts();
     renderLane();
     relayout();
@@ -549,7 +554,7 @@
     ];
     if (row.audible || row.muted) items.push({ label: row.muted ? 'Unmute' : 'Mute', icon: row.muted ? 'speaker' : 'muted', command: 'tab.mute', args: { id: row.id, muted: !row.muted } });
     if (row.drifted) items.push({ label: 'Back to Pinned Page', icon: 'reset', command: 'tab.reset', args: { id: row.id } });
-    if (row.agent) items.push({ label: 'Take Over from ' + row.agent.name, icon: 'hand', command: 'agent.takeover', args: { tab: row.id } });
+    if (row.agent) items.push(Agents.takeoverItem(ui.state, row.id, row.agent.id));
     if (spaces.length) {
       items.push({ separator: true, label: 'Move to Space' });
       for (const s of spaces) {
@@ -883,6 +888,45 @@
     fire(item.command, args);
   }
 
+  function buildPeek() {
+    el.peekTitle = h('span', { class: 'peek-title' });
+    el.peekHost = h('span', { class: 'peek-host' });
+    el.peekIcon = h('span', { class: 'peek-icon' });
+    const bar = h('div', { class: 'peek-bar' }, [
+      el.peekIcon,
+      h('span', { class: 'peek-text' }, [el.peekTitle, el.peekHost]),
+      button('mini', 'expand', 'Open as tab', () => peekCommand('peek.expand')),
+      button('mini', 'close', 'Close', () => peekCommand('peek.close')),
+    ]);
+    return h('div', { class: 'peek', role: 'dialog', 'aria-label': 'Peek', hidden: true }, [bar, h('div', { class: 'peek-page' })]);
+  }
+
+  function peekCommand(command) {
+    const peek = ui.peek;
+    closePeek();
+    if (peek) fire(command, { id: peek.tab });
+  }
+
+  function openPeek(message) {
+    if (!message.tab) return closePeek();
+    closeMenu();
+    ui.peek = { tab: message.tab, url: message.url || '', title: message.title || '', favicon: message.favicon || null };
+    el.peekTitle.textContent = Format.displayTitle({ title: ui.peek.title, url: ui.peek.url });
+    el.peekHost.textContent = Format.hostOf(ui.peek.url);
+    el.peekIcon.replaceChildren(favicon(ui.peek.favicon, ui.peek.url));
+    el.peek.hidden = false;
+    el.app.classList.add('peek-open');
+    relayout();
+  }
+
+  function closePeek() {
+    if (!ui.peek) return;
+    ui.peek = null;
+    el.peek.hidden = true;
+    el.app.classList.remove('peek-open');
+    relayout();
+  }
+
   function openFind() {
     ui.findOpen = true;
     ui.findResult = null;
@@ -960,11 +1004,11 @@
     return fromState.concat(ui.pushedPrompts.filter((p) => !seen.has(p.id))).filter((p) => !ui.answered.has(p.id));
   }
 
-  function answer(prompt, allow) {
+  function answer(prompt, decision) {
     ui.answered.add(prompt.id);
     ui.pushedPrompts = ui.pushedPrompts.filter((p) => p.id !== prompt.id);
-    if (prompt.kind === 'approval') fire('agent.approval', { id: prompt.id, allow });
-    else fire('permission.respond', { id: prompt.id, allow });
+    if (prompt.kind === 'approval') fire('agent.approval', Agents.approvalArgs(prompt, decision));
+    else fire('permission.respond', { id: prompt.id, allow: decision === 'allow_once' });
     renderPrompts();
     renderLane();
     relayout();
@@ -990,13 +1034,26 @@
     screen: 'tabs',
   };
 
+  function approvalActions(prompt, compact) {
+    const choices = compact ? Agents.APPROVAL_CHOICES.filter((c) => c.decision === 'deny' || c.decision === 'allow_once') : Agents.APPROVAL_CHOICES;
+    return h(
+      'div',
+      { class: 'prompt-actions approval-actions' },
+      choices.map((c) => h('button', { class: 'btn' + (c.primary ? ' primary' : ''), type: 'button', text: c.label, onclick: () => answer(prompt, c.decision) })),
+    );
+  }
+
   function promptCard(prompt, compact) {
-    const actions = h('div', { class: 'prompt-actions' }, [
-      h('button', { class: 'btn', type: 'button', text: 'Deny', onclick: () => answer(prompt, false) }),
-      h('button', { class: 'btn primary', type: 'button', text: 'Allow', onclick: () => answer(prompt, true) }),
-    ]);
+    const actions =
+      prompt.kind === 'approval'
+        ? approvalActions(prompt, compact)
+        : h('div', { class: 'prompt-actions' }, [
+            h('button', { class: 'btn', type: 'button', text: 'Deny', onclick: () => answer(prompt, 'deny') }),
+            h('button', { class: 'btn primary', type: 'button', text: 'Allow', onclick: () => answer(prompt, 'allow_once') }),
+          ]);
     if (prompt.kind === 'approval') {
-      const agent = ((ui.state && ui.state.agents) || []).find((a) => a.id === prompt.agent) || { name: prompt.agent_name || prompt.agent || 'An agent' };
+      const agent = Agents.agentFor(ui.state, prompt.agent) || { name: prompt.agent_name || prompt.agent || 'An agent' };
+      const image = !compact && typeof prompt.image === 'string' && /^data:image\/(png|jpeg|webp);base64,/.test(prompt.image) ? h('img', { class: 'prompt-shot', src: prompt.image, alt: '' }) : null;
       const card = h('div', { class: 'prompt approval' + (compact ? ' compact' : ''), role: 'alertdialog' }, [
         h('div', { class: 'prompt-head' }, [
           h('span', { class: 'agent-badge working', text: Format.initials(agent.name) }),
@@ -1004,6 +1061,7 @@
         ]),
         h('div', { class: 'prompt-title', text: prompt.summary || prompt.title || 'perform a sensitive action' }),
         prompt.detail && !compact ? h('div', { class: 'prompt-detail', text: prompt.detail }) : null,
+        image,
         actions,
       ]);
       card.style.setProperty('--agent', Theme.safeColor(agent.color, '#3b82f6'));
@@ -1067,6 +1125,34 @@
     );
     renderLane();
     relayout();
+  }
+
+  function renderAgents() {
+    const list = Agents.visible(ui.state) ? Agents.summaries(ui.state) : [];
+    const key = Diff.signature(list);
+    if (el.agents.dataset.key === key) return;
+    el.agents.dataset.key = key;
+    el.agents.hidden = list.length === 0;
+    if (!list.length) return el.agents.replaceChildren();
+    const rows = list.map((agent) => {
+      const badge = h('span', { class: 'agent-badge' + (agent.working ? ' working' : ''), text: Format.initials(agent.name) });
+      const entry = h('div', { class: 'agent-row' + (agent.paused ? ' paused' : ''), title: agent.name + ': ' + agent.caption }, [
+        badge,
+        h('span', { class: 'agent-text' }, [h('span', { class: 'agent-name', text: agent.name }), h('span', { class: 'agent-caption', text: agent.caption })]),
+        agent.tabs.length ? h('span', { class: 'count', text: String(agent.tabs.length) }) : null,
+        agent.tabs.length ? button('mini', 'expand', 'Peek at agent tab', () => fire('tab.peek', { id: agent.tabs[agent.tabs.length - 1] })) : null,
+        agent.paused
+          ? button('mini', 'play', 'Resume agent', () => fire('agent.resume', { id: agent.id }))
+          : button('mini', 'pause', 'Pause agent', () => fire('agent.pause', { id: agent.id })),
+        button('mini danger', 'stop', 'Stop agent', () => fire('agent.stop', { id: agent.id })),
+      ]);
+      entry.style.setProperty('--agent', Theme.safeColor(agent.color, '#3b82f6'));
+      return entry;
+    });
+    el.agents.replaceChildren(
+      h('div', { class: 'agents-head' }, [h('span', { text: 'Agents' }), h('button', { class: 'link-btn', type: 'button', text: 'Stop All', onclick: () => fire('agents.stop_all') })]),
+      ...rows,
+    );
   }
 
   function toggleDownloads(force) {
@@ -1143,7 +1229,14 @@
     el.app.dataset.side = layout.side;
     renderLaneIfNeeded(lane);
     const overlay = ui.palette.open || !!(ui.menu && ui.menu.overlay);
-    const message = Layout.message(layout, overlay);
+    const peek = ui.peek ? Layout.peekFrame(ui.viewport.width, ui.viewport.height) : null;
+    if (peek) {
+      style.setProperty('--peek-x', peek.x + 'px');
+      style.setProperty('--peek-y', peek.y - Layout.PEEK_BAR + 'px');
+      style.setProperty('--peek-w', peek.width + 'px');
+      style.setProperty('--peek-h', peek.height + Layout.PEEK_BAR + 'px');
+    }
+    const message = Layout.message(layout, overlay, peek);
     if (!Layout.sameMessage(message, ui.sent)) {
       ui.sent = message;
       bridge.send(message);
@@ -1203,6 +1296,8 @@
         return openPalette(message.query || '', message.mode || 'search');
       case 'find':
         return openFind();
+      case 'peek':
+        return openPeek(message);
       case 'downloads':
         return toggleDownloads(true);
       case 'permission':
@@ -1215,6 +1310,7 @@
         }
         return;
       case 'close':
+        closePeek();
         closePalette();
         closeMenu();
         closeFind();
@@ -1246,7 +1342,10 @@
     el.edge.addEventListener('pointerleave', () => root.clearTimeout(ui.revealTimer));
     el.sidebar.addEventListener('pointerenter', () => root.clearTimeout(ui.hideTimer));
     el.sidebar.addEventListener('pointerleave', () => reveal(false));
-    el.scrim.addEventListener('pointerdown', () => closePalette());
+    el.scrim.addEventListener('pointerdown', () => {
+      if (ui.palette.open) closePalette();
+      else if (ui.peek) peekCommand('peek.close');
+    });
     el.urlbar.addEventListener('keydown', (event) => {
       if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault();
@@ -1259,7 +1358,9 @@
     });
     doc.addEventListener('keydown', (event) => {
       if (ui.menu) return menuKey(event);
-      if (event.key === 'Escape' && ui.downloadsOpen) toggleDownloads(false);
+      if (event.key !== 'Escape' || ui.palette.open) return;
+      if (ui.downloadsOpen) toggleDownloads(false);
+      else if (ui.peek) peekCommand('peek.close');
     });
     root.addEventListener('resize', () => {
       ui.viewport = { width: root.innerWidth, height: root.innerHeight };
@@ -1304,7 +1405,7 @@
     bridge.send({ type: 'ready' });
   }
 
-  root.OrbChrome = { start, openPalette, openFind, toast, ui };
+  root.OrbChrome = { start, openPalette, openFind, openPeek, toast, ui };
 
   if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', start);
   else start();

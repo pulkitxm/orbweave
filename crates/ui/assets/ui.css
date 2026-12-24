@@ -431,6 +431,78 @@ input:focus-visible {
   filter: brightness(1.06);
 }
 
+.approval-actions {
+  flex-wrap: wrap;
+}
+
+.prompt-shot {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  border-radius: 6px;
+  box-shadow: 0 0 0 0.5px var(--surface-rule);
+}
+
+.agents {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 0 4px;
+  border-top: 1px solid var(--rule);
+}
+
+.agents-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px 2px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-faint);
+}
+
+.agent-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 4px 0 8px;
+  border-radius: var(--row-radius);
+}
+
+.agent-row:hover {
+  background: var(--hover);
+}
+
+.agent-row.paused .agent-badge {
+  opacity: 0.55;
+}
+
+.agent-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+
+.agent-name,
+.agent-caption {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.agent-caption {
+  font-size: 11px;
+  color: var(--ink-soft);
+}
+
+.mini.danger:hover {
+  color: #e5484d;
+}
+
 .favorites {
   flex: none;
   display: grid;
@@ -1251,9 +1323,63 @@ input:focus-visible {
   background: rgba(0, 0, 0, 0.4);
 }
 
-.app.palette-open .scrim {
+.app.palette-open .scrim,
+.app.peek-open .scrim {
   opacity: 1;
   pointer-events: auto;
+}
+
+.peek {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: var(--peek-w);
+  height: var(--peek-h);
+  transform: translate(var(--peek-x), var(--peek-y));
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--surface);
+  color: var(--surface-ink);
+  box-shadow: 0 30px 80px rgba(16, 12, 28, 0.3), 0 0 0 0.5px rgba(16, 12, 28, 0.14);
+  animation: fade var(--medium) var(--ease);
+  z-index: 11;
+}
+
+.peek-bar {
+  height: 40px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 0 12px;
+}
+
+.peek-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.peek-title {
+  font-weight: 600;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.peek-host {
+  flex: none;
+  font-size: 12px;
+  color: var(--surface-soft);
+}
+
+.peek-page {
+  flex: 1;
+  background: var(--page);
 }
 
 .palette {

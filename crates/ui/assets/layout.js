@@ -6,6 +6,8 @@
   const MIN_SIDEBAR = 200;
   const MAX_SIDEBAR = 480;
   const MAX_INSET = 32;
+  const PEEK_BAR = 40;
+  const PEEK_MAX_WIDTH = 1100;
 
   function clamp(value, low, high) {
     const n = Number(value);
@@ -45,7 +47,16 @@
     };
   }
 
-  function message(layout, overlay) {
+  function peekFrame(width, height) {
+    const w = Math.max(0, Math.round(width));
+    const hgt = Math.max(0, Math.round(height));
+    const margin = Math.round(clamp(Math.min(w, hgt) * 0.06, 12, 64));
+    const frameWidth = Math.max(0, Math.min(PEEK_MAX_WIDTH, w - margin * 2));
+    const frameHeight = Math.max(0, hgt - margin * 2 - PEEK_BAR);
+    return { x: Math.round((w - frameWidth) / 2), y: margin + PEEK_BAR, width: frameWidth, height: frameHeight };
+  }
+
+  function message(layout, overlay, peek) {
     return {
       type: 'layout',
       content: Object.assign({}, layout.content),
@@ -53,19 +64,21 @@
       floating: layout.mode === 'floating',
       side: layout.side,
       radius: layout.radius,
-      overlay: !!overlay,
+      overlay: !!overlay || !!peek,
+      peek: peek ? Object.assign({}, peek) : null,
     };
+  }
+
+  function sameRect(a, b) {
+    if (!a || !b) return a === b;
+    return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
   }
 
   function sameMessage(a, b) {
     if (!a || !b) return false;
-    const ca = a.content;
-    const cb = b.content;
     return (
-      ca.x === cb.x &&
-      ca.y === cb.y &&
-      ca.width === cb.width &&
-      ca.height === cb.height &&
+      sameRect(a.content, b.content) &&
+      sameRect(a.peek || null, b.peek || null) &&
       a.sidebar === b.sidebar &&
       a.floating === b.floating &&
       a.side === b.side &&
@@ -105,12 +118,14 @@
   root.OrbLayout = {
     EDGE_STRIP,
     FRAME_RADIUS,
+    PEEK_BAR,
     MIN_SIDEBAR,
     MAX_SIDEBAR,
     clamp,
     clampSidebarWidth,
     sidebarMode,
     compute,
+    peekFrame,
     message,
     sameMessage,
     offsets,

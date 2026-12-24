@@ -105,7 +105,9 @@ fn chrome_page_loads_logic_before_the_app() {
     let (_, body) = orbweave_ui::asset(orbweave_ui::CHROME_PAGE).expect("served");
     let html = std::str::from_utf8(body).expect("utf-8");
     let app = html.find("src=\"ui.js\"").expect("ui.js loaded");
-    for module in ["bridge.js", "icons.js", "layout.js", "diff.js", "tree.js", "palette.js", "gesture.js", "theme.js", "format.js"] {
+    for module in
+        ["bridge.js", "icons.js", "layout.js", "diff.js", "tree.js", "palette.js", "gesture.js", "agents.js", "theme.js", "format.js"]
+    {
         let at = html.find(&format!("src=\"{module}\"")).unwrap_or_else(|| panic!("{module} not loaded"));
         assert!(at < app, "{module} must load before ui.js");
     }

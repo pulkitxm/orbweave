@@ -48,6 +48,29 @@
     ok(!L.sameMessage(null, a));
   });
 
+  test('peek frame is centered, capped and leaves room for its bar', () => {
+    const wide = L.peekFrame(2400, 1000);
+    eq(wide.width, 1100);
+    eq(wide.x, 650);
+    eq(wide.y, 60 + L.PEEK_BAR);
+    eq(wide.height, 1000 - 120 - L.PEEK_BAR);
+    const small = L.peekFrame(400, 300);
+    eq(small, { x: 18, y: 18 + L.PEEK_BAR, width: 364, height: 300 - 36 - L.PEEK_BAR });
+    eq(L.peekFrame(0, 0), { x: 0, y: 52, width: 0, height: 0 });
+  });
+
+  test('an open peek marks the layout as an overlay and changes the message', () => {
+    const layout = L.compute({ width: 800, height: 600, appearance: {} });
+    const plain = L.message(layout, false);
+    const peek = L.message(layout, false, L.peekFrame(800, 600));
+    eq(plain.peek, null);
+    eq(peek.overlay, true);
+    eq(peek.peek, L.peekFrame(800, 600));
+    ok(!L.sameMessage(plain, peek));
+    ok(L.sameMessage(peek, L.message(layout, false, L.peekFrame(800, 600))));
+    ok(!L.sameMessage(peek, L.message(layout, false, L.peekFrame(810, 600))));
+  });
+
   test('offsets and row lookup handle mixed heights', () => {
     const tops = L.offsets([34, 32, 32, 40, 32]);
     eq(tops, [0, 34, 66, 98, 138, 170]);

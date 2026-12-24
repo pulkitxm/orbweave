@@ -29,6 +29,7 @@ pub const ASSETS: &[Asset] = &[
     asset!("tree.js", JS),
     asset!("palette.js", JS),
     asset!("gesture.js", JS),
+    asset!("agents.js", JS),
     asset!("settings-model.js", JS),
     asset!("ui.js", JS),
     asset!("settings.js", JS),
