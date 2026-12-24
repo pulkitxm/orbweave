@@ -1,0 +1,1375 @@
+use std::path::{Path, PathBuf};
+
+use orbweave_backup::bundle::{Manifest, open_bundle, read_header};
+use orbweave_backup::contents::{BackupInput, CookieRecord, SpaceCookies};
+use orbweave_backup::restore::{Restored, restore};
+use orbweave_backup::retention::select_expired;
+use orbweave_backup::targets::{self, Destination, Env, FolderDestination, GitHub, SystemRunner, Target};
+use orbweave_backup::{BackupOptions, Error as BackupError, run_backup};
+use orbweave_core::{BackupPolicy, NamedTarget, Node, Settings, Space, State};
+use orbweave_platform::{App, Cookie, Store};
+use orbweave_registry::{Effects, Example, Field, Permission, Shape};
+use serde_json::{Value, json};
+
+use super::jobs::background;
+use super::{Spec, field, flag, invalid, list, text};
+use crate::browser::{self, Browser, persist};
+use crate::command::{Command, Ctx, Responder};
+use crate::error::{CommandError, ErrorCode, Failure};
+
+pub const KEYCHAIN_SERVICE: &str = "orbweave.backup";
+pub const KEYCHAIN_ACCOUNT: &str = "bundle-key";
+pub const PRE_RESTORE_DIR: &str = "pre-restore";
+pub const PRE_RESTORE_KEEP: usize = 10;
+pub const TARGET_KINDS: &[&str] = &["local", "folder", "icloud", "onedrive", "dropbox", "google-drive", "box", "github"];
+const INCLUDES: &[&str] = &["sessions", "history", "site-data"];
+
+fn target_flag(name: &'static str) -> Field {
+    Field::optional(
+        name,
+        "Target id or spec: local, folder:<path>, icloud, onedrive, dropbox, google-drive, box or github",
+        Shape::string(),
+    )
+}
+
+fn password_flag() -> Field {
+    Field::optional("password", "Backup password; defaults to the key kept in the OS keychain", Shape::string())
+}
+
+fn bundle_shape() -> Shape {
+    Shape::object(vec![
+        Field::required("name", "Bundle file name", Shape::string()),
+        Field::required("createdMs", "When the bundle was made, in ms since the epoch", Shape::integer()),
+        Field::optional("size", "Size in bytes when known", Shape::int_min(0)),
+    ])
+}
+
+pub fn commands() -> Vec<Command> {
+    vec![
+        Command::new(
+            Spec {
+                id: "backup.run",
+                title: "Back up now",
+                summary: "Write an encrypted backup bundle to a target and prune old bundles there",
+                when_to_use: "Use before risky changes or when the person asks for a backup; scheduled jobs call it too",
+                group: "backup",
+                cli: &["backup", "run"],
+                positionals: &[],
+                params: vec![
+                    target_flag("target"),
+                    Field::optional("space", "Back up the cookies of this Space only", Shape::string()),
+                    Field::optional("include", "Extra parts: sessions, history, site-data", Shape::array(Shape::string())),
+                    Field::optional("exclude", "Parts to leave out: sessions, history", Shape::array(Shape::string())),
+                    password_flag(),
+                ],
+                output: Shape::object(vec![
+                    Field::required("name", "Bundle written", Shape::string()),
+                    Field::required("target", "Target spec", Shape::string()),
+                    Field::required("destination", "Where the bundle went", Shape::string()),
+                    Field::required("size", "Bundle contents in bytes", Shape::int_min(0)),
+                    Field::required("sealed", "Whether the bundle is encrypted", Shape::Bool),
+                    Field::required("key", "Key used: keychain, password or none", Shape::string()),
+                    Field::required("spaces", "Spaces in the bundle", Shape::int_min(0)),
+                    Field::required("cookies", "Cookies saved", Shape::int_min(0)),
+                    Field::required("pruned", "Old bundles removed", Shape::array(Shape::string())),
+                    Field::required("skipped", "Parts left out and why", Shape::array(Shape::Any)),
+                    Field::optional("recoveryCode", "Shown once when a new keychain key was made", Shape::string()),
+                ]),
+                permission: Permission::Manage,
+                effects: Effects::WRITE,
+                examples: &[
+                    Example { summary: "Back up to the default target", args: "{}", cli: "backup run" },
+                    Example { summary: "Back up to iCloud Drive", args: r#"{"target":"icloud"}"#, cli: "backup run --target icloud" },
+                ],
+            }
+            .build(),
+            run,
+        )
+        .with_text(run_line),
+        Command::new(
+            Spec {
+                id: "backup.list",
+                title: "List backups",
+                summary: "List the backup bundles on a target, newest first",
+                when_to_use: "Use to pick a bundle to restore or verify",
+                group: "backup",
+                cli: &["backup", "list"],
+                positionals: &[],
+                params: vec![target_flag("target")],
+                output: Shape::object(vec![
+                    Field::required("target", "Target spec", Shape::string()),
+                    Field::required("bundles", "Bundles, newest first", Shape::array(bundle_shape())),
+                ]),
+                permission: Permission::Read,
+                effects: Effects::READ,
+                examples: &[Example {
+                    summary: "List bundles in iCloud Drive",
+                    args: r#"{"target":"icloud"}"#,
+                    cli: "backup list --target icloud",
+                }],
+            }
+            .build(),
+            list_bundles,
+        )
+        .with_text(list_lines),
+        Command::new(
+            Spec {
+                id: "backup.verify",
+                title: "Verify backup",
+                summary: "Decrypt a bundle and check every entry against its manifest without restoring",
+                when_to_use: "Use to prove a backup can be restored, for example after moving it between machines",
+                group: "backup",
+                cli: &["backup", "verify"],
+                positionals: &["bundle"],
+                params: vec![
+                    Field::required("bundle", "Bundle name, latest, or an absolute path to a bundle file", Shape::string()),
+                    target_flag("target"),
+                    password_flag(),
+                ],
+                output: Shape::object(vec![
+                    Field::required("bundle", "Bundle checked", Shape::string()),
+                    Field::required("ok", "Whether every entry matched", Shape::Bool),
+                    Field::required("entries", "Entries checked", Shape::int_min(0)),
+                    Field::required("sealed", "Whether the bundle is encrypted", Shape::Bool),
+                    Field::required("createdMs", "When the bundle was made", Shape::integer()),
+                    Field::required("os", "OS that wrote it", Shape::string()),
+                ]),
+                permission: Permission::Read,
+                effects: Effects::READ,
+                examples: &[Example { summary: "Verify the newest bundle", args: r#"{"bundle":"latest"}"#, cli: "backup verify latest" }],
+            }
+            .build(),
+            verify,
+        )
+        .with_text(|value| {
+            format!("ok verified {} ({} entries)", field(value, "bundle"), value.get("entries").and_then(Value::as_u64).unwrap_or(0))
+        }),
+        Command::new(
+            Spec {
+                id: "backup.restore",
+                title: "Restore backup",
+                summary: "Restore the whole browser or one Space from a bundle, after a pre-restore backup",
+                when_to_use: "Use when the person wants yesterday's layout or logins back; preview with dry run first",
+                group: "backup",
+                cli: &["backup", "restore"],
+                positionals: &["bundle"],
+                params: vec![
+                    Field::required("bundle", "Bundle name, latest, or an absolute path to a bundle file", Shape::string()),
+                    target_flag("from"),
+                    Field::optional("space", "Restore only this Space, by id or name in the bundle", Shape::string()),
+                    Field::optional("asNew", "Restore the Space next to the current one as a new Space", Shape::Bool)
+                        .with_default(json!(false)),
+                    Field::optional("replace", "Clear the Space's cookies and site data before restoring", Shape::Bool)
+                        .with_default(json!(false)),
+                    Field::optional("dryRun", "Show what would change without changing anything", Shape::Bool).with_default(json!(false)),
+                    password_flag(),
+                ],
+                output: Shape::object(vec![
+                    Field::required("bundle", "Bundle restored", Shape::string()),
+                    Field::required("dryRun", "True when nothing was changed", Shape::Bool),
+                    Field::required("scope", "whole or space", Shape::string()),
+                    Field::required("spaces", "Spaces restored", Shape::array(Shape::string())),
+                    Field::required("cookies", "Cookies written", Shape::int_min(0)),
+                    Field::required("settings", "Whether settings were replaced", Shape::Bool),
+                    Field::optional("undo", "Pre-restore bundle that undoes this restore", Shape::string()),
+                ]),
+                permission: Permission::Sensitive,
+                effects: Effects { destructive: true, ..Effects::WRITE },
+                examples: &[
+                    Example {
+                        summary: "Restore the newest iCloud backup",
+                        args: r#"{"bundle":"latest","from":"icloud"}"#,
+                        cli: "backup restore latest --from icloud",
+                    },
+                    Example {
+                        summary: "Restore one Space as a new Space",
+                        args: r#"{"bundle":"latest","space":"work","asNew":true}"#,
+                        cli: "backup restore latest --space work --as-new",
+                    },
+                ],
+            }
+            .build(),
+            restore_bundle,
+        )
+        .with_text(restore_line),
+        Command::new(
+            Spec {
+                id: "backup.prune",
+                title: "Prune backups",
+                summary: "Delete old bundles on a target beyond the retention count",
+                when_to_use: "Use when a target holds too many bundles; preview with dry run",
+                group: "backup",
+                cli: &["backup", "prune"],
+                positionals: &[],
+                params: vec![
+                    target_flag("target"),
+                    Field::optional("keep", "Bundles to keep; defaults to the backup.keep setting", Shape::int_min(1)),
+                    Field::optional("dryRun", "List what would be deleted", Shape::Bool).with_default(json!(false)),
+                ],
+                output: Shape::object(vec![
+                    Field::required("target", "Target spec", Shape::string()),
+                    Field::required("removed", "Bundles deleted or that would be deleted", Shape::array(Shape::string())),
+                    Field::required("kept", "Bundles kept", Shape::int_min(0)),
+                    Field::required("dryRun", "True when nothing was deleted", Shape::Bool),
+                ]),
+                permission: Permission::Sensitive,
+                effects: Effects { destructive: true, ..Effects::WRITE },
+                examples: &[Example { summary: "Preview pruning", args: r#"{"dryRun":true}"#, cli: "backup prune --dry-run" }],
+            }
+            .build(),
+            prune,
+        )
+        .with_text(|value| {
+            let removed = value.get("removed").and_then(Value::as_array).map_or(0, Vec::len);
+            let verb = if value.get("dryRun").and_then(Value::as_bool) == Some(true) { "would remove" } else { "ok removed" };
+            format!("{verb} {removed} bundles from {}", field(value, "target"))
+        }),
+        Command::new(
+            Spec {
+                id: "backup.targets",
+                title: "Backup targets",
+                summary: "List configured backup targets and the cloud folders found on this computer",
+                when_to_use: "Use to see where backups can go before adding a target or a schedule",
+                group: "backup",
+                cli: &["backup", "targets"],
+                positionals: &[],
+                params: vec![],
+                output: Shape::object(vec![
+                    Field::required("default", "Default target spec", Shape::string()),
+                    Field::required("targets", "Configured targets", Shape::array(Shape::Any)),
+                    Field::required("detected", "Cloud folders found on this computer", Shape::array(Shape::Any)),
+                    Field::required("gh", "Whether the GitHub CLI was found", Shape::Bool),
+                ]),
+                permission: Permission::Read,
+                effects: Effects::READ,
+                examples: &[Example { summary: "List targets", args: "{}", cli: "backup targets" }],
+            }
+            .build(),
+            list_targets,
+        )
+        .with_text(targets_lines),
+        Command::new(
+            Spec {
+                id: "backup.target.add",
+                title: "Add backup target",
+                summary: "Add a folder, cloud drive or private GitHub repository as a backup target",
+                when_to_use: "Use when setting up backups; GitHub targets create a private repository if it is missing",
+                group: "backup",
+                cli: &["backup", "target", "add"],
+                positionals: &["kind", "path"],
+                params: vec![
+                    Field::required("kind", "Kind of target", Shape::one_of(TARGET_KINDS)),
+                    Field::optional("path", "Folder path for folder targets", Shape::string()),
+                    Field::optional("repo", "owner/name for GitHub; defaults to <your login>/orbweave-backup", Shape::string()),
+                    Field::optional("id", "Short name for the target; defaults to the kind", Shape::text(1, 32)),
+                    Field::optional("default", "Make this the default target", Shape::Bool),
+                ],
+                output: target_shape(),
+                permission: Permission::Sensitive,
+                effects: Effects { idempotent: true, ..Effects::WRITE },
+                examples: &[
+                    Example { summary: "Add iCloud Drive", args: r#"{"kind":"icloud"}"#, cli: "backup target add icloud" },
+                    Example {
+                        summary: "Add a NAS folder",
+                        args: r#"{"kind":"folder","path":"/Volumes/nas/backups","id":"nas"}"#,
+                        cli: "backup target add folder /Volumes/nas/backups --id nas",
+                    },
+                    Example {
+                        summary: "Add a private GitHub repository",
+                        args: r#"{"kind":"github","repo":"ada/orbweave-backup"}"#,
+                        cli: "backup target add github --repo ada/orbweave-backup",
+                    },
+                ],
+            }
+            .build(),
+            add_target,
+        )
+        .with_text(|value| format!("ok target {} {}", field(value, "id"), field(value, "target"))),
+        Command::new(
+            Spec {
+                id: "backup.target.remove",
+                title: "Remove backup target",
+                summary: "Forget a backup target; bundles already there are left alone",
+                when_to_use: "Use when a target is no longer wanted; remove its schedules first",
+                group: "backup",
+                cli: &["backup", "target", "remove"],
+                positionals: &["id"],
+                params: vec![Field::required("id", "Target id", Shape::string())],
+                output: Shape::object(vec![
+                    Field::required("removed", "Target id removed", Shape::string()),
+                    Field::required("default", "Default target spec now", Shape::string()),
+                ]),
+                permission: Permission::Sensitive,
+                effects: Effects { destructive: true, ..Effects::WRITE },
+                examples: &[Example { summary: "Remove the NAS target", args: r#"{"id":"nas"}"#, cli: "backup target remove nas" }],
+            }
+            .build(),
+            remove_target,
+        )
+        .with_text(|value| format!("ok removed target {}", field(value, "removed"))),
+    ]
+}
+
+fn target_shape() -> Shape {
+    Shape::object(vec![
+        Field::required("id", "Target id", Shape::string()),
+        Field::required("target", "Target spec", Shape::string()),
+        Field::required("kind", "Kind of target", Shape::string()),
+        Field::required("default", "Whether it is the default target", Shape::Bool),
+    ])
+}
+
+pub fn kind_of(target: &Target) -> &'static str {
+    match target {
+        Target::Local => "local",
+        Target::Folder(_) => "folder",
+        Target::Cloud(provider) => provider.name(),
+        Target::GitHub(_) => "github",
+    }
+}
+
+pub fn resolve_target(policy: &BackupPolicy, name: Option<&str>) -> Result<Target, Failure> {
+    let Some(name) = name.map(str::trim).filter(|name| !name.is_empty()) else {
+        return Ok(Target::from_setting(&policy.target));
+    };
+    if let Some(named) = policy.named(name) {
+        return Ok(Target::from_setting(named));
+    }
+    let configured = policy.targets.iter().map(|entry| Target::from_setting(&entry.target)).find(|target| kind_of(target) == name);
+    if let Some(target) = configured {
+        return Ok(target);
+    }
+    if name == "github" {
+        return Err(Failure::Command(CommandError::not_found("no GitHub target is set up").with_hint("backup_target_add")));
+    }
+    Target::parse(name).map_err(|error| invalid(error.to_string()))
+}
+
+pub fn backup_failure(error: &BackupError) -> Failure {
+    let message = error.to_string();
+    let code = match error {
+        BackupError::PasswordRequired | BackupError::Crypto(_) => ErrorCode::NeedsHuman,
+        BackupError::Unsupported(_) => ErrorCode::UnsupportedOnPlatform,
+        BackupError::GhMissing | BackupError::GhNotLoggedIn(_) => ErrorCode::NeedsHuman,
+        BackupError::Target(text) if text.contains("not found") || text.contains("no backups") => ErrorCode::NotFound,
+        _ => ErrorCode::NotActionable,
+    };
+    Failure::Command(CommandError::new(code, message).with_hint("backup_targets"))
+}
+
+pub struct Key {
+    pub password: Option<String>,
+    pub source: &'static str,
+    pub recovery: Option<String>,
+}
+
+pub fn recovery_code(bytes: &[u8]) -> String {
+    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    hex.as_bytes().chunks(8).map(|chunk| String::from_utf8_lossy(chunk).into_owned()).collect::<Vec<_>>().join("-")
+}
+
+pub fn writing_key(given: Option<String>, needed: bool) -> Result<Key, String> {
+    if let Some(password) = given {
+        return Ok(Key { password: Some(password), source: "password", recovery: None });
+    }
+    if !needed {
+        return Ok(Key { password: None, source: "none", recovery: None });
+    }
+    match orbweave_sys::keychain::get(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT).map_err(|e| e.to_string())? {
+        Some(secret) => Ok(Key { password: Some(String::from_utf8_lossy(&secret).into_owned()), source: "keychain", recovery: None }),
+        None => {
+            let mut bytes = [0u8; 20];
+            orbweave_sys::random::random_bytes(&mut bytes);
+            let code = recovery_code(&bytes);
+            orbweave_sys::keychain::set(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT, code.as_bytes()).map_err(|e| e.to_string())?;
+            Ok(Key { password: Some(code.clone()), source: "keychain", recovery: Some(code) })
+        }
+    }
+}
+
+pub fn reading_key(given: Option<String>) -> Result<Key, String> {
+    if let Some(password) = given {
+        return Ok(Key { password: Some(password), source: "password", recovery: None });
+    }
+    match orbweave_sys::keychain::get(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT).map_err(|e| e.to_string())? {
+        Some(secret) => Ok(Key { password: Some(String::from_utf8_lossy(&secret).into_owned()), source: "keychain", recovery: None }),
+        None => Err("this bundle is sealed and the keychain has no backup key; pass --password with the password or recovery code".into()),
+    }
+}
+
+pub fn to_record(cookie: Cookie) -> CookieRecord {
+    CookieRecord {
+        name: cookie.name,
+        value: cookie.value,
+        domain: cookie.domain,
+        path: cookie.path,
+        expires: cookie.expires,
+        secure: cookie.secure,
+        http_only: cookie.http_only,
+        same_site: cookie.same_site,
+    }
+}
+
+pub fn to_cookie(record: CookieRecord) -> Cookie {
+    Cookie {
+        name: record.name,
+        value: record.value,
+        domain: record.domain,
+        path: record.path,
+        expires: record.expires,
+        secure: record.secure,
+        http_only: record.http_only,
+        same_site: record.same_site,
+    }
+}
+
+type Collected = Box<dyn FnOnce(&mut App, Vec<SpaceCookies>, Vec<Value>)>;
+
+pub fn collect_cookies(
+    app: &mut App,
+    mut pending: Vec<(String, Store)>,
+    mut done: Vec<SpaceCookies>,
+    mut skipped: Vec<Value>,
+    finish: Collected,
+) {
+    let Some((space, store)) = pending.pop() else {
+        return finish(app, done, skipped);
+    };
+    app.cookies(
+        store,
+        Box::new(move |app, read| {
+            match read {
+                Ok(cookies) => done.push(SpaceCookies { space_id: space, cookies: cookies.into_iter().map(to_record).collect() }),
+                Err(reason) => skipped.push(json!({ "space": space, "part": "sessions", "reason": reason })),
+            }
+            collect_cookies(app, pending, done, skipped, finish);
+        }),
+    );
+}
+
+type Written = Box<dyn FnOnce(&mut App, usize, Vec<String>)>;
+
+pub fn write_cookies(
+    app: &mut App,
+    mut pending: Vec<(Store, Vec<Cookie>, bool)>,
+    written: usize,
+    mut errors: Vec<String>,
+    finish: Written,
+) {
+    let Some((store, cookies, replace)) = pending.pop() else {
+        return finish(app, written, errors);
+    };
+    let count = cookies.len();
+    let set =
+        move |app: &mut App, pending: Vec<(Store, Vec<Cookie>, bool)>, mut written: usize, mut errors: Vec<String>, finish: Written| {
+            app.set_cookies(
+                store,
+                cookies,
+                Box::new(move |app, result| {
+                    match result {
+                        Ok(()) => written += count,
+                        Err(error) => errors.push(error),
+                    }
+                    write_cookies(app, pending, written, errors, finish);
+                }),
+            );
+        };
+    if replace {
+        app.clear_store(
+            store,
+            Box::new(move |app, cleared| {
+                if let Err(error) = cleared {
+                    errors.push(error);
+                }
+                set(app, pending, written, errors, finish);
+            }),
+        );
+    } else {
+        if count == 0 {
+            return write_cookies(app, pending, written, errors, finish);
+        }
+        set(app, pending, written, errors, finish);
+    }
+}
+
+pub fn history_file() -> PathBuf {
+    orbweave_sys::paths::data_dir().join("history.json")
+}
+
+pub fn read_history() -> Option<Value> {
+    std::fs::read(history_file()).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok())
+}
+
+pub struct Parts {
+    pub sessions: bool,
+    pub history: bool,
+    pub site_data: bool,
+}
+
+pub fn parts(policy: &BackupPolicy, include: &[String], exclude: &[String]) -> Result<Parts, Failure> {
+    for name in include.iter().chain(exclude) {
+        if !INCLUDES.contains(&name.as_str()) {
+            return Err(invalid(format!("{name:?} is not one of {}", INCLUDES.join(", "))));
+        }
+    }
+    let has = |list: &[String], name: &str| list.iter().any(|item| item == name);
+    Ok(Parts {
+        sessions: (policy.include_sessions || has(include, "sessions")) && !has(exclude, "sessions"),
+        history: (policy.include_history || has(include, "history")) && !has(exclude, "history"),
+        site_data: has(include, "site-data"),
+    })
+}
+
+pub struct Request {
+    pub target: Target,
+    pub space: Option<String>,
+    pub parts: Parts,
+    pub password: Option<String>,
+}
+
+pub type Finished = Box<dyn FnOnce(&mut Browser, &mut App, Result<Value, Failure>)>;
+
+type Undo = Box<dyn FnOnce(&mut Browser, &mut App, Result<String, Failure>)>;
+
+pub fn start_backup(browser: &mut Browser, app: &mut App, request: Request, finish: Finished) {
+    let spaces: Vec<(String, Store)> = browser
+        .state
+        .spaces
+        .iter()
+        .filter(|space| !space.ephemeral)
+        .filter(|space| request.space.as_deref().is_none_or(|only| only == space.id))
+        .filter_map(|space| browser.space_store(&space.id).map(|store| (space.id.clone(), store)))
+        .collect();
+    let mut skipped = Vec::new();
+    if request.parts.site_data {
+        for (space, _) in &spaces {
+            skipped.push(json!({ "space": space, "part": "site-data", "reason": "website data is copied only while the Space is closed" }));
+        }
+    }
+    let pending = if request.parts.sessions { spaces } else { Vec::new() };
+    collect_cookies(
+        app,
+        pending,
+        Vec::new(),
+        skipped,
+        Box::new(move |app, cookies, skipped| {
+            browser::with(app, move |browser, _app| {
+                let state = persist::persistable(&browser.state);
+                let input = BackupInput {
+                    settings: Some(browser.settings.clone()),
+                    history: if request.parts.history { read_history() } else { None },
+                    state: Some(state),
+                    cookies,
+                    website_data: Vec::new(),
+                };
+                let target = request.target;
+                let sealed = input.holds_sessions() || browser.settings.backup.encrypt || target.always_sealed();
+                let keep = browser.settings.backup.keep.max(1) as usize;
+                let password = request.password;
+                background(
+                    browser,
+                    "backup",
+                    move || {
+                        let key =
+                            writing_key(password, sealed).map_err(|e| Failure::Command(CommandError::new(ErrorCode::NeedsHuman, e)))?;
+                        let destination = targets::resolve(&target, &Env::current()).map_err(|e| backup_failure(&e))?;
+                        let options = BackupOptions { password: key.password.clone(), compress: true };
+                        let report = run_backup(&input, destination.as_ref(), &options, keep).map_err(|e| backup_failure(&e))?;
+                        let cookies: usize = input.cookies.iter().map(|space| space.cookies.len()).sum();
+                        let spaces = input.state.as_ref().map_or(0, |state| state.spaces.len());
+                        let mut answer = json!({
+                            "name": report.name,
+                            "target": target.to_string(),
+                            "destination": report.destination,
+                            "size": report.manifest.total_size(),
+                            "sealed": key.password.is_some(),
+                            "key": key.source,
+                            "spaces": spaces,
+                            "cookies": cookies,
+                            "pruned": report.pruned,
+                            "skipped": skipped,
+                        });
+                        if let Some(code) = key.recovery {
+                            answer["recoveryCode"] = json!(code);
+                        }
+                        Ok(answer)
+                    },
+                    move |browser, app, outcome: Result<Value, Failure>| {
+                        if let Ok(answer) = &outcome {
+                            browser.settings.backup.last_backup_ms = Some(orbweave_sys::now_ms());
+                            browser.events.emit("backup.done", json!({ "name": answer["name"], "target": answer["target"] }));
+                            browser.changed();
+                        }
+                        finish(browser, app, outcome);
+                    },
+                );
+            });
+        }),
+    );
+}
+
+fn run(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
+    let target = match resolve_target(&ctx.browser.settings.backup, text(&args, "target")) {
+        Ok(target) => target,
+        Err(failure) => return responder.send(Err(failure)),
+    };
+    let parts = match parts(&ctx.browser.settings.backup, &list(&args, "include"), &list(&args, "exclude")) {
+        Ok(parts) => parts,
+        Err(failure) => return responder.send(Err(failure)),
+    };
+    let space = match text(&args, "space") {
+        Some(space) => match ctx.browser.resolve_space(Some(space)) {
+            Ok(id) => Some(id),
+            Err(error) => return responder.fail(error),
+        },
+        None => None,
+    };
+    let request = Request { target, space, parts, password: text(&args, "password").map(str::to_owned) };
+    start_backup(ctx.browser, ctx.app, request, Box::new(move |_browser, _app, outcome| responder.send(outcome)));
+}
+
+fn list_bundles(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
+    let target = match resolve_target(&ctx.browser.settings.backup, text(&args, "target")) {
+        Ok(target) => target,
+        Err(failure) => return responder.send(Err(failure)),
+    };
+    background(
+        ctx.browser,
+        "backup-list",
+        move || {
+            let destination = targets::resolve(&target, &Env::current()).map_err(|e| backup_failure(&e))?;
+            let bundles = destination.list().map_err(|e| backup_failure(&e))?;
+            let bundles: Vec<Value> =
+                bundles.iter().map(|b| json!({ "name": b.name, "createdMs": b.created_ms, "size": b.size })).collect();
+            Ok(json!({ "target": target.to_string(), "bundles": bundles }))
+        },
+        move |_browser, _app, outcome: Result<Value, Failure>| responder.send(outcome),
+    );
+}
+
+pub struct Fetched {
+    pub path: PathBuf,
+    pub scratch: Option<PathBuf>,
+    pub name: String,
+}
+
+pub fn scratch_dir(label: &str) -> PathBuf {
+    orbweave_sys::paths::data_dir().join("staging").join(format!("{label}-{:016x}", orbweave_sys::random_u64()))
+}
+
+pub fn fetch(destination: &dyn Destination, bundle: &str) -> Result<Fetched, Failure> {
+    let path = Path::new(bundle);
+    if path.is_absolute() {
+        if !path.is_file() {
+            return Err(Failure::Command(CommandError::not_found(format!("no bundle file at {bundle}"))));
+        }
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        return Ok(Fetched { path: path.to_path_buf(), scratch: None, name });
+    }
+    let name = if bundle == "latest" {
+        destination
+            .latest()
+            .map_err(|e| backup_failure(&e))?
+            .ok_or_else(|| {
+                Failure::Command(CommandError::not_found(format!("no backups in {}", destination.describe())).with_hint("backup_run"))
+            })?
+            .name
+    } else {
+        bundle.to_owned()
+    };
+    let scratch = scratch_dir("fetch");
+    let path = destination.download(&name, &scratch).map_err(|e| {
+        let _ = std::fs::remove_dir_all(&scratch);
+        backup_failure(&e)
+    })?;
+    Ok(Fetched { path, scratch: Some(scratch), name })
+}
+
+fn open_key(path: &Path, password: Option<String>) -> Result<Key, Failure> {
+    let header = read_header(path).map_err(|e| backup_failure(&e))?;
+    if !header.sealed {
+        return Ok(Key { password: None, source: "none", recovery: None });
+    }
+    reading_key(password).map_err(|e| Failure::Command(CommandError::new(ErrorCode::NeedsHuman, e).with_hint("ask_human")))
+}
+
+fn verify(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
+    let target = match resolve_target(&ctx.browser.settings.backup, text(&args, "target")) {
+        Ok(target) => target,
+        Err(failure) => return responder.send(Err(failure)),
+    };
+    let bundle = text(&args, "bundle").unwrap_or("latest").to_owned();
+    let password = text(&args, "password").map(str::to_owned);
+    background(
+        ctx.browser,
+        "backup-verify",
+        move || {
+            let destination = targets::resolve(&target, &Env::current()).map_err(|e| backup_failure(&e))?;
+            let fetched = fetch(destination.as_ref(), &bundle)?;
+            let outcome = (|| {
+                let key = open_key(&fetched.path, password)?;
+                let reader = open_bundle(&fetched.path, key.password.as_deref()).map_err(|e| backup_failure(&e))?;
+                let sealed = reader.header().sealed;
+                let manifest: Manifest = reader.verify().map_err(|e| backup_failure(&e))?;
+                Ok(json!({
+                    "bundle": fetched.name,
+                    "ok": true,
+                    "entries": manifest.entries.len(),
+                    "sealed": sealed,
+                    "createdMs": manifest.created_ms,
+                    "os": manifest.os,
+                }))
+            })();
+            if let Some(scratch) = &fetched.scratch {
+                let _ = std::fs::remove_dir_all(scratch);
+            }
+            outcome
+        },
+        move |_browser, _app, outcome: Result<Value, Failure>| responder.send(outcome),
+    );
+}
+
+fn prune(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
+    let target = match resolve_target(&ctx.browser.settings.backup, text(&args, "target")) {
+        Ok(target) => target,
+        Err(failure) => return responder.send(Err(failure)),
+    };
+    let keep = args.get("keep").and_then(Value::as_u64).map_or(ctx.browser.settings.backup.keep as usize, |keep| keep as usize).max(1);
+    let dry_run = flag(&args, "dryRun").unwrap_or(false);
+    background(
+        ctx.browser,
+        "backup-prune",
+        move || {
+            let destination = targets::resolve(&target, &Env::current()).map_err(|e| backup_failure(&e))?;
+            let names: Vec<String> = destination.list().map_err(|e| backup_failure(&e))?.into_iter().map(|b| b.name).collect();
+            let removed = if dry_run { select_expired(&names, keep) } else { destination.prune(keep).map_err(|e| backup_failure(&e))? };
+            Ok(json!({ "target": target.to_string(), "removed": removed, "kept": names.len() - removed.len(), "dryRun": dry_run }))
+        },
+        move |_browser, _app, outcome: Result<Value, Failure>| responder.send(outcome),
+    );
+}
+
+pub fn describe_targets(policy: &BackupPolicy) -> Vec<Value> {
+    let default = Target::from_setting(&policy.target).to_string();
+    let mut listed: Vec<Value> = policy
+        .targets
+        .iter()
+        .map(|entry| {
+            let target = Target::from_setting(&entry.target);
+            json!({ "id": entry.id, "target": target.to_string(), "kind": kind_of(&target), "default": target.to_string() == default })
+        })
+        .collect();
+    if !listed.iter().any(|entry| entry["default"] == json!(true)) {
+        let target = Target::from_setting(&policy.target);
+        listed.insert(0, json!({ "id": kind_of(&target), "target": default, "kind": kind_of(&target), "default": true }));
+    }
+    listed
+}
+
+fn list_targets(ctx: &mut Ctx<'_>, _args: Value, responder: Responder) {
+    let policy = ctx.browser.settings.backup.clone();
+    background(
+        ctx.browser,
+        "backup-targets",
+        move || {
+            let detected: Vec<Value> = targets::detect::detect_all(&Env::current())
+                .iter()
+                .map(
+                    |found| json!({ "kind": found.provider.name(), "label": found.provider.label(), "path": found.path.to_string_lossy() }),
+                )
+                .collect();
+            json!({
+                "default": Target::from_setting(&policy.target).to_string(),
+                "targets": describe_targets(&policy),
+                "detected": detected,
+                "gh": targets::github::locate("gh").is_some(),
+            })
+        },
+        move |_browser, _app, answer| responder.ok(answer),
+    );
+}
+
+pub fn unique_target_id(policy: &BackupPolicy, wanted: &str, target: &Target) -> String {
+    if let Some(existing) = policy.targets.iter().find(|entry| Target::from_setting(&entry.target) == *target) {
+        return existing.id.clone();
+    }
+    if policy.named(wanted).is_none() {
+        return wanted.to_owned();
+    }
+    (2..).map(|n| format!("{wanted}-{n}")).find(|id| policy.named(id).is_none()).unwrap_or_else(|| wanted.to_owned())
+}
+
+pub fn remember_target(policy: &mut BackupPolicy, id: String, target: &Target, make_default: bool) -> Value {
+    let setting = target.to_setting();
+    match policy.targets.iter_mut().find(|entry| entry.id == id) {
+        Some(entry) => entry.target = setting.clone(),
+        None => policy.targets.push(NamedTarget { id: id.clone(), target: setting.clone() }),
+    }
+    if make_default {
+        policy.target = setting;
+    }
+    let default = Target::from_setting(&policy.target) == *target;
+    json!({ "id": id, "target": target.to_string(), "kind": kind_of(target), "default": default })
+}
+
+fn add_target(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
+    let kind = text(&args, "kind").unwrap_or_default().to_owned();
+    let path = text(&args, "path").map(str::to_owned);
+    let repo = text(&args, "repo").map(str::to_owned);
+    let wanted = text(&args, "id").map(str::to_owned).unwrap_or_else(|| kind.clone());
+    let make_default = flag(&args, "default");
+    let target = match kind.as_str() {
+        "folder" => match path {
+            Some(path) if Path::new(&path).is_absolute() => Target::Folder(PathBuf::from(path)),
+            _ => return responder.send(Err(invalid("a folder target needs an absolute path"))),
+        },
+        "github" => Target::GitHub(repo.clone().unwrap_or_default()),
+        other => match Target::parse(other) {
+            Ok(target) => target,
+            Err(error) => return responder.send(Err(invalid(error.to_string()))),
+        },
+    };
+    background(
+        ctx.browser,
+        "backup-target",
+        move || -> Result<Target, Failure> {
+            let target = match target {
+                Target::GitHub(repo) => {
+                    let repo = if repo.is_empty() {
+                        let probe = GitHub::new("orbweave/probe", SystemRunner).map_err(|e| backup_failure(&e))?;
+                        probe.check().map_err(|e| backup_failure(&e))?;
+                        targets::github::default_repo(&probe.login().map_err(|e| backup_failure(&e))?)
+                    } else {
+                        repo
+                    };
+                    let github = GitHub::new(&repo, SystemRunner).map_err(|e| backup_failure(&e))?;
+                    github.check().map_err(|e| backup_failure(&e))?;
+                    if !github.ensure_repo().map_err(|e| backup_failure(&e))? {
+                        github.ensure_private().map_err(|e| backup_failure(&e))?;
+                    }
+                    Target::GitHub(repo)
+                }
+                Target::Folder(path) => {
+                    std::fs::create_dir_all(&path).map_err(|e| invalid(format!("cannot use {}: {e}", path.display())))?;
+                    Target::Folder(path)
+                }
+                other => {
+                    targets::resolve(&other, &Env::current()).map_err(|e| backup_failure(&e))?;
+                    other
+                }
+            };
+            Ok(target)
+        },
+        move |browser, _app, resolved| match resolved {
+            Ok(target) => {
+                let policy = &mut browser.settings.backup;
+                let id = unique_target_id(policy, &wanted, &target);
+                let first = policy.targets.is_empty() && matches!(policy.target, orbweave_core::BackupTarget::Local);
+                let answer = remember_target(policy, id, &target, make_default.unwrap_or(first));
+                browser.changed();
+                responder.ok(answer);
+            }
+            Err(failure) => responder.send(Err(failure)),
+        },
+    );
+}
+
+fn remove_target(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
+    let id = text(&args, "id").unwrap_or_default().to_owned();
+    let policy = &mut ctx.browser.settings.backup;
+    let Some(position) = policy.targets.iter().position(|entry| entry.id == id) else {
+        return responder.fail(CommandError::not_found(format!("no backup target {id}")).with_hint("backup_targets"));
+    };
+    let spec = Target::from_setting(&policy.targets[position].target).to_string();
+    if let Some(schedule) = policy.schedules.iter().find(|schedule| schedule.target == id || schedule.target == spec) {
+        return responder.send(Err(invalid(format!("schedule {} still uses {id}; remove it first", schedule.id))));
+    }
+    let removed = policy.targets.remove(position);
+    if policy.target == removed.target {
+        policy.target = orbweave_core::BackupTarget::Local;
+    }
+    let default = Target::from_setting(&policy.target).to_string();
+    ctx.browser.changed();
+    responder.ok(json!({ "removed": id, "default": default }));
+}
+
+pub fn renumber(browser: &mut Browser, nodes: &mut [Node]) {
+    for node in nodes {
+        match node {
+            Node::Tab(tab) => {
+                tab.id = browser.tabs.next_id();
+                tab.owner = None;
+                tab.background = false;
+            }
+            Node::Folder(folder) => {
+                folder.id = orbweave_core::new_id("f");
+                renumber(browser, &mut folder.children);
+            }
+        }
+    }
+}
+
+pub fn find_in<'a>(state: &'a State, wanted: &str) -> Option<&'a Space> {
+    state
+        .spaces
+        .iter()
+        .find(|space| space.id == wanted)
+        .or_else(|| state.spaces.iter().find(|space| space.name.eq_ignore_ascii_case(wanted)))
+}
+
+pub fn merge_settings(current: &Settings, restored: Settings) -> Settings {
+    let mut merged = restored;
+    merged.backup.targets = current.backup.targets.clone();
+    merged.backup.schedules = current.backup.schedules.clone();
+    merged.backup.target = current.backup.target.clone();
+    merged.backup.last_backup_ms = current.backup.last_backup_ms;
+    merged
+}
+
+fn release_space_tabs(browser: &mut Browser, app: &mut App, space: &str) {
+    let tabs: Vec<String> = browser.state.space(space).map(|s| s.tabs().iter().map(|tab| tab.id.clone()).collect()).unwrap_or_default();
+    for tab in tabs {
+        browser.release_webview(app, &tab);
+        browser.agents.forget_tab(&tab);
+    }
+}
+
+struct Applied {
+    spaces: Vec<String>,
+    cookies: Vec<(Store, Vec<Cookie>, bool)>,
+    settings: bool,
+}
+
+fn apply_space(
+    browser: &mut Browser,
+    app: &mut App,
+    restored: &Restored,
+    wanted: &str,
+    as_new: bool,
+    replace: bool,
+) -> Result<Applied, Failure> {
+    let state = restored.state.as_ref().ok_or_else(|| invalid("this bundle has no Spaces in it"))?;
+    let source = find_in(state, wanted).cloned().ok_or_else(|| {
+        Failure::Command(CommandError::not_found(format!("the bundle has no Space named {wanted}")).with_hint("backup_list"))
+    })?;
+    let mut space = source.clone();
+    renumber(browser, &mut space.pinned);
+    renumber(browser, &mut space.today);
+    space.active_tab = None;
+    let existing = if as_new {
+        None
+    } else {
+        find_in(&browser.state, &source.id).or_else(|| find_in(&browser.state, &source.name)).map(|s| s.id.clone())
+    };
+    let id = match existing {
+        Some(id) => {
+            release_space_tabs(browser, app, &id);
+            if let Some(current) = browser.state.space_mut(&id) {
+                space.id = current.id.clone();
+                space.store_key = current.store_key.clone();
+                space.ephemeral = current.ephemeral;
+                *current = space;
+            }
+            id
+        }
+        None => {
+            let fresh = Space::new(String::new(), String::new());
+            space.id = fresh.id;
+            space.store_key = fresh.store_key;
+            space.ephemeral = false;
+            if as_new || browser.state.spaces.iter().any(|s| s.name.eq_ignore_ascii_case(&space.name)) {
+                space.name = format!("{} (restored)", space.name);
+            }
+            let id = space.id.clone();
+            browser.state.spaces.push(space);
+            id
+        }
+    };
+    let mut cookies = Vec::new();
+    if let Some(saved) = restored.cookies.iter().find(|saved| saved.space_id == source.id)
+        && let Some(store) = browser.space_store(&id)
+    {
+        cookies.push((store, saved.cookies.iter().cloned().map(to_cookie).collect(), replace));
+    }
+    Ok(Applied { spaces: vec![id], cookies, settings: false })
+}
+
+fn apply_whole(browser: &mut Browser, app: &mut App, restored: &Restored, replace: bool) -> Applied {
+    let mut spaces = Vec::new();
+    if let Some(state) = restored.state.clone() {
+        let old: Vec<String> = browser.state.all_tabs().iter().map(|(_, tab)| tab.id.clone()).collect();
+        for tab in &old {
+            browser.release_webview(app, tab);
+            browser.agents.forget_tab(tab);
+        }
+        if let Some(window) = browser.windows.list.first_mut() {
+            window.active_tab = None;
+        }
+        let keep: Vec<Space> = browser.state.spaces.iter().filter(|space| space.ephemeral).cloned().collect();
+        let mut state = state;
+        state.spaces.extend(keep);
+        browser.state = state;
+        browser.state.sanitize();
+        browser.tabs.adopt(&mut browser.state);
+        spaces = browser.state.spaces.iter().filter(|space| !space.ephemeral).map(|space| space.id.clone()).collect();
+    }
+    let settings = match restored.settings.clone() {
+        Some(settings) => {
+            browser.settings = merge_settings(&browser.settings, settings);
+            true
+        }
+        None => false,
+    };
+    let mut cookies = Vec::new();
+    for saved in &restored.cookies {
+        if let Some(store) = browser.space_store(&saved.space_id) {
+            cookies.push((store, saved.cookies.iter().cloned().map(to_cookie).collect(), replace));
+        }
+    }
+    Applied { spaces, cookies, settings }
+}
+
+fn pre_restore(browser: &mut Browser, app: &mut App, password: Option<String>, then: Undo) {
+    let dir = orbweave_sys::paths::backups_dir().join(PRE_RESTORE_DIR);
+    let request =
+        Request { target: Target::Folder(dir), space: None, parts: Parts { sessions: true, history: true, site_data: false }, password };
+    start_backup(
+        browser,
+        app,
+        request,
+        Box::new(move |browser, app, outcome| {
+            let name = outcome.map(|answer| field(&answer, "name").to_owned());
+            if let Ok(name) = &name {
+                let dir = orbweave_sys::paths::backups_dir().join(PRE_RESTORE_DIR);
+                let _ = FolderDestination::new(dir).prune(PRE_RESTORE_KEEP);
+                browser.events.emit("backup.pre_restore", json!({ "name": name }));
+            }
+            then(browser, app, name);
+        }),
+    );
+}
+
+fn restore_bundle(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
+    let target = match resolve_target(&ctx.browser.settings.backup, text(&args, "from")) {
+        Ok(target) => target,
+        Err(failure) => return responder.send(Err(failure)),
+    };
+    let bundle = text(&args, "bundle").unwrap_or("latest").to_owned();
+    let password = text(&args, "password").map(str::to_owned);
+    let space = text(&args, "space").map(str::to_owned);
+    let as_new = flag(&args, "asNew").unwrap_or(false);
+    let replace = flag(&args, "replace").unwrap_or(false);
+    let dry_run = flag(&args, "dryRun").unwrap_or(false);
+    if as_new && space.is_none() {
+        return responder.send(Err(invalid("--as-new needs --space")));
+    }
+    let given = password.clone();
+    background(
+        ctx.browser,
+        "backup-restore",
+        move || -> Result<(Restored, String, Option<String>), Failure> {
+            let local = Path::new(&bundle).is_absolute();
+            let destination: Box<dyn Destination> = if local {
+                Box::new(FolderDestination::new(PathBuf::new()))
+            } else {
+                targets::resolve(&target, &Env::current()).map_err(|e| backup_failure(&e))?
+            };
+            let fetched = fetch(destination.as_ref(), &bundle)?;
+            let staging = scratch_dir("restore");
+            let outcome = open_key(&fetched.path, given).and_then(|key| {
+                restore(&fetched.path, key.password.as_deref(), &staging).map(|r| (r, key.password)).map_err(|e| backup_failure(&e))
+            });
+            if let Some(scratch) = &fetched.scratch {
+                let _ = std::fs::remove_dir_all(scratch);
+            }
+            if outcome.is_err() {
+                let _ = std::fs::remove_dir_all(&staging);
+            }
+            outcome.map(|(restored, key)| (restored, fetched.name, key))
+        },
+        move |browser, app, fetched| {
+            let (restored, name, key) = match fetched {
+                Ok(fetched) => fetched,
+                Err(failure) => return responder.send(Err(failure)),
+            };
+            let scope = if space.is_some() { "space" } else { "whole" };
+            if dry_run {
+                let _ = std::fs::remove_dir_all(&restored.dir);
+                let spaces: Vec<String> = match (&restored.state, &space) {
+                    (Some(state), Some(wanted)) => find_in(state, wanted).map(|s| vec![s.name.clone()]).unwrap_or_default(),
+                    (Some(state), None) => state.spaces.iter().map(|s| s.name.clone()).collect(),
+                    _ => Vec::new(),
+                };
+                let cookies: usize = restored
+                    .cookies
+                    .iter()
+                    .filter(|saved| match (&restored.state, &space) {
+                        (Some(state), Some(wanted)) => find_in(state, wanted).is_some_and(|s| s.id == saved.space_id),
+                        _ => true,
+                    })
+                    .map(|saved| saved.cookies.len())
+                    .sum();
+                return responder.ok(json!({
+                    "bundle": name,
+                    "dryRun": true,
+                    "scope": scope,
+                    "spaces": spaces,
+                    "cookies": cookies,
+                    "settings": space.is_none() && restored.settings.is_some(),
+                }));
+            }
+            let pre_key = password.or(key);
+            pre_restore(
+                browser,
+                app,
+                pre_key,
+                Box::new(move |browser, app, undo| {
+                    let undo = match undo {
+                        Ok(undo) => undo,
+                        Err(failure) => {
+                            let _ = std::fs::remove_dir_all(&restored.dir);
+                            return responder.send(Err(failure));
+                        }
+                    };
+                    let applied = match &space {
+                        Some(wanted) => apply_space(browser, app, &restored, wanted, as_new, replace),
+                        None => Ok(apply_whole(browser, app, &restored, replace)),
+                    };
+                    let _ = std::fs::remove_dir_all(&restored.dir);
+                    let applied = match applied {
+                        Ok(applied) => applied,
+                        Err(failure) => return responder.send(Err(failure)),
+                    };
+                    let active = browser.state.active().id.clone();
+                    super::spaces::switch_to(browser, app, &active);
+                    if applied.settings {
+                        super::schedule::reschedule(browser);
+                    }
+                    browser.events.emit("backup.restored", json!({ "bundle": name, "spaces": applied.spaces }));
+                    browser.changed();
+                    let spaces = applied.spaces.clone();
+                    let settings = applied.settings;
+                    write_cookies(
+                        app,
+                        applied.cookies,
+                        0,
+                        Vec::new(),
+                        Box::new(move |_app, written, errors| {
+                            let mut answer = json!({
+                                "bundle": name,
+                                "dryRun": false,
+                                "scope": scope,
+                                "spaces": spaces,
+                                "cookies": written,
+                                "settings": settings,
+                                "undo": undo,
+                            });
+                            if !errors.is_empty() {
+                                answer["cookieErrors"] = json!(errors);
+                            }
+                            responder.ok(answer);
+                        }),
+                    );
+                }),
+            );
+        },
+    );
+}
+
+pub fn human_size(bytes: u64) -> String {
+    if bytes >= 1_000_000 {
+        format!("{:.1} MB", bytes as f64 / 1_000_000.0)
+    } else if bytes >= 1_000 {
+        format!("{:.1} KB", bytes as f64 / 1_000.0)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+pub fn format_ms(ms: i64) -> String {
+    let at = orbweave_backup::civil::DateTime::from_unix(ms.div_euclid(1000));
+    format!("{:04}-{:02}-{:02} {:02}:{:02} UTC", at.year, at.month, at.day, at.hour, at.minute)
+}
+
+pub fn run_line(value: &Value) -> String {
+    let sealed = if value.get("sealed").and_then(Value::as_bool) == Some(true) {
+        format!("sealed ({})", field(value, "key"))
+    } else {
+        "plain".to_owned()
+    };
+    let mut line = format!(
+        "ok backup {} {} {} {} {} Spaces",
+        field(value, "name"),
+        field(value, "target"),
+        human_size(value.get("size").and_then(Value::as_u64).unwrap_or(0)),
+        sealed,
+        value.get("spaces").and_then(Value::as_u64).unwrap_or(0)
+    );
+    if let Some(code) = value.get("recoveryCode").and_then(Value::as_str) {
+        line.push_str(&format!("\nrecovery code (shown once, keep it safe): {code}"));
+    }
+    line
+}
+
+pub fn list_lines(value: &Value) -> String {
+    let bundles = value.get("bundles").and_then(Value::as_array).cloned().unwrap_or_default();
+    if bundles.is_empty() {
+        return format!("no backups in {}", field(value, "target"));
+    }
+    bundles
+        .iter()
+        .map(|bundle| {
+            let size = bundle.get("size").and_then(Value::as_u64).map(human_size).unwrap_or_default();
+            let when = bundle.get("createdMs").and_then(Value::as_i64).map(format_ms).unwrap_or_default();
+            format!("{}  {}  {}", field(bundle, "name"), when, size).trim_end().to_owned()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn restore_line(value: &Value) -> String {
+    let spaces: Vec<&str> =
+        value.get("spaces").and_then(Value::as_array).map(|items| items.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    if value.get("dryRun").and_then(Value::as_bool) == Some(true) {
+        return format!(
+            "would restore {} from {} ({} cookies)",
+            spaces.join(", "),
+            field(value, "bundle"),
+            value.get("cookies").and_then(Value::as_u64).unwrap_or(0)
+        );
+    }
+    let mut line = format!(
+        "ok restore {} from {}",
+        if field(value, "scope") == "whole" { "everything" } else { spaces.first().copied().unwrap_or_default() },
+        field(value, "bundle")
+    );
+    let undo = field(value, "undo");
+    if !undo.is_empty() {
+        line.push_str(&format!(
+            " (undo: orbweave backup restore {undo} --from folder:{})",
+            orbweave_sys::paths::backups_dir().join(PRE_RESTORE_DIR).display()
+        ));
+    }
+    line
+}
+
+pub fn targets_lines(value: &Value) -> String {
+    let mut lines: Vec<String> = value
+        .get("targets")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .map(|entry| {
+            let mark = if entry.get("default").and_then(Value::as_bool) == Some(true) { "  (default)" } else { "" };
+            format!("{:<12} {}{mark}", field(entry, "id"), field(entry, "target"))
+        })
+        .collect();
+    for found in value.get("detected").and_then(Value::as_array).cloned().unwrap_or_default() {
+        lines.push(format!("{:<12} found at {}", field(&found, "kind"), field(&found, "path")));
+    }
+    if value.get("gh").and_then(Value::as_bool) != Some(true) {
+        lines.push("github       gh not found (install the GitHub CLI to back up to GitHub)".into());
+    }
+    lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use orbweave_core::BackupTarget;
+
+    use super::*;
+
+    #[test]
+    fn targets_resolve_by_id_kind_or_spec() {
+        let mut policy = BackupPolicy::default();
+        policy.targets.push(NamedTarget { id: "nas".into(), target: BackupTarget::Folder { path: "/nas".into() } });
+        policy.targets.push(NamedTarget { id: "gh".into(), target: BackupTarget::Github { repo: "ada/orbweave-backup".into() } });
+        assert_eq!(resolve_target(&policy, None).unwrap(), Target::Local);
+        assert_eq!(resolve_target(&policy, Some("nas")).unwrap(), Target::Folder("/nas".into()));
+        assert_eq!(resolve_target(&policy, Some("github")).unwrap(), Target::GitHub("ada/orbweave-backup".into()));
+        assert_eq!(resolve_target(&policy, Some("folder:/tmp/x")).unwrap(), Target::Folder("/tmp/x".into()));
+        assert!(resolve_target(&policy, Some("floppy")).is_err());
+        assert!(resolve_target(&BackupPolicy::default(), Some("github")).is_err());
+    }
+
+    #[test]
+    fn parts_follow_the_policy_and_flags() {
+        let policy = BackupPolicy::default();
+        let all = parts(&policy, &[], &[]).unwrap();
+        assert!(all.sessions && all.history && !all.site_data);
+        let trimmed = parts(&policy, &["site-data".into()], &["sessions".into()]).unwrap();
+        assert!(!trimmed.sessions && trimmed.site_data);
+        assert!(parts(&policy, &["passwords".into()], &[]).is_err());
+    }
+
+    #[test]
+    fn recovery_codes_are_grouped_hex() {
+        let code = recovery_code(&[0xab; 8]);
+        assert_eq!(code, "abababab-abababab");
+    }
+
+    #[test]
+    fn target_ids_stay_unique_and_reuse_known_targets() {
+        let mut policy = BackupPolicy::default();
+        let icloud = Target::Cloud(targets::Provider::ICloud);
+        let id = unique_target_id(&policy, "icloud", &icloud);
+        let first = remember_target(&mut policy, id, &icloud, true);
+        assert_eq!(first["id"], "icloud");
+        assert_eq!(first["default"], true);
+        assert_eq!(unique_target_id(&policy, "icloud", &icloud), "icloud");
+        let nas = Target::Folder("/nas".into());
+        assert_eq!(unique_target_id(&policy, "icloud", &nas), "icloud-2");
+        let listed = describe_targets(&policy);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0]["target"], "icloud");
+    }
+
+    #[test]
+    fn restored_settings_keep_this_machine_backup_setup() {
+        let mut current = Settings::default();
+        current.backup.targets.push(NamedTarget { id: "nas".into(), target: BackupTarget::Folder { path: "/nas".into() } });
+        current.backup.target = BackupTarget::Icloud;
+        let mut restored = Settings::default();
+        restored.tabs.sleep_after_minutes = 99;
+        let merged = merge_settings(&current, restored);
+        assert_eq!(merged.tabs.sleep_after_minutes, 99);
+        assert_eq!(merged.backup.target, BackupTarget::Icloud);
+        assert_eq!(merged.backup.targets.len(), 1);
+    }
+
+    #[test]
+    fn spaces_in_a_bundle_are_found_by_id_or_name() {
+        let mut state = State::default();
+        let id = state.add_space("Reading", "");
+        assert_eq!(find_in(&state, &id).map(|s| s.name.as_str()), Some("Reading"));
+        assert_eq!(find_in(&state, "reading").map(|s| s.id.clone()), Some(id));
+        assert!(find_in(&state, "Play").is_none());
+    }
+
+    #[test]
+    fn cookies_round_trip_between_the_bundle_and_the_platform() {
+        let cookie = Cookie {
+            name: "sid".into(),
+            value: "1".into(),
+            domain: ".a.test".into(),
+            path: "/".into(),
+            expires: Some(2e9),
+            secure: true,
+            http_only: true,
+            same_site: Some("Lax".into()),
+        };
+        assert_eq!(to_cookie(to_record(cookie.clone())), cookie);
+    }
+
+    #[test]
+    fn lines_summarise_results() {
+        let run =
+            json!({ "name": "orbweave-x.owbk", "target": "local", "size": 2_100_000, "sealed": true, "key": "keychain", "spaces": 3 });
+        assert_eq!(run_line(&run), "ok backup orbweave-x.owbk local 2.1 MB sealed (keychain) 3 Spaces");
+        assert_eq!(list_lines(&json!({ "target": "icloud", "bundles": [] })), "no backups in icloud");
+        assert_eq!(format_ms(1_798_081_200_000), "2026-12-24 03:00 UTC");
+        let dry = json!({ "bundle": "b", "dryRun": true, "spaces": ["Work"], "cookies": 4 });
+        assert_eq!(restore_line(&dry), "would restore Work from b (4 cookies)");
+    }
+}
