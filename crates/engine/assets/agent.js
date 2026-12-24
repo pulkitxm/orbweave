@@ -35,8 +35,12 @@
         .replace(/\s+/g, " ")
         .trim();
     }
+    function sliceWhole(value, end) {
+      const code = value.charCodeAt(end - 1);
+      return value.slice(0, code >= 0xd800 && code <= 0xdbff ? end - 1 : end);
+    }
     function clip(value, limit) {
-      return value.length > limit ? value.slice(0, Math.max(0, limit - 3)) + "..." : value;
+      return value.length > limit ? sliceWhole(value, Math.max(0, limit - 3)) + "..." : value;
     }
     function quote(value) {
       return JSON.stringify(value);
@@ -47,7 +51,7 @@
       if (source.length > 2 && source[0] === "/" && slash > 0) {
         let expression;
         try {
-          expression = new RegExp(source.slice(1, slash), source.slice(slash + 1));
+          expression = new RegExp(source.slice(1, slash), source.slice(slash + 1).replace(/[gy]/g, ""));
         } catch (error) {
           throw fail("invalid_args", "bad pattern " + source + ": " + error.message);
         }
@@ -69,7 +73,7 @@
       const expression = new RegExp("^" + escaped + "$");
       return (value) => expression.test(value);
     }
-    return { norm, clip, quote, matcher, globMatcher };
+    return { norm, clip, sliceWhole, quote, matcher, globMatcher };
   })();
   const norm = text.norm;
   const clip = text.clip;
@@ -338,8 +342,9 @@
       if (!ref) {
         ref = "e" + ++refSequence;
         refOf.set(el, ref);
-        const print = hint ? { tag: el.localName, role: hint.role, name: hint.name, doc: el.ownerDocument } : roles.fingerprint(el);
-        records.set(ref, { holder: weak ? new WeakRef(el) : el, print });
+        const print = hint ? { tag: el.localName, role: hint.role, name: hint.name } : roles.fingerprint(el);
+        const doc = el.ownerDocument;
+        records.set(ref, { holder: weak ? new WeakRef(el) : el, print, doc: weak && doc ? new WeakRef(doc) : doc });
         if (refSequence % 500 === 0) prune();
       }
       return ref;
@@ -359,7 +364,8 @@
       if (!record) throw fail("not_found", "unknown ref " + ref + "; take a new snapshot");
       const el = weak ? record.holder.deref() : record.holder;
       if (el && el.isConnected) return el;
-      const again = roles.refind(record.print);
+      const doc = weak && record.doc ? record.doc.deref() : record.doc;
+      const again = doc ? roles.refind(record.print, doc) : null;
       if (again) {
         record.holder = weak ? new WeakRef(again) : again;
         refOf.set(again, ref);
@@ -504,12 +510,12 @@
     }
     function fingerprint(el) {
       const role = roleOf(el);
-      return { tag: el.localName, role, name: names.accessibleName(el, role), doc: el.ownerDocument };
+      return { tag: el.localName, role, name: names.accessibleName(el, role) };
     }
-    function refind(print) {
-      if (!print || !print.name || !print.doc || !print.doc.documentElement) return null;
+    function refind(print, doc) {
+      if (!print || !print.name || !doc || !doc.documentElement) return null;
       const found = [];
-      dom.eachElement(print.doc.documentElement, (el) => {
+      dom.eachElement(doc.documentElement, (el) => {
         if (el.localName !== print.tag) return;
         const role = roleOf(el);
         if (role === print.role && names.accessibleName(el, role) === print.name) found.push(el);
@@ -1177,6 +1183,7 @@
       const selector = args.string(input, "selector", null);
       if (selector != null) {
         const nth = args.number(input, "nth", 0);
+        if (!Number.isInteger(nth) || nth < 0) throw fail("invalid_args", "nth must be a non-negative integer");
         const found = dom.queryAll(selector, document, nth + 1);
         if (!found.length) throw fail("not_found", "no element matches " + selector);
         if (nth >= found.length) throw fail("not_found", selector + " matched " + found.length + " elements, nth " + nth + " is out of range");
@@ -2712,10 +2719,12 @@
         feeds,
       };
     }
+    const ACCESSOR = /^(text|html|value|href|src|number|exists|attr:[^\s@]+)$/;
     function accessor(spec) {
       const at = spec.lastIndexOf("@");
-      if (at <= 0) return { selector: spec.trim(), read: "text" };
-      return { selector: spec.slice(0, at).trim(), read: spec.slice(at + 1).trim() };
+      const read = at >= 0 ? spec.slice(at + 1).trim() : "";
+      if (at < 0 || !ACCESSOR.test(read)) return { selector: spec.trim(), read: "text" };
+      return { selector: spec.slice(0, at).trim(), read };
     }
     function read(el, how) {
       if (how === "text") return norm(markdown.plainText(el, 100000, 0).text);
@@ -2796,7 +2805,17 @@
     function truthy(value) {
       return value === true || TRUE_WORDS.has(String(value).toLowerCase());
     }
-    return { matchField, truthy };
+    function missingRequired(field, siblings) {
+      if (!field.required) return false;
+      if (field.type === "checkbox") return !field.checked;
+      if (field.type === "radio") {
+        const group = field.name ? siblings.filter((other) => other.type === "radio" && other.name === field.name) : [field];
+        return group[0] === field && !group.some((other) => other.checked);
+      }
+      if (field.type === "select" || field.type === "select-multiple") return !(field.options || []).some((option) => option.selected && option.value !== "");
+      return !field.value;
+    }
+    return { matchField, truthy, missingRequired };
   })();
 
   const highlight = (() => {
@@ -2880,7 +2899,7 @@
     function safe(value, depth, seen) {
       if (value === null || value === undefined) return null;
       const kind = typeof value;
-      if (kind === "string") return value.length > 100000 ? value.slice(0, 100000) : value;
+      if (kind === "string") return value.length > 100000 ? text.sliceWhole(value, 100000) : value;
       if (kind === "number") return Number.isFinite(value) ? value : null;
       if (kind === "boolean") return value;
       if (kind === "bigint") return String(value);
@@ -3296,7 +3315,7 @@
       }
       const after = extraction.forms(source);
       const missing = [];
-      for (const form of after.forms) for (const field of form.fields) if (field.required && !field.value && !field.checked) missing.push(field.ref);
+      for (const form of after.forms) for (const field of form.fields) if (smartFill.missingRequired(field, form.fields)) missing.push(field.ref);
       const submit = after.forms.map((form) => form.submit[0]).filter(Boolean)[0] || null;
       return { results, missing_required: missing, submit: submit ? submit.ref : null };
     }

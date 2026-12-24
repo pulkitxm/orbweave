@@ -125,18 +125,31 @@
     return parts.join(" ").slice(0, MAX_TEXT);
   }
 
+  let capturing = false;
+
+  function captureConsole(level, args) {
+    if (capturing) return;
+    capturing = true;
+    try {
+      if (level === "assert") {
+        if (!args[0]) emit({ k: "console", level: "error", text: "Assertion failed: " + format(args.slice(1)), t: clock() });
+      } else {
+        emit({ k: "console", level, text: format(args), t: clock() });
+      }
+    } catch (error) {
+      emit({ k: "console", level: level === "assert" ? "error" : level, text: "[unserializable console arguments]", t: clock() });
+    } finally {
+      capturing = false;
+    }
+  }
+
   const consoleObject = win.console;
   if (consoleObject) {
     for (const level of ["log", "info", "warn", "error", "debug", "trace", "assert"]) {
       const original = consoleObject[level];
       if (typeof original !== "function") continue;
       consoleObject[level] = function () {
-        const args = Array.prototype.slice.call(arguments);
-        if (level === "assert") {
-          if (!args[0]) emit({ k: "console", level: "error", text: "Assertion failed: " + format(args.slice(1)), t: clock() });
-        } else {
-          emit({ k: "console", level, text: format(args), t: clock() });
-        }
+        captureConsole(level, Array.prototype.slice.call(arguments));
         return apply(original, this, arguments);
       };
     }

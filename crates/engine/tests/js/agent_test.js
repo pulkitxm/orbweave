@@ -748,6 +748,72 @@ test("text helpers: matcher, glob, clip and tidy", async () => {
   equal([piece.content, piece.next], ["aaaa\n\nbbbb", 10]);
 });
 
+test("regex patterns with global flags match every candidate", async () => {
+  const sticky = internals.text.matcher("/item/g", false);
+  equal([sticky("item one"), sticky("item two"), sticky("item three")], [true, true, true]);
+  load(`<html><body><button>Item one</button><button>Item two</button><button>Item three</button></body></html>`);
+  const found = await run("find", { role: "button", name: "/item/gi" });
+  equal(found.total, 3);
+});
+
+test("clipping never splits a surrogate pair", async () => {
+  const clipped = internals.text.clip("ab\ud83d\ude00cdefgh", 6);
+  equal(clipped, "ab...");
+  truthy(!/[\ud800-\udbff](?![\udc00-\udfff])/.test(clipped), "no lone high surrogate");
+  const long = "x".repeat(99999) + "\ud83d\ude00";
+  const safe = internals.serialize.safe(long);
+  equal(safe.length, 99999);
+});
+
+test("nth must be a non-negative integer", async () => {
+  load(`<html><body><button>A</button><button>B</button></body></html>`);
+  await rejects(run("focus", { selector: "button", nth: -1 }), "invalid_args");
+  await rejects(run("focus", { selector: "button", nth: 0.5 }), "invalid_args");
+  const second = await run("focus", { selector: "button", nth: 1 });
+  truthy(/^e\d+$/.test(second.ref), "second button");
+});
+
+test("field accessors ignore @ inside selectors", async () => {
+  load(`<html><body><a href="mailto:ada@example.com">Mail</a><a href="/x">Other</a></body></html>`);
+  const record = await run("extract", { kind: "fields", fields: { mail: "a[href^=\"mailto:ada@example.com\"]", link: "a[href^=\"mailto:ada@example.com\"]@href" } });
+  equal(record.record, { mail: "Mail", link: "mailto:ada@example.com" });
+});
+
+test("required checkboxes, radios and selects are reported by their own state", async () => {
+  load(`<html><body><form aria-label="Order">
+    <label>Terms <input id="terms" type="checkbox" name="terms" required></label>
+    <label>Small <input type="radio" name="size" value="s" required></label>
+    <label>Large <input type="radio" name="size" value="l" required></label>
+    <label>Country <select id="country" name="country" required><option value="">Pick</option><option value="fr">France</option></select></label>
+    <label>Plan <select id="plan" name="plan" required><option value="basic" selected>Basic</option></select></label>
+    <button>Order</button>
+  </form></body></html>`);
+  const empty = await run("forms", { values: {} });
+  const refOf = async (selector) => (await run("find", { css: selector, include_hidden: true })).matches[0].ref;
+  const terms = await refOf("#terms");
+  const small = await refOf("input[value=s]");
+  const country = await refOf("#country");
+  equal(empty.missing_required, [terms, small, country]);
+  document.getElementById("terms").checked = true;
+  document.querySelectorAll("input[type=radio]")[1].checked = true;
+  document.getElementById("country").options[1].selected = true;
+  const filled = await run("forms", { values: {} });
+  equal(filled.missing_required, []);
+});
+
+test("console capture survives hostile arguments and reentrant logging", async () => {
+  FakeDom.install(bootDoc);
+  globalThis.window = bootDoc.defaultView;
+  await run("console", { clear: true });
+  const noisy = {};
+  Object.defineProperty(noisy, "loud", { enumerable: true, get: () => (window.console.log(noisy), 1) });
+  window.console.log(noisy);
+  const hostile = new Proxy({}, { getPrototypeOf() { throw new Error("trap"); } });
+  window.console.warn(hostile);
+  const logs = await run("console", {});
+  equal(logs.entries.map((entry) => entry.level + ":" + entry.text), ["log:{loud: 1}", "warn:[unserializable console arguments]"]);
+});
+
 test("static fixture expectations shared with the webview runner", async () => {
   for (const item of __expected.cases) {
     if (item.runners.indexOf("jsc") === -1) continue;
