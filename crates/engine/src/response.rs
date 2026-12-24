@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
@@ -387,8 +388,60 @@ struct Envelope {
     error: Option<EngineError>,
 }
 
+const HIGH_SURROGATES: std::ops::RangeInclusive<u16> = 0xD800..=0xDBFF;
+const LOW_SURROGATES: std::ops::RangeInclusive<u16> = 0xDC00..=0xDFFF;
+
+fn escaped_unit(bytes: &[u8], at: usize) -> Option<u16> {
+    if bytes.get(at) != Some(&b'\\') || bytes.get(at + 1) != Some(&b'u') {
+        return None;
+    }
+    let digits = bytes.get(at + 2..at + 6)?;
+    if !digits.iter().all(u8::is_ascii_hexdigit) {
+        return None;
+    }
+    u16::from_str_radix(std::str::from_utf8(digits).ok()?, 16).ok()
+}
+
+fn without_lone_surrogates(raw: &str) -> Cow<'_, str> {
+    let bytes = raw.as_bytes();
+    let mut repaired: Option<String> = None;
+    let mut copied = 0;
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] != b'\\' {
+            at += 1;
+            continue;
+        }
+        let Some(unit) = escaped_unit(bytes, at) else {
+            at += 2;
+            continue;
+        };
+        if HIGH_SURROGATES.contains(&unit) && escaped_unit(bytes, at + 6).is_some_and(|next| LOW_SURROGATES.contains(&next)) {
+            at += 12;
+            continue;
+        }
+        if !HIGH_SURROGATES.contains(&unit) && !LOW_SURROGATES.contains(&unit) {
+            at += 6;
+            continue;
+        }
+        let out = repaired.get_or_insert_with(|| String::with_capacity(raw.len()));
+        out.push_str(&raw[copied..at]);
+        out.push_str("\\ufffd");
+        at += 6;
+        copied = at;
+    }
+    match repaired {
+        None => Cow::Borrowed(raw),
+        Some(mut out) => {
+            out.push_str(&raw[copied..]);
+            Cow::Owned(out)
+        }
+    }
+}
+
 pub fn parse_value(raw: &str) -> Result<Value, EngineError> {
-    let envelope: Envelope = serde_json::from_str(raw).map_err(|error| EngineError::bridge(format!("malformed agent reply: {error}")))?;
+    let raw = without_lone_surrogates(raw);
+    let envelope: Envelope = serde_json::from_str(&raw).map_err(|error| EngineError::bridge(format!("malformed agent reply: {error}")))?;
     if envelope.ok {
         return Ok(envelope.value);
     }
@@ -426,6 +479,21 @@ mod tests {
         assert_eq!(parse_value("{\"value\":1}").unwrap_err().code, ErrorCode::Bridge);
         let wrong: Result<SnapshotResult, _> = parse_reply(&ok(json!({ "id": "x" })));
         assert_eq!(wrong.unwrap_err().code, ErrorCode::Bridge);
+    }
+
+    #[test]
+    fn lone_surrogates_become_replacement_characters() {
+        let clipped =
+            r#"{"ok":true,"value":{"high":"ab\ud83d...","low":"\ude00x","pair":"\ud83d\ude00","escaped":"\\ud800","plain":"\u00e9"}}"#;
+        let value = parse_value(clipped).unwrap();
+        assert_eq!(value["high"], "ab\u{fffd}...");
+        assert_eq!(value["low"], "\u{fffd}x");
+        assert_eq!(value["pair"], "\u{1f600}");
+        assert_eq!(value["escaped"], "\\ud800");
+        assert_eq!(value["plain"], "\u{e9}");
+        assert!(matches!(without_lone_surrogates(r#"{"a":"\ud83d\ude00 caf\u00e9"}"#), Cow::Borrowed(_)));
+        let key: Value = parse_value(r#"{"ok":true,"value":{"\udc00":1}}"#).unwrap();
+        assert_eq!(key["\u{fffd}"], 1);
     }
 
     #[test]
