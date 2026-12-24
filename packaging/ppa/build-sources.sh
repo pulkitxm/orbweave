@@ -27,6 +27,15 @@ tar -x -C "$work" -f "$work/source.tar"
 rm "$work/source.tar"
 rm -rf "$source_dir/site/pages" "$source_dir/site/worker" "$source_dir/docs" "$source_dir/packages"
 (cd "$source_dir" && cargo vendor --locked --versioned-dirs vendor > /dev/null)
+node -e '
+const { readFileSync, readdirSync, writeFileSync } = require("node:fs");
+const { join } = require("node:path");
+for (const crate of readdirSync(process.argv[1])) {
+  const path = join(process.argv[1], crate, ".cargo-checksum.json");
+  const sums = JSON.parse(readFileSync(path, "utf8"));
+  sums.files = {};
+  writeFileSync(path, JSON.stringify(sums));
+}' "$source_dir/vendor"
 tar -C "$work" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf "$work/orig.tar" "orbweave-$version"
 xz -9 -T1 -c "$work/orig.tar" > "$work/$orig"
 rm "$work/orig.tar"

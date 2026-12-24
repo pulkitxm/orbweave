@@ -55,8 +55,10 @@ test("the maintainer scripts register and remove the browser alternatives", () =
   assert.match(files["orbweave.prerm"], /update-alternatives --remove x-www-browser \/usr\/bin\/orbweave/);
   const debian = join(mkdtempSync(join(tmpdir(), "orbweave-debian-")), "debian");
   write(files, debian);
-  for (const name of ["rules", "orbweave.postinst", "orbweave.prerm"]) {
-    assert.ok(statSync(join(debian, name)).mode & 0o100, `${name} is executable`);
+  if (process.platform !== "win32") {
+    for (const name of ["rules", "orbweave.postinst", "orbweave.prerm"]) {
+      assert.ok(statSync(join(debian, name)).mode & 0o100, `${name} is executable`);
+    }
   }
 });
 
