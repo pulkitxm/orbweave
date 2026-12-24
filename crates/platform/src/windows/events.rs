@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+use std::collections::HashMap;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
     COREWEBVIEW2_PERMISSION_KIND, COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY, COREWEBVIEW2_PERMISSION_KIND_CAMERA,
@@ -20,6 +22,7 @@ use webview2_com::{
     ProcessFailedEventHandler, ScriptDialogOpeningEventHandler, SourceChangedEventHandler, WebMessageReceivedEventHandler,
     WebResourceRequestedEventHandler,
 };
+
 use windows::core::{BOOL, Interface};
 
 use super::cdp;
@@ -34,6 +37,10 @@ use crate::chrome_url::is_chrome_url;
 use crate::devtools::binding_payload;
 use crate::formats::origin_of;
 use crate::types::{DialogKind, Event, WebViewId};
+
+thread_local! {
+    static NAVIGATIONS: RefCell<HashMap<(WebViewId, u64), String>> = RefCell::new(HashMap::new());
+}
 
 const PROGRESS_STARTED: f64 = 0.1;
 const PROGRESS_COMMITTED: f64 = 0.5;
@@ -84,6 +91,10 @@ fn starting(id: WebViewId, chrome: bool, args: &ICoreWebView2NavigationStartingE
         runtime::emit(Event::LoadFailed { webview: id, url, error: "unsupported URL".to_string() });
         return Ok(());
     }
+    let mut navigation = 0u64;
+    if unsafe { args.NavigationId(&mut navigation) }.is_ok() {
+        NAVIGATIONS.with_borrow_mut(|navigations| navigations.insert((id, navigation), url.clone()));
+    }
     runtime::emit(Event::NavigationStarted { webview: id, url });
     progress(id, PROGRESS_STARTED);
     Ok(())
@@ -92,10 +103,14 @@ fn starting(id: WebViewId, chrome: bool, args: &ICoreWebView2NavigationStartingE
 fn completed(id: WebViewId, webview: &ICoreWebView2, args: &ICoreWebView2NavigationCompletedEventArgs) -> windows::core::Result<()> {
     let mut success = BOOL::default();
     unsafe { args.IsSuccess(&mut success)? };
-    let url = source(webview);
+    let mut navigation = 0u64;
+    let requested = unsafe { args.NavigationId(&mut navigation) }
+        .ok()
+        .and_then(|()| NAVIGATIONS.with_borrow_mut(|navigations| navigations.remove(&(id, navigation))));
+    let current = source(webview);
     progress(id, PROGRESS_DONE);
     if success.as_bool() {
-        runtime::emit(Event::LoadFinished { webview: id, url });
+        runtime::emit(Event::LoadFinished { webview: id, url: current });
         runtime::schedule(move |app| {
             app.navigation_settled(id, true);
         });
@@ -108,8 +123,10 @@ fn completed(id: WebViewId, webview: &ICoreWebView2, args: &ICoreWebView2Navigat
         let _ = unsafe { args.HttpStatusCode(&mut http) };
     }
     let error = web_error_name(status).to_string();
-    let aborted_response = status == COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED && (200..300).contains(&http);
+    let stayed = requested.as_deref().is_some_and(|requested| requested != current);
+    let aborted_response = status == COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED && ((200..300).contains(&http) || stayed);
     let canceled = status == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED;
+    let url = requested.unwrap_or(current);
     runtime::schedule(move |app| {
         let quiet = app.navigation_settled(id, false) || canceled || aborted_response;
         if !quiet {
