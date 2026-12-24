@@ -224,17 +224,22 @@
         for (let i = pending.length - 1; i >= 0; i--) stack.push(pending[i]);
       }
     }
-    function queryAll(selector, scope) {
+    function queryAll(selector, scope, enough) {
       const parts = selector.split(">>>").map((part) => part.trim());
       if (parts.some((part) => !part)) throw fail("invalid_args", "bad selector " + selector);
       let roots = [scope];
       for (let index = 0; index < parts.length; index++) {
         const next = [];
+        const seen = new Set();
         for (const root of roots) {
           const base = index === 0 ? root : root.shadowRoot;
           if (!base) continue;
-          const found = index === 0 && parts.length === 1 ? deepSelect(base, parts[index]) : select(base, parts[index]);
-          for (const el of found) if (next.indexOf(el) === -1) next.push(el);
+          const found = index === 0 && parts.length === 1 ? deepSelect(base, parts[index], enough) : select(base, parts[index]);
+          for (const el of found) {
+            if (seen.has(el)) continue;
+            seen.add(el);
+            next.push(el);
+          }
         }
         roots = next;
       }
@@ -247,8 +252,9 @@
         throw fail("invalid_args", "bad selector " + selector + ": " + error.message);
       }
     }
-    function deepSelect(scope, selector) {
-      const found = select(scope, selector);
+    function deepSelect(scope, selector, enough) {
+      const found = select(scope, selector).filter((el) => !own.has(el));
+      if (enough && found.length >= enough) return found;
       const nested = [];
       eachElement(scope, (el) => {
         if (el.shadowRoot) nested.push(el.shadowRoot);
@@ -257,8 +263,15 @@
           if (inner) nested.push(inner);
         }
       });
-      for (const root of nested) for (const el of select(root, selector)) if (found.indexOf(el) === -1) found.push(el);
-      return found.filter((el) => !own.has(el));
+      const seen = new Set(found);
+      for (const root of nested) {
+        for (const el of select(root, selector)) {
+          if (seen.has(el) || own.has(el)) continue;
+          seen.add(el);
+          found.push(el);
+        }
+      }
+      return found;
     }
     function frameOffset(doc) {
       let x = 0;
@@ -273,8 +286,9 @@
         }
         if (!frame) break;
         const rect = frame.getBoundingClientRect();
-        x += rect.left + (frame.clientLeft || 0);
-        y += rect.top + (frame.clientTop || 0);
+        const frameStyle = style(frame, null);
+        x += rect.left + (frame.clientLeft || 0) + (parseFloat(frameStyle.paddingLeft) || 0);
+        y += rect.top + (frame.clientTop || 0) + (parseFloat(frameStyle.paddingTop) || 0);
         view = viewOf(frame);
       }
       return { x, y };
@@ -864,7 +878,7 @@
         const value = String(node.data).replace(/\s+/g, " ");
         if (!value) return [];
         const parent = node.parentElement;
-        if (value !== " " && ctx.options.viewport && parent && visibility.inViewport(parent, 100) !== "inside") return [];
+        if (value !== " " && ctx.options.viewport && parent && placeOf(parent, ctx) !== "inside") return [];
         return [{ kind: "text", text: value }];
       }
       if (node.nodeType === DOCUMENT_NODE) return collect(node.body || node.documentElement, ctx);
@@ -879,7 +893,7 @@
       let crossOrigin = false;
       if (frame) {
         const inner = dom.frameDocument(el);
-        if (inner) children = ctx.options.viewport && visibility.inViewport(el, 100) !== "inside" ? [] : collect(inner, ctx);
+        if (inner) children = ctx.options.viewport && placeOf(el, ctx) !== "inside" ? [] : collect(inner, ctx);
         else {
           children = [];
           crossOrigin = true;
@@ -891,7 +905,7 @@
       const interactive = isInteractive(el, role, ctx.styles);
       let keep = interactive || keepStructural(role, children, ctx.options);
       if (keep && ctx.options.viewport && (interactive || LEAVES.has(role) || role === "heading")) {
-        const place = visibility.inViewport(el, 100);
+        const place = placeOf(el, ctx);
         if (place !== "inside") {
           if (interactive && place === "above") ctx.above++;
           if (interactive && place !== "above") ctx.below++;
@@ -906,6 +920,14 @@
       if (role === "list") made.extra.push("items=" + children.filter((child) => child.kind === "el" && child.role === "listitem").length);
       if (el.localName === "select") made.extra.push("options=" + (el.options ? el.options.length : 0));
       return [made];
+    }
+    function placeOf(el, ctx) {
+      let place = ctx.places.get(el);
+      if (!place) {
+        place = visibility.inViewport(el, 100);
+        ctx.places.set(el, place);
+      }
+      return place;
     }
     function labelsControl(label) {
       if (label.hasAttribute("for")) return true;
@@ -942,7 +964,7 @@
     }
     function build(root, options) {
       const doc = dom.docOf(root);
-      const ctx = { options, styles: new Map(), active: dom.deepActive(doc), above: 0, below: 0 };
+      const ctx = { options, styles: new Map(), places: new Map(), active: dom.deepActive(doc), above: 0, below: 0 };
       const nodes = collect(root, ctx);
       return { nodes, above: ctx.above, below: ctx.below };
     }
@@ -1154,8 +1176,8 @@
       if (ref != null) return refs.deref(ref);
       const selector = args.string(input, "selector", null);
       if (selector != null) {
-        const found = dom.queryAll(selector, document);
         const nth = args.number(input, "nth", 0);
+        const found = dom.queryAll(selector, document, nth + 1);
         if (!found.length) throw fail("not_found", "no element matches " + selector);
         if (nth >= found.length) throw fail("not_found", selector + " matched " + found.length + " elements, nth " + nth + " is out of range");
         return found[nth];
