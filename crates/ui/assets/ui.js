@@ -607,13 +607,23 @@
     el.menu.hidden = false;
     const width = 232;
     const height = nodes.reduce((sum, n) => sum + (n.className === 'menu-sep' ? 9 : n.className === 'menu-label' ? 24 : 30), 10);
-    const left = Math.max(6, Math.min(x, ui.viewport.width - width - 6));
+    const box = sidebarBox();
+    const fits = box && box.right - box.left >= width + 8;
+    const low = fits ? box.left + 4 : 6;
+    const high = fits ? box.right - width - 4 : ui.viewport.width - width - 6;
+    const left = Math.max(low, Math.min(x, high));
     const top = Math.max(6, Math.min(y, ui.viewport.height - height - 6));
     el.menu.style.transform = 'translate(' + left + 'px,' + top + 'px)';
-    const sidebarRight = ui.layout && ui.layout.mode !== 'hidden' && ui.layout.side === 'left' ? ui.layout.sidebarWidth : 0;
-    ui.menu = { overlay: left + width > sidebarRight || top + height > ui.viewport.height, index: -1 };
+    ui.menu = { overlay: !fits || top + height > ui.viewport.height, index: -1 };
     el.menu.classList.add('open');
     relayout();
+  }
+
+  function sidebarBox() {
+    const layout = ui.layout;
+    if (!layout || layout.mode === 'hidden') return null;
+    const width = layout.sidebarWidth;
+    return layout.side === 'left' ? { left: 0, right: width } : { left: ui.viewport.width - width, right: ui.viewport.width };
   }
 
   function closeMenu() {
@@ -782,6 +792,7 @@
     const p = ui.palette;
     const query = el.paletteInput.value;
     const seq = p.seq.next();
+    p.userMoved = false;
     renderPalette(Palette.build(p.model.raw || null, query, defaultEngine()), query);
     bridge
       .invoke('palette.query', { query, mode: p.mode, limit: 40 })
@@ -799,8 +810,7 @@
     const previousId = p.model.flat[p.selected] && p.model.flat[p.selected].id;
     p.model = model;
     const keep = model.flat.findIndex((item) => item.id === previousId);
-    p.selected = query !== p.lastQuery ? 0 : keep >= 0 ? keep : 0;
-    p.lastQuery = query;
+    p.selected = p.userMoved && keep >= 0 ? keep : 0;
     let index = 0;
     const nodes = [];
     for (const group of model.groups) {
@@ -843,10 +853,16 @@
     const count = p.model.flat.length;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') p.selected = Palette.move(p.selected, event.key === 'ArrowDown' ? 1 : -1, count);
     else if (event.key === 'Tab') p.selected = Palette.jumpGroup(p.model.groups, p.selected, event.shiftKey ? -1 : 1);
+    else if (event.key === 'Escape' && el.paletteInput.value && p.mode !== 'edit') {
+      event.preventDefault();
+      el.paletteInput.value = '';
+      return queryPalette();
+    }
     else if (event.key === 'Enter') return runResult(p.selected, event);
     else if (event.key === 'Escape') return closePalette();
     else return;
     event.preventDefault();
+    p.userMoved = true;
     markSelection(true);
   }
 
@@ -962,6 +978,15 @@
     screen: 'share your screen',
   };
 
+  const PERMISSION_ICON = {
+    camera: 'camera',
+    microphone: 'mic',
+    location: 'location',
+    geolocation: 'location',
+    notifications: 'bell',
+    screen: 'tabs',
+  };
+
   function promptCard(prompt, compact) {
     const actions = h('div', { class: 'prompt-actions' }, [
       h('button', { class: 'btn', type: 'button', text: 'Deny', onclick: () => answer(prompt, false) }),
@@ -983,7 +1008,7 @@
     }
     const what = PERMISSION_TEXT[prompt.permission] || 'use ' + (prompt.permission || 'a device feature');
     return h('div', { class: 'prompt permission' + (compact ? ' compact' : ''), role: 'alertdialog' }, [
-      h('div', { class: 'prompt-head' }, [Icons.icon(doc, 'key'), h('span', { class: 'prompt-who', text: Format.hostOf(prompt.origin || '') || 'This site' })]),
+      h('div', { class: 'prompt-head' }, [Icons.icon(doc, PERMISSION_ICON[prompt.permission] || 'key'), h('span', { class: 'prompt-who', text: Format.hostOf(prompt.origin || '') || 'This site' })]),
       h('div', { class: 'prompt-title', text: 'wants to ' + what }),
       actions,
     ]);

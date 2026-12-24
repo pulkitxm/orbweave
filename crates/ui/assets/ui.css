@@ -13,7 +13,7 @@
   --selected: rgba(255, 255, 255, 0.9);
   --selected-shadow: 0 1px 2px rgba(20, 16, 40, 0.1), 0 0 0 0.5px rgba(20, 16, 40, 0.06);
   --rule: rgba(29, 27, 34, 0.1);
-  --surface: rgba(255, 255, 255, 0.94);
+  --surface: #fdfcff;
   --surface-solid: #ffffff;
   --surface-ink: #1d1b22;
   --surface-soft: rgba(29, 27, 34, 0.55);
@@ -55,7 +55,7 @@
   --selected: rgba(255, 255, 255, 0.14);
   --selected-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), inset 0 0 0 0.5px rgba(255, 255, 255, 0.08);
   --rule: rgba(255, 255, 255, 0.1);
-  --surface: rgba(38, 36, 46, 0.96);
+  --surface: #2a2833;
   --surface-solid: #26242e;
   --surface-ink: #f4f2f8;
   --surface-soft: rgba(244, 242, 248, 0.58);
@@ -624,7 +624,7 @@ input:focus-visible {
 }
 
 .row.agent {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--agent) 55%, transparent), 0 0 14px color-mix(in srgb, var(--agent) 28%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--agent) 45%, transparent), 0 0 12px color-mix(in srgb, var(--agent) 22%, transparent);
 }
 
 .row.agent.active {
@@ -975,12 +975,13 @@ input:focus-visible {
   border-radius: 8px;
   display: grid;
   place-items: center;
-  color: var(--ink-faint);
+  color: var(--ink-soft);
+  opacity: 0.75;
   transition: background var(--fast) var(--ease), color var(--fast) var(--ease), transform var(--fast) var(--ease);
 }
 
 .space-glyph {
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 600;
   line-height: 1;
 }
@@ -992,7 +993,9 @@ input:focus-visible {
 
 .space-dot.active {
   color: var(--dot);
-  background: var(--hover);
+  background: var(--selected);
+  box-shadow: var(--selected-shadow);
+  opacity: 1;
 }
 
 .space-dot.active .space-glyph {
@@ -1173,6 +1176,10 @@ input:focus-visible {
   overflow: hidden;
 }
 
+:root[data-platform='mac'] .app[data-sidebar='hidden'][data-side='left'] .lane {
+  padding-left: 72px;
+}
+
 .lane > .prompt,
 .lane > .toast {
   margin-right: auto;
@@ -1265,8 +1272,6 @@ input:focus-visible {
   overflow: hidden;
   z-index: 11;
   animation: pop var(--medium) var(--ease);
-  -webkit-backdrop-filter: blur(30px) saturate(1.6);
-  backdrop-filter: blur(30px) saturate(1.6);
 }
 
 .palette-field {
@@ -1366,9 +1371,6 @@ input:focus-visible {
   background: none;
   color: inherit;
   font-weight: 700;
-  text-decoration: underline;
-  text-decoration-thickness: 1.5px;
-  text-underline-offset: 2px;
 }
 
 .result-sub {
@@ -1404,8 +1406,6 @@ input:focus-visible {
   color: var(--surface-ink);
   box-shadow: var(--popover-shadow);
   z-index: 15;
-  -webkit-backdrop-filter: blur(24px) saturate(1.5);
-  backdrop-filter: blur(24px) saturate(1.5);
 }
 
 .menu.open {
