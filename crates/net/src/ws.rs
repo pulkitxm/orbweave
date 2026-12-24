@@ -451,7 +451,11 @@ impl WebSocket {
             let frame = read_frame(&mut self.reader, self.role, self.max_message)?;
             match frame.opcode {
                 Opcode::Ping => {
-                    self.sender.pong(&frame.payload)?;
+                    if let Err(e) = self.sender.pong(&frame.payload)
+                        && !self.sender.close_sent()
+                    {
+                        return Err(e.into());
+                    }
                     continue;
                 }
                 Opcode::Pong => {
@@ -464,6 +468,9 @@ impl WebSocket {
                     let close = parse_close(&frame.payload)?;
                     let _ = self.sender.echo_close(close.as_ref());
                     self.closed = true;
+                    if self.role == Role::Server {
+                        self.sender.shutdown();
+                    }
                     return Ok(Message::Close(close));
                 }
                 Opcode::Text | Opcode::Binary if kind.is_none() => {
@@ -590,6 +597,36 @@ mod tests {
         assert!(matches!(parse_close(&999u16.to_be_bytes()), Err(WsError::Protocol { code: 1002, .. })));
         assert!(matches!(parse_close(&[0x03, 0xe8, 0xff]), Err(WsError::Protocol { code: 1007, .. })));
         assert!(parse_close(&4000u16.to_be_bytes()).is_ok());
+    }
+
+    #[test]
+    fn server_close_handshake_tolerates_pings_and_closes_the_socket() {
+        use std::net::TcpListener;
+        use std::sync::mpsc;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let (accepted, _) = listener.accept().unwrap();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let (outcome_tx, outcome_rx) = mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let mut socket = WebSocket::from_stream(accepted, Role::Server).unwrap();
+            let held_sender = socket.sender();
+            socket.close(1000, "bye").unwrap();
+            outcome_tx.send(socket.recv().map_err(|e| e.to_string())).unwrap();
+            let _ = release_rx.recv();
+            drop(held_sender);
+        });
+        client.write_all(&encode_frame(Opcode::Ping, b"p", Some([1, 2, 3, 4]))).unwrap();
+        client.write_all(&encode_frame(Opcode::Close, &1000u16.to_be_bytes(), Some([5, 6, 7, 8]))).unwrap();
+        let outcome = outcome_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(outcome, Ok(Message::Close(Some(CloseFrame { code: 1000, reason: String::new() }))));
+        let mut received = Vec::new();
+        client.read_to_end(&mut received).expect("the server closes the socket after the close handshake");
+        let close = read_frame(&mut Cursor::new(received), Role::Client, 1024).unwrap();
+        assert_eq!(close.opcode, Opcode::Close);
+        release_tx.send(()).unwrap();
+        server.join().unwrap();
     }
 
     #[test]

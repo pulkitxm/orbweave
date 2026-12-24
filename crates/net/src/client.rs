@@ -186,6 +186,15 @@ fn read_response_head(reader: &mut impl BufRead) -> io::Result<Head> {
     }
 }
 
+fn read_exact_body(reader: &mut impl Read, length: usize) -> io::Result<Vec<u8>> {
+    let mut body = Vec::with_capacity(length.min(64 * 1024));
+    reader.take(length as u64).read_to_end(&mut body)?;
+    if body.len() != length {
+        return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "body ended early"));
+    }
+    Ok(body)
+}
+
 fn response_framing(method: &str, head: &Head) -> io::Result<BodyFraming> {
     if method == "HEAD" || head.status == 204 || head.status == 304 || head.status == 101 {
         return Ok(BodyFraming::Empty);
@@ -256,11 +265,7 @@ impl HttpClient {
         let framing = response_framing(&request.method, &head)?;
         let body = match framing {
             BodyFraming::Empty => Vec::new(),
-            BodyFraming::Length(n) => {
-                let mut body = vec![0; n];
-                self.reader.read_exact(&mut body)?;
-                body
-            }
+            BodyFraming::Length(n) => read_exact_body(&mut self.reader, n)?,
             BodyFraming::Chunked => {
                 let mut body = Vec::new();
                 ChunkedReader::new(&mut self.reader).read_to_end(&mut body)?;
@@ -308,6 +313,7 @@ pub enum WebSocketConnectError {
     Io(io::Error),
     Rejected(ClientResponse),
     BadAccept,
+    MissingUpgrade,
 }
 
 impl std::fmt::Display for WebSocketConnectError {
@@ -316,6 +322,7 @@ impl std::fmt::Display for WebSocketConnectError {
             WebSocketConnectError::Io(e) => write!(f, "websocket connect failed: {e}"),
             WebSocketConnectError::Rejected(r) => write!(f, "websocket upgrade rejected with status {}", r.status),
             WebSocketConnectError::BadAccept => f.write_str("server sent a wrong Sec-WebSocket-Accept"),
+            WebSocketConnectError::MissingUpgrade => f.write_str("server answered 101 without Upgrade: websocket and Connection: Upgrade"),
         }
     }
 }
@@ -346,8 +353,7 @@ pub fn connect_websocket(addr: SocketAddr, path: &str, headers: &[(&str, &str)])
     if head.status != 101 {
         let mut body = Vec::new();
         if let Ok(BodyFraming::Length(n)) = message_framing(&head.headers) {
-            body = vec![0; n];
-            let _ = client.reader.read_exact(&mut body);
+            let _ = (&mut client.reader).take(n as u64).read_to_end(&mut body);
         }
         return Err(WebSocketConnectError::Rejected(ClientResponse {
             status: head.status,
@@ -355,6 +361,9 @@ pub fn connect_websocket(addr: SocketAddr, path: &str, headers: &[(&str, &str)])
             headers: head.headers,
             body,
         }));
+    }
+    if !head.headers.has_token("upgrade", "websocket") || !head.headers.has_token("connection", "upgrade") {
+        return Err(WebSocketConnectError::MissingUpgrade);
     }
     if head.headers.get("sec-websocket-accept") != Some(accept_key(&key).as_str()) {
         return Err(WebSocketConnectError::BadAccept);
@@ -381,6 +390,46 @@ mod tests {
         assert!(text.contains("Transfer-Encoding: chunked\r\n"));
         assert!(text.ends_with("\r\n\r\n3\r\nabc\r\n0\r\n\r\n"));
         assert!(!text.contains("Content-Length"));
+    }
+
+    fn one_shot_server(reply: impl FnOnce(&str) -> Vec<u8> + Send + 'static) -> SocketAddr {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut head = String::new();
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+                head.push_str(&line);
+            }
+            let _ = stream.write_all(&reply(&head));
+        });
+        addr
+    }
+
+    #[test]
+    fn absurd_content_length_is_an_error_not_an_abort() {
+        let addr = one_shot_server(|_| b"HTTP/1.1 200 OK\r\nContent-Length: 99999999999999\r\n\r\nabc".to_vec());
+        let error = fetch(addr, &ClientRequest::get("/")).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+        let addr = one_shot_server(|_| b"HTTP/1.1 400 Bad Request\r\nContent-Length: 99999999999999\r\n\r\nno".to_vec());
+        match connect_websocket(addr, "/ws", &[]) {
+            Err(WebSocketConnectError::Rejected(response)) => assert_eq!((response.status, response.body.as_slice()), (400, &b"no"[..])),
+            other => panic!("expected a rejection, got {:?}", other.err()),
+        }
+    }
+
+    #[test]
+    fn websocket_client_requires_upgrade_headers_in_the_answer() {
+        let addr = one_shot_server(|head| {
+            let key = head.lines().find_map(|l| l.strip_prefix("Sec-WebSocket-Key: ")).unwrap_or("").trim().to_owned();
+            format!("HTTP/1.1 101 Switching Protocols\r\nSec-WebSocket-Accept: {}\r\n\r\n", accept_key(&key)).into_bytes()
+        });
+        assert!(matches!(connect_websocket(addr, "/ws", &[]), Err(WebSocketConnectError::MissingUpgrade)));
     }
 
     #[test]
