@@ -10,6 +10,9 @@ repository.workspace = true
 [dependencies]
 orbweave-sys.workspace = true
 
+[dev-dependencies]
+serde_json.workspace = true
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { version = "0.6", default-features = false, features = ["std"] }
 block2 = { version = "0.6", default-features = false, features = ["std"] }
@@ -108,6 +111,15 @@ objc2-web-kit = { version = "0.3", default-features = false, features = [
     "WKWebsiteDataStore",
     "WKWindowFeatures",
 ] }
+
+[[test]]
+name = "macos_webview"
+path = "tests/macos_webview.rs"
+harness = false
+
+[[example]]
+name = "shell"
+path = "examples/shell.rs"
 
 [lints]
 workspace = true
