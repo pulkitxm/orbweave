@@ -5,6 +5,7 @@ mod cookies;
 mod dispatch;
 mod download;
 mod input;
+mod launch;
 mod menu;
 mod messages;
 mod navigation;

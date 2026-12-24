@@ -1,15 +1,17 @@
+use std::cell::RefCell;
 use std::ffi::c_void;
 use std::ptr;
 
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication, NSApplicationDelegate, NSApplicationTerminateReply};
 use objc2_foundation::{
     NSArray, NSDictionary, NSKeyValueChangeKey, NSKeyValueObservingOptions, NSNotification, NSObject,
     NSObjectNSKeyValueObserverRegistration, NSObjectProtocol, NSString, NSURL, ns_string,
 };
 
+use super::launch::LaunchState;
 use super::runtime;
 use crate::types::Event;
 
@@ -17,6 +19,7 @@ define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
     #[name = "OrbweaveAppDelegate"]
+    #[ivars = RefCell<LaunchState>]
     pub(crate) struct AppDelegate;
 
     unsafe impl NSObjectProtocol for AppDelegate {}
@@ -27,10 +30,12 @@ define_class!(
             let mtm = self.mtm();
             let app = NSApplication::sharedApplication(mtm);
             app.activate();
+            let early_urls = self.ivars().borrow_mut().finish_launching();
             runtime::emit(Event::Ready);
-            runtime::emit(Event::ThemeChanged {
-                dark: is_dark(&app),
-            });
+            self.report_theme(&app);
+            if !early_urls.is_empty() {
+                runtime::emit(Event::OpenUrls(early_urls));
+            }
         }
 
         #[unsafe(method(application:openURLs:))]
@@ -39,7 +44,11 @@ define_class!(
                 .iter()
                 .filter_map(|url| url.absoluteString().map(|text| text.to_string()))
                 .collect();
-            if !urls.is_empty() {
+            if urls.is_empty() {
+                return;
+            }
+            let ready = self.ivars().borrow_mut().open(urls);
+            if let Some(urls) = ready {
                 runtime::emit(Event::OpenUrls(urls));
             }
         }
@@ -74,17 +83,14 @@ define_class!(
             _change: Option<&NSDictionary<NSKeyValueChangeKey, AnyObject>>,
             _context: *mut c_void,
         ) {
-            let app = NSApplication::sharedApplication(self.mtm());
-            runtime::emit(Event::ThemeChanged {
-                dark: is_dark(&app),
-            });
+            self.report_theme(&NSApplication::sharedApplication(self.mtm()));
         }
     }
 );
 
 impl AppDelegate {
     pub(crate) fn new(mtm: MainThreadMarker) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(());
+        let this = Self::alloc(mtm).set_ivars(RefCell::new(LaunchState::default()));
         let delegate: Retained<Self> = unsafe { msg_send![super(this), init] };
         let app = NSApplication::sharedApplication(mtm);
         unsafe {
@@ -96,6 +102,14 @@ impl AppDelegate {
             );
         }
         delegate
+    }
+
+    fn report_theme(&self, app: &NSApplication) {
+        let dark = is_dark(app);
+        let changed = self.ivars().borrow_mut().theme_changed(dark);
+        if changed {
+            runtime::emit(Event::ThemeChanged { dark });
+        }
     }
 }
 
