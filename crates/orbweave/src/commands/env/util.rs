@@ -5,7 +5,7 @@ use orbweave_platform::{App, WebViewId, World};
 use serde_json::Value;
 
 use crate::browser::Browser;
-use crate::browser::tabs::OpenTab;
+use crate::browser::tabs::{LoadWaiter, OpenTab};
 use crate::command::{Caller, Ctx};
 use crate::error::{CommandError, ErrorCode};
 
@@ -106,6 +106,28 @@ pub fn op_result(result: Result<Value, String>) -> Result<Value, CommandError> {
 
 pub fn run_op(app: &mut App, webview: WebViewId, op: &str, args: &Value, done: Box<dyn FnOnce(&mut Browser, &mut App, Result<Value, CommandError>)>) {
     eval(app, webview, World::Agent, &op_script(op, args), Box::new(move |browser, app, result| done(browser, app, op_result(result))));
+}
+
+pub fn when_loaded_within(browser: &mut Browser, app: &mut App, tab: &str, limit: std::time::Duration, then: LoadWaiter) {
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(Some(then)));
+    let late = slot.clone();
+    browser.timers.after(
+        limit,
+        Box::new(move |browser: &mut Browser, app: &mut App| {
+            if let Some(then) = late.borrow_mut().take() {
+                then(browser, app, Err(format!("the page did not finish loading within {} ms", limit.as_millis())));
+            }
+        }),
+    );
+    browser.when_loaded(
+        app,
+        tab,
+        Box::new(move |browser: &mut Browser, app: &mut App, loaded| {
+            if let Some(then) = slot.borrow_mut().take() {
+                then(browser, app, loaded);
+            }
+        }),
+    );
 }
 
 pub fn origin_of(url: &str) -> Option<String> {

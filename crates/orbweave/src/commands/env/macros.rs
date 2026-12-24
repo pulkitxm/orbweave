@@ -505,13 +505,17 @@ fn substituted(step: &Value, params: &Map<String, Value>) -> Result<Value, Strin
     }
 }
 
+const SETTLE_LIMIT: Duration = Duration::from_secs(10);
+const NAVIGATE_LIMIT: Duration = Duration::from_secs(30);
+
 fn after_step(browser: &mut Browser, plan: Plan, tab: String, index: usize, results: Vec<Value>, done: StepsDone) {
     let delay = plan.pace.max(150);
     browser.timers.after(
         Duration::from_millis(delay),
         Box::new(move |browser: &mut Browser, app: &mut App| {
             let waited_tab = tab.clone();
-            browser.when_loaded(app, &waited_tab, Box::new(move |browser: &mut Browser, app: &mut App, _| run_step(browser, app, plan, tab, index + 1, results, done)));
+            let then: crate::browser::tabs::LoadWaiter = Box::new(move |browser: &mut Browser, app: &mut App, _| run_step(browser, app, plan, tab, index + 1, results, done));
+            util::when_loaded_within(browser, app, &waited_tab, SETTLE_LIMIT, then);
         }),
     );
 }
@@ -540,9 +544,11 @@ fn run_step(browser: &mut Browser, app: &mut App, plan: Plan, tab: String, index
             live.loading = true;
         }
         let waited = tab.clone();
-        return browser.when_loaded(
+        return util::when_loaded_within(
+            browser,
             app,
             &waited,
+            NAVIGATE_LIMIT,
             Box::new(move |browser: &mut Browser, app: &mut App, loaded| {
                 let ok = loaded.is_ok();
                 let mut entry = json!({ "index": index + 1, "tool": "navigate", "ok": ok, "ms": orbweave_sys::now_ms() - started });

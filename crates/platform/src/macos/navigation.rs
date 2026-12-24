@@ -92,8 +92,9 @@ define_class!(
         }
 
         #[unsafe(method(webView:navigationResponse:didBecomeDownload:))]
-        fn response_became_download(&self, _web_view: &WKWebView, _response: &WKNavigationResponse, download: &WKDownload) {
+        fn response_became_download(&self, web_view: &WKWebView, _response: &WKNavigationResponse, download: &WKDownload) {
             download::begin(self.mtm(), self.ivars().webview, download);
+            runtime::emit(Event::LoadFinished { webview: self.ivars().webview, url: current_url(web_view) });
         }
     }
 );
