@@ -46,7 +46,7 @@ complete -o default -F _FUNCTION PROGRAM
 const ZSH: &str = r#"#compdef PROGRAM
 _FUNCTION() {
   local -a candidates
-  candidates=("${(@f)$(PROGRAM __complete "--cur=${words[CURRENT]}" -- "${(@)words[2,CURRENT-1]}" 2>/dev/null)}")
+  candidates=(${(f)"$(PROGRAM __complete "--cur=${words[CURRENT]}" -- "${(@)words[2,CURRENT-1]}" 2>/dev/null)"})
   compadd -a candidates
 }
 if [[ "$funcstack[1]" = "_FUNCTION" ]]; then _FUNCTION "$@"; else compdef _FUNCTION PROGRAM; fi
@@ -266,6 +266,7 @@ mod tests {
         }
         assert!(script(Shell::Bash, "orbweave").contains("complete -o default -F _orbweave orbweave"));
         assert!(script(Shell::Zsh, "orbweave").starts_with("#compdef orbweave\n"));
+        assert!(script(Shell::Zsh, "orbweave").contains("candidates=(${(f)\"$(orbweave __complete "));
         assert!(script(Shell::Fish, "orbweave").starts_with("complete -c orbweave -f"));
         assert!(script(Shell::PowerShell, "orbweave").contains("-CommandName orbweave"));
         assert!(script(Shell::Bash, "orb-weave").contains("_orb_weave()"));
