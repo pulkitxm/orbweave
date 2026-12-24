@@ -4,6 +4,7 @@ import { publicKeyHex } from "../tools/public-key.mjs";
 import { signPayload } from "../tools/sign-manifest.mjs";
 
 export const ORIGIN = "https://orbweave.pulkit.page";
+export const SOURCE = "https://raw.githubusercontent.com/pulkitxm/orbweave/update-manifests/manifest/";
 export const NOW = Date.parse("2026-12-24T12:00:00Z");
 
 export function testKey(keyId = "2026a") {
@@ -63,25 +64,40 @@ export function envelopeFor(payload, signers = [KEY_A]) {
 }
 
 export function memoryAssets(files = {}) {
+  const log = [];
+  return {
+    log,
+    async fetch(request) {
+      const url = new URL(request.url);
+      log.push(`${request.method} ${url.pathname}`);
+      const body = files[url.pathname];
+      if (body === undefined) {
+        return new Response("<h1>404</h1>", { status: 404, headers: { "Content-Type": "text/html" } });
+      }
+      return new Response(body, { status: 200, headers: { "Content-Type": "text/html" } });
+    },
+  };
+}
+
+export function memorySource(files = {}) {
   const store = new Map(Object.entries(files));
   const log = [];
   return {
     store,
     log,
-    async fetch(request) {
-      const url = new URL(request.url);
-      log.push(`${request.method} ${url.pathname}`);
-      const file = store.get(url.pathname);
-      if (!file) {
-        return new Response("<h1>404</h1>", { status: 404, headers: { "Content-Type": "text/html" } });
+    fetch: async (url, init) => {
+      log.push({ url, init });
+      const entry = url.startsWith(SOURCE) ? store.get(url.slice(SOURCE.length)) : undefined;
+      if (entry instanceof Error) {
+        throw entry;
       }
-      const body = typeof file === "string" ? file : file.body;
-      const etag = typeof file === "string" ? `"${body.length}"` : file.etag;
-      const headers = new Headers({ "Content-Type": "application/json", "Cache-Control": "public, max-age=300, must-revalidate" });
-      if (etag) {
-        headers.set("ETag", etag);
+      if (entry === undefined) {
+        return new Response("404: Not Found", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } });
       }
-      return new Response(request.method === "HEAD" ? null : body, { status: 200, headers });
+      if (typeof entry === "object" && !(entry instanceof Uint8Array)) {
+        return new Response(entry.body ?? "", { status: entry.status });
+      }
+      return new Response(entry, { status: 200, headers: { "Content-Type": "text/plain; charset=utf-8" } });
     },
   };
 }
