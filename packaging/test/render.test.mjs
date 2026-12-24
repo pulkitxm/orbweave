@@ -98,6 +98,14 @@ test("the cask points at the app zip and both Linux tarballs", () => {
   assert.ok(cask.includes("orbweave-#{version}-macos-universal.app.zip"));
 });
 
+test("only the macOS cask auto updates, so brew upgrade still updates the Linux binary", () => {
+  const cask = renderAll().read("homebrew/orbweave.rb");
+  const macos = /^  on_macos do\n([\s\S]*?)^  end$/m.exec(cask);
+  assert.ok(macos, "the cask has an on_macos block");
+  assert.match(macos[1], /^    auto_updates true$/m);
+  assert.equal(cask.match(/auto_updates/g).length, 1);
+});
+
 test("the scoop manifest is valid JSON with both architectures", () => {
   const { read } = renderAll();
   const manifest = JSON.parse(read("scoop/orbweave.json"));

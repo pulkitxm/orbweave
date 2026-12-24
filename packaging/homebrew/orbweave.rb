@@ -6,6 +6,7 @@ cask "orbweave" do
 
     url "https://github.com/pulkitxm/orbweave/releases/download/v#{version}/orbweave-#{version}-macos-universal.app.zip"
 
+    auto_updates true
     depends_on macos: :tahoe
 
     app "Orbweave.app"
@@ -45,8 +46,6 @@ cask "orbweave" do
     url :url
     strategy :github_latest
   end
-
-  auto_updates true
 
   zap trash: [
     "~/.cache/orbweave",
