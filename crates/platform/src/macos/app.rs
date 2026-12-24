@@ -94,6 +94,18 @@ impl App {
         Some(Retained::into_super(content.clone()))
     }
 
+    pub(crate) fn web_view_entry(&self, id: WebViewId) -> Option<&WebViewEntry> {
+        self.webviews.get(&id)
+    }
+
+    pub(crate) fn main_thread(&self) -> MainThreadMarker {
+        self.mtm
+    }
+
+    pub(crate) fn content_world(&self, world: World) -> Retained<WKContentWorld> {
+        self.worlds.world(self.mtm, world)
+    }
+
     pub fn proxy(&self) -> Proxy {
         Proxy::new()
     }
