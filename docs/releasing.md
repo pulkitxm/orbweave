@@ -58,7 +58,7 @@ When a Developer ID exists, set `MACOS_SIGN_IDENTITY` for the bundle step (the s
 | `CARGO_REGISTRY_TOKEN` | secret | `crates` | skipped |
 | `LAUNCHPAD_SIGNING_KEY` | secret, ASCII-armored OpenPGP private key without a passphrase, registered on the Launchpad account that owns `ppa:pulkitxm/orbweave` | `ppa-upload` | the source packages are built, the noble package is built offline, installed and removed, and the sources stay on the workflow run as `ppa-sources` |
 
-Docker images push to `ghcr.io/pulkitxm/orbweave` with `GITHUB_TOKEN`. `packaging/docker/Dockerfile` has three targets: `latest` (Liberation, DejaVu and emoji fonts), `full` (adds Noto with CJK) and `vnc` (adds a view-only VNC server and web viewer on port 6080, started by `packaging/docker/vnc.sh`). Tags are `<version>`, `<channel>` and, for stable, `latest`, with `-full` and `-vnc` suffixes for the other targets (`full` and `vnc` for stable). The `docker` job fails when `latest` is over 250 MiB compressed.
+Docker images push to `ghcr.io/pulkitxm/orbweave` with `GITHUB_TOKEN`. `packaging/docker/Dockerfile` has three targets: `latest` (Liberation, DejaVu and emoji fonts), `full` (adds Noto with CJK and the libav and bad GStreamer plugins for H.264 playback and recording) and `vnc` (adds a view-only VNC server and web viewer on port 6080, started by `packaging/docker/vnc.sh`). Tags are `<version>`, `<channel>` and, for stable, `latest`, with `-full` and `-vnc` suffixes for the other targets (`full` and `vnc` for stable). The `docker` job fails when `latest` is over 250 MiB compressed.
 
 ## Channels
 
