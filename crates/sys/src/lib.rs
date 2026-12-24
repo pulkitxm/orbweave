@@ -1,8 +1,13 @@
 pub mod base64;
+pub mod compress;
+pub mod crypto;
+#[cfg(all(unix, not(target_vendor = "apple")))]
+mod dylib;
 pub mod hash;
 pub mod paths;
 pub mod random;
 pub mod time;
+pub mod tz;
 
 pub use hash::{sha1, sha256};
 pub use random::{random_bytes, random_token, random_u64};
