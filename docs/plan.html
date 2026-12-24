@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>orbweave: research and plan</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#000;--card:#0a0a0a;--card2:#111;--line:#1f1f1f;--line2:#2e2e2e;--fg:#ededed;--mut:#a1a1a1;--dim:#6b6b6b;--blue:#52a8ff;--green:#3ecf8e;--amber:#f5a524;--red:#ff6166;--purple:#bf7af0}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.6 Geist,-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+code,.mono{font-family:"Geist Mono",ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
+a{color:var(--fg);text-decoration:none;border-bottom:1px solid var(--line2)}
+a:hover{border-color:var(--fg)}
+.top{position:sticky;top:0;z-index:10;background:rgba(0,0,0,.8);backdrop-filter:saturate(180%) blur(12px);border-bottom:1px solid var(--line)}
+.top .in{max-width:1680px;margin:0 auto;padding:14px 32px;display:flex;align-items:center;gap:14px}
+.logo{width:22px;height:22px;border-radius:6px;background:conic-gradient(from 200deg,#7c6cf2,#f26c9c,#52a8ff,#7c6cf2)}
+.top b{font-weight:600}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:2px 10px;border:1px solid var(--line2);border-radius:999px;color:var(--mut);font-size:12px}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--amber)}
+.dot.g{background:var(--green)}.dot.b{background:var(--blue)}.dot.r{background:var(--red)}
+.wrap{max-width:1680px;margin:0 auto;padding:0 32px;display:grid;grid-template-columns:230px minmax(0,1fr);gap:48px}
+nav.toc{position:sticky;top:64px;align-self:start;padding:32px 0;max-height:calc(100vh - 64px);overflow:auto}
+nav.toc a{display:block;border:0;color:var(--mut);padding:5px 10px;border-radius:6px;font-size:13px}
+nav.toc a:hover{color:var(--fg);background:var(--card2)}
+nav.toc .h{color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:.08em;margin:18px 10px 6px}
+main{padding:40px 0 120px;min-width:0}
+h1{font-size:40px;line-height:1.1;letter-spacing:-.03em;margin:0 0 12px;font-weight:700}
+h2{font-size:24px;letter-spacing:-.02em;margin:72px 0 6px;font-weight:600;scroll-margin-top:80px}
+h3{font-size:16px;margin:28px 0 10px;font-weight:600}
+p.lead{color:var(--mut);font-size:16px;max-width:900px;margin:0 0 28px}
+.sub{color:var(--mut);margin:0 0 22px;max-width:1000px}
+.grid{display:grid;gap:14px}
+.g2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.g3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.g4{grid-template-columns:repeat(4,minmax(0,1fr))}
+@media(max-width:1200px){.g4{grid-template-columns:repeat(2,1fr)}.g3{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:860px){.wrap{grid-template-columns:1fr}nav.toc{display:none}.g2,.g3,.g4{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px 20px}
+.card h4{margin:0 0 6px;font-size:14px;font-weight:600;display:flex;align-items:center;gap:8px}
+.card p{margin:0;color:var(--mut)}
+.card ul{margin:8px 0 0;padding-left:18px;color:var(--mut)}
+.card li{margin:3px 0}
+.stat{font-size:28px;font-weight:600;letter-spacing:-.02em}
+.k{color:var(--dim);font-size:12px;text-transform:uppercase;letter-spacing:.06em}
+table{width:100%;border-collapse:separate;border-spacing:0;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--card)}
+th,td{text-align:left;padding:10px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--mut);font-weight:500;font-size:12px;background:var(--card2)}
+tr:last-child td{border-bottom:0}
+td.y{color:var(--green)}td.n{color:var(--red)}td.u{color:var(--amber)}
+.tag{display:inline-block;padding:1px 8px;border-radius:6px;font-size:11.5px;border:1px solid var(--line2);color:var(--mut);margin:0 4px 4px 0;white-space:nowrap}
+.tag.p0{color:var(--green);border-color:#1d4d37}.tag.p1{color:var(--blue);border-color:#1d3a5c}.tag.p2{color:var(--purple);border-color:#3e2a57}
+.tag.new{color:var(--amber);border-color:#5a4214}
+.callout{border:1px solid var(--line2);border-left:3px solid var(--blue);background:var(--card);border-radius:10px;padding:14px 18px;color:var(--mut);margin:18px 0}
+.callout b{color:var(--fg)}
+.callout.warn{border-left-color:var(--amber)}
+.rank{display:flex;gap:16px;align-items:flex-start}
+.rank .n{font-size:13px;color:var(--dim);width:22px;padding-top:2px}
+.name{font-size:20px;font-weight:600;letter-spacing:-.01em}
+.flow{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:10px}
+@media(max-width:1300px){.flow{grid-template-columns:repeat(3,1fr)}}
+.phase{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+.phase .k{margin-bottom:4px}
+.phase b{display:block;margin-bottom:6px}
+.phase ul{margin:0;padding-left:16px;color:var(--mut);font-size:13px}
+.arch{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
+.box{border:1px solid var(--line2);border-radius:10px;padding:12px 14px;background:var(--card)}
+.box .k{margin-bottom:4px}
+.box.wide{grid-column:1/-1}
+.box.os{border-style:dashed}
+hr{border:0;border-top:1px solid var(--line);margin:48px 0}
+.muted{color:var(--mut)}
+</style>
+</head>
+<body>
+<div class="top"><div class="in">
+<div class="logo"></div><b>orbweave</b><span class="muted">agent-first browser: research and plan</span>
+<span style="flex:1"></span>
+<span class="pill"><span class="dot g"></span>Research complete</span>
+<span class="pill"><span class="dot g"></span>Plan approved</span>
+</div></div>
+
+<div class="wrap">
+<nav class="toc">
+<div class="h">Overview</div>
+<a href="#status">Status</a>
+<a href="#decisions">Decisions</a>
+<div class="h">Product</div>
+<a href="#names">Name</a>
+<a href="#features">Feature catalogue</a>
+<a href="#agents">Agent capabilities</a>
+<a href="#parity">Human and agent parity</a>
+<a href="#tabs">Tab lifecycle</a>
+<a href="#backup">Backup and sync</a>
+<div class="h">Engineering</div>
+<a href="#arch">Architecture</a>
+<a href="#deps">Dependency policy</a>
+<a href="#headless">Headless and VMs</a>
+<a href="#bench">Benchmarks</a>
+<a href="#channels">Install channels</a>
+<a href="#phases">Build phases</a>
+<a href="#open">Resolved questions</a>
+</nav>
+
+<main>
+<h1>orbweave: a tiny, agent-first browser with Spaces</h1>
+<p class="lead">A Rust shell on the operating system's own web engine (WebKit on macOS, WebView2 on Windows, WebKitGTK on Linux). Arc-style sidebar and Spaces for humans. Every action a human can take is also a tool for agents, over CLI, MCP and skills, including background work inside your logged-in sessions that never touches your window.</p>
+
+<div class="callout"><b>Research complete, plan approved.</b> Every research track has finished and its report is in <code>docs/research/</code>. The name is <b>orbweave</b>. It is open source under the MIT license at <a href="https://github.com/pulkitxm/orbweave">github.com/pulkitxm/orbweave</a>. The binding contract between crates is <code>docs/architecture.md</code>.</div>
+
+<h2 id="status">Research status</h2>
+<p class="sub">Each research track wrote a report to <code>docs/research/</code>. Claims about OS APIs were checked a second time against source code and vendor docs.</p>
+<table>
+<tr><th>Track</th><th>Covers</th><th>Status</th></tr>
+<tr><td>Arc feature inventory</td><td>Sidebar, Spaces, pinned and today tabs, archive, command bar, Peek, split view, Little Arc, Boosts, shortcuts, browser basics</td><td class="y">done</td></tr>
+<tr><td>Agent tooling survey</td><td>Playwright MCP, Chrome DevTools MCP, agent-browser, Browser Use, Stagehand, Comet, Atlas, Dia; MCP client config paths</td><td class="y">done</td></tr>
+<tr><td>Backup and sync</td><td>What is eligible, encryption, archive format, iCloud and other cloud folders, browser import</td><td class="y">done</td></tr>
+<tr><td>Naming, registry availability</td><td>107 candidates, 3 angles, registry checker, web and trademark search</td><td class="y">done</td></tr>
+<tr><td>Open-source browser survey</td><td>Zen, Floorp, Vivaldi, Min, DuckDuckGo macOS, GNOME Web, qutebrowser, Nyxt, Brave, Ladybird, Servo, BrowserOS and more</td><td class="y">done</td></tr>
+<tr><td>In-house platform layers</td><td>macOS, Windows, Linux window and webview layers on raw OS APIs; protocols; automation engine</td><td class="y">done</td></tr>
+<tr><td>Headless, VMs, containers</td><td>Docker, Xvfb vs WPE, Tart, cloud sandboxes, remote viewing</td><td class="y">done</td></tr>
+<tr><td>Benchmark plan</td><td>Memory, CPU, energy, latency, agent throughput, token cost, comparisons, CI gates</td><td class="y">done</td></tr>
+<tr><td>Full agent feature catalogue</td><td>Every capability with tool, params, implementation, priority</td><td class="y">done</td></tr>
+<tr><td>Install channels (two tracks)</td><td>Every OS and language channel, plus MCP registries and agent plugin marketplaces</td><td class="y">done</td></tr>
+<tr><td>Rust stack verification</td><td>Original wry-based verification, superseded by the in-house track</td><td class="y">done</td></tr>
+</table>
+
+<h2 id="decisions">Decisions</h2>
+<p class="sub">Approved with the plan. These shape everything else.</p>
+<div class="grid g3">
+<div class="card"><h4><span class="dot g"></span>Engine: the OS web engine</h4><p>No bundled Chromium (saves 150 to 250 MB and its process overhead). WKWebView, WebView2 (shared, already installed) and WebKitGTK. Servo and Ladybird are not ready; Gecko embedding is heavy. Orion proves this approach works.</p></div>
+<div class="card"><h4><span class="dot g"></span>Near-zero dependencies</h4><p>Everything above the OS is written in-house: window and webview layer, automation engine, HTTP, WebSocket, MCP, CLI parser, history store, backup format, recording. Allowed: thin OS binding crates and serde.</p></div>
+<div class="card"><h4><span class="dot g"></span>Crypto from the OS</h4><p>Encryption, randomness, compression, key storage and video encoding come from OS APIs (Apple Security and AppleArchive, Windows CNG and DPAPI, Linux kernel crypto and Secret Service). Never hand-rolled.</p></div>
+<div class="card"><h4><span class="dot g"></span>One command registry</h4><p>Every action is defined once. Sidebar, shortcuts, command bar, CLI, MCP and HTTP all dispatch through it, so agents can do anything a human can. A test fails the build if a command lacks its tool, CLI form or skill docs.</p></div>
+<div class="card"><h4><span class="dot g"></span>Background agent work</h4><p>Agents open tabs in your Space (same cookies, same logins) inside a hidden host window. Your visible window is never touched. You can pull any agent tab in to watch or take over.</p></div>
+<div class="card"><h4><span class="dot g"></span>Lean tab lifecycle</h4><p>Tabs load only when opened, sleep after idle time, archive when stale. Tabs playing audio, holding unsaved input or driven by an agent never sleep.</p></div>
+<div class="card"><h4><span class="dot g"></span>Name: orbweave</h4><p>Orb-weaver spiders build the classic wheel web: precise, light, strong. Free on every critical registry.</p></div>
+<div class="card"><h4><span class="dot g"></span>Latest OS releases only</h4><p>macOS 26 or newer as a universal binary (arm64 and x86_64), Windows 11, and Linux on GTK 4 with WebKitGTK 6.0. No support for older releases.</p></div>
+<div class="card"><h4><span class="dot g"></span>MIT and open source</h4><p>Developed in the open at <a href="https://github.com/pulkitxm/orbweave">github.com/pulkitxm/orbweave</a> under the MIT license.</p></div>
+<div class="card"><h4><span class="dot g"></span>GitHub cron backups</h4><p>Encrypted backups on a cron schedule to a private GitHub repo through the gh CLI, alongside local and cloud-folder targets.</p></div>
+</div>
+
+<h2 id="names">Name: orbweave</h2>
+<p class="sub">Chosen from the shortlist below. 107 candidates from three angles (Marvel family like edith, kimoyo, quinjet, bifrost; coined words; nature and myth). Each was checked against crates.io, PyPI, npm, snap, Homebrew, Chocolatey, AUR, Ubuntu, Debian, nixpkgs, Scoop, Docker Hub and GitHub, then searched for products and trademarks.</p>
+<table>
+<tr><th>#</th><th>Name</th><th>Story</th><th>Registries</th><th>.com / .dev / .app</th><th>Conflicts</th><th>Trademark risk</th></tr>
+<tr><td>1</td><td><b>quadjet</b></td><td>The four-engine prototype of the Quinjet (Captain Marvel). A small fast craft carrying you plus an agent crew. Natural sibling of quinjet.</td><td class="y">all free</td><td>taken / free / free</td><td>none</td><td>low to moderate</td></tr>
+<tr><td>2</td><td><b>slingring</b></td><td>Doctor Strange's sling ring opens a portal anywhere. Every tab is a portal; agents sling background portals and close them.</td><td class="y">all free</td><td>taken / free / free</td><td>small inactive repos</td><td>moderate (licensed prop)</td></tr>
+<tr><td>3</td><td><b>skeinjet</b></td><td>A skein is geese flying in formation, taking turns at the front: a swarm of agents at speed. "Skein" is also thread, the web.</td><td class="y">all free</td><td class="y">free / free / free</td><td>none at all</td><td>very low</td></tr>
+<tr><td>4</td><td><b>benatar</b></td><td>The Guardians' ship in Infinity War, one ship holding a crew.</td><td class="y">all free</td><td>taken / free / free</td><td>search dominated by Pat Benatar</td><td>moderate</td></tr>
+<tr><td>5</td><td><b>orbweave</b> <span class="tag p0">chosen</span></td><td>Orb-weaver spiders build the classic wheel web: precise, light, strong.</td><td class="y">all free</td><td>taken / free / free</td><td>Orbweaver projects</td><td>low</td></tr>
+<tr><td>6</td><td><b>eclector</b></td><td>Yondu's mothership: launches many crews on errands and pulls them back.</td><td class="y">all free</td><td>taken / free / free</td><td>Eclector Lisp library</td><td>low to moderate</td></tr>
+</table>
+<div class="callout"><b>Chosen: orbweave</b>, for its clear "web" story, a free GitHub user and free registries on every channel. The research ranking at the time was: <b>quadjet</b> if staying in the Marvel family (check that being one letter from quinjet will not confuse your users); <b>slingring</b> for the best story; <b>skeinjet</b> for the cleanest footprint, the only one with .com, .dev and .app all free. Eliminated: flynx (an existing Android browser), vibrix (trademark filing), kestro (too close to Kestra), weft and tern (taken on crates.io, PyPI, AUR or Homebrew). Full report: <code>docs/research/naming.md</code>.</div>
+
+<h2 id="features">Feature catalogue</h2>
+<p class="sub">From the Arc inventory and the open-source browser survey. Priority: <span class="tag p0">P0</span> first release, <span class="tag p1">P1</span> soon after, <span class="tag p2">P2</span> later.</p>
+<div class="grid g3">
+<div class="card"><h4>Sidebar and Spaces</h4><ul>
+<li>Vertical sidebar: URL field, favorites grid, pinned tabs and folders, today tabs, space switcher <span class="tag p0">P0</span></li>
+<li>Spaces with own color, gradient, icon, isolated cookies and storage <span class="tag p0">P0</span></li>
+<li>Switch spaces with Ctrl+1..9 and trackpad swipe <span class="tag p0">P0</span></li>
+<li>Pinned tabs remember their home URL, reset on click <span class="tag p0">P0</span></li>
+<li>Nested folders, drag and drop <span class="tag p0">P0</span></li>
+<li>Favorites row (up to 12) with unread badges from titles <span class="tag p0">P0</span></li>
+<li>Hide sidebar, reveal on left-edge hover <span class="tag p0">P0</span></li>
+<li>Sidebar left or right <span class="tag p1">P1</span></li>
+</ul></div>
+<div class="card"><h4>Navigation and command bar</h4><ul>
+<li>Command bar (Cmd+T): tabs, history, bookmarks, actions, search engines by keyword <span class="tag p0">P0</span></li>
+<li>Edit URL (Cmd+L), copy URL (Cmd+Shift+C), copy as Markdown <span class="tag p0">P0</span></li>
+<li>Reopen closed tab, archive search <span class="tag p0">P0</span></li>
+<li>Split view (two to four tabs) <span class="tag p1">P1</span></li>
+<li>Peek: open a link in a floating preview <span class="tag p1">P1</span></li>
+<li>Little window for links from other apps, with routing rules <span class="tag p1">P1</span></li>
+<li>Link hints for keyboard users (from qutebrowser and Vimium) <span class="tag p2">P2</span></li>
+</ul></div>
+<div class="card"><h4>Browser basics</h4><ul>
+<li>Find in page, zoom per site, back, forward, reload, stop <span class="tag p0">P0</span></li>
+<li>Downloads with progress, open and reveal <span class="tag p0">P0</span></li>
+<li>Searchable history <span class="tag p0">P0</span></li>
+<li>Permission prompts remembered per site <span class="tag p0">P0</span></li>
+<li>Default browser registration, links from other apps <span class="tag p0">P0</span></li>
+<li>Fullscreen window and video, private window, dark mode <span class="tag p0">P0</span></li>
+<li>Session restore, devtools, print, PDF viewing <span class="tag p0">P0</span></li>
+<li>Import from Chrome, Safari, Firefox and Arc (spaces and pinned tabs) <span class="tag p1">P1</span></li>
+</ul></div>
+<div class="card"><h4>Customization</h4><ul>
+<li>Boosts: per-site CSS and JS, also usable by agents <span class="tag p1">P1</span></li>
+<li>Reader mode <span class="tag p1">P1</span></li>
+<li>Tracker and ad blocking with OS content filters <span class="tag p1">P1</span></li>
+<li>Force dark mode per site <span class="tag p2">P2</span></li>
+</ul></div>
+<div class="card"><h4>Privacy and safety</h4><ul>
+<li>HTTPS upgrade, history off per space <span class="tag p0">P0</span></li>
+<li>Clear data per space <span class="tag p0">P0</span></li>
+<li>Ephemeral spaces that vanish on close <span class="tag p1">P1</span></li>
+</ul></div>
+<div class="card"><h4>Notes and extras</h4><ul>
+<li>Media controls in the sidebar for playing tabs <span class="tag p1">P1</span></li>
+<li>Per-space notes page <span class="tag p2">P2</span></li>
+<li>Easels and Arc Max style AI features are left to agents through the tool layer <span class="tag p2">P2</span></li>
+</ul></div>
+</div>
+
+<h2 id="agents">Agent capabilities</h2>
+<p class="sub">The full catalogue (every tool, its parameters, returns, implementation per OS and priority) is in <code>docs/research/agent-features.md</code>.</p>
+<div class="grid g4">
+<div class="card"><h4>Background sessions</h4><ul>
+<li>Open tabs in any Space using your logged-in cookies, hidden from your window</li>
+<li>Bring an agent tab forward to watch, take over, hand back</li>
+<li>Fork a session: an isolated copy of a Space's cookies for risky work</li>
+<li>Per-agent ownership of tabs and groups, released when done</li>
+</ul></div>
+<div class="card"><h4>Seeing pages</h4><ul>
+<li>Compact snapshot with stable element refs (far fewer tokens than screenshots)</li>
+<li>Diff snapshots: only what changed</li>
+<li>Markdown, links, tables and structured extraction</li>
+<li>Screenshots: viewport, element, full page; PDF export</li>
+</ul></div>
+<div class="card"><h4>Acting on pages</h4><ul>
+<li>Click, type, fill, select, check, hover, drag, scroll, keys</li>
+<li>Smart form fill from a profile or a field mapping</li>
+<li>File upload, dialogs, downloads</li>
+<li>Auto-wait until elements are ready, wait for text, URL or network idle</li>
+</ul></div>
+<div class="card"><h4>Speed and parallelism</h4><ul>
+<li>Commands to different tabs run at the same time</li>
+<li>One call runs a sequence of steps</li>
+<li>Same steps across many tabs at once</li>
+<li>Event stream instead of polling</li>
+</ul></div>
+<div class="card"><h4>Signing in</h4><ul>
+<li>Vault in the OS keychain: passwords and 2FA codes</li>
+<li>The browser fills and submits; the agent never sees secrets</li>
+<li>Ask a human for CAPTCHAs and passkeys, then continue</li>
+</ul></div>
+<div class="card"><h4>Recording demos</h4><ul>
+<li>Record a tab to MP4 or GIF using OS encoders</li>
+<li>Animated agent cursor, click ripples, captions</li>
+<li>Step trace with screenshots for every action</li>
+<li>Record a human doing a task, replay it as a macro</li>
+</ul></div>
+<div class="card"><h4>Watching and debugging</h4><ul>
+<li>Console logs and network request log</li>
+<li>Watchers that notify when a page changes</li>
+<li>Cookies and storage read and write</li>
+<li>History and bookmark search</li>
+</ul></div>
+<div class="card"><h4>Safety and control</h4><ul>
+<li>Agent access per Space: full, read-only, off</li>
+<li>Approval prompts for sensitive actions</li>
+<li>Domain allow and deny lists, audit log, kill switch</li>
+<li>Visible activity indicator on agent tabs</li>
+</ul></div>
+</div>
+<h3>How agents reach it</h3>
+<div class="grid g4">
+<div class="card"><h4>CLI</h4><p>The same binary: <code>orbweave open</code>, <code>orbweave tab ...</code>, <code>orbweave snapshot</code>. Help text is generated from the registry. Launches the browser if it is not running.</p></div>
+<div class="card"><h4>MCP</h4><p><code>orbweave mcp</code> over stdio for local agents, plus streamable HTTP built into the running browser for remote agents. Our own implementation, no SDK.</p></div>
+<div class="card"><h4>Skills</h4><p>A skill that teaches agents which tool to use when, and the fast, token-cheap way to work: snapshots over screenshots, batching, background tabs.</p></div>
+<div class="card"><h4>One-command setup</h4><p><code>orbweave install-agent --all</code> detects Claude Code, Codex, Cursor, VS Code, Claude Desktop, Gemini CLI, Zed and more, and registers the MCP server and skills in each.</p></div>
+</div>
+
+<h2 id="parity">Human and agent parity</h2>
+<div class="callout"><b>Rule:</b> no UI-only actions. Every human operation (open, close, pin, move to folder, switch space, rename, theme, split, back up, restore, sign in, download, change a setting) is a registry command with a name, typed parameters, a permission class and a handler. The UI, keyboard shortcuts, command bar, CLI, MCP and HTTP API are just different front doors to the same command. A parity test checks that every command has an MCP tool, a CLI form and an entry in the skill docs explaining when to use it.</div>
+
+<h2 id="tabs">Tab lifecycle</h2>
+<div class="grid g4">
+<div class="card"><div class="k">1</div><h4>Lazy</h4><p>Restored and new background tabs keep only URL and title until opened. No web process exists yet.</p></div>
+<div class="card"><div class="k">2</div><h4>Awake</h4><p>Visible or recently used. Hidden tabs are throttled, except agent tabs which run at full speed.</p></div>
+<div class="card"><div class="k">3</div><h4>Asleep</h4><p>After idle time or when over the awake-tab budget: the web process is released, scroll position and history saved where the OS allows. Never for audio, unsaved input or agent tabs.</p></div>
+<div class="card"><div class="k">4</div><h4>Archived</h4><p>Today tabs idle for 12 hours (configurable, can be turned off) move to a searchable archive. Pinned tabs never archive.</p></div>
+</div>
+
+<h2 id="backup">Backup and sync</h2>
+<div class="grid g3">
+<div class="card"><h4>What gets backed up</h4><ul>
+<li>Settings, spaces, pinned tabs, folders, favorites, open tabs</li>
+<li>History and bookmarks (optional)</li>
+<li>Logged-in sessions: cookies, read through the OS cookie store, including HttpOnly</li>
+<li>Deep backup: site storage (local storage, IndexedDB) by copying each Space's data folder, minus caches</li>
+<li>Vault entries stay in the OS keychain, never in backups</li>
+</ul></div>
+<div class="card"><h4>Where it goes</h4><ul>
+<li>Local folder</li>
+<li>iCloud Drive (folder in <code>~/Library/Mobile Documents/com~apple~CloudDocs</code>), iCloud for Windows</li>
+<li>OneDrive, Dropbox, Google Drive, Box (auto-detected)</li>
+<li>Any custom folder</li>
+<li>GitHub private repo through the gh CLI</li>
+<li>Scheduled backups with retention</li>
+</ul></div>
+<div class="card"><h4>Security and sync</h4><ul>
+<li>Backups with sessions are always encrypted with OS crypto, key in the keychain or a passphrase</li>
+<li>Settings sync between devices through the same cloud folder, newest change wins per file</li>
+<li>Restore a whole browser or a single Space</li>
+</ul></div>
+</div>
+
+<h3>GitHub backups on a cron schedule</h3>
+<div class="grid g4">
+<div class="card"><h4>Private repo via gh</h4><p>One command creates <code>orbweave-backup</code> as a private repo using your existing <code>gh auth</code>. The browser never stores a GitHub token.</p></div>
+<div class="card"><h4>Release assets, not commits</h4><p>Each encrypted backup is uploaded as a release asset (up to 2 GB each), so pruning old backups is clean and git history never bloats. Optional: plain JSON settings and space layout committed for a diffable history, never sessions.</p></div>
+<div class="card"><h4>Cron schedule</h4><p><code>orbweave backup schedule --cron "0 3 * * *" --target github</code>. Runs inside the browser while it is open, and installs an OS job (launchd, systemd timer or cron, Task Scheduler) so it also runs when the browser is closed.</p></div>
+<div class="card"><h4>Retention and restore</h4><p>Keep the last N backups, prune older releases. <code>orbweave backup restore --from github</code> lists releases and restores the whole browser or one Space. All of it is also an MCP tool.</p></div>
+</div>
+
+<h2 id="arch">Architecture</h2>
+<p class="sub">One binary that is the browser, the CLI and the MCP server. The crate contract is in <code>docs/architecture.md</code>.</p>
+<div class="arch">
+<div class="box wide"><div class="k">Front doors</div>Sidebar UI (plain HTML, CSS, JS in a webview) &middot; keyboard shortcuts &middot; command bar &middot; CLI &middot; MCP stdio &middot; MCP over HTTP &middot; HTTP API with event stream</div>
+<div class="box wide"><div class="k">Command registry</div>Every action, typed parameters, permission class, docs. Parity test.</div>
+<div class="box"><div class="k">Model</div>Spaces, tabs, folders, favorites, archive, settings, history store, fuzzy search</div>
+<div class="box"><div class="k">Agent engine</div>Injected JS runtime in an isolated world: snapshots, refs, actions, waits, extraction, network and console capture</div>
+<div class="box"><div class="k">Services</div>Backup, sync, vault, recording, downloads, tab sleeper, archiver, watchers</div>
+<div class="box wide"><div class="k">Platform layer (in-house)</div>Windows, menus, webviews, data stores per Space, snapshots, cookies, find, media, sleeping, native input</div>
+<div class="box os"><div class="k">macOS 26+</div>AppKit, WKWebView, Keychain, AppleArchive, AVFoundation</div>
+<div class="box os"><div class="k">Windows 11</div>Win32, WebView2, Credential Manager, CNG, Media Foundation</div>
+<div class="box os"><div class="k">Linux</div>GTK 4, WebKitGTK 6.0, Secret Service, kernel crypto, GStreamer</div>
+</div>
+
+<h2 id="deps">Dependency policy</h2>
+<table>
+<tr><th>Category</th><th>Choice</th><th>Why</th></tr>
+<tr><td>Web engine</td><td>OS webview</td><td>Shared with the system, no download, best memory and energy on each OS</td></tr>
+<tr><td>OS bindings</td><td>objc2 family, windows / webview2-com, GTK 4 and WebKitGTK 6.0 sys crates</td><td>Only declarations of OS functions, no logic</td></tr>
+<tr><td>JSON</td><td>serde, serde_json</td><td>Essential, zero runtime cost, correctness everywhere</td></tr>
+<tr><td>Windowing, webview wrappers</td><td>in-house (not wry, tao)</td><td>Full control over hidden agent hosts, snapshots, z-order, sleeping</td></tr>
+<tr><td>Async, HTTP, WebSocket, MCP</td><td>in-house on std threads (not tokio, axum, rmcp)</td><td>Small, predictable, fewer moving parts</td></tr>
+<tr><td>Automation</td><td>in-house JS engine (not Playwright, Puppeteer, CDP libraries)</td><td>Works on every OS webview, tuned for agents</td></tr>
+<tr><td>Crypto, random, compression, secrets, video</td><td>OS APIs</td><td>Audited and maintained by Apple, Microsoft, Linux</td></tr>
+<tr><td>Storage, fuzzy search, CLI parsing, archive format</td><td>in-house</td><td>Simple, tailored, tiny</td></tr>
+</table>
+
+<h2 id="headless">Headless, VMs and containers</h2>
+<p class="sub">Goal: an agent can launch the browser anywhere and get to work. Full design in <code>docs/research/headless-vm-deploy.md</code>.</p>
+<div class="grid g3">
+<div class="card"><h4>Launch anywhere</h4><p><code>orbweave serve --headless --data-dir X --port P</code> in Docker, Linux VMs, macOS VMs (Tart), CI runners and cloud sandboxes (E2B, Daytona, Modal, Vercel Sandbox).</p></div>
+<div class="card"><h4>Arrive logged in</h4><p>Seed a container from an encrypted backup of a Space so a remote agent already has your sessions.</p></div>
+<div class="card"><h4>Watch and take over</h4><p>Live view of a remote browser and human takeover, with token auth for remote control.</p></div>
+</div>
+
+<h2 id="bench">Benchmarks</h2>
+<p class="sub">Full methodology in <code>docs/research/benchmarking-plan.md</code>. What will be measured, against Safari, Chrome, Arc, Firefox, Orion and Playwright Chromium:</p>
+<div class="grid g4">
+<div class="card"><div class="k">Size</div><div class="stat">binary, install</div><p>Per OS and architecture.</p></div>
+<div class="card"><div class="k">Memory</div><div class="stat">1 / 10 / 50 tabs</div><p>All processes in the tree, not just the main one.</p></div>
+<div class="card"><div class="k">CPU and energy</div><div class="stat">idle and active</div><p>Wakeups, energy impact.</p></div>
+<div class="card"><div class="k">Latency</div><div class="stat">startup, tab switch</div><p>Cold and warm start, switching, sleeping and waking.</p></div>
+<div class="card"><div class="k">Agents</div><div class="stat">per command</div><p>Snapshot, click, fill, screenshot latency.</p></div>
+<div class="card"><div class="k">Parallel</div><div class="stat">N tabs</div><p>Throughput across many tabs at once.</p></div>
+<div class="card"><div class="k">Tokens</div><div class="stat">per page</div><p>Snapshot size compared with Playwright MCP and agent-browser.</p></div>
+<div class="card"><div class="k">CI gates</div><div class="stat">no regressions</div><p>Builds fail on size, memory or latency regressions.</p></div>
+</div>
+
+<h2 id="channels">Install channels</h2>
+<p class="sub">Starting from the existing set used by sibling projects, expanding to every feasible channel. One GitHub release feeds them all.</p>
+<div class="grid g3">
+<div class="card"><h4>Current set</h4><p class="mono">brew tap &middot; install.sh &middot; Ubuntu PPA &middot; snap &middot; AUR -bin &middot; winget &middot; choco &middot; scoop &middot; install.ps1 &middot; npm, bun, pnpm, yarn &middot; uvx, uv, pipx &middot; cargo binstall, cargo install &middot; nix &middot; mise &middot; Docker</p></div>
+<div class="card"><h4>Planned additions</h4><p class="mono">Homebrew cask &middot; MacPorts &middot; MSI, MSIX, Microsoft Store &middot; APT repo &middot; Fedora COPR &middot; openSUSE OBS &middot; Flathub &middot; AppImage &middot; Alpine &middot; Gentoo &middot; Void &middot; Guix &middot; FreeBSD &middot; conda-forge, pixi &middot; aqua, asdf, pkgx, webi &middot; GHCR &middot; devcontainer feature &middot; GitHub Action</p></div>
+<div class="card"><h4>Agent ecosystem</h4><p class="mono">MCP Registry &middot; Smithery &middot; Docker MCP Catalog &middot; Claude Code plugin marketplace &middot; Claude Desktop extension &middot; Codex &middot; Cursor and VS Code deeplinks &middot; Gemini CLI &middot; Zed &middot; Goose &middot; and more</p></div>
+</div>
+
+<h2 id="phases">Build phases</h2>
+<p class="sub">macOS first; the platform layer is designed for all three from day one. Every phase ships with tests and benchmark checks.</p>
+<div class="flow">
+<div class="phase"><div class="k">Phase 0</div><b>Research and plan</b><ul><li>This document</li><li>Plan approved, name chosen</li></ul></div>
+<div class="phase"><div class="k">Phase 1</div><b>Core and macOS platform</b><ul><li>Model, registry</li><li>Window, webviews, Spaces</li><li>Sleeping, archive</li></ul></div>
+<div class="phase"><div class="k">Phase 2</div><b>Arc-style UI</b><ul><li>Sidebar, command bar</li><li>Shortcuts, menus</li><li>Basics: find, downloads, history</li></ul></div>
+<div class="phase"><div class="k">Phase 3</div><b>Agent stack</b><ul><li>Automation engine</li><li>CLI, MCP, HTTP, skills</li><li>Background hosts, parallel, batching</li></ul></div>
+<div class="phase"><div class="k">Phase 4</div><b>Sessions and data</b><ul><li>Vault, sign-in</li><li>Backup, iCloud, sync</li><li>Recording, import</li></ul></div>
+<div class="phase"><div class="k">Phase 5</div><b>Windows and Linux</b><ul><li>WebView2 and WebKitGTK layers</li><li>Headless and containers</li></ul></div>
+<div class="phase"><div class="k">Phase 6</div><b>Ship</b><ul><li>Benchmarks published</li><li>All install channels</li><li>Agent marketplaces</li></ul></div>
+</div>
+
+<h2 id="open">Resolved questions</h2>
+<div class="grid g2">
+<div class="card"><h4>1. Name</h4><p>orbweave.</p></div>
+<div class="card"><h4>2. Minimum OS versions</h4><p>Latest releases only: macOS 26 or newer (universal binary), Windows 11, and Linux with GTK 4 and WebKitGTK 6.0. Per-Space persistent storage is available on all of them.</p></div>
+<div class="card"><h4>3. Plan approval</h4><p>Approved. Building follows the phases above.</p></div>
+<div class="card"><h4>4. Open source license</h4><p>MIT, open source at <a href="https://github.com/pulkitxm/orbweave">github.com/pulkitxm/orbweave</a>.</p></div>
+</div>
+
+</main>
+</div>
+</body>
+</html>
