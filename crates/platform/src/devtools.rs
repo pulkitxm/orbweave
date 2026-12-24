@@ -94,8 +94,8 @@ pub fn frame_guard(source: &str, all_frames: bool) -> String {
 pub fn agent_shim() -> String {
     format!(
         r#"(() => {{
-const post = globalThis[{binding}];
-if (typeof post !== "function") return;
+const binding = {binding};
+const post = (text) => {{ const send = globalThis[binding]; if (typeof send === "function") send(text); }};
 const valid = (value, depth) => {{
   if (depth > 64) return false;
   if (value === null || typeof value === "string" || typeof value === "boolean") return true;
@@ -230,7 +230,7 @@ mod tests {
     #[test]
     fn agent_shim_defines_the_message_handler() {
         let shim = agent_shim();
-        assert!(shim.contains(&format!("globalThis[\"{AGENT_BINDING}\"]")));
+        assert!(shim.contains(&format!("const binding = \"{AGENT_BINDING}\";")));
         assert!(shim.contains("messageHandlers"));
     }
 
