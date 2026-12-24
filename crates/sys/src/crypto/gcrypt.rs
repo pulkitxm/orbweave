@@ -102,27 +102,41 @@ impl Drop for AesGcm {
     }
 }
 
+pub fn pbkdf2_sha256(password: &[u8], salt: &[u8; SALT_LEN], iterations: u32) -> Result<[u8; 32], CryptoError> {
+    let api = api()?;
+    let mut key = [0u8; 32];
+    check(
+        unsafe {
+            (api.kdf_derive)(
+                password.as_ptr().cast(),
+                password.len(),
+                KDF_PBKDF2,
+                MD_SHA256,
+                salt.as_ptr().cast(),
+                SALT_LEN,
+                c_ulong::from(iterations),
+                key.len(),
+                key.as_mut_ptr().cast(),
+            )
+        },
+        "gcry_kdf_derive",
+    )?;
+    Ok(key)
+}
+
+impl AesGcm {
+    pub fn with_key(key: &[u8; 32]) -> Result<Self, CryptoError> {
+        api()?;
+        Ok(AesGcm { key: *key })
+    }
+}
+
 impl Cipher for AesGcm {
     fn derive(password: &[u8], salt: &[u8; SALT_LEN], iterations: u32) -> Result<Self, CryptoError> {
-        let api = api()?;
-        let mut key = [0u8; 32];
-        check(
-            unsafe {
-                (api.kdf_derive)(
-                    password.as_ptr().cast(),
-                    password.len(),
-                    KDF_PBKDF2,
-                    MD_SHA256,
-                    salt.as_ptr().cast(),
-                    SALT_LEN,
-                    c_ulong::from(iterations),
-                    key.len(),
-                    key.as_mut_ptr().cast(),
-                )
-            },
-            "gcry_kdf_derive",
-        )?;
-        Ok(AesGcm { key })
+        let mut key = pbkdf2_sha256(password, salt, iterations)?;
+        let cipher = Self::with_key(&key);
+        key.fill(0);
+        cipher
     }
 
     fn seal(&self, nonce: &[u8; 12], aad: &[u8], data: &mut [u8]) -> Result<[u8; TAG_LEN], CryptoError> {

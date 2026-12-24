@@ -109,6 +109,8 @@ pub struct AesGcm {
     _provider: Provider,
 }
 
+unsafe impl Send for AesGcm {}
+
 impl Drop for AesGcm {
     fn drop(&mut self) {
         unsafe { BCryptDestroyKey(self.key) };
@@ -135,26 +137,30 @@ impl AesGcm {
     }
 }
 
-impl Cipher for AesGcm {
-    fn derive(password: &[u8], salt: &[u8; SALT_LEN], iterations: u32) -> Result<Self, CryptoError> {
-        let hmac = Provider::open("SHA256", ALG_HANDLE_HMAC_FLAG)?;
-        let mut derived = [0u8; 32];
-        check(
-            unsafe {
-                BCryptDeriveKeyPBKDF2(
-                    hmac.0,
-                    password.as_ptr(),
-                    len32(password.len())?,
-                    salt.as_ptr(),
-                    SALT_LEN as u32,
-                    u64::from(iterations),
-                    derived.as_mut_ptr(),
-                    32,
-                    0,
-                )
-            },
-            "BCryptDeriveKeyPBKDF2",
-        )?;
+pub fn pbkdf2_sha256(password: &[u8], salt: &[u8; SALT_LEN], iterations: u32) -> Result<[u8; 32], CryptoError> {
+    let hmac = Provider::open("SHA256", ALG_HANDLE_HMAC_FLAG)?;
+    let mut derived = [0u8; 32];
+    check(
+        unsafe {
+            BCryptDeriveKeyPBKDF2(
+                hmac.0,
+                password.as_ptr(),
+                len32(password.len())?,
+                salt.as_ptr(),
+                SALT_LEN as u32,
+                u64::from(iterations),
+                derived.as_mut_ptr(),
+                32,
+                0,
+            )
+        },
+        "BCryptDeriveKeyPBKDF2",
+    )?;
+    Ok(derived)
+}
+
+impl AesGcm {
+    pub fn with_key(secret: &[u8; 32]) -> Result<Self, CryptoError> {
         let provider = Provider::open("AES", 0)?;
         let property = wide("ChainingMode");
         let mode = wide("ChainingModeGCM");
@@ -164,10 +170,20 @@ impl Cipher for AesGcm {
             "BCryptSetProperty(ChainingMode)",
         )?;
         let mut key = std::ptr::null_mut();
-        let status = unsafe { BCryptGenerateSymmetricKey(provider.0, &mut key, std::ptr::null_mut(), 0, derived.as_ptr(), 32, 0) };
-        derived.fill(0);
-        check(status, "BCryptGenerateSymmetricKey")?;
+        check(
+            unsafe { BCryptGenerateSymmetricKey(provider.0, &mut key, std::ptr::null_mut(), 0, secret.as_ptr(), 32, 0) },
+            "BCryptGenerateSymmetricKey",
+        )?;
         Ok(AesGcm { key, _provider: provider })
+    }
+}
+
+impl Cipher for AesGcm {
+    fn derive(password: &[u8], salt: &[u8; SALT_LEN], iterations: u32) -> Result<Self, CryptoError> {
+        let mut derived = pbkdf2_sha256(password, salt, iterations)?;
+        let cipher = Self::with_key(&derived);
+        derived.fill(0);
+        cipher
     }
 
     fn seal(&self, nonce: &[u8; 12], aad: &[u8], data: &mut [u8]) -> Result<[u8; TAG_LEN], CryptoError> {

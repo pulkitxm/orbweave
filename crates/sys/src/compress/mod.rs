@@ -148,7 +148,13 @@ pub struct Decoder<R: Read> {
 impl<R: Read> Decoder<R> {
     pub fn new(mut inner: R) -> io::Result<Self> {
         let mut head = [0u8; HEADER_LEN];
-        inner.read_exact(&mut head).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "compressed data is truncated"))?;
+        inner.read_exact(&mut head).map_err(|e| {
+            if e.kind() == io::ErrorKind::UnexpectedEof {
+                io::Error::new(io::ErrorKind::InvalidData, "compressed data is truncated")
+            } else {
+                e
+            }
+        })?;
         let algorithm = parse_header(&head)?;
         let engine = decoder_engine(algorithm)?;
         Ok(Decoder { inner, algorithm, engine, input: vec![0u8; INPUT_CHUNK], output: Vec::new(), pos: 0, ended: false })
@@ -269,6 +275,21 @@ mod tests {
         let mut other = header(foreign).to_vec();
         other.extend_from_slice(&[0, 0, 0, 0]);
         assert_eq!(decompress(&other).unwrap_err().kind(), io::ErrorKind::Unsupported);
+    }
+
+    struct Failing;
+
+    impl Read for Failing {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            Err(io::Error::new(io::ErrorKind::PermissionDenied, "inner layer refused"))
+        }
+    }
+
+    #[test]
+    fn inner_read_errors_are_not_masked() {
+        let err = Decoder::new(Failing).err().unwrap();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(Decoder::new(&b"OW"[..]).err().unwrap().kind(), io::ErrorKind::InvalidData);
     }
 
     #[cfg(not(target_os = "windows"))]

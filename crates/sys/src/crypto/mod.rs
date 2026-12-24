@@ -159,7 +159,13 @@ pub fn open_reader<R: Read + Send>(mut inner: R, password: &str) -> Result<OpenR
         return Err(CryptoError::EmptyPassword);
     }
     let mut magic = [0u8; 4];
-    inner.read_exact(&mut magic).map_err(|_| CryptoError::Corrupt("too short to be sealed data".into()))?;
+    inner.read_exact(&mut magic).map_err(|e| {
+        if e.kind() == io::ErrorKind::UnexpectedEof {
+            CryptoError::Corrupt("too short to be sealed data".into())
+        } else {
+            CryptoError::Io(e)
+        }
+    })?;
     let algorithm = Algorithm::from_magic(&magic).ok_or_else(|| CryptoError::Corrupt("unknown sealed data format".into()))?;
     if !algorithm.is_available() {
         return Err(CryptoError::Unsupported(format!("{} cannot be opened on this OS", algorithm.id())));
@@ -253,6 +259,62 @@ mod tests {
         let mut out = Vec::new();
         reader.read_to_end(&mut out).unwrap();
         assert_eq!(out, big);
+    }
+
+    fn assert_send<T: Send>() {}
+
+    #[test]
+    fn streams_are_send_on_every_os() {
+        assert_send::<SealWriter<Cursor<Vec<u8>>>>();
+        assert_send::<OpenReader<&[u8]>>();
+    }
+
+    #[cfg(not(target_vendor = "apple"))]
+    mod known_answers {
+        use super::super::CryptoError;
+        #[cfg(target_os = "windows")]
+        use super::super::cng::{AesGcm, pbkdf2_sha256};
+        use super::super::framed::Cipher;
+        #[cfg(all(unix, not(target_vendor = "apple")))]
+        use super::super::gcrypt::{AesGcm, pbkdf2_sha256};
+
+        const KEY: &str = "feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308";
+        const NONCE: &str = "cafebabefacedbaddecaf888";
+        const AAD: &str = "feedfacedeadbeeffeedfacedeadbeefabaddad2";
+        const PLAIN: &str =
+            "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39";
+        const SEALED: &str =
+            "522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f662";
+        const TAG: &str = "76fc6ece0f4e1768cddf8853bb2d551b";
+        const PBKDF2_KEY: &str = "c914cc4f06cc6e8f46d157e3a1b5aa7abceebb17bb0444cd4c4ac16ca2ae9864";
+
+        fn unhex(text: &str) -> Vec<u8> {
+            (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap()).collect()
+        }
+
+        #[test]
+        fn aes_256_gcm_matches_nist_test_case_16() {
+            let key: [u8; 32] = unhex(KEY).try_into().unwrap();
+            let nonce: [u8; 12] = unhex(NONCE).try_into().unwrap();
+            let aad = unhex(AAD);
+            let cipher = AesGcm::with_key(&key).unwrap();
+            let mut data = unhex(PLAIN);
+            let tag = cipher.seal(&nonce, &aad, &mut data).unwrap();
+            assert_eq!(data, unhex(SEALED));
+            assert_eq!(tag.to_vec(), unhex(TAG));
+            cipher.open(&nonce, &aad, &mut data, &tag).unwrap();
+            assert_eq!(data, unhex(PLAIN));
+            let mut forged = tag;
+            forged[0] ^= 1;
+            let mut again = unhex(SEALED);
+            assert!(matches!(cipher.open(&nonce, &aad, &mut again, &forged), Err(CryptoError::WrongPassword)));
+        }
+
+        #[test]
+        fn pbkdf2_sha256_matches_the_reference() {
+            let salt: [u8; 16] = std::array::from_fn(|i| i as u8);
+            assert_eq!(pbkdf2_sha256(b"correct horse", &salt, 1000).unwrap().to_vec(), unhex(PBKDF2_KEY));
+        }
     }
 
     #[test]

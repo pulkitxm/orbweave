@@ -13,6 +13,7 @@ pub const NONCE_PREFIX_LEN: usize = 7;
 pub const TAG_LEN: usize = 16;
 pub const HEADER_LEN: usize = 4 + 4 + 4 + 4 + SALT_LEN + NONCE_PREFIX_LEN;
 const MIN_ITERATIONS: u32 = 1;
+const MAX_ITERATIONS: u32 = 10_000_000;
 const MAX_CHUNK: u32 = 64 << 20;
 
 pub trait Cipher: Sized {
@@ -55,7 +56,7 @@ impl Header {
         }
         let iterations = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]);
         let chunk = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]);
-        if iterations < MIN_ITERATIONS || chunk == 0 || chunk > MAX_CHUNK {
+        if !(MIN_ITERATIONS..=MAX_ITERATIONS).contains(&iterations) || chunk == 0 || chunk > MAX_CHUNK {
             return Err(CryptoError::Corrupt("sealed header parameters out of range".into()));
         }
         let mut salt = [0u8; SALT_LEN];
@@ -320,6 +321,29 @@ pub mod tests {
         let mut bytes = h.encode();
         bytes[12..16].copy_from_slice(&0u32.to_le_bytes());
         assert!(matches!(Header::decode(&bytes), Err(CryptoError::Corrupt(_))));
+        let mut bytes = h.encode();
+        bytes[8..12].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(matches!(Header::decode(&bytes), Err(CryptoError::Corrupt(_))));
+        let mut bytes = h.encode();
+        bytes[8..12].copy_from_slice(&DEFAULT_ITERATIONS.to_le_bytes());
+        assert!(Header::decode(&bytes).is_ok());
+    }
+
+    struct Reading<R: Read>(Opener<R, MixCipher>);
+
+    impl<R: Read> Read for Reading<R> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.0.read(buf)
+        }
+    }
+
+    #[test]
+    fn wrong_password_survives_the_decompressor() {
+        let packed = crate::compress::compress(b"layered payload").unwrap();
+        let sealed = seal_with(&packed, 64, "right");
+        let opener = Opener::<_, MixCipher>::new(&sealed[..], "wrong").unwrap();
+        let err = crate::compress::Decoder::new(Reading(opener)).err().unwrap();
+        assert!(matches!(CryptoError::from(err), CryptoError::WrongPassword));
     }
 
     #[test]
