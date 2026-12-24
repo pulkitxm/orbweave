@@ -123,8 +123,6 @@ impl App {
     pub fn title(&self, id: WebViewId) -> Option<String>;
     pub fn can_go_back(&self, id: WebViewId) -> bool;
     pub fn can_go_forward(&self, id: WebViewId) -> bool;
-    pub fn suspend(&mut self, id: WebViewId, reply: Reply<bool>);
-    pub fn resume(&mut self, id: WebViewId);
 
     pub fn eval(&mut self, id: WebViewId, world: World, js: &str, reply: Reply<String>);
     pub fn post_to_chrome(&mut self, id: WebViewId, json: &str);
@@ -192,8 +190,8 @@ pub fn run(handler: impl FnMut(&mut App, Event) + 'static) -> !;
 Notes per OS, from the research:
 
 - **macOS.** AppKit main thread, `dispatch_async_f` on the main queue for `Proxy`. Persistent stores use `WKWebsiteDataStore dataStoreForIdentifier:`. The agent world is `WKContentWorld worldWithName:"agent"`, calls use `callAsyncJavaScript:...inContentWorld:` which awaits promises. Hosts are borderless windows ordered in at (-30000, -30000) and every hosted web view gets `_setWindowOcclusionDetectionEnabled:NO`, so background agent tabs run at full speed. `Content::Chrome` is served by a `WKURLSchemeHandler` for `orbweave://`. Native input is `NSEvent` sent to the web view, which pages see as trusted.
-- **Windows.** Win32 message loop, `PostMessage` for `Proxy`. One WebView2 environment, one profile per Space through `ICoreWebView2ControllerOptions` profile names. Hosts are off-screen windows. `TrySuspend` and `MemoryUsageTargetLevel` for sleeping tabs: `suspend` replies whether the page was suspended, and any later call on the web view, or `resume`, wakes it. Other backends reply `false`.
-- **Linux.** GTK 4 main loop, `g_main_context_invoke` for `Proxy`. One `WebKitNetworkSession` per Space. Script worlds for the agent runtime.
+- **Windows.** Win32 message loop, `PostMessage` for `Proxy`. One WebView2 environment, one profile per Space through `ICoreWebView2ControllerOptions` profile names. Hosts are off-screen windows. `TrySuspend` and `MemoryUsageTargetLevel` for sleeping tabs.
+- **Linux.** GTK 4 main loop, `g_main_context_invoke` for `Proxy`. WebKitGTK 6.0 is loaded at runtime with `dlopen`, so a missing library is a clear startup error instead of a link failure. One `WebKitNetworkSession` per Space, persistent ones under `<data_dir>/webkit/<uuid>`. The agent world is the `agent` script world and calls use `webkit_web_view_call_async_javascript_function`, which awaits promises. `Content::Chrome` is served by a URI scheme handler for `orbweave://` that refuses page web views. While a browser window is open, every host is docked on an invisible stage at the bottom of that window: mapped, so WebKit treats its pages as `visible` and runs frames and timers at full rate, but nearly transparent, not targetable, not focusable and hidden from accessibility. With no window open, a host is an undecorated window that is never shown and is laid out by hand, so its pages report `hidden` and are throttled until a window docks it again. With `ORBWEAVE_HEADLESS=1` (Xvfb, a headless Wayland compositor, CI) hosts are mapped windows of their own. Element fullscreen fills the window with the page and fullscreens the window; pages in hosts cannot go fullscreen. GTK 4 has no public way to synthesize input events, so native input is dispatched as DOM events from the agent world (`isTrusted` is false) and clipboard and undo shortcuts run WebKit editing commands. `OpenUrls` carries the launch arguments when every one is an http, https or file URL or an existing path. Dark mode follows the desktop portal's `color-scheme`, then GTK settings. Downloads go to the XDG download folder, and PDFs are written in an owner-only folder under the data dir.
 
 ## Chrome UI protocol (`orbweave-ui`)
 
