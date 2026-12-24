@@ -307,11 +307,20 @@ fn check_collisions(report: &mut Report, registry: &Registry) {
     }
     for spec in registry.commands() {
         for other in registry.commands() {
-            if other.id != spec.id && !spec.cli.is_empty() && other.cli.len() > spec.cli.len() && other.cli.starts_with(spec.cli) {
+            if other.id != spec.id
+                && !spec.cli.is_empty()
+                && other.cli.len() > spec.cli.len()
+                && other.cli.starts_with(spec.cli)
+                && !nested_action(spec, other)
+            {
                 report.add(spec.id, format!("CLI path {} is a prefix of {}", spec.cli_path(), other.cli_path()));
             }
         }
     }
+}
+
+fn nested_action(spec: &CommandSpec, other: &CommandSpec) -> bool {
+    !spec.positionals.is_empty() && other.id.strip_prefix(spec.id).is_some_and(|rest| rest.starts_with('.'))
 }
 
 fn parse_shortcut(shortcut: &str) -> Result<(Vec<String>, String), String> {
@@ -442,6 +451,15 @@ mod tests {
         assert!(has(&problems, "CLI path tab open is also used by"));
         let problems = problems_after(|spec| spec.cli = &["tab"]);
         assert!(has(&problems, "CLI path tab is a prefix of tab close"));
+        let mut nested = sample();
+        let mut parent = nested.get("tab.screenshot").unwrap().clone();
+        parent.id = "tab.screenshot.reset";
+        parent.cli = &["tab", "screenshot", "reset"];
+        parent.shortcut = None;
+        parent.examples = &[Example { summary: "Reset", args: r#"{"tab_id":"t_1"}"#, cli: "tab screenshot reset t_1" }];
+        nested.add(parent).unwrap();
+        let problems: Vec<String> = check(&nested).into_iter().map(|problem| problem.to_string()).collect();
+        assert!(!has(&problems, "is a prefix of"), "{problems:#?}");
         let mut registry = sample();
         let mut spec = registry.get("tab.open").unwrap().clone();
         spec.id = "tab_open.x";
