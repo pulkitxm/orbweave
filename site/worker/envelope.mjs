@@ -35,7 +35,7 @@ export function decodeBase64(text) {
   for (let i = 0; i < binary.length; i++) {
     bytes[i] = binary.charCodeAt(i);
   }
-  return bytes;
+  return btoa(binary) === text ? bytes : null;
 }
 
 export function encodeBase64(bytes) {
@@ -106,11 +106,7 @@ export function parseEnvelope(text) {
     if (entry === null || typeof entry !== "object" || typeof entry.key_id !== "string") {
       throw new ManifestError("malformed_manifest", "signature entry has no key_id");
     }
-    const sig = decodeBase64(entry.sig);
-    if (sig === null || sig.length !== 64) {
-      throw new ManifestError("malformed_manifest", "signature is not 64 bytes of standard base64");
-    }
-    signatures.push({ keyId: entry.key_id, sig });
+    signatures.push({ keyId: entry.key_id, sig: decodeBase64(entry.sig) });
   }
   return { envelope, payload, signatures };
 }
@@ -127,7 +123,7 @@ async function importKey(hex) {
 }
 
 export async function verifyP256(publicKeyHex, message, signature) {
-  if (!isPublicKeyHex(publicKeyHex) || signature.length !== 64) {
+  if (!isPublicKeyHex(publicKeyHex) || !(signature instanceof Uint8Array) || signature.length !== 64) {
     return false;
   }
   try {
@@ -164,6 +160,20 @@ function isHttpsUrl(text) {
   }
 }
 
+function isReleaseUrl(text) {
+  if (!isHttpsUrl(text) || !text.startsWith(ARTIFACT_URL_PREFIX)) {
+    return false;
+  }
+  const url = new URL(text);
+  const segments = text.slice(ARTIFACT_URL_PREFIX.length).split("/");
+  return (
+    url.href === text &&
+    !/[?#]/.test(text) &&
+    segments.length === 2 &&
+    segments.every((segment) => segment !== "" && !/^(?:\.|%2e){1,2}$/i.test(segment))
+  );
+}
+
 function artifactProblems(artifact, index) {
   const at = `artifacts[${index}]`;
   if (artifact === null || typeof artifact !== "object" || Array.isArray(artifact)) {
@@ -176,7 +186,7 @@ function artifactProblems(artifact, index) {
   if (!KINDS.includes(artifact.kind)) {
     problems.push(`${at}.kind is not a known kind`);
   }
-  if (typeof artifact.url !== "string" || !artifact.url.startsWith(ARTIFACT_URL_PREFIX) || !isHttpsUrl(artifact.url)) {
+  if (!isReleaseUrl(artifact.url)) {
     problems.push(`${at}.url is not a GitHub release download URL`);
   }
   if (!isInteger(artifact.size, 1, MAX_ARTIFACT_BYTES)) {

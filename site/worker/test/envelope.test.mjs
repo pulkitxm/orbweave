@@ -26,7 +26,7 @@ test("base64 must be standard and padded", () => {
   assert.deepEqual(decodeBase64("TWE="), bytes("Ma"));
   assert.deepEqual(decodeBase64("TQ=="), bytes("M"));
   assert.deepEqual(decodeBase64(""), new Uint8Array());
-  for (const bad of ["TWE", "TQ", "TW-u", "TW_u", "TW u", "TWFu\n", "T===", "=TWF", 7, null]) {
+  for (const bad of ["TWE", "TQ", "TW-u", "TW_u", "TW u", "TWFu\n", "T===", "=TWF", "TWF=", "TR==", 7, null]) {
     assert.equal(decodeBase64(bad), null, String(bad));
   }
   assert.equal(encodeBase64(bytes("Ma")), "TWE=");
@@ -77,6 +77,21 @@ test("every field rule rejects bad values", () => {
     { artifacts: [artifact("macos-universal", "dmg")] },
     { artifacts: [artifact("linux-x64", "bin", { url: "https://example.com/orbweave" })] },
     { artifacts: [artifact("linux-x64", "bin", { url: "http://github.com/pulkitxm/orbweave/releases/download/v1/x" })] },
+    ...[
+      "../../../attacker/orbweave/releases/download/v1/orbweave",
+      "v1/../../../../attacker/orbweave/releases/download/v1/orbweave",
+      "%2e%2e/%2E%2E/%2e%2e/attacker/x",
+      "v0.4.2/orbweave-0.4.2-linux-x64?x=1",
+      "v0.4.2/orbweave-0.4.2-linux-x64?",
+      "v0.4.2/orbweave-0.4.2-linux-x64#x",
+      "v0.4.2/sub/orbweave-0.4.2-linux-x64",
+      "v0.4.2//orbweave-0.4.2-linux-x64",
+      "v0.4.2/",
+      "/orbweave-0.4.2-linux-x64",
+      "v0.4.2/orbweave 0.4.2",
+    ].map((path) => ({ artifacts: [artifact("linux-x64", "bin", { url: `https://github.com/pulkitxm/orbweave/releases/download/${path}` })] })),
+    { artifacts: [artifact("linux-x64", "bin", { url: "https://github.com/pulkitxm/orbweave/releases/download.evil.example/v1/x" })] },
+    { artifacts: [artifact("linux-x64", "bin", { url: "https://github.com:443/pulkitxm/orbweave/releases/download/v1/x" })] },
     { artifacts: [artifact("linux-x64", "bin", { size: 0 })] },
     { artifacts: [artifact("linux-x64", "bin", { size: 536870913 })] },
     { artifacts: [artifact("linux-x64", "bin", { sha256: "A".repeat(64) })] },
@@ -132,6 +147,19 @@ test("unknown envelope fields and unknown key ids are ignored", async () => {
   await openEnvelope(JSON.stringify(envelope), { keys: KEYS, channel: "stable" });
 });
 
+test("signature entries with unknown key ids are ignored whatever their sig holds", async () => {
+  const good = JSON.parse(envelopeFor(samplePayload()));
+  for (const sig of ["TWFu", "%%%", 7, null, undefined, { r: 1 }]) {
+    const envelope = { ...good, signatures: [{ key_id: "2028a", sig }, ...good.signatures] };
+    assert.equal((await openEnvelope(JSON.stringify(envelope), { keys: KEYS, channel: "stable" })).payload.build, 42);
+  }
+});
+
+test("releases served under the prefix with escaped names stay valid", () => {
+  const url = "https://github.com/pulkitxm/orbweave/releases/download/v0.4.2%2Bmeta/orbweave-0.4.2%2Bmeta-linux-x64";
+  assert.deepEqual(payloadProblems(samplePayload({ artifacts: [artifact("linux-x64", "bin", { url })] })), []);
+});
+
 test("a non-canonical but validly signed payload is accepted", async () => {
   const text = JSON.stringify(samplePayload(), null, 2);
   const opened = await openEnvelope(envelopeFor(bytes(text)), { keys: KEYS, channel: "stable" });
@@ -145,7 +173,8 @@ test("malformed envelopes are rejected before verification", async () => {
   await rejects(JSON.stringify({ ...good, payload: "%%%" }), "malformed_manifest");
   await rejects(JSON.stringify({ ...good, signatures: {} }), "malformed_manifest");
   await rejects(JSON.stringify({ ...good, signatures: [{ sig: good.signatures[0].sig }] }), "malformed_manifest");
-  await rejects(JSON.stringify({ ...good, signatures: [{ key_id: "2026a", sig: "TWFu" }] }), "malformed_manifest");
+  await rejects(JSON.stringify({ ...good, signatures: [{ key_id: "2026a", sig: "TWFu" }] }), "bad_signature");
+  await rejects(JSON.stringify({ ...good, signatures: [{ key_id: "2026a", sig: 7 }] }), "bad_signature");
   await rejects(JSON.stringify({ ...good, signatures: [] }), "bad_signature");
   await rejects(`${JSON.stringify(good)}${" ".repeat(65536)}`, "oversize");
   assert.throws(() => parseEnvelope(42), (e) => e.code === "oversize");
