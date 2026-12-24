@@ -1,11 +1,35 @@
 [package]
 name = "orbweave-sys"
-description = "OS primitives for orbweave: randomness, hashing, encoding, paths, sealing, keychain, compression"
+description = "OS primitives for orbweave: randomness, hashing, encoding, paths, sealing, keychain, compression, https, signatures"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+objc2 = { version = "0.6", default-features = false, features = ["std"] }
+block2 = { version = "0.6", default-features = false, features = ["std"] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "block2",
+    "NSArray",
+    "NSData",
+    "NSDate",
+    "NSDictionary",
+    "NSEnumerator",
+    "NSError",
+    "NSHTTPCookieStorage",
+    "NSObject",
+    "NSOperation",
+    "NSString",
+    "NSURL",
+    "NSURLCache",
+    "NSURLCredentialStorage",
+    "NSURLRequest",
+    "NSURLResponse",
+    "NSURLSession",
+] }
 
 [lints]
 workspace = true

@@ -198,6 +198,11 @@ dependencies = [
 [[package]]
 name = "orbweave-sys"
 version = "0.1.0"
+dependencies = [
+ "block2",
+ "objc2",
+ "objc2-foundation",
+]
 
 [[package]]
 name = "orbweave-ui"
