@@ -59,8 +59,9 @@ pub(crate) fn drain() {
 }
 
 pub(crate) fn shutdown() -> Option<App> {
-    let runtime = RUNTIME.take();
-    let queued = QUEUE.take();
-    drop(queued);
-    runtime.map(|runtime| runtime.app)
+    std::mem::forget(QUEUE.take());
+    RUNTIME.take().map(|runtime| {
+        std::mem::forget(runtime.handler);
+        runtime.app
+    })
 }

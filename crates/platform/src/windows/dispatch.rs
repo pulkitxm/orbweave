@@ -110,11 +110,6 @@ pub(crate) fn after(delay: Duration, job: impl FnOnce() + 'static) {
     }
 }
 
-pub(crate) fn forget_timers() {
-    let timers = TIMERS.take();
-    drop(timers);
-}
-
 pub(crate) struct Pending<T: 'static> {
     slot: Rc<RefCell<Option<Reply<T>>>>,
 }

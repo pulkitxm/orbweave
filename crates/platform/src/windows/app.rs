@@ -413,21 +413,6 @@ impl App {
         unsafe { PostQuitMessage(0) };
     }
 
-    pub(crate) fn close_all(mut self) {
-        let ids: Vec<WebViewId> = self.webviews.keys().copied().collect();
-        for id in ids {
-            self.destroy_webview(id);
-        }
-        for keeper in self.keepers.into_values() {
-            if let Keeper::Ready(live) = keeper {
-                let _ = unsafe { live.controller.Close() };
-            }
-        }
-        for hwnd in self.windows.into_values().chain(self.hosts.into_values()).chain(self.keeper_host) {
-            let _ = unsafe { DestroyWindow(hwnd) };
-        }
-    }
-
     pub fn set_menu(&mut self, menus: Vec<Menu>) {
         menu::install(menus);
         for hwnd in self.windows.values() {

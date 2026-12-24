@@ -71,11 +71,7 @@ pub fn run(handler: impl FnMut(&mut App, Event) + 'static) -> ! {
     runtime::install(App::new(), Box::new(handler));
     environment::create(|result| runtime::schedule(move |app| app.environment_ready(result)));
     pump();
-    if let Some(app) = runtime::shutdown() {
-        app.close_all();
-    }
-    dispatch::forget_timers();
-    download::forget();
+    std::mem::forget(runtime::shutdown());
     let _ = std::io::stdout().flush();
     let _ = std::io::stderr().flush();
     let _ = unsafe { TerminateProcess(GetCurrentProcess(), 0) };

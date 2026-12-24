@@ -19,11 +19,6 @@ thread_local! {
     static NEXT_ID: Cell<u32> = const { Cell::new(0) };
 }
 
-pub(crate) fn forget() {
-    let operations = OPERATIONS.take();
-    drop(operations);
-}
-
 fn interrupt_reason(reason: COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON) -> String {
     let text = match reason.0 {
         1 => "file failed",
