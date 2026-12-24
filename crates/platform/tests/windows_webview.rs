@@ -638,7 +638,39 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
         port
     }
 
+    unsafe extern "system" fn report_fault(info: *mut windows::Win32::System::Diagnostics::Debug::EXCEPTION_POINTERS) -> i32 {
+        use windows::Win32::Foundation::{EXCEPTION_ACCESS_VIOLATION, HMODULE};
+        use windows::Win32::System::LibraryLoader::{
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, GetModuleFileNameW, GetModuleHandleExW,
+        };
+        let record = unsafe { &*(*info).ExceptionRecord };
+        if record.ExceptionCode != EXCEPTION_ACCESS_VIOLATION {
+            return 0;
+        }
+        let address = record.ExceptionAddress;
+        let mut module = HMODULE::default();
+        let mut name = [0u16; 260];
+        let found = unsafe {
+            GetModuleHandleExW(
+                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                windows::core::PCWSTR(address as *const u16),
+                &mut module,
+            )
+        };
+        let length = if found.is_ok() { unsafe { GetModuleFileNameW(Some(module), &mut name) } } else { 0 };
+        eprintln!(
+            "access violation at {address:?} in {} offset {:#x}, reading {:#x} on thread {:?}",
+            String::from_utf16_lossy(&name[..length as usize]),
+            (address as usize).wrapping_sub(module.0 as usize),
+            record.ExceptionInformation[1],
+            std::thread::current().id(),
+        );
+        eprintln!("{}", std::backtrace::Backtrace::force_capture());
+        0
+    }
+
     pub fn start() {
+        unsafe { windows::Win32::System::Diagnostics::Debug::AddVectoredExceptionHandler(1, Some(report_fault)) };
         let data = std::env::temp_dir().join(format!("orbweave-webview-check-{}", std::process::id()));
         unsafe { std::env::set_var("ORBWEAVE_DATA_DIR", &data) };
         std::thread::spawn(|| {
