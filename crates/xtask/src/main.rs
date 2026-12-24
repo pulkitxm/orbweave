@@ -1,3 +1,5 @@
+mod site;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
@@ -11,8 +13,12 @@ fn main() -> ExitCode {
         "deps" => check_deps(&root),
         "comments" => check_comments(&root),
         "dashes" => check_dashes(&root),
+        "site" => {
+            let out = std::env::args().nth(2).map_or_else(|| root.join("dist/site"), PathBuf::from);
+            site::build(&root, &out)
+        }
         _ => {
-            eprintln!("usage: cargo xtask <policy|deps|comments|dashes>");
+            eprintln!("usage: cargo xtask <policy|deps|comments|dashes|site [out]>");
             return ExitCode::from(2);
         }
     };

@@ -1,0 +1,233 @@
+title: orbweave
+description: orbweave is a tiny, open source, agent-first browser with Arc-style Spaces. Rust on the system web engine, with a CLI, MCP server and skills for agents.
+---
+<section class="hero wrap">
+  <a class="chip" href="/docs/status/"><span class="pulse" aria-hidden="true"></span>In development · Open source under MIT</a>
+  <h1>The browser your agents can <span class="grad">actually use</span>.</h1>
+  <p class="sub">orbweave is a small, fast browser with Arc-style Spaces for you, and a full CLI, MCP server and skills for your agents. They work in background tabs with your logged-in sessions, in parallel, without touching your window.</p>
+  <div class="cta">
+    <a class="btn primary-btn" href="/docs/">Read the docs</a>
+    <a class="btn" href="/docs/agents/">How agents use it</a>
+    <a class="btn" href="https://github.com/pulkitxm/orbweave">GitHub</a>
+  </div>
+  <div class="install"><span aria-hidden="true">$</span><code id="install-cmd">brew install pulkitxm/tap/orbweave</code><button class="copy" type="button" data-copy="#install-cmd" aria-label="Copy install command">Copy</button></div>
+  <div class="shot" role="img" aria-label="The orbweave window: a sidebar with favorites, pinned tabs, folders and Spaces, and a page where an agent works in a background tab">
+    <svg viewBox="0 0 1120 640" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif">
+      <defs>
+        <linearGradient id="sp" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1d1530"/><stop offset="1" stop-color="#0c1422"/></linearGradient>
+        <linearGradient id="ag" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#9b8cff"/><stop offset=".5" stop-color="#f27fb2"/><stop offset="1" stop-color="#5fb4ff"/></linearGradient>
+      </defs>
+      <rect width="1120" height="640" fill="url(#sp)"/>
+      <circle cx="26" cy="24" r="6" fill="#ff5f57"/><circle cx="46" cy="24" r="6" fill="#febc2e"/><circle cx="66" cy="24" r="6" fill="#28c840"/>
+      <rect x="16" y="48" width="232" height="32" rx="9" fill="#ffffff" fill-opacity=".07"/>
+      <text x="30" y="69" fill="#d8d2ff" font-size="13">github.com/pulkitxm/orbweave</text>
+      <g fill="#ffffff" fill-opacity=".08">
+        <rect x="16" y="94" width="52" height="40" rx="10"/><rect x="76" y="94" width="52" height="40" rx="10"/><rect x="136" y="94" width="52" height="40" rx="10"/><rect x="196" y="94" width="52" height="40" rx="10"/>
+      </g>
+      <circle cx="42" cy="114" r="8" fill="#9b8cff"/><circle cx="102" cy="114" r="8" fill="#f27fb2"/><circle cx="162" cy="114" r="8" fill="#5fb4ff"/><circle cx="222" cy="114" r="8" fill="#3ecf8e"/>
+      <text x="20" y="162" fill="#8f8aa8" font-size="11" font-weight="600">PINNED</text>
+      <g font-size="13" fill="#e8e6f5">
+        <rect x="16" y="172" width="232" height="30" rx="8" fill="#ffffff" fill-opacity=".1"/>
+        <circle cx="34" cy="187" r="6" fill="#52a8ff"/><text x="48" y="191">Docs</text>
+        <path d="M30 216l5 4-5 4" stroke="#8f8aa8" stroke-width="1.5" fill="none"/><text x="48" y="224" fill="#bdb8d6">Research</text>
+        <circle cx="52" cy="251" r="5" fill="#f5a524"/><text x="64" y="255" fill="#bdb8d6">WebKit notes</text>
+        <circle cx="52" cy="281" r="5" fill="#3ecf8e"/><text x="64" y="285" fill="#bdb8d6">MCP spec</text>
+      </g>
+      <line x1="20" y1="306" x2="244" y2="306" stroke="#ffffff" stroke-opacity=".1"/>
+      <text x="24" y="330" fill="#8f8aa8" font-size="13">+ New Tab</text>
+      <g font-size="13" fill="#e8e6f5">
+        <circle cx="34" cy="361" r="6" fill="#bf7af0"/><text x="48" y="365">Flights to Lisbon</text>
+        <rect x="16" y="380" width="232" height="30" rx="8" fill="none" stroke="url(#ag)" stroke-width="1.5"/>
+        <circle cx="34" cy="395" r="6" fill="#f27fb2"/><text x="48" y="399">Checkout · agent</text>
+        <rect x="190" y="387" width="48" height="16" rx="8" fill="url(#ag)"/><text x="199" y="399" font-size="10" fill="#120c22" font-weight="700">AGENT</text>
+        <rect x="16" y="414" width="232" height="30" rx="8" fill="none" stroke="url(#ag)" stroke-width="1.5" stroke-opacity=".7"/>
+        <circle cx="34" cy="429" r="6" fill="#52a8ff"/><text x="48" y="433">Invoices · agent</text>
+        <rect x="190" y="421" width="48" height="16" rx="8" fill="url(#ag)" fill-opacity=".7"/><text x="199" y="433" font-size="10" fill="#120c22" font-weight="700">AGENT</text>
+        <g opacity=".45"><circle cx="34" cy="463" r="6" fill="#8f8aa8"/><text x="48" y="467">Release notes · asleep</text></g>
+        <g opacity=".45"><circle cx="34" cy="495" r="6" fill="#8f8aa8"/><text x="48" y="499">Issue tracker · asleep</text></g>
+      </g>
+      <g>
+        <circle cx="96" cy="608" r="9" fill="#9b8cff"/><circle cx="124" cy="608" r="6" fill="#ffffff" fill-opacity=".3"/><circle cx="146" cy="608" r="6" fill="#ffffff" fill-opacity=".3"/><circle cx="168" cy="608" r="6" fill="#ffffff" fill-opacity=".3"/>
+      </g>
+      <rect x="262" y="10" width="848" height="620" rx="12" fill="#0b0b0f" stroke="#ffffff" stroke-opacity=".08"/>
+      <rect x="302" y="56" width="300" height="26" rx="6" fill="#ffffff" fill-opacity=".9"/>
+      <rect x="302" y="100" width="520" height="12" rx="6" fill="#ffffff" fill-opacity=".14"/>
+      <rect x="302" y="122" width="470" height="12" rx="6" fill="#ffffff" fill-opacity=".14"/>
+      <rect x="302" y="144" width="390" height="12" rx="6" fill="#ffffff" fill-opacity=".14"/>
+      <rect x="302" y="188" width="380" height="190" rx="12" fill="#ffffff" fill-opacity=".05" stroke="#ffffff" stroke-opacity=".08"/>
+      <rect x="322" y="212" width="120" height="10" rx="5" fill="#ffffff" fill-opacity=".3"/>
+      <rect x="322" y="236" width="340" height="34" rx="8" fill="#000" stroke="#ffffff" stroke-opacity=".18"/>
+      <text x="334" y="258" fill="#d4d4d4" font-size="13">ada@example.com</text>
+      <rect x="322" y="282" width="340" height="34" rx="8" fill="#000" stroke="#ffffff" stroke-opacity=".18"/>
+      <text x="334" y="304" fill="#d4d4d4" font-size="13">••••••••••••</text>
+      <rect x="322" y="330" width="120" height="32" rx="8" fill="#ededed"/>
+      <text x="350" y="351" fill="#000" font-size="13" font-weight="600">Sign in</text>
+      <path d="M452 352l0 18 5-5 4 9 3-1-4-9 7 0z" fill="#ffffff" stroke="#000" stroke-width="1"/>
+      <circle cx="446" cy="346" r="16" fill="none" stroke="url(#ag)" stroke-width="2"/>
+      <rect x="712" y="188" width="356" height="190" rx="12" fill="#ffffff" fill-opacity=".03" stroke="#ffffff" stroke-opacity=".08"/>
+      <g font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12">
+        <text x="730" y="214" fill="#8f8f8f">$ orbweave snap -i --tab t4</text>
+        <text x="730" y="238" fill="#c4a7ff">heading "Sign in" h1</text>
+        <text x="730" y="260" fill="#d4d4d4">textbox "Email" @e2</text>
+        <text x="730" y="282" fill="#d4d4d4">textbox "Password" @e3</text>
+        <text x="730" y="304" fill="#d4d4d4">button "Sign in" @e4</text>
+        <text x="730" y="334" fill="#8f8f8f">$ orbweave click @e4 --tab t4</text>
+        <text x="730" y="356" fill="#7ee0b5">ok click @e4 · nav /dashboard</text>
+      </g>
+      <rect x="302" y="406" width="766" height="1" fill="#ffffff" fill-opacity=".08"/>
+      <g fill="#ffffff" fill-opacity=".06">
+        <rect x="302" y="430" width="244" height="150" rx="12"/><rect x="563" y="430" width="244" height="150" rx="12"/><rect x="824" y="430" width="244" height="150" rx="12"/>
+      </g>
+      <rect x="730" y="556" width="360" height="52" rx="12" fill="#14101f" stroke="url(#ag)" stroke-width="1.2"/>
+      <circle cx="752" cy="582" r="6" fill="#3ecf8e"/>
+      <text x="768" y="578" fill="#ededed" font-size="12.5" font-weight="600">2 agents working in the background</text>
+      <text x="768" y="596" fill="#a1a1a1" font-size="11.5">Your window stays yours. Watch or take over.</text>
+    </svg>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <div class="band-head">
+      <p class="k">Why orbweave</p>
+      <h2>A browser for people, built so agents can do everything people can.</h2>
+      <p>Most browsers bolt agents on through a debugging port. orbweave starts from one command registry, so every click, shortcut and menu item is also a typed tool.</p>
+    </div>
+    <div class="features">
+      <a class="feature" href="/docs/performance/"><span class="ico" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg></span><h3>Tiny and light</h3><p>Uses the web engine your OS already ships. No bundled Chromium, a binary measured in megabytes, and tabs that sleep when you stop using them.</p></a>
+      <a class="feature" href="/docs/spaces/"><span class="ico" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg></span><h3>Spaces, not profiles</h3><p>Each Space has its own cookies, storage, theme, pinned tabs and folders. Switch between work and home with a swipe.</p></a>
+      <a class="feature" href="/docs/sidebar/"><span class="ico" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h10M4 12h16M4 18h7"/></svg></span><h3>Arc-style sidebar</h3><p>Vertical tabs, favorites, nested folders, a command bar, split view and peek. Keyboard first, never cluttered.</p></a>
+      <a class="feature" href="/docs/agents/"><span class="ico" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 17l6-5-6-5M12 19h8"/></svg></span><h3>CLI, MCP and skills</h3><p>One binary is the browser, a CLI and an MCP server. Generated skills teach agents which tool to use and when.</p></a>
+      <a class="feature" href="/docs/agents/background-tabs/"><span class="ico" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="7" width="14" height="12" rx="2"/><path d="M7 3h12a2 2 0 0 1 2 2v10"/></svg></span><h3>Background agent tabs</h3><p>Agents work in hidden tabs that share your logged-in sessions and run at full speed, without stealing focus.</p></a>
+      <a class="feature" href="/docs/agents/parallel/"><span class="ico" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="1.5"/><circle cx="14" cy="12" r="1.5"/><circle cx="10" cy="18" r="1.5"/></svg></span><h3>Many tabs in parallel</h3><p>Fill forms, click and extract across dozens of tabs at once, with batching that cuts round trips.</p></a>
+      <a class="feature" href="/docs/sessions-vault/"><span class="ico" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></span><h3>Sign-in vault</h3><p>Passwords and one-time codes live in the OS keychain. Agents can sign in without ever seeing the secret.</p></a>
+      <a class="feature" href="/docs/agents/recording/"><span class="ico" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg></span><h3>Demo recording</h3><p>Record any tab to video with a visible cursor, click ripples and captions. Great for demos and PR evidence.</p></a>
+      <a class="feature" href="/docs/backups/"><span class="ico" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 18a4 4 0 0 1-.5-8A6 6 0 0 1 18 9a4.5 4.5 0 0 1-1 9z"/><path d="M12 11v6M9.5 14.5 12 17l2.5-2.5"/></svg></span><h3>Encrypted backups</h3><p>Settings, Spaces and eligible sessions, sealed with OS crypto, on a schedule to iCloud Drive, a folder or a private GitHub repo.</p></a>
+    </div>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap split">
+    <div class="band-head">
+      <p class="k">Agent-first</p>
+      <h2>Everything you can do, your agent can do.</h2>
+      <p>Every action is described once in a command registry. The CLI, the MCP tools, the HTTP API and the skill docs are generated from it, and a parity check fails the build if anything is missing.</p>
+      <ul>
+        <li><b>Your sessions, safely.</b> Agents reuse your logins in background tabs. Spaces decide which agents can touch which accounts.</li>
+        <li><b>Token efficient.</b> Compact snapshots with stable refs like <code>@e12</code>, diffs after each action, and batches of many steps in one call.</li>
+        <li><b>Human in the loop.</b> Sensitive steps ask for approval. Watch any agent tab live, or take over with one click.</li>
+        <li><b>Runs anywhere.</b> Headless in containers and VMs, with the same tools on every OS.</li>
+      </ul>
+    </div>
+    <div class="term" data-tabs>
+      <div class="tabs-row" role="tablist" aria-label="Agent interfaces">
+        <button type="button" role="tab" id="tab-cli" aria-controls="panel-cli">CLI</button>
+        <button type="button" role="tab" id="tab-mcp" aria-controls="panel-mcp">MCP</button>
+        <button type="button" role="tab" id="tab-skill" aria-controls="panel-skill">Skill</button>
+      </div>
+      <div role="tabpanel" id="panel-cli" aria-labelledby="tab-cli">
+<pre data-lang="sh"><code># open a background tab with the Work Space's logins
+$ orbweave open https://app.example.com/billing --space work --bg
+t7 "Billing · Acme"
+
+# compact snapshot of what can be clicked or typed
+$ orbweave snap -i --tab t7
+page t7 s1 "Billing · Acme" app.example.com/billing
+main
+  link "Invoices" @e7
+  button "Export CSV" @e12
+
+$ orbweave click @e12 --tab t7
+ok click @e12 native 38ms
+download invoices-2026-12.csv</code></pre>
+      </div>
+      <div role="tabpanel" id="panel-mcp" aria-labelledby="tab-mcp" hidden>
+<pre><code>{
+  "mcpServers": {
+    "orbweave": {
+      "command": "orbweave",
+      "args": ["mcp"]
+    }
+  }
+}</code></pre>
+      </div>
+      <div role="tabpanel" id="panel-skill" aria-labelledby="tab-skill" hidden>
+<pre data-lang="sh"><code># install the generated skill for your agent client
+$ orbweave skills install
+
+# what the agent reads first
+Use background tabs for anything the user did not ask to see.
+Prefer read for "look at this page": one call, no refs.
+Snapshot with -i, act on @refs, read the diff it returns.
+Use run or parallel to batch steps and save round trips.</code></pre>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <div class="band-head">
+      <p class="k">The stack</p>
+      <h2>Small on purpose.</h2>
+      <p>orbweave is a Rust shell on your operating system's own web engine. Almost everything above the engine is written in the project, with OS APIs for crypto, keychain, compression and video.</p>
+    </div>
+    <div class="stack">
+      <div class="layer"><b>Interfaces</b><div class="pills"><span class="pill">Arc-style chrome in HTML, CSS, JS</span><span class="pill">CLI</span><span class="pill">MCP server</span><span class="pill">HTTP and events</span><span class="pill">Skills</span></div></div>
+      <div class="layer"><b>orbweave, in Rust</b><div class="pills"><span class="pill">Command registry</span><span class="pill">Spaces and tab lifecycle</span><span class="pill">Agent engine</span><span class="pill">HTTP, WebSocket, MCP</span><span class="pill">Backup format and schedules</span></div></div>
+      <div class="layer"><b>Platform layer</b><div class="pills"><span class="pill">AppKit and WKWebView</span><span class="pill">Win32 and WebView2</span><span class="pill">GTK 4 and WebKitGTK</span></div></div>
+      <div class="layer"><b>From your OS</b><div class="pills"><span class="pill">Web engine</span><span class="pill">Crypto and random</span><span class="pill">Keychain</span><span class="pill">Compression</span><span class="pill">Video encoding</span></div></div>
+    </div>
+    <p class="cta" style="justify-content:flex-start;margin-top:24px"><a class="btn" href="/docs/stack/">Explore the stack</a><a class="btn" href="/docs/dependencies/">Dependency policy</a></p>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <div class="band-head">
+      <p class="k">Benchmarks</p>
+      <h2>Measured, not promised.</h2>
+      <p>Every performance claim gets a reproducible benchmark and a CI gate. These are the v1 targets on the reference Mac. Results are published as builds land.</p>
+    </div>
+    <div class="stats">
+      <div class="stat"><b>6 MB</b><span>stripped macOS binary</span><small>Target. CI fails above 10 MB.</small></div>
+      <div class="stat"><b>110 MB</b><span>memory with one blank window</span><small>Target. At most 0.8x Safari, 0.4x Chrome.</small></div>
+      <div class="stat"><b>25 ms</b><span>median page snapshot for agents</span><small>Target. At most half of Playwright MCP.</small></div>
+      <div class="stat"><b>0.75</b><span>scaling efficiency with 8 agents</span><small>Target. Zero focus steals.</small></div>
+    </div>
+    <p class="cta" style="justify-content:flex-start;margin-top:24px"><a class="btn" href="/benchmarks/">See the benchmark plan</a><a class="btn" href="/compare/">Compare browsers</a></p>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <div class="band-head">
+      <p class="k">Install</p>
+      <h2>Every channel you already use.</h2>
+      <p>Packages are published with the first release. Until then, build from source.</p>
+    </div>
+    <div class="channels">
+      <div class="channel"><b>Homebrew</b><code>brew install pulkitxm/tap/orbweave</code></div>
+      <div class="channel"><b>Shell</b><code>curl -LsSf https://orbweave.pulkit.page/install.sh | sh</code></div>
+      <div class="channel"><b>winget</b><code>winget install Pulkitxm.Orbweave</code></div>
+      <div class="channel"><b>PowerShell</b><code>irm https://orbweave.pulkit.page/install.ps1 | iex</code></div>
+      <div class="channel"><b>npm</b><code>npm i -g @pulkitxm/orbweave</code></div>
+      <div class="channel"><b>uv</b><code>uvx orbweave</code></div>
+      <div class="channel"><b>Cargo</b><code>cargo install orbweave --locked</code></div>
+      <div class="channel"><b>Docker</b><code>docker run --rm pulkitxm/orbweave --headless</code></div>
+    </div>
+    <p class="cta" style="justify-content:flex-start;margin-top:24px"><a class="btn" href="/docs/install/">All install options</a></p>
+  </div>
+</section>
+
+<section class="final">
+  <div class="wrap">
+    <h2>Built in the open.</h2>
+    <p>orbweave is being built as a personal daily browser first. Follow along, read the design, or help shape it.</p>
+    <div class="cta">
+      <a class="btn primary-btn" href="https://github.com/pulkitxm/orbweave">Star on GitHub</a>
+      <a class="btn" href="/roadmap/">Read the roadmap</a>
+    </div>
+  </div>
+</section>
