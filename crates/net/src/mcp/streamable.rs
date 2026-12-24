@@ -13,7 +13,7 @@ use super::provider::{CallContext, Caller, ProgressSink, Transport};
 use super::server::{Outcome, Server, progress_token};
 use super::{HEADER_MISMATCH, LEGACY_VERSIONS, MISSING_REQUIRED_CLIENT_CAPABILITY, UNSUPPORTED_PROTOCOL_VERSION};
 use crate::cancel::CancelFlag;
-use crate::http::{Exchange, Handler, Request, Response, SseStream};
+use crate::http::{DisconnectWatch, Exchange, Handler, Request, Response, SseStream};
 use crate::jsonrpc::{self, Error, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, Message, PARSE_ERROR};
 
 const KEEPALIVE: Duration = Duration::from_secs(15);
@@ -43,6 +43,25 @@ pub(crate) fn http_status(error: &Error, era: Option<Era>) -> u16 {
 
 fn json_message(status: u16, message: &Value) -> Response {
     Response::json(status, message)
+}
+
+struct ClosingStream {
+    watch: Option<DisconnectWatch>,
+    stream: TcpStream,
+}
+
+impl Drop for ClosingStream {
+    fn drop(&mut self) {
+        self.watch.take();
+        let _ = self.stream.shutdown(Shutdown::Both);
+    }
+}
+
+fn open_event_stream(exchange: &mut Exchange<'_>, cancel: &CancelFlag) -> io::Result<(SseStream<TcpStream>, ClosingStream)> {
+    let watch = exchange.watch_disconnect(cancel)?;
+    let stream = exchange.detach()?;
+    let closing = ClosingStream { watch: Some(watch), stream: stream.try_clone()? };
+    Ok((SseStream::start(stream, &[])?, closing))
 }
 
 impl Server {
@@ -128,9 +147,8 @@ impl Server {
     }
 
     fn stream_call(&self, exchange: &mut Exchange<'_>, context: &CallContext, rx: &mpsc::Receiver<CallEvent>) -> io::Result<()> {
-        let watch = exchange.watch_disconnect(&context.cancel)?;
-        let mut sse = match exchange.sse(&[]) {
-            Ok(sse) => sse,
+        let (mut sse, _closing) = match open_event_stream(exchange, &context.cancel) {
+            Ok(opened) => opened,
             Err(e) => {
                 context.cancel.cancel();
                 return Err(e);
@@ -172,12 +190,13 @@ impl Server {
                         Err(e) => jsonrpc::failure(Some(&context.request_id), &e),
                     };
                     sse.data(&message.to_string())?;
-                    let stream = sse.finish()?;
-                    drop(watch);
-                    let _ = stream.shutdown(Shutdown::Both);
+                    sse.finish()?;
                     return Ok(());
                 }
-                CallEvent::Done(_) => return Ok(()),
+                CallEvent::Done(_) => {
+                    let _ = sse.finish();
+                    return Ok(());
+                }
             }
         }
     }
@@ -217,8 +236,7 @@ impl Server {
     fn http_listen(&self, exchange: &mut Exchange<'_>, context: &CallContext, filter: Filter) -> io::Result<()> {
         let shutdown = exchange.shutdown_signal();
         let subscription = self.hub.subscribe();
-        let watch = exchange.watch_disconnect(&context.cancel)?;
-        let mut sse: SseStream<TcpStream> = exchange.sse(&[])?;
+        let (mut sse, _closing) = open_event_stream(exchange, &context.cancel)?;
         let id = &context.request_id;
         sse.data(&hub::acknowledgement(id, &filter).to_string())?;
         let mut last_write = Instant::now();
@@ -243,9 +261,7 @@ impl Server {
             if closing {
                 let closed = jsonrpc::success(id, self.listen_closed(&context.protocol, id));
                 sse.data(&closed.to_string())?;
-                let stream = sse.finish()?;
-                drop(watch);
-                let _ = stream.shutdown(Shutdown::Both);
+                sse.finish()?;
                 return Ok(());
             }
             if last_write.elapsed() >= KEEPALIVE {

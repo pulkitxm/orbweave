@@ -73,6 +73,8 @@ impl ToolProvider for FakeTools {
                 Ok(ToolResult::text("finished"))
             }
             "rpc_error" => Err(CallError::Rpc(Error::internal("boom"))),
+            "give_up" => Err(CallError::Cancelled),
+            "explode" => panic!("tool exploded"),
             _ => Err(CallError::NotFound),
         }
     }

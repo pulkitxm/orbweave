@@ -304,6 +304,31 @@ fn closing_an_sse_stream_cancels_the_call() {
 }
 
 #[test]
+fn a_call_that_gives_up_ends_its_sse_stream() {
+    let (http, _, _) = start(false);
+    let mut params = modern(json!({ "name": "give_up" }));
+    params["_meta"]["progressToken"] = json!("g");
+    let request = modern_request(&rpc(1, "tools/call", params));
+    let client = HttpClient::connect(http.local_addr()).unwrap();
+    client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let started = std::time::Instant::now();
+    let response = client.stream(&request).unwrap();
+    assert_eq!(response.header("content-type"), Some("text/event-stream"));
+    let body = response.read_all().expect("the stream should end instead of hanging");
+    assert!(body.is_empty(), "a cancelled call must not answer: {:?}", String::from_utf8_lossy(&body));
+    assert!(started.elapsed() < Duration::from_secs(4));
+}
+
+#[test]
+fn a_panicking_tool_answers_with_an_internal_error() {
+    let (http, _, _) = start(false);
+    let (response, body) = post(http.local_addr(), &modern_request(&rpc(3, "tools/call", modern(json!({ "name": "explode" })))));
+    assert_eq!(response.status, 500);
+    assert_eq!(body["id"], 3);
+    assert_eq!(body["error"]["code"], -32603);
+}
+
+#[test]
 fn vendor_methods_work_over_http() {
     let (http, _, _) = start(false);
     let (_, body) =

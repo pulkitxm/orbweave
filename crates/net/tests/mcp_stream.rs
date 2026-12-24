@@ -351,6 +351,18 @@ fn parallel_calls_complete_independently() {
 }
 
 #[test]
+fn a_panicking_tool_answers_with_an_internal_error_and_frees_its_id() {
+    let (server, _) = server(false);
+    let mut s = Session::open(&server);
+    for _ in 0..2 {
+        let failed = s.call(1, "tools/call", modern(json!({ "name": "explode" })));
+        assert_eq!(failed["error"]["code"], -32603);
+    }
+    assert_eq!(s.call(2, "tools/call", modern(json!({ "name": "echo" })))["result"]["isError"], false);
+    s.close();
+}
+
+#[test]
 fn malformed_lines_get_json_rpc_errors() {
     let (server, _) = server(false);
     let mut s = Session::open(&server);

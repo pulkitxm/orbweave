@@ -242,12 +242,17 @@ impl Server {
         let inflight = Arc::clone(&conn.inflight);
         let spawned = thread::Builder::new().name("mcp-request".into()).spawn(move || {
             let id = request.id.clone();
-            match server.dispatch(&request.method, &request.params, &context) {
-                Outcome::Listen(filter) => server.stream_listen(&out, &context, filter),
-                outcome if !cancel.is_cancelled() => deliver(&out, &id, outcome),
-                _ => {}
-            }
+            let outcome = match server.dispatch(&request.method, &request.params, &context) {
+                Outcome::Listen(filter) => {
+                    server.stream_listen(&out, &context, filter);
+                    Outcome::Cancelled
+                }
+                outcome => outcome,
+            };
             lock(&inflight).remove(&id);
+            if !cancel.is_cancelled() {
+                deliver(&out, &id, outcome);
+            }
         });
         match spawned {
             Ok(handle) => conn.workers.push(handle),

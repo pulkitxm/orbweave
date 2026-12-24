@@ -1,3 +1,4 @@
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
@@ -184,6 +185,11 @@ impl Server {
     }
 
     pub(crate) fn dispatch(&self, method: &str, params: &Value, context: &CallContext) -> Outcome {
+        catch_unwind(AssertUnwindSafe(|| self.route(method, params, context)))
+            .unwrap_or_else(|_| Outcome::Reply(Err(Error::internal(format!("{method} failed inside the server")))))
+    }
+
+    fn route(&self, method: &str, params: &Value, context: &CallContext) -> Outcome {
         let protocol = &context.protocol;
         let modern = protocol.is_modern();
         let reply = |result: Value, cache: Option<CacheHint>| Outcome::Reply(Ok(self.decorate(protocol, result, cache)));
