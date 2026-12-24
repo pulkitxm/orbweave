@@ -68,10 +68,18 @@ jobs:
           components: clippy
       - name: linux packages
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libglib2.0-dev pkg-config
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libglib2.0-dev pkg-config libgtk-4-dev libwebkitgtk-6.0-dev xvfb dbus-x11 bubblewrap xdg-dbus-proxy libgl1-mesa-dri
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --workspace --all-targets
-      - run: cargo test --workspace
+      - name: test
+        if: runner.os != 'Linux'
+        run: cargo test --workspace
+      - name: test under xvfb
+        if: runner.os == 'Linux'
+        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1920x1080x24" cargo test --workspace
 
   msrv:
     runs-on: ubuntu-24.04
