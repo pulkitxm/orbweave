@@ -11,7 +11,14 @@ on:
       - site/static/install.sh
       - site/static/install.ps1
       - crates/orbweave/Cargo.toml
+  schedule:
+    - cron: "40 2 * * *"
   workflow_dispatch:
+    inputs:
+      nightly:
+        description: Publish a nightly build of this commit now
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -35,6 +42,8 @@ jobs:
       build: ${{ steps.meta.outputs.build }}
       built_at: ${{ steps.meta.outputs.built_at }}
       publish: ${{ steps.meta.outputs.publish }}
+      skip: ${{ steps.meta.outputs.skip }}
+      nightly: ${{ steps.meta.outputs.nightly }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -45,9 +54,27 @@ jobs:
           EVENT: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
           RUN_NUMBER: ${{ github.run_number }}
+          NIGHTLY_INPUT: ${{ inputs.nightly }}
+          SHA: ${{ github.sha }}
         run: |
           workspace=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
-          if [ "$EVENT" = push ]; then
+          skip=false
+          nightly=false
+          if [ "$EVENT" = schedule ] || [ "$NIGHTLY_INPUT" = true ]; then
+            nightly=true
+            version="${workspace%%-*}-nightly.$(date -u +%Y%m%d)"
+            tag="v$version"
+            publish=true
+            tags=$(git ls-remote --tags origin 'refs/tags/v*-nightly.*')
+            last=$(printf '%s\n' "$tags" | awk '$2 ~ /\^\{\}$/ { sub(/\^\{\}$/, "", $2) } { print $2 " " $1 }' | sort -V | awk '{ sha[$1] = $2; last = $1 } END { if (last != "") print sha[last] }')
+            if printf '%s\n' "$tags" | grep -q "refs/tags/$tag$"; then
+              echo "$tag already exists, nothing to publish" | tee -a "$GITHUB_STEP_SUMMARY"
+              skip=true
+            elif [ "$EVENT" = schedule ] && [ "$last" = "$SHA" ]; then
+              echo "main has not changed since the last nightly, nothing to publish" | tee -a "$GITHUB_STEP_SUMMARY"
+              skip=true
+            fi
+          elif [ "$EVENT" = push ]; then
             tag="$REF_NAME"
             version="${tag#v}"
             if [ "$version" != "$workspace" ]; then
@@ -68,10 +95,14 @@ jobs:
             echo "build=$RUN_NUMBER"
             echo "built_at=$(date -u +%s)"
             echo "publish=$publish"
+            echo "skip=$skip"
+            echo "nightly=$nightly"
           } | tee -a "$GITHUB_OUTPUT"
           echo "orbweave $version ($channel, build $RUN_NUMBER), publish: $publish" >> "$GITHUB_STEP_SUMMARY"
 
   test:
+    needs: meta
+    if: needs.meta.outputs.skip != 'true'
     name: packaging tests (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -89,10 +120,16 @@ jobs:
         run: node --test "packaging/test/*.test.mjs" "packages/npm/test/*.test.mjs"
       - name: python tests
         run: uv run --no-project --python 3.12 python -m unittest discover -s packages/pypi/tests -v
+      - name: a nightly version keeps the lock file valid
+        if: runner.os == 'Linux'
+        run: |
+          node packaging/scripts/set-version.mjs 0.0.1-nightly.20261225
+          cargo metadata --locked --format-version 1 > /dev/null
+          git checkout -- Cargo.toml Cargo.lock packages
       - name: shellcheck and desktop files
         if: runner.os == 'Linux'
         run: |
-          shellcheck -s sh site/static/install.sh packaging/scripts/*.sh
+          shellcheck -s sh site/static/install.sh packaging/scripts/*.sh packaging/ppa/*.sh packaging/docker/vnc.sh
           sudo apt-get update && sudo apt-get install -y desktop-file-utils appstream
           desktop-file-validate packaging/linux/page.pulkit.orbweave.desktop
           sed -e 's/@VERSION@/0.1.0/' -e 's/@DATE@/2026-12-24/' packaging/linux/page.pulkit.orbweave.metainfo.xml > "$RUNNER_TEMP/page.pulkit.orbweave.metainfo.xml"
@@ -100,6 +137,7 @@ jobs:
 
   macos:
     needs: meta
+    if: needs.meta.outputs.skip != 'true'
     runs-on: macos-26
     env:
       ORBWEAVE_BUILD: ${{ needs.meta.outputs.build }}
@@ -115,6 +153,9 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
+      - name: set the nightly version
+        if: needs.meta.outputs.nightly == 'true'
+        run: node packaging/scripts/set-version.mjs "$VERSION"
       - name: build
         run: |
           cargo build --release --locked --package orbweave --target aarch64-apple-darwin
@@ -146,8 +187,9 @@ jobs:
         env:
           ORBWEAVE_ASSETS: dist
           ORBWEAVE_ASSETS_VERSION: ${{ needs.meta.outputs.version }}
+          ORBWEAVE_BREW_CASK: "1"
         run: |
-          node --test packaging/test/release-assets.test.mjs
+          node --test packaging/test/release-assets.test.mjs packaging/test/brew-cask.test.mjs
           rm -f dist/SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
@@ -157,6 +199,7 @@ jobs:
 
   windows:
     needs: meta
+    if: needs.meta.outputs.skip != 'true'
     name: windows (${{ matrix.arch }})
     strategy:
       fail-fast: false
@@ -180,6 +223,10 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
+      - name: set the nightly version
+        if: needs.meta.outputs.nightly == 'true'
+        shell: pwsh
+        run: node packaging/scripts/set-version.mjs $env:VERSION
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
@@ -260,6 +307,7 @@ jobs:
 
   linux:
     needs: meta
+    if: needs.meta.outputs.skip != 'true'
     name: linux (${{ matrix.arch }})
     strategy:
       fail-fast: false
@@ -281,6 +329,9 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
+      - name: set the nightly version
+        if: needs.meta.outputs.nightly == 'true'
+        run: node packaging/scripts/set-version.mjs "$VERSION"
       - name: packages
         run: sudo apt-get update && sudo apt-get install -y build-essential pkg-config libglib2.0-dev libgtk-4-dev libwebkitgtk-6.0-dev
       - name: build
@@ -293,8 +344,16 @@ jobs:
         env:
           ORBWEAVE_ASSETS: dist
           ORBWEAVE_ASSETS_VERSION: ${{ needs.meta.outputs.version }}
+          ARCH: ${{ matrix.arch }}
         run: |
           node --test packaging/test/release-assets.test.mjs
+          if [ "$ARCH" = x64 ]; then
+            if [ ! -x /home/linuxbrew/.linuxbrew/bin/brew ]; then
+              NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+            fi
+            eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+            ORBWEAVE_BREW_CASK=1 node --test packaging/test/brew-cask.test.mjs
+          fi
           rm -f dist/SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
@@ -333,15 +392,37 @@ jobs:
           mkdir -p context/linux-${{ matrix.arch }}
           cp "assets/orbweave-$VERSION-${{ matrix.asset }}" context/linux-${{ matrix.arch }}/orbweave
           chmod 755 context/linux-${{ matrix.arch }}/orbweave
+          cp packaging/docker/vnc.sh context/vnc.sh
       - uses: docker/setup-buildx-action@v3
-      - name: build
+      - name: build and test the latest, full and vnc images
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
-          docker buildx build --load --platform linux/${{ matrix.arch }} \
-            --build-arg VERSION="$VERSION" \
-            --file packaging/docker/Dockerfile --tag orbweave:test context
-          docker run --rm orbweave:test --version
-          docker run --rm --entrypoint sh orbweave:test -c 'id -u && command -v Xvfb && test -w /data'
-          docker image ls orbweave:test
+          for variant in latest full vnc; do
+            docker buildx build --load --platform "linux/$ARCH" --target "$variant" \
+              --build-arg VERSION="$VERSION" \
+              --file packaging/docker/Dockerfile --tag "orbweave:$variant" context
+          done
+          docker image ls orbweave
+          docker run --rm orbweave:latest --version
+          docker run --rm --entrypoint sh orbweave:latest -c 'test "$(id -u)" = 10001 && command -v Xvfb && test -w /data && for font in DejaVuSans.ttf LiberationSans-Regular.ttf NotoColorEmoji.ttf; do test -n "$(find /usr/share/fonts -name "$font")" || exit 1; done'
+          test "$(docker inspect --format '{{json .Config.Cmd}}' orbweave:latest)" = '["serve","--headless"]'
+          test "$(docker inspect --format '{{json .Config.Healthcheck.Test}}' orbweave:latest)" = '["CMD","/usr/local/bin/orbweave","health","--local"]'
+          docker run --rm --entrypoint sh orbweave:full -c 'test -n "$(find /usr/share/fonts -name "NotoSansCJK-Regular.ttc")"'
+          status=0
+          docker run --rm orbweave:vnc --version || status=$?
+          test "$status" -eq 2
+          docker run -d --name vnc -p 127.0.0.1:6080:6080 -e ORBWEAVE_VNC_PASSWORD=ci-only --entrypoint sh orbweave:vnc -c '/usr/local/bin/orbweave-vnc --version && sleep 60'
+          for _ in $(seq 1 30); do
+            curl -fsS -o /dev/null http://127.0.0.1:6080/vnc.html && break
+            sleep 1
+          done
+          curl -fsS -o /dev/null http://127.0.0.1:6080/vnc.html
+          docker logs vnc
+          docker rm -f vnc
+          size=$(docker save orbweave:latest | gzip -6 | wc -c)
+          echo "orbweave:latest is $((size / 1048576)) MiB compressed ($ARCH)" | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$size" -le $((250 * 1048576))
       - uses: docker/login-action@v3
         if: needs.meta.outputs.publish == 'true'
         with:
@@ -350,25 +431,55 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: push by digest
         if: needs.meta.outputs.publish == 'true'
-        id: push
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
-          docker buildx build --platform linux/${{ matrix.arch }} \
-            --build-arg VERSION="$VERSION" \
-            --file packaging/docker/Dockerfile \
-            --output "type=image,name=$IMAGE,push-by-digest=true,name-canonical=true,push=true" \
-            --metadata-file metadata.json context
-          digest=$(node -p "require('./metadata.json')['containerimage.digest']")
           mkdir -p digests
-          touch "digests/${digest#sha256:}"
+          for variant in latest full vnc; do
+            docker buildx build --platform "linux/$ARCH" --target "$variant" \
+              --build-arg VERSION="$VERSION" \
+              --file packaging/docker/Dockerfile \
+              --output "type=image,name=$IMAGE,push-by-digest=true,name-canonical=true,push=true" \
+              --metadata-file "metadata-$variant.json" context
+            digest=$(node -p "require('./metadata-$variant.json')['containerimage.digest']")
+            mkdir -p "digests/$variant"
+            touch "digests/$variant/${digest#sha256:}"
+          done
       - uses: actions/upload-artifact@v4
         if: needs.meta.outputs.publish == 'true'
         with:
           name: digest-${{ matrix.arch }}
-          path: digests/*
+          path: digests
+          if-no-files-found: error
+
+  ppa:
+    needs: meta
+    if: needs.meta.outputs.skip != 'true' && needs.meta.outputs.channel == 'stable'
+    name: ppa source packages
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends dpkg-dev debhelper
+      - name: build the source packages for every series
+        run: sh packaging/ppa/build-sources.sh "$VERSION" "$RUNNER_TEMP/ppa"
+      - name: build, install and remove the noble package offline
+        run: sh packaging/ppa/test-package.sh "$RUNNER_TEMP"/ppa/*~ubuntu24.04.dsc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ppa-sources
+          path: ${{ runner.temp }}/ppa
           if-no-files-found: error
 
   release:
-    needs: [meta, test, macos, windows, windows-arm64-smoke, linux, docker]
+    needs: [meta, test, macos, windows, windows-arm64-smoke, linux, docker, ppa]
+    if: ${{ !cancelled() && needs.meta.outputs.skip != 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -420,12 +531,61 @@ jobs:
         if: needs.meta.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          NIGHTLY: ${{ needs.meta.outputs.nightly }}
         run: |
-          set -- --verify-tag --title "orbweave $VERSION" --notes-file channels/notes.md --generate-notes
+          if [ "$NIGHTLY" = true ]; then
+            set -- --target "$GITHUB_SHA" --title "orbweave $VERSION" --notes-file channels/notes.md --generate-notes
+          else
+            set -- --verify-tag --title "orbweave $VERSION" --notes-file channels/notes.md --generate-notes
+          fi
           if [ "$CHANNEL" != stable ]; then
             set -- "$@" --prerelease --latest=false
           fi
           gh release create "$TAG" "$@" dist/*
+
+  ppa-upload:
+    needs: [meta, release, ppa]
+    if: needs.meta.outputs.publish == 'true' && needs.meta.outputs.channel == 'stable'
+    runs-on: ubuntu-24.04
+    env:
+      LAUNCHPAD_SIGNING_KEY: ${{ secrets.LAUNCHPAD_SIGNING_KEY }}
+    steps:
+      - name: skip without a signing key
+        if: env.LAUNCHPAD_SIGNING_KEY == ''
+        run: echo "LAUNCHPAD_SIGNING_KEY is not set; the PPA sources are attached to the workflow run but not uploaded" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/download-artifact@v4
+        if: env.LAUNCHPAD_SIGNING_KEY != ''
+        with:
+          name: ppa-sources
+          path: ppa
+      - name: sign and upload to ppa:pulkitxm/orbweave
+        if: env.LAUNCHPAD_SIGNING_KEY != ''
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends devscripts dput
+          export GNUPGHOME="$RUNNER_TEMP/launchpad-gpg"
+          install -d -m 700 "$GNUPGHOME"
+          printf '%s\n' "$LAUNCHPAD_SIGNING_KEY" | gpg --batch --import
+          fingerprint=$(gpg --batch --with-colons --list-secret-keys | awk -F: '/^fpr/ { print $10; exit }')
+          failed=0
+          for changes in ppa/*_source.changes; do
+            debsign --no-re-sign -k"$fingerprint" "$changes"
+            uploaded=false
+            for attempt in 1 2 3; do
+              if dput --unchecked --force ppa:pulkitxm/orbweave "$changes"; then
+                uploaded=true
+                break
+              fi
+              sleep $((attempt * 60))
+            done
+            if [ "$uploaded" = false ]; then
+              echo "::error::could not upload ${changes##*/}"
+              failed=1
+            fi
+            sleep 30
+          done
+          rm -rf "$GNUPGHOME"
+          exit "$failed"
 
   update-manifest:
     needs: [meta, release]
@@ -464,17 +624,24 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: tag the multi-arch image
+      - name: tag the multi-arch images
         run: |
-          set -- --tag "$IMAGE:$VERSION" --tag "$IMAGE:$CHANNEL"
-          if [ "$CHANNEL" = stable ]; then
-            set -- "$@" --tag "$IMAGE:latest"
-          fi
-          for digest in digests/*; do
-            set -- "$@" "$IMAGE@sha256:$(basename "$digest")"
+          for variant in latest full vnc; do
+            if [ "$variant" = latest ]; then
+              suffix=
+            else
+              suffix="-$variant"
+            fi
+            set -- --tag "$IMAGE:$VERSION$suffix" --tag "$IMAGE:$CHANNEL$suffix"
+            if [ "$CHANNEL" = stable ]; then
+              set -- "$@" --tag "$IMAGE:$variant"
+            fi
+            for digest in digests/"$variant"/*; do
+              set -- "$@" "$IMAGE@sha256:$(basename "$digest")"
+            done
+            docker buildx imagetools create "$@"
+            docker buildx imagetools inspect "$IMAGE:$VERSION$suffix"
           done
-          docker buildx imagetools create "$@"
-          docker buildx imagetools inspect "$IMAGE:$VERSION"
 
   homebrew:
     needs: [meta, release]
@@ -658,30 +825,86 @@ jobs:
           git push origin HEAD:master
 
   snap:
-    needs: [meta, release]
+    needs: [meta, linux]
+    name: snap (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            os: ubuntu-24.04
+          - arch: arm64
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: assets-linux-${{ matrix.arch }}
+          path: assets
+      - name: project from the built tarball
+        run: |
+          mkdir -p snapbuild/snap
+          sed -e "s/@VERSION@/$VERSION/g" -e "s|https://github.com/pulkitxm/orbweave/releases/download/v$VERSION/||" \
+            packaging/snap/snapcraft.yaml > snapbuild/snap/snapcraft.yaml
+          cp "assets/orbweave-$VERSION-linux-$ARCH.tar.gz" snapbuild/
+          cat snapbuild/snap/snapcraft.yaml
+      - uses: snapcore/action-build@v1
+        id: snap
+        with:
+          path: snapbuild
+      - name: install and run the snap
+        env:
+          SNAP_FILE: ${{ steps.snap.outputs.snap }}
+        run: |
+          sudo snap install core24 gnome-46-2404 gtk-common-themes
+          sudo snap install --dangerous "$SNAP_FILE"
+          snap run orbweave --version | tee version.txt
+          grep -F "$VERSION" version.txt
+          snap info --verbose "$SNAP_FILE" | grep -E '^(name|version|confinement):'
+          test -s /var/lib/snapd/desktop/applications/orbweave_orbweave.desktop
+          snap connections orbweave
+          sudo snap remove orbweave
+          mkdir -p snaps
+          mv "$SNAP_FILE" snaps/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: snap-${{ matrix.arch }}
+          path: snaps/*.snap
+          if-no-files-found: error
+
+  snap-publish:
+    needs: [meta, release, snap]
     if: needs.meta.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     env:
       SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
+      CHANNEL: ${{ needs.meta.outputs.channel }}
     steps:
       - name: skip without store credentials
         if: env.SNAPCRAFT_STORE_CREDENTIALS == ''
-        run: echo "SNAPCRAFT_STORE_CREDENTIALS is not set; the snap is not built" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: echo "SNAPCRAFT_STORE_CREDENTIALS is not set; the snaps are attached to the workflow run but not uploaded" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/download-artifact@v4
         if: env.SNAPCRAFT_STORE_CREDENTIALS != ''
         with:
-          name: release
-          path: release
-      - uses: snapcore/action-build@v1
+          pattern: snap-*
+          path: snaps
+          merge-multiple: true
+      - name: upload to the Snap Store
         if: env.SNAPCRAFT_STORE_CREDENTIALS != ''
-        id: snap
-        with:
-          path: release/channels
-      - uses: snapcore/action-publish@v1
-        if: env.SNAPCRAFT_STORE_CREDENTIALS != ''
-        with:
-          snap: ${{ steps.snap.outputs.snap }}
-          release: ${{ needs.meta.outputs.channel == 'stable' && 'stable' || needs.meta.outputs.channel == 'beta' && 'beta' || 'edge' }}
+        run: |
+          sudo snap install snapcraft --classic
+          case "$CHANNEL" in
+            stable) release=stable ;;
+            beta) release=beta ;;
+            *) release=edge ;;
+          esac
+          for snap in snaps/*.snap; do
+            snapcraft upload --release="$release" "$snap"
+          done
 
   npm:
     needs: [meta, release]

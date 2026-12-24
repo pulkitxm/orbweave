@@ -4,9 +4,11 @@ One tag builds every artifact once, publishes one GitHub Release, and fans out t
 
 ## Cutting a release
 
-1. Set `version` under `[workspace.package]` in `Cargo.toml`, `packages/npm/package.json` and `packages/pypi/pyproject.toml` (PEP 440 form: `0.2.0b1` for `0.2.0-beta.1`, `0.2.0.dev20261224` for `0.2.0-nightly.20261224`). `packaging/test/render.test.mjs` fails when they disagree.
+1. Run `node packaging/scripts/set-version.mjs <version>`. It sets `version` under `[workspace.package]` and on every `orbweave-*` path dependency in `Cargo.toml`, the workspace packages in `Cargo.lock`, `packages/npm/package.json` and `packages/pypi/pyproject.toml` (PEP 440 form: `0.2.0b1` for `0.2.0-beta.1`, `0.2.0.dev20261224` for `0.2.0-nightly.20261224`). `packaging/test/render.test.mjs` fails when they disagree.
 2. Merge to `main`, then push the tag `v<version>` on that commit. The `meta` job refuses a tag that does not match `Cargo.toml`.
 3. Tags without a prerelease part go to `stable`; `-beta.N` to `beta`; `-nightly.N` to `nightly` (GitHub prerelease, not marked latest).
+
+Nightlies need no tag. `release.yml` runs every day at 02:40 UTC on `main`. When `main` moved since the newest `v*-nightly.*` tag, it builds `<workspace version>-nightly.<YYYYMMDD>` (the version is set in each build job with `set-version.mjs`, nothing is committed), creates the tag on that commit with the GitHub Release, and publishes to the nightly channel: the update manifest, npm `nightly`, a PyPI `.dev` release, the snap `edge` channel and the `nightly` Docker tags. Run the workflow by hand with `nightly` checked to publish one at once; a second run on the same day does nothing.
 
 The same workflow runs on pull requests that touch packaging and on `workflow_dispatch`. Those runs build, bundle, install and test every artifact but publish nothing.
 
@@ -50,12 +52,13 @@ When a Developer ID exists, set `MACOS_SIGN_IDENTITY` for the bundle step (the s
 | `WINGET_GITHUB_TOKEN` | secret, classic token with `public_repo` | `winget` | manifests are validated and attached to the release for manual submission |
 | `CHOCOLATEY_API_KEY` | secret | `chocolatey` | the package is packed and installed from the release but not pushed |
 | `AUR_SSH_PRIVATE_KEY` | secret, key registered on the AUR account that owns `orbweave-bin` | `aur` | the PKGBUILD is checked with `makepkg --verifysource` but not pushed |
-| `SNAPCRAFT_STORE_CREDENTIALS` | secret from `snapcraft export-login` | `snap` | the snap is not built |
+| `SNAPCRAFT_STORE_CREDENTIALS` | secret from `snapcraft export-login` | `snap-publish` | the snaps are built, installed and run, and stay on the workflow run as `snap-x64` and `snap-arm64` |
 | `NPM_TOKEN` | secret, automation token for the `@pulkitxm` scope | `npm` | skipped |
 | `PYPI_API_TOKEN` | secret, token for the `orbweave` project | `pypi` | skipped |
 | `CARGO_REGISTRY_TOKEN` | secret | `crates` | skipped |
+| `LAUNCHPAD_SIGNING_KEY` | secret, ASCII-armored OpenPGP private key without a passphrase, registered on the Launchpad account that owns `ppa:pulkitxm/orbweave` | `ppa-upload` | the source packages are built, the noble package is built offline, installed and removed, and the sources stay on the workflow run as `ppa-sources` |
 
-Docker images push to `ghcr.io/pulkitxm/orbweave` with `GITHUB_TOKEN`; tags are `<version>`, `<channel>` and, for stable, `latest`.
+Docker images push to `ghcr.io/pulkitxm/orbweave` with `GITHUB_TOKEN`. `packaging/docker/Dockerfile` has three targets: `latest` (Liberation, DejaVu and emoji fonts), `full` (adds Noto with CJK) and `vnc` (adds a view-only VNC server and web viewer on port 6080, started by `packaging/docker/vnc.sh`). Tags are `<version>`, `<channel>` and, for stable, `latest`, with `-full` and `-vnc` suffixes for the other targets (`full` and `vnc` for stable). The `docker` job fails when `latest` is over 250 MiB compressed.
 
 ## Channels
 
@@ -68,10 +71,11 @@ Docker images push to `ghcr.io/pulkitxm/orbweave` with `GITHUB_TOKEN`; tags are 
 | winget (`Pulkitxm.Orbweave`) | MSI manifests submitted with `wingetcreate submit`; see below |
 | Chocolatey | portable zip with a shim and a Start menu shortcut, pushed to the community repository |
 | AUR (`orbweave-bin`) | `PKGBUILD` and `.SRCINFO` pushed to `aur.archlinux.org/orbweave-bin.git` |
-| Snap | strict confinement on `core24` with the `gnome` extension, from the Linux tarballs |
+| Snap | strict confinement on `core24` with the `gnome` extension, built per architecture from the Linux tarballs by the `snap` job and uploaded by `snap-publish` (`stable`, `beta`, or `edge` for nightlies) |
 | npm (`@pulkitxm/orbweave`) | dependency-free wrapper that downloads the release binary on first run; `latest`, `beta` and `nightly` dist tags |
 | PyPI (`orbweave`) | dependency-free wrapper for `uvx orbweave` and `pipx install orbweave` |
 | crates.io | `cargo publish --workspace` publishes every library crate in dependency order, then `orbweave`; `[package.metadata.binstall]` points `cargo binstall` at the release archives |
+| Ubuntu PPA (`ppa:pulkitxm/orbweave`) | stable only: `packaging/ppa/build-sources.sh` vendors the crates into one orig tarball and writes a source package per series (noble, resolute, stonking, tenacious, each with `cargo-1.97`); Launchpad builds amd64 and arm64 offline. The deb installs `/usr/bin/orbweave`, the desktop file, metainfo and icons, registers the `x-www-browser` and `gnome-www-browser` alternatives and is built with `ORBWEAVE_INSTALL_SOURCE=apt` |
 | Docker | `packaging/docker/Dockerfile`, built natively per architecture from the Linux binaries and merged into one manifest |
 | Nix | `flake.nix` builds from source: `nix profile install github:pulkitxm/orbweave` |
 | mise, ubi | read GitHub Releases directly, see below |
@@ -87,6 +91,10 @@ wingetcreate submit --token <token> winget
 ```
 
 Later versions go through the same job. The MSI `ProductCode` is derived from the version and architecture (`render.mjs product-code`), so the manifest can name it without opening the MSI.
+
+### First PPA upload
+
+Create the PPA `orbweave` on the Launchpad account `pulkitxm`, add the signing key's fingerprint to that account, and enable amd64 and arm64 in the PPA's settings. Set `LAUNCHPAD_SIGNING_KEY` and rerun `ppa-upload`. To upload by hand, download the `ppa-sources` artifact, then run `debsign` and `dput ppa:pulkitxm/orbweave <file>_source.changes` for each series.
 
 ### First AUR and Chocolatey uploads
 
@@ -118,6 +126,11 @@ On Linux arm64 use `linux-arm64.tar.gz`; on Windows use `windows-x64.zip` or `wi
 | The Docker image runs as an unprivileged user with Xvfb | `docker` job |
 | `makepkg --printsrcinfo` matches the rendered `.SRCINFO` and the sources verify | `aur` job |
 | `nix flake check` and `nix build` | `nix.yml` |
+| The snap builds from the Linux tarball on x64 and arm64, installs with strict confinement, runs and lists its desktop file | `snap` job |
+| A nightly version keeps `Cargo.lock` valid, and `set-version.mjs` edits only version fields | `packaging/test/set-version.test.mjs` and the `test` job |
+| The PPA sources build for every series, and the noble package builds offline from them, installs, runs and removes cleanly | `ppa` job (`packaging/ppa/test-package.sh`) |
+| The Homebrew cask installs the built app (macOS) and tarball (Linux x64) from a local tap, links `orbweave`, and only the macOS cask is marked `auto_updates` | `packaging/test/brew-cask.test.mjs`, run by the `macos` and `linux` jobs |
+| The `latest`, `full` and `vnc` images: user, fonts, command, health check, the VNC password requirement and web viewer, and the size ceiling | `docker` job |
 
 Run the local ones with:
 
