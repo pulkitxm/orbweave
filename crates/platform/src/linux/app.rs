@@ -28,7 +28,7 @@ use super::menu;
 use super::private::private_dir;
 use super::runtime;
 use super::webview::{self, Build, WebViewEntry, load_address, world_name, world_ptr};
-use super::window::{self, HostParts, WindowParts};
+use super::window::{self, HostMode, HostParts, WindowParts};
 use crate::script::{chrome_receive, eval_body};
 use crate::types::{
     Cookie, Event, HostId, Image, Key, Menu, Modifiers, Parent, Rect, Reply, Store, WebViewId, WebViewOptions, WindowId, WindowOptions,
@@ -155,7 +155,21 @@ impl App {
         let mut parts = window::build_window(id, &options);
         parts.shortcuts = Some(menu::install(parts.window, &self.menus));
         self.windows.insert(id, parts);
+        self.dock_hosts();
         id
+    }
+
+    fn stage(&self) -> Option<(WindowId, Ptr)> {
+        self.windows.iter().min_by_key(|(id, _)| **id).map(|(id, parts)| (*id, parts.content))
+    }
+
+    fn dock_hosts(&mut self) {
+        let Some((window, stage)) = self.stage() else {
+            return;
+        };
+        for host in self.hosts.values_mut() {
+            host.dock(window, stage);
+        }
     }
 
     pub fn close_window(&mut self, id: WindowId) {
@@ -164,9 +178,15 @@ impl App {
         for child in children {
             self.destroy_webview(child);
         }
+        for host in self.hosts.values_mut() {
+            if host.mode == HostMode::Docked(id) {
+                host.undock();
+            }
+        }
         if let Some(parts) = self.windows.remove(&id) {
             parts.destroy(id);
         }
+        self.dock_hosts();
     }
 
     pub fn window_size(&self, id: WindowId) -> (f64, f64) {
@@ -221,6 +241,7 @@ impl App {
     pub fn create_host(&mut self, width: f64, height: f64) -> HostId {
         let id = HostId(self.allocate());
         self.hosts.insert(id, window::build_host(width, height));
+        self.dock_hosts();
         id
     }
 

@@ -2,15 +2,20 @@ use std::ffi::c_int;
 
 use super::address::headless;
 use super::ffi::{
-    FALSE, Ptr, TRUE, connect, cstring, disconnect_data, gtk_widget_get_height, gtk_widget_get_width, gtk_widget_set_size_request,
-    gtk_widget_set_visible, gtk_window_destroy, gtk_window_is_active, gtk_window_new, gtk_window_present, gtk_window_set_child,
-    gtk_window_set_decorated, gtk_window_set_default_size, gtk_window_set_title,
+    FALSE, GValue, Ptr, TRUE, connect, cstring, disconnect_data, g_object_ref, g_object_unref, g_value_init, g_value_set_boolean,
+    g_value_unset, gtk_accessible_update_state_value, gtk_widget_get_height, gtk_widget_get_width, gtk_widget_insert_after,
+    gtk_widget_queue_allocate, gtk_widget_set_can_focus, gtk_widget_set_can_target, gtk_widget_set_opacity, gtk_widget_set_size_request,
+    gtk_widget_set_visible, gtk_widget_unparent, gtk_window_destroy, gtk_window_is_active, gtk_window_new, gtk_window_present,
+    gtk_window_set_child, gtk_window_set_decorated, gtk_window_set_default_size, gtk_window_set_title,
 };
 use super::layout::{self, pixels};
 use super::runtime;
-use crate::types::{Event, WindowId, WindowOptions};
+use crate::types::{Event, Rect, WindowId, WindowOptions};
 
 const DEFAULT_SIZE: (f64, f64) = (1280.0, 800.0);
+const STAGE_OPACITY: f64 = 1.0 / 255.0;
+const TYPE_BOOLEAN: usize = 5 << 2;
+const ACCESSIBLE_STATE_HIDDEN: c_int = 4;
 pub(crate) const HEADLESS_VARIABLE: &str = "ORBWEAVE_HEADLESS";
 
 pub(crate) struct WindowParts {
@@ -20,11 +25,18 @@ pub(crate) struct WindowParts {
     pub shortcuts: Option<Ptr>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HostMode {
+    Detached,
+    Mapped,
+    Docked(WindowId),
+}
+
 pub(crate) struct HostParts {
-    pub _window: Ptr,
+    pub window: Ptr,
     pub content: Ptr,
     pub size: (f64, f64),
-    pub mapped: bool,
+    pub mode: HostMode,
 }
 
 fn window_data(id: WindowId) -> Ptr {
@@ -81,6 +93,23 @@ pub(crate) fn headless_hosts() -> bool {
     headless(std::env::var(HEADLESS_VARIABLE).ok().as_deref())
 }
 
+unsafe extern "C" fn on_host_close_request(_window: Ptr, _data: Ptr) -> c_int {
+    TRUE
+}
+
+fn hide_stage(content: Ptr) {
+    let mut hidden = GValue::zeroed();
+    unsafe {
+        gtk_widget_set_can_target(content, FALSE);
+        gtk_widget_set_can_focus(content, FALSE);
+        gtk_widget_set_opacity(content, STAGE_OPACITY);
+        g_value_init(&mut hidden, TYPE_BOOLEAN);
+        g_value_set_boolean(&mut hidden, TRUE);
+        gtk_accessible_update_state_value(content, 1, &ACCESSIBLE_STATE_HIDDEN, &hidden);
+        g_value_unset(&mut hidden);
+    }
+}
+
 pub(crate) fn build_host(width: f64, height: f64) -> HostParts {
     let window = unsafe { gtk_window_new() };
     let content = layout::container();
@@ -91,9 +120,11 @@ pub(crate) fn build_host(width: f64, height: f64) -> HostParts {
         gtk_window_set_default_size(window, pixels(width), pixels(height));
         gtk_window_set_child(window, content);
     }
-    let mapped = headless_hosts();
-    let host = HostParts { _window: window, content, size: (width, height), mapped };
-    if mapped {
+    hide_stage(content);
+    connect(window, c"close-request", on_host_close_request as Ptr, std::ptr::null_mut());
+    let mode = if headless_hosts() { HostMode::Mapped } else { HostMode::Detached };
+    let host = HostParts { window, content, size: (width, height), mode };
+    if mode == HostMode::Mapped {
         unsafe { gtk_widget_set_visible(window, TRUE) };
     } else {
         host.refresh();
@@ -103,8 +134,39 @@ pub(crate) fn build_host(width: f64, height: f64) -> HostParts {
 
 impl HostParts {
     pub(crate) fn refresh(&self) {
-        if !self.mapped {
-            layout::allocate_detached(self.content, self.size.0, self.size.1);
+        match self.mode {
+            HostMode::Detached => layout::allocate_detached(self.content, self.size.0, self.size.1),
+            HostMode::Docked(_) => unsafe { gtk_widget_queue_allocate(self.content) },
+            HostMode::Mapped => {}
         }
+    }
+
+    pub(crate) fn dock(&mut self, window: WindowId, stage: Ptr) {
+        if self.mode != HostMode::Detached {
+            return;
+        }
+        unsafe {
+            g_object_ref(self.content);
+            gtk_window_set_child(self.window, std::ptr::null_mut());
+            gtk_widget_insert_after(self.content, stage, std::ptr::null_mut());
+            g_object_unref(self.content);
+        }
+        layout::set_frame(self.content, Rect::new(0.0, 0.0, self.size.0, self.size.1));
+        self.mode = HostMode::Docked(window);
+    }
+
+    pub(crate) fn undock(&mut self) {
+        if !matches!(self.mode, HostMode::Docked(_)) {
+            return;
+        }
+        layout::forget(self.content);
+        unsafe {
+            g_object_ref(self.content);
+            gtk_widget_unparent(self.content);
+            gtk_window_set_child(self.window, self.content);
+            g_object_unref(self.content);
+        }
+        self.mode = HostMode::Detached;
+        self.refresh();
     }
 }

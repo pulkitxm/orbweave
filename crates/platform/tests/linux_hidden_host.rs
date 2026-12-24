@@ -123,7 +123,6 @@ mod scenario {
     }
 
     fn setup(app: &mut App) {
-        let window = app.create_window(WindowOptions { title: "orbweave hidden host test".into(), frame: None, min_size: (400.0, 300.0) });
         let host = app.create_host(HOST_SIZE.0, HOST_SIZE.1);
         let page = app.create_webview(WebViewOptions {
             parent: Parent::Host(host),
@@ -136,7 +135,6 @@ mod scenario {
             user_agent: None,
         });
         STATE.with_borrow_mut(|state| {
-            state.window = Some(window);
             state.host = Some(host);
             state.page = Some(page);
         });
@@ -144,34 +142,32 @@ mod scenario {
         next(app);
     }
 
+    fn open_window(app: &mut App, title: &str) -> WindowId {
+        let window = app.create_window(WindowOptions { title: title.into(), frame: None, min_size: (400.0, 300.0) });
+        STATE.with_borrow_mut(|state| state.window = Some(window));
+        window
+    }
+
+    fn window() -> WindowId {
+        STATE.with_borrow(|state| state.window).unwrap_or_else(|| fail("window missing"))
+    }
+
+    const FRAME_PROBE: &str = "return await Promise.race([new Promise((r) => requestAnimationFrame(() => r(\"frame\"))), new Promise((r) => setTimeout(() => r(\"no frame\"), 1000))]);";
+    const TIMER_PROBE: &str = "const start = performance.now(); await new Promise((r) => { let n = 0; const tick = () => { n += 1; if (n < 20) setTimeout(tick, 10); else r(); }; tick(); }); return performance.now() - start < 3000 ? \"full rate\" : \"throttled\";";
+
     fn queue_steps() {
-        step("page loads in a hidden host", |app| wait_for_load(app, Instant::now()));
-        step("hidden host lays out at the host size", |app| {
-            eventually(app, World::Page, "return [innerWidth, innerHeight];", "[640,400]", "hidden viewport");
+        step("page loads in a detached host", |app| wait_for_load(app, Instant::now()));
+        step("detached host lays out at the host size", |app| {
+            eventually(app, World::Page, "return [innerWidth, innerHeight];", "[640,400]", "detached viewport");
         });
-        step("hidden host pages are not visible to the user", |app| {
-            eventually(app, World::Page, "return document.visibilityState;", "hidden", "hidden visibility");
+        step("without a window the host page is hidden", |app| {
+            eventually(app, World::Page, "return document.visibilityState;", "hidden", "detached visibility");
         });
-        step("agent world runs timers in the hidden host", |app| {
+        step("agent world runs timers in a detached host", |app| {
             eventually(app, World::Agent, "await new Promise((r) => setTimeout(r, 10)); return document.title;", "Hidden", "agent timer");
         });
-        step("snapshot of a hidden host view", |app| {
-            app.snapshot(
-                page(),
-                None,
-                Box::new(|app, result| {
-                    let image = result.unwrap_or_else(|error| fail(&format!("snapshot: {error}")));
-                    let scale = f64::from(image.width) / HOST_SIZE.0;
-                    check(
-                        scale >= 1.0 && f64::from(image.height) == HOST_SIZE.1 * scale,
-                        &format!("snapshot {}x{}", image.width, image.height),
-                    );
-                    check(image.png.starts_with(b"\x89PNG"), "PNG data");
-                    next(app);
-                }),
-            );
-        });
-        step("find in a hidden host view", |app| {
+        step("snapshot of a detached host view", |app| snapshot_check(app, HOST_SIZE));
+        step("find in a detached host view", |app| {
             app.find(
                 page(),
                 "find target",
@@ -182,20 +178,74 @@ mod scenario {
                 }),
             );
         });
-        step("set_frame resizes a hidden view", |app| {
+        step("a window docks the host on its invisible stage", |app| {
+            open_window(app, "orbweave hidden host test");
+            eventually(app, World::Page, "return document.visibilityState;", "visible", "docked visibility");
+        });
+        step("docked host keeps the host size", |app| {
+            eventually(app, World::Page, "return [innerWidth, innerHeight];", "[640,400]", "docked viewport");
+        });
+        step("animation frames run in the docked host", |app| {
+            eventually(app, World::Page, FRAME_PROBE, "frame", "docked animation frame");
+        });
+        step("page timers run at full rate in the docked host", |app| {
+            eventually(app, World::Page, TIMER_PROBE, "full rate", "docked timers");
+        });
+        step("snapshot of a docked host view", |app| snapshot_check(app, HOST_SIZE));
+        step("agent pages cannot take the user's window fullscreen", |app| {
+            eventually(
+                app,
+                World::Page,
+                "document.documentElement.requestFullscreen().catch(() => {}); await new Promise((r) => setTimeout(r, 500)); return [document.fullscreenElement === null, innerWidth];",
+                "[true,640]",
+                "hosted fullscreen refused",
+            );
+        });
+        step("set_frame resizes a docked view", |app| {
             app.set_frame(page(), Rect::new(0.0, 0.0, 500.0, 300.0));
             eventually(app, World::Page, "return [innerWidth, innerHeight];", "[500,300]", "resized viewport");
         });
-        step("moving into a window makes the page visible", |app| {
-            let window = STATE.with_borrow(|state| state.window).unwrap_or_else(|| fail("window missing"));
-            app.reparent(page(), Parent::Window(window));
-            eventually(app, World::Page, "return document.visibilityState;", "visible", "visible in window");
+        step("moving into the window keeps the page visible", |app| {
+            app.reparent(page(), Parent::Window(window()));
+            eventually(app, World::Page, "return [document.visibilityState, innerWidth];", "[\"visible\",500]", "visible in window");
         });
-        step("moving back hides the page again", |app| {
+        step("moving back keeps it rendering on the stage", |app| {
             let host = STATE.with_borrow(|state| state.host).unwrap_or_else(|| fail("host missing"));
             app.reparent(page(), Parent::Host(host));
-            eventually(app, World::Page, "return [document.visibilityState, innerWidth];", "[\"hidden\",500]", "hidden after return");
+            eventually(app, World::Page, "return [document.visibilityState, innerWidth];", "[\"visible\",500]", "visible after return");
         });
+        step("closing the window detaches the host and keeps the page", |app| {
+            app.close_window(window());
+            eventually(app, World::Page, "return [document.visibilityState, document.title];", "[\"hidden\",\"Hidden\"]", "detached again");
+        });
+        step("a new window docks the host again", |app| {
+            open_window(app, "orbweave second window");
+            eventually(app, World::Page, "return [document.visibilityState, innerWidth];", "[\"visible\",500]", "docked again");
+        });
+        step("animation frames run after docking again", |app| {
+            eventually(app, World::Page, FRAME_PROBE, "frame", "animation frame after docking again");
+        });
+        step("destroying the hosted view", |app| {
+            let page = page();
+            app.destroy_webview(page);
+            check(app.url(page).is_none(), "hosted view is gone");
+            app.close_window(window());
+            next(app);
+        });
+    }
+
+    fn snapshot_check(app: &mut App, size: (f64, f64)) {
+        app.snapshot(
+            page(),
+            None,
+            Box::new(move |app, result| {
+                let image = result.unwrap_or_else(|error| fail(&format!("snapshot: {error}")));
+                let scale = f64::from(image.width) / size.0;
+                check(scale >= 1.0 && f64::from(image.height) == size.1 * scale, &format!("snapshot {}x{}", image.width, image.height));
+                check(image.png.starts_with(b"\x89PNG"), "PNG data");
+                next(app);
+            }),
+        );
     }
 
     fn wait_for_load(app: &mut App, started: Instant) {
