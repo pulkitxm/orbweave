@@ -77,10 +77,15 @@ fn is_word(text: &str, extra: char) -> bool {
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == extra || c == '_')
 }
 
+fn is_param_name(text: &str) -> bool {
+    let mut chars = text.chars();
+    chars.next().is_some_and(|c| c.is_ascii_lowercase()) && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
 fn check_text(report: &mut Report, registry: &Registry, spec: &CommandSpec) {
     let segments: Vec<&str> = spec.id.split('.').collect();
-    if segments.len() < 2 || !segments.iter().all(|segment| is_word(segment, '-')) {
-        report.add(spec.id, "id must be dotted lowercase words such as tab.open");
+    if !segments.iter().all(|segment| is_word(segment, '-')) {
+        report.add(spec.id, "id must be dotted lowercase words such as tab.open or snapshot");
     }
     for (label, text) in [("title", spec.title), ("summary", spec.summary), ("when_to_use", spec.when_to_use), ("group", spec.group)] {
         if text.trim().is_empty() {
@@ -129,8 +134,8 @@ fn check_surfaces(report: &mut Report, spec: &CommandSpec) {
 fn check_params(report: &mut Report, spec: &CommandSpec) {
     let mut seen: Vec<String> = Vec::new();
     for field in &spec.params {
-        if !is_word(field.name, '_') {
-            report.add(spec.id, format!("parameter {} must be snake_case", field.name));
+        if !is_param_name(field.name) {
+            report.add(spec.id, format!("parameter {} must be camelCase or snake_case", field.name));
         }
         let flag = flag_name(field.name);
         if seen.contains(&flag) {
@@ -384,6 +389,16 @@ mod tests {
     }
 
     #[test]
+    fn single_word_ids_and_camel_case_parameters_are_allowed() {
+        let problems = problems_after(|spec| {
+            spec.id = "capture";
+            spec.params.push(Field::optional("waitUntil", "x", Shape::string()));
+        });
+        assert!(!problems.iter().any(|p| p.contains("id must be")), "{problems:?}");
+        assert!(!problems.iter().any(|p| p.contains("waitUntil")), "{problems:?}");
+    }
+
+    #[test]
     fn bad_ids_and_unregistered_groups() {
         let problems = problems_after(|spec| {
             spec.id = "Capture";
@@ -452,7 +467,7 @@ mod tests {
             spec.params.push(both);
             spec.params.push(Field::optional("no_full_page", "Clash", Shape::string()));
         });
-        assert!(has(&problems, "parameter Bad must be snake_case"));
+        assert!(has(&problems, "parameter Bad must be camelCase or snake_case"));
         assert!(has(&problems, "parameter help collides with the built-in --help"));
         assert!(has(&problems, "parameter format is declared twice"));
         assert!(has(&problems, "parameter silent has no description"));

@@ -52,7 +52,20 @@ where
 }
 
 pub fn flag_name(field: &str) -> String {
-    field.replace('_', "-")
+    let mut out = String::with_capacity(field.len() + 4);
+    for (index, c) in field.chars().enumerate() {
+        if c == '_' {
+            out.push('-');
+        } else if c.is_ascii_uppercase() {
+            if index > 0 && !out.ends_with('-') {
+                out.push('-');
+            }
+            out.push(c.to_ascii_lowercase());
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 pub fn wrap(text: &str, indent: usize, width: usize) -> Vec<String> {
@@ -84,6 +97,14 @@ pub fn sentence(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flag_names_are_kebab_case() {
+        assert_eq!(flag_name("maxChars"), "max-chars");
+        assert_eq!(flag_name("fullPage"), "full-page");
+        assert_eq!(flag_name("wait_until"), "wait-until");
+        assert_eq!(flag_name("url"), "url");
+    }
 
     #[test]
     fn distance_counts_edits_and_transpositions() {
