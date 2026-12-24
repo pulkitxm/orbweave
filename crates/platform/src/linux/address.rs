@@ -16,6 +16,32 @@ pub(crate) fn origin_of(address: &str) -> String {
     format!("{}://{}", scheme.to_ascii_lowercase(), host.to_ascii_lowercase())
 }
 
+const LAUNCH_SCHEMES: [&str; 3] = ["http", "https", "file"];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum LaunchItem {
+    Url(String),
+    Path(String),
+}
+
+pub(crate) fn launch_items(args: impl IntoIterator<Item = String>, exists: impl Fn(&str) -> bool) -> Vec<LaunchItem> {
+    let mut items = Vec::new();
+    for arg in args {
+        if arg.starts_with('-') {
+            continue;
+        }
+        let scheme = arg.split_once(':').map(|(scheme, _)| scheme.to_ascii_lowercase());
+        if has_scheme(&arg) && scheme.as_deref().is_some_and(|scheme| LAUNCH_SCHEMES.contains(&scheme)) {
+            items.push(LaunchItem::Url(arg));
+        } else if !arg.is_empty() && exists(&arg) {
+            items.push(LaunchItem::Path(arg));
+        } else {
+            return Vec::new();
+        }
+    }
+    items
+}
+
 pub(crate) fn headless(value: Option<&str>) -> bool {
     value.is_some_and(|value| !value.is_empty() && value != "0" && !value.eq_ignore_ascii_case("false"))
 }
@@ -43,6 +69,24 @@ mod tests {
         assert_eq!(origin_of("file:///tmp/a.html"), "file://");
         assert_eq!(origin_of("about:blank"), "about:");
         assert_eq!(origin_of(""), "");
+    }
+
+    #[test]
+    fn launch_arguments_become_urls_only_when_every_one_is_openable() {
+        let exists = |path: &str| path == "notes.html" || path == "/tmp/page.html";
+        let args = |list: &[&str]| list.iter().map(|arg| (*arg).to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            launch_items(args(&["--new-window", "https://example.com/a", "notes.html", "FILE:///x"]), exists),
+            vec![
+                LaunchItem::Url("https://example.com/a".into()),
+                LaunchItem::Path("notes.html".into()),
+                LaunchItem::Url("FILE:///x".into())
+            ]
+        );
+        assert_eq!(launch_items(args(&["tab", "open", "https://example.com"]), exists), Vec::new());
+        assert_eq!(launch_items(args(&["javascript:alert(1)"]), exists), Vec::new());
+        assert_eq!(launch_items(args(&["missing.html"]), exists), Vec::new());
+        assert_eq!(launch_items(args(&[]), exists), Vec::new());
     }
 
     #[test]
