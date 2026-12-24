@@ -1,0 +1,30 @@
+pkgname=orbweave-bin
+pkgver=@PKGVER@
+pkgrel=1
+pkgdesc='Agent-first browser with Spaces'
+arch=('x86_64' 'aarch64')
+url='https://orbweave.pulkit.page'
+license=('MIT')
+depends=('gtk4' 'webkitgtk-6.0' 'glib-networking' 'hicolor-icon-theme')
+optdepends=('gst-plugins-good: audio and video playback'
+            'gst-plugins-bad: audio and video playback'
+            'gst-libav: H.264 video'
+            'xorg-server-xvfb: headless mode')
+provides=('orbweave')
+conflicts=('orbweave')
+options=('!strip' '!debug')
+_version=@VERSION@
+source_x86_64=("https://github.com/pulkitxm/orbweave/releases/download/v${_version}/orbweave-${_version}-linux-x64.tar.gz")
+source_aarch64=("https://github.com/pulkitxm/orbweave/releases/download/v${_version}/orbweave-${_version}-linux-arm64.tar.gz")
+sha256sums_x86_64=('@SHA_LINUX_X64_TAR@')
+sha256sums_aarch64=('@SHA_LINUX_ARM64_TAR@')
+
+package() {
+  local dir="orbweave-${_version}-linux-x64"
+  if [ "$CARCH" = aarch64 ]; then
+    dir="orbweave-${_version}-linux-arm64"
+  fi
+  install -Dm755 "$dir/bin/orbweave" "$pkgdir/usr/bin/orbweave"
+  cp -r --no-preserve=ownership "$dir/share" "$pkgdir/usr/"
+  install -Dm644 "$dir/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

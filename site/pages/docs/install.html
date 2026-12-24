@@ -3,7 +3,7 @@ description: Install orbweave on macOS, Windows or Linux with Homebrew, winget, 
 status: planned
 ---
 <div class="callout warn"><p><strong>Packages ship with the first release.</strong> orbweave is in development and none of the package channels on this page are published yet. The commands are the ones each channel will use. Until the first release, <a href="#build-from-source">build from source</a>.</p></div>
-<p>orbweave is a single binary that is the browser, the CLI and the MCP server. Every channel installs the same build. On macOS, channels that install apps (Homebrew, the shell script) install the signed <code>.app</code> and put the <code>orbweave</code> command on your <code>PATH</code>. Channels aimed at developers (npm, uv, Cargo, Nix, mise) install the binary only.</p>
+<p>orbweave is a single binary that is the browser, the CLI and the MCP server. Every channel installs the same build from the same GitHub Release. On macOS, channels that install apps (Homebrew, the shell script) install <code>Orbweave.app</code> and put the <code>orbweave</code> command on your <code>PATH</code>. Channels aimed at developers (npm, uv, Cargo, Nix, mise) install the binary only.</p>
 
 <h2>System requirements</h2>
 <table>
@@ -33,6 +33,15 @@ status: planned
 </tbody>
 </table>
 <p>When the bare binary is asked to open the browser and the <code>.app</code> is installed, it hands off to the app, so there is one browser identity per machine.</p>
+<p>The shell script installs <code>Orbweave.app</code> into <code>/Applications</code> (or <code>~/Applications</code> when that is not writable) and links <code>~/.local/bin/orbweave</code> to it. Pass <code>--version 0.2.0</code>, <code>--bin-dir</code> or <code>--app-dir</code> after <code>sh -s --</code> to change that.</p>
+<h3 id="first-launch">First launch on macOS</h3>
+<p>The app is signed ad hoc and not notarized yet, so macOS cannot verify its developer. Apps downloaded with a browser, the <code>.dmg</code> or Homebrew are quarantined and do not open the first time. To open one:</p>
+<ol>
+<li>Open Orbweave once and close the warning.</li>
+<li>Open System Settings, then Privacy &amp; Security, scroll to Security, and click <strong>Open Anyway</strong> next to Orbweave.</li>
+<li>Confirm with your password or Touch ID. Later launches open normally.</li>
+</ol>
+<p>Or clear the quarantine flag in Terminal: <code>xattr -dr com.apple.quarantine /Applications/Orbweave.app</code>. The shell script downloads with <code>curl</code>, which sets no quarantine flag, so it needs neither step.</p>
 <div class="callout"><p>Builds you compile yourself (Cargo, Nix) are signed ad hoc. macOS ties keychain items to the code signature, so a self-built orbweave keeps a separate sign-in vault from the signed release build.</p></div>
 
 <h2>Windows</h2>
@@ -49,7 +58,7 @@ status: planned
 <tr><td>mise</td><td><code>mise use -g github:pulkitxm/orbweave</code></td></tr>
 </tbody>
 </table>
-<p>Installers are per user, under <code>%LOCALAPPDATA%\Programs</code>, so they need no administrator prompt. If the WebView2 runtime is missing (rare on Windows 11), the installer runs Microsoft's small Evergreen bootstrapper. The portable zip prints the download link instead.</p>
+<p>Installers are per user, under <code>%LOCALAPPDATA%\Programs\Orbweave</code>, so they need no administrator prompt. The MSI (used by winget) and the PowerShell script add that folder to your user <code>PATH</code> and add Orbweave to the Start menu. The script takes <code>-Version</code> when run as a file, or <code>ORBWEAVE_VERSION</code> and <code>ORBWEAVE_INSTALL_DIR</code> from the environment. WebView2 ships with Windows 11; if it has been removed, the script prints Microsoft's download link.</p>
 
 <h2>Linux</h2>
 <table>
@@ -65,10 +74,11 @@ status: planned
 <tr><td>npm</td><td><code>npm i -g @pulkitxm/orbweave</code></td></tr>
 <tr><td>uv or pipx</td><td><code>uvx orbweave</code> or <code>pipx install orbweave</code></td></tr>
 <tr><td>Cargo</td><td><code>cargo install orbweave --locked</code> or <code>cargo binstall orbweave</code></td></tr>
-<tr><td>Docker (headless)</td><td><code>docker run --rm -it pulkitxm/orbweave --headless</code></td></tr>
+<tr><td>Docker (headless)</td><td><code>docker run --rm -it ghcr.io/pulkitxm/orbweave --headless</code></td></tr>
+<tr><td>ubi</td><td><code>ubi --project pulkitxm/orbweave --matching linux-x64.tar.gz --in ~/.local/bin</code></td></tr>
 </tbody>
 </table>
-<p>The shell script installs to <code>~/.local/bin</code> (or <code>/usr/local/bin</code> as root), adds a desktop file and icons under <code>~/.local/share</code>, and checks that GTK 4 and WebKitGTK 6.0 load. If they do not, it prints the package command for your distro. The PPA and AUR packages declare these as dependencies, so they install them for you.</p>
+<p>The shell script installs the binary to <code>~/.local/share/orbweave/bin</code> with a link in <code>~/.local/bin</code> (as root: <code>/opt/orbweave/bin</code> and <code>/usr/local/bin</code>), adds a desktop file and icons under <code>~/.local/share</code>, and checks that GTK 4 and WebKitGTK 6.0 load. If they do not, it prints the package command for your distro. The PPA and AUR packages declare these as dependencies, so they install them for you.</p>
 <p>The Docker image runs orbweave headless for agents in containers and CI. See <a href="/docs/agents/headless/">headless mode</a>.</p>
 
 <h2>Build from source</h2>
@@ -104,9 +114,18 @@ orbweave 0.1.0
 # from the first release: open the browser, then ask it for its status
 $ orbweave
 $ orbweave session info</code></pre>
-<p>Release assets are published on GitHub Releases with a <code>SHA256SUMS</code> file and GitHub artifact attestations, so you can check a download before you run it:</p>
+<p>Release assets are published on GitHub Releases as <code>orbweave-&lt;version&gt;-&lt;target&gt;</code> with a <code>SHA256SUMS</code> file and GitHub artifact attestations. The install scripts and the npm and Python packages check the checksum for you; to check a manual download before you run it:</p>
 <pre data-lang="sh" data-title="Terminal"><code>$ shasum -a 256 -c SHA256SUMS --ignore-missing
-$ gh attestation verify orbweave-universal-apple-darwin.tar.gz --repo pulkitxm/orbweave</code></pre>
+$ gh attestation verify orbweave-0.1.0-macos-universal.dmg --repo pulkitxm/orbweave</code></pre>
+<table>
+<thead><tr><th>Target</th><th>Files</th></tr></thead>
+<tbody>
+<tr><td><code>macos-universal</code></td><td><code>.app.zip</code>, <code>.dmg</code>, <code>.tar.gz</code> and the bare binary, for Apple silicon and Intel</td></tr>
+<tr><td><code>windows-x64</code>, <code>windows-arm64</code></td><td><code>.msi</code>, portable <code>.zip</code> and the bare <code>.exe</code></td></tr>
+<tr><td><code>linux-x64</code>, <code>linux-arm64</code></td><td><code>.tar.gz</code> with the desktop file and icons, and the bare binary</td></tr>
+</tbody>
+</table>
+<p>mise and ubi pick the archive for your platform from these names. If mise picks the wrong file, name it: <code>mise use -g "github:pulkitxm/orbweave[asset_pattern=orbweave-*-macos-universal.tar.gz]"</code>.</p>
 
 <h2>Update</h2>
 <p>Whoever installed orbweave owns updates. Use the same channel to upgrade:</p>

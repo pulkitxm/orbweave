@@ -1,0 +1,989 @@
+name: release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - packaging/**
+      - packages/**
+      - site/static/install.sh
+      - site/static/install.ps1
+      - crates/orbweave/Cargo.toml
+  schedule:
+    - cron: "40 2 * * *"
+  workflow_dispatch:
+    inputs:
+      nightly:
+        description: Publish a nightly build of this commit now
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  PUKBOT_URL: https://github.com/pulkitxm/pukbot/releases/download/v0.3.37/pukbot-linux-x86_64
+  PUKBOT_SHA256: a16ec77ffd424cd2a3f81c72c5546dca410d84d52e4f7fad67edcf7ffa2983af
+
+jobs:
+  meta:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      channel: ${{ steps.meta.outputs.channel }}
+      build: ${{ steps.meta.outputs.build }}
+      built_at: ${{ steps.meta.outputs.built_at }}
+      publish: ${{ steps.meta.outputs.publish }}
+      skip: ${{ steps.meta.outputs.skip }}
+      nightly: ${{ steps.meta.outputs.nightly }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - id: meta
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+          NIGHTLY_INPUT: ${{ inputs.nightly }}
+          SHA: ${{ github.sha }}
+        run: |
+          workspace=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          skip=false
+          nightly=false
+          if [ "$EVENT" = schedule ] || [ "$NIGHTLY_INPUT" = true ]; then
+            nightly=true
+            version="${workspace%%-*}-nightly.$(date -u +%Y%m%d)"
+            tag="v$version"
+            publish=true
+            tags=$(git ls-remote --tags origin 'refs/tags/v*-nightly.*')
+            last=$(printf '%s\n' "$tags" | awk '$2 ~ /\^\{\}$/ { sub(/\^\{\}$/, "", $2) } { print $2 " " $1 }' | sort -V | awk '{ sha[$1] = $2; last = $1 } END { if (last != "") print sha[last] }')
+            if printf '%s\n' "$tags" | grep -q "refs/tags/$tag$"; then
+              echo "$tag already exists, nothing to publish" | tee -a "$GITHUB_STEP_SUMMARY"
+              skip=true
+            elif [ "$EVENT" = schedule ] && [ "$last" = "$SHA" ]; then
+              echo "main has not changed since the last nightly, nothing to publish" | tee -a "$GITHUB_STEP_SUMMARY"
+              skip=true
+            fi
+          elif [ "$EVENT" = push ]; then
+            tag="$REF_NAME"
+            version="${tag#v}"
+            if [ "$version" != "$workspace" ]; then
+              echo "tag $tag does not match the workspace version $workspace in Cargo.toml" >&2
+              exit 1
+            fi
+            publish=true
+          else
+            version="$workspace"
+            tag="v$version"
+            publish=false
+          fi
+          channel=$(node packaging/scripts/render.mjs channel "$version")
+          {
+            echo "version=$version"
+            echo "tag=$tag"
+            echo "channel=$channel"
+            echo "build=$RUN_NUMBER"
+            echo "built_at=$(date -u +%s)"
+            echo "publish=$publish"
+            echo "skip=$skip"
+            echo "nightly=$nightly"
+          } | tee -a "$GITHUB_OUTPUT"
+          echo "orbweave $version ($channel, build $RUN_NUMBER), publish: $publish" >> "$GITHUB_STEP_SUMMARY"
+
+  test:
+    needs: meta
+    if: needs.meta.outputs.skip != 'true'
+    name: packaging tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-26, windows-2025]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - uses: astral-sh/setup-uv@v6
+      - name: node tests
+        run: node --test "packaging/test/*.test.mjs" "packages/npm/test/*.test.mjs"
+      - name: python tests
+        run: uv run --no-project --python 3.12 python -m unittest discover -s packages/pypi/tests -v
+      - name: a nightly version keeps the lock file valid
+        if: runner.os == 'Linux'
+        run: |
+          node packaging/scripts/set-version.mjs 0.0.1-nightly.20261225
+          cargo metadata --locked --format-version 1 > /dev/null
+          git checkout -- Cargo.toml Cargo.lock packages
+      - name: shellcheck and desktop files
+        if: runner.os == 'Linux'
+        run: |
+          shellcheck -s sh site/static/install.sh packaging/scripts/*.sh packaging/ppa/*.sh packaging/docker/vnc.sh
+          sudo apt-get update && sudo apt-get install -y desktop-file-utils appstream
+          desktop-file-validate packaging/linux/page.pulkit.orbweave.desktop
+          sed -e 's/@VERSION@/0.1.0/' -e 's/@DATE@/2026-12-24/' packaging/linux/page.pulkit.orbweave.metainfo.xml > "$RUNNER_TEMP/page.pulkit.orbweave.metainfo.xml"
+          appstreamcli validate --no-net --explain "$RUNNER_TEMP/page.pulkit.orbweave.metainfo.xml"
+
+  macos:
+    needs: meta
+    if: needs.meta.outputs.skip != 'true'
+    runs-on: macos-26
+    env:
+      ORBWEAVE_BUILD: ${{ needs.meta.outputs.build }}
+      ORBWEAVE_CHANNEL: ${{ needs.meta.outputs.channel }}
+      ORBWEAVE_BUILD_TIME: ${{ needs.meta.outputs.built_at }}
+      MACOSX_DEPLOYMENT_TARGET: "26.0"
+      VERSION: ${{ needs.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: set the nightly version
+        if: needs.meta.outputs.nightly == 'true'
+        run: node packaging/scripts/set-version.mjs "$VERSION"
+      - name: build
+        run: |
+          cargo build --release --locked --package orbweave --target aarch64-apple-darwin
+          cargo build --release --locked --package orbweave --target x86_64-apple-darwin
+          mkdir -p universal
+          lipo -create -output universal/orbweave \
+            target/aarch64-apple-darwin/release/orbweave \
+            target/x86_64-apple-darwin/release/orbweave
+          lipo -archs universal/orbweave
+      - name: bundle
+        run: sh packaging/scripts/bundle-macos.sh "$VERSION" "$ORBWEAVE_BUILD" universal/orbweave dist
+      - name: check the bundle
+        run: |
+          app=dist/Orbweave.app
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$VERSION"
+          test "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" = "$ORBWEAVE_BUILD"
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = page.pulkit.orbweave
+          codesign --verify --strict --verbose=2 "$app"
+          "$app/Contents/MacOS/orbweave" --version
+          hdiutil verify "dist/orbweave-$VERSION-macos-universal.dmg"
+          mount=$(mktemp -d)
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "dist/orbweave-$VERSION-macos-universal.dmg"
+          test -x "$mount/Orbweave.app/Contents/MacOS/orbweave"
+          test -L "$mount/Applications"
+          hdiutil detach "$mount"
+          rm -rf "$app"
+          ls -la dist
+      - name: install from the built assets
+        env:
+          ORBWEAVE_ASSETS: dist
+          ORBWEAVE_ASSETS_VERSION: ${{ needs.meta.outputs.version }}
+          ORBWEAVE_BREW_CASK: "1"
+        run: |
+          node --test packaging/test/release-assets.test.mjs packaging/test/brew-cask.test.mjs
+          rm -f dist/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: assets-macos
+          path: dist/orbweave-*
+          if-no-files-found: error
+
+  windows:
+    needs: meta
+    if: needs.meta.outputs.skip != 'true'
+    name: windows (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            triple: x86_64-pc-windows-msvc
+          - arch: arm64
+            triple: aarch64-pc-windows-msvc
+    runs-on: windows-2025
+    env:
+      ORBWEAVE_BUILD: ${{ needs.meta.outputs.build }}
+      ORBWEAVE_CHANNEL: ${{ needs.meta.outputs.channel }}
+      ORBWEAVE_BUILD_TIME: ${{ needs.meta.outputs.built_at }}
+      VERSION: ${{ needs.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.triple }}
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: set the nightly version
+        if: needs.meta.outputs.nightly == 'true'
+        shell: pwsh
+        run: node packaging/scripts/set-version.mjs $env:VERSION
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: install WiX
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $env:USERPROFILE ".dotnet\tools")
+      - name: build
+        run: cargo build --release --locked --package orbweave --target ${{ matrix.triple }}
+      - name: bundle
+        shell: pwsh
+        run: ./packaging/scripts/bundle-windows.ps1 -Version $env:VERSION -Channel $env:ORBWEAVE_CHANNEL -Arch ${{ matrix.arch }} -Binary target/${{ matrix.triple }}/release/orbweave.exe -OutDir dist
+      - name: check the MSI
+        if: matrix.arch == 'x64'
+        shell: pwsh
+        run: |
+          $msi = (Resolve-Path "dist/orbweave-$env:VERSION-windows-x64.msi").Path
+          $p = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart /l*v msi-install.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content msi-install.log -Tail 50; throw "msiexec install exited $($p.ExitCode)" }
+          $dir = Join-Path $env:LOCALAPPDATA "Programs\Orbweave"
+          & (Join-Path $dir "orbweave.exe") --version
+          if ($LASTEXITCODE -ne 0) { throw "installed orbweave.exe failed" }
+          $receipt = Get-Content -Raw (Join-Path $dir "install.json") | ConvertFrom-Json
+          if ($receipt.layout -ne "msi" -or $receipt.channel -ne $env:ORBWEAVE_CHANNEL) { throw "bad receipt" }
+          $path = [Environment]::GetEnvironmentVariable("Path", "User")
+          if (-not ($path.Split(";") | ForEach-Object { $_.TrimEnd("\") } | Where-Object { $_ -ieq $dir })) { throw "the MSI did not add $dir to the user PATH: $path" }
+          if (-not (Test-Path (Join-Path ([Environment]::GetFolderPath("Programs")) "Orbweave.lnk"))) { throw "no Start menu shortcut" }
+          $p = Start-Process msiexec.exe -ArgumentList "/x `"$msi`" /qn /norestart" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "msiexec uninstall exited $($p.ExitCode)" }
+          if (Test-Path (Join-Path $dir "orbweave.exe")) { throw "uninstall left orbweave.exe behind" }
+          Get-ChildItem dist
+      - name: install from the built assets
+        if: matrix.arch == 'x64'
+        env:
+          ORBWEAVE_ASSETS: dist
+          ORBWEAVE_ASSETS_VERSION: ${{ needs.meta.outputs.version }}
+        shell: pwsh
+        run: |
+          node --test packaging/test/release-assets.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item -Force dist/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: assets-windows-${{ matrix.arch }}
+          path: dist/orbweave-*
+          if-no-files-found: error
+
+  windows-arm64-smoke:
+    needs: [meta, windows]
+    runs-on: windows-11-arm
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: assets-windows-arm64
+          path: dist
+      - name: install the MSI
+        shell: pwsh
+        run: |
+          $msi = (Resolve-Path "dist/orbweave-$env:VERSION-windows-arm64.msi").Path
+          $p = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart /l*v msi-install.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content msi-install.log -Tail 50; throw "msiexec install exited $($p.ExitCode)" }
+          & (Join-Path $env:LOCALAPPDATA "Programs\Orbweave\orbweave.exe") --version
+          if ($LASTEXITCODE -ne 0) { throw "installed orbweave.exe failed" }
+          $p = Start-Process msiexec.exe -ArgumentList "/x `"$msi`" /qn /norestart" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "msiexec uninstall exited $($p.ExitCode)" }
+      - name: install from the built assets
+        env:
+          ORBWEAVE_ASSETS: dist
+          ORBWEAVE_ASSETS_VERSION: ${{ needs.meta.outputs.version }}
+        run: node --test packaging/test/release-assets.test.mjs
+
+  linux:
+    needs: meta
+    if: needs.meta.outputs.skip != 'true'
+    name: linux (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            os: ubuntu-24.04
+          - arch: arm64
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    env:
+      ORBWEAVE_BUILD: ${{ needs.meta.outputs.build }}
+      ORBWEAVE_CHANNEL: ${{ needs.meta.outputs.channel }}
+      ORBWEAVE_BUILD_TIME: ${{ needs.meta.outputs.built_at }}
+      VERSION: ${{ needs.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: set the nightly version
+        if: needs.meta.outputs.nightly == 'true'
+        run: node packaging/scripts/set-version.mjs "$VERSION"
+      - name: packages
+        run: sudo apt-get update && sudo apt-get install -y build-essential pkg-config libglib2.0-dev libgtk-4-dev libwebkitgtk-6.0-dev
+      - name: build
+        run: cargo build --release --locked --package orbweave
+      - name: bundle
+        run: |
+          sh packaging/scripts/bundle-linux.sh "$VERSION" "linux-${{ matrix.arch }}" target/release/orbweave dist
+          tar -tzf "dist/orbweave-$VERSION-linux-${{ matrix.arch }}.tar.gz"
+      - name: install from the built assets
+        env:
+          ORBWEAVE_ASSETS: dist
+          ORBWEAVE_ASSETS_VERSION: ${{ needs.meta.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          node --test packaging/test/release-assets.test.mjs
+          if [ "$ARCH" = x64 ]; then
+            if [ ! -x /home/linuxbrew/.linuxbrew/bin/brew ]; then
+              NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+            fi
+            eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+            ORBWEAVE_BREW_CASK=1 node --test packaging/test/brew-cask.test.mjs
+          fi
+          rm -f dist/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: assets-linux-${{ matrix.arch }}
+          path: dist/orbweave-*
+          if-no-files-found: error
+
+  docker:
+    needs: [meta, linux]
+    name: docker (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            asset: linux-x64
+            os: ubuntu-24.04
+          - arch: arm64
+            asset: linux-arm64
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+      IMAGE: ghcr.io/pulkitxm/orbweave
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: assets-${{ matrix.asset }}
+          path: assets
+      - name: context
+        run: |
+          mkdir -p context/linux-${{ matrix.arch }}
+          cp "assets/orbweave-$VERSION-${{ matrix.asset }}" context/linux-${{ matrix.arch }}/orbweave
+          chmod 755 context/linux-${{ matrix.arch }}/orbweave
+          cp packaging/docker/vnc.sh context/vnc.sh
+      - uses: docker/setup-buildx-action@v3
+      - name: build and test the latest, full and vnc images
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          for variant in latest full vnc; do
+            docker buildx build --load --platform "linux/$ARCH" --target "$variant" \
+              --build-arg VERSION="$VERSION" \
+              --file packaging/docker/Dockerfile --tag "orbweave:$variant" context
+          done
+          docker image ls orbweave
+          docker run --rm orbweave:latest --version
+          docker run --rm --entrypoint sh orbweave:latest -c 'test "$(id -u)" = 10001 && command -v Xvfb && test -w /data && for font in DejaVuSans.ttf LiberationSans-Regular.ttf NotoColorEmoji.ttf; do test -n "$(find /usr/share/fonts -name "$font")" || exit 1; done'
+          test "$(docker inspect --format '{{json .Config.Cmd}}' orbweave:latest)" = '["serve","--headless"]'
+          test "$(docker inspect --format '{{json .Config.Healthcheck.Test}}' orbweave:latest)" = '["CMD","/usr/local/bin/orbweave","health","--local"]'
+          docker run --rm --entrypoint sh orbweave:full -c 'test -n "$(find /usr/share/fonts -name "NotoSansCJK-Regular.ttc")"'
+          status=0
+          docker run --rm orbweave:vnc --version || status=$?
+          test "$status" -eq 2
+          docker run -d --name vnc -p 127.0.0.1:6080:6080 -e ORBWEAVE_VNC_PASSWORD=ci-only --entrypoint sh orbweave:vnc -c '/usr/local/bin/orbweave-vnc --version && sleep 60'
+          for _ in $(seq 1 30); do
+            curl -fsS -o /dev/null http://127.0.0.1:6080/vnc.html && break
+            sleep 1
+          done
+          if ! curl -fsS -o /dev/null http://127.0.0.1:6080/vnc.html; then
+            docker logs vnc
+            docker exec vnc sh -c 'cat "$XDG_CACHE_HOME"/vnc/*.log' || true
+            exit 1
+          fi
+          docker rm -f vnc
+          docker run --rm --entrypoint sh orbweave:latest -c "dpkg-query -Wf '\${Installed-Size}\t\${Package}\n' | sort -rn | head -25"
+          size=$(docker save orbweave:latest | gzip -6 | wc -c)
+          echo "orbweave:latest is $((size / 1048576)) MiB compressed ($ARCH)" | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$size" -le $((250 * 1048576))
+      - uses: docker/login-action@v3
+        if: needs.meta.outputs.publish == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: push by digest
+        if: needs.meta.outputs.publish == 'true'
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          mkdir -p digests
+          for variant in latest full vnc; do
+            docker buildx build --platform "linux/$ARCH" --target "$variant" \
+              --build-arg VERSION="$VERSION" \
+              --file packaging/docker/Dockerfile \
+              --output "type=image,name=$IMAGE,push-by-digest=true,name-canonical=true,push=true" \
+              --metadata-file "metadata-$variant.json" context
+            digest=$(node -p "require('./metadata-$variant.json')['containerimage.digest']")
+            mkdir -p "digests/$variant"
+            touch "digests/$variant/${digest#sha256:}"
+          done
+      - uses: actions/upload-artifact@v4
+        if: needs.meta.outputs.publish == 'true'
+        with:
+          name: digest-${{ matrix.arch }}
+          path: digests
+          if-no-files-found: error
+
+  ppa:
+    needs: meta
+    if: needs.meta.outputs.skip != 'true' && needs.meta.outputs.channel == 'stable'
+    name: ppa source packages
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends dpkg-dev debhelper
+      - name: build the source packages for every series
+        run: sh packaging/ppa/build-sources.sh "$VERSION" "$RUNNER_TEMP/ppa"
+      - name: build, install and remove the noble package offline
+        run: sh packaging/ppa/test-package.sh "$RUNNER_TEMP"/ppa/*~ubuntu24.04.dsc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ppa-sources
+          path: ${{ runner.temp }}/ppa
+          if-no-files-found: error
+
+  release:
+    needs: [meta, test, macos, windows, windows-arm64-smoke, linux, docker, ppa]
+    if: ${{ !cancelled() && needs.meta.outputs.skip != 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+      TAG: ${{ needs.meta.outputs.tag }}
+      CHANNEL: ${{ needs.meta.outputs.channel }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: assets-*
+          path: dist
+          merge-multiple: true
+      - name: checksums and channel files
+        run: |
+          (cd dist && sha256sum orbweave-* > SHA256SUMS)
+          node packaging/scripts/render.mjs manifests --version "$VERSION" --sums dist/SHA256SUMS --out channels
+          cp channels/homebrew/orbweave.rb dist/orbweave.rb
+          cp channels/scoop/orbweave.json dist/orbweave.json
+          tar -C channels -czf "dist/orbweave-$VERSION-channels.tar.gz" homebrew scoop winget chocolatey aur snap
+          (cd dist && sha256sum orbweave.rb orbweave.json "orbweave-$VERSION-channels.tar.gz" >> SHA256SUMS)
+          (cd dist && sha256sum --check --strict SHA256SUMS)
+          ls -la dist
+          {
+            echo "### Assets"
+            echo
+            echo '```'
+            (cd dist && find . -maxdepth 1 -type f -printf '%f %s\n' | sort)
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: |
+            dist
+            channels
+          if-no-files-found: error
+      - uses: actions/attest-build-provenance@v2
+        if: needs.meta.outputs.publish == 'true'
+        with:
+          subject-path: dist/*
+      - name: create the GitHub release
+        if: needs.meta.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NIGHTLY: ${{ needs.meta.outputs.nightly }}
+        run: |
+          if [ "$NIGHTLY" = true ]; then
+            set -- --target "$GITHUB_SHA" --title "orbweave $VERSION" --notes-file channels/notes.md --generate-notes
+          else
+            set -- --verify-tag --title "orbweave $VERSION" --notes-file channels/notes.md --generate-notes
+          fi
+          if [ "$CHANNEL" != stable ]; then
+            set -- "$@" --prerelease --latest=false
+          fi
+          gh release create "$TAG" "$@" dist/*
+
+  ppa-upload:
+    needs: [meta, release, ppa]
+    if: needs.meta.outputs.publish == 'true' && needs.meta.outputs.channel == 'stable'
+    runs-on: ubuntu-24.04
+    env:
+      LAUNCHPAD_SIGNING_KEY: ${{ secrets.LAUNCHPAD_SIGNING_KEY }}
+    steps:
+      - name: skip without a signing key
+        if: env.LAUNCHPAD_SIGNING_KEY == ''
+        run: echo "LAUNCHPAD_SIGNING_KEY is not set; the PPA sources are attached to the workflow run but not uploaded" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/download-artifact@v4
+        if: env.LAUNCHPAD_SIGNING_KEY != ''
+        with:
+          name: ppa-sources
+          path: ppa
+      - name: sign and upload to ppa:pulkitxm/orbweave
+        if: env.LAUNCHPAD_SIGNING_KEY != ''
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends devscripts dput
+          export GNUPGHOME="$RUNNER_TEMP/launchpad-gpg"
+          install -d -m 700 "$GNUPGHOME"
+          printf '%s\n' "$LAUNCHPAD_SIGNING_KEY" | gpg --batch --import
+          fingerprint=$(gpg --batch --with-colons --list-secret-keys | awk -F: '/^fpr/ { print $10; exit }')
+          failed=0
+          for changes in ppa/*_source.changes; do
+            debsign --no-re-sign -k"$fingerprint" "$changes"
+            uploaded=false
+            for attempt in 1 2 3; do
+              if dput --unchecked --force ppa:pulkitxm/orbweave "$changes"; then
+                uploaded=true
+                break
+              fi
+              sleep $((attempt * 60))
+            done
+            if [ "$uploaded" = false ]; then
+              echo "::error::could not upload ${changes##*/}"
+              failed=1
+            fi
+            sleep 30
+          done
+          rm -rf "$GNUPGHOME"
+          exit "$failed"
+
+  update-manifest:
+    needs: [meta, release]
+    if: needs.meta.outputs.publish == 'true'
+    permissions:
+      contents: write
+      actions: write
+    uses: ./.github/workflows/update-manifest.yml
+    with:
+      channel: ${{ needs.meta.outputs.channel }}
+      mode: publish
+      tag: ${{ needs.meta.outputs.tag }}
+      build: ${{ needs.meta.outputs.build }}
+    secrets: inherit
+
+  docker-manifest:
+    needs: [meta, docker, release]
+    if: needs.meta.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+      CHANNEL: ${{ needs.meta.outputs.channel }}
+      IMAGE: ghcr.io/pulkitxm/orbweave
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: digest-*
+          path: digests
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: tag the multi-arch images
+        run: |
+          for variant in latest full vnc; do
+            if [ "$variant" = latest ]; then
+              suffix=
+            else
+              suffix="-$variant"
+            fi
+            set -- --tag "$IMAGE:$VERSION$suffix" --tag "$IMAGE:$CHANNEL$suffix"
+            if [ "$CHANNEL" = stable ]; then
+              set -- "$@" --tag "$IMAGE:$variant"
+            fi
+            for digest in digests/"$variant"/*; do
+              set -- "$@" "$IMAGE@sha256:$(basename "$digest")"
+            done
+            docker buildx imagetools create "$@"
+            docker buildx imagetools inspect "$IMAGE:$VERSION$suffix"
+          done
+
+  homebrew:
+    needs: [meta, release]
+    if: needs.meta.outputs.publish == 'true' && needs.meta.outputs.channel == 'stable'
+    runs-on: ubuntu-24.04
+    env:
+      TAP_GITHUB_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+      VERSION: ${{ needs.meta.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: release
+      - name: skip without a token
+        if: env.TAP_GITHUB_TOKEN == ''
+        run: echo "TAP_GITHUB_TOKEN is not set; the tap picks up orbweave.rb from the release on its own schedule" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@v5
+        if: env.TAP_GITHUB_TOKEN != ''
+        with:
+          repository: pulkitxm/homebrew-tap
+          token: ${{ secrets.TAP_GITHUB_TOKEN }}
+          path: tap
+          persist-credentials: false
+      - name: commit the cask
+        if: env.TAP_GITHUB_TOKEN != ''
+        env:
+          GH_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+        run: |
+          ruby -c release/dist/orbweave.rb
+          mkdir -p tap/Casks
+          cp release/dist/orbweave.rb tap/Casks/orbweave.rb
+          cd tap
+          git add Casks/orbweave.rb
+          if git diff --cached --quiet; then
+            echo "the cask is current"
+            exit 0
+          fi
+          curl -fsSL -o "$RUNNER_TEMP/pukbot" "$PUKBOT_URL"
+          echo "$PUKBOT_SHA256  $RUNNER_TEMP/pukbot" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/pukbot"
+          git config user.name Pulkit
+          git config user.email 65671483+pulkitxm@users.noreply.github.com
+          "$RUNNER_TEMP/pukbot" commit create --repo pulkitxm/homebrew-tap --branch main \
+            --message "Update the Orbweave cask to $VERSION" --json
+
+  scoop:
+    needs: [meta, release]
+    if: needs.meta.outputs.publish == 'true' && needs.meta.outputs.channel == 'stable'
+    runs-on: ubuntu-24.04
+    env:
+      TAP_GITHUB_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+      VERSION: ${{ needs.meta.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: release
+      - name: skip without a token
+        if: env.TAP_GITHUB_TOKEN == ''
+        run: echo "TAP_GITHUB_TOKEN is not set; the bucket picks up orbweave.json from the release on its own schedule" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@v5
+        if: env.TAP_GITHUB_TOKEN != ''
+        with:
+          repository: pulkitxm/scoop-bucket
+          token: ${{ secrets.TAP_GITHUB_TOKEN }}
+          path: bucket
+          persist-credentials: false
+      - name: commit the manifest
+        if: env.TAP_GITHUB_TOKEN != ''
+        env:
+          GH_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+        run: |
+          jq -e '.version and .architecture."64bit".hash and .architecture.arm64.hash' release/dist/orbweave.json > /dev/null
+          mkdir -p bucket/bucket
+          cp release/dist/orbweave.json bucket/bucket/orbweave.json
+          cd bucket
+          git add bucket/orbweave.json
+          if git diff --cached --quiet; then
+            echo "the manifest is current"
+            exit 0
+          fi
+          curl -fsSL -o "$RUNNER_TEMP/pukbot" "$PUKBOT_URL"
+          echo "$PUKBOT_SHA256  $RUNNER_TEMP/pukbot" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/pukbot"
+          git config user.name Pulkit
+          git config user.email 65671483+pulkitxm@users.noreply.github.com
+          "$RUNNER_TEMP/pukbot" commit create --repo pulkitxm/scoop-bucket --branch main \
+            --message "orbweave: update to $VERSION" --json
+
+  winget:
+    needs: [meta, release]
+    if: needs.meta.outputs.publish == 'true' && needs.meta.outputs.channel == 'stable'
+    runs-on: windows-2025
+    env:
+      WINGET_GITHUB_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: release
+      - name: validate the manifests
+        shell: pwsh
+        run: |
+          if (Get-Command winget -ErrorAction SilentlyContinue) {
+            winget validate --manifest release/channels/winget
+            if ($LASTEXITCODE -ne 0) { throw "winget validate failed" }
+          } else {
+            Write-Host "winget is not on this runner, skipping validation"
+          }
+      - name: submit to winget-pkgs
+        if: env.WINGET_GITHUB_TOKEN != ''
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri https://aka.ms/wingetcreate/latest -OutFile wingetcreate.exe
+          ./wingetcreate.exe submit --token $env:WINGET_GITHUB_TOKEN --prtitle "New version: Pulkitxm.Orbweave version ${{ needs.meta.outputs.version }}" release/channels/winget
+          if ($LASTEXITCODE -ne 0) { throw "wingetcreate submit failed" }
+
+  chocolatey:
+    needs: [meta, release]
+    if: needs.meta.outputs.publish == 'true' && needs.meta.outputs.channel == 'stable'
+    runs-on: windows-2025
+    env:
+      CHOCOLATEY_API_KEY: ${{ secrets.CHOCOLATEY_API_KEY }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: release
+      - name: pack
+        shell: pwsh
+        run: |
+          choco pack release/channels/chocolatey/orbweave.nuspec --outputdirectory choco
+          if ($LASTEXITCODE -ne 0) { throw "choco pack failed" }
+          choco install orbweave --source "$PWD\choco" --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "choco install failed" }
+          orbweave --version
+          if ($LASTEXITCODE -ne 0) { throw "orbweave from choco failed" }
+      - name: push
+        if: env.CHOCOLATEY_API_KEY != ''
+        shell: pwsh
+        run: |
+          choco push (Get-Item choco/*.nupkg).FullName --source https://push.chocolatey.org/ --api-key $env:CHOCOLATEY_API_KEY
+          if ($LASTEXITCODE -ne 0) { throw "choco push failed" }
+
+  aur:
+    needs: [meta, release]
+    if: needs.meta.outputs.publish == 'true' && needs.meta.outputs.channel == 'stable'
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    env:
+      AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: release
+      - name: check the PKGBUILD
+        run: |
+          pacman -Syu --noconfirm --needed git openssh
+          useradd -m builder
+          cp -r release/channels/aur /home/builder/aur
+          chown -R builder /home/builder/aur
+          su builder -c 'cd /home/builder/aur && makepkg --printsrcinfo > .SRCINFO.makepkg && diff -u .SRCINFO.makepkg .SRCINFO && makepkg --verifysource'
+      - name: push to the AUR
+        if: env.AUR_SSH_PRIVATE_KEY != ''
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > ~/.ssh/aur
+          chmod 600 ~/.ssh/aur
+          ssh-keyscan -t ed25519 aur.archlinux.org >> ~/.ssh/known_hosts
+          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/aur"
+          git clone ssh://aur@aur.archlinux.org/orbweave-bin.git aur-repo
+          cp release/channels/aur/PKGBUILD release/channels/aur/.SRCINFO aur-repo/
+          cd aur-repo
+          git config user.name Pulkit
+          git config user.email 65671483+pulkitxm@users.noreply.github.com
+          git add PKGBUILD .SRCINFO
+          git diff --cached --quiet || git commit -m "Update to $VERSION"
+          git push origin HEAD:master
+
+  snap:
+    needs: [meta, linux]
+    name: snap (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            os: ubuntu-24.04
+          - arch: arm64
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: assets-linux-${{ matrix.arch }}
+          path: assets
+      - name: project from the built tarball
+        run: |
+          mkdir -p snapbuild/snap
+          sed -e "s/@VERSION@/$VERSION/g" -e "s|https://github.com/pulkitxm/orbweave/releases/download/v$VERSION/||" \
+            packaging/snap/snapcraft.yaml > snapbuild/snap/snapcraft.yaml
+          cp "assets/orbweave-$VERSION-linux-$ARCH.tar.gz" snapbuild/
+          cat snapbuild/snap/snapcraft.yaml
+      - uses: snapcore/action-build@v1
+        id: snap
+        with:
+          path: snapbuild
+      - name: install and run the snap
+        env:
+          SNAP_FILE: ${{ steps.snap.outputs.snap }}
+        run: |
+          sudo snap install core24 gnome-46-2404 gtk-common-themes
+          sudo snap install --dangerous "$SNAP_FILE"
+          snap run orbweave --version | tee version.txt
+          grep -F "$VERSION" version.txt
+          snap info --verbose "$SNAP_FILE" | grep -E '^(name|version|confinement):'
+          test -s /var/lib/snapd/desktop/applications/orbweave_orbweave.desktop
+          snap connections orbweave
+          sudo snap remove orbweave
+          mkdir -p snaps
+          mv "$SNAP_FILE" snaps/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: snap-${{ matrix.arch }}
+          path: snaps/*.snap
+          if-no-files-found: error
+
+  snap-publish:
+    needs: [meta, release, snap]
+    if: needs.meta.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    env:
+      SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
+      CHANNEL: ${{ needs.meta.outputs.channel }}
+    steps:
+      - name: skip without store credentials
+        if: env.SNAPCRAFT_STORE_CREDENTIALS == ''
+        run: echo "SNAPCRAFT_STORE_CREDENTIALS is not set; the snaps are attached to the workflow run but not uploaded" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/download-artifact@v4
+        if: env.SNAPCRAFT_STORE_CREDENTIALS != ''
+        with:
+          pattern: snap-*
+          path: snaps
+          merge-multiple: true
+      - name: upload to the Snap Store
+        if: env.SNAPCRAFT_STORE_CREDENTIALS != ''
+        run: |
+          sudo snap install snapcraft --classic
+          case "$CHANNEL" in
+            stable) release=stable ;;
+            beta) release=beta ;;
+            *) release=edge ;;
+          esac
+          for snap in snaps/*.snap; do
+            snapcraft upload --release="$release" "$snap"
+          done
+
+  npm:
+    needs: [meta, release]
+    if: needs.meta.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      VERSION: ${{ needs.meta.outputs.version }}
+      CHANNEL: ${{ needs.meta.outputs.channel }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: publish
+        if: env.NODE_AUTH_TOKEN != ''
+        working-directory: packages/npm
+        run: |
+          npm version "$VERSION" --no-git-tag-version --allow-same-version
+          tag=latest
+          if [ "$CHANNEL" != stable ]; then
+            tag="$CHANNEL"
+          fi
+          npm publish --access public --provenance --tag "$tag"
+      - name: skipped
+        if: env.NODE_AUTH_TOKEN == ''
+        run: echo "NPM_TOKEN is not set, npm publish skipped" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  pypi:
+    needs: [meta, release]
+    if: needs.meta.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    env:
+      PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+      VERSION: ${{ needs.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - uses: astral-sh/setup-uv@v6
+      - name: build
+        working-directory: packages/pypi
+        run: |
+          pep440=$(node ../../packaging/scripts/render.mjs pypi-version "$VERSION")
+          sed -i "s/^version = \".*\"$/version = \"$pep440\"/" pyproject.toml
+          grep -x "version = \"$pep440\"" pyproject.toml
+          uv build
+      - name: publish
+        if: env.PYPI_API_TOKEN != ''
+        working-directory: packages/pypi
+        run: uv publish --token "$PYPI_API_TOKEN"
+      - name: skipped
+        if: env.PYPI_API_TOKEN == ''
+        run: echo "PYPI_API_TOKEN is not set, PyPI publish skipped" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  crates:
+    needs: [meta, release]
+    if: needs.meta.outputs.publish == 'true' && needs.meta.outputs.channel != 'nightly'
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - name: packages
+        if: env.CARGO_REGISTRY_TOKEN != ''
+        run: sudo apt-get update && sudo apt-get install -y build-essential pkg-config libglib2.0-dev libgtk-4-dev libwebkitgtk-6.0-dev
+      - name: publish the workspace in dependency order
+        if: env.CARGO_REGISTRY_TOKEN != ''
+        run: cargo publish --workspace --locked
+      - name: skipped
+        if: env.CARGO_REGISTRY_TOKEN == ''
+        run: echo "CARGO_REGISTRY_TOKEN is not set, crates.io publish skipped" | tee -a "$GITHUB_STEP_SUMMARY"

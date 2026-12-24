@@ -641,6 +641,7 @@ impl Worker {
         let answer = match call {
             Call::Status => Ok(self.core.status().to_value()),
             Call::Check => Ok(self.check(receiver).to_value()),
+            Call::Download { .. } if self.cancel.is_none() && self.core.machine.phase == Phase::Ready => Ok(self.core.status().to_value()),
             Call::Download { wait } => match self.start_download() {
                 Ok(()) if wait && self.cancel.is_some() => {
                     self.waiters.push(reply);

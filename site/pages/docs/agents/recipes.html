@@ -283,7 +283,7 @@ $ orbweave extract --tab t7 --list css:.result --fields @fields.json</code></pre
 <p>Use this to test a web app in a pipeline or give a remote agent its own browser. The Docker image runs Linux headless with WebKitGTK and exposes the HTTP and MCP endpoints with a bearer token. On a CI runner you can also skip Docker and run orbweave directly, which keeps <code>localhost</code> simple. Images and packages ship with the first release.</p>
 <pre data-lang="sh" data-title="Terminal"><code># the host binds loopback only; the token comes from the environment
 $ export ORBWEAVE_TOKEN="$(openssl rand -hex 32)"
-$ docker run -d --name ow --init --shm-size=512m --add-host=host.docker.internal:host-gateway -p 127.0.0.1:7777:7777 -e ORBWEAVE_TOKEN pulkitxm/orbweave serve --headless --listen 0.0.0.0:7777 --auth token-env:ORBWEAVE_TOKEN
+$ docker run -d --name ow --init --shm-size=512m --add-host=host.docker.internal:host-gateway -p 127.0.0.1:7777:7777 -e ORBWEAVE_TOKEN ghcr.io/pulkitxm/orbweave serve --headless --listen 0.0.0.0:7777 --auth token-env:ORBWEAVE_TOKEN
 $ printf '%s' "$ORBWEAVE_TOKEN" &gt; token &amp;&amp; chmod 600 token
 # the container reaches your dev server on the host through host.docker.internal
 $ orbweave --remote http://127.0.0.1:7777 --token-file token open http://host.docker.internal:3000 --bg

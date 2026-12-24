@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
+  <metadata>
+    <id>orbweave</id>
+    <version>@VERSION@</version>
+    <title>Orbweave</title>
+    <authors>Pulkit</authors>
+    <owners>pulkitxm</owners>
+    <projectUrl>https://orbweave.pulkit.page</projectUrl>
+    <projectSourceUrl>https://github.com/pulkitxm/orbweave</projectSourceUrl>
+    <packageSourceUrl>https://github.com/pulkitxm/orbweave/tree/main/packaging/chocolatey</packageSourceUrl>
+    <docsUrl>https://orbweave.pulkit.page/docs/</docsUrl>
+    <bugTrackerUrl>https://github.com/pulkitxm/orbweave/issues</bugTrackerUrl>
+    <licenseUrl>https://github.com/pulkitxm/orbweave/blob/main/LICENSE</licenseUrl>
+    <requireLicenseAcceptance>false</requireLicenseAcceptance>
+    <iconUrl>https://orbweave.pulkit.page/icon-192.png</iconUrl>
+    <tags>orbweave browser web-browser agent mcp webview2 foss</tags>
+    <summary>Agent-first browser with Spaces</summary>
+    <description>Orbweave is a small browser on the web engine of your system. It keeps work in Spaces with their own cookies, pinned tabs and theme, and every action is available to coding agents through a command line, an MCP server and skills. It needs the WebView2 runtime, which ships with Windows 11.</description>
+    <releaseNotes>https://github.com/pulkitxm/orbweave/releases/tag/v@VERSION@</releaseNotes>
+  </metadata>
+  <files>
+    <file src="tools\**" target="tools" />
+  </files>
+</package>
