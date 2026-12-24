@@ -501,7 +501,7 @@ description: Every orbweave agent tool grouped by area, with parameters, return 
 <tbody>
 <tr><td>Agent-only desktop mode</td><td>The app runs with no visible window, only a menu bar or tray icon</td><td><code>orbweave serve --agents-only</code></td><td>P0</td></tr>
 <tr><td>Named instances</td><td>Separate data folders and sockets for isolated browsers side by side</td><td><code>orbweave serve --instance work</code></td><td>P1</td></tr>
-<tr><td>Docker and Linux headless</td><td>WebKitGTK on a virtual display, MCP over Streamable HTTP with a token, a volume for data</td><td><code>docker run --rm -it pulkitxm/orbweave --headless</code></td><td>P1</td></tr>
+<tr><td>Docker and Linux headless</td><td>WebKitGTK on a virtual display, MCP over Streamable HTTP with a token, a volume for data</td><td><code>docker run --rm -it ghcr.io/pulkitxm/orbweave --headless</code></td><td>P1</td></tr>
 <tr><td>Remote connect</td><td>The CLI and MCP clients talk to a remote instance with the same tools</td><td><code>orbweave --remote https://host:port --token-file PATH</code></td><td>P1</td></tr>
 <tr><td>Session transfer</td><td>An explicit, user-approved move of logins to a remote box, never automatic</td><td><code>storage_state_export</code> locally, <code>storage_state_import</code> remotely</td><td>P1</td></tr>
 <tr><td>Remote live view and handoff</td><td>Streams a tab's frames over WebSocket and forwards a person's clicks and keys, so CAPTCHA and 2FA handoff work on servers</td><td>browser URL with a token</td><td>P2</td></tr>

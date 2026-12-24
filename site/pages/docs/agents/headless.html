@@ -49,10 +49,10 @@ status: planned
 <h2>The Docker image</h2>
 <p>One Linux image is the unit of deployment for containers and cloud sandboxes. It contains the orbweave binary, the WebKitGTK runtime, Xvfb, a small init, CA certificates and a default font set, runs as an unprivileged <code>agent</code> user, keeps data in <code>/data</code>, and exposes port 7777.</p>
 <pre data-lang="sh" data-title="Terminal"><code># quick start, interactive
-$ docker run --rm -it pulkitxm/orbweave --headless
+$ docker run --rm -it ghcr.io/pulkitxm/orbweave --headless
 
 # a long-running instance with a token and persistent data
-$ docker run -d --name orbweave --init --shm-size=512m -p 127.0.0.1:7777:7777 -v orbweave-data:/data -e ORBWEAVE_TOKEN="$(openssl rand -hex 32)" pulkitxm/orbweave serve --headless --listen 0.0.0.0:7777 --auth token-env:ORBWEAVE_TOKEN</code></pre>
+$ docker run -d --name orbweave --init --shm-size=512m -p 127.0.0.1:7777:7777 -v orbweave-data:/data -e ORBWEAVE_TOKEN="$(openssl rand -hex 32)" ghcr.io/pulkitxm/orbweave serve --headless --listen 0.0.0.0:7777 --auth token-env:ORBWEAVE_TOKEN</code></pre>
 <ul>
   <li><code>--init</code> reaps WebKit's helper processes; <code>--shm-size=512m</code> gives WebKit and GStreamer enough shared memory (Docker's default is 64 MB).</li>
   <li>The host side binds <code>127.0.0.1</code>, so only your machine can reach the container. Remote exposure is a separate, deliberate step.</li>
