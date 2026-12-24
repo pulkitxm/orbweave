@@ -6,6 +6,8 @@ export const COMMON_HEADERS = Object.freeze({
   "X-Content-Type-Options": "nosniff",
 });
 
+export const MANIFEST_CACHE_CONTROL = "public, max-age=300, must-revalidate";
+
 export function json(body, status = 200, extra = {}) {
   const headers = new Headers(COMMON_HEADERS);
   headers.set("Cache-Control", status === 200 ? "public, max-age=60" : "no-store");
@@ -17,6 +19,26 @@ export function json(body, status = 200, extra = {}) {
 
 export function error(status, code, message, param = null, extra = {}) {
   return json({ error: { code, message, param } }, status, extra);
+}
+
+export function etagMatches(ifNoneMatch, etag) {
+  if (ifNoneMatch === null) {
+    return false;
+  }
+  return ifNoneMatch.split(",").some((part) => {
+    const tag = part.trim();
+    return tag === "*" || tag.replace(/^W\//, "") === etag;
+  });
+}
+
+export function manifestResponse(request, bytes, etag) {
+  const headers = new Headers(COMMON_HEADERS);
+  headers.set("Cache-Control", MANIFEST_CACHE_CONTROL);
+  headers.set("ETag", etag);
+  if (etagMatches(request.headers.get("If-None-Match"), etag)) {
+    return new Response(null, { status: 304, headers });
+  }
+  return new Response(bytes, { status: 200, headers });
 }
 
 export function withoutBody(response) {
@@ -31,6 +53,8 @@ export const errors = Object.freeze({
   rateLimited: () => error(429, "rate_limited", "Too many requests, retry later.", null, { "Retry-After": 60 }),
   noRelease: (channel) =>
     error(503, "no_release", `No release has been published on the ${channel} channel yet.`, "channel", { "Retry-After": 3600 }),
+  manifestUnavailable: () =>
+    error(503, "manifest_unavailable", "The manifest source could not be reached, retry later.", null, { "Retry-After": 60 }),
   manifestInvalid: (reason) => error(503, "manifest_invalid", `The published manifest is not valid: ${reason}.`, null, { "Retry-After": 300 }),
   internal: () => error(500, "internal", "Internal error."),
 });

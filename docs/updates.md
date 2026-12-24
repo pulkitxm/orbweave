@@ -135,15 +135,16 @@ Flipping any bit of message or signature must fail.
 
 ## 4. Update API (Cloudflare)
 
-Base URL: `https://orbweave.pulkit.page/api/v1/update/` (`orbweave_update::BASE_URL`; tests may override it with `ORBWEAVE_UPDATE_BASE`, which never weakens signature checks), served by the existing site Worker `orbweave-site` on its custom domain. No new hostname, certificate, KV, R2 or account change; only `site/wrangler.json` and Worker code change, deployed by the existing `site.yml`. The `/api/v1/` prefix leaves room for other APIs later without moving this one.
+Base URL: `https://orbweave.pulkit.page/api/v1/update/` (`orbweave_update::BASE_URL`; tests may override it with `ORBWEAVE_UPDATE_BASE`, which never weakens signature checks), served by the existing site Worker `orbweave-site` on its custom domain. No new hostname, certificate, KV, R2 or account change; only `site/wrangler.json` and Worker code change, deployed by the existing `site.yml`. Manifests are not part of that deploy: the Worker reads them from GitHub (section 4.3), so publishing one needs no Cloudflare credentials. The `/api/v1/` prefix leaves room for other APIs later without moving this one.
 
 ### 4.1 `GET /api/v1/update/manifest/{channel}.json`
 
-The signed envelope of section 3, byte for byte. This is a static asset (served without running the Worker: free, unlimited, ETag). It is the only endpoint the browser calls.
+The signed envelope of section 3, byte for byte, read by the Worker from the `update-manifests` branch and served only after it verifies against the embedded keys and names the channel of the path. It is the only endpoint the browser calls.
 
 - Request headers from the browser: `User-Agent: orbweave/<version> (<os>; <arch>; <channel>)`, `Accept: application/json`, `If-None-Match: <stored etag>` when one is stored. `<os>` is `macos`, `windows` or `linux`; `<arch>` is `universal`, `x64` or `arm64`. Nothing else: no cookies, no `Referer`, no query string.
-- `200` with the envelope; `304` when the ETag matches; `404` JSON error `unknown_channel` for other names (no asset matches, so a non-navigation request reaches the Worker).
-- Response headers (from `site/static/_headers`): `Content-Type: application/json; charset=utf-8`, `Cache-Control: public, max-age=300, must-revalidate`, `Access-Control-Allow-Origin: *`, `X-Content-Type-Options: nosniff`, plus the automatic `ETag`.
+- `200` with the envelope; `304` without a body when `If-None-Match` lists the current ETag (or `*`; `W/` prefixes compare weakly); `404` JSON error `unknown_channel` for other names; `503` JSON `no_release` while nothing is published on the channel, `manifest_invalid` when the envelope does not verify (it is never served), `manifest_unavailable` when GitHub cannot be read.
+- An expired but verified envelope is still served: the browser checks `expires_at` itself, and the check endpoint refuses it.
+- Response headers, set by the Worker on `200` and `304`: `Content-Type: application/json; charset=utf-8`, `Cache-Control: public, max-age=300, must-revalidate`, `Access-Control-Allow-Origin: *`, `X-Content-Type-Options: nosniff`, and the strong `ETag` `"<lowercase hex SHA-256 of the envelope bytes>"`, which changes exactly when the published bytes change.
 
 ### 4.2 `GET /api/v1/update/check`
 
@@ -201,18 +202,20 @@ Errors use one shape, `{"error": {"code": "<code>", "message": "<text>", "param"
 | 404 | `unknown_channel` | manifest path with an unknown channel |
 | 405 | `method_not_allowed` | not `GET` or `HEAD`; sends `Allow: GET, HEAD` |
 | 429 | `rate_limited` | limiter refused; sends `Retry-After: 60` |
-| 503 | `no_release` | no manifest published for the channel yet; `Retry-After: 3600` |
-| 503 | `manifest_invalid` | envelope unparsable, no embedded key verifies, schema unknown, or `expires_at` passed; `Retry-After: 300` |
+| 503 | `no_release` | no manifest published for the channel yet (GitHub answers `404`); `Retry-After: 3600` |
+| 503 | `manifest_invalid` | envelope oversize, not UTF-8 or unparsable, no embedded key verifies, schema unknown, channel mismatch, or (check only) `expires_at` passed; `Retry-After: 300` |
+| 503 | `manifest_unavailable` | GitHub answered anything but `200` or `404`, or could not be reached; `Retry-After: 60` |
 | 500 | `internal` | anything else |
 
-Headers on every Worker response: `Cache-Control: public, max-age=60` on 200, `no-store` on errors; `Access-Control-Allow-Origin: *`; `X-Content-Type-Options: nosniff`. `HEAD` returns the same status and headers without a body.
+Headers on every Worker response: `Cache-Control: public, max-age=60` on a check 200 (`public, max-age=300, must-revalidate` on a manifest), `no-store` on errors; `Access-Control-Allow-Origin: *`; `X-Content-Type-Options: nosniff`. `HEAD` returns the same status and headers without a body.
 
 ### 4.3 Worker behaviour
 
-- `site/wrangler.json` gains `"main": "worker/index.mjs"`, `assets.binding: "ASSETS"`, `assets.run_worker_first: ["/api/*", "!/api/v1/update/manifest/*"]`, and `"ratelimits": [{ "name": "UPDATE_LIMITER", "namespace_id": "7101", "simple": { "limit": 60, "period": 60 } }]`.
-- Routing: `/api/v1/update/check` goes to the check handler; any other `/api/` path is a JSON 404; everything else returns `env.ASSETS.fetch(request)` so the site's 404 page keeps working.
-- The check handler reads the manifest with `env.ASSETS.fetch(new Request(origin + "/api/v1/update/manifest/" + channel + ".json"))`, verifies the envelope with WebCrypto (`crypto.subtle.importKey("raw", 65 bytes, {name: "ECDSA", namedCurve: "P-256"})`, `verify({name: "ECDSA", hash: "SHA-256"}, key, rs64, message)`), checks expiry, then computes the response. Parsed manifests are memoised per isolate keyed by channel and ETag.
-- The limiter is applied only to Worker-handled `/api/` requests, keyed by `CF-Connecting-IP`. When the binding is absent (local tests), no limit applies.
+- `site/wrangler.json` gains `"main": "worker/index.mjs"`, `assets.binding: "ASSETS"`, `assets.run_worker_first: ["/api/*"]` (every API path runs the Worker, so a channel with nothing published gets JSON, never the site's HTML 404 page), and `"ratelimits": [{ "name": "UPDATE_LIMITER", "namespace_id": "7101", "simple": { "limit": 60, "period": 60 } }]`.
+- Routing: `/api/v1/update/manifest/{stable,beta,nightly}.json` goes to the manifest handler, other names under `manifest/` are `unknown_channel`; `/api/v1/update/check` goes to the check handler; any other `/api/` path is a JSON 404; everything else returns `env.ASSETS.fetch(request)` so the site's 404 page keeps working.
+- Both handlers read the manifest with `fetch("https://raw.githubusercontent.com/pulkitxm/orbweave/update-manifests/manifest/" + channel + ".json", { cf: { cacheTtl: 300, cacheEverything: true } })`, so the Cloudflare edge keeps each one for five minutes. `404` there is `no_release`; any other status or a network error is `manifest_unavailable`. The envelope is verified with WebCrypto (`crypto.subtle.importKey("raw", 65 bytes, {name: "ECDSA", namedCurve: "P-256"})`, `verify({name: "ECDSA", hash: "SHA-256"}, key, rs64, message)`) against `site/worker/keys.mjs` and checked against the channel. Verified manifests are memoised per isolate keyed by channel and the SHA-256 of the bytes. The manifest handler then sends the bytes; the check handler also checks expiry, then computes the response.
+- The source is injectable: `createHandler({ keys, now, fetcher })` in `routes.mjs`; the Worker entry uses the embedded keys and the global `fetch`, tests pass an in-memory fetcher.
+- The limiter is applied only to Worker-handled `/api/` requests, manifests included, keyed by `CF-Connecting-IP`. When the binding is absent (local tests), no limit applies.
 - No logging of requests, no Analytics Engine, no storage. Nothing about callers is retained by orbweave.
 
 ## 5. Client state machine
@@ -290,6 +293,7 @@ The last verified envelope is stored beside it as `<data_dir>/update/<channel>.e
 - No install id, bucket, OS build, locale, hardware, uptime or usage data, ever. The HTTPS session uses an ephemeral configuration: no cookies, no shared URL cache, no credentials.
 - Rollout and every decision are computed locally.
 - Cloudflare sees the IP address as part of any HTTPS request; the Worker does not record it.
+- GitHub never sees clients: the Worker fetches manifests from `raw.githubusercontent.com` itself, and the edge cache answers most requests.
 
 ## 7. Install sources
 
@@ -475,11 +479,11 @@ Same style as today: raw `#[link]` blocks and Linux `dlopen` through `dylib.rs`.
 
 ```text
 site/wrangler.json            main, assets.binding, run_worker_first, ratelimits (section 4.3)
-site/static/_headers          headers for /api/v1/update/manifest/*
-site/worker/index.mjs         fetch handler and routing
+site/worker/index.mjs         Worker entry, exports only the default handler
+site/worker/routes.mjs        routing, manifest source and memo, manifest and check handlers
 site/worker/check.mjs         query validation and the response of 4.2
 site/worker/envelope.mjs      decode, WebCrypto verify, payload validation, expiry
-site/worker/http.mjs          json(), error(), common headers, HEAD handling
+site/worker/http.mjs          json(), error(), common headers, manifest response and If-None-Match, HEAD handling
 site/worker/keys.mjs          embedded public keys, same ids as crates/update/src/keys.rs
 site/worker/tools/canonical.mjs
 site/worker/tools/make-manifest.mjs    payload from release assets: size and sha256 computed locally
@@ -491,9 +495,9 @@ site/worker/test/*.test.mjs   node --test
 Publishing:
 
 - Manifests live on the branch `update-manifests` as `manifest/stable.json`, `manifest/beta.json`, `manifest/nightly.json`. Its history is the public log of every manifest ever served.
-- `.github/workflows/update-manifest.yml` (`workflow_dispatch` with `channel`, `mode` = `publish`, `resign` or `rollout`, `percent`; plus a weekly `schedule` running `resign` for every channel) runs in environment `update-signing`: builds or edits the payload, sets `issued_at = now` and `expires_at = now + 14 days`, signs, runs `verify-manifest.mjs`, commits to `update-manifests`, then runs `gh workflow run site.yml`. The release workflow calls `publish` after uploading assets and before publishing the release.
-- `site.yml` copies `manifest/*.json` from `update-manifests` into `dist/site/api/v1/update/manifest/` after `cargo xtask site`. A missing branch is not an error, so docs-only deploys keep the current manifests.
+- `.github/workflows/update-manifest.yml` (`workflow_dispatch` with `channel`, `mode` = `publish`, `resign` or `rollout`, `percent`; plus a weekly `schedule` running `resign` for every channel) runs in environment `update-signing`: builds or edits the payload, sets `issued_at = now` and `expires_at = now + 14 days`, signs, runs `verify-manifest.mjs`, commits and pushes to `update-manifests`. That push is the whole publish: no site deploy, no Cloudflare credentials. The release workflow calls `publish` after uploading assets and before publishing the release.
+- The Worker reads the branch through `raw.githubusercontent.com` (section 4.3). `site.yml` deploys only the site and the Worker code and never handles manifests, so a site deploy can neither drop nor roll back a manifest.
 - Halting a release: `mode=rollout percent=0`. A bad build is replaced by shipping a fixed build with a higher `build`; clients never move back to an older build through the manifest (only through section 8.5).
-- Caching: manifests `max-age=300`, so a halt reaches every client within about 5 minutes of the deploy. The check endpoint `max-age=60`. Workers Caching and the Cache API are not used.
+- Caching: up to 5 minutes at the GitHub CDN, 5 at the Cloudflare edge (`cf.cacheTtl`) and `max-age=300` at clients, so a halt reaches every client within about 15 minutes of the push. The check endpoint `max-age=60`. The Cache API is not used.
 
-Worker tests (`node --test site/worker/test/`, light): routing (non-`/api` falls through to `ASSETS`, unknown `/api` is a JSON 404); every 400 case; each `status` value; `required`; `HEAD`; 405 with `Allow`; 429 with `Retry-After` from a fake limiter; 503 for missing, unparsable, unsigned, unknown-key and expired manifests; headers on every response; the section 3.4 vector through WebCrypto; canonical serializer; make, sign, verify round trip with a key generated at test time. CI also runs `npx wrangler@4 deploy --dry-run --outdir <tmp> --config site/wrangler.json`. Nothing is deployed from a branch.
+Worker tests (`node --test site/worker/test/`, light): routing (non-`/api` falls through to `ASSETS`, unknown `/api` is a JSON 404); the manifest endpoint through an in-memory GitHub fetcher (byte-for-byte body, headers, strong ETag, `If-None-Match` to `304`, the exact source URL and `cf` options, `no_release` on `404`, `manifest_unavailable` on other failures, never serving an envelope that does not verify); the embedded keys match `keys.rs`; every 400 case; each `status` value; `required`; `HEAD`; 405 with `Allow`; 429 with `Retry-After` from a fake limiter; 503 for missing, unparsable, unsigned, unknown-key and expired manifests; headers on every response; the section 3.4 vector through WebCrypto; canonical serializer; make, sign, verify round trip with a key generated at test time. CI also runs `npx wrangler@4 deploy --dry-run --outdir <tmp> --config site/wrangler.json`. Nothing is deployed from a branch.

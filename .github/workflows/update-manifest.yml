@@ -61,7 +61,6 @@ on:
 
 permissions:
   contents: write
-  actions: write
 
 concurrency:
   group: update-manifests
@@ -148,15 +147,9 @@ jobs:
             echo "$channel: $mode signed" | tee -a "$GITHUB_STEP_SUMMARY"
           done
       - name: commit
-        id: commit
         run: |
           if git -C manifests diff --cached --quiet; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           git -C manifests commit -m "Update ${CHANNELS:-all} manifests: ${MODE:-resign}"
           git -C manifests push origin update-manifests
-          echo "changed=true" >> "$GITHUB_OUTPUT"
-      - name: deploy site
-        if: steps.commit.outputs.changed == 'true'
-        run: gh workflow run site.yml --ref main
