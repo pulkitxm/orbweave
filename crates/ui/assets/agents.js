@@ -79,8 +79,8 @@
   function takeoverItem(state, tabId, ownerId) {
     const agent = agentFor(state, ownerId);
     const name = (agent && agent.name) || ownerId;
-    if (agent && agent.paused) return { label: 'Resume ' + name, icon: 'play', command: 'agent.resume', args: { id: ownerId } };
-    return { label: 'Take Over from ' + name, icon: 'hand', command: 'agent.takeover', args: { tab: tabId } };
+    if (agent && agent.paused) return { label: 'Resume ' + name, icon: 'play', command: 'agents.resume', args: { id: ownerId } };
+    return { label: 'Take Over from ' + name, icon: 'hand', command: 'agents.take.over', args: { tab: tabId } };
   }
 
   root.OrbAgents = { APPROVAL_CHOICES, choice, approvalArgs, visible, ownedTabs, caption, summaries, agentFor, takeoverItem };

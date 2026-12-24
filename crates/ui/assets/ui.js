@@ -1007,7 +1007,9 @@
   function answer(prompt, decision) {
     ui.answered.add(prompt.id);
     ui.pushedPrompts = ui.pushedPrompts.filter((p) => p.id !== prompt.id);
-    if (prompt.kind === 'approval') fire('agent.approval', Agents.approvalArgs(prompt, decision));
+    if (prompt.kind === 'approval') fire('approval.respond', Agents.approvalArgs(prompt, decision));
+    else if (prompt.kind === 'question') fire('ask.respond', decision === 'deny' ? { id: prompt.id, declined: true } : { id: prompt.id, answer: decision });
+    else if (prompt.kind === 'handoff') fire('handoff.done', { id: prompt.id, declined: decision === 'deny' });
     else fire('permission.respond', { id: prompt.id, allow: decision === 'allow_once' });
     renderPrompts();
     renderLane();
@@ -1039,11 +1041,46 @@
     return h(
       'div',
       { class: 'prompt-actions approval-actions' },
-      choices.map((c) => h('button', { class: 'btn' + (c.primary ? ' primary' : ''), type: 'button', text: c.label, onclick: () => answer(prompt, c.decision) })),
+      choices.map((c) =>
+        h('button', { class: 'btn' + (c.primary ? ' primary' : ''), type: 'button', text: c.label, 'data-focus': c.decision === 'deny', onclick: () => answer(prompt, c.decision) }),
+      ),
     );
   }
 
+  function humanActions(prompt) {
+    if (prompt.kind === 'handoff') {
+      return h('div', { class: 'prompt-actions' }, [
+        h('button', { class: 'btn', type: 'button', text: 'Decline', onclick: () => answer(prompt, 'deny') }),
+        h('button', { class: 'btn primary', type: 'button', text: 'Done', onclick: () => answer(prompt, 'done') }),
+      ]);
+    }
+    const options = Array.isArray(prompt.options) ? prompt.options.filter((o) => typeof o === 'string') : [];
+    const dismiss = h('button', { class: 'btn', type: 'button', text: 'Dismiss', onclick: () => answer(prompt, 'deny') });
+    if (options.length) {
+      return h('div', { class: 'prompt-actions' }, [dismiss].concat(options.map((o) => h('button', { class: 'btn primary', type: 'button', text: o, onclick: () => answer(prompt, o) }))));
+    }
+    const input = h('input', { class: 'prompt-input', type: 'text', 'aria-label': 'Answer' });
+    const send = () => answer(prompt, input.value.trim() || (prompt.style === 'confirm' ? 'yes' : ''));
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') send();
+    });
+    return h('div', { class: 'prompt-actions' }, [input, dismiss, h('button', { class: 'btn primary', type: 'button', text: 'Send', onclick: send })]);
+  }
+
+  function humanCard(prompt, compact) {
+    const agent = Agents.agentFor(ui.state, prompt.agent) || { name: prompt.agent_name || prompt.agent || 'An agent' };
+    const who = prompt.kind === 'handoff' ? agent.name + ' needs your help' : agent.name + ' asks';
+    const card = h('div', { class: 'prompt approval ' + prompt.kind + (compact ? ' compact' : ''), role: 'alertdialog' }, [
+      h('div', { class: 'prompt-head' }, [h('span', { class: 'agent-badge working', text: Format.initials(agent.name) }), h('span', { class: 'prompt-who', text: who })]),
+      h('div', { class: 'prompt-title', text: prompt.summary || '' }),
+      humanActions(prompt),
+    ]);
+    card.style.setProperty('--agent', Theme.safeColor(agent.color, '#3b82f6'));
+    return card;
+  }
+
   function promptCard(prompt, compact) {
+    if (prompt.kind === 'question' || prompt.kind === 'handoff') return humanCard(prompt, compact);
     const actions =
       prompt.kind === 'approval'
         ? approvalActions(prompt, compact)
@@ -1085,6 +1122,8 @@
     if (key === el.prompts.dataset.key) return;
     el.prompts.dataset.key = key;
     el.prompts.replaceChildren.apply(el.prompts, list.map((p) => promptCard(p, false)));
+    const deny = el.prompts.querySelector('[data-focus]');
+    if (deny) deny.focus();
   }
 
   function laneWanted() {
@@ -1142,15 +1181,15 @@
         agent.tabs.length ? h('span', { class: 'count', text: String(agent.tabs.length) }) : null,
         agent.tabs.length ? button('mini', 'expand', 'Peek at agent tab', () => fire('tab.peek', { id: agent.tabs[agent.tabs.length - 1] })) : null,
         agent.paused
-          ? button('mini', 'play', 'Resume agent', () => fire('agent.resume', { id: agent.id }))
-          : button('mini', 'pause', 'Pause agent', () => fire('agent.pause', { id: agent.id })),
-        button('mini danger', 'stop', 'Stop agent', () => fire('agent.stop', { id: agent.id })),
+          ? button('mini', 'play', 'Resume agent', () => fire('agents.resume', { id: agent.id }))
+          : button('mini', 'pause', 'Pause agent', () => fire('agents.pause', { id: agent.id })),
+        button('mini danger', 'stop', 'Stop agent', () => fire('agents.stop', { id: agent.id })),
       ]);
       entry.style.setProperty('--agent', Theme.safeColor(agent.color, '#3b82f6'));
       return entry;
     });
     el.agents.replaceChildren(
-      h('div', { class: 'agents-head' }, [h('span', { text: 'Agents' }), h('button', { class: 'link-btn', type: 'button', text: 'Stop All', onclick: () => fire('agents.stop_all') })]),
+      h('div', { class: 'agents-head' }, [h('span', { text: 'Agents' }), h('button', { class: 'link-btn', type: 'button', text: 'Stop All', onclick: () => fire('agents.stop', { all: true }) })]),
       ...rows,
     );
   }

@@ -13,7 +13,7 @@ status: planned
   "version": "0.1.0",
   "ipc_protocol": 1,
   "started_ms": 1766592000000,
-  "ipc": "/Users/ada/Library/Application Support/orbweave/run/ipc.sock",
+  "ipc": "/Users/ada/Library/Application Support/orbweave/run/orbweave.sock",
   "http": "http://127.0.0.1:53211",
   "mcp_url": "http://127.0.0.1:53211/mcp"
 }</code></pre>
@@ -122,9 +122,10 @@ data: {"watcher": "w2", "url": "https://status.example.com", "old": "Degraded", 
   <thead><tr><th>Method</th><th>Purpose</th></tr></thead>
   <tbody>
     <tr><td>Any MCP method</td><td>The agent path, such as <code>tools/call</code></td></tr>
-    <tr><td><code>orbweave/hello</code></td><td>Version handshake: returns version, IPC protocol, process id and profile</td></tr>
-    <tr><td><code>orbweave/invoke</code></td><td>The CLI path: run a command by id with parameters, with progress notifications</td></tr>
-    <tr><td><code>orbweave/activate</code></td><td>A second launch hands its URLs to the running browser</td></tr>
+    <tr><td><code>orbweave/hello</code></td><td>The first line on a connection, a notification naming the client, the agent identity, the MCP profile and packs</td></tr>
+    <tr><td><code>orbweave/run</code></td><td>The CLI path: run a command by id with parameters; the result is <code>{"ok": ...}</code>, <code>{"error": ...}</code> or <code>{"usage": ...}</code></td></tr>
+    <tr><td><code>orbweave/open</code></td><td>A second launch hands its URLs to the running browser</td></tr>
+    <tr><td><code>orbweave/ping</code></td><td>Returns the process id and version</td></tr>
     <tr><td><code>notifications/cancelled</code></td><td>Cancel one request</td></tr>
   </tbody>
 </table>

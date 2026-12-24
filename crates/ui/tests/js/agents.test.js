@@ -51,11 +51,11 @@
 
   test('take over turns into resume while the agent is paused', () => {
     const state = F.state();
-    eq(A.takeoverItem(state, 't_agent', 'a_1').command, 'agent.takeover');
+    eq(A.takeoverItem(state, 't_agent', 'a_1').command, 'agents.take.over');
     eq(A.takeoverItem(state, 't_agent', 'a_1').args, { tab: 't_agent' });
     state.agents[0].paused = true;
     const resume = A.takeoverItem(state, 't_agent', 'a_1');
-    eq(resume.command, 'agent.resume');
+    eq(resume.command, 'agents.resume');
     eq(resume.args, { id: 'a_1' });
     eq(A.takeoverItem(state, 't_x', 'a_gone').label, 'Take Over from a_gone');
   });
