@@ -3,11 +3,11 @@
   "signatures": [
     {
       "key_id": "test1",
-      "sig": "xWWpHXj8FuialxbAXd1qOiCWAkHebeb5goOjoZmXHT9xfq7zVjB1DVfZvDesVhyA3WBT9tV+bYNQz9ai01wL2w=="
+      "sig": "rQD0WQosGTT7kjKEPzMxWZkMwQ50mBz+3+cBOSSUw5N/KEpKqYOL//Qb5TczVRLUuqdtp0CFbHSrdST87ET3SA=="
     },
     {
       "key_id": "test1",
-      "sig": "Hk8buKUa/Ycs+taeUJM+uaFOXSXW9Yl6DYVuLiGiu6//07dzhmxLdtT6Xk3G7MNPIg9JRuHX548kDhLG4QPy5Q=="
+      "sig": "gzqhom7re4/mby1Ob3dlfmWgyeIcpKjGVziBxJHS0CUVV8sRBAmQhs73qVH8XwL7FTzNCnMC+h1VJNG82a33Ow=="
     }
   ]
 }

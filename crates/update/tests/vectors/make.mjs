@@ -95,7 +95,7 @@ signed("valid.json", payload());
 signed("halted.json", payload({ rollout_percent: 0 }));
 signed("partial.json", payload({ rollout_percent: 25 }));
 signed("critical.json", payload({ rollout_percent: 1, critical: true }));
-signed("required.json", payload({ rollout_percent: 1, minimum_supported_build: 41 }));
+signed("required.json", payload({ rollout_percent: 1, minimum_supported_build: 42 }));
 signed("older-build.json", payload({ build: 41, version: "0.4.1", issued_at: "2026-12-24T11:00:00Z" }));
 signed("older-issue.json", payload({ build: 43, version: "0.4.3", issued_at: "2026-12-23T10:00:00Z" }));
 signed("newer.json", payload({ build: 44, version: "0.4.4", issued_at: "2026-12-24T11:00:00Z" }));

@@ -212,6 +212,7 @@ version = "0.1.0"
 name = "orbweave-update"
 version = "0.1.0"
 dependencies = [
+ "orbweave-registry",
  "orbweave-sys",
  "serde",
  "serde_json",

@@ -1,9 +1,11 @@
 pub mod apply;
+pub mod commands;
 pub mod download;
 pub mod keys;
 pub mod manifest;
 pub mod policy;
 pub mod schedule;
+pub mod service;
 pub mod source;
 pub mod state;
 pub mod time;

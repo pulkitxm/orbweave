@@ -3,12 +3,13 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use orbweave_sys::https::{Downloaded, HttpsError, Request, Response};
 use orbweave_update::download::Transport;
 use orbweave_update::manifest::Key;
 use orbweave_update::schedule::Random;
+use orbweave_update::service::{Clock, Network};
 
 pub fn vector(name: &str) -> Vec<u8> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("vectors").join(name);
@@ -123,10 +124,26 @@ impl Transport for FakeTransport {
     }
 }
 
+pub struct SharedClock(pub Arc<Mutex<i64>>);
+
+impl Clock for SharedClock {
+    fn now_ms(&self) -> i64 {
+        *self.0.lock().unwrap()
+    }
+}
+
 pub struct FixedRandom(pub u64);
 
 impl Random for FixedRandom {
     fn below(&mut self, bound: u64) -> u64 {
         self.0.min(bound - 1)
+    }
+}
+
+pub struct FakeNetwork(pub Option<bool>);
+
+impl Network for FakeNetwork {
+    fn metered(&self) -> Option<bool> {
+        self.0
     }
 }
