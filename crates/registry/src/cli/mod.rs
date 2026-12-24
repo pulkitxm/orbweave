@@ -17,6 +17,8 @@ pub use words::split_words;
 
 pub const HELP_COMMAND: &str = "help";
 
+pub const RESERVED_WORDS: &[&str] = &[HELP_COMMAND, COMPLETIONS_COMMAND, COMPLETE_COMMAND, "mcp", "open", "version"];
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Invocation {
     Run { id: &'static str, args: Value },
@@ -104,6 +106,9 @@ fn topic_or_unknown(registry: &Registry, path: &[&str]) -> Result<Invocation, Us
 }
 
 fn unknown_command(registry: &Registry, path: &[&str]) -> UsageError {
+    if path.is_empty() {
+        return UsageError::new("expected a command before any flags", Some(format!("{} --help", registry.program())));
+    }
     let typed = path.join(" ");
     let mut candidates: Vec<&[&str]> = registry.cli_commands().map(|spec| spec.cli).collect();
     let firsts: Vec<[&str; 1]> = registry.cli_commands().map(|spec| [spec.cli[0]]).collect();
@@ -222,6 +227,13 @@ mod tests {
         assert_eq!(failed(&["tabb"]).message, "unknown command \"tabb\" (did you mean \"tab\"?)");
         assert_eq!(failed(&["zzzzzz"]).message, "unknown command \"zzzzzz\"");
         assert_eq!(failed(&["help", "tab", "opne"]).message, "unknown command \"tab opne\" (did you mean \"tab open\"?)");
+    }
+
+    #[test]
+    fn flags_without_a_command_ask_for_one() {
+        let error = failed(&["--bogus"]);
+        assert_eq!(error.message, "expected a command before any flags");
+        assert_eq!(error.help_command.as_deref(), Some("orbweave --help"));
     }
 
     #[test]

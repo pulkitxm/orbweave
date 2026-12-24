@@ -3,8 +3,8 @@ use std::fmt;
 
 use serde_json::Value;
 
-use crate::cli::help::{WIDTH, command as command_help};
-use crate::cli::{Invocation, JSON_ARGS_FLAG, parse, split_words};
+use crate::cli::help::{WIDTH, command as command_help, group as group_help, root as root_help};
+use crate::cli::{Invocation, JSON_ARGS_FLAG, RESERVED_WORDS, parse, split_words};
 use crate::command::CommandSpec;
 use crate::mcp::{MAX_TOOL_NAME_LEN, is_valid_tool_name};
 use crate::registry::Registry;
@@ -67,6 +67,7 @@ pub fn check(registry: &Registry) -> Vec<Problem> {
         }
     }
     check_collisions(&mut report, registry);
+    check_overview_help(&mut report, registry);
     report.problems
 }
 
@@ -105,6 +106,8 @@ fn check_surfaces(report: &mut Report, spec: &CommandSpec) {
         report.add(spec.id, "has no CLI path");
     } else if !spec.cli.iter().all(|word| is_word(word, '-')) {
         report.add(spec.id, "CLI path words must be lowercase words");
+    } else if RESERVED_WORDS.contains(&spec.cli[0]) {
+        report.add(spec.id, format!("CLI path {} starts with the reserved word {}", spec.cli_path(), spec.cli[0]));
     }
     if !spec.surfaces.cli {
         report.add(spec.id, "is not on the CLI surface");
@@ -256,6 +259,20 @@ fn check_help(report: &mut Report, registry: &Registry, spec: &CommandSpec) {
     let text = command_help(registry, spec);
     if let Some(line) = text.lines().find(|line| line.chars().count() > WIDTH) {
         report.add(spec.id, format!("help has a line wider than {WIDTH} columns: {line}"));
+    }
+}
+
+fn check_overview_help(report: &mut Report, registry: &Registry) {
+    let mut pages = vec![("root help".to_string(), root_help(registry))];
+    for group in registry.groups() {
+        if let Some(text) = group_help(registry, group.name) {
+            pages.push((group.name.to_string(), text));
+        }
+    }
+    for (subject, text) in pages {
+        if let Some(line) = text.lines().find(|line| line.chars().count() > WIDTH) {
+            report.add(&subject, format!("help has a line wider than {WIDTH} columns: {line}"));
+        }
     }
 }
 
@@ -521,6 +538,30 @@ mod tests {
             }];
         });
         assert!(has(&problems, "help has a line wider than 100 columns"));
+    }
+
+    #[test]
+    fn reserved_words_cannot_start_a_cli_path() {
+        let paths: [&'static [&'static str]; 5] = [&["help"], &["completions"], &["mcp", "serve"], &["open"], &["version"]];
+        for path in paths {
+            let problems = problems_after(|spec| spec.cli = path);
+            assert!(has(&problems, &format!("starts with the reserved word {}", path[0])), "{path:?}: {problems:#?}");
+        }
+    }
+
+    #[test]
+    fn wide_overview_lines_are_reported() {
+        let mut registry = sample();
+        registry.add_group(crate::command::Group { name: "media", title: "Media", summary: "a" }).unwrap();
+        let mut spec = registry.get("tab.list").unwrap().clone();
+        spec.id = "media.list";
+        spec.group = "media";
+        spec.cli = &["media", "list-every-recording-and-every-screenshot-the-agent-ever-captured-in-any-space-and-any-window"];
+        spec.examples = &[];
+        registry.add(spec).unwrap();
+        let problems: Vec<String> = check(&registry).iter().map(Problem::to_string).collect();
+        assert!(has(&problems, "root help: help has a line wider than 100 columns"), "{problems:#?}");
+        assert!(has(&problems, "media: help has a line wider than 100 columns"), "{problems:#?}");
     }
 
     #[test]

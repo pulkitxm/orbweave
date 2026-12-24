@@ -131,7 +131,8 @@ pub fn command(registry: &Registry, spec: &CommandSpec) -> String {
 }
 
 fn heading(title: &str, summary: &str) -> String {
-    if summary.is_empty() { format!("{title}:\n") } else { format!("{title}: {summary}\n") }
+    let text = if summary.is_empty() { format!("{title}:") } else { format!("{title}: {summary}") };
+    wrap(&text, 0, WIDTH).iter().map(|line| format!("{line}\n")).collect()
 }
 
 fn path_width<'a>(commands: impl Iterator<Item = &'a CommandSpec>) -> usize {
@@ -283,6 +284,18 @@ read text with page.extract instead.\n\nArguments:\n  <tab-id>\n      Tab to cap
         let text = command(&registry, registry.get("backup.run").unwrap());
         assert!(text.contains("  --include <settings|spaces|history|cookies>\n"));
         assert!(text.contains("[default: [\"settings\",\"spaces\",\"history\"], repeatable]"));
+    }
+
+    #[test]
+    fn long_group_summaries_wrap() {
+        let mut registry = Registry::new("orbweave");
+        let summary = "Words that keep going well past the right margin of an ordinary terminal so the heading must wrap onto more lines";
+        registry.add_group(crate::command::Group { name: "tab", title: "Tabs", summary }).unwrap();
+        registry.add(sample().get("tab.list").unwrap().clone()).unwrap();
+        let text = group(&registry, "tab").unwrap();
+        assert!(text.lines().all(|line| line.chars().count() <= WIDTH), "{text}");
+        assert!(text.starts_with("Tabs: Words that keep going"));
+        assert!(root(&registry).lines().all(|line| line.chars().count() <= WIDTH));
     }
 
     #[test]
