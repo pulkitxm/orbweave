@@ -1,0 +1,393 @@
+use std::fmt;
+use std::fs::{File, OpenOptions, TryLockError};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+pub const ENDPOINT_FILE: &str = "endpoint.json";
+pub const TOKEN_FILE: &str = "token";
+pub const LOCK_FILE: &str = "instance.lock";
+pub const IPC_PROTOCOL: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EndpointInfo {
+    pub pid: u32,
+    pub version: String,
+    pub ipc_protocol: u32,
+    pub started_ms: i64,
+    pub ipc: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub http: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_url: Option<String>,
+}
+
+impl EndpointInfo {
+    pub fn for_current_process(ipc: String, http: Option<String>) -> Self {
+        let mcp_url = http.as_ref().map(|h| format!("{}/mcp", h.trim_end_matches('/')));
+        Self {
+            pid: std::process::id(),
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            ipc_protocol: IPC_PROTOCOL,
+            started_ms: orbweave_sys::now_ms(),
+            ipc,
+            http,
+            mcp_url,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum LockError {
+    AlreadyRunning,
+    Io(io::Error),
+}
+
+impl fmt::Display for LockError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            LockError::AlreadyRunning => f.write_str("another instance holds the instance lock"),
+            LockError::Io(e) => write!(f, "instance lock failed: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for LockError {}
+
+impl From<io::Error> for LockError {
+    fn from(e: io::Error) -> Self {
+        LockError::Io(e)
+    }
+}
+
+#[derive(Debug)]
+pub struct InstanceLock {
+    file: File,
+    path: PathBuf,
+}
+
+impl InstanceLock {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn release(self) -> io::Result<()> {
+        self.file.unlock()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunDir {
+    root: PathBuf,
+}
+
+fn valid_token(token: &str) -> bool {
+    token.len() >= 32 && token.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut suffix = [0u8; 6];
+    orbweave_sys::random_bytes(&mut suffix);
+    let tmp = path.with_extension(format!("tmp-{}", orbweave_sys::hash::hex(&suffix)));
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let written = options.open(&tmp).and_then(|mut file| {
+        file.write_all(bytes)?;
+        file.sync_all()
+    });
+    if let Err(e) = written.and_then(|()| std::fs::rename(&tmp, path)) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    Ok(())
+}
+
+fn read_optional(path: &Path) -> io::Result<Option<String>> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+impl RunDir {
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+
+    pub fn default_location() -> Self {
+        Self::new(orbweave_sys::paths::run_dir())
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn endpoint_file(&self) -> PathBuf {
+        self.root.join(ENDPOINT_FILE)
+    }
+
+    pub fn token_file(&self) -> PathBuf {
+        self.root.join(TOKEN_FILE)
+    }
+
+    pub fn lock_file(&self) -> PathBuf {
+        self.root.join(LOCK_FILE)
+    }
+
+    pub fn ipc_endpoint(&self) -> String {
+        crate::ipc::endpoint_name(&self.root)
+    }
+
+    #[cfg(unix)]
+    pub fn ensure(&self) -> io::Result<()> {
+        use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&self.root)?;
+        let meta = std::fs::metadata(&self.root)?;
+        if meta.uid() != crate::ipc::current_uid() {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "the run directory is owned by another user"));
+        }
+        if meta.mode() & 0o077 != 0 {
+            std::fs::set_permissions(&self.root, std::fs::Permissions::from_mode(0o700))?;
+        }
+        Ok(())
+    }
+
+    #[cfg(not(unix))]
+    pub fn ensure(&self) -> io::Result<()> {
+        std::fs::create_dir_all(&self.root)
+    }
+
+    pub fn write_endpoint(&self, info: &EndpointInfo) -> io::Result<()> {
+        self.ensure()?;
+        let bytes = serde_json::to_vec_pretty(info).map_err(io::Error::other)?;
+        write_private(&self.endpoint_file(), &bytes)
+    }
+
+    pub fn read_endpoint(&self) -> io::Result<Option<EndpointInfo>> {
+        let Some(text) = read_optional(&self.endpoint_file())? else { return Ok(None) };
+        serde_json::from_str(&text).map(Some).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+    }
+
+    pub fn live_endpoint(&self) -> io::Result<Option<EndpointInfo>> {
+        let info = match self.read_endpoint() {
+            Ok(Some(info)) => info,
+            Ok(None) => return Ok(None),
+            Err(e) if e.kind() == io::ErrorKind::InvalidData => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        if process_alive(info.pid) && self.lock_is_held()? { Ok(Some(info)) } else { Ok(None) }
+    }
+
+    pub fn remove_endpoint(&self) -> io::Result<()> {
+        match std::fs::remove_file(self.endpoint_file()) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    }
+
+    pub fn read_token(&self) -> io::Result<Option<String>> {
+        Ok(read_optional(&self.token_file())?.map(|t| t.trim().to_owned()).filter(|t| valid_token(t)))
+    }
+
+    pub fn load_or_create_token(&self) -> io::Result<String> {
+        if let Some(token) = self.read_token()? {
+            return Ok(token);
+        }
+        self.rotate_token()
+    }
+
+    pub fn rotate_token(&self) -> io::Result<String> {
+        self.ensure()?;
+        let token = crate::auth::new_token();
+        write_private(&self.token_file(), token.as_bytes())?;
+        Ok(token)
+    }
+
+    fn open_lock_file(&self) -> io::Result<File> {
+        OpenOptions::new().read(true).write(true).create(true).truncate(false).open(self.lock_file())
+    }
+
+    pub fn acquire_lock(&self) -> Result<InstanceLock, LockError> {
+        self.ensure()?;
+        let file = self.open_lock_file()?;
+        match file.try_lock() {
+            Ok(()) => Ok(InstanceLock { file, path: self.lock_file() }),
+            Err(TryLockError::WouldBlock) => Err(LockError::AlreadyRunning),
+            Err(TryLockError::Error(e)) => Err(LockError::Io(e)),
+        }
+    }
+
+    pub fn lock_is_held(&self) -> io::Result<bool> {
+        let file = match OpenOptions::new().read(true).write(true).open(self.lock_file()) {
+            Ok(f) => f,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(e),
+        };
+        match file.try_lock() {
+            Ok(()) => {
+                file.unlock()?;
+                Ok(false)
+            }
+            Err(TryLockError::WouldBlock) => Ok(true),
+            Err(TryLockError::Error(e)) => Err(e),
+        }
+    }
+}
+
+#[cfg(unix)]
+pub fn process_alive(pid: u32) -> bool {
+    unsafe extern "C" {
+        fn kill(pid: i32, signal: i32) -> i32;
+    }
+    const EPERM: i32 = 1;
+    let Ok(pid) = i32::try_from(pid) else { return false };
+    if pid <= 0 {
+        return false;
+    }
+    if unsafe { kill(pid, 0) } == 0 {
+        return true;
+    }
+    io::Error::last_os_error().raw_os_error() == Some(EPERM)
+}
+
+#[cfg(windows)]
+pub fn process_alive(pid: u32) -> bool {
+    use std::ffi::c_void;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
+        fn GetExitCodeProcess(process: *mut c_void, code: *mut u32) -> i32;
+    }
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const STILL_ACTIVE: u32 = 259;
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    if pid == 0 {
+        return false;
+    }
+    let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if raw.is_null() {
+        return io::Error::last_os_error().raw_os_error() == Some(ERROR_ACCESS_DENIED);
+    }
+    let process = unsafe { OwnedHandle::from_raw_handle(raw) };
+    let mut code = 0u32;
+    let ok = unsafe { GetExitCodeProcess(process.as_raw_handle(), &mut code) };
+    ok != 0 && code == STILL_ACTIVE
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_run_dir(tag: &str) -> RunDir {
+        RunDir::new(std::env::temp_dir().join(format!("ow-net-{tag}-{}", orbweave_sys::random_u64())).join("run"))
+    }
+
+    fn cleanup(dir: &RunDir) {
+        let _ = std::fs::remove_dir_all(dir.path().parent().unwrap());
+    }
+
+    #[test]
+    fn endpoint_round_trip_and_removal() {
+        let dir = temp_run_dir("endpoint");
+        assert_eq!(dir.read_endpoint().unwrap(), None);
+        let info = EndpointInfo::for_current_process(dir.ipc_endpoint(), Some("http://127.0.0.1:5555".into()));
+        assert_eq!(info.mcp_url.as_deref(), Some("http://127.0.0.1:5555/mcp"));
+        dir.write_endpoint(&info).unwrap();
+        assert_eq!(dir.read_endpoint().unwrap(), Some(info.clone()));
+        let json: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.endpoint_file()).unwrap()).unwrap();
+        assert_eq!(json["ipc_protocol"], 1);
+        assert_eq!(json["pid"], std::process::id());
+        dir.remove_endpoint().unwrap();
+        dir.remove_endpoint().unwrap();
+        assert_eq!(dir.read_endpoint().unwrap(), None);
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn endpoint_without_http_omits_urls() {
+        let info = EndpointInfo::for_current_process("/tmp/x.sock".into(), None);
+        let json = serde_json::to_value(&info).unwrap();
+        assert!(json.get("http").is_none());
+        assert!(json.get("mcp_url").is_none());
+        let parsed: EndpointInfo = serde_json::from_value(json).unwrap();
+        assert_eq!(parsed, info);
+    }
+
+    #[test]
+    fn live_endpoint_requires_running_pid_and_held_lock() {
+        let dir = temp_run_dir("live");
+        let info = EndpointInfo::for_current_process(dir.ipc_endpoint(), None);
+        dir.write_endpoint(&info).unwrap();
+        assert_eq!(dir.live_endpoint().unwrap(), None);
+        let lock = dir.acquire_lock().unwrap();
+        assert_eq!(dir.live_endpoint().unwrap(), Some(info.clone()));
+        let stale = EndpointInfo { pid: u32::MAX - 1, ..info };
+        dir.write_endpoint(&stale).unwrap();
+        assert_eq!(dir.live_endpoint().unwrap(), None);
+        std::fs::write(dir.endpoint_file(), b"{not json").unwrap();
+        assert_eq!(dir.live_endpoint().unwrap(), None);
+        drop(lock);
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn instance_lock_is_exclusive_until_dropped() {
+        let dir = temp_run_dir("lock");
+        assert!(!dir.lock_is_held().unwrap());
+        let lock = dir.acquire_lock().unwrap();
+        assert!(dir.lock_is_held().unwrap());
+        assert!(matches!(dir.acquire_lock(), Err(LockError::AlreadyRunning)));
+        drop(lock);
+        assert!(!dir.lock_is_held().unwrap());
+        let again = dir.acquire_lock().unwrap();
+        again.release().unwrap();
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn token_is_created_once_and_rotates() {
+        let dir = temp_run_dir("token");
+        assert_eq!(dir.read_token().unwrap(), None);
+        let first = dir.load_or_create_token().unwrap();
+        assert_eq!(first.len(), 43);
+        assert_eq!(dir.load_or_create_token().unwrap(), first);
+        let rotated = dir.rotate_token().unwrap();
+        assert_ne!(rotated, first);
+        assert_eq!(dir.read_token().unwrap(), Some(rotated));
+        std::fs::write(dir.token_file(), b"short").unwrap();
+        assert_eq!(dir.read_token().unwrap(), None);
+        cleanup(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_files_and_dirs_have_owner_only_modes() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_run_dir("modes");
+        dir.load_or_create_token().unwrap();
+        dir.write_endpoint(&EndpointInfo::for_current_process("x".into(), None)).unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(dir.path()), 0o700);
+        assert_eq!(mode(&dir.token_file()), 0o600);
+        assert_eq!(mode(&dir.endpoint_file()), 0o600);
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        dir.ensure().unwrap();
+        assert_eq!(mode(dir.path()), 0o700);
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn process_liveness() {
+        assert!(process_alive(std::process::id()));
+        assert!(!process_alive(0));
+        assert!(!process_alive(u32::MAX - 1));
+    }
+}
