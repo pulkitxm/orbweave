@@ -83,6 +83,7 @@ pub fn handle(app: &mut App, event: Event) {
 }
 
 pub fn launch(options: LaunchOptions) -> ExitCode {
+    let options = env::headless::prepare(options);
     orbweave_platform::set_hidden(options.hidden);
     let run_dir = RunDir::default_location();
     if let Err(error) = run_dir.ensure() {
