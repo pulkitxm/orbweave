@@ -123,6 +123,8 @@ impl App {
     pub fn title(&self, id: WebViewId) -> Option<String>;
     pub fn can_go_back(&self, id: WebViewId) -> bool;
     pub fn can_go_forward(&self, id: WebViewId) -> bool;
+    pub fn suspend(&mut self, id: WebViewId, reply: Reply<bool>);
+    pub fn resume(&mut self, id: WebViewId);
 
     pub fn eval(&mut self, id: WebViewId, world: World, js: &str, reply: Reply<String>);
     pub fn post_to_chrome(&mut self, id: WebViewId, json: &str);
@@ -190,7 +192,7 @@ pub fn run(handler: impl FnMut(&mut App, Event) + 'static) -> !;
 Notes per OS, from the research:
 
 - **macOS.** AppKit main thread, `dispatch_async_f` on the main queue for `Proxy`. Persistent stores use `WKWebsiteDataStore dataStoreForIdentifier:`. The agent world is `WKContentWorld worldWithName:"agent"`, calls use `callAsyncJavaScript:...inContentWorld:` which awaits promises. Hosts are borderless windows ordered in at (-30000, -30000) and every hosted web view gets `_setWindowOcclusionDetectionEnabled:NO`, so background agent tabs run at full speed. `Content::Chrome` is served by a `WKURLSchemeHandler` for `orbweave://`. Native input is `NSEvent` sent to the web view, which pages see as trusted.
-- **Windows.** Win32 message loop, `PostMessage` for `Proxy`. One WebView2 environment, one profile per Space through `ICoreWebView2ControllerOptions` profile names. Hosts are off-screen windows. `TrySuspend` and `MemoryUsageTargetLevel` for sleeping tabs.
+- **Windows.** Win32 message loop, `PostMessage` for `Proxy`. One WebView2 environment, one profile per Space through `ICoreWebView2ControllerOptions` profile names. Hosts are off-screen windows. `TrySuspend` and `MemoryUsageTargetLevel` for sleeping tabs: `suspend` replies whether the page was suspended, and any later call on the web view, or `resume`, wakes it. Other backends reply `false`.
 - **Linux.** GTK 4 main loop, `g_main_context_invoke` for `Proxy`. One `WebKitNetworkSession` per Space. Script worlds for the agent runtime.
 
 ## Chrome UI protocol (`orbweave-ui`)

@@ -165,6 +165,12 @@ impl App {
 
     pub fn native_scroll(&mut self, _id: WebViewId, _x: f64, _y: f64, _dx: f64, _dy: f64) {}
 
+    pub fn suspend(&mut self, _id: WebViewId, reply: Reply<bool>) {
+        reply(self, Err(UNSUPPORTED.to_string()));
+    }
+
+    pub fn resume(&mut self, _id: WebViewId) {}
+
     pub fn open_external(&mut self, _url: &str) {}
 
     pub fn reveal_path(&mut self, _path: &Path) {}
