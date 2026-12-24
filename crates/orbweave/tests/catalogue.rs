@@ -69,7 +69,7 @@ fn the_catalogue_tables_follow_the_naming_rules() {
         let core = profiles::CORE.contains(&row.tool.as_str());
         assert_eq!(core, row.profile == "core", "{}: profile {}", row.id, row.profile);
         if !core && row.profile != "full" {
-            assert!(profiles::enabled("core", &[row.profile.clone()], &row.tool), "{} is not in pack {}", row.id, row.profile);
+            assert!(profiles::enabled("core", std::slice::from_ref(&row.profile), &row.tool), "{} is not in pack {}", row.id, row.profile);
         }
     }
     for (slice, count) in declared {

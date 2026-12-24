@@ -237,10 +237,10 @@ fn accept(listener: &IpcListener, shared: &Arc<Shared>, mcp: &Arc<Server>) {
                 let shared = Arc::clone(shared);
                 let mcp = Arc::clone(mcp);
                 let spawned = std::thread::Builder::new().name("ipc-connection".into()).spawn(move || {
-                    if let Err(error) = serve(&shared, &mcp, stream) {
-                        if error.kind() != io::ErrorKind::BrokenPipe {
-                            eprintln!("orbweave: IPC connection ended: {error}");
-                        }
+                    if let Err(error) = serve(&shared, &mcp, stream)
+                        && error.kind() != io::ErrorKind::BrokenPipe
+                    {
+                        eprintln!("orbweave: IPC connection ended: {error}");
                     }
                 });
                 if let Err(error) = spawned {
