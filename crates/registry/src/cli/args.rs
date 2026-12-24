@@ -86,14 +86,14 @@ impl Collected {
 pub fn parse_args(program: &str, spec: &CommandSpec, words: &[&str]) -> Result<Value, UsageError> {
     let fail = |message: String| UsageError::for_command(program, spec, message);
     let mut collected = Collected { args: Map::new(), from_words: Vec::new() };
-    let mut positional_words = Vec::new();
+    let mut positionals = Positionals { slots: spec.positionals.iter(), repeating: None };
     let mut index = 0;
     let mut flags_done = false;
     while index < words.len() {
         let word = words[index];
         index += 1;
         if flags_done || !is_flag(word) {
-            positional_words.push(word);
+            positionals.assign(spec, word, &mut collected).map_err(fail)?;
             continue;
         }
         if word == "--" {
@@ -136,34 +136,35 @@ pub fn parse_args(program: &str, spec: &CommandSpec, words: &[&str]) -> Result<V
         };
         collected.insert(field, value, &label).map_err(fail)?;
     }
-    assign_positionals(spec, &positional_words, &mut collected).map_err(fail)?;
     spec.validate_args(Value::Object(collected.args)).map_err(|error| fail(describe_validation(spec, &error)))
 }
 
-fn assign_positionals(spec: &CommandSpec, words: &[&str], collected: &mut Collected) -> Result<(), String> {
-    let mut slots = spec.positionals.iter();
-    let mut repeating: Option<&Field> = None;
-    for word in words {
-        let field = match repeating {
+struct Positionals<'a> {
+    slots: std::slice::Iter<'a, &'static str>,
+    repeating: Option<&'a Field>,
+}
+
+impl<'a> Positionals<'a> {
+    fn assign(&mut self, spec: &'a CommandSpec, word: &str, collected: &mut Collected) -> Result<(), String> {
+        let field = match self.repeating {
             Some(field) => field,
             None => {
-                let Some(name) = slots.next() else {
+                let Some(name) = self.slots.next() else {
                     return Err(format!("unexpected argument {word:?}"));
                 };
                 let Some(field) = spec.param(name) else {
                     return Err(format!("positional {name} is not a declared parameter"));
                 };
                 if field.shape.is_array() {
-                    repeating = Some(field);
+                    self.repeating = Some(field);
                 }
                 field
             }
         };
         let label = format!("<{}>", flag_name(field.name));
         let value = coerce(field.shape.item_shape(), word, &label)?;
-        collected.insert(field, value, &label)?;
+        collected.insert(field, value, &label)
     }
-    Ok(())
 }
 
 pub fn coerce(shape: &Shape, raw: &str, label: &str) -> Result<Value, String> {
@@ -280,9 +281,15 @@ mod tests {
     }
 
     #[test]
+    fn list_values_keep_command_line_order() {
+        assert_eq!(run(&["tab", "close", "a", "--tab-ids", "b", "c"]).unwrap(), json!({"tab_ids": ["a", "b", "c"]}));
+        assert_eq!(run(&["tab", "close", "--tab-ids", "a", "b"]).unwrap(), json!({"tab_ids": ["a", "b"]}));
+    }
+
+    #[test]
     fn scalar_flags_may_not_repeat() {
         assert_eq!(run(&["tab", "list", "--limit", "1", "--limit", "2"]).unwrap_err(), "--limit was given more than once");
-        assert_eq!(run(&["tab", "open", "https://a.test", "--url", "https://b.test"]).unwrap_err(), "<url> was given more than once");
+        assert_eq!(run(&["tab", "open", "https://a.test", "--url", "https://b.test"]).unwrap_err(), "--url was given more than once");
     }
 
     #[test]
