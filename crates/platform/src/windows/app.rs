@@ -199,6 +199,7 @@ impl App {
             let url = read(|value| unsafe { live.webview.Source(value) }).unwrap_or_default();
             let title = read(|value| unsafe { live.webview.DocumentTitle(value) }).unwrap_or_default();
             entry.history.get_or_insert_with(History::default).visit(&url, &title);
+            entry.visits += 1;
         }
         if let (Some(next), Some(live)) = (entry.restoring.pop_front(), &live) {
             navigate(&live.webview, id, &next);
@@ -216,13 +217,19 @@ impl App {
     }
 
     pub(crate) fn refresh_history(&mut self, id: WebViewId) {
-        let Some(live) = self.live(id) else {
+        let Some(entry) = self.webviews.get(&id) else {
             return;
         };
+        let Some(live) = &entry.live else {
+            return;
+        };
+        let visits = entry.visits;
         super::cdp::call(&live.webview, "Page.getNavigationHistory", &serde_json::json!({}), move |response| {
             if let Some(history) = response.ok().and_then(|json| History::from_devtools(&json)) {
                 runtime::schedule(move |app| {
-                    if let Some(entry) = app.webviews.get_mut(&id) {
+                    if let Some(entry) = app.webviews.get_mut(&id)
+                        && entry.visits == visits
+                    {
                         entry.history = Some(history);
                     }
                 });
@@ -738,6 +745,7 @@ impl App {
         };
         let mut plan: std::collections::VecDeque<String> = history.restore_plan().into();
         entry.history = Some(history);
+        entry.visits += 1;
         match &entry.live {
             Some(live) => {
                 let live = live.clone();
