@@ -204,9 +204,8 @@ pub fn restore(kind: Kind, installed: &Path, previous: &Path) -> Result<(), Erro
                 Err(apply_failed("app bundles", "only macOS installs app bundles"))
             }
         }
-        Kind::Exe | Kind::Bin => {
-            orbweave_sys::fsx::replace(previous, installed).map_err(|e| apply_failed("could not restore the previous build", e))
-        }
+        Kind::Exe => windows::restore_exe(installed, previous),
+        Kind::Bin => orbweave_sys::fsx::replace(previous, installed).map_err(|e| apply_failed("could not restore the previous build", e)),
         Kind::Msi => Err(apply_failed("msi", "MSI rollbacks are applied by the helper process")),
     }
 }
@@ -482,6 +481,49 @@ mod tests {
         assert_eq!(windows::helper_args(7, msi, false).len(), 6);
         assert_eq!(windows::msiexec_args(msi), ["/i", "C:/data/current.msi", "/qn", "/norestart"]);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn msiexec_runs_from_system32_by_full_path() {
+        let fallback = windows::msiexec_path(None);
+        assert!(fallback.ends_with(Path::new("System32").join("msiexec.exe")));
+        assert!(fallback.to_string_lossy().starts_with("C:\\Windows"));
+        assert_eq!(windows::msiexec_path(Some("relative")), fallback);
+        let root = if cfg!(windows) { "D:\\Win" } else { "/sysroot" };
+        assert_eq!(windows::msiexec_path(Some(root)), Path::new(root).join("System32").join("msiexec.exe"));
+    }
+
+    #[test]
+    fn a_held_process_for_the_running_exe_test() {
+        if std::env::var_os("ORBWEAVE_TEST_HOLD").is_some() {
+            std::thread::sleep(std::time::Duration::from_secs(30));
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_running_exe_is_rolled_back_by_moving_it_aside() {
+        let dir = temp("running");
+        let store = Store::new(dir.join("state"));
+        let installed = dir.join("orbweave.exe");
+        std::fs::copy(std::env::current_exe().unwrap(), &installed).unwrap();
+        let previous = previous_path(Kind::Exe, &installed, &store);
+        std::fs::write(&previous, b"old exe").unwrap();
+        let mut child = std::process::Command::new(&installed)
+            .args(["--exact", "apply::tests::a_held_process_for_the_running_exe_test", "--nocapture"])
+            .env("ORBWEAVE_TEST_HOLD", "1")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let restored = restore(Kind::Exe, &installed, &previous);
+        child.kill().unwrap();
+        child.wait().unwrap();
+        restored.unwrap();
+        assert_eq!(std::fs::read(&installed).unwrap(), b"old exe");
+        assert!(!previous.exists());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
