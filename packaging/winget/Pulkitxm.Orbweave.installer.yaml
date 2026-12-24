@@ -1,0 +1,24 @@
+PackageIdentifier: Pulkitxm.Orbweave
+PackageVersion: "@VERSION@"
+MinimumOSVersion: 10.0.22000.0
+InstallerType: wix
+Scope: user
+InstallModes:
+  - interactive
+  - silent
+  - silentWithProgress
+UpgradeBehavior: install
+Commands:
+  - orbweave
+ReleaseDate: "@DATE@"
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/pulkitxm/orbweave/releases/download/v@VERSION@/orbweave-@VERSION@-windows-x64.msi
+    InstallerSha256: "@SHA_WINDOWS_X64_MSI_UPPER@"
+    ProductCode: "{@PRODUCT_CODE_X64@}"
+  - Architecture: arm64
+    InstallerUrl: https://github.com/pulkitxm/orbweave/releases/download/v@VERSION@/orbweave-@VERSION@-windows-arm64.msi
+    InstallerSha256: "@SHA_WINDOWS_ARM64_MSI_UPPER@"
+    ProductCode: "{@PRODUCT_CODE_ARM64@}"
+ManifestType: installer
+ManifestVersion: 1.10.0
