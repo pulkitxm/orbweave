@@ -103,7 +103,7 @@ pub fn parse_page(key: &str, src: &str) -> Result<Page, String> {
         kind,
         file: format!("{}.html", if key.is_empty() { "index" } else { key }),
         source: src.split_once("\n---\n").map(|(_, b)| b.to_string()).unwrap_or_default(),
-        body: wrap_tables(&body),
+        body: label_callouts(&highlight_shell(&wrap_tables(&body))),
         headings,
     })
 }
@@ -218,6 +218,47 @@ pub fn anchor_headings(body: &str) -> (String, Vec<Heading>) {
         rest = &rest[close_at + close.len()..];
     }
     (out, headings)
+}
+
+fn highlight_shell(body: &str) -> String {
+    let mut out = String::with_capacity(body.len() + 512);
+    let mut rest = body;
+    while let Some(start) = rest.find("<pre") {
+        let Some(open_end) = rest[start..].find('>').map(|n| start + n + 1) else { break };
+        let Some(close) = rest[open_end..].find("</pre>").map(|n| open_end + n) else { break };
+        out.push_str(&rest[..open_end]);
+        let inner = &rest[open_end..close];
+        if attribute(&rest[start..open_end], "data-lang").as_deref() == Some("sh") {
+            out.push_str(&inner.split('\n').map(shell_line).collect::<Vec<_>>().join("\n"));
+        } else {
+            out.push_str(inner);
+        }
+        rest = &rest[close..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn shell_line(line: &str) -> String {
+    let (lead, text) = match line.strip_prefix("<code").and_then(|t| t.find('>').map(|n| n + 6)) {
+        Some(n) => line.split_at(n),
+        None => ("", line),
+    };
+    let (text, tail) = text.strip_suffix("</code>").map_or((text, ""), |t| (t, "</code>"));
+    let body = if text.trim_start().starts_with('#') {
+        format!("<span class=\"tok-c\">{text}</span>")
+    } else if let Some(command) = text.strip_prefix("$ ") {
+        format!("<span class=\"tok-p\">$ </span>{command}")
+    } else {
+        text.to_string()
+    };
+    format!("{lead}{body}{tail}")
+}
+
+fn label_callouts(body: &str) -> String {
+    [("callout warn", "Warning"), ("callout tip", "Tip"), ("callout", "Note")].iter().fold(body.to_string(), |out, (class, label)| {
+        out.replace(&format!("<div class=\"{class}\">"), &format!("<div class=\"{class}\" role=\"note\"><span class=\"vh\">{label}: </span>"))
+    })
 }
 
 fn wrap_tables(body: &str) -> String {
@@ -505,40 +546,78 @@ pub fn faq_entries(html: &str) -> Vec<(String, String)> {
 
 const LOGO: &str = r##"<svg class="logo" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9b8cff"/><stop offset=".5" stop-color="#f27fb2"/><stop offset="1" stop-color="#5fb4ff"/></linearGradient></defs><g fill="none" stroke="url(#lg)" stroke-width="1.6" stroke-linejoin="round"><path d="M16 2.5 25.5 6.5 29.5 16 25.5 25.5 16 29.5 6.5 25.5 2.5 16 6.5 6.5Z"/><path d="M16 8.5 21.3 10.7 23.5 16 21.3 21.3 16 23.5 10.7 21.3 8.5 16 10.7 10.7Z" opacity=".8"/><path d="M16 2.5V29.5M2.5 16H29.5M6.5 6.5 25.5 25.5M25.5 6.5 6.5 25.5" opacity=".55"/></g><circle cx="16" cy="16" r="2.6" fill="url(#lg)"/></svg>"##;
 
-const GITHUB: &str = r#"<svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>"#;
+const ICON_SEARCH: &str = r#"<svg class="i" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10ZM10.6 10.6 14 14"/></svg>"#;
+
+const ICON_MENU: &str = r#"<svg class="i" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/></svg>"#;
+
+const ICON_THEMES: &str = r#"<svg class="i system" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="5.5"/><path d="M8 2.5a5.5 5.5 0 0 1 0 11Z" fill="currentColor"/></svg><svg class="i sun" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="2.75"/><path d="M8 1.5V3M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1"/></svg><svg class="i moon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M13.5 9.6A5.5 5.5 0 1 1 6.4 2.5a4.5 4.5 0 0 0 7.1 7.1Z"/></svg>"#;
+
+pub const THEME_SCRIPT: &str = r#"try{var t=localStorage.getItem("orbweave-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}"#;
+
+const INSTALL: (&str, &str) = ("Install", "/docs/install/");
 
 const MAIN_NAV: [(&str, &str); 5] =
     [("Docs", "/docs/"), ("Agents", "/docs/agents/"), ("Compare", "/compare/"), ("Benchmarks", "/benchmarks/"), ("Roadmap", "/roadmap/")];
 
-fn header(page: &Page) -> String {
+fn nav_current(page: &Page, href: &str) -> &'static str {
+    let section = match href {
+        "/docs/" => page.kind == Kind::Docs && !page.key.starts_with("docs/agents"),
+        "/docs/agents/" => page.key.starts_with("docs/agents"),
+        _ => false,
+    };
+    if page.url == href {
+        " aria-current=\"page\""
+    } else if section {
+        " aria-current=\"true\""
+    } else {
+        ""
+    }
+}
+
+fn nav_links(page: &Page) -> String {
     let mut nav = String::new();
     for (label, href) in MAIN_NAV {
-        let current = match href {
-            "/docs/" => page.kind == Kind::Docs && !page.key.starts_with("docs/agents"),
-            "/docs/agents/" => page.key.starts_with("docs/agents"),
-            h => page.url == h,
-        };
-        let aria = if current { " aria-current=\"page\"" } else { "" };
+        let aria = nav_current(page, href);
         let _ = write!(nav, "<a href=\"{href}\"{aria}>{label}</a>");
     }
+    nav
+}
+
+fn header(page: &Page) -> String {
+    let nav = nav_links(page);
+    let (install, install_href) = INSTALL;
     format!(
-        r##"<a class="skip" href="#content">Skip to content</a><header class="top"><div class="bar"><a class="brand" href="/" aria-label="orbweave home">{LOGO}<span>orbweave</span></a><nav class="primary" aria-label="Main">{nav}</nav><div class="tools"><button class="search" type="button" data-search aria-label="Search the docs"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" d="M7 12.5A5.5 5.5 0 1 0 7 1.5a5.5 5.5 0 0 0 0 11ZM11 11l3.5 3.5"/></svg><span>Search</span><kbd>⌘K</kbd></button><a class="icon" href="{REPO}" aria-label="orbweave on GitHub">{GITHUB}</a><button class="icon menu" type="button" data-menu aria-label="Open navigation" aria-expanded="false"><svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path stroke="currentColor" stroke-width="1.5" d="M2 4.5h12M2 8h12M2 11.5h12"/></svg></button></div></div></header><div class="notice" role="note"><span class="pulse" aria-hidden="true"></span>orbweave is in active development and not ready for daily use yet. Docs describe the design and are updated as features land.</div>"##
+        r##"<a class="skip" href="#main">Skip to content</a><header class="top" data-top><div class="bar"><a class="brand" href="/" aria-label="orbweave home">{LOGO}<span>orbweave</span></a><nav class="mainnav" aria-label="Main">{nav}</nav><div class="tools"><button class="search" type="button" data-search aria-label="Search the docs" aria-keyshortcuts="/ Meta+K Control+K">{ICON_SEARCH}<span>Search</span><kbd>/</kbd></button><button class="icon theme" type="button" data-theme-toggle aria-label="Change appearance" title="Change appearance">{ICON_THEMES}</button><a class="btn primary get" href="{install_href}">{install}</a><button class="icon menu" type="button" data-menu aria-label="Open menu" aria-expanded="false" aria-controls="drawer" title="Open menu">{ICON_MENU}</button></div></div></header><div class="notice" role="note"><span class="dot" aria-hidden="true"></span><span>orbweave is in active development and not ready for daily use yet. Docs describe the design and are updated as features land.</span></div><div class="scrim" data-scrim></div>"##
     )
 }
 
+fn site_group(page: &Page) -> String {
+    let mut links = String::new();
+    for (label, href) in MAIN_NAV {
+        let aria = nav_current(page, href);
+        let _ = write!(links, "<li><a href=\"{href}\"{aria}>{label}</a></li>");
+    }
+    let (install, install_href) = INSTALL;
+    format!("<div class=\"group site\"><p class=\"group-title\">orbweave</p><ul>{links}</ul><a class=\"btn primary\" href=\"{install_href}\">{install}</a></div>")
+}
+
+fn drawer(page: &Page) -> String {
+    format!("<nav class=\"sidebar solo\" id=\"drawer\" aria-label=\"Menu\" data-sidebar>{}</nav>", site_group(page))
+}
+
 fn sidebar(site: &Site, page: &Page) -> String {
-    let mut out = String::from(r#"<nav class="sidebar" aria-label="Documentation" data-sidebar>"#);
+    let mut out = format!("<nav class=\"sidebar\" id=\"drawer\" aria-label=\"Documentation\" data-sidebar>{}", site_group(page));
     for section in &site.sections {
         let _ = write!(out, "<div class=\"group\"><p class=\"group-title\">{}</p><ul>", escape(&section.title));
         for key in &section.pages {
             let Some(p) = self::page(site, key) else { continue };
             let current = if p.key == page.key { " aria-current=\"page\"" } else { "" };
-            let badge = match p.status.as_deref() {
-                Some("building") => "<span class=\"dot building\" title=\"In progress\"></span>",
-                Some("shipped") => "<span class=\"dot shipped\" title=\"Shipped\"></span>",
+            let mark = match p.status.as_deref() {
+                Some("building") => "<span class=\"mark building\" aria-hidden=\"true\"></span><span class=\"vh\">, in progress</span>",
+                Some("shipped") => "<span class=\"mark shipped\" aria-hidden=\"true\"></span><span class=\"vh\">, shipped</span>",
                 _ => "",
             };
-            let _ = write!(out, "<li><a href=\"{}\"{current}>{}{badge}</a></li>", p.url, escape(&p.title));
+            let _ = write!(out, "<li><a href=\"{}\"{current}><span class=\"label\">{}</span>{mark}</a></li>", p.url, escape(&p.title));
         }
         out.push_str("</ul></div>");
     }
@@ -572,10 +651,9 @@ fn prev_next(site: &Site, page: &Page) -> String {
     let order = docs_order(site);
     let Some(i) = order.iter().position(|(k, _)| *k == page.key) else { return String::new() };
     let link = |idx: usize, label: &str, class: &str| {
-        order
-            .get(idx)
-            .and_then(|(k, _)| self::page(site, k))
-            .map_or(String::new(), |p| format!("<a class=\"{class}\" href=\"{}\"><span>{label}</span>{}</a>", p.url, escape(&p.title)))
+        order.get(idx).and_then(|(k, _)| self::page(site, k)).map_or(String::new(), |p| {
+            format!("<a class=\"{class}\" href=\"{}\" rel=\"{class}\"><span>{label}</span>{}</a>", p.url, escape(&p.title))
+        })
     };
     let prev = if i > 0 { link(i - 1, "Previous", "prev") } else { String::new() };
     let next = link(i + 1, "Next", "next");
@@ -590,7 +668,7 @@ fn footer(site: &Site) -> String {
         }
     }
     format!(
-        r#"<footer class="foot"><div class="foot-in"><div class="foot-brand"><a class="brand" href="/" aria-label="orbweave home">{LOGO}<span>orbweave</span></a><p>{TAGLINE}. Open source under the MIT license.</p></div><div><p class="foot-title">Product</p><ul><li><a href="/docs/">Documentation</a></li><li><a href="/docs/agents/">For agents</a></li><li><a href="/compare/">Compare</a></li><li><a href="/benchmarks/">Benchmarks</a></li><li><a href="/roadmap/">Roadmap</a></li><li><a href="/faq/">FAQ</a></li></ul></div><div><p class="foot-title">Docs</p><ul>{docs}</ul></div><div><p class="foot-title">Project</p><ul><li><a href="{REPO}">GitHub</a></li><li><a href="{REPO}/issues">Issues</a></li><li><a href="{REPO}/blob/main/LICENSE">MIT license</a></li><li><a href="/llms.txt">llms.txt</a></li></ul></div></div><p class="legal">© 2026 orbweave contributors</p></footer>"#
+        r#"<footer class="foot"><div class="foot-in"><div class="foot-brand"><a class="brand" href="/">orbweave</a><p>{TAGLINE}. Open source under the MIT license.</p></div><nav class="foot-links" aria-label="Footer"><div><p class="foot-title">Product</p><ul><li><a href="/docs/">Docs home</a></li><li><a href="/docs/agents/">For agents</a></li><li><a href="/compare/">Compare</a></li><li><a href="/benchmarks/">Benchmarks</a></li><li><a href="/roadmap/">Roadmap</a></li><li><a href="/faq/">FAQ</a></li></ul></div><div><p class="foot-title">Docs</p><ul>{docs}</ul></div><div><p class="foot-title">Project</p><ul><li><a href="{REPO}" target="_blank" rel="noopener noreferrer">GitHub</a></li><li><a href="{REPO}/issues" target="_blank" rel="noopener noreferrer">Issues</a></li><li><a href="{REPO}/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT license</a></li><li><a href="/llms.txt">llms.txt</a></li></ul></div></nav></div><p class="legal">© 2026 orbweave contributors</p></footer>"#
     )
 }
 
@@ -603,7 +681,7 @@ fn head(site: &Site, page: &Page) -> String {
     let ld = serde_json::to_string(&json_ld(page)).unwrap_or_default().replace("</", "<\\/");
     let canonical_tag = if page.kind == Kind::NotFound { String::new() } else { format!("<link rel=\"canonical\" href=\"{canonical}\">") };
     format!(
-        r##"<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title><meta name="description" content="{description}"><meta name="robots" content="{robots}">{canonical_tag}<meta name="theme-color" content="#000000"><meta name="color-scheme" content="dark"><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/site.webmanifest"><link rel="alternate" type="text/plain" href="/llms.txt" title="orbweave docs for language models"><meta property="og:type" content="{og_type}"><meta property="og:site_name" content="orbweave"><meta property="og:title" content="{title}"><meta property="og:description" content="{description}"><meta property="og:url" content="{canonical}"><meta property="og:image" content="{ORIGIN}/og.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="orbweave, the tiny agent-first browser with Spaces"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="{title}"><meta name="twitter:description" content="{description}"><meta name="twitter:image" content="{ORIGIN}/og.png"><style>{css}</style><script type="application/ld+json">{ld}</script><script src="{js}" defer></script></head>"##,
+        r##"<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title><meta name="description" content="{description}"><meta name="robots" content="{robots}">{canonical_tag}<meta name="color-scheme" content="light dark"><meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#111113"><script>{THEME_SCRIPT}</script><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/site.webmanifest"><link rel="alternate" type="text/plain" href="/llms.txt" title="orbweave docs for language models"><meta property="og:type" content="{og_type}"><meta property="og:site_name" content="orbweave"><meta property="og:title" content="{title}"><meta property="og:description" content="{description}"><meta property="og:url" content="{canonical}"><meta property="og:image" content="{ORIGIN}/og.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="orbweave, the tiny agent-first browser with Spaces"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="{title}"><meta name="twitter:description" content="{description}"><meta name="twitter:image" content="{ORIGIN}/og.png"><style>{css}</style><script type="application/ld+json">{ld}</script><script src="{js}" defer></script></head>"##,
         css = site.css,
         js = site.js_path,
     )
@@ -611,9 +689,10 @@ fn head(site: &Site, page: &Page) -> String {
 
 pub fn render(site: &Site, page: &Page) -> String {
     let main = match page.kind {
-        Kind::Home => format!("<main id=\"content\" class=\"home\">{}</main>", page.body),
+        Kind::Home => format!("{}<main id=\"main\" class=\"home\">{}</main>", drawer(page), page.body),
         Kind::NotFound => format!(
-            "<main id=\"content\" class=\"lost\"><p class=\"eyebrow\">404</p><h1>{}</h1><p class=\"lead\">{}</p>{}</main>",
+            "{}<main id=\"main\" class=\"lost\"><p class=\"eyebrow\">404</p><h1>{}</h1><p class=\"lead\">{}</p>{}</main>",
+            drawer(page),
             escape(&page.title),
             escape(&page.description),
             page.body
@@ -625,12 +704,12 @@ pub fn render(site: &Site, page: &Page) -> String {
             } else {
                 String::new()
             };
-            let edit = format!("<p class=\"edit\"><a href=\"{REPO}/edit/main/site/pages/{}\">Edit this page on GitHub</a></p>", page.file);
+            let edit = format!("<p class=\"edit\"><a href=\"{REPO}/edit/main/site/pages/{}\" target=\"_blank\" rel=\"noopener noreferrer\">Edit this page on GitHub</a></p>", page.file);
             let pager = if page.kind == Kind::Docs { prev_next(site, page) } else { String::new() };
-            let side = if page.kind == Kind::Docs { sidebar(site, page) } else { String::new() };
+            let side = if page.kind == Kind::Docs { sidebar(site, page) } else { drawer(page) };
             let layout = if page.kind == Kind::Docs { "docs" } else { "plain" };
             format!(
-                "<div class=\"layout {layout}\">{side}<main id=\"content\" class=\"article\">{crumbs}<h1>{}</h1>{}<p class=\"lead\">{}</p><div class=\"prose\">{}</div>{edit}{pager}</main>{}</div>",
+                "<div class=\"layout {layout}\">{side}<main id=\"main\" class=\"article\"><div class=\"article-in\">{crumbs}<div class=\"title\"><h1>{}</h1>{}</div><p class=\"lead\">{}</p><div class=\"prose\">{}</div>{edit}{pager}</div></main>{}</div>",
                 escape(&page.title),
                 status_badge(page.status.as_deref()),
                 escape(&page.description),
@@ -720,8 +799,29 @@ pub fn search_index(site: &Site) -> String {
     serde_json::to_string(&entries).unwrap_or_else(|_| "[]".into())
 }
 
+pub fn base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(TABLE[((n >> (18 - 6 * i)) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+pub fn theme_script_hash() -> String {
+    format!("sha256-{}", base64(&orbweave_sys::sha256(THEME_SCRIPT.as_bytes())))
+}
+
 pub fn headers() -> String {
-    "/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n  X-Frame-Options: DENY\n  Cross-Origin-Opener-Policy: same-origin\n  Permissions-Policy: camera=(), microphone=(), geolocation=(), interest-cohort=()\n  Strict-Transport-Security: max-age=63072000; includeSubDomains; preload\n  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests\n\n/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n\n/*.png\n  Cache-Control: public, max-age=604800\n\n/*.svg\n  Cache-Control: public, max-age=604800\n\n/search.json\n  Cache-Control: public, max-age=300\n\n/*.txt\n  Content-Type: text/plain; charset=utf-8\n  Cache-Control: public, max-age=300\n".to_string()
+    "/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n  X-Frame-Options: DENY\n  Cross-Origin-Opener-Policy: same-origin\n  Permissions-Policy: camera=(), microphone=(), geolocation=(), interest-cohort=()\n  Strict-Transport-Security: max-age=63072000; includeSubDomains; preload\n  Content-Security-Policy: default-src 'self'; script-src 'self' '{theme}'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests\n\n/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n\n/*.png\n  Cache-Control: public, max-age=604800\n\n/*.svg\n  Cache-Control: public, max-age=604800\n\n/search.json\n  Cache-Control: public, max-age=300\n\n/*.txt\n  Content-Type: text/plain; charset=utf-8\n  Cache-Control: public, max-age=300\n".replace("{theme}", &theme_script_hash())
 }
 
 pub fn check_links(files: &BTreeMap<String, String>) -> Vec<String> {
@@ -934,6 +1034,32 @@ mod tests {
     }
 
     #[test]
+    fn callouts_name_their_kind() {
+        let html = label_callouts("<div class=\"callout warn\"><p>a</p></div><div class=\"callout\"><p>b</p></div>");
+        assert!(html.contains("<div class=\"callout warn\" role=\"note\"><span class=\"vh\">Warning: </span><p>a"));
+        assert!(html.contains("<div class=\"callout\" role=\"note\"><span class=\"vh\">Note: </span><p>b"));
+        assert_eq!(html.matches("role=\"note\"").count(), 2);
+    }
+
+    #[test]
+    fn shell_blocks_are_highlighted_at_build_time() {
+        let html = highlight_shell("<pre data-lang=\"sh\"><code># note\n$ orbweave open\nok</code></pre><pre><code>$ raw</code></pre>");
+        assert_eq!(
+            html,
+            "<pre data-lang=\"sh\"><code><span class=\"tok-c\"># note</span>\n<span class=\"tok-p\">$ </span>orbweave open\nok</code></pre><pre><code>$ raw</code></pre>"
+        );
+    }
+
+    #[test]
+    fn theme_script_is_allowed_by_its_hash() {
+        assert_eq!(base64(b"Man"), "TWFu");
+        assert_eq!(base64(b"Ma"), "TWE=");
+        assert_eq!(base64(b"M"), "TQ==");
+        let csp = headers();
+        assert!(csp.contains(&format!("script-src 'self' '{}'", theme_script_hash())));
+    }
+
+    #[test]
     fn css_minifies() {
         assert_eq!(minify_css("a {\n  color: red;\n}\n"), "a{color:red}");
     }
@@ -951,6 +1077,13 @@ mod tests {
             "application/ld+json",
             "<h1>Compare</h1>",
             "On this page",
+            "<a class=\"skip\" href=\"#main\">",
+            "<main id=\"main\"",
+            "media=\"(prefers-color-scheme: dark)\"",
+            "data-theme-toggle",
+            "id=\"drawer\"",
+            "<a href=\"/compare/\" aria-current=\"page\">Compare</a>",
+            "rel=\"noopener noreferrer\">GitHub</a>",
         ] {
             assert!(html.contains(needle), "missing {needle}");
         }
