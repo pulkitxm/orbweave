@@ -1,4 +1,4 @@
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::ffi::c_int;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -13,8 +13,10 @@ use super::ffi::{
     webkit_print_operation_set_print_settings, webkit_web_view_get_snapshot, webkit_web_view_get_snapshot_finish,
 };
 use super::navigation::error_text;
+use super::private::private_dir;
 use super::registry::{self, FindStep, id_from};
 use crate::types::{Image, Rect, Reply, WebViewId};
+use orbweave_sys::random::random_token;
 
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(30);
 const PRINT_TIMEOUT: Duration = Duration::from_secs(60);
@@ -28,7 +30,6 @@ const FIND_MAX_MATCHES: u32 = 1000;
 
 thread_local! {
     static PRINTER: RefCell<Option<String>> = const { RefCell::new(None) };
-    static PRINT_COUNTER: Cell<u32> = const { Cell::new(0) };
 }
 
 struct SnapshotJob {
@@ -165,10 +166,14 @@ unsafe extern "C" fn on_print_finished(operation: Ptr, data: Ptr) {
     job.pending.settle(outcome);
 }
 
-fn print_path() -> PathBuf {
-    let count = PRINT_COUNTER.get() + 1;
-    PRINT_COUNTER.set(count);
-    std::env::temp_dir().join(format!("orbweave-print-{}-{count}.pdf", std::process::id()))
+pub(crate) fn print_dir() -> PathBuf {
+    orbweave_sys::paths::data_dir().join("print")
+}
+
+fn print_path() -> Result<PathBuf, String> {
+    let dir = print_dir();
+    private_dir(&dir).map_err(|error| format!("could not prepare the PDF folder: {error}"))?;
+    Ok(dir.join(format!("{}.pdf", random_token())))
 }
 
 pub(crate) fn pdf(view: Ptr, reply: Reply<Vec<u8>>) {
@@ -177,7 +182,13 @@ pub(crate) fn pdf(view: Ptr, reply: Reply<Vec<u8>>) {
         pending.settle(Err("no print-to-file backend is installed for GTK".to_string()));
         return;
     };
-    let path = print_path();
+    let path = match print_path() {
+        Ok(path) => path,
+        Err(error) => {
+            pending.settle(Err(error));
+            return;
+        }
+    };
     let Some(uri) = file_uri(&path) else {
         pending.settle(Err("could not build a file URI for the PDF".to_string()));
         return;
@@ -235,6 +246,11 @@ pub(crate) fn find(id: WebViewId, controller: Ptr, text: &str, backwards: bool, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn printed_pdfs_stay_in_the_private_data_folder() {
+        assert!(print_dir().starts_with(orbweave_sys::paths::data_dir()));
+    }
 
     #[test]
     fn crop_scales_and_clamps_to_the_texture() {

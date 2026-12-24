@@ -25,6 +25,7 @@ use super::ffi::{
 use super::input;
 use super::layout;
 use super::menu;
+use super::private::private_dir;
 use super::runtime;
 use super::webview::{self, Build, WebViewEntry, load_address, world_name, world_ptr};
 use super::window::{self, HostParts, WindowParts};
@@ -89,6 +90,9 @@ impl App {
             let session = match store {
                 Store::Persistent(bytes) => {
                     let (data, cache) = session_directories(bytes);
+                    if let Some(root) = data.parent() {
+                        let _ = private_dir(root);
+                    }
                     let (data, cache) = (cstring(&data.to_string_lossy()), cstring(&cache.to_string_lossy()));
                     unsafe { webkit_network_session_new(data.as_ptr(), cache.as_ptr()) }
                 }

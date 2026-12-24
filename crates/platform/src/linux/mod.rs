@@ -11,6 +11,7 @@ mod layout;
 mod menu;
 mod messages;
 mod navigation;
+mod private;
 mod registry;
 mod runtime;
 mod scheme;

@@ -10,6 +10,7 @@ pub(crate) type MeasureFunc = unsafe extern "C" fn(Ptr, c_int, c_int, *mut c_int
 pub(crate) type AllocateFunc = unsafe extern "C" fn(Ptr, c_int, c_int, c_int);
 pub(crate) type ShortcutFunc = unsafe extern "C" fn(Ptr, Ptr, Ptr) -> c_int;
 pub(crate) type PrinterFunc = unsafe extern "C" fn(Ptr, Ptr) -> c_int;
+pub(crate) type DbusSignalFunc = unsafe extern "C" fn(Ptr, *const c_char, *const c_char, *const c_char, *const c_char, Ptr, Ptr);
 
 pub(crate) const FALSE: c_int = 0;
 pub(crate) const TRUE: c_int = 1;
@@ -157,6 +158,7 @@ api! {
     fn g_value_init(value: *mut GValue, kind: GType) -> *mut GValue;
     fn g_value_unset(value: *mut GValue);
     fn g_value_set_object(value: *mut GValue, object: Ptr);
+    fn g_value_set_boolean(value: *mut GValue, flag: c_int);
     fn g_value_get_boolean(value: *const GValue) -> c_int;
     fn g_value_get_enum(value: *const GValue) -> c_int;
     fn g_value_get_string(value: *const GValue) -> *const c_char;
@@ -196,6 +198,12 @@ api! {
     fn g_variant_new_string(text: *const c_char) -> Ptr;
     fn g_variant_new_tuple(children: *const Ptr, count: usize) -> Ptr;
     fn g_variant_unref(value: Ptr);
+    fn g_variant_is_of_type(value: Ptr, kind: *const c_char) -> c_int;
+    fn g_variant_get_child_value(value: Ptr, index: usize) -> Ptr;
+    fn g_variant_get_variant(value: Ptr) -> Ptr;
+    fn g_variant_get_uint32(value: Ptr) -> u32;
+    fn g_variant_get_string(value: Ptr, length: *mut usize) -> *const c_char;
+    fn g_get_user_special_dir(directory: c_int) -> *const c_char;
     fn g_memory_input_stream_new_from_bytes(bytes: Ptr) -> Ptr;
     fn g_bus_get_sync(bus: c_int, cancellable: Ptr, error: *mut *mut GError) -> Ptr;
     fn g_dbus_connection_call(
@@ -213,8 +221,21 @@ api! {
         data: Ptr,
     );
     fn g_dbus_connection_call_finish(connection: Ptr, result: Ptr, error: *mut *mut GError) -> Ptr;
+    fn g_dbus_connection_signal_subscribe(
+        connection: Ptr,
+        sender: *const c_char,
+        interface: *const c_char,
+        member: *const c_char,
+        path: *const c_char,
+        first_argument: *const c_char,
+        flags: c_int,
+        callback: DbusSignalFunc,
+        data: Ptr,
+        destroy: Ptr,
+    ) -> c_uint;
     fn g_app_info_launch_default_for_uri(uri: *const c_char, context: Ptr, error: *mut *mut GError) -> c_int;
     fn g_file_new_for_path(path: *const c_char) -> Ptr;
+    fn g_file_new_for_commandline_arg(arg: *const c_char) -> Ptr;
     fn g_file_get_uri(file: Ptr) -> *mut c_char;
 
     fn gtk_init_check() -> c_int;
@@ -256,6 +277,10 @@ api! {
     fn gtk_widget_set_layout_manager(widget: Ptr, manager: Ptr);
     fn gtk_widget_grab_focus(widget: Ptr) -> c_int;
     fn gtk_widget_set_can_target(widget: Ptr, can_target: c_int);
+    fn gtk_widget_set_can_focus(widget: Ptr, can_focus: c_int);
+    fn gtk_widget_set_opacity(widget: Ptr, opacity: c_double);
+    fn gtk_widget_insert_after(widget: Ptr, parent: Ptr, previous: Ptr);
+    fn gtk_accessible_update_state_value(accessible: Ptr, count: c_int, states: *const c_int, values: *const GValue);
     fn gtk_widget_add_controller(widget: Ptr, controller: Ptr);
     fn gtk_widget_remove_controller(widget: Ptr, controller: Ptr);
     fn gtk_box_new(orientation: c_int, spacing: c_int) -> Ptr;
