@@ -30,15 +30,21 @@ jobs:
       - run: cargo xtask site
       - name: update manifests
         run: |
-          if git fetch --no-tags --depth 1 origin update-manifests; then
+          status=0
+          git ls-remote --exit-code --heads origin update-manifests > /dev/null || status=$?
+          if [ "$status" -eq 0 ]; then
+            git fetch --no-tags --depth 1 origin update-manifests
             mkdir -p dist/site/api/v1/update/manifest
             for channel in stable beta nightly; do
               if git cat-file -e "FETCH_HEAD:manifest/$channel.json" 2>/dev/null; then
                 git cat-file blob "FETCH_HEAD:manifest/$channel.json" > "dist/site/api/v1/update/manifest/$channel.json"
               fi
             done
-          else
+          elif [ "$status" -eq 2 ]; then
             echo "no update-manifests branch, no manifests published" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "could not reach the update-manifests branch, refusing to deploy without manifests" >&2
+            exit 1
           fi
       - name: deploy
         if: env.CLOUDFLARE_API_TOKEN != ''

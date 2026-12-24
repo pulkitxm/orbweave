@@ -36,3 +36,30 @@ test("embedded keys use year-letter ids and 65-byte uncompressed points", () => 
     assert.equal(isPublicKeyHex(hex), true, id);
   }
 });
+
+const workflow = (name) => readFileSync(new URL(`../../../.github/workflows/${name}`, import.meta.url), "utf8");
+
+test("the signing secrets reach only the step that signs", () => {
+  const text = workflow("update-manifest.yml");
+  const steps = text.split(/\n      - /);
+  const holders = steps.filter((step) => step.includes("secrets.UPDATE_SIGNING_KEY"));
+  assert.equal(holders.length, 1);
+  assert.match(holders[0], /^name: build, sign and verify\n/);
+  assert.doesNotMatch(text.slice(0, text.indexOf("\n    steps:")), /secrets\./);
+});
+
+test("resign and rollout rebuild only on a verified manifest of the same channel", () => {
+  const text = workflow("update-manifest.yml");
+  for (const mode of ["publish", "rollout", "resign"]) {
+    assert.match(text, new RegExp(`make-manifest\\.mjs" ${mode} --channel "\\$channel"`), mode);
+  }
+  assert.match(text, /stable \| beta \| nightly\) ;;/);
+});
+
+test("a site deploy never drops the manifests because the branch could not be fetched", () => {
+  const text = workflow("site.yml");
+  assert.match(text, /git ls-remote --exit-code --heads origin update-manifests/);
+  assert.match(text, /elif \[ "\$status" -eq 2 \]; then/);
+  assert.match(text, /refusing to deploy without manifests" >&2\n\s+exit 1/);
+  assert.doesNotMatch(text, /if git fetch[^\n]*update-manifests; then/);
+});
