@@ -1,3 +1,4 @@
+pub mod cli;
 pub mod command;
 pub mod mcp;
 pub mod registry;
