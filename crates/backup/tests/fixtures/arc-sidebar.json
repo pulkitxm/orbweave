@@ -1,0 +1,40 @@
+{
+  "sidebar": {
+    "containers": [
+      { "global": {} },
+      {
+        "spaces": [
+          "SPACE-A",
+          {
+            "id": "SPACE-A",
+            "title": "Research",
+            "customInfo": { "iconType": { "emoji_v2": "🔬", "emoji": 128300 } },
+            "containerIDs": ["unpinned", "C-A-UNPIN", "pinned", "C-A-PIN"],
+            "newContainerIDs": [{ "unpinned": {} }, "C-A-UNPIN", { "pinned": {} }, "C-A-PIN"]
+          },
+          "SPACE-B",
+          {
+            "id": "SPACE-B",
+            "title": "",
+            "containerIDs": ["pinned", "C-B-PIN", "unpinned", "C-B-UNPIN"]
+          }
+        ],
+        "topAppsContainerIDs": [{ "default": true }, "C-TOP"],
+        "items": [
+          "C-A-PIN",
+          { "id": "C-A-PIN", "parentID": null, "childrenIds": ["T1", "F1"], "title": null, "data": { "itemContainer": {} } },
+          { "id": "T1", "parentID": "C-A-PIN", "childrenIds": [], "title": null, "data": { "tab": { "savedURL": "https://papers.example.org/", "savedTitle": "Example Papers" } } },
+          { "id": "F1", "parentID": "C-A-PIN", "childrenIds": ["T2", "T3"], "title": "Datasets", "data": { "list": {} } },
+          { "id": "T2", "parentID": "F1", "childrenIds": [], "title": "Renamed Data", "data": { "tab": { "savedURL": "https://data.example.com/a", "savedTitle": "Data A" } } },
+          { "id": "T3", "parentID": "F1", "childrenIds": [], "title": null, "data": { "tab": { "savedURL": "arc://extensions", "savedTitle": "Extensions" } } },
+          { "id": "C-A-UNPIN", "parentID": null, "childrenIds": ["T4"], "title": null, "data": { "itemContainer": {} } },
+          { "id": "T4", "parentID": "C-A-UNPIN", "childrenIds": [], "title": null, "data": { "tab": { "savedURL": "https://today.example.net/", "savedTitle": "Today" } } },
+          { "id": "C-B-PIN", "parentID": null, "title": null, "data": { "itemContainer": {} } },
+          { "id": "T5", "parentID": "C-B-PIN", "childrenIds": [], "title": null, "data": { "tab": { "savedURL": "https://mail.example.com/", "savedTitle": "Mail" } } },
+          { "id": "C-TOP", "parentID": null, "childrenIds": ["T6"], "title": null, "data": { "itemContainer": {} } },
+          { "id": "T6", "parentID": "C-TOP", "childrenIds": [], "title": null, "data": { "tab": { "savedURL": "https://calendar.example.com/", "savedTitle": "Calendar" } } }
+        ]
+      }
+    ]
+  }
+}

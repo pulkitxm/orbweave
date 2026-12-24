@@ -140,6 +140,12 @@ dependencies = [
 [[package]]
 name = "orbweave-backup"
 version = "0.1.0"
+dependencies = [
+ "orbweave-core",
+ "orbweave-sys",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "orbweave-core"

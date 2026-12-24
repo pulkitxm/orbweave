@@ -1,6 +1,6 @@
 [package]
 name = "orbweave-sys"
-description = "OS primitives for orbweave: randomness, hashing, encoding, paths"
+description = "OS primitives for orbweave: randomness, hashing, encoding, paths, sealing, keychain, compression"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
