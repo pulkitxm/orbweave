@@ -3,13 +3,12 @@ use std::path::PathBuf;
 use orbweave_backup::import::locate::{self, Source};
 use orbweave_backup::import::{self as importer, Browser as Origin, Imported};
 use orbweave_backup::targets::Env;
-use orbweave_core::{Node, Space};
+use orbweave_core::{Node, Space, State, Tab};
 use orbweave_registry::{Effects, Example, Field, Permission, Shape};
 use serde_json::{Value, json};
 
 use super::jobs::background;
 use super::{Spec, field, flag, invalid, text};
-use crate::browser::Browser;
 use crate::command::{Command, Ctx, Responder};
 use crate::error::{CommandError, Failure};
 
@@ -199,29 +198,72 @@ fn prepare(imported: &mut Imported, space_name: Option<&str>) {
     }
 }
 
-fn apply(browser: &mut Browser, mut imported: Imported, into: Option<&str>) -> Vec<Value> {
-    let mut report = Vec::new();
-    if let Some(into) = into {
-        let mut favorites = std::mem::take(&mut imported.favorites);
-        for space in std::mem::take(&mut imported.spaces) {
-            let count = space_links(&space);
-            if let Some(target) = browser.state.space_mut(into) {
-                target.pinned.extend(space.pinned);
-                target.today.extend(space.today);
+fn tab_url(tab: &Tab) -> &str {
+    tab.pinned_url.as_deref().unwrap_or(&tab.url)
+}
+
+pub fn merge_nodes(target: &mut Vec<Node>, incoming: Vec<Node>) -> usize {
+    let mut added = 0;
+    for node in incoming {
+        match node {
+            Node::Tab(tab) => {
+                let known = target.iter().any(|node| matches!(node, Node::Tab(existing) if tab_url(existing) == tab_url(&tab)));
+                if !known {
+                    target.push(Node::Tab(tab));
+                    added += 1;
+                }
             }
-            report.push(json!({ "space": into, "name": space.name, "links": count, "created": false }));
+            Node::Folder(folder) => {
+                let existing = target.iter_mut().find_map(|node| match node {
+                    Node::Folder(existing) if existing.name == folder.name => Some(existing),
+                    _ => None,
+                });
+                match existing {
+                    Some(existing) => added += merge_nodes(&mut existing.children, folder.children),
+                    None => {
+                        added += links(&folder.children);
+                        target.push(Node::Folder(folder));
+                    }
+                }
+            }
         }
-        imported.favorites = std::mem::take(&mut favorites);
     }
-    let counts: Vec<(String, usize)> = imported.spaces.iter().map(|space| (space.name.clone(), space_links(space))).collect();
-    let added = importer::merge_into(&mut browser.state, imported);
-    for (id, (_, count)) in added.iter().zip(counts) {
-        let name = browser.state.space(id).map(|space| space.name.clone()).unwrap_or_default();
-        report.push(json!({ "space": id, "name": name, "links": count, "created": true }));
+    added
+}
+
+pub struct Plan {
+    pub spaces: Vec<Value>,
+    pub favorites: usize,
+    pub links: usize,
+}
+
+pub fn plan(state: &mut State, imported: Imported, into: Option<&str>) -> Plan {
+    let mut spaces = Vec::new();
+    let mut links = 0;
+    let mut fresh = Vec::new();
+    for space in imported.spaces {
+        let destination = into.map(str::to_owned).or_else(|| {
+            state.spaces.iter().find(|known| !known.ephemeral && known.name.eq_ignore_ascii_case(&space.name)).map(|known| known.id.clone())
+        });
+        match destination.and_then(|id| state.space_mut(&id)) {
+            Some(target) => {
+                let added = merge_nodes(&mut target.pinned, space.pinned) + merge_nodes(&mut target.today, space.today);
+                links += added;
+                spaces.push(json!({ "space": target.id, "name": target.name, "links": added, "created": false }));
+            }
+            None => fresh.push(space),
+        }
     }
-    browser.tabs.adopt(&mut browser.state);
-    browser.changed();
-    report
+    let counts: Vec<usize> = fresh.iter().map(space_links).collect();
+    let before = state.favorites.len();
+    let added = importer::merge_into(state, Imported { spaces: fresh, favorites: imported.favorites });
+    let favorites = state.favorites.len() - before;
+    for (id, count) in added.iter().zip(counts) {
+        let name = state.space(id).map(|space| space.name.clone()).unwrap_or_default();
+        links += count;
+        spaces.push(json!({ "space": id, "name": name, "links": count, "created": true }));
+    }
+    Plan { spaces, favorites, links: links + favorites }
 }
 
 fn run(ctx: &mut Ctx<'_>, origin: Origin, args: Value, responder: Responder) {
@@ -260,23 +302,22 @@ fn run(ctx: &mut Ctx<'_>, origin: Origin, args: Value, responder: Responder) {
                 }
             };
             prepare(&mut imported, space_name.as_deref());
-            let favorites = imported.favorites.iter().filter(|f| !browser.state.favorites.iter().any(|known| known.url == f.url)).count();
-            let total: usize = imported.spaces.iter().map(space_links).sum::<usize>() + favorites;
-            let spaces = if dry_run {
-                imported.spaces.iter().map(|space| json!({ "space": into.clone().unwrap_or_default(), "name": space.name, "links": space_links(space), "created": into.is_none() })).collect()
+            let planned = if dry_run {
+                plan(&mut browser.state.clone(), imported, into.as_deref())
             } else {
-                apply(browser, imported, into.as_deref())
+                let planned = plan(&mut browser.state, imported, into.as_deref());
+                browser.tabs.adopt(&mut browser.state);
+                browser.changed();
+                browser.events.emit("import.done", json!({ "browser": origin.label().to_lowercase(), "links": planned.links }));
+                planned
             };
-            if !dry_run {
-                browser.events.emit("import.done", json!({ "browser": origin.label().to_lowercase(), "links": total }));
-            }
             responder.ok(json!({
                 "browser": origin.label().to_lowercase(),
                 "profile": source.profile,
                 "dryRun": dry_run,
-                "spaces": spaces,
-                "favorites": favorites,
-                "links": total,
+                "spaces": planned.spaces,
+                "favorites": planned.favorites,
+                "links": planned.links,
             }));
         },
     );
@@ -361,6 +402,52 @@ mod tests {
         let mut imported = Imported { spaces: vec![Space::new("Chrome", "")], favorites: Vec::new() };
         prepare(&mut imported, Some("Reading"));
         assert_eq!(imported.spaces[0].name, "Reading");
+    }
+
+    fn link(url: &str) -> Node {
+        Node::Tab(Tab::new(url.to_owned()))
+    }
+
+    fn folder(name: &str, children: Vec<Node>) -> Node {
+        Node::Folder(orbweave_core::Folder {
+            id: orbweave_core::new_id("f"),
+            name: name.into(),
+            collapsed: false,
+            owner: None,
+            color: None,
+            children,
+        })
+    }
+
+    #[test]
+    fn importing_twice_adds_nothing_new() {
+        let mut state = State::default();
+        let mut chrome = Space::new("Chrome", "");
+        chrome.pinned = vec![link("https://a.test/"), folder("Docs", vec![link("https://docs.test/")])];
+        let first = plan(&mut state, Imported { spaces: vec![chrome.clone()], favorites: Vec::new() }, None);
+        assert_eq!(first.links, 2);
+        assert_eq!(first.spaces[0]["created"], json!(true));
+        let mut again = Space::new("Chrome", "");
+        again.pinned = vec![link("https://a.test/"), folder("Docs", vec![link("https://docs.test/"), link("https://new.test/")])];
+        let second = plan(&mut state, Imported { spaces: vec![again], favorites: Vec::new() }, None);
+        assert_eq!(second.links, 1);
+        assert_eq!(second.spaces[0]["created"], json!(false));
+        assert_eq!(state.spaces.iter().filter(|space| space.name == "Chrome").count(), 1);
+        let space = state.spaces.iter().find(|space| space.name == "Chrome").unwrap();
+        assert_eq!(space_links(space), 3);
+    }
+
+    #[test]
+    fn imports_into_a_named_space_merge_by_url() {
+        let mut state = State::default();
+        let work = state.add_space("Work", "");
+        state.space_mut(&work).unwrap().pinned.push(link("https://a.test/"));
+        let mut chrome = Space::new("Chrome", "");
+        chrome.pinned = vec![link("https://a.test/"), link("https://b.test/")];
+        let planned = plan(&mut state, Imported { spaces: vec![chrome], favorites: Vec::new() }, Some(&work));
+        assert_eq!(planned.links, 1);
+        assert_eq!(planned.spaces[0]["space"], json!(work));
+        assert_eq!(space_links(state.space(&work).unwrap()), 2);
     }
 
     #[test]
