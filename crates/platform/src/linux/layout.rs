@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::c_int;
 
 use super::dispatch;
@@ -17,6 +17,7 @@ type Watched = HashMap<usize, (WindowId, (c_int, c_int))>;
 
 thread_local! {
     static FRAMES: RefCell<HashMap<usize, Rect>> = RefCell::new(HashMap::new());
+    static FILLED: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
     static WATCHED: RefCell<Watched> = RefCell::new(HashMap::new());
 }
 
@@ -49,6 +50,17 @@ pub(crate) fn set_frame(widget: Ptr, frame: Rect) {
 
 pub(crate) fn forget(widget: Ptr) {
     FRAMES.with_borrow_mut(|frames| frames.remove(&key(widget)));
+    FILLED.with_borrow_mut(|filled| filled.remove(&key(widget)));
+}
+
+pub(crate) fn set_filled(widget: Ptr, filled: bool) {
+    FILLED.with_borrow_mut(|set| {
+        if filled {
+            set.insert(key(widget));
+        } else {
+            set.remove(&key(widget));
+        }
+    });
 }
 
 pub(crate) fn allocate_detached(container: Ptr, width: f64, height: f64) {
@@ -104,7 +116,8 @@ fn child_minimum(child: Ptr) -> (c_int, c_int) {
 unsafe extern "C" fn allocate(widget: Ptr, width: c_int, height: c_int, _baseline: c_int) {
     let mut child = unsafe { gtk_widget_get_first_child(widget) };
     while !child.is_null() {
-        let frame = FRAMES.with_borrow(|frames| frames.get(&key(child)).copied());
+        let filled = FILLED.with_borrow(|filled| filled.contains(&key(child)));
+        let frame = if filled { None } else { FRAMES.with_borrow(|frames| frames.get(&key(child)).copied()) };
         let rectangle = placement(frame, (width, height), child_minimum(child));
         unsafe { gtk_widget_size_allocate(child, &rectangle, -1) };
         child = unsafe { gtk_widget_get_next_sibling(child) };

@@ -26,6 +26,7 @@ use super::input;
 use super::layout;
 use super::menu;
 use super::private::private_dir;
+use super::registry;
 use super::runtime;
 use super::webview::{self, Build, WebViewEntry, load_address, world_name, world_ptr};
 use super::window::{self, HostMode, HostParts, WindowParts};
@@ -296,6 +297,7 @@ impl App {
         let previous = entry.parent;
         webview::move_to(entry.view, target);
         entry.parent = parent;
+        registry::set_hosted(id, matches!(parent, Parent::Host(_)));
         unsafe { gtk_widget_queue_allocate(target) };
         self.refresh(previous);
         self.refresh(parent);

@@ -13,6 +13,7 @@ use super::ffi::{
     webkit_user_script_unref, webkit_web_view_get_find_controller, webkit_web_view_get_type, webkit_web_view_load_uri,
     webkit_web_view_set_background_color, webkit_web_view_stop_loading,
 };
+use super::fullscreen;
 use super::layout;
 use super::messages;
 use super::navigation;
@@ -128,9 +129,10 @@ pub(crate) fn build(build: Build<'_>) -> (WebViewEntry, bool) {
         let clear = GdkRgba { red: 0.0, green: 0.0, blue: 0.0, alpha: 0.0 };
         unsafe { webkit_web_view_set_background_color(view, &clear) };
     }
-    registry::register(view, build.id, chrome);
+    registry::register(view, build.id, chrome, matches!(options.parent, Parent::Host(_)));
     navigation::connect_view(view, data);
     ui::connect_view(view, data);
+    fullscreen::connect_view(view, data);
     let find = unsafe { webkit_web_view_get_find_controller(view) };
     capture::connect_find(find, data);
     layout::set_frame(view, options.frame);
@@ -157,6 +159,7 @@ pub(crate) fn load_address(view: Ptr, address: &str) -> bool {
 }
 
 pub(crate) fn move_to(view: Ptr, container: Ptr) {
+    fullscreen::restore(view);
     unsafe {
         g_object_ref(view);
         gtk_widget_unparent(view);
@@ -182,8 +185,9 @@ impl WebViewEntry {
                 webkit_user_content_manager_unregister_script_message_handler(self.manager, name.as_ptr(), world.as_ptr());
             }
             webkit_user_content_manager_remove_all_scripts(self.manager);
-            gtk_widget_unparent(self.view);
         }
+        fullscreen::restore(self.view);
+        unsafe { gtk_widget_unparent(self.view) };
         layout::forget(self.view);
         unsafe {
             g_object_unref(self.view);

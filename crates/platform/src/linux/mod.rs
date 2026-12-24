@@ -6,6 +6,7 @@ mod desktop;
 mod dispatch;
 mod download;
 mod ffi;
+mod fullscreen;
 mod input;
 mod layout;
 mod menu;

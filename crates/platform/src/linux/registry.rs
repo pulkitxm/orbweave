@@ -8,6 +8,7 @@ use crate::types::WebViewId;
 struct Record {
     widget: usize,
     chrome: bool,
+    hosted: bool,
     load_failed: bool,
     finds: VecDeque<Pending<bool>>,
     last_find: Option<(String, bool)>,
@@ -26,8 +27,8 @@ pub(crate) fn id_from(data: Ptr) -> WebViewId {
     WebViewId(u32::try_from(data as usize).unwrap_or(0))
 }
 
-pub(crate) fn register(widget: Ptr, id: WebViewId, chrome: bool) {
-    let record = Record { widget: widget as usize, chrome, load_failed: false, finds: VecDeque::new(), last_find: None };
+pub(crate) fn register(widget: Ptr, id: WebViewId, chrome: bool, hosted: bool) {
+    let record = Record { widget: widget as usize, chrome, hosted, load_failed: false, finds: VecDeque::new(), last_find: None };
     RECORDS.with_borrow_mut(|records| records.insert(id, record));
     WIDGETS.with_borrow_mut(|widgets| widgets.insert(widget as usize, id));
 }
@@ -48,6 +49,18 @@ pub(crate) fn id_for(widget: Ptr) -> Option<WebViewId> {
 
 pub(crate) fn is_chrome(id: WebViewId) -> bool {
     RECORDS.with_borrow(|records| records.get(&id).is_some_and(|record| record.chrome))
+}
+
+pub(crate) fn is_hosted(id: WebViewId) -> bool {
+    RECORDS.with_borrow(|records| records.get(&id).is_none_or(|record| record.hosted))
+}
+
+pub(crate) fn set_hosted(id: WebViewId, hosted: bool) {
+    RECORDS.with_borrow_mut(|records| {
+        if let Some(record) = records.get_mut(&id) {
+            record.hosted = hosted;
+        }
+    });
 }
 
 pub(crate) fn set_load_failed(id: WebViewId, failed: bool) {

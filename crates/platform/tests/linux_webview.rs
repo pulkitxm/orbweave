@@ -195,6 +195,28 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
         );
     }
 
+    type Expected = std::rc::Rc<dyn Fn(&App) -> String>;
+
+    fn eventually_value(app: &mut App, webview: WebViewId, js: &'static str, expected: Expected, label: &'static str, started: Instant) {
+        app.eval(
+            webview,
+            World::Page,
+            js,
+            Box::new(move |app, result| {
+                let wanted = expected(app);
+                match result {
+                    Ok(value) if value == wanted => {
+                        check(true, &format!("{label}: got {value}"));
+                        next(app);
+                    }
+                    Ok(value) if started.elapsed() > WAIT_LIMIT => fail(&format!("{label}: got {value}, wanted {wanted}")),
+                    Err(error) => fail(&format!("{label}: {error}")),
+                    Ok(_) => later(app, POLL, move |app| eventually_value(app, webview, js, expected, label, started)),
+                }
+            }),
+        );
+    }
+
     fn loads(webview: WebViewId) -> usize {
         STATE.with_borrow(|state| state.loads.get(&webview).copied().unwrap_or(0))
     }
@@ -538,7 +560,44 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
             let token = STATE.with_borrow(|state| state.token.clone());
             expect_eval(app, page(), World::Page, "return window.token;", token, "token after reparent");
         });
+        step("element fullscreen fills the window", |app| {
+            app.set_frame(page(), Rect::new(120.0, 40.0, 400.0, 300.0));
+            let window = STATE.with_borrow(|state| state.window).unwrap_or_else(|| fail("window missing"));
+            app.eval(
+                page(),
+                World::Page,
+                "document.documentElement.requestFullscreen().catch(() => {}); return \"requested\";",
+                Box::new(move |app, result| {
+                    check(result.as_deref() == Ok("requested"), &format!("fullscreen requested {result:?}"));
+                    let expected: Expected = std::rc::Rc::new(move |app: &App| {
+                        let (width, height) = app.window_size(window);
+                        format!("[{width},{height}]")
+                    });
+                    eventually_value(
+                        app,
+                        page(),
+                        "return [innerWidth, innerHeight];",
+                        expected,
+                        "fullscreen fills the window",
+                        Instant::now(),
+                    );
+                }),
+            );
+        });
+        step("leaving fullscreen restores the tab frame", |app| {
+            app.eval(
+                page(),
+                World::Page,
+                "document.exitFullscreen().catch(() => {}); return \"exited\";",
+                Box::new(|app, result| {
+                    check(result.as_deref() == Ok("exited"), &format!("fullscreen exit {result:?}"));
+                    let expected: Expected = std::rc::Rc::new(|_: &App| "[400,300]".to_string());
+                    eventually_value(app, page(), "return [innerWidth, innerHeight];", expected, "frame after fullscreen", Instant::now());
+                }),
+            );
+        });
         step("reparent back into the host keeps JS state", |app| {
+            app.set_frame(page(), Rect::new(0.0, 0.0, HOST_SIZE.0, HOST_SIZE.1));
             app.reparent(page(), Parent::Host(host()));
             let token = STATE.with_borrow(|state| state.token.clone());
             expect_eval(app, page(), World::Page, "return window.token;", token, "token after returning to host");
