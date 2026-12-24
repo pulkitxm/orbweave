@@ -4,15 +4,18 @@ import { join } from "node:path";
 import {
   ARTIFACT_URL_PREFIX,
   CHANNELS,
+  ManifestError,
   OPERATING_SYSTEMS,
   TARGETS,
-  decodeBase64,
   formatTimestamp,
+  openEnvelope,
   parseTimestamp,
   payloadProblems,
 } from "../envelope.mjs";
+import { KEYS } from "../keys.mjs";
 import { canonicalBytes } from "./canonical.mjs";
 import { isMain, parseArgs, run } from "./cli.mjs";
+import { parsePublicKeys } from "./verify-manifest.mjs";
 
 export const LIFETIME_MS = 14 * 24 * 60 * 60 * 1000;
 export const DEFAULT_MIN_OS = Object.freeze({ macos: "26.0", windows: "10.0.22000" });
@@ -112,12 +115,15 @@ export function parseMinOs(text) {
   return minOs;
 }
 
-export function payloadFromEnvelopeText(text) {
-  const bytes = decodeBase64(JSON.parse(text).payload);
-  if (bytes === null) {
-    throw new Error("envelope payload is not standard base64");
+export async function trustedPrevious(text, { keys, channel }) {
+  try {
+    return (await openEnvelope(text, { keys, channel })).payload;
+  } catch (e) {
+    if (e instanceof ManifestError) {
+      throw new Error(`the published ${channel} manifest is not trusted, refusing to build on it: ${e.message}`);
+    }
+    throw e;
   }
-  return JSON.parse(new TextDecoder().decode(bytes));
 }
 
 function ensureValid(payload) {
@@ -152,8 +158,15 @@ export function publishPayload({
   if (previous !== null && build <= previous.build) {
     throw new Error(`build ${build} is not above the published build ${previous.build}`);
   }
+  if (previous !== null && previous.channel !== channel) {
+    throw new Error(`the previous manifest is for ${previous.channel}, not ${channel}`);
+  }
   if (artifacts.length === 0) {
     throw new Error("no release assets match orbweave-<version>-<target><suffix>");
+  }
+  const floor = minimumSupportedBuild ?? previous?.minimum_supported_build ?? 0;
+  if (floor > build) {
+    throw new Error(`minimum_supported_build ${floor} is above build ${build}`);
   }
   const version = versionFromTag(tag, channel);
   return ensureValid(
@@ -168,7 +181,7 @@ export function publishPayload({
         notes_url: notesUrl ?? `https://github.com/pulkitxm/orbweave/releases/tag/${encodeURIComponent(tag)}`,
         critical,
         rollout_percent: rolloutPercent,
-        minimum_supported_build: minimumSupportedBuild ?? previous?.minimum_supported_build ?? 0,
+        minimum_supported_build: floor,
         min_os: minOs,
         artifacts,
       },
@@ -202,8 +215,8 @@ function boolean(text, name) {
   throw new Error(`--${name} must be true or false`);
 }
 
-export function main(argv) {
-  const options = parseArgs(argv);
+export async function main(argv) {
+  const options = parseArgs(argv, { repeated: ["public-key"] });
   const [mode] = options._;
   const nowMs = options.now === undefined ? Date.now() : parseTimestamp(options.now);
   if (nowMs === null) {
@@ -212,15 +225,20 @@ export function main(argv) {
   if (!options.out) {
     throw new Error("--out is required");
   }
+  const channel = options.channel;
+  if (!CHANNELS.includes(channel)) {
+    throw new Error("--channel must be stable, beta or nightly");
+  }
+  const keys = options["public-key"].length > 0 ? parsePublicKeys(options["public-key"]) : KEYS;
   const previousPath = options.envelope ?? options.previous;
-  const previous = previousPath && existsSync(previousPath) ? payloadFromEnvelopeText(readFileSync(previousPath, "utf8")) : null;
+  const previous =
+    previousPath && existsSync(previousPath) ? await trustedPrevious(readFileSync(previousPath, "utf8"), { keys, channel }) : null;
   let payload;
   if (mode === "publish") {
-    if (!options.tag || !options.assets || !options.channel) {
+    if (!options.tag || !options.assets) {
       throw new Error("publish needs --channel, --tag, --build and --assets");
     }
     const tag = options.tag;
-    const channel = options.channel;
     const version = versionFromTag(tag, channel);
     payload = publishPayload({
       channel,
@@ -232,7 +250,7 @@ export function main(argv) {
         signers: { macos: options["signer-macos"] || undefined, windows: options["signer-windows"] || undefined },
       }),
       nowMs,
-      previous: previous?.channel === channel ? previous : null,
+      previous,
       notesUrl: options["notes-url"] || undefined,
       critical: boolean(options.critical, "critical"),
       rolloutPercent: options.rollout === undefined ? 100 : integer(options.rollout, "rollout"),

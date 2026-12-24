@@ -13,10 +13,10 @@ import {
   artifactsFromDir,
   classifyAsset,
   parseMinOs,
-  payloadFromEnvelopeText,
   publishPayload,
   resignPayload,
   rolloutPayload,
+  trustedPrevious,
   versionFromTag,
 } from "../tools/make-manifest.mjs";
 import { loadSigningKey, signPayload } from "../tools/sign-manifest.mjs";
@@ -143,9 +143,23 @@ describe("make-manifest", () => {
     assert.throws(() => rolloutPayload(previous, 120, NOW));
   });
 
-  test("the previous payload is read back from an envelope", () => {
-    assert.deepEqual(payloadFromEnvelopeText(envelopeFor(samplePayload())), samplePayload());
-    assert.throws(() => payloadFromEnvelopeText('{"payload":"%"}'));
+  test("the previous payload is read back only from a verified envelope for the channel", async () => {
+    const options = { keys: KEYS, channel: "stable" };
+    assert.deepEqual(await trustedPrevious(envelopeFor(samplePayload()), options), samplePayload());
+    assert.deepEqual(await trustedPrevious(envelopeFor(samplePayload({ expires_at: "2026-12-25T00:00:00Z" })), options), samplePayload({ expires_at: "2026-12-25T00:00:00Z" }));
+    await assert.rejects(trustedPrevious('{"payload":"%"}', options), /not trusted/);
+    await assert.rejects(trustedPrevious(envelopeFor(samplePayload(), [testKey("2026a")]), options), /not trusted/);
+    await assert.rejects(trustedPrevious(JSON.stringify({ payload: encodeBase64(canonicalBytes(samplePayload({ build: 999 }))), signatures: [] }), options), /not trusted/);
+    await assert.rejects(trustedPrevious(envelopeFor(samplePayload({ channel: "beta" })), options), /not trusted/);
+    await assert.rejects(trustedPrevious(envelopeFor(samplePayload()), { keys: {}, channel: "stable" }), /not trusted/);
+  });
+
+  test("publish refuses a previous manifest for another channel and a floor above the build", () => {
+    const artifacts = artifactsFromDir(releaseDir("0.4.3"), { tag: "v0.4.3", version: "0.4.3" });
+    const previous = samplePayload({ channel: "beta" });
+    assert.throws(() => publishPayload({ channel: "stable", tag: "v0.4.3", build: 43, artifacts, nowMs: NOW, previous }), /for beta, not stable/);
+    assert.throws(() => publishPayload({ channel: "stable", tag: "v0.4.3", build: 43, artifacts, nowMs: NOW, minimumSupportedBuild: 44 }), /above build 43/);
+    assert.equal(publishPayload({ channel: "stable", tag: "v0.4.3", build: 43, artifacts, nowMs: NOW, minimumSupportedBuild: 43 }).minimum_supported_build, 43);
   });
 });
 
@@ -259,26 +273,47 @@ describe("command line round trip", () => {
     assert.equal(wrongChannel.status, 1);
     assert.match(wrongChannel.stderr, /not stable/);
 
+    const trust = ["--public-key", `2026a=${KEY_A.publicHex}`];
     const halted = join(scratch, "halted.json");
-    const rollout = node("make-manifest.mjs", ["rollout", "--envelope", envelopeFile, "--percent", "0", "--now", "2026-12-26T00:00:00Z", "--out", halted]);
+    const rollout = node("make-manifest.mjs", ["rollout", "--channel", "beta", "--envelope", envelopeFile, "--percent", "0", "--now", "2026-12-26T00:00:00Z", "--out", halted, ...trust]);
     assert.equal(rollout.status, 0, rollout.stderr);
     const haltedPayload = JSON.parse(readFileSync(halted, "utf8"));
     assert.equal(haltedPayload.rollout_percent, 0);
     assert.equal(haltedPayload.issued_at, "2026-12-26T00:00:00Z");
 
-    const again = node("make-manifest.mjs", ["publish", "--channel", "beta", "--tag", "v0.5.0-beta.1", "--build", "50", "--assets", assets, "--previous", envelopeFile, "--out", payloadFile]);
+    const again = node("make-manifest.mjs", ["publish", "--channel", "beta", "--tag", "v0.5.0-beta.1", "--build", "50", "--assets", assets, "--previous", envelopeFile, "--out", payloadFile, ...trust]);
     assert.equal(again.status, 1);
     assert.match(again.stderr, /not above the published build 50/);
+
+    const forged = join(scratch, "forged.json");
+    const forgedPayload = { ...JSON.parse(readFileSync(halted, "utf8")), artifacts: [{ ...payload.artifacts[0], sha256: "b".repeat(64) }] };
+    writeFileSync(forged, JSON.stringify({ payload: encodeBase64(canonicalBytes(forgedPayload)), signatures: [] }));
+    for (const args of [
+      ["resign", "--channel", "beta", "--envelope", forged],
+      ["rollout", "--channel", "beta", "--envelope", forged, "--percent", "100"],
+      ["resign", "--channel", "beta", "--envelope", envelopeFile],
+      ["resign", "--channel", "stable", "--envelope", envelopeFile, ...trust],
+      ["publish", "--channel", "beta", "--tag", "v0.5.0-beta.1", "--build", "51", "--assets", assets, "--previous", forged, ...trust],
+    ]) {
+      const refused = node("make-manifest.mjs", [...args, "--out", join(scratch, "refused.json")]);
+      assert.equal(refused.status, 1, args.join(" "));
+      assert.match(refused.stderr, /not trusted/, args.join(" "));
+    }
+    const resigned = node("make-manifest.mjs", ["resign", "--channel", "beta", "--envelope", envelopeFile, "--now", "2027-03-01T00:00:00Z", "--out", join(scratch, "resigned.json"), ...trust]);
+    assert.equal(resigned.status, 0, resigned.stderr);
   });
 
   test("scripts fail with a message on bad input", () => {
     const missingKey = node("sign-manifest.mjs", ["--payload", "x", "--out", "y", "--key", "2026a=env:NO_SUCH_UPDATE_KEY"], { NO_SUCH_UPDATE_KEY: "" });
     assert.equal(missingKey.status, 1);
     assert.match(missingKey.stderr, /NO_SUCH_UPDATE_KEY is empty/);
-    const usage = node("make-manifest.mjs", ["publish", "--out", join(scratch, "x.json")]);
+    const usage = node("make-manifest.mjs", ["publish", "--channel", "stable", "--out", join(scratch, "x.json")]);
     assert.equal(usage.status, 1);
     assert.match(usage.stderr, /publish needs/);
-    const resign = node("make-manifest.mjs", ["resign", "--envelope", join(scratch, "missing.json"), "--out", join(scratch, "x.json")]);
+    const noChannel = node("make-manifest.mjs", ["resign", "--envelope", join(scratch, "missing.json"), "--out", join(scratch, "x.json")]);
+    assert.equal(noChannel.status, 1);
+    assert.match(noChannel.stderr, /--channel must be/);
+    const resign = node("make-manifest.mjs", ["resign", "--channel", "stable", "--envelope", join(scratch, "missing.json"), "--out", join(scratch, "x.json")]);
     assert.equal(resign.status, 1);
     assert.match(resign.stderr, /existing manifest/);
   });
