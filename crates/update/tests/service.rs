@@ -1,0 +1,425 @@
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+
+use common::{FakeNetwork, FakeTransport, FixedRandom, Served, SharedClock, artifact_bytes, temp_dir, test_keys, vector};
+use orbweave_update::Running;
+use orbweave_update::manifest::{Channel, Kind, Target};
+use orbweave_update::policy::CheckKind;
+use orbweave_update::service::{Call, Config, Core, Host, Status, Updater};
+use orbweave_update::source::Install;
+use orbweave_update::state::{BlockedReason, Phase, Store};
+use orbweave_update::time::Timestamp;
+
+const BASE: &str = "https://orbweave.pulkit.page/api/v1/update/";
+const ARTIFACT: &str = "https://github.com/pulkitxm/orbweave/releases/download/v0.4.2/orbweave-0.4.2-linux-x64.bin";
+
+struct World {
+    dir: PathBuf,
+    installed: PathBuf,
+    transport: Arc<FakeTransport>,
+    clock: Arc<Mutex<i64>>,
+}
+
+impl World {
+    fn new(name: &str) -> World {
+        let dir = temp_dir(name);
+        let installed = dir.join("bin").join("orbweave");
+        std::fs::create_dir_all(installed.parent().unwrap()).unwrap();
+        std::fs::write(&installed, b"build 41").unwrap();
+        let world = World {
+            dir,
+            installed,
+            transport: Arc::new(FakeTransport::default()),
+            clock: Arc::new(Mutex::new(Timestamp::parse("2026-12-24T12:00:00Z").unwrap().ms())),
+        };
+        world.manifest(Channel::Stable, "valid.json", "\"s1\"");
+        world.transport.serve(ARTIFACT, Served::ok(artifact_bytes(42, "linux-x64", "bin")));
+        world
+    }
+
+    fn manifest(&self, channel: Channel, file: &str, etag: &str) {
+        let url = format!("{BASE}manifest/{}.json", channel.as_str());
+        self.transport.serve(&url, Served::ok(vector(file)).with("ETag", etag));
+    }
+
+    fn store(&self) -> Store {
+        Store::new(self.dir.join("state"))
+    }
+
+    fn install(&self, self_update: bool) -> Install {
+        Install {
+            source: if self_update { "direct".into() } else { "apt".into() },
+            self_update,
+            command: if self_update { None } else { Some("sudo apt install --only-upgrade orbweave".into()) },
+            reason: if self_update { None } else { Some(BlockedReason::Managed) },
+            layout: Some(Kind::Bin),
+            installed_path: Some(self.installed.clone()),
+            receipt_channel: None,
+        }
+    }
+
+    fn core_with(&self, install: Install, bucket: u64, metered: Option<bool>) -> Core {
+        let running = Running {
+            version: "0.4.1".into(),
+            build: 41,
+            channel: Channel::Stable,
+            target: Target::LinuxX64,
+            install_source: Some(install.source.clone()),
+            built_at: Timestamp::parse("2026-12-01T00:00:00Z"),
+        };
+        let config = Config { store: self.store(), base_url: BASE.into(), keys: test_keys(), running, install, os_version: None };
+        Core::new(
+            config,
+            self.transport.clone(),
+            Box::new(SharedClock(self.clock.clone())),
+            Box::new(FixedRandom(bucket)),
+            Box::new(FakeNetwork(metered)),
+        )
+    }
+
+    fn core(&self) -> Core {
+        self.core_with(self.install(true), 10, Some(false))
+    }
+
+    fn advance(&self, ms: i64) {
+        *self.clock.lock().unwrap() += ms;
+    }
+
+    fn download(&self, core: &mut Core) -> Status {
+        let job = core.begin_download().unwrap();
+        let result = job.run(&*self.transport, &mut |_, _| {}, &AtomicBool::new(false));
+        core.finish_download(result)
+    }
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn read(path: &Path) -> Vec<u8> {
+    std::fs::read(path).unwrap()
+}
+
+#[test]
+fn check_download_stage_apply_and_roll_back() {
+    let world = World::new("flow");
+    let mut core = world.core();
+    let status = core.status();
+    assert_eq!(status.state, Phase::Idle);
+    assert_eq!(status.current.build, 41);
+    assert!(status.next_check_at.is_some());
+
+    let status = core.check(CheckKind::Manual);
+    assert_eq!(status.state, Phase::Available, "{:?}", status.error);
+    let offer = status.available.clone().unwrap();
+    assert_eq!((offer.build, offer.version.as_str()), (42, "0.4.2"));
+    assert_eq!(status.blocked_reason, None);
+    assert!(core.wants_download());
+    assert_eq!(core.persisted.memory(Channel::Stable).highest_build, 42);
+    assert_eq!(core.persisted.failures, 0);
+
+    let status = world.download(&mut core);
+    assert_eq!(status.state, Phase::Ready, "{:?}", status.error);
+    assert!(status.ready_since.is_some());
+    let staged = core.persisted.staged.clone().unwrap();
+    assert_eq!(staged.path, world.installed.with_file_name(".orbweave.new"));
+
+    let applied = core.apply(false, false, false).unwrap();
+    assert!(applied.applying && !applied.relaunched);
+    assert_eq!(applied.to_version, "0.4.2");
+    assert_eq!(read(&world.installed), artifact_bytes(42, "linux-x64", "bin"));
+    assert_eq!(read(&world.installed.with_file_name(".orbweave.previous")), b"build 41");
+    assert!(orbweave_update::apply::read_transaction(&world.store()).is_some());
+    assert_eq!(core.persisted.staged, None);
+
+    let rolled = core.rollback(false).unwrap();
+    assert_eq!(rolled.to_version, "0.4.1");
+    assert_eq!(read(&world.installed), b"build 41");
+    assert_eq!(core.persisted.blocked_builds, vec![42]);
+    assert!(orbweave_update::apply::read_transaction(&world.store()).is_none());
+}
+
+#[test]
+fn a_not_modified_answer_reuses_the_stored_envelope() {
+    let world = World::new("etag");
+    let mut core = world.core();
+    core.check(CheckKind::Manual);
+    let status = core.check(CheckKind::Manual);
+    assert_eq!(status.state, Phase::Available);
+    assert_eq!(world.transport.last_request().unwrap().if_none_match.as_deref(), Some("\"s1\""));
+    assert!(world.store().load_envelope(Channel::Stable).is_some());
+}
+
+#[test]
+fn a_rejected_manifest_never_updates_stored_values() {
+    let world = World::new("replay");
+    let mut core = world.core();
+    core.check(CheckKind::Manual);
+    let before = core.persisted.memory(Channel::Stable);
+    for (file, code) in
+        [("older-issue.json", "replayed_manifest"), ("older-build.json", "rollback_rejected"), ("beta.json", "channel_mismatch")]
+    {
+        world.manifest(Channel::Stable, file, file);
+        let status = core.check(CheckKind::Manual);
+        assert_eq!(status.state, Phase::Error, "{file}");
+        assert_eq!(status.error.as_ref().unwrap().code, code, "{file}");
+        assert_eq!(core.persisted.memory(Channel::Stable), before, "{file}");
+    }
+    world.manifest(Channel::Stable, "newer.json", "\"s2\"");
+    let status = core.check(CheckKind::Manual);
+    assert_eq!(status.available.unwrap().build, 44);
+    assert_eq!(core.persisted.memory(Channel::Stable).highest_build, 44);
+}
+
+#[test]
+fn bad_signatures_back_off() {
+    let world = World::new("sig");
+    let mut core = world.core();
+    world.manifest(Channel::Stable, "tampered.json", "\"t\"");
+    let status = core.check(CheckKind::Background);
+    assert_eq!(status.state, Phase::Error);
+    let error = status.error.unwrap();
+    assert_eq!(error.code, "bad_signature");
+    assert!(error.retry_at.is_some());
+    assert_eq!(core.persisted.failures, 1);
+    let now = core.now_ms();
+    let next = core.next_check_ms().unwrap();
+    assert!(next - now >= 13 * 60 * 1000 && next - now <= 17 * 60 * 1000, "{}", next - now);
+    world.manifest(Channel::Stable, "expired.json", "\"e\"");
+    assert_eq!(core.check(CheckKind::Manual).error.unwrap().code, "expired_manifest");
+    assert_eq!(core.persisted.failures, 2);
+    world.manifest(Channel::Stable, "valid.json", "\"s1\"");
+    core.check(CheckKind::Manual);
+    assert_eq!(core.persisted.failures, 0);
+}
+
+#[test]
+fn retry_after_pushes_the_next_check_out() {
+    let world = World::new("retry");
+    let mut core = world.core();
+    let url = format!("{BASE}manifest/stable.json");
+    world.transport.serve(&url, Served { status: 429, body: Vec::new(), headers: vec![("Retry-After".into(), "7200".into())] });
+    let status = core.check(CheckKind::Background);
+    assert_eq!(status.error.unwrap().code, "rate_limited");
+    assert!(core.next_check_ms().unwrap() >= core.now_ms() + 7_200_000);
+}
+
+#[test]
+fn rollout_halts_and_buckets() {
+    let world = World::new("rollout");
+    world.manifest(Channel::Stable, "halted.json", "\"h\"");
+    let mut core = world.core();
+    assert_eq!(core.check(CheckKind::Manual).state, Phase::UpToDate);
+
+    let world = World::new("bucket");
+    world.manifest(Channel::Stable, "partial.json", "\"p\"");
+    let mut core = world.core_with(world.install(true), 99, Some(false));
+    assert_eq!(core.persisted.bucket, Some(99));
+    assert_eq!(core.check(CheckKind::Background).state, Phase::UpToDate);
+    assert_eq!(core.check(CheckKind::Manual).state, Phase::Available);
+
+    let world = World::new("critical");
+    world.manifest(Channel::Stable, "critical.json", "\"c\"");
+    let mut core = world.core_with(world.install(true), 99, Some(false));
+    let status = core.check(CheckKind::Background);
+    assert!(status.available.unwrap().critical);
+}
+
+#[test]
+fn metered_and_managed_installs_are_blocked() {
+    let world = World::new("metered");
+    let mut core = world.core_with(world.install(true), 10, Some(true));
+    let status = core.check(CheckKind::Background);
+    assert_eq!(status.state, Phase::Available);
+    assert_eq!(status.blocked_reason, Some(BlockedReason::Metered));
+    assert!(!core.wants_download());
+    assert_eq!(core.check(CheckKind::Manual).blocked_reason, None);
+
+    let world = World::new("managed");
+    let mut core = world.core_with(world.install(false), 10, Some(false));
+    let status = core.check(CheckKind::Manual);
+    assert_eq!(status.blocked_reason, Some(BlockedReason::Managed));
+    assert_eq!(status.install.command.as_deref(), Some("sudo apt install --only-upgrade orbweave"));
+    assert_eq!(core.begin_download().unwrap_err().code, "managed");
+    assert_eq!(core.apply(true, false, false).unwrap_err().code, "managed");
+}
+
+#[test]
+fn unsupported_os_and_missing_artifacts() {
+    let world = World::new("minos");
+    world.manifest(Channel::Stable, "no-artifacts.json", "\"n\"");
+    let mut core = world.core();
+    let status = core.check(CheckKind::Manual);
+    assert_eq!(status.state, Phase::Error);
+    assert_eq!(status.error.unwrap().code, "no_artifact");
+}
+
+#[test]
+fn busy_agents_block_apply_unless_forced() {
+    let world = World::new("busy");
+    let mut core = world.core();
+    assert_eq!(core.apply(false, false, false).unwrap_err().code, "apply_failed");
+    core.check(CheckKind::Manual);
+    world.download(&mut core);
+    assert_eq!(core.apply(false, true, false).unwrap_err().code, "busy");
+    assert_eq!(core.status().state, Phase::Ready);
+    assert!(core.apply(true, true, false).unwrap().applying);
+}
+
+#[test]
+fn settings_change_the_channel_and_schedule() {
+    let world = World::new("settings");
+    let mut core = world.core();
+    core.check(CheckKind::Manual);
+    let settings = core.set_settings(Some(Channel::Beta), None);
+    assert_eq!(settings.channel, Channel::Beta);
+    assert!(core.due());
+    assert_eq!(core.status().available, None);
+    world.manifest(Channel::Beta, "beta.json", "\"b\"");
+    let status = core.check(CheckKind::Manual);
+    assert_eq!(status.channel, Channel::Beta);
+    assert_eq!(status.available.unwrap().version, "0.4.2-beta.1");
+    let settings = core.set_settings(None, Some(false));
+    assert!(!settings.automatic);
+    assert_eq!(core.next_check_ms(), None);
+    assert_eq!(core.status().blocked_reason, Some(BlockedReason::AutomaticOff));
+    assert!(!core.wants_download());
+    let reloaded = world.core();
+    assert_eq!(reloaded.settings(), settings);
+}
+
+#[test]
+fn the_background_check_runs_when_due() {
+    let world = World::new("tick");
+    let mut core = world.core();
+    assert!(!core.due());
+    assert!(!core.background_check());
+    world.advance(121_000);
+    assert!(core.due());
+    assert!(core.background_check());
+    assert_eq!(core.status().state, Phase::Available);
+    let next = core.next_check_ms().unwrap() - core.now_ms();
+    assert!((16_200_000..=19_800_000).contains(&next), "{next}");
+}
+
+#[test]
+fn a_stale_staged_build_is_dropped_at_start() {
+    let world = World::new("stale");
+    let mut core = world.core();
+    core.check(CheckKind::Manual);
+    world.download(&mut core);
+    drop(core);
+    let core = world.core();
+    assert_eq!(core.status().state, Phase::Ready);
+    std::fs::remove_file(world.installed.with_file_name(".orbweave.new")).unwrap();
+    let core = world.core();
+    assert_eq!(core.status().state, Phase::Idle);
+    assert_eq!(core.persisted.staged, None);
+}
+
+#[derive(Default)]
+struct RecordingHost {
+    busy: bool,
+    seen: Mutex<Vec<Status>>,
+}
+
+impl Host for RecordingHost {
+    fn agents_busy(&self, caller: Option<&str>) -> bool {
+        self.busy && caller != Some("me")
+    }
+
+    fn emit(&self, status: &Status) {
+        self.seen.lock().unwrap().push(status.clone());
+    }
+}
+
+#[test]
+fn the_updater_thread_answers_commands() {
+    let world = World::new("thread");
+    let host = Arc::new(RecordingHost { busy: true, ..Default::default() });
+    let updater = Updater::start(world.core(), host.clone());
+    let status = updater.call(Call::Status).unwrap();
+    assert_eq!(status["state"], "idle");
+    assert_eq!(status["install"]["source"], "direct");
+    let checked = updater.call(Call::Check).unwrap();
+    assert_eq!(checked["available"]["build"], 42);
+    let ready = updater.call(Call::Download { wait: true }).unwrap();
+    assert_eq!(ready["state"], "ready", "{ready}");
+    let refused = updater.call(Call::Apply { force: false, relaunch: false, caller: Some("other".into()) }).unwrap_err();
+    assert!(refused.contains("agent tasks"), "{refused}");
+    let settings = updater.call(Call::SettingsSet { channel: None, automatic: Some(false) }).unwrap();
+    assert_eq!(settings, serde_json::json!({"channel": "stable", "automatic": false}));
+    assert_eq!(updater.call(Call::SettingsGet).unwrap()["automatic"], false);
+    let applied = updater.call(Call::Apply { force: false, relaunch: false, caller: Some("me".into()) }).unwrap();
+    assert_eq!(applied["applying"], true);
+    updater.shutdown();
+    let seen = host.seen.lock().unwrap();
+    assert!(seen.iter().any(|s| s.state == Phase::Downloading));
+    assert!(seen.iter().any(|s| s.state == Phase::Ready));
+}
+
+#[test]
+fn a_release_above_the_os_minimum_is_offered_but_not_downloaded() {
+    let world = World::new("os");
+    world.manifest(Channel::Stable, "min-os.json", "\"o\"");
+    let mut core = world.core();
+    core.config.os_version = Some("6.8".into());
+    let status = core.check(CheckKind::Manual);
+    assert_eq!(status.state, Phase::Available, "{:?}", status.error);
+    assert_eq!(status.blocked_reason, Some(BlockedReason::UnsupportedOs));
+    assert!(!core.wants_download());
+    assert_eq!(core.begin_download().unwrap_err().code, "no_artifact");
+}
+
+#[test]
+fn a_required_build_is_flagged() {
+    let world = World::new("required");
+    world.manifest(Channel::Stable, "required.json", "\"r\"");
+    let mut core = world.core_with(world.install(true), 99, Some(false));
+    let offer = core.check(CheckKind::Background).available.unwrap();
+    assert!(offer.required && !offer.critical);
+}
+
+#[test]
+fn a_staged_build_changed_after_verification_is_never_applied() {
+    let world = World::new("tamper");
+    let mut core = world.core();
+    core.check(CheckKind::Manual);
+    assert_eq!(world.download(&mut core).state, Phase::Ready);
+    let previous = world.installed.with_file_name(".orbweave.previous");
+    std::fs::write(&previous, b"rollback copy").unwrap();
+    std::fs::write(world.installed.with_file_name(".orbweave.new"), b"swapped in later").unwrap();
+    let error = core.apply(false, false, false).unwrap_err();
+    assert_eq!(error.code, "hash_mismatch");
+    assert_eq!(read(&world.installed), b"build 41");
+    assert_eq!(read(&previous), b"rollback copy");
+    assert!(orbweave_update::apply::read_transaction(&world.store()).is_none());
+    assert_eq!(core.persisted.staged, None);
+    assert_eq!(core.status().state, Phase::Error);
+    assert_eq!(world.store().load().staged, None);
+}
+
+#[test]
+fn a_ready_build_whose_slot_vanished_is_dropped_when_the_next_download_fails() {
+    let world = World::new("vanished");
+    let mut core = world.core();
+    core.check(CheckKind::Manual);
+    world.download(&mut core);
+    std::fs::remove_file(world.installed.with_file_name(".orbweave.new")).unwrap();
+    world.manifest(Channel::Stable, "newer.json", "\"s2\"");
+    world.transport.serve(
+        "https://github.com/pulkitxm/orbweave/releases/download/v0.4.4/orbweave-0.4.4-linux-x64.bin",
+        Served::ok(b"not the signed bytes".to_vec()),
+    );
+    assert_eq!(core.check(CheckKind::Manual).available.unwrap().build, 44);
+    let status = world.download(&mut core);
+    assert_eq!(status.error.unwrap().code, "size_mismatch");
+    assert_eq!(status.ready_since, None);
+    assert_eq!(core.persisted.staged, None);
+    assert_eq!(core.apply(true, false, false).unwrap_err().code, "apply_failed");
+}

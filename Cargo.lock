@@ -198,10 +198,25 @@ dependencies = [
 [[package]]
 name = "orbweave-sys"
 version = "0.1.0"
+dependencies = [
+ "block2",
+ "objc2",
+ "objc2-foundation",
+]
 
 [[package]]
 name = "orbweave-ui"
 version = "0.1.0"
+
+[[package]]
+name = "orbweave-update"
+version = "0.1.0"
+dependencies = [
+ "orbweave-registry",
+ "orbweave-sys",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "proc-macro2"
