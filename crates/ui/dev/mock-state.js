@@ -1,0 +1,144 @@
+(function (root) {
+  'use strict';
+
+  function icon(letter, from, to, shape) {
+    const radius = shape === 'circle' ? 16 : 7;
+    const svg =
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">' +
+      '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="' + from + '"/><stop offset="1" stop-color="' + to + '"/></linearGradient></defs>' +
+      '<rect width="32" height="32" rx="' + radius + '" fill="url(#g)"/>' +
+      '<text x="16" y="21.5" font-family="-apple-system,Helvetica,Arial" font-size="15" font-weight="700" fill="#fff" text-anchor="middle">' + letter + '</text></svg>';
+    return 'data:image/svg+xml,' + encodeURIComponent(svg);
+  }
+
+  const SITES = {
+    mail: { url: 'https://mail.example.com/inbox', title: 'Inbox (4) - Mail', favicon: icon('M', '#ff6b6b', '#e03131') },
+    calendar: { url: 'https://calendar.example.com/week', title: 'Calendar - Week of Dec 21', favicon: icon('31', '#4dabf7', '#1c7ed6') },
+    chat: { url: 'https://chat.example.com/team', title: 'Team chat', favicon: icon('C', '#b197fc', '#7048e8', 'circle') },
+    music: { url: 'https://music.example.com/now', title: 'Lo-fi beats to focus to', favicon: icon('♪', '#ff8787', '#f06595', 'circle') },
+    docs: { url: 'https://docs.example.com/roadmap', title: 'Roadmap 2027 - Docs', favicon: icon('D', '#74c0fc', '#4263eb') },
+    code: { url: 'https://code.example.com/orbweave/pulls', title: 'Pull requests · orbweave', favicon: icon('{}', '#495057', '#212529') },
+    maps: { url: 'https://maps.example.com/@37.77,-122.41', title: 'Maps', favicon: icon('◉', '#69db7c', '#2f9e44', 'circle') },
+    notes: { url: 'https://notes.example.com/', title: 'Notes', favicon: icon('N', '#ffd43b', '#f59f00') },
+    news: { url: 'https://news.example.com/', title: 'Front page | Tech News', favicon: icon('Y', '#ffa94d', '#f76707') },
+    wiki: { url: 'https://wiki.example.org/wiki/Spider_web', title: 'Spider web - Wiki', favicon: icon('W', '#adb5bd', '#495057', 'circle') },
+    design: { url: 'https://design.example.com/file/sidebar', title: 'Sidebar v4 - Design', favicon: icon('◆', '#f783ac', '#ae3ec9') },
+    shop: { url: 'https://shop.example.com/cart', title: 'Cart (2 items)', favicon: icon('S', '#63e6be', '#0ca678') },
+    flights: { url: 'https://flights.example.com/search', title: 'Flights to Lisbon', favicon: icon('✈', '#4dabf7', '#1971c2', 'circle') },
+    recipe: { url: 'https://cook.example.com/miso-soup', title: 'Ten minute miso soup', favicon: icon('R', '#ffc078', '#e8590c') },
+    paper: { url: 'https://papers.example.org/abs/2412.01234', title: 'Attention is still all you need', favicon: icon('P', '#e599f7', '#9c36b5') },
+    blog: { url: 'https://blog.example.dev/rust-ui', title: 'Writing a UI without a framework', favicon: null },
+    video: { url: 'https://video.example.com/watch?v=x', title: 'How spiders build orb webs', favicon: icon('▶', '#ff6b6b', '#c92a2a') },
+  };
+
+  let counter = 0;
+  function tab(site, extra) {
+    counter += 1;
+    const s = SITES[site];
+    return Object.assign({ type: 'tab', id: 't_' + site + counter, url: s.url, title: s.title, favicon: s.favicon }, extra || {});
+  }
+
+  function state(options) {
+    counter = 0;
+    const opts = options || {};
+    const docs = tab('docs', { pinned_url: 'https://docs.example.com/' });
+    const code = tab('code', { pinned_url: SITES.code.url });
+    const design = tab('design', { pinned_url: SITES.design.url });
+    const wiki = tab('wiki', { pinned_url: SITES.wiki.url });
+    const paper = tab('paper', { pinned_url: SITES.paper.url });
+    const notes = tab('notes', { pinned_url: SITES.notes.url });
+    const news = tab('news');
+    const video = tab('video');
+    const flights = tab('flights', { owner: 'a_trip', background: true });
+    const shop = tab('shop', { owner: 'a_trip', background: true });
+    const recipe = tab('recipe');
+    const blog = tab('blog');
+    const music = tab('music');
+    const today = [video, flights, shop, news, recipe, blog, music];
+    if (opts.many) {
+      for (let i = 0; i < opts.many; i += 1) today.push(tab(['news', 'wiki', 'blog', 'paper', 'recipe'][i % 5], { title: 'Background reading #' + (i + 1) }));
+    }
+    const spaces = [
+      {
+        id: 's_personal',
+        name: 'Personal',
+        icon: '✦',
+        theme: { color: '#7c6cf2', accent: '#f26c9c' },
+        active_tab: docs.id,
+        pinned: [
+          docs,
+          code,
+          { type: 'folder', id: 'f_research', name: 'Research', collapsed: false, children: [wiki, paper, { type: 'folder', id: 'f_old', name: 'Archive', collapsed: true, children: [tab('blog')] }] },
+          { type: 'folder', id: 'f_design', name: 'Design', collapsed: true, children: [design, tab('maps')] },
+          notes,
+        ],
+        today,
+      },
+      { id: 's_work', name: 'Work', icon: '●', theme: { color: '#2f9e8f', accent: '#5ab0f0' }, active_tab: null, pinned: [tab('calendar')], today: [tab('chat'), tab('mail')] },
+      { id: 's_trip', name: 'Lisbon trip', icon: '☀', theme: { color: '#f08c00', accent: '#e8590c' }, active_tab: null, pinned: [], today: [tab('flights'), tab('maps')] },
+    ];
+    const tabs = {};
+    tabs[docs.id] = { id: docs.id, url: docs.url, title: docs.title, loading: false, progress: 1, can_go_back: true, can_go_forward: false };
+    tabs[news.id] = { id: news.id, loading: true, progress: 0.55 };
+    tabs[music.id] = { id: music.id, audible: true };
+    tabs[video.id] = { id: video.id, audible: true, muted: true };
+    tabs[recipe.id] = { id: recipe.id, sleeping: true };
+    tabs[blog.id] = { id: blog.id, sleeping: true };
+    tabs[paper.id] = { id: paper.id, sleeping: true };
+    const favorites = ['mail', 'calendar', 'chat', 'music', 'maps', 'notes', 'shop', 'news'].map((site, i) => ({
+      id: 'fav_' + site,
+      url: SITES[site].url,
+      title: SITES[site].title,
+      favicon: SITES[site].favicon,
+      tab_id: i < 3 ? 'ft_' + site : null,
+      badge: site === 'mail' ? 4 : null,
+    }));
+    return {
+      platform: 'macos',
+      active_space: 's_personal',
+      spaces,
+      favorites,
+      tabs,
+      agents: [
+        { id: 'a_trip', name: 'Trip planner', color: '#f08c00', status: 'Comparing fares' },
+        { id: 'a_research', name: 'Research agent', color: '#22a06b', status: '' },
+      ],
+      prompts: opts.prompts
+        ? [
+            { id: 'p_1', kind: 'approval', agent: 'a_trip', summary: 'Place an order for $412.80', detail: 'click "Place order" on shop.example.com/cart' },
+            { id: 'p_2', kind: 'permission', origin: 'https://maps.example.com', permission: 'location' },
+          ]
+        : [],
+      downloads: [
+        { id: 1, name: 'orbweave-0.1.0-arm64.dmg', state: 'active', received: 31457280, total: 52428800 },
+        { id: 2, name: 'quarterly-report.pdf', state: 'done', received: 2411724, total: 2411724 },
+        { id: 3, name: 'dataset.zip', state: 'failed', error: 'Network error' },
+      ],
+      settings: {
+        general: { default_search: 'ddg', restore_session: true, new_tab_url: '', downloads_dir: null, ask_where_to_save: false },
+        tabs: { sleep_enabled: true, sleep_after_minutes: 15, max_awake_tabs: 10, never_sleep_audible: true, never_sleep_pinned: false, archive_enabled: true, archive_after_hours: 12, archive_keep_days: 30, lazy_restore: true },
+        appearance: {
+          mode: opts.dark ? 'dark' : opts.light ? 'light' : 'system',
+          sidebar_side: opts.right ? 'right' : 'left',
+          sidebar_width: 264,
+          sidebar_hidden: !!opts.hidden,
+          show_url_bar: true,
+          page_inset: 8,
+          reduce_motion: false,
+        },
+        privacy: { https_upgrade: true, block_trackers: true, send_do_not_track: false, record_history: true, clear_history_on_exit: false },
+        agents: { enabled: true, port: 0, default_access: 'full', confirm_sensitive: true, show_activity: true, background_tabs: true },
+        backup: { auto: true, interval_hours: 24, target: { kind: 'icloud' }, keep: 10, include_sessions: true, include_history: true, encrypt: true, sync_settings: false, last_backup_ms: Date.now() - 3 * 3600 * 1000 },
+        search_engines: [
+          { keyword: 'ddg', name: 'DuckDuckGo', url: 'https://duckduckgo.com/?q=%s' },
+          { keyword: 'g', name: 'Google', url: 'https://www.google.com/search?q=%s' },
+          { keyword: 'k', name: 'Kagi', url: 'https://kagi.com/search?q=%s' },
+          { keyword: 'w', name: 'Wikipedia', url: 'https://en.wikipedia.org/w/index.php?search=%s' },
+        ],
+        boosts: [],
+      },
+    };
+  }
+
+  root.MockState = { state, SITES };
+})(globalThis);
