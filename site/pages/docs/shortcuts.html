@@ -1,0 +1,153 @@
+title: Keyboard shortcuts
+description: Every default orbweave keyboard shortcut for macOS, Windows and Linux: tabs, Spaces, navigation, command bar, split view, find, zoom, sidebar, devtools and agents.
+---
+<p>These are orbweave's default shortcuts. Each one is bound to a command in the registry, which means three things: every shortcut also works as a CLI command and an MCP tool, the command bar shows the shortcut next to each command, and you can rebind any of them.</p>
+<p>The defaults follow Arc where Arc had a convention, and the platform's own conventions everywhere else. On Windows and Linux, <kbd>Ctrl</kbd> generally takes the place of <kbd>Cmd</kbd> and <kbd>Alt</kbd> the place of <kbd>Opt</kbd>.</p>
+
+<h2>Tabs</h2>
+<table>
+<thead><tr><th>Action</th><th>macOS</th><th>Windows and Linux</th><th>Command</th></tr></thead>
+<tbody>
+<tr><td>New tab (open command bar)</td><td><kbd>Cmd+T</kbd></td><td><kbd>Ctrl+T</kbd></td><td><code>palette.open</code></td></tr>
+<tr><td>Close tab (archive Today, reset and sleep pinned)</td><td><kbd>Cmd+W</kbd></td><td><kbd>Ctrl+W</kbd></td><td><code>tab.close</code></td></tr>
+<tr><td>Reopen last closed tab</td><td><kbd>Cmd+Shift+T</kbd></td><td><kbd>Ctrl+Shift+T</kbd></td><td><code>tab.reopen</code></td></tr>
+<tr><td>Pin or unpin tab</td><td><kbd>Cmd+D</kbd></td><td><kbd>Ctrl+D</kbd></td><td><code>tab.pin</code></td></tr>
+<tr><td>Next tab</td><td><kbd>Cmd+Opt+Down</kbd> or <kbd>Ctrl+Tab</kbd></td><td><kbd>Ctrl+Tab</kbd></td><td><code>tab.next</code></td></tr>
+<tr><td>Previous tab</td><td><kbd>Cmd+Opt+Up</kbd> or <kbd>Ctrl+Shift+Tab</kbd></td><td><kbd>Ctrl+Shift+Tab</kbd></td><td><code>tab.previous</code></td></tr>
+<tr><td>Go to sidebar item 1 to 9</td><td><kbd>Cmd+1</kbd> to <kbd>Cmd+9</kbd></td><td><kbd>Ctrl+1</kbd> to <kbd>Ctrl+9</kbd></td><td><code>tab.goto</code></td></tr>
+<tr><td>Clear Today tabs</td><td><kbd>Cmd+Shift+K</kbd></td><td><kbd>Ctrl+Shift+K</kbd></td><td><code>today.clear</code></td></tr>
+<tr><td>Copy URL</td><td><kbd>Cmd+Shift+C</kbd></td><td><kbd>Ctrl+Shift+C</kbd></td><td><code>tab.copy_url</code></td></tr>
+<tr><td>Copy URL as Markdown link</td><td><kbd>Cmd+Shift+Opt+C</kbd></td><td><kbd>Ctrl+Shift+Alt+C</kbd></td><td><code>tab.copy_markdown</code></td></tr>
+<tr><td>Mute or unmute tab</td><td><kbd>Cmd+Shift+M</kbd></td><td><kbd>Ctrl+Shift+M</kbd></td><td><code>tab.mute</code></td></tr>
+<tr><td>New quick window</td><td><kbd>Cmd+Opt+N</kbd></td><td><kbd>Ctrl+Alt+N</kbd></td><td><code>window.quick</code></td></tr>
+<tr><td>New window</td><td><kbd>Cmd+N</kbd></td><td><kbd>Ctrl+N</kbd></td><td><code>window.new</code></td></tr>
+</tbody>
+</table>
+
+<h2>Spaces</h2>
+<table>
+<thead><tr><th>Action</th><th>macOS</th><th>Windows and Linux</th><th>Command</th></tr></thead>
+<tbody>
+<tr><td>Go to Space 1 to 9</td><td><kbd>Ctrl+1</kbd> to <kbd>Ctrl+9</kbd></td><td><kbd>Alt+1</kbd> to <kbd>Alt+9</kbd></td><td><code>space.switch</code></td></tr>
+<tr><td>Next Space</td><td><kbd>Cmd+Opt+Right</kbd></td><td><kbd>Ctrl+Alt+Right</kbd></td><td><code>space.next</code></td></tr>
+<tr><td>Previous Space</td><td><kbd>Cmd+Opt+Left</kbd></td><td><kbd>Ctrl+Alt+Left</kbd></td><td><code>space.previous</code></td></tr>
+<tr><td>Move tab to Space (picker)</td><td><kbd>Cmd+Shift+O</kbd></td><td><kbd>Ctrl+Shift+O</kbd></td><td><code>tab.move</code></td></tr>
+<tr><td>New ephemeral Space window</td><td><kbd>Cmd+Shift+N</kbd></td><td><kbd>Ctrl+Shift+N</kbd></td><td><code>space.create</code></td></tr>
+</tbody>
+</table>
+<p>A two-finger sideways swipe on the sidebar also moves between Spaces.</p>
+
+<h2>Navigation</h2>
+<table>
+<thead><tr><th>Action</th><th>macOS</th><th>Windows and Linux</th><th>Command</th></tr></thead>
+<tbody>
+<tr><td>Back</td><td><kbd>Cmd+[</kbd></td><td><kbd>Alt+Left</kbd></td><td><code>history.back</code></td></tr>
+<tr><td>Forward</td><td><kbd>Cmd+]</kbd></td><td><kbd>Alt+Right</kbd></td><td><code>history.forward</code></td></tr>
+<tr><td>Reload</td><td><kbd>Cmd+R</kbd></td><td><kbd>Ctrl+R</kbd> or <kbd>F5</kbd></td><td><code>tab.reload</code></td></tr>
+<tr><td>Hard reload (bypass cache)</td><td><kbd>Cmd+Shift+R</kbd></td><td><kbd>Ctrl+Shift+R</kbd></td><td><code>tab.reload</code></td></tr>
+<tr><td>Stop loading</td><td><kbd>Cmd+.</kbd></td><td><kbd>Esc</kbd></td><td><code>tab.stop</code></td></tr>
+<tr><td>Reset pinned tab</td><td>none by default</td><td>none by default</td><td><code>tab.reset</code></td></tr>
+<tr><td>Print</td><td><kbd>Cmd+P</kbd></td><td><kbd>Ctrl+P</kbd></td><td><code>tab.print</code></td></tr>
+<tr><td>Save page</td><td><kbd>Cmd+Shift+S</kbd></td><td><kbd>Ctrl+Shift+S</kbd></td><td><code>tab.save</code></td></tr>
+<tr><td>History</td><td><kbd>Cmd+Y</kbd></td><td><kbd>Ctrl+H</kbd></td><td><code>history.show</code></td></tr>
+<tr><td>Downloads</td><td><kbd>Cmd+Shift+J</kbd></td><td><kbd>Ctrl+J</kbd></td><td><code>downloads.show</code></td></tr>
+<tr><td>Fullscreen</td><td><kbd>Cmd+Ctrl+F</kbd></td><td><kbd>F11</kbd></td><td><code>window.fullscreen</code></td></tr>
+</tbody>
+</table>
+
+<h2>Command bar</h2>
+<table>
+<thead><tr><th>Action</th><th>macOS</th><th>Windows and Linux</th><th>Command</th></tr></thead>
+<tbody>
+<tr><td>Open command bar</td><td><kbd>Cmd+T</kbd></td><td><kbd>Ctrl+T</kbd></td><td><code>palette.open</code></td></tr>
+<tr><td>Edit current URL</td><td><kbd>Cmd+L</kbd></td><td><kbd>Ctrl+L</kbd> or <kbd>Alt+D</kbd></td><td><code>palette.open</code></td></tr>
+<tr><td>Open result in background tab</td><td><kbd>Cmd+Return</kbd></td><td><kbd>Ctrl+Enter</kbd></td><td>in the bar</td></tr>
+<tr><td>Open result in split</td><td><kbd>Shift+Return</kbd></td><td><kbd>Shift+Enter</kbd></td><td>in the bar</td></tr>
+<tr><td>Open result in peek</td><td><kbd>Opt+Return</kbd></td><td><kbd>Alt+Enter</kbd></td><td>in the bar</td></tr>
+<tr><td>Actions for result</td><td><kbd>Right</kbd> at end of query</td><td><kbd>Right</kbd> at end of query</td><td>in the bar</td></tr>
+</tbody>
+</table>
+
+<h2>Split view and peek</h2>
+<table>
+<thead><tr><th>Action</th><th>macOS</th><th>Windows and Linux</th><th>Command</th></tr></thead>
+<tbody>
+<tr><td>Add split pane (up to 4)</td><td><kbd>Ctrl+Shift+=</kbd></td><td><kbd>Ctrl+Shift+=</kbd></td><td><code>split.add</code></td></tr>
+<tr><td>Remove focused pane</td><td><kbd>Ctrl+Shift+-</kbd></td><td><kbd>Ctrl+Shift+-</kbd></td><td><code>split.remove</code></td></tr>
+<tr><td>Next pane</td><td><kbd>Ctrl+Shift+]</kbd></td><td><kbd>Ctrl+Shift+]</kbd></td><td><code>split.focus_next</code></td></tr>
+<tr><td>Previous pane</td><td><kbd>Ctrl+Shift+[</kbd></td><td><kbd>Ctrl+Shift+[</kbd></td><td><code>split.focus_previous</code></td></tr>
+<tr><td>Expand peek or quick window to a tab</td><td><kbd>Cmd+O</kbd></td><td><kbd>Ctrl+O</kbd></td><td><code>peek.expand</code></td></tr>
+<tr><td>Close peek</td><td><kbd>Esc</kbd></td><td><kbd>Esc</kbd></td><td><code>peek.close</code></td></tr>
+</tbody>
+</table>
+
+<h2>Find and zoom</h2>
+<table>
+<thead><tr><th>Action</th><th>macOS</th><th>Windows and Linux</th><th>Command</th></tr></thead>
+<tbody>
+<tr><td>Find in page</td><td><kbd>Cmd+F</kbd></td><td><kbd>Ctrl+F</kbd></td><td><code>find.open</code></td></tr>
+<tr><td>Find next</td><td><kbd>Cmd+G</kbd></td><td><kbd>Ctrl+G</kbd> or <kbd>F3</kbd></td><td><code>find.next</code></td></tr>
+<tr><td>Find previous</td><td><kbd>Cmd+Shift+G</kbd></td><td><kbd>Ctrl+Shift+G</kbd> or <kbd>Shift+F3</kbd></td><td><code>find.previous</code></td></tr>
+<tr><td>Zoom in</td><td><kbd>Cmd+=</kbd></td><td><kbd>Ctrl+=</kbd></td><td><code>zoom.in</code></td></tr>
+<tr><td>Zoom out</td><td><kbd>Cmd+-</kbd></td><td><kbd>Ctrl+-</kbd></td><td><code>zoom.out</code></td></tr>
+<tr><td>Actual size</td><td><kbd>Cmd+0</kbd></td><td><kbd>Ctrl+0</kbd></td><td><code>zoom.reset</code></td></tr>
+</tbody>
+</table>
+<p>Zoom is remembered per site, per Space.</p>
+
+<h2>Sidebar and window</h2>
+<table>
+<thead><tr><th>Action</th><th>macOS</th><th>Windows and Linux</th><th>Command</th></tr></thead>
+<tbody>
+<tr><td>Show or hide sidebar</td><td><kbd>Cmd+S</kbd></td><td><kbd>Ctrl+S</kbd></td><td><code>sidebar.toggle</code></td></tr>
+<tr><td>Focus sidebar</td><td><kbd>Cmd+Shift+E</kbd></td><td><kbd>Ctrl+Shift+E</kbd></td><td><code>sidebar.focus</code></td></tr>
+<tr><td>Move tab up or down</td><td><kbd>Cmd+Opt+Shift+Up</kbd> / <kbd>Down</kbd></td><td><kbd>Ctrl+Alt+Shift+Up</kbd> / <kbd>Down</kbd></td><td><code>tab.move</code></td></tr>
+<tr><td>Library (archive, downloads, Boosts)</td><td><kbd>Cmd+Shift+L</kbd></td><td><kbd>Ctrl+Shift+L</kbd></td><td><code>library.show</code></td></tr>
+<tr><td>Settings</td><td><kbd>Cmd+,</kbd></td><td><kbd>Ctrl+,</kbd></td><td><code>settings.show</code></td></tr>
+</tbody>
+</table>
+
+<h2>Developer tools</h2>
+<table>
+<thead><tr><th>Action</th><th>macOS</th><th>Windows and Linux</th><th>Command</th></tr></thead>
+<tbody>
+<tr><td>Open developer tools</td><td><kbd>Cmd+Opt+I</kbd></td><td><kbd>Ctrl+Shift+I</kbd> or <kbd>F12</kbd></td><td><code>devtools.open</code></td></tr>
+<tr><td>Open console</td><td><kbd>Cmd+Opt+J</kbd></td><td><kbd>Ctrl+Shift+J</kbd></td><td><code>devtools.console</code></td></tr>
+<tr><td>View source</td><td><kbd>Cmd+Opt+U</kbd></td><td><kbd>Ctrl+U</kbd></td><td><code>tab.view_source</code></td></tr>
+</tbody>
+</table>
+<p>Developer tools are the engine's own. On macOS, pages are inspectable through Safari's Web Inspector (enable Safari's Develop menu once). On Windows you get the Edge DevTools that come with WebView2, and on Linux the WebKit inspector.</p>
+
+<h2>Agents</h2>
+<table>
+<thead><tr><th>Action</th><th>macOS</th><th>Windows and Linux</th><th>Command</th></tr></thead>
+<tbody>
+<tr><td>Show agent activity</td><td><kbd>Cmd+Shift+A</kbd></td><td><kbd>Ctrl+Shift+A</kbd></td><td><code>agents.show</code></td></tr>
+<tr><td>Take over the watched agent tab, or hand it back</td><td><kbd>Cmd+Shift+Return</kbd></td><td><kbd>Ctrl+Shift+Enter</kbd></td><td><code>agents.take_over</code></td></tr>
+<tr><td>Pause or resume all agents</td><td><kbd>Cmd+Shift+P</kbd></td><td><kbd>Ctrl+Shift+P</kbd></td><td><code>agents.pause</code></td></tr>
+<tr><td>Kill switch: stop all agents (works system-wide)</td><td><kbd>Ctrl+Opt+Cmd+K</kbd></td><td><kbd>Ctrl+Alt+Shift+K</kbd></td><td><code>agents.stop</code></td></tr>
+</tbody>
+</table>
+<p>The kill switch is a global hotkey, so it works even when orbweave is not the front app. It revokes every agent's tab leases, cancels running batches, stops loading in agent tabs and pauses recordings. Until you turn agents back on, every agent call returns <code>killed_by_user</code>. See <a href="/docs/agents/safety/">Agent safety</a>.</p>
+
+<h2>Customise shortcuts</h2>
+<p>Every shortcut is a binding from keys to a registry command, so any command can have a shortcut, including ones that have none by default, like Reset Tab. Change them in <strong>Settings, Shortcuts</strong>: click a row and press the new keys. orbweave warns when a binding clashes with another command or with a common OS shortcut.</p>
+<pre data-lang="sh" data-title="Terminal"><code># list bindings, optionally for one area
+$ orbweave shortcuts list --group tabs
+
+# bind Reset Tab and move Clear Today
+$ orbweave shortcut set tab.reset "Cmd+Shift+H"
+$ orbweave shortcut set today.clear "Cmd+Opt+K"
+
+# remove a binding, or go back to the defaults
+$ orbweave shortcut unset tab.mute
+$ orbweave shortcut reset --all</code></pre>
+<p>Bindings are stored in your settings, so they travel with <a href="/docs/backups/">backups</a>. On macOS, shortcuts also appear in the native menu bar, where macOS shows them next to each menu item.</p>
+<div class="callout"><p>When a web page has focus, a few keys (such as <kbd>Cmd+F</kbd> or <kbd>Ctrl+F</kbd>) go to orbweave first. Pages that need a key for themselves, like an editor that uses <kbd>Ctrl+S</kbd> to save, can be added to the "pass keys to page" list in a site's settings.</p></div>
+
+<h2>Related</h2>
+<div class="cards">
+<a class="card" href="/docs/command-bar/"><b>Command bar</b><span>Run any command, with or without a shortcut.</span></a>
+<a class="card" href="/docs/sidebar/"><b>Sidebar</b><span>Keyboard use in the sidebar.</span></a>
+<a class="card" href="/docs/agents/tools/"><b>Tool reference</b><span>Every registry command with parameters.</span></a>
+</div>

@@ -1,0 +1,121 @@
+title: Roadmap
+description: The orbweave roadmap: build phases from core to release, features no browser has yet, ideas adopted from open source browsers, and what is deliberately out of scope.
+---
+<p>orbweave is built in phases, macOS first, with every feature landing as a registry command that people and agents share. This page lists the phases, the features that set orbweave apart, the ideas borrowed from other open source browsers, and what is deliberately left out.</p>
+
+<div class="callout"><p>Nothing is released yet. Phases are ordered, not dated, and the plan will change as the code teaches us things. The <a href="/docs/status/">status page</a> tracks what exists today.</p></div>
+
+<h2>Phases</h2>
+<table>
+<thead><tr><th>Phase</th><th>What it delivers</th><th>State</th></tr></thead>
+<tbody>
+<tr><td>0. Research and plan</td><td>Engine and stack choices verified with prototypes on macOS, the plan written, name and MIT license chosen</td><td class="yes">Done</td></tr>
+<tr><td>1. Core and macOS platform</td><td>State model, command registry, window, web views, Spaces with separate storage, tab sleeping and the archive, the policy checks in CI</td><td class="part">Started: workspace, core model, OS primitives and CI</td></tr>
+<tr><td>2. Arc-style interface</td><td>Sidebar, command bar, shortcuts, menus, find, split view, downloads and history</td><td>Planned</td></tr>
+<tr><td>3. Agent stack</td><td>Automation engine, CLI, MCP server, HTTP API, generated skills, background agent tabs, <code>run</code> and <code>parallel</code></td><td>Planned</td></tr>
+<tr><td>4. Sessions and data</td><td>Vault and sign-in, encrypted backups to folders, cloud drives and GitHub, restore, recording, import from other browsers</td><td>Planned</td></tr>
+<tr><td>5. Windows and Linux</td><td>WebView2 and WebKitGTK platform layers, headless mode and containers</td><td>Planned</td></tr>
+<tr><td>6. Ship</td><td>Published benchmarks, every install channel, signed builds, listings in agent tool directories</td><td>Planned</td></tr>
+</tbody>
+</table>
+<p>Every phase ends with the same checks: the parity check passes (every UI action has a CLI command and an MCP tool), the dependency policy passes, and benchmark ceilings hold. See the <a href="/benchmarks/">benchmark plan</a>.</p>
+
+<h2>Features no browser has yet</h2>
+<p>These are the features orbweave is designed around. As far as we know, no other browser combines them, and several do not exist in any browser. They are all planned, none are built.</p>
+
+<h3>Agents that share your sessions, without sharing your screen</h3>
+<ul>
+<li><strong>Background agent tabs in your real Spaces.</strong> An agent opens hidden tabs that share the Space's live logins, runs at full speed and never touches your window, focus or cursor. See <a href="/docs/agents/background-tabs/">background tabs</a>.</li>
+<li><strong>Parallel agents.</strong> Many agents, or one agent across many tabs, at once, with <code>parallel</code> running the same steps over a list of URLs.</li>
+<li><strong>One-call reading.</strong> <code>read</code> opens a background tab in the right Space, waits for the page, returns markdown and closes it.</li>
+<li><strong>Space resolution.</strong> An agent can ask which Space is signed in to a site. orbweave answers by looking at session-like cookie names, and no cookie values ever leave the browser.</li>
+<li><strong>Session forks.</strong> Copy a Space's session into a throwaway Space for a risky task, then discard it.</li>
+<li><strong>Peek.</strong> Show an agent tab to you in a floating preview without moving it into your window.</li>
+</ul>
+
+<h3>People and agents as equals</h3>
+<ul>
+<li><strong>Parity, checked in CI.</strong> Every action a person can take is a registry command with a CLI form and an MCP tool, and the build fails if one is missing.</li>
+<li><strong>Handoff and take over.</strong> An agent can hand a tab to you (for a CAPTCHA, a code or a decision) and wait. You can take over any agent tab and give it back.</li>
+<li><strong>Leases.</strong> An agent can claim a tab so other agents and automations leave it alone, and release it when done.</li>
+<li><strong>Macros recorded from you.</strong> Do a task once by hand and save it as steps. Typed values become parameters, and passwords become vault references, never plain text.</li>
+<li><strong>Watchers.</strong> Ask to be told when something on a page changes, live in an open tab or by polling in the background.</li>
+</ul>
+
+<h3>Safety for logged-in agents</h3>
+<ul>
+<li><strong>Per-Space access levels and approvals.</strong> Each Space decides whether agents may read, act or not see it at all. Sensitive actions ask you first, with the target highlighted.</li>
+<li><strong>A vault agents cannot read.</strong> The browser signs in for the agent and reports the result. The secret never appears in a tool result.</li>
+<li><strong>A tamper-evident audit log.</strong> Every agent action, hash-chained so edits show.</li>
+<li><strong>A kill switch.</strong> One control stops every agent immediately.</li>
+<li><strong>Recordings of agent work.</strong> Video of background tabs with the cursor, click ripples, captions and idle time compressed, recorded without screen-recording permission.</li>
+</ul>
+
+<h3>Your data, in your hands</h3>
+<ul>
+<li><strong>Scheduled encrypted backups to GitHub.</strong> Backups to a private repository as encrypted release assets through your existing <code>gh</code> login, on a cron schedule installed as an OS job.</li>
+<li><strong>Per-Space restore.</strong> Restore one Space, sessions included, without touching the rest of the browser.</li>
+<li><strong>Backups to any cloud drive you already use</strong>, sealed with OS encryption before they leave the machine.</li>
+</ul>
+
+<h2>Ideas adopted from open source browsers</h2>
+<p>Many good ideas already exist in other open source browsers. orbweave plans to adopt these, each credited to the browser it comes from.</p>
+<table>
+<thead><tr><th>Feature</th><th>From</th><th>How orbweave uses it</th></tr></thead>
+<tbody>
+<tr><td>Glance (peek at a link without leaving the page)</td><td>Zen</td><td>Peek for links and for agent tabs</td></tr>
+<tr><td>Pinned tabs that reset to their pinned URL</td><td>Zen</td><td>Pinned tab reset in the sidebar</td></tr>
+<tr><td>Split view as a tree of panes</td><td>Zen</td><td>Split view layout model</td></tr>
+<tr><td>Space routing rules and locks</td><td>Zen, Vivaldi Workspace Rules</td><td>Open links in the right Space automatically; lock a Space</td></tr>
+<tr><td>Command Chains</td><td>Vivaldi</td><td>Chained commands in the command bar, which map directly onto <code>run</code></td></tr>
+<tr><td>Tab tiling and workspace hibernation</td><td>Vivaldi</td><td>Split view from selected tabs; sleep a whole Space at once</td></tr>
+<tr><td>Web panels</td><td>Vivaldi, Floorp</td><td>Small pinned sites in a side panel</td></tr>
+<tr><td>Rolling backups</td><td>Zen, Floorp</td><td>Backup retention and backup kinds</td></tr>
+<tr><td>Discard blockers and reasons a tab cannot sleep</td><td>Ladybird, Chromium</td><td>Clear rules for when a tab never sleeps, shown in the UI</td></tr>
+<tr><td>Tab unloading by recency and memory, session file rotation</td><td>Firefox</td><td>Sleep policy; crash-safe state files</td></tr>
+<tr><td>Lazy restore with a budget, crash-loop detection</td><td>DuckDuckGo for macOS</td><td>Startup restore; safe mode after repeated crashes</td></tr>
+<tr><td>The Fire button</td><td>DuckDuckGo</td><td>Clear a Space's data in one action</td></tr>
+<tr><td>Automatic cookie banner handling</td><td>DuckDuckGo autoconsent, GNOME Web</td><td>Dismiss consent banners, also for agents</td></tr>
+<tr><td>Hibernate pinned tabs on close, lazy restore</td><td>Helium</td><td>Pinned tabs come back asleep</td></tr>
+<tr><td>Security levels</td><td>Tor Browser</td><td>Per-Space presets that turn off risky features</td></tr>
+<tr><td>Full-text history search</td><td>Min</td><td>Search page text in history from the command bar</td></tr>
+<tr><td>Password manager CLI adapters</td><td>Min</td><td>Fill from Bitwarden or 1Password through their CLIs</td></tr>
+<tr><td>Tracking parameter stripping</td><td>Brave, Min, LibreWolf</td><td>Clean links on copy and on navigation</td></tr>
+<tr><td>Link hints</td><td>qutebrowser, Nyxt, Vimium</td><td>Keyboard link hints for people; the same labels help agents</td></tr>
+<tr><td>Built-in one-time codes</td><td>Nyxt</td><td>TOTP from the vault, filled without showing the code to agents</td></tr>
+<tr><td>Per-site settings cascade</td><td>qutebrowser, Cromite</td><td>Site settings that override Space settings</td></tr>
+<tr><td>Content blocking compiled to WebKit rules</td><td>Brave for iOS, Waterfox</td><td>Built-in blocking on the system engine</td></tr>
+<tr><td>Unresponsive page dialog</td><td>GNOME Web</td><td>Offer to stop a hung page</td></tr>
+</tbody>
+</table>
+
+<h2>Later, maybe</h2>
+<ul>
+<li><strong>Safari-format web extensions on macOS</strong>, through WebKit's extension API, if they can be supported without compromising agent isolation.</li>
+<li><strong>End-to-end encrypted sync between your own machines</strong>, building on the backup format rather than an account server.</li>
+<li><strong>WebMCP</strong>, letting sites offer their own tools to agents through the browser, once the proposal settles.</li>
+</ul>
+
+<h2>Out of scope</h2>
+<ul>
+<li><strong>Chrome extensions.</strong> The system engines on macOS and Linux cannot run them.</li>
+<li><strong>A bundled or forked engine.</strong> orbweave uses the engine the OS ships, unmodified.</li>
+<li><strong>A built-in AI model or assistant.</strong> Bring your own agent.</li>
+<li><strong>An account server for sync</strong> in the first release.</li>
+<li><strong>CAPTCHA solving, stealth or fingerprint evasion.</strong> CAPTCHAs are handed to you.</li>
+<li><strong>Mobile apps.</strong></li>
+<li><strong>Older operating systems.</strong> Only the latest macOS, Windows 11 and current Linux desktops.</li>
+<li><strong>Windows containers.</strong> Headless containers are Linux only.</li>
+<li><strong>Tor-grade anonymity.</strong> Use Tor Browser for that.</li>
+<li><strong>Cross-browser testing.</strong> Use Playwright.</li>
+<li><strong>TLS or HTTP/2 on the local API.</strong> It listens on loopback; use an SSH tunnel for remote access.</li>
+<li><strong>The Mac App Store.</strong> orbweave is distributed outside it, signed and notarized.</li>
+</ul>
+
+<h2>Related</h2>
+<div class="cards">
+<a class="card" href="/docs/status/"><b>Project status</b><span>What exists today.</span></a>
+<a class="card" href="/compare/"><b>Compare</b><span>How orbweave differs from other browsers and tools.</span></a>
+<a class="card" href="/benchmarks/"><b>Benchmarks</b><span>Targets each phase must meet.</span></a>
+<a class="card" href="/docs/contributing/"><b>Contributing</b><span>Help build the next phase.</span></a>
+</div>

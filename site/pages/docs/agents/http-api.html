@@ -1,0 +1,138 @@
+title: HTTP API and event stream
+description: orbweave's local HTTP API for agents and scripts: endpoint.json discovery, bearer tokens, commands over HTTP and JSON-RPC, SSE and WebSocket events, the IPC socket.
+status: planned
+---
+<p>Everything the CLI and MCP server can do is also available over a local HTTP API, for your own programs, test runners and agents that prefer plain HTTP. It is the same command registry with the same schemas, plus an event stream so you can react to what happens in the browser instead of polling.</p>
+
+<div class="callout"><p>orbweave is in development. This documents the designed API; it does not run yet. The HTTP server, WebSocket and MCP code are written in the project on top of the standard library, with no web framework.</p></div>
+
+<h2>Endpoint discovery</h2>
+<p>When the browser starts, it writes two files into the <code>run</code> folder of its data directory. Clients read them instead of guessing ports.</p>
+<pre data-title="&lt;data_dir&gt;/run/endpoint.json"><code>{
+  "pid": 41237,
+  "version": "0.1.0",
+  "ipc_protocol": 1,
+  "started_ms": 1766592000000,
+  "ipc": "/Users/ada/Library/Application Support/orbweave/run/ipc.sock",
+  "http": "http://127.0.0.1:53211",
+  "mcp_url": "http://127.0.0.1:53211/mcp"
+}</code></pre>
+<ul>
+  <li><code>endpoint.json</code> is written last and atomically, so its presence means the browser is ready. It is removed on a clean quit, and a stale file is detected by its process id.</li>
+  <li><code>token</code> holds the bearer token, readable only by your user (mode 0600 in a 0700 folder on macOS and Linux, a user-only folder on Windows). It stays the same across restarts so client configs keep working, until you rotate it with <code>orbweave agent token rotate</code>.</li>
+  <li>The HTTP port is chosen by the OS unless you fix it in settings, which is useful for MCP client configs.</li>
+  <li><code>orbweave doctor</code> prints the data directory, the socket path and the HTTP address.</li>
+</ul>
+<pre data-lang="sh" data-title="Terminal"><code>$ RUN="$HOME/Library/Application Support/orbweave/run"
+$ BASE=$(jq -r .http "$RUN/endpoint.json")
+$ TOKEN=$(cat "$RUN/token")</code></pre>
+
+<h2>Authentication and request checks</h2>
+<p>Every request passes the same checks, in order, before it is routed:</p>
+<ol>
+  <li><strong>Host allowlist.</strong> Only <code>127.0.0.1:&lt;port&gt;</code>, <code>localhost:&lt;port&gt;</code> and <code>[::1]:&lt;port&gt;</code> are accepted, which defeats DNS rebinding. Anything else gets <code>421</code>.</li>
+  <li><strong>No browser origins.</strong> Any request with an <code>Origin</code> header, including <code>null</code>, gets <code>403</code>. No CORS headers are ever sent and <code>OPTIONS</code> returns <code>405</code>, so no web page, including pages in orbweave's own tabs, can call the API.</li>
+  <li><strong>Bearer token.</strong> <code>Authorization: Bearer &lt;token&gt;</code>, compared in constant time. Failures get <code>401</code>; ten failures a minute from one peer get <code>429</code> for five minutes.</li>
+</ol>
+<p>Only <code>GET /healthz</code> skips auth, and it returns nothing but <code>{"ok":true}</code>. Requests are attributed to an agent identity for the audit log and the sidebar; pass <code>X-Orbweave-Agent: my-script</code> to name yours.</p>
+
+<h2>Routes</h2>
+<table>
+  <thead><tr><th>Route</th><th>Method</th><th>Purpose</th></tr></thead>
+  <tbody>
+    <tr><td><code>/api/v1/commands</code></td><td><code>GET</code></td><td>The registry: id, title, description, parameter and output JSON Schemas, permission class and CLI usage for every command.</td></tr>
+    <tr><td><code>/api/v1/commands/{id}</code></td><td><code>POST</code></td><td>Run a command. <code>{id}</code> is the registry id (<code>tab.open</code>) or the tool name (<code>tab_open</code>); the body is the parameter object.</td></tr>
+    <tr><td><code>/api/v1/events</code></td><td><code>GET</code></td><td>Server-Sent Events stream of browser and agent events.</td></tr>
+    <tr><td><code>/api/v1/files/{id}</code></td><td><code>GET</code></td><td>Download a screenshot or recording referenced by a result.</td></tr>
+    <tr><td><code>/mcp</code></td><td><code>POST</code></td><td>MCP Streamable HTTP endpoint (JSON-RPC 2.0).</td></tr>
+    <tr><td><code>/ws</code></td><td><code>GET</code> with upgrade</td><td>WebSocket carrying JSON-RPC for commands and event subscriptions.</td></tr>
+    <tr><td><code>/healthz</code></td><td><code>GET</code></td><td>Liveness, no auth, no data.</td></tr>
+  </tbody>
+</table>
+
+<h2>Running commands with curl</h2>
+<pre data-lang="sh" data-title="Terminal"><code># list commands
+$ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/commands" | jq -r '.commands[].tool' | head -5
+session_info
+tabs_list
+tab_open
+tab_close
+navigate
+
+# open a background tab in the Work Space
+$ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"url": "https://app.example.com/billing", "space": "work", "background": true}' "$BASE/api/v1/commands/tab.open"
+{"tab": "t7", "url": "https://app.example.com/billing", "title": "Billing · Acme"}
+
+# read a page as markdown
+$ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"url": "https://docs.example.com/guide", "maxChars": 3000}' "$BASE/api/v1/commands/read" | jq -r .content</code></pre>
+<p>Responses are the command's structured output as JSON, the same object MCP clients get as structured content. To stream progress for a long command, send <code>Accept: text/event-stream</code>: you get <code>progress</code> events and then one <code>result</code> or <code>error</code> event. Closing the connection cancels the command.</p>
+<table>
+  <thead><tr><th>HTTP status</th><th>When</th></tr></thead>
+  <tbody>
+    <tr><td><code>200</code></td><td>Success</td></tr>
+    <tr><td><code>400</code></td><td>Invalid parameters; the body names the JSON pointer, such as <code>/maxChars</code></td></tr>
+    <tr><td><code>403</code></td><td>Permission denied: <code>denied_by_policy</code>, a denied approval, the kill switch</td></tr>
+    <tr><td><code>404</code></td><td>Unknown command or missing tab</td></tr>
+    <tr><td><code>409</code></td><td>Conflict, such as <code>lease_conflict</code> or a tab paused by its user</td></tr>
+    <tr><td><code>503</code></td><td>Unavailable, such as <code>resource_limit</code> or too many concurrent calls</td></tr>
+    <tr><td><code>504</code></td><td>Timeout</td></tr>
+  </tbody>
+</table>
+<pre data-title="error body"><code>{"error": {"kind": "not_actionable", "message": "covered by @e88 dialog \"We use cookies\"", "hint": "try dismiss_overlays"}}</code></pre>
+
+<h2>JSON-RPC over HTTP</h2>
+<p>If you already speak JSON-RPC, use <code>/mcp</code>: it is a full MCP endpoint, so <code>tools/list</code> and <code>tools/call</code> work with any MCP client library. Batches are rejected; send one request per call.</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ curl -s -X POST "$BASE/mcp" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" -H "MCP-Protocol-Version: 2025-11-25" -d '{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "find", "arguments": {"tab": "t7", "query": "Export CSV"}}}'</code></pre>
+<p>See <a href="/docs/agents/mcp/">MCP server</a> for protocol versions, profiles and result shapes.</p>
+
+<h2>The event stream (SSE)</h2>
+<p><code>GET /api/v1/events</code> keeps a connection open and sends one SSE event per browser event. Filter with <code>types</code> and <code>tabs</code> query parameters.</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ curl -sN -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/events?types=download_done,watcher_fired,approval_requested"
+event: download_done
+data: {"tab": "t7", "id": "d3", "path": "/Users/ada/Downloads/orbweave-agents/cli-1/invoices-2026-12.csv", "size": 18234}
+
+event: watcher_fired
+data: {"watcher": "w2", "url": "https://status.example.com", "old": "Degraded", "new": "Operational"}</code></pre>
+<p>Event types:</p>
+<table>
+  <thead><tr><th>Group</th><th>Types</th></tr></thead>
+  <tbody>
+    <tr><td>Pages</td><td><code>navigation</code>, <code>load</code>, <code>popup</code>, <code>dialog</code>, <code>console_error</code>, <code>request_failed</code></td></tr>
+    <tr><td>Tabs</td><td><code>tab_created</code>, <code>tab_closed</code>, <code>tab_slept</code>, <code>tab_woke</code></td></tr>
+    <tr><td>Downloads</td><td><code>download_started</code>, <code>download_done</code></td></tr>
+    <tr><td>Watchers</td><td><code>watcher_fired</code></td></tr>
+    <tr><td>People</td><td><code>approval_requested</code>, <code>approval_resolved</code>, <code>human_answered</code>, <code>takeover</code>, <code>resumed</code></td></tr>
+    <tr><td>Control</td><td><code>lease_expired</code>, <code>kill_switch</code></td></tr>
+  </tbody>
+</table>
+<p>The same stream is available as newline-delimited JSON from the CLI with <code>orbweave events --follow --json</code>, and to MCP agents through the long-poll tool <code>events_wait</code>, which is the reliable path for clients that do not surface notifications to the model.</p>
+
+<h2>WebSocket</h2>
+<p><code>/ws</code> carries JSON-RPC in both directions on one connection: run commands with <code>orbweave/invoke</code>, subscribe to events with <code>events/subscribe</code>, and receive <code>orbweave/event</code> notifications. Use it when one long-lived client both acts and listens.</p>
+<pre data-title="WebSocket frames"><code>{"jsonrpc": "2.0", "id": 1, "method": "events/subscribe", "params": {"types": ["navigation", "download_done"], "tabs": ["t7"]}}
+{"jsonrpc": "2.0", "id": 2, "method": "orbweave/invoke", "params": {"command": "click", "params": {"tab": "t7", "target": "@e12"}}}
+{"jsonrpc": "2.0", "method": "orbweave/event", "params": {"type": "download_done", "tab": "t7", "id": "d3"}}</code></pre>
+<p>Non-browser clients send the bearer token in the upgrade request's <code>Authorization</code> header.</p>
+
+<h2>The local IPC socket</h2>
+<p>The CLI and the MCP stdio bridge do not use HTTP at all. They talk to the browser over a local socket: a Unix domain socket on macOS and Linux (owner-only permissions, peer user checked on connect), and a named pipe on Windows restricted to your user and refusing remote clients. The path is in <code>endpoint.json</code>.</p>
+<p>The wire format is newline-delimited JSON-RPC 2.0, byte for byte the same framing as MCP over stdio, which is why the MCP bridge can be a plain pipe. On the same connection, orbweave adds a few methods of its own:</p>
+<table>
+  <thead><tr><th>Method</th><th>Purpose</th></tr></thead>
+  <tbody>
+    <tr><td>Any MCP method</td><td>The agent path, such as <code>tools/call</code></td></tr>
+    <tr><td><code>orbweave/hello</code></td><td>Version handshake: returns version, IPC protocol, process id and profile</td></tr>
+    <tr><td><code>orbweave/invoke</code></td><td>The CLI path: run a command by id with parameters, with progress notifications</td></tr>
+    <tr><td><code>orbweave/activate</code></td><td>A second launch hands its URLs to the running browser</td></tr>
+    <tr><td><code>notifications/cancelled</code></td><td>Cancel one request</td></tr>
+  </tbody>
+</table>
+<p>Many requests can be in flight on one connection, so agents can work on many tabs at once. When the connection closes, everything it had in flight is cancelled. Prefer the socket for local tools: it needs no token, because only your user can open it.</p>
+
+<h2>Related</h2>
+<div class="cards">
+  <a class="card" href="/docs/agents/mcp/"><b>MCP server</b><span>The JSON-RPC endpoint in depth.</span></a>
+  <a class="card" href="/docs/agents/headless/"><b>Headless and remote</b><span>Reaching instances on other machines.</span></a>
+  <a class="card" href="/docs/agents/safety/"><b>Safety</b><span>What the token can and cannot protect.</span></a>
+  <a class="card" href="/docs/agents/tools/"><b>Tool reference</b><span>Every command and error code.</span></a>
+</div>

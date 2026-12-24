@@ -1,0 +1,581 @@
+title: Agent tool reference
+description: Every orbweave agent tool grouped by area, with parameters, return values, the matching CLI command and release phase, plus the full error code table.
+---
+<p>This page lists every tool in the orbweave agent catalogue, from session basics to escape hatches. Each tool is one command in the registry, so the same name, parameters and results are available as an MCP tool, a CLI command, an HTTP endpoint and a section of the generated skill. Use it as a lookup table: the guides elsewhere in this section explain when to reach for each tool and how to keep token costs down.</p>
+
+<div class="callout warn"><p><strong>Design, not a shipped API.</strong> orbweave is in development and nothing here is released yet. The catalogue below is the planned surface. Names and defaults can still change before the first agent release.</p></div>
+
+<h2 id="how-to-read">How to read this reference</h2>
+<p>Every area has one table with five columns:</p>
+<ul>
+<li><strong>Tool</strong>: the MCP tool name, in snake_case.</li>
+<li><strong>Params</strong>: the parameters. A trailing <code>?</code> means optional. Values in parentheses are defaults.</li>
+<li><strong>Returns</strong>: what comes back, in the compact text form agents read by default. MCP clients also get the same data as <code>structuredContent</code>.</li>
+<li><strong>CLI</strong>: the matching <code>orbweave</code> command.</li>
+<li><strong>Phase</strong>: when the tool is planned to land.</li>
+</ul>
+
+<table>
+<thead><tr><th>Phase</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td>P0</td><td>Required for the first agent-first release. Without it orbweave is not credibly agent-first.</td></tr>
+<tr><td>P1</td><td>The next release. High value, more work or more risk.</td></tr>
+<tr><td>P2</td><td>Later, or only if a spike shows it is cheap to build.</td></tr>
+</tbody>
+</table>
+
+<h3 id="identifiers">Identifiers</h3>
+<ul>
+<li><strong>Tabs</strong>: short ids such as <code>t7</code>, stable for the life of the tab.</li>
+<li><strong>Spaces</strong>: by name (<code>work</code>) or by id.</li>
+<li><strong>Snapshots</strong>: <code>s41</code>, incrementing per tab. A snapshot id is the base for a diff.</li>
+<li><strong>Element refs</strong>: <code>@e12</code>. Refs inside a child frame carry the frame: <code>@f2e7</code>. A ref stays the same for the same element across snapshots and dies when the page navigates.</li>
+<li><strong>Agents</strong>: an id like <code>claude-code#2</code>, taken from the MCP client name plus a counter, or from <code>--agent</code> on the CLI.</li>
+</ul>
+
+<h3 id="targets">Targets</h3>
+<p>Every tool that acts on an element takes one <code>target</code> string. One string keeps schemas small and lets the CLI use the same syntax as MCP.</p>
+<table>
+<thead><tr><th>Form</th><th>Example</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td>ref</td><td><code>@e12</code></td><td>Element from the last snapshot or <code>find</code></td></tr>
+<tr><td>role</td><td><code>role:button "Save"</code></td><td>ARIA role plus accessible name, exact, or <code>~"sav"</code> for a substring</td></tr>
+<tr><td>label</td><td><code>label:Email</code></td><td>Form control by its label</td></tr>
+<tr><td>text</td><td><code>text:"Sign in"</code></td><td>Smallest visible element containing the text</td></tr>
+<tr><td>placeholder</td><td><code>placeholder:Search</code></td><td>Input by placeholder</td></tr>
+<tr><td>testid</td><td><code>testid:submit</code></td><td><code>data-testid</code>, <code>data-test</code> or <code>data-qa</code></td></tr>
+<tr><td>css</td><td><code>css:form#login input[type=password]</code></td><td>CSS selector, pierces open shadow roots</td></tr>
+<tr><td>xy</td><td><code>xy:420,318</code></td><td>Viewport CSS pixels, for vision-driven agents</td></tr>
+</tbody>
+</table>
+<p>Any target can add <code>&gt;&gt; nth=2</code> or <code>within @e5</code> to pick one match among several.</p>
+
+<h3 id="common-params">Common parameters</h3>
+<p>Every tab-scoped tool also accepts these, so they are not repeated in the tables:</p>
+<ul>
+<li><code>tab</code>: which tab. Default: the agent's current tab, which is per agent and never the user's view.</li>
+<li><code>timeout</code>: milliseconds. Default 5000 for actions and 15000 for navigation. Short on purpose, because a fast failure with a reason beats a long hang.</li>
+<li><code>settle</code>: <code>auto</code> (default), <code>none</code>, <code>network</code> or a number of milliseconds to wait after an action.</li>
+<li><code>quiet</code>: boolean, suppresses the diff in the response.</li>
+</ul>
+
+<h3 id="naming">Naming across surfaces</h3>
+<p>The CLI form is the tool name split into words: the MCP tool <code>tab_open</code> is <code>orbweave tab open</code>, with the same parameters. Parameter names become kebab-case flags, so <code>maxChars</code> is <code>--max-chars</code>. The most common commands also have short aliases: <code>open</code>, <code>snap</code>, <code>close</code>, <code>tabs</code>, <code>ask</code> and <code>events</code>. Global flags <code>--tab</code>, <code>--space</code>, <code>--json</code> and <code>--timeout</code> work on every command. See the <a href="/docs/agents/cli/">CLI guide</a> for the grammar and exit codes.</p>
+
+<h3 id="profiles">Profiles and packs</h3>
+<p>Tool schemas cost context tokens on every turn, so the MCP server does not list everything by default. The <code>core</code> profile exposes 20 tools: <code>session_info</code>, <code>tabs_list</code>, <code>tab_open</code>, <code>tab_close</code>, <code>navigate</code>, <code>read</code>, <code>snapshot</code>, <code>find</code>, <code>act</code>, <code>form_fill</code>, <code>auth_login</code>, <code>screenshot</code>, <code>wait_for</code>, <code>run</code>, <code>parallel</code>, <code>ask_human</code>, <code>handoff</code>, <code>events_wait</code>, <code>evaluate</code> and <code>tools_enable</code>. The <code>full</code> profile exposes the whole catalogue. Packs (<code>forms</code>, <code>network</code>, <code>recording</code>, <code>macros</code>, <code>watchers</code>, <code>storage</code>, <code>dev</code>, <code>multiagent</code>, <code>vault</code>) can be switched on mid-session with <code>tools_enable</code>. The CLI always has every command. Details are on the <a href="/docs/agents/mcp/">MCP server</a> page.</p>
+
+<h2 id="sessions">A. Sessions and background work</h2>
+<table>
+<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<tbody>
+<tr><td><code>session_info</code></td><td>none</td><td>Agent id, current tab, Spaces visible to this agent with access levels, platform, capability flags, limits</td><td><code>orbweave session info</code></td><td>P0</td></tr>
+<tr><td><code>read</code></td><td><code>url</code>, <code>space?</code>, <code>mode</code> (<code>markdown</code>, <code>text</code>, <code>snapshot</code>, <code>extract</code>), <code>schema?</code>, <code>waitFor?</code>, <code>maxChars</code> (8000), <code>keep</code> (false)</td><td>Content in the chosen mode, final URL, title, <code>tab</code> if kept</td><td><code>orbweave read URL --max 3000</code></td><td>P0</td></tr>
+<tr><td><code>tab_clone</code></td><td><code>tab</code> (a user tab), <code>sessionStorage</code> (bool), <code>scroll</code> (bool)</td><td>New agent tab id, URL</td><td><code>orbweave tab clone t3 --session-storage</code></td><td>P0</td></tr>
+<tr><td><code>space_resolve</code></td><td><code>url</code></td><td>Spaces ranked by how likely the user is signed in to that site</td><td><code>orbweave space resolve &lt;url&gt;</code></td><td>P1</td></tr>
+<tr><td><code>session_fork</code></td><td><code>space</code>, <code>origins?</code>, <code>ephemeral</code> (true)</td><td>New Space id</td><td><code>orbweave session fork --space work</code></td><td>P1</td></tr>
+<tr><td><code>storage_state_export</code></td><td><code>space</code>, <code>origins?</code>, <code>path</code></td><td>File path (cookies plus localStorage, Playwright-compatible JSON)</td><td><code>orbweave storage-state export --space work --path state.json</code></td><td>P1</td></tr>
+<tr><td><code>storage_state_import</code></td><td><code>path</code>, <code>space</code> (new ephemeral by default)</td><td>Space id, counts</td><td><code>orbweave storage-state import state.json</code></td><td>P1</td></tr>
+<tr><td><code>peek</code></td><td><code>tab</code>, <code>mode</code> (<code>panel</code> or <code>pip</code>)</td><td>ok</td><td><code>orbweave peek t7</code></td><td>P1</td></tr>
+</tbody>
+</table>
+<ul>
+<li><code>read</code> is the cheapest way to look at a page with the user's login: it opens a background tab in the right Space, waits for load, extracts and closes, in one call with no refs. Pass <code>keep: true</code> to get the tab id back for follow-up actions.</li>
+<li><code>tab_clone</code> copies URL, back and forward history, and optionally <code>sessionStorage</code> and scroll position into a new agent tab, so an agent can work on "the tab the user is looking at" without touching it.</li>
+<li><code>space_resolve</code> scores cookie names that look like sessions plus recent history. No cookie values leave the browser process.</li>
+<li><code>session_fork</code> copies cookies and per-origin localStorage into an ephemeral Space. It isolates browser state, not server state: the site still sees the same account. See <a href="/docs/agents/parallel/">parallel work</a>.</li>
+<li><code>peek</code> shows a live agent tab in a floating panel without giving it focus. More on <a href="/docs/agents/background-tabs/">background tabs</a>.</li>
+</ul>
+
+<h2 id="tabs-spaces">B. Tabs, groups and Spaces</h2>
+<table>
+<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<tbody>
+<tr><td><code>tabs_list</code></td><td><code>space?</code>, <code>scope</code> (<code>mine</code>, <code>user</code>, <code>all</code>), <code>query?</code>, <code>fields?</code></td><td>Compact lines: <code>t4 [mine] "Title" url (sleeping)</code></td><td><code>orbweave tabs</code></td><td>P0</td></tr>
+<tr><td><code>tab_find</code></td><td><code>url</code> glob, <code>title?</code> regex, <code>scope</code></td><td>Matching tabs</td><td><code>orbweave tab find "*.example.com/*"</code></td><td>P0</td></tr>
+<tr><td><code>tab_open</code></td><td><code>url</code>, <code>space?</code>, <code>background</code> (true), <code>group?</code>, <code>reuse</code> (<code>never</code>, <code>if_exists</code>), <code>waitUntil</code> (<code>load</code>), <code>dialogs?</code></td><td>Tab id, final URL, title, first snapshot if <code>snapshot: true</code></td><td><code>orbweave open URL --space work --bg</code></td><td>P0</td></tr>
+<tr><td><code>tab_close</code></td><td><code>tab</code> or <code>tabs[]</code></td><td>Closed ids</td><td><code>orbweave close t7</code></td><td>P0</td></tr>
+<tr><td><code>tab_select</code></td><td><code>tab</code></td><td>ok (moves the agent's current tab pointer only)</td><td><code>orbweave tab select t7</code></td><td>P0</td></tr>
+<tr><td><code>navigate</code></td><td><code>url</code>, <code>waitUntil</code>, <code>referrer?</code>, <code>headers?</code></td><td>Final URL, status, title, compact snapshot or diff</td><td><code>orbweave navigate &lt;url&gt; --tab t7</code></td><td>P0</td></tr>
+<tr><td><code>history_nav</code></td><td><code>action</code> (<code>back</code>, <code>forward</code>, <code>reload</code>, <code>hard_reload</code>)</td><td>URL, status</td><td><code>orbweave history nav back</code></td><td>P0</td></tr>
+<tr><td><code>spaces_list</code></td><td>none</td><td>Spaces with id, name, access level for this agent, ephemeral flag</td><td><code>orbweave spaces list</code></td><td>P0</td></tr>
+<tr><td><code>tab_show</code></td><td><code>tab</code></td><td>ok (brings a tab into the user's view)</td><td><code>orbweave tab show t7</code></td><td>P1</td></tr>
+<tr><td><code>tab_sleep</code> / <code>tab_wake</code></td><td><code>tab</code></td><td>State</td><td><code>orbweave tab sleep t7</code></td><td>P1</td></tr>
+<tr><td><code>group_create</code></td><td><code>name</code>, <code>space?</code>, <code>color?</code></td><td>Group id (a sidebar folder owned by the agent)</td><td><code>orbweave group create "Invoices"</code></td><td>P1</td></tr>
+<tr><td><code>group_add</code> / <code>group_close</code></td><td><code>group</code>, <code>tabs[]</code> / <code>archive</code> (bool)</td><td>ok</td><td><code>orbweave group close g2 --archive</code></td><td>P1</td></tr>
+<tr><td><code>space_create</code></td><td><code>name</code>, <code>ephemeral</code> (true for agents), <code>from?</code></td><td>Space id</td><td><code>orbweave space create scratch</code></td><td>P1</td></tr>
+<tr><td><code>history_search</code></td><td><code>query</code>, <code>since?</code>, <code>limit</code></td><td>Visits: title, URL, time</td><td><code>orbweave history search "invoice"</code></td><td>P1</td></tr>
+<tr><td><code>space_delete</code></td><td><code>space</code></td><td>ok (agent-created ephemeral Spaces only; others need approval)</td><td><code>orbweave space delete scratch</code></td><td>P2</td></tr>
+<tr><td><code>tab_move</code></td><td><code>tab</code>, <code>space?</code>, <code>group?</code>, <code>pinned?</code></td><td>ok</td><td><code>orbweave tab move t7 --space home</code></td><td>P2</td></tr>
+<tr><td><code>archive_search</code></td><td><code>query</code>, <code>since?</code></td><td>Archived tabs</td><td><code>orbweave archive search "flights"</code></td><td>P2</td></tr>
+</tbody>
+</table>
+<ul>
+<li><code>tab_open</code> defaults to a background agent tab. <code>background: false</code> opens in the user's window and needs the show permission.</li>
+<li>Moving a tab between Spaces changes its data store, so the tab reloads.</li>
+<li>Any call on a sleeping tab wakes it and the response says <code>woke: true</code>. The page reloaded, so refs are new.</li>
+<li>Open one group per task and close it with <code>archive: true</code> at the end, so the sidebar never fills with agent tabs. Idle agent tabs auto-archive after 30 minutes by default.</li>
+</ul>
+
+<h2 id="page-understanding">C. Page understanding</h2>
+<table>
+<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<tbody>
+<tr><td><code>snapshot</code></td><td><code>mode</code> (<code>interactive</code>, <code>full</code>, <code>outline</code>), <code>within?</code>, <code>depth?</code>, <code>viewport</code> (bool), <code>frames</code> (true), <code>diff</code> (<code>auto</code>, <code>full</code>, <code>since:s41</code>), <code>maxTokens?</code></td><td>Snapshot text with a snapshot id</td><td><code>orbweave snap -i</code></td><td>P0</td></tr>
+<tr><td><code>find</code></td><td><code>query</code> (target syntax or plain words), <code>limit</code> (5), <code>within?</code></td><td>Ranked refs, one line each, with why they matched</td><td><code>orbweave find "New issue"</code></td><td>P0</td></tr>
+<tr><td><code>text</code></td><td><code>target?</code>, <code>maxChars</code> (4000)</td><td>Visible text of an element or the page</td><td><code>orbweave text @e30</code></td><td>P0</td></tr>
+<tr><td><code>markdown</code></td><td><code>readability</code> (<code>auto</code>, <code>on</code>, <code>off</code>), <code>within?</code>, <code>links</code> (<code>inline</code>, <code>refs</code>, <code>none</code>), <code>images</code> (<code>alt</code>, <code>none</code>), <code>maxChars</code>, <code>page</code></td><td>Markdown, chunk info, <code>truncated</code></td><td><code>orbweave markdown --links refs</code></td><td>P0</td></tr>
+<tr><td><code>page_info</code></td><td>none</td><td>URL, title, ready state, scroll, viewport, open dialog, frame count, sleeping, lease, last navigation status</td><td><code>orbweave page info</code></td><td>P0</td></tr>
+<tr><td><code>describe</code></td><td><code>target</code></td><td>Tag, role, name, key attributes, rect, visibility and actionability verdict, computed state</td><td><code>orbweave describe @e12</code></td><td>P1</td></tr>
+<tr><td><code>extract</code></td><td><code>schema</code> (JSON Schema) or <code>fields</code> map, <code>list?</code>, <code>limit</code></td><td>JSON array or object, or <code>needs_mapping</code> with candidates</td><td><code>orbweave extract --fields @fields.json</code></td><td>P1</td></tr>
+<tr><td><code>extract_auto</code></td><td><code>kind</code> (<code>tables</code>, <code>lists</code>, <code>jsonld</code>, <code>meta</code>, <code>all</code>)</td><td>Tables as rows, repeated cards as objects, JSON-LD, OpenGraph, microdata</td><td><code>orbweave extract auto --kind jsonld</code></td><td>P1</td></tr>
+<tr><td><code>links</code></td><td><code>within?</code>, <code>filter?</code> (regex), <code>unique</code></td><td><code>text -&gt; href</code> lines with refs</td><td><code>orbweave links --filter invoice</code></td><td>P1</td></tr>
+<tr><td><code>search_text</code></td><td><code>query</code>, <code>regex</code> (bool), <code>limit</code></td><td>Matches with 80 characters of context and the nearest actionable ref</td><td><code>orbweave search text "Total due"</code></td><td>P1</td></tr>
+<tr><td><code>frames_list</code></td><td>none</td><td>Frame tree: id, origin, URL, size, reachable</td><td><code>orbweave frames list</code></td><td>P1</td></tr>
+<tr><td><code>html</code></td><td><code>target?</code>, <code>clean</code>, <code>maxChars</code></td><td>HTML</td><td><code>orbweave html @e5 --clean</code></td><td>P1</td></tr>
+<tr><td><code>ax_native</code></td><td><code>target?</code></td><td>The OS accessibility tree for the web area</td><td><code>orbweave ax native</code></td><td>P2</td></tr>
+</tbody>
+</table>
+<ul>
+<li>Snapshots are computed by a script in an isolated world the page cannot see. They include open shadow roots and frames, skip hidden nodes, and collapse repeated siblings after the first five.</li>
+<li><code>find</code> typically costs 30 to 80 tokens, against 1,500 to 4,000 for an interactive snapshot. Use it when you already know what you want.</li>
+<li>Markdown extraction picks the main content with an in-house, Readability-style scorer when the page looks like an article. <code>links: refs</code> prints <code>[text][3]</code> with a link table, which is shorter on link-heavy pages.</li>
+<li><code>extract</code> is deterministic and needs no model or API key. Field accessors: <code>@text</code>, <code>@href</code>, <code>@src</code>, <code>@value</code>, <code>@number</code>, <code>@date</code>, <code>@attr:name</code>. When it cannot map a schema with confidence it returns <code>needs_mapping</code> so the calling agent writes the map.</li>
+<li>The snapshot format, refs, diffs and token tips are covered in <a href="/docs/agents/snapshots/">snapshots and page reading</a>.</li>
+</ul>
+
+<h2 id="visual-capture">D. Visual capture</h2>
+<table>
+<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<tbody>
+<tr><td><code>screenshot</code></td><td><code>target?</code>, <code>fullPage</code> (bool), <code>format</code> (<code>jpeg</code>, <code>png</code>, <code>webp</code>), <code>quality</code> (70), <code>maxWidth</code> (1280), <code>scale</code> (<code>css</code>, <code>device</code>), <code>annotate</code> (bool), <code>clip?</code>, <code>output</code> (<code>image</code>, <code>path</code>, <code>both</code>)</td><td>Image or file path, size, scale factor</td><td><code>orbweave screenshot @e6 --output path</code></td><td>P0</td></tr>
+<tr><td><code>pdf</code></td><td><code>paginated</code> (true), <code>paper</code>, <code>landscape</code>, <code>margins</code>, <code>background</code> (bool), <code>path</code></td><td>File path, page count</td><td><code>orbweave pdf --path invoice.pdf</code></td><td>P1</td></tr>
+<tr><td><code>viewport_set</code></td><td><code>width</code>, <code>height</code>, <code>dpr?</code></td><td>ok</td><td><code>orbweave viewport set 1280 800</code></td><td>P1</td></tr>
+<tr><td><code>highlight</code></td><td><code>target</code>, <code>label?</code>, <code>color?</code>, <code>duration?</code></td><td>ok (draws a box for people watching or for demos)</td><td><code>orbweave highlight @e12 --label "Export"</code></td><td>P1</td></tr>
+<tr><td><code>visual_diff</code></td><td><code>baseline</code> (path or snapshot id), <code>target?</code>, <code>threshold</code></td><td>Changed-pixel ratio, diff image path, bounding boxes</td><td><code>orbweave visual diff --baseline before.png</code></td><td>P2</td></tr>
+<tr><td><code>archive_page</code></td><td><code>format</code> (<code>webarchive</code>, <code>mhtml</code>), <code>path</code></td><td>File path</td><td><code>orbweave archive page --format mhtml --path page.mhtml</code></td><td>P2</td></tr>
+</tbody>
+</table>
+<ul>
+<li>Viewport and element captures use each engine's native snapshot API, so they work in hidden agent tabs and need no screen recording permission.</li>
+<li>Full-page capture is native on Linux and Windows. On macOS it renders the page content to an image, with a frame-growing fallback for pages that do not cooperate.</li>
+<li><code>annotate: true</code> draws numbered ref badges on interactive elements, so a vision model can answer with <code>click @e12</code>.</li>
+<li>The defaults (JPEG, quality 70, at most 1280 px wide) keep an image around 1,000 to 1,600 tokens. <code>output: path</code> costs about 20 tokens. Never screenshot to read text: use <code>read</code> or <code>markdown</code>.</li>
+</ul>
+
+<h2 id="interaction">E. Interaction</h2>
+<table>
+<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<tbody>
+<tr><td><code>click</code></td><td><code>target</code>, <code>button</code> (left), <code>count</code> (1), <code>modifiers[]</code>, <code>offset?</code>, <code>input</code> (<code>auto</code>, <code>native</code>, <code>js</code>), <code>force</code></td><td>Action envelope: diff, navigation, popups, dialogs, downloads</td><td><code>orbweave click @e14</code></td><td>P0</td></tr>
+<tr><td><code>hover</code></td><td><code>target</code>, <code>input</code></td><td>Envelope</td><td><code>orbweave hover @e9</code></td><td>P0</td></tr>
+<tr><td><code>fill</code></td><td><code>target</code>, <code>value</code>, <code>submit</code> (bool)</td><td>Envelope with the field's new value (masked for passwords)</td><td><code>orbweave fill label:Title "Crash on resume"</code></td><td>P0</td></tr>
+<tr><td><code>type</code></td><td><code>target?</code>, <code>text</code>, <code>delay?</code>, <code>input</code></td><td>Envelope</td><td><code>orbweave type @e2 "usb c hub" --delay 30</code></td><td>P0</td></tr>
+<tr><td><code>press</code></td><td><code>keys</code> (<code>"Enter"</code>, <code>"Meta+A"</code>, <code>"Shift+Tab Tab Enter"</code>), <code>target?</code></td><td>Envelope</td><td><code>orbweave press Enter</code></td><td>P0</td></tr>
+<tr><td><code>select</code></td><td><code>target</code>, <code>values?</code> / <code>labels?</code> / <code>indices?</code></td><td>Selected options</td><td><code>orbweave select @e4 India</code></td><td>P0</td></tr>
+<tr><td><code>set_checked</code></td><td><code>target</code>, <code>checked</code></td><td>State</td><td><code>orbweave set checked @e5 true</code></td><td>P0</td></tr>
+<tr><td><code>scroll</code></td><td><code>target?</code>, <code>direction?</code>, <code>amount?</code>, <code>to?</code> (<code>top</code>, <code>bottom</code>), <code>until?</code> (target, or <code>end</code> with <code>max</code>)</td><td>New scroll position, items loaded, envelope</td><td><code>orbweave scroll --until end --max 10</code></td><td>P0</td></tr>
+<tr><td><code>upload</code></td><td><code>target</code>, <code>files[]</code> or <code>blobs[]</code>, <code>mode</code> (<code>auto</code>, <code>input</code>, <code>drop</code>, <code>chooser</code>)</td><td>File names accepted, envelope</td><td><code>orbweave upload @e17 ./cv.pdf</code></td><td>P0</td></tr>
+<tr><td><code>act</code></td><td><code>action</code> (<code>click</code>, <code>fill</code>, <code>type</code>, <code>press</code>, <code>select</code>, <code>check</code>, <code>hover</code>, <code>scroll</code>, <code>upload</code>, <code>drag</code>) plus that action's params</td><td>Envelope</td><td><code>orbweave act click @e14</code></td><td>P0</td></tr>
+<tr><td><code>drag</code></td><td><code>from</code>, <code>to</code>, <code>mode</code> (<code>auto</code>, <code>html5</code>, <code>pointer</code>, <code>native</code>), <code>steps</code> (10)</td><td>Envelope</td><td><code>orbweave drag @e14 @e20</code></td><td>P1</td></tr>
+<tr><td><code>focus</code> / <code>blur</code> / <code>clear</code></td><td><code>target</code></td><td>Envelope</td><td><code>orbweave clear @e3</code></td><td>P1</td></tr>
+<tr><td><code>paste</code></td><td><code>target</code>, <code>text?</code> / <code>html?</code> / <code>files?</code></td><td>Envelope (system clipboard untouched)</td><td><code>orbweave paste @e3 --text "hello"</code></td><td>P1</td></tr>
+<tr><td><code>dismiss_overlays</code></td><td><code>kinds</code> (<code>cookies</code>, <code>modals</code>, <code>newsletter</code>, <code>all</code>), <code>consent</code> (<code>reject</code>, <code>accept</code>)</td><td>What was closed</td><td><code>orbweave dismiss overlays --kinds cookies</code></td><td>P1</td></tr>
+</tbody>
+</table>
+<ul>
+<li>Every action first checks actionability: attached, visible, stable across two frames, enabled, editable for fills, and not covered. If something covers the target, the error names it, for example <code>not_actionable: covered by @e88 dialog "We use cookies"</code>.</li>
+<li><code>input: js</code> dispatches DOM events from the isolated world: fast and works in any tab, but events are not trusted. <code>native</code> sends OS-level input to the hidden agent window only, never moving the real cursor. <code>auto</code> picks native when it is needed (file inputs, popups) and retries natively when a DOM click changed nothing.</li>
+<li>Native trusted input is planned on macOS and Windows. GTK 4 has no public API to synthesize input events, so on Linux actions currently use DOM input only.</li>
+<li><code>act</code> exists to keep the core profile small: one schema instead of ten. The full profile exposes the separate tools.</li>
+<li>Upload paths are limited to an allowlist (the working directory, the agent download folder, and paths the user approves). Forms, uploads and sign-in are covered in <a href="/docs/agents/forms-sign-in/">forms and sign-in</a>.</li>
+</ul>
+
+<h2 id="forms">F. Forms</h2>
+<table>
+<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<tbody>
+<tr><td><code>form_describe</code></td><td><code>target?</code> (default: the form containing focus, else the largest form)</td><td>Fields: ref, label, type, name, autocomplete token, required, current value (masked for secrets), options, validation message; submit buttons</td><td><code>orbweave form describe</code></td><td>P0</td></tr>
+<tr><td><code>form_fill</code></td><td><code>values</code> (map from label, name, autocomplete token or ref to value), <code>profile?</code>, <code>target?</code>, <code>submit</code> (false), <code>strict</code> (false)</td><td>Per-field status (<code>filled</code>, <code>skipped</code>, <code>not_found</code>, <code>invalid: message</code>), remaining required fields, suggested next button</td><td><code>orbweave form fill --values @answers.json</code></td><td>P0</td></tr>
+<tr><td><code>form_submit</code></td><td><code>target</code> (form or button)</td><td>Envelope plus validation errors or navigation</td><td><code>orbweave form submit @e6</code></td><td>P1</td></tr>
+<tr><td><code>form_errors</code></td><td><code>target?</code></td><td>Invalid fields with messages</td><td><code>orbweave form errors</code></td><td>P1</td></tr>
+<tr><td><code>profiles_list</code></td><td>none</td><td>Profile names and which fields they carry, no secret values</td><td><code>orbweave profiles list</code></td><td>P1</td></tr>
+<tr><td><code>profile_set</code></td><td><code>name</code>, <code>fields</code> (non-secret only)</td><td>ok</td><td><code>orbweave profile set personal --fields @me.json</code></td><td>P1</td></tr>
+</tbody>
+</table>
+<ul>
+<li>Keys are matched in order: exact ref, autocomplete token (<code>given-name</code>, <code>email</code>, <code>postal-code</code> and the rest), name or id, label, placeholder, then a close fuzzy match. Unmatched keys are reported, never guessed silently.</li>
+<li>Secret fields (password, card number, CVC, one-time code) are refused unless the value is a vault reference such as <code>vault:github.com/password</code>.</li>
+<li>After filling, the browser reads back validation state and visible error text, so the agent can fix errors without another snapshot.</li>
+</ul>
+
+<h2 id="auth-vault">G. Authentication and the vault</h2>
+<table>
+<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<tbody>
+<tr><td><code>vault_list</code></td><td><code>origin?</code></td><td>Entries: id, origin, username (shown or masked by policy), has TOTP, has passkey, last used. Never secrets</td><td><code>orbweave vault list --origin github.com</code></td><td>P0</td></tr>
+<tr><td><code>auth_login</code></td><td><code>credential?</code> (id, or <code>auto</code> by origin), <code>submit</code> (true), <code>totp</code> (<code>auto</code>)</td><td>State: <code>logged_in</code>, <code>needs_2fa</code>, <code>captcha</code>, <code>wrong_credentials</code>, <code>needs_human</code> with a reason; envelope</td><td><code>orbweave auth login</code></td><td>P0</td></tr>
+<tr><td><code>vault_fill</code></td><td><code>target</code>, <code>credential</code>, <code>field</code> (<code>username</code>, <code>password</code>, <code>totp</code>, <code>card_number</code>, <code>card_cvc</code>, <code>card_expiry</code>, custom)</td><td><code>filled</code> (the value is never returned)</td><td><code>orbweave vault fill label:Password --credential acme</code></td><td>P0</td></tr>
+<tr><td><code>vault_request</code></td><td><code>origin</code>, <code>reason</code></td><td>Asks the user to add or pick a credential; returns the entry id</td><td><code>orbweave vault request example.com --reason "export invoices"</code></td><td>P1</td></tr>
+<tr><td><code>auth_status</code></td><td>none</td><td>Heuristic signed-in state for the current site</td><td><code>orbweave auth status</code></td><td>P1</td></tr>
+<tr><td><code>http_auth</code></td><td><code>credential</code></td><td>ok (answers Basic, Digest or NTLM challenges for the tab)</td><td><code>orbweave http auth --credential intranet</code></td><td>P1</td></tr>
+<tr><td><code>passkey_agent</code></td><td><code>action</code> (<code>register</code>, <code>use</code>), <code>rp</code></td><td>A software passkey for agent use, stored in the vault</td><td><code>orbweave passkey agent use --rp example.com</code></td><td>P2</td></tr>
+</tbody>
+</table>
+<ul>
+<li>Secrets live in the OS keychain (macOS Keychain, Windows Credential Manager, Linux Secret Service). The browser fills them inside the page and never returns them to the agent.</li>
+<li>Before filling, both the tab's top-level origin and the target frame's origin must match the credential's origin. A lookalike domain gets nothing.</li>
+<li>Every filled secret is redacted from snapshots, text, network logs, console output, traces and recordings.</li>
+<li>One-time codes are generated inside the browser from a stored TOTP secret and typed straight into the field. The agent never sees the code.</li>
+<li>CAPTCHAs are never solved. Detection returns <code>captcha</code> and the agent hands off to the user. Platform passkeys always need the human.</li>
+</ul>
+
+<h2 id="waiting">H. Waiting and synchronization</h2>
+<table>
+<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<tbody>
+<tr><td><code>wait_for</code></td><td>One of: <code>text</code>, <code>target</code> plus <code>state</code> (<code>visible</code>, <code>hidden</code>, <code>attached</code>, <code>detached</code>, <code>enabled</code>), <code>url</code> glob, <code>load</code> (<code>domcontentloaded</code>, <code>load</code>, <code>network</code>), <code>js</code> predicate, <code>event</code> (<code>download</code>, <code>popup</code>, <code>dialog</code>, <code>navigation</code>); <code>timeout</code></td><td>Which condition fired, elapsed ms, envelope</td><td><code>orbweave wait for --text "Order placed"</code></td><td>P0</td></tr>
+<tr><td><code>wait_any</code></td><td><code>conditions[]</code></td><td>Index of the first condition that fired</td><td><code>orbweave wait any --conditions @conds.json</code></td><td>P1</td></tr>
+<tr><td>auto-wait</td><td>built into every action</td><td>Actionability, then settle</td><td>implicit</td><td>P0</td></tr>
+</tbody>
+</table>
+<ul>
+<li>After an action, <code>settle: auto</code> waits for navigation and a short quiet period, or for DOM mutations to stop for 150 ms with no fetch or XHR in flight, capped at 1.5 s. The response then carries the diff, which removes most explicit waits.</li>
+<li>Text waits use a mutation observer, not polling, so they fire within a frame of the change.</li>
+<li>Never sleep for fixed times. Wait for text, a URL or an element state.</li>
+</ul>
+
+<h2 id="network">I. Network</h2>
+<table>
+<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<tbody>
+<tr><td><code>network_log</code></td><td><code>since?</code>, <code>filter</code> (URL substring or glob, <code>method</code>, <code>status</code> range, <code>type</code>), <code>limit</code> (30), <code>fields?</code></td><td>One line per request: id, method, status, type, short URL, size, ms</td><td><code>orbweave network log --filter /api/</code></td><td>P0</td></tr>
+<tr><td><code>block</code></td><td><code>patterns[]</code>, <code>types[]</code>, <code>scope</code> (<code>tab</code>, <code>space</code>, <code>agent</code>), <code>lists</code> (<code>ads</code>, <code>trackers</code>, <code>fonts</code>, <code>media</code>)</td><td>Rule ids</td><td><code>orbweave block --lists fonts,media</code></td><td>P0 lists, P1 custom</td></tr>
+<tr><td><code>network_get</code></td><td><code>id</code>, <code>body</code> (bool), <code>maxBytes</code> (8 KB), <code>jsonPath?</code></td><td>Headers, timing, request and response body (redacted), pruned JSON</td><td><code>orbweave network get r41 --body</code></td><td>P1</td></tr>
+<tr><td><code>network_capture</code></td><td><code>bodies</code> (bool), <code>types[]</code>, <code>maxBodyBytes</code>, <code>tabs</code> or <code>space</code></td><td>ok (body capture is off by default)</td><td><code>orbweave network capture --bodies</code></td><td>P1</td></tr>
+<tr><td><code>fetch</code></td><td><code>url</code>, <code>method</code>, <code>headers?</code>, <code>body?</code>, <code>as</code> (<code>json</code>, <code>text</code>, <code>file</code>), <code>jsonPath?</code>, <code>maxBytes</code></td><td>Status, headers subset, body</td><td><code>orbweave fetch &lt;url&gt; --json-path "$.items[*].id"</code></td><td>P1</td></tr>
+<tr><td><code>api_discover</code></td><td><code>filter?</code></td><td>Observed JSON endpoints grouped by URL template, with method, query keys and response shape</td><td><code>orbweave api discover</code></td><td>P1</td></tr>
+<tr><td><code>route</code></td><td><code>pattern</code>, <code>response</code> (status, headers, body or file) or <code>abort</code></td><td>Rule id</td><td><code>orbweave route "*/api/flags" --response @mock.json</code></td><td>P2</td></tr>
+<tr><td><code>har_export</code></td><td><code>path</code></td><td>HAR file</td><td><code>orbweave har export --path run.har</code></td><td>P2</td></tr>
+<tr><td><code>throttle</code></td><td><code>profile</code> (<code>offline</code>, <code>3g</code>, ...)</td><td>ok</td><td><code>orbweave throttle 3g</code></td><td>P2</td></tr>
+</tbody>
+</table>
+<ul>
+<li>Coverage differs by engine. On macOS, WKWebView has no public request observer, so the log combines a page shim for fetch, XHR and WebSocket with timing entries and document responses; worker traffic and subresource bodies are not visible. On Windows, WebView2 reports every request with bodies. On Linux, WebKitGTK resource-load signals report each resource. Entries say where they came from, so agents know what they see.</li>
+<li><code>fetch</code> runs inside an agent tab of the right origin, so it carries the user's cookies as a same-origin request. Paired with <code>api_discover</code>, it is the biggest token saving in the catalogue: call the JSON endpoint the page uses instead of scrolling and snapshotting. It needs a per-Space grant and is audited.</li>
+<li>Agent tabs block ads and trackers by default, which means faster loads, fewer overlays and smaller snapshots.</li>
+<li><code>route</code> can mock only fetch and XHR on macOS and Linux, and everything on Windows.</li>
+</ul>
+
+<h2 id="console-dialogs">J. Console, errors and dialogs</h2>
+<table>
+<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<tbody>
+<tr><td><code>console_read</code></td><td><code>since?</code>, <code>levels[]</code> (<code>error</code>, <code>warn</code>), <code>pattern?</code>, <code>limit</code> (20)</td><td>Entries: level, time, message (cut at 300 characters), source location, repeat count</td><td><code>orbweave console read --levels error</code></td><td>P0</td></tr>
+<tr><td><code>errors_read</code></td><td><code>since?</code></td><td>Uncaught errors and unhandled rejections with the first 5 stack frames</td><td><code>orbweave errors read</code></td><td>P0</td></tr>
+<tr><td><code>dialog_handle</code></td><td><code>action</code> (<code>accept</code>, <code>dismiss</code>), <code>text?</code></td><td>The dialog's type and message</td><td><code>orbweave dialog handle accept</code></td><td>P0</td></tr>
+<tr><td><code>dialog_policy</code></td><td><code>alert</code>, <code>confirm</code>, <code>prompt</code>, <code>beforeunload</code>, each <code>accept</code>, <code>dismiss</code> or <code>ask</code></td><td>ok</td><td><code>orbweave dialog policy --confirm ask</code></td><td>P0</td></tr>
+<tr><td><code>permission_set</code></td><td><code>origin</code>, <code>permission</code> (<code>geolocation</code>, <code>camera</code>, <code>microphone</code>, <code>notifications</code>, <code>clipboard-read</code>), <code>state</code></td><td>ok</td><td><code>orbweave permission set example.com geolocation granted</code></td><td>P1</td></tr>
+</tbody>
+</table>
+<ul>
+<li>The console buffer keeps 1,000 entries per tab and folds identical messages with a count. Windows adds browser-generated entries such as CSP violations.</li>
+<li>Dialogs are handled natively, so a blocking <code>alert()</code> never hangs a tool call: you get <code>dialog_open: confirm "Delete 3 items?"</code> straight away. The agent-tab default accepts alerts, asks on confirm and prompt (dismissed after 30 s), and accepts <code>beforeunload</code>.</li>
+<li>Permission prompts in agent tabs are denied by default and reported as events. Camera and microphone are never granted to agents without the user's approval.</li>
+</ul>
+
+<h2 id="downloads">K. Downloads and files</h2>
+<table>
+<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<tbody>
+<tr><td><code>downloads_list</code></td><td><code>since?</code>, <code>state?</code></td><td>Id, file name, path, size, MIME, state, source URL, tab</td><td><code>orbweave downloads list</code></td><td>P0</td></tr>
+<tr><td><code>download_wait</code></td><td><code>match?</code> (name glob or URL), <code>timeout</code> (30 s)</td><td>Path, size, MIME, SHA-256</td><td><code>orbweave download wait --match "*.csv"</code></td><td>P0</td></tr>
+<tr><td><code>download_cancel</code></td><td><code>id</code></td><td>ok</td><td><code>orbweave download cancel d3</code></td><td>P2</td></tr>
+<tr><td><code>file_read</code></td><td><code>path</code> (agent download folder only), <code>as</code> (<code>text</code>, <code>markdown</code>, <code>meta</code>)</td><td>Content, capped</td><td><code>orbweave file read d3.pdf --as markdown</code></td><td>P2</td></tr>
+</tbody>
+</table>
+<ul>
+<li>Agent downloads go to a per-agent, per-task folder inside the Downloads folder, never the Downloads root.</li>
+<li>Executables and archives get the OS quarantine mark and need approval to keep. Downloads above 500 MB need approval too.</li>
+<li>A click that starts a download reports <code>download: d3 started "report.csv"</code> in its envelope. Follow it with <code>download_wait</code>.</li>
+</ul>
+
+<h2 id="cookies-storage">L. Cookies and storage</h2>
+<table>
+<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<tbody>
+<tr><td><code>cookies_get</code></td><td><code>url</code> or <code>domain</code>, <code>names?</code>, <code>values</code> (false)</td><td>Name, domain, path, expiry, flags; values only with the cookie read grant</td><td><code>orbweave cookies get --domain example.com</code></td><td>P1</td></tr>
+<tr><td><code>cookies_set</code></td><td><code>cookies[]</code></td><td>ok</td><td><code>orbweave cookies set --cookies @c.json</code></td><td>P1</td></tr>
+<tr><td><code>cookies_delete</code></td><td><code>url</code> or <code>domain</code>, <code>names?</code></td><td>Count</td><td><code>orbweave cookies delete --domain example.com</code></td><td>P1</td></tr>
+<tr><td><code>storage_get</code></td><td><code>type</code> (<code>local</code>, <code>session</code>), <code>keys?</code>, <code>maxChars</code></td><td>Key and value pairs, values truncated</td><td><code>orbweave storage get local</code></td><td>P1</td></tr>
+<tr><td><code>storage_set</code></td><td><code>type</code>, <code>entries</code></td><td>ok</td><td><code>orbweave storage set local --entries @e.json</code></td><td>P1</td></tr>
+<tr><td><code>site_data_clear</code></td><td><code>origin</code>, <code>types[]</code></td><td>ok (approval outside ephemeral Spaces)</td><td><code>orbweave site-data clear example.com</code></td><td>P2</td></tr>
+<tr><td><code>indexeddb_dump</code></td><td><code>origin</code>, <code>db</code>, <code>store</code>, <code>limit</code></td><td>Rows</td><td><code>orbweave indexeddb dump example.com app items</code></td><td>P2</td></tr>
+</tbody>
+</table>
+<ul>
+<li>Cookie values in user Spaces are session credentials. By default agents see names and metadata only. Reading values needs an explicit grant, which is off for non-ephemeral Spaces and always audited.</li>
+<li>localStorage and sessionStorage are read through an agent tab of the origin.</li>
+</ul>
+
+<h2 id="emulation">M. Emulation and environment</h2>
+<table>
+<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<tbody>
+<tr><td><code>emulate</code></td><td><code>colorScheme</code> (<code>light</code>, <code>dark</code>), <code>userAgent?</code>, <code>media</code> (<code>screen</code>, <code>print</code>), <code>reducedMotion?</code>, <code>geolocation?</code>, <code>locale?</code>, <code>timezone?</code>, <code>javascript</code> (bool), <code>zoom?</code></td><td>Which settings applied and which are unsupported here</td><td><code>orbweave emulate --color-scheme dark</code></td><td>P1</td></tr>
+<tr><td><code>mute</code></td><td><code>tab</code>, <code>muted</code></td><td>State</td><td><code>orbweave mute t7 true</code></td><td>P1</td></tr>
+</tbody>
+</table>
+<ul>
+<li>Color scheme, print media, user agent and JavaScript on or off work on every engine. Geolocation, locale, timezone and reduced motion are full on Windows and partial on macOS and Linux, where they rely on page-level overrides.</li>
+<li>Agent tabs are muted by default. System webviews already present as Safari or Edge, so agents rarely need a custom user agent.</li>
+</ul>
+
+<h2 id="batching">N. Batching and parallelism</h2>
+<table>
+<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<tbody>
+<tr><td><code>run</code></td><td><code>steps[]</code> (each <code>{tool, ...params}</code>, optional <code>as</code> name), <code>stopOnError</code> (true), <code>settle</code>, <code>return</code> (<code>last</code>, <code>each</code>, <code>none</code>, <code>final_snapshot</code>)</td><td>One status line per step plus the final diff or chosen outputs</td><td><code>orbweave run steps.yaml --tab t7</code></td><td>P0</td></tr>
+<tr><td><code>parallel</code></td><td><code>tabs[]</code> or <code>urls[]</code>, <code>steps[]</code>, <code>concurrency</code> (4), <code>space?</code>, <code>close</code> (true with urls), <code>collect</code></td><td>One compact result per tab, in input order, failures isolated</td><td><code>orbweave parallel --urls urls.txt --steps extract.yaml --concurrency 6</code></td><td>P0</td></tr>
+<tr><td><code>map</code></td><td><code>list</code> (target matching repeated items), <code>steps[]</code> (with <code>$item</code>), <code>limit</code>, <code>concurrency</code></td><td>Per-item results</td><td><code>orbweave map --list css:.result --steps open-item.yaml</code></td><td>P2</td></tr>
+</tbody>
+</table>
+<ul>
+<li>Steps in <code>run</code> can reference earlier results: <code>{tool: "find", query: "Export", as: "btn"}</code> then <code>{tool: "click", target: "$btn"}</code>. The only control flow is <code>if: "exists:&lt;target&gt;"</code> and <code>optional: true</code>; anything more complex is the agent's job.</li>
+<li><code>parallel</code> returns tabular lines such as <code>t21 ok {"title": "...", "state": "open"}</code>, with no snapshots unless asked.</li>
+<li>Default concurrency is 4 and the maximum is 16. The browser refuses new tabs with <code>resource_limit</code> when free memory runs low. See <a href="/docs/agents/parallel/">parallel tabs</a>.</li>
+</ul>
+
+<h2 id="recording">O. Recording: video, GIF and traces</h2>
+<table>
+<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<tbody>
+<tr><td><code>record_start</code></td><td><code>tab</code> or <code>tabs[]</code>, <code>format</code> (<code>mp4</code>, <code>webm</code>, <code>gif</code>), <code>fps</code> (15), <code>size?</code>, <code>cursor</code> (true), <code>ripples</code> (true), <code>keys</code> (false), <code>captions</code> (<code>auto</code>, <code>manual</code>, <code>off</code>), <code>compressIdle</code> (true), <code>chrome</code> (<code>none</code>, <code>minimal</code>, <code>window</code>), <code>path?</code></td><td>Recording id</td><td><code>orbweave record start</code></td><td>P1</td></tr>
+<tr><td><code>record_stop</code></td><td><code>id</code></td><td>Path, duration, size, poster frame path, chapter list</td><td><code>orbweave record stop</code></td><td>P1</td></tr>
+<tr><td><code>caption</code></td><td><code>text</code>, <code>duration?</code>, <code>position?</code></td><td>ok</td><td><code>orbweave caption "Creating the project"</code></td><td>P1</td></tr>
+<tr><td><code>demo_mode</code></td><td><code>pace</code> (<code>human</code>, <code>fast</code>), <code>cursorPath</code> (<code>eased</code>, <code>direct</code>), <code>typingSpeed</code></td><td>ok (actions animate at human pace)</td><td><code>orbweave demo mode --pace human</code></td><td>P1</td></tr>
+<tr><td><code>trace_start</code> / <code>trace_stop</code></td><td><code>tabs</code>, <code>screenshots</code> (<code>each_action</code>, <code>on_error</code>), <code>snapshots</code> (bool), <code>network</code> (bool)</td><td>Trace file path: one self-contained HTML viewer plus a JSON trace</td><td><code>orbweave trace start</code></td><td>P1</td></tr>
+<tr><td><code>marker</code></td><td><code>label</code></td><td>ok (chapter marker)</td><td><code>orbweave marker "Checkout"</code></td><td>P2</td></tr>
+</tbody>
+</table>
+<ul>
+<li>Frames come from the engine's own snapshot API, so recording needs no screen recording permission, works for hidden agent tabs and never captures anything outside the page.</li>
+<li>The cursor, click ripples, keystrokes and captions are drawn onto frames by orbweave, not injected into the page, so the page cannot see them and takes stay deterministic.</li>
+<li><code>compressIdle</code> trims the pauses while the agent thinks to about 400 ms, so a long session becomes a short demo with no editing.</li>
+<li>MP4 is encoded with the OS: AVAssetWriter on macOS, Media Foundation on Windows, GStreamer on Linux. No FFmpeg is bundled. Recipes are on the <a href="/docs/agents/recording/">recording</a> page.</li>
+</ul>
+
+<h2 id="macros">P. Macros recorded from human actions</h2>
+<table>
+<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<tbody>
+<tr><td><code>macro_record_start</code></td><td><code>tab</code>, <code>name</code></td><td>ok; the user then performs the flow</td><td><code>orbweave macro record start expense</code></td><td>P1</td></tr>
+<tr><td><code>macro_record_stop</code></td><td>none</td><td>Macro file path, the steps as YAML, detected parameters</td><td><code>orbweave macro record stop</code></td><td>P1</td></tr>
+<tr><td><code>macro_list</code> / <code>macro_show</code></td><td><code>name?</code></td><td>Macros with params, or one macro's steps</td><td><code>orbweave macro list</code></td><td>P1</td></tr>
+<tr><td><code>macro_run</code></td><td><code>name</code>, <code>params</code>, <code>tab?</code> or <code>tabs[]</code>, <code>demo</code> (bool)</td><td>Per-step status, final envelope</td><td><code>orbweave macro run expense --params @p.json</code></td><td>P1</td></tr>
+<tr><td><code>macro_save</code></td><td><code>name</code>, <code>steps</code></td><td>Path</td><td><code>orbweave macro save signup --steps steps.yaml</code></td><td>P1</td></tr>
+</tbody>
+</table>
+<ul>
+<li>Macros use the same step language as <code>run</code>. Each element keeps several locators ranked by robustness (role and name, label, test id, text, CSS path), and replay reports which one matched.</li>
+<li>Typed values become parameters like <code>{{email}}</code>. Passwords become vault references, never literal secrets.</li>
+<li>Macros are plain YAML files in the user config folder or a project folder, so skills can ship them and agents can edit them.</li>
+</ul>
+
+<h2 id="watchers">Q. Watchers and monitors</h2>
+<table>
+<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<tbody>
+<tr><td><code>watch_create</code></td><td><code>url</code> or <code>tab</code>; what (<code>target</code>, <code>text</code>, <code>selector</code>, <code>region</code>, <code>js</code>, <code>request</code>); <code>condition</code> (<code>changed</code>, <code>appears</code>, <code>disappears</code>, <code>matches</code>, <code>number_below</code>, <code>number_above</code>); <code>mode</code> (<code>live</code>, <code>poll</code> with <code>every</code>); <code>space?</code>; <code>notify[]</code> (<code>event</code>, <code>os</code>, <code>webhook</code>, <code>command</code>); <code>expires?</code></td><td>Watcher id</td><td><code>orbweave watch create &lt;url&gt; --text "Deployed" --condition appears</code></td><td>P1</td></tr>
+<tr><td><code>watch_list</code> / <code>watch_delete</code></td><td><code>id?</code></td><td>Watchers with last check and last value</td><td><code>orbweave watch list</code></td><td>P1</td></tr>
+</tbody>
+</table>
+<ul>
+<li><code>live</code> watchers keep a tab exempt from sleeping and observe changes as they happen. <code>poll</code> watchers open or wake a tab on schedule and close it again, so many watchers cost almost nothing between checks.</li>
+<li>Values are stored, so <code>changed</code> compares against the last value and the event carries <code>old</code> and <code>new</code>.</li>
+<li><code>notify: command</code> runs only commands the user wrote into config, never strings an agent supplies. Watchers persist across restarts and show in the UI.</li>
+</ul>
+
+<h2 id="events">R. Event streams</h2>
+<table>
+<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<tbody>
+<tr><td><code>events_wait</code></td><td><code>types[]</code>, <code>tabs?</code>, <code>since</code> (cursor), <code>timeout</code> (at most 120 s)</td><td>First matching events and a new cursor</td><td><code>orbweave events wait --types watcher_fired</code></td><td>P0</td></tr>
+<tr><td><code>events_read</code></td><td><code>since</code>, <code>types[]</code>, <code>limit</code></td><td>Events and cursor</td><td><code>orbweave events read --since c12</code></td><td>P1</td></tr>
+<tr><td>stream</td><td>transport</td><td>MCP resource updates, NDJSON on the CLI, server-sent events over HTTP</td><td><code>orbweave events --follow</code></td><td>P1</td></tr>
+</tbody>
+</table>
+<p>Event types: <code>navigation</code>, <code>load</code>, <code>tab_created</code>, <code>tab_closed</code>, <code>popup</code>, <code>dialog</code>, <code>download_started</code>, <code>download_done</code>, <code>console_error</code>, <code>request_failed</code>, <code>watcher_fired</code>, <code>approval_requested</code>, <code>approval_resolved</code>, <code>human_answered</code>, <code>takeover</code>, <code>resumed</code>, <code>lease_expired</code>, <code>kill_switch</code>, <code>tab_slept</code>, <code>tab_woke</code>.</p>
+<ul>
+<li>Many MCP clients do not show server notifications to the model, so the long-poll <code>events_wait</code> tool is the reliable path.</li>
+<li>Agents with a shell can run <code>orbweave events --follow --json</code> in the background and tail it. The HTTP stream is described in the <a href="/docs/agents/http-api/">HTTP API</a> guide.</li>
+</ul>
+
+<h2 id="permissions">S. Permissions and safety</h2>
+<p>Most of the safety layer is enforced by the browser, not called by the agent. The tools an agent can call:</p>
+<table>
+<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<tbody>
+<tr><td><code>permissions_get</code></td><td>none</td><td>Per-Space access levels, confirm levels, capability grants, domain allow and deny lists for this agent</td><td><code>orbweave permissions get</code></td><td>P0</td></tr>
+<tr><td><code>approval_wait</code></td><td><code>id</code></td><td>Allowed or denied, with the user's choice</td><td><code>orbweave approval wait a7</code></td><td>P0</td></tr>
+<tr><td><code>audit_read</code></td><td><code>since?</code>, <code>limit</code></td><td>This agent's own audit entries</td><td><code>orbweave audit read</code></td><td>P0</td></tr>
+</tbody>
+</table>
+<p>Browser-enforced capabilities:</p>
+<table>
+<thead><tr><th>Capability</th><th>What it does</th><th>CLI</th><th>Phase</th></tr></thead>
+<tbody>
+<tr><td>Agent connect consent</td><td>The first connection of a new agent asks the user which access to grant. Unknown agents start with a fresh ephemeral Space only</td><td>UI only</td><td>P0</td></tr>
+<tr><td>Per-Space access</td><td><code>off</code>, <code>read_only</code> or <code>full</code>, plus a confirm level of <code>never</code>, <code>sensitive</code> (default) or <code>always</code></td><td>UI only</td><td>P0</td></tr>
+<tr><td>Capability grants</td><td>Per agent and Space: page fetch, cookie values, page-world eval, showing tabs, uploads, vault use, keeping executables, mail access</td><td>UI only</td><td>P0</td></tr>
+<tr><td>Sensitive action classifier</td><td>Holds purchases, payment submits, delete, transfer, send, publish, merge and approve actions, account settings, OAuth consent, first visits to new domains in a user Space</td><td>implicit</td><td>P0</td></tr>
+<tr><td>Approval prompts</td><td>A held action returns <code>approval_required</code> and shows a native prompt with the target highlighted: allow once, allow for this task, deny, always deny</td><td>implicit</td><td>P0</td></tr>
+<tr><td>Domain allow and deny lists</td><td>Enforced on navigation, new windows and subresources. Banking and payment admin domains default to confirm always</td><td>implicit</td><td>P0</td></tr>
+<tr><td>Kill switch</td><td>Revokes leases, cancels batches, stops agent tabs and recordings. Every agent call returns <code>killed_by_user</code> until re-enabled</td><td><code>orbweave agents stop --all</code></td><td>P0</td></tr>
+<tr><td>Audit log</td><td>Append-only daily log with a hash chain for tamper evidence: time, agent, tool, redacted params, tab, URL, result, approval id</td><td>UI viewer</td><td>P0</td></tr>
+<tr><td>Untrusted content marking</td><td>Page text in results is wrapped as untrusted. Hidden text is left out of snapshots by default</td><td>implicit</td><td>P0</td></tr>
+<tr><td>Injection detector</td><td>Flags page text that addresses AI agents with a warning line</td><td>implicit</td><td>P1</td></tr>
+<tr><td>Secret redaction</td><td>Vault values never appear in any output channel</td><td>implicit</td><td>P0</td></tr>
+<tr><td>Read-only user tabs</td><td>Agents read a user tab only through <code>tab_clone</code> or an explicit share, and never type into a visible user tab</td><td>implicit</td><td>P0</td></tr>
+<tr><td>Logout guard</td><td>Blocks logout clicks and URLs in non-ephemeral Spaces unless approved</td><td>implicit</td><td>P1</td></tr>
+<tr><td>Rate limits and quotas</td><td>Per agent: max tabs, actions per minute per site, parallelism, downloads</td><td>shown in <code>session_info</code></td><td>P1</td></tr>
+<tr><td>Spend guard</td><td>Checkout detection forces confirm always, with the amount in the prompt</td><td>implicit</td><td>P1</td></tr>
+</tbody>
+</table>
+<ul>
+<li>On <code>approval_required</code>, call <code>approval_wait</code>. Never route around a denied action.</li>
+<li>The local socket is user-only. HTTP binds to 127.0.0.1, needs a bearer token and checks <code>Origin</code> and <code>Host</code>. The full model is on the <a href="/docs/agents/safety/">safety</a> page.</li>
+</ul>
+
+<h2 id="human">T. Human collaboration</h2>
+<table>
+<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<tbody>
+<tr><td><code>ask_human</code></td><td><code>question</code>, <code>options?[]</code>, <code>tab?</code>, <code>timeout</code> (300 s), <code>kind</code> (<code>question</code>, <code>choice</code>, <code>confirm</code>, <code>input</code>)</td><td>The answer, or <code>timeout</code></td><td><code>orbweave ask "Which account should I use?"</code></td><td>P0</td></tr>
+<tr><td><code>handoff</code></td><td><code>tab</code>, <code>reason</code> (<code>captcha</code>, <code>2fa</code>, <code>login</code>, <code>consent</code>, <code>other</code>), <code>instructions?</code>, <code>until</code> (manual Done, <code>url</code> glob, <code>text</code>, <code>target</code>), <code>timeout</code></td><td><code>completed</code> with the new URL, or <code>timeout</code> or <code>declined</code></td><td><code>orbweave handoff --reason captcha</code></td><td>P0</td></tr>
+<tr><td><code>status_set</code></td><td><code>text</code>, <code>progress?</code> (0 to 1)</td><td>ok (shown in the sidebar Agents section and on the tab)</td><td><code>orbweave status set "Exporting 3 of 12"</code></td><td>P1</td></tr>
+<tr><td><code>notify</code></td><td><code>message</code>, <code>level</code></td><td>ok (in-app toast, OS notification if the app is in the background)</td><td><code>orbweave notify "Export finished"</code></td><td>P1</td></tr>
+<tr><td><code>wait_resume</code></td><td><code>timeout</code></td><td><code>resumed</code> after a user takeover ends</td><td><code>orbweave wait resume</code></td><td>P1</td></tr>
+</tbody>
+</table>
+<table>
+<thead><tr><th>UI feature</th><th>What it does</th><th>CLI</th><th>Phase</th></tr></thead>
+<tbody>
+<tr><td>Activity indicator</td><td>Agent tabs show the agent's color ring and a live caption. The sidebar lists active agents with pause and stop buttons</td><td>UI only</td><td>P0</td></tr>
+<tr><td>Take over</td><td>The user takes over an agent tab. Agent write calls return <code>paused_by_user</code> until the user resumes the agent</td><td>UI only</td><td>P0</td></tr>
+<tr><td>Hand a tab to an agent</td><td>"Let the agent use this tab" on a user tab creates a lease and an event the agent can pick up</td><td>UI only</td><td>P1</td></tr>
+</tbody>
+</table>
+<ul>
+<li><code>handoff</code> moves the agent tab into a visible panel with a banner explaining what is needed. The call blocks until the condition is met, then the tab goes back to the agent window with its state intact.</li>
+<li>Escalate early: on <code>captcha</code>, <code>needs_human</code>, or two failed attempts at the same step, call <code>handoff</code> or <code>ask_human</code> instead of guessing.</li>
+</ul>
+
+<h2 id="multi-agent">U. Multi-agent</h2>
+<table>
+<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<tbody>
+<tr><td><code>tab_claim</code></td><td><code>tab</code>, <code>mode</code> (<code>read</code>, <code>write</code>), <code>ttl</code></td><td>Lease id and expiry</td><td><code>orbweave tab claim t9 --mode write</code></td><td>P1</td></tr>
+<tr><td><code>tab_release</code></td><td><code>tab</code></td><td>ok</td><td><code>orbweave tab release t9</code></td><td>P1</td></tr>
+<tr><td><code>tab_transfer</code></td><td><code>tab</code>, <code>to_agent</code></td><td>ok (hands a tab to another agent)</td><td><code>orbweave tab transfer t9 --to-agent codex#1</code></td><td>P2</td></tr>
+<tr><td><code>agents_list</code></td><td>none</td><td>Each agent's tabs and current action, for orchestrators</td><td><code>orbweave agents list</code></td><td>P2</td></tr>
+</tbody>
+</table>
+<table>
+<thead><tr><th>Capability</th><th>What it does</th><th>CLI</th><th>Phase</th></tr></thead>
+<tbody>
+<tr><td>Agent identity</td><td>Each MCP or CLI session is an agent with an id, label and color, detected from the client name and environment</td><td><code>--agent</code> flag</td><td>P0</td></tr>
+<tr><td>Tab ownership</td><td>Tabs an agent opens belong to it. Others see them with <code>scope: all</code> but cannot act without a lease</td><td>implicit</td><td>P0</td></tr>
+<tr><td>Isolation choice</td><td><code>tab_open</code> with <code>isolation</code>: <code>shared</code> (the user's Space store), <code>forked</code> (a <code>session_fork</code> copy) or <code>ephemeral</code> (clean)</td><td><code>orbweave open &lt;url&gt; --isolation forked</code></td><td>P1</td></tr>
+<tr><td>Per-agent quotas</td><td>Tabs, parallelism and memory share per agent</td><td>shown in <code>session_info</code></td><td>P1</td></tr>
+</tbody>
+</table>
+<ul>
+<li>Write leases are exclusive and read leases are shared. Any call renews the lease; expiry emits <code>lease_expired</code>. User tabs need the user's approval or a hand-over.</li>
+<li>Each agent has its own current-tab pointer, so two sessions never fight over a single selected page.</li>
+</ul>
+
+<h2 id="remote">V. Remote and headless instances</h2>
+<table>
+<thead><tr><th>Capability</th><th>What it does</th><th>CLI</th><th>Phase</th></tr></thead>
+<tbody>
+<tr><td>Agent-only desktop mode</td><td>The app runs with no visible window, only a menu bar or tray icon</td><td><code>orbweave serve --agents-only</code></td><td>P0</td></tr>
+<tr><td>Named instances</td><td>Separate data folders and sockets for isolated browsers side by side</td><td><code>orbweave serve --instance work</code></td><td>P1</td></tr>
+<tr><td>Docker and Linux headless</td><td>WebKitGTK on a virtual display, MCP over Streamable HTTP with a token, a volume for data</td><td><code>docker run --rm -it pulkitxm/orbweave --headless</code></td><td>P1</td></tr>
+<tr><td>Remote connect</td><td>The CLI and MCP clients talk to a remote instance with the same tools</td><td><code>orbweave --remote https://host:port --token-file PATH</code></td><td>P1</td></tr>
+<tr><td>Session transfer</td><td>An explicit, user-approved move of logins to a remote box, never automatic</td><td><code>storage_state_export</code> locally, <code>storage_state_import</code> remotely</td><td>P1</td></tr>
+<tr><td>Remote live view and handoff</td><td>Streams a tab's frames over WebSocket and forwards a person's clicks and keys, so CAPTCHA and 2FA handoff work on servers</td><td>browser URL with a token</td><td>P2</td></tr>
+<tr><td>macOS headless in CI</td><td>Agent-only mode on macOS runners that have a logged-in GUI session</td><td><code>orbweave serve --agents-only</code></td><td>P2</td></tr>
+</tbody>
+</table>
+<ul>
+<li>WKWebView needs a window server, so macOS "headless" still needs a logged-in GUI session. Linux runs on a virtual display.</li>
+<li>Container, CI and remote setups are covered in <a href="/docs/agents/headless/">headless and CI</a>.</li>
+</ul>
+
+<h2 id="escape-hatches">W. Escape hatches and developer tools</h2>
+<table>
+<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<tbody>
+<tr><td><code>evaluate</code></td><td><code>js</code> (expression or function body), <code>args</code> (JSON; refs like <code>"@e12"</code> arrive as elements), <code>world</code> (<code>isolated</code>, or <code>page</code> with a grant), <code>await</code> (true), <code>maxBytes</code> (4 KB)</td><td>JSON result (truncated with a notice), or an error with stack</td><td><code>orbweave evaluate "document.title"</code></td><td>P0</td></tr>
+<tr><td><code>devtools_open</code></td><td><code>tab</code></td><td>Opens the native inspector for a person</td><td><code>orbweave devtools open t7</code></td><td>P1</td></tr>
+<tr><td><code>init_script</code></td><td><code>js</code>, <code>scope</code> (<code>tab</code>, <code>space</code>, <code>agent</code>), <code>world</code></td><td>Id (runs at every document start)</td><td><code>orbweave init-script --js @setup.js</code></td><td>P2</td></tr>
+<tr><td><code>perf_metrics</code></td><td><code>tab</code></td><td>Navigation timing, LCP, CLS, INP, long tasks, JS heap where available, resource totals</td><td><code>orbweave perf metrics</code></td><td>P2</td></tr>
+<tr><td><code>a11y_audit</code></td><td><code>within?</code>, <code>rules?</code></td><td>Accessibility violations, compact: rule, impact, count, first 3 refs</td><td><code>orbweave a11y audit</code></td><td>P2</td></tr>
+<tr><td><code>find_in_page</code></td><td><code>text</code></td><td>Native find, match count, highlights</td><td><code>orbweave find-in-page "refund"</code></td><td>P2</td></tr>
+</tbody>
+</table>
+<ul>
+<li><code>evaluate</code> runs in the isolated world by default: it has full DOM access and the page cannot tamper with it. The page world is only needed to read page JavaScript state such as framework stores.</li>
+<li>Results are capped so an accidental dump does not flood the context.</li>
+<li><code>a11y_audit</code> runs an accessibility rule engine injected on demand.</li>
+</ul>
+
+<h2 id="meta">X. Meta tools</h2>
+<table>
+<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<tbody>
+<tr><td><code>capabilities</code></td><td><code>area?</code></td><td>What works on this OS and engine version, per tool and mode</td><td><code>orbweave capabilities</code></td><td>P0</td></tr>
+<tr><td><code>tools_enable</code></td><td><code>packs[]</code> (<code>forms</code>, <code>network</code>, <code>recording</code>, <code>macros</code>, <code>watchers</code>, <code>storage</code>, <code>dev</code>, <code>multiagent</code>, <code>vault</code>)</td><td>Enabled tools; the server announces that the tool list changed</td><td><code>orbweave tools enable recording</code></td><td>P1</td></tr>
+<tr><td><code>help</code></td><td><code>tool?</code></td><td>One paragraph of usage with an example, for agents without the skill</td><td><code>orbweave help tab open</code></td><td>P1</td></tr>
+<tr><td><code>doctor</code></td><td>none (CLI only)</td><td>Engine versions, permissions, socket health, policy summary</td><td><code>orbweave doctor</code></td><td>P1</td></tr>
+</tbody>
+</table>
+<ul>
+<li>Call <code>capabilities</code> before relying on a platform-specific feature such as native input or network bodies. A tool that cannot work here returns <code>unsupported_on_platform</code> with the nearest alternative, never a silent half result.</li>
+</ul>
+
+<h2 id="error-codes">Error codes</h2>
+<p>Every error has a stable code, a one-line reason and a hint that names the next tool to call. Agents should branch on the code, not the prose.</p>
+<table>
+<thead><tr><th>Code</th><th>Meaning</th><th>Hint example</th></tr></thead>
+<tbody>
+<tr><td><code>not_found</code></td><td>The target matched nothing</td><td>The top 3 near matches with refs: <code>did you mean @e12 button "Sign in"</code></td></tr>
+<tr><td><code>ambiguous</code></td><td>The target matched several elements</td><td>The candidates with refs; add <code>&gt;&gt; nth=</code> or use a ref</td></tr>
+<tr><td><code>not_actionable</code></td><td>Hidden, disabled, covered, moving or not editable</td><td><code>covered by @e88 dialog "Cookies"; try dismiss_overlays</code></td></tr>
+<tr><td><code>stale_ref</code></td><td>The ref belongs to a previous document</td><td><code>page navigated; run snapshot or find</code></td></tr>
+<tr><td><code>timeout</code></td><td>The condition was not met in time</td><td>What was last observed: <code>still loading 3 requests</code></td></tr>
+<tr><td><code>dialog_open</code></td><td>A JavaScript dialog blocks the page</td><td><code>dialog_handle accept or dismiss</code></td></tr>
+<tr><td><code>captcha</code></td><td>A CAPTCHA was detected</td><td><code>handoff reason=captcha</code></td></tr>
+<tr><td><code>needs_human</code></td><td>2FA push, SMS code or a consent step</td><td><code>handoff</code></td></tr>
+<tr><td><code>approval_required</code></td><td>A sensitive action is held for the user</td><td><code>approval_wait id=a7</code></td></tr>
+<tr><td><code>denied_by_policy</code></td><td>Access level, domain list or a missing grant</td><td>Which rule applied; the user can change it</td></tr>
+<tr><td><code>paused_by_user</code></td><td>The user took over the tab</td><td><code>wait_resume</code></td></tr>
+<tr><td><code>killed_by_user</code></td><td>The kill switch is active</td><td>Stop</td></tr>
+<tr><td><code>lease_conflict</code></td><td>Another agent holds the tab</td><td><code>tab_clone</code> or wait</td></tr>
+<tr><td><code>unsupported_on_platform</code></td><td>The engine cannot do this here</td><td>The nearest alternative, for example <code>network bodies on macOS: fetch/xhr only; enable network_capture</code></td></tr>
+<tr><td><code>resource_limit</code></td><td>Too many tabs or low memory</td><td>Close or sleep tabs</td></tr>
+<tr><td><code>navigation_failed</code></td><td>DNS, TLS or HTTP error</td><td>The status and error text</td></tr>
+</tbody>
+</table>
+<p>On MCP, these are tool execution errors with <code>isError: true</code>, so the model can read the hint and recover. On the CLI they map to exit codes, listed in the <a href="/docs/agents/cli/">CLI guide</a>.</p>
+
+<h2 id="related">Related</h2>
+<div class="cards">
+<a class="card" href="/docs/agents/snapshots/"><b>Snapshots and page reading</b><span>The snapshot format, refs, diffs and token tips.</span></a>
+<a class="card" href="/docs/agents/mcp/"><b>MCP server</b><span>Transports, profiles, packs, resources and annotations.</span></a>
+<a class="card" href="/docs/agents/cli/"><b>CLI</b><span>Grammar, global flags, output formats and exit codes.</span></a>
+<a class="card" href="/docs/agents/recipes/"><b>Recipes</b><span>End-to-end flows that combine these tools.</span></a>
+<a class="card" href="/docs/agents/safety/"><b>Safety</b><span>Permissions, approvals, audit and the kill switch.</span></a>
+<a class="card" href="/docs/agents/parallel/"><b>Parallel tabs</b><span>Batching, concurrency limits and isolation choices.</span></a>
+</div>

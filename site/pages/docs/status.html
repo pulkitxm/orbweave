@@ -1,0 +1,73 @@
+title: Project status
+description: Where orbweave is today: what exists in the repository, what is in progress, what is planned, the six-phase plan, and how to follow development on GitHub.
+---
+<div class="callout warn"><p><strong>orbweave is not ready for personal use yet.</strong> Its author is building it as a personal daily browser, which is the bar it has to clear first. It is in active development, nothing is released, and the docs on this site describe the design the code is being built against.</p></div>
+<p>This page is the honest snapshot. Every docs page carries a status badge: <strong>planned</strong> means designed but not started, <strong>building</strong> means work has started, and <strong>shipped</strong> will mean it is in a release. Overview and reference pages carry no badge.</p>
+
+<h2>What exists today</h2>
+<p>The repository has the foundations that everything else is built on. None of it is a usable browser yet: the <code>orbweave</code> binary currently prints its version and exits.</p>
+<table>
+<thead><tr><th>Area</th><th>State</th><th>What is there</th></tr></thead>
+<tbody>
+<tr><td>State model</td><td>Exists, with tests</td><td>Spaces, tabs, folders, the pinned and Today sections, favorites, the archive and recently closed tabs; moving, pinning, resetting and archiving operations; agent ownership of tabs</td></tr>
+<tr><td>Settings</td><td>Exists, with tests</td><td>Tab lifecycle defaults, appearance, privacy, agent policy, backup policy, the default search engines and Boosts, with forward-compatible defaults</td></tr>
+<tr><td>Persistence</td><td>Exists, with tests</td><td>State and settings saved with atomic writes</td></tr>
+<tr><td>System helpers</td><td>Exists, with tests</td><td>OS randomness, hashing, base64, per-OS data paths</td></tr>
+<tr><td>Repository policy</td><td>Exists</td><td>Build checks for the dependency allowlist, no source comments, and no em-dash characters</td></tr>
+<tr><td>Architecture contract</td><td>Written</td><td>The interfaces between crates, the platform API, the chrome protocol, the agent engine operations and the registry model (see <a href="/docs/architecture/">Architecture</a>)</td></tr>
+<tr><td>Website and docs</td><td>Exists</td><td>This site, generated from the repository by the project's own tooling</td></tr>
+</tbody>
+</table>
+
+<h2>In progress</h2>
+<ul>
+<li><strong>Command registry:</strong> the command descriptors, JSON Schema output, validation, CLI parsing, MCP tool mapping, skill generation and the parity check.</li>
+<li><strong>macOS platform layer:</strong> windows, menus and WKWebView with a data store per Space, the background host for agent tabs, snapshots and native input, on raw AppKit and WebKit APIs.</li>
+<li><strong>Spaces, sidebar and command bar:</strong> the UI pieces that sit directly on the state model. Their pages carry the building badge.</li>
+</ul>
+
+<h2>The phase plan</h2>
+<p>Work is split into six phases. Each phase ends with something its author can use every day, and the next one starts from there.</p>
+<table>
+<thead><tr><th>Phase</th><th>Scope</th><th>Status</th></tr></thead>
+<tbody>
+<tr><td>1. Core and macOS platform layer</td><td>State model, settings, persistence, command registry, local socket and CLI client, the macOS platform layer with per-Space WKWebView stores</td><td>In progress</td></tr>
+<tr><td>2. Arc UI</td><td>Sidebar, Spaces UI and switching, command bar, pinned and Today tabs, folders, favorites, split view, peek, tab sleep and auto-archive, keyboard shortcuts, search engines, downloads and history</td><td>Planned</td></tr>
+<tr><td>3. Agent stack</td><td>The in-page agent runtime, snapshots with refs and diffs, actions, background agent tabs, the MCP server, generated skills, batching with <code>run</code> and <code>parallel</code>, approvals and the kill switch</td><td>Planned</td></tr>
+<tr><td>4. Sessions, vault, backup, recording</td><td>The sign-in vault on the OS keychain, encrypted backups to folders, cloud folders and GitHub, restore, browser import, and tab recording to video</td><td>Planned</td></tr>
+<tr><td>5. Windows and Linux, plus headless</td><td>The WebView2 and WebKitGTK 6.0 platform layers behind the same platform API, and headless mode for containers, VMs and CI</td><td>Planned</td></tr>
+<tr><td>6. Benchmarks and install channels</td><td>The reproducible benchmark suite with CI gates, and publishing to every install channel: Homebrew, winget, Scoop, Chocolatey, npm, PyPI, crates.io, the PPA, AUR, Snap, Nix, mise and Docker</td><td>Planned</td></tr>
+</tbody>
+</table>
+<p>macOS comes first because it is the author's daily machine. Windows and Linux follow the same platform API, so most of phases 2 to 4 carry over without changes.</p>
+
+<h2>Why it is not ready for personal use</h2>
+<p>A browser you rely on has to get a long list of unglamorous things right: session restore after a crash, downloads, permission prompts, find in page, printing, default-browser handling, and staying out of the way. Until phase 2 lands, those are not there. Until phase 4 lands, there is no way to back up your data. The first release will be cut when the author is using orbweave as a daily browser without falling back to another one.</p>
+<p>What that means in practice:</p>
+<ul>
+<li>No packages exist yet. The install commands on the <a href="/docs/install/">Install</a> page start working with the first release.</li>
+<li>Data formats may change without migration before the first release.</li>
+<li>Performance numbers on this site are v1 targets from the <a href="/benchmarks/">benchmark plan</a>, not measurements.</li>
+</ul>
+
+<h2>Follow progress</h2>
+<p>Everything happens in the open on GitHub:</p>
+<ul>
+<li><a href="https://github.com/pulkitxm/orbweave">github.com/pulkitxm/orbweave</a>: the code, the architecture contract and the commit history. Star or watch the repository to follow along.</li>
+<li><a href="https://github.com/pulkitxm/orbweave/releases">Releases</a>: watch with "Releases only" to hear about the first release and nothing else.</li>
+<li><a href="https://github.com/pulkitxm/orbweave/issues">Issues</a>: bug reports, feature requests and design discussion.</li>
+<li>The <a href="/roadmap/">roadmap</a> on this site, updated as phases move.</li>
+</ul>
+<p>Want to help? See <a href="/docs/contributing/">Contributing</a>.</p>
+
+<h2>Questions</h2>
+<details><summary>When is the first release?</summary><p>When its author can use orbweave as a daily browser on macOS without switching back. There is no date yet; the <a href="/roadmap/">roadmap</a> will show one when there is.</p></details>
+<details><summary>Can I use it today?</summary><p>You can build it from source and run the tests, but there is no usable browser yet. It is not ready for personal use.</p></details>
+<details><summary>Will Windows and Linux be supported?</summary><p>Yes. Windows 11 with WebView2 and Linux with GTK 4 and WebKitGTK 6.0 are phase 5, behind the same platform API as macOS.</p></details>
+
+<h2>Related</h2>
+<div class="cards">
+<a class="card" href="/roadmap/"><b>Roadmap</b><span>Phases and what comes after the first release.</span></a>
+<a class="card" href="/docs/architecture/"><b>Architecture</b><span>The contract the code is built against.</span></a>
+<a class="card" href="/docs/contributing/"><b>Contributing</b><span>How to help build it.</span></a>
+</div>

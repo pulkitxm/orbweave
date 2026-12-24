@@ -1,0 +1,90 @@
+title: Background agent tabs
+description: How orbweave agent tabs run in hidden host windows with your logged-in Space sessions, at full speed, without focus, cursor or clipboard changes, plus peek and take over.
+status: planned
+---
+<p>Background agent tabs are the core of orbweave's agent design. An agent opens a site with your logged-in session, works on it at full speed, and you never see a tab switch, a focus change or the cursor move. When you want to watch, you peek. When you want to step in, you take over.</p>
+
+<div class="callout"><p>orbweave is in development. The hosting approach below comes from prototype probes and platform research; it is not shipped, and parts of it, noted below, still depend on spikes.</p></div>
+
+<h2>The model: same Space, different window</h2>
+<p>Each <a href="/docs/spaces/">Space</a> owns a data store: cookies, local storage, IndexedDB, service workers. Your tabs and the agent's tabs in that Space use the same store, live. If you are signed in to the issue tracker in your Work Space, an agent tab in Work is signed in too, with no copying and no password.</p>
+<p>What differs is where the tab is drawn. Agent tabs are hosted in a hidden <strong>agent host window</strong> that is never shown, never focused and never receives your mouse. They do not appear in your tab list; they appear in the sidebar's Agents section with a badge.</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave open https://tracker.example.com/inbox --space work --bg
+t7 "Inbox · Tracker"
+$ orbweave tabs
+t7 [mine] "Inbox · Tracker" tracker.example.com/inbox
+t3 [user] "Docs" docs.example.com (sleeping)</code></pre>
+
+<h2>Why hidden tabs are hard</h2>
+<p>Web engines save power by throttling pages nobody can see. A page in a window that is off screen, covered or not in a window at all is reported as hidden: <code>requestAnimationFrame</code> stops, timers drop to about once a second, CSS animations pause and lazy loading may never fire. For a person that is a good trade. For an agent it is broken: single-page apps that wait for a frame never render, "wait until visible" never fires, and screenshots show stale pixels.</p>
+<p>So a hidden agent host has to convince the engine that the page is visible and rendering, while making sure you never see it.</p>
+
+<h2>macOS: an off-screen host with occlusion detection off</h2>
+<p>On macOS, agent web views are subviews of a borderless window placed far off screen (at -30000, -30000), ordered in but never made key. The window ignores mouse events, has no shadow, is excluded from the Window menu, Mission Control and window cycling, and the app never activates on an agent's behalf.</p>
+<p>Being ordered in is not enough: macOS reports an off-screen or covered window as occluded, and WebKit then treats the page as hidden. Each hosted web view therefore has WebKit's window occlusion detection turned off. In prototype probes on current macOS, a web view in this host reported <code>visibilityState</code> as <code>visible</code> and ran <code>requestAnimationFrame</code> and timers at the same rate as a normal on-screen window, while every other strategy tried (never ordered in, fully transparent, off screen without the setting) left the page hidden.</p>
+<ul>
+  <li>One host window per viewport size holds many overlapping agent tabs; WebKit does no per-view occlusion, so overlap costs nothing.</li>
+  <li>While agents are busy, orbweave holds a user-initiated activity so App Nap does not throttle the process. It releases it when idle so sleeping still saves power.</li>
+  <li>Snapshots and native input work because the web process paints and receives events directly, not through the window server, so no Screen Recording or Accessibility permission is needed.</li>
+  <li>The occlusion setting is a WebKit private setting. If a future macOS removes it, pages still run and screenshots still work, but frames and timers throttle; the fallback plan is documented and agent tabs would be flagged as throttled.</li>
+</ul>
+
+<h2>Windows: off-screen, non-activating host windows</h2>
+<p>On Windows, agent tabs are WebView2 controllers parented to off-screen top-level windows created as tool windows that cannot be activated, so they never appear in the taskbar or Alt+Tab and never take focus. The controller stays visible to the engine, which keeps rendering and capture working, and Chromium's native window occlusion calculation is turned off for the browser process so the off-screen window is not treated as covered. Your own background tabs are hidden explicitly when you switch away, so they still throttle and sleep normally. Whether every WebView2 runtime honours that switch is one of the spikes still to run.</p>
+
+<h2>Linux: hidden hosts on GTK 4</h2>
+<p>GTK 4 has no offscreen window, so Linux needs a different host. The plan, in spike order, is unmapped web views that orbweave allocates at the agent's viewport size itself (cheap, unaffected by your window, but the page may report hidden), and, for sites that need full rendering, an occluded stage under the chrome's opaque layer, where the page is mapped and visible to the engine but covered for you. Snapshots use WebKitGTK's own paint path, which works for hidden pages. In containers there is no user window at all, so agent tabs run on a virtual display; see <a href="/docs/agents/headless/">Headless</a>.</p>
+<div class="callout warn"><p>GTK 4 has no public way to synthesize input events, so on Linux agent actions use DOM-level input from the agent world. Most sites accept it, but actions that need a trusted gesture (some popups, file pickers opened by script) may need a human handoff there. This is a current limitation of the Linux design.</p></div>
+
+<h2>Never-disturb guarantees</h2>
+<p>These are design guarantees, each with a test in the benchmark suite:</p>
+<ol>
+  <li><strong>Focus.</strong> The frontmost app and key window never change because of an agent action.</li>
+  <li><strong>Cursor.</strong> The real cursor never moves. Agent input goes to the agent window only, never through system-wide input injection.</li>
+  <li><strong>Audio.</strong> Agent tabs are muted by default.</li>
+  <li><strong>Clipboard.</strong> Agents never read or write the system clipboard; <code>paste</code> builds its own clipboard event.</li>
+  <li><strong>Popups.</strong> Notifications, permission prompts and JS dialogs from agent tabs never become OS windows. They become events, or a handoff to you.</li>
+  <li><strong>Smoothness.</strong> Agent work must not drop frames in your visible tab. The v1 target: your tab's p95 frame time stays within 1.1x of the no-agent baseline with 8 agents running, and zero focus steals.</li>
+</ol>
+
+<h2>Reusing your sessions, and the side effects</h2>
+<p>Agents usually do not name a Space. <code>read</code> and <code>tab_open</code> without one ask <code>space_resolve</code>, which ranks the Spaces the agent may use by how likely you are signed in to that site, from session-looking cookie names and recent history. No cookie values leave the browser in that check.</p>
+<p>Shared sessions mean shared server-side state, which has consequences orbweave handles explicitly:</p>
+<ul>
+  <li><strong>Logout guard.</strong> Clicks and navigations matching logout patterns are blocked in your Spaces unless approved, because an agent logging out would log you out.</li>
+  <li><strong>Single-session sites.</strong> Some apps kick other sessions. A per-site list makes the agent use a clone or a forked session, or ask you.</li>
+  <li><strong>Per-tab storage.</strong> <code>sessionStorage</code> belongs to one tab, so a fresh agent tab can look logged out on sites that keep auth there. Cloning your tab fixes that.</li>
+  <li><strong>Presence signals.</strong> Chat apps may show read receipts or "online". Read-only tools never scroll or focus unless asked, to limit them.</li>
+</ul>
+
+<h2>Using the tab you are looking at: tab_clone</h2>
+<p>Agents never type into a tab you can see. To work on "this page", the agent clones it: <code>tab_clone</code> copies the URL, the back and forward history, and optionally <code>sessionStorage</code> and scroll position into a new agent tab. The agent works on the copy; your tab is untouched. Cloning a user tab needs read access to it.</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave tab clone t3 --session-storage
+t9 "Quarterly report · Docs" docs.example.com/q4</code></pre>
+<p>You can also hand a tab over yourself: the tab's context menu has "Let an agent use this tab", which creates a lease and an event the agent can pick up.</p>
+
+<h2>Agent badges, captions and the activity indicator</h2>
+<ul>
+  <li>Every agent identity, such as <code>claude-code#2</code>, gets a color. Its tabs show a colored ring and an agent badge in the sidebar.</li>
+  <li>The Agents section lists active agents, their tabs, the current action as a live caption ("Filling the signup form"), and pause and stop buttons.</li>
+  <li>Agents can set their own status line with <code>status_set</code>, with optional progress, so you can follow a long task without opening anything.</li>
+  <li>A menu bar or tray indicator shows when agents are working, even with no window open.</li>
+</ul>
+
+<h2>Peek and take over</h2>
+<p><strong>Peek</strong> shows an agent tab live in a floating panel in your window, without moving it out of the agent host and without giving the page focus. On macOS and Linux it is a stream of snapshots drawn into the panel; on Windows the controller can be re-parented.</p>
+<p><strong>Take over</strong> moves the live tab into your window, with no reload. While you hold it, the agent's write calls return <code>paused_by_user</code> and its read calls still work. Click "Resume agent" and the tab goes back to the host; an agent waiting in <code>wait_resume</code> continues. The same mechanism powers <code>handoff</code>, where the agent asks you to solve a CAPTCHA or a 2FA prompt.</p>
+
+<h2>Ownership and leases</h2>
+<p>Tabs an agent opens belong to it. Other agents can see them in <code>tabs_list scope: all</code> but cannot act on them without a lease. <code>tab_claim</code> takes a read lease (shared) or a write lease (exclusive) with a time to live that any call renews; expiry emits <code>lease_expired</code>. A tab held by another agent returns <code>lease_conflict</code>, and the hint suggests cloning it. Each agent also has its own current-tab pointer, so two sessions of the same agent never fight over "the active tab".</p>
+
+<h2>Lifecycle: sleeping and cleanup</h2>
+<p>Agent-owned tabs are exempt from tab sleeping while an agent is using them. Idle agent tabs auto-archive after a shorter time than yours (30 minutes idle by default), so the sidebar does not fill up with agent leftovers. The skill teaches agents to open one tab group per task and archive it in one call at the end. If a sleeping tab is touched, it wakes transparently and the response says <code>woke: true</code>, because the page reloaded and its refs are new.</p>
+
+<h2>Related</h2>
+<div class="cards">
+  <a class="card" href="/docs/agents/parallel/"><b>Parallel tabs</b><span>Many background tabs at once.</span></a>
+  <a class="card" href="/docs/agents/safety/"><b>Safety</b><span>Who can use which Space.</span></a>
+  <a class="card" href="/docs/tab-lifecycle/"><b>Tab lifecycle</b><span>Sleeping and archiving rules.</span></a>
+  <a class="card" href="/docs/spaces/"><b>Spaces</b><span>Separate data stores per context.</span></a>
+</div>

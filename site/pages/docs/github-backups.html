@@ -1,0 +1,119 @@
+title: GitHub backups
+description: Scheduled, encrypted browser backups to a private GitHub repository through the gh CLI: setup, release assets, settings history, pruning, restore and troubleshooting.
+status: building
+---
+<p>orbweave can back up to a private GitHub repository on a cron schedule. It uses the GitHub CLI, <code>gh</code>, which you have already signed in to, so the browser never stores a GitHub token. Each backup is an encrypted <a href="/docs/backups/">bundle</a> uploaded as a release asset. Optionally, your plain settings and Space layout are also committed, so you get a readable history of how your setup changed.</p>
+
+<div class="callout"><p>GitHub backups are being built now and are not released yet. Commands and names on this page are the planned interface.</p></div>
+
+<h2>Prerequisites</h2>
+<ol class="steps">
+<li>Install the GitHub CLI from <a href="https://cli.github.com">cli.github.com</a>, for example <code>brew install gh</code> or <code>winget install GitHub.cli</code>.</li>
+<li>Sign in once with <code>gh auth login</code>. The default scopes of a browser sign-in include <code>repo</code>, which is what orbweave needs to create a private repository and upload releases.</li>
+<li>Check with <code>gh auth status</code>. orbweave runs the same check before setup and before every backup.</li>
+</ol>
+<pre data-lang="sh" data-title="Terminal"><code>$ gh auth login
+$ gh auth status
+github.com
+  ✓ Logged in to github.com account ada (keyring)</code></pre>
+<p>orbweave calls the <code>gh</code> binary and lets it use its own credential store, which is the OS keychain on most systems. It does not read, copy or keep the token.</p>
+
+<h2>Set up the backup repository</h2>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave backup target add github
+ok created private repo ada/orbweave-backup
+ok target github ready (gh 2.x, /opt/homebrew/bin/gh)
+
+# or choose the name and owner
+$ orbweave backup target add github --repo acme-ada/browser-backup</code></pre>
+<p>Setup does the following, all through <code>gh</code>:</p>
+<ul>
+<li>Creates <code>orbweave-backup</code> under your account as a <strong>private</strong> repository (or uses <code>--repo</code>), with a short README so the repository has a first commit to attach releases to.</li>
+<li>Checks that the repository is private, and refuses to continue if it is not.</li>
+<li>Records the absolute path of <code>gh</code>, so the scheduled OS job finds it even when its <code>PATH</code> is minimal.</li>
+</ul>
+
+<h2>What gets uploaded</h2>
+<h3>Encrypted bundles as release assets</h3>
+<p>Each backup becomes one GitHub release whose tag is the backup id, with the bundle attached as an asset:</p>
+<pre data-title="ada/orbweave-backup releases"><code>b_20261224T0300Z   b_20261224T0300Z.owb   2.1 MB
+b_20261223T0300Z   b_20261223T0300Z.owb   2.0 MB
+b_20261222T0300Z   b_20261222T0300Z.owb   2.0 MB</code></pre>
+<p>Release assets, not commits, are the right home for bundles: encrypted files do not diff, so committing them would only grow the git history forever. Releases can be deleted cleanly, each asset can be up to 2 GiB, and downloading one backup does not mean cloning the rest. Release notes hold only the time, kind, size and SHA-256 of the bundle; Space names stay inside the encrypted file.</p>
+<p>Bundles uploaded to GitHub are <strong>always encrypted</strong>, including settings-only bundles. There is no option to upload a plain bundle.</p>
+
+<h3>Optional plain settings history</h3>
+<p>With <code>settings_history</code> on, each backup also commits two readable files to the repository's default branch:</p>
+<ul>
+<li><code>settings.json</code>: your settings, with every token and secret removed.</li>
+<li><code>spaces.json</code>: Spaces, favorites, pinned tabs and folders.</li>
+</ul>
+<p>Commits happen only when something changed, so <code>git log -p spaces.json</code> becomes a readable record of your setup over time. These files are not encrypted, which is why they are off by default: pinned tab URLs can reveal private things. Cookies, website data, history and open tabs are never committed.</p>
+
+<h2>Schedule examples</h2>
+<pre data-lang="sh" data-title="Terminal"><code># nightly at 03:00
+$ orbweave backup schedule set "0 3 * * *" --target github
+
+# weekdays at 18:30, after work
+$ orbweave backup schedule set "30 18 * * 1-5" --target github
+
+# Fridays at 17:00, with logins included
+$ orbweave backup schedule set "0 17 * * 5" --target github --include sessions
+
+# GitHub weekly, iCloud Drive nightly
+$ orbweave backup schedule set "0 9 * * 0" --target github
+$ orbweave backup schedule set "0 3 * * *" --target icloud</code></pre>
+<p>Schedules use five-field cron expressions in your local time zone and install an OS job (launchd, a systemd timer or cron, Task Scheduler) so they run even when the browser is closed. The <a href="/docs/backups/">backups page</a> explains the fields and the job.</p>
+
+<h2>Retention and pruning old releases</h2>
+<p>GitHub targets use the same retention as other targets: the last 10 backups, plus daily, weekly and monthly copies. Pruning deletes each expired release together with its tag, so the repository does not fill up with orphan tags. Preview first:</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave backup prune --target github --dry-run
+would delete b_20261101T0300Z (release and tag)
+would delete b_20261102T0300Z (release and tag)
+keep 21 releases
+
+$ orbweave backup prune --target github</code></pre>
+<p>Settings history commits are never pruned. They are small, and the point of them is the full history.</p>
+
+<h2>Restoring from GitHub</h2>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave backup list --target github
+b_20261224T0300Z  2026-12-24 03:00  full  2.1 MB  sealed
+b_20261223T0300Z  2026-12-23 03:00  full  2.0 MB  sealed
+
+# whole browser
+$ orbweave backup restore b_20261224T0300Z --from github
+
+# one Space only
+$ orbweave backup restore b_20261224T0300Z --from github --space work</code></pre>
+<p>orbweave downloads the asset with <code>gh</code> into a staging folder, checks its SHA-256 against the release notes, decrypts it and validates every entry before changing anything. On a new machine, sign in with <code>gh auth login</code>, add the target with <code>--repo</code> pointing at your existing repository, and enter your recovery code or backup password when asked. See <a href="/docs/restore/">restore</a> for the full flow.</p>
+
+<h2>Security notes</h2>
+<ul>
+<li><strong>Never public.</strong> orbweave checks the repository's visibility before every upload and refuses if it is public or internal, even if you changed it after setup.</li>
+<li><strong>Encryption is mandatory for sessions</strong>, and in practice for every bundle sent to GitHub. GitHub stores only ciphertext. A private repository is access control, not encryption; anyone you add as a collaborator, and anyone who gets your token, can download the assets.</li>
+<li><strong>Keep the key elsewhere.</strong> Store the recovery code or password in a password manager, not in the repository or in a GitHub secret on the same account.</li>
+<li><strong>Token scope.</strong> orbweave uses whatever token <code>gh</code> holds. If you prefer a fine-grained personal access token, give it access to the backup repository only, with Contents set to read and write (releases and commits) and Metadata read. Repository creation needs Administration write, so create the repository yourself and pass <code>--repo</code> if your token lacks it.</li>
+<li><strong>No token in the browser.</strong> orbweave never stores a GitHub token, never puts one in a backup and never passes one to agents.</li>
+<li><strong>Agents need approval.</strong> An agent can call <code>backup_run</code>, but setting up a GitHub target, changing schedules and restoring are admin actions that wait for your approval.</li>
+</ul>
+
+<h2>Troubleshooting</h2>
+<table>
+<thead><tr><th>Symptom</th><th>Cause and fix</th></tr></thead>
+<tbody>
+<tr><td><code>gh not found</code></td><td>Install the GitHub CLI, then run <code>orbweave backup target add github</code> again so the new path is recorded.</td></tr>
+<tr><td><code>gh is not logged in</code></td><td>Run <code>gh auth login</code> as the same OS user that runs orbweave. Scheduled jobs run as you, not as root.</td></tr>
+<tr><td>Repository not found (HTTP 404)</td><td>The repository was renamed, deleted or moved, or the token cannot see it. Check <code>gh repo view ada/orbweave-backup</code>.</td></tr>
+<tr><td><code>refusing to upload: repository is public</code></td><td>Make it private again in the repository settings, or point the target at a new private repository.</td></tr>
+<tr><td>HTTP 403 on upload</td><td>The token lacks write access to Contents. Re-run <code>gh auth login</code> or adjust the fine-grained token.</td></tr>
+<tr><td>Asset too large</td><td>Release assets are limited to 2 GiB. Turn off website data for large Spaces, or back them up to a folder target.</td></tr>
+<tr><td>A scheduled backup did not run</td><td><code>orbweave backup schedule list</code> shows the last run and its error. On macOS, the keychain must be unlocked for the job to read the key, which is the case after you log in.</td></tr>
+<tr><td>Many old releases remain</td><td>Pruning runs after successful backups only. Run <code>orbweave backup prune --target github</code>.</td></tr>
+</tbody>
+</table>
+
+<h2>Related</h2>
+<div class="cards">
+<a class="card" href="/docs/backups/"><b>Backups</b><span>Bundle format, OS encryption, cron and retention.</span></a>
+<a class="card" href="/docs/cloud-backups/"><b>Cloud backups</b><span>iCloud Drive and other synced folders.</span></a>
+<a class="card" href="/docs/restore/"><b>Restore</b><span>Staging, validation and moving to a new machine.</span></a>
+</div>

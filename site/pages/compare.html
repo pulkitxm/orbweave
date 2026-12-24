@@ -1,0 +1,122 @@
+title: Compare browsers and agent tools
+description: How orbweave compares with Arc, Chrome, Safari, Firefox, Zen, Brave, Orion and Vivaldi, with AI browsers, and with Playwright, Puppeteer, browser-use and agent-browser.
+---
+<p>orbweave sits between two groups of software: browsers that people use every day, and tools that let agents drive a browser. This page compares it honestly with both, says where others are the better choice, and ends with when not to use orbweave at all.</p>
+
+<div class="callout warn"><p>orbweave is in development and has not been released. Its column describes the design, not a shipped product. Facts about other products are as of late 2026, change often, and are kept conservative; check each vendor for the current state.</p></div>
+
+<h2>Compared with everyday browsers</h2>
+<table>
+<thead><tr><th>Browser</th><th>Engine</th><th>Bundled engine</th><th>Spaces or profiles</th><th>Vertical tabs</th><th>Tab sleeping</th><th>Open source</th><th>Platforms</th><th>Built-in agent API</th></tr></thead>
+<tbody>
+<tr><td><strong>orbweave</strong> (planned)</td><td>System engine: WebKit, WebView2, WebKitGTK</td><td class="yes">None, uses the OS engine</td><td class="yes">Spaces with separate storage</td><td class="yes">Yes</td><td class="yes">Sleep and auto-archive</td><td class="yes">Yes, MIT</td><td>macOS, Windows, Linux</td><td class="yes">CLI, MCP, HTTP, skills</td></tr>
+<tr><td>Arc</td><td>Chromium</td><td>Yes, large</td><td class="yes">Spaces and profiles</td><td class="yes">Yes</td><td class="part">Auto-archive</td><td class="no">No</td><td>macOS, Windows</td><td class="no">No</td></tr>
+<tr><td>Chrome</td><td>Chromium</td><td>Yes, large</td><td class="part">Profiles</td><td class="part">Varies by version</td><td class="yes">Memory Saver</td><td class="part">Chromium is; Chrome is not</td><td>macOS, Windows, Linux</td><td class="part">DevTools Protocol for automation</td></tr>
+<tr><td>Safari</td><td>WebKit</td><td class="yes">Ships with the OS</td><td class="part">Profiles</td><td class="no">No</td><td class="part">System memory management</td><td class="part">WebKit is; Safari is not</td><td>macOS (and Apple mobile OSes)</td><td class="part">WebDriver for testing</td></tr>
+<tr><td>Firefox</td><td>Gecko</td><td>Yes, large</td><td class="part">Profiles and containers</td><td class="yes">Yes</td><td class="yes">Tab unloading</td><td class="yes">Yes, MPL</td><td>macOS, Windows, Linux</td><td class="part">WebDriver BiDi for automation</td></tr>
+<tr><td>Zen</td><td>Gecko (Firefox based)</td><td>Yes, large</td><td class="yes">Workspaces and containers</td><td class="yes">Yes</td><td class="yes">Tab unloading</td><td class="yes">Yes, MPL</td><td>macOS, Windows, Linux</td><td class="no">No</td></tr>
+<tr><td>Brave</td><td>Chromium</td><td>Yes, large</td><td class="part">Profiles</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes, MPL</td><td>macOS, Windows, Linux</td><td class="no">No</td></tr>
+<tr><td>Orion</td><td>WebKit</td><td class="yes">Uses the system WebKit on macOS</td><td class="part">Profiles</td><td class="yes">Yes</td><td>Not compared here</td><td class="no">No</td><td>macOS and Apple mobile OSes</td><td class="no">No</td></tr>
+<tr><td>Vivaldi</td><td>Chromium</td><td>Yes, large</td><td class="yes">Workspaces and profiles</td><td class="yes">Yes</td><td class="yes">Tab hibernation</td><td class="part">Chromium parts are; the UI is not</td><td>macOS, Windows, Linux</td><td class="no">No</td></tr>
+</tbody>
+</table>
+<p>Notes:</p>
+<ul>
+<li><strong>Arc</strong> moved to maintenance mode in 2025, when The Browser Company shifted to Dia; Atlassian agreed to acquire the company later that year. Arc's design is the main inspiration for orbweave's sidebar and Spaces.</li>
+<li><strong>"Bundled engine: large"</strong> means the browser downloads and updates its own engine, typically adding hundreds of megabytes. Safari, Orion and orbweave use the engine the OS already has.</li>
+<li><strong>Built-in agent API</strong> means a way for your own agent to drive your everyday browser. Automation protocols (DevTools Protocol, WebDriver) exist in several browsers, but they are designed for testing and debugging, usually need a separate profile or a debugging port, and have no permission model for logged-in sessions.</li>
+</ul>
+<h3>Where these browsers are better today</h3>
+<ul>
+<li>They are released, mature and used by millions. orbweave is not released.</li>
+<li>Chrome, Brave, Vivaldi and Arc run Chrome extensions, Firefox and Zen run Firefox add-ons, Safari runs Safari extensions, and Orion supports many Chrome and Firefox extensions. orbweave supports no extensions.</li>
+<li>They sync bookmarks, passwords and tabs through accounts. orbweave relies on encrypted backups to folders you choose instead.</li>
+<li>They have mobile apps. orbweave is desktop only.</li>
+</ul>
+<h3>Where orbweave aims to be better</h3>
+<ul>
+<li><strong>Agent-first by design.</strong> Every action in the UI is also a CLI command and an MCP tool, from one registry, with a parity check in the build.</li>
+<li><strong>Small.</strong> No bundled engine and a near-zero dependency policy, with a 6 MB macOS binary as the v1 target.</li>
+<li><strong>Arc-style Spaces with real isolation</strong>, open source, on all three desktop OSes.</li>
+</ul>
+
+<h2>Compared with AI browsers</h2>
+<p>Several browsers now build an AI assistant into the browser itself. orbweave takes the opposite approach: it ships no model, and lets any agent you already use drive it over open protocols, with your sessions and the safety controls inside the browser.</p>
+<table>
+<thead><tr><th>Browser</th><th>Maker</th><th>Engine</th><th>Built-in AI</th><th>Use your own agent</th><th>Open source</th></tr></thead>
+<tbody>
+<tr><td><strong>orbweave</strong> (planned)</td><td>Open source project</td><td>System engine</td><td class="no">None</td><td class="yes">Any MCP client, CLI or HTTP</td><td class="yes">Yes, MIT</td></tr>
+<tr><td>Dia</td><td>The Browser Company (Atlassian)</td><td>Chromium</td><td class="yes">Chat across tabs, reusable skills</td><td>Check vendor</td><td class="no">No</td></tr>
+<tr><td>Comet</td><td>Perplexity</td><td>Chromium</td><td class="yes">Perplexity assistant that can act in tabs</td><td>Check vendor</td><td class="no">No</td></tr>
+<tr><td>ChatGPT Atlas</td><td>OpenAI</td><td>Chromium</td><td class="yes">ChatGPT sidebar and agent mode</td><td>Check vendor</td><td class="no">No</td></tr>
+<tr><td>Opera Neon</td><td>Opera</td><td>Chromium</td><td class="yes">Built-in agents that act on pages</td><td>Check vendor</td><td class="no">No</td></tr>
+</tbody>
+</table>
+<p>What differs in practice:</p>
+<ul>
+<li><strong>Bring your own agent.</strong> AI browsers are built around one vendor's assistant. orbweave works with Claude Code, Codex, Cursor, VS Code, Zed, Goose and any other MCP client, or with a plain shell.</li>
+<li><strong>No page content sent to a browser vendor's AI.</strong> orbweave itself sends pages nowhere. Your agent sees what it asks for, and you choose that agent.</li>
+<li><strong>Safety lives in the browser.</strong> Per-Space access levels, approvals, a vault that never reveals secrets, an audit log and a kill switch apply to every agent, whichever vendor it comes from.</li>
+<li><strong>Where AI browsers are better:</strong> if you want an assistant that works the moment you install the browser, with no agent to set up, an AI browser is simpler.</li>
+</ul>
+
+<h2>Compared with agent automation tools</h2>
+<p>These tools let agents and scripts drive a browser. Most launch or attach to a separate Chromium instance through the DevTools Protocol.</p>
+<table>
+<thead><tr><th>Tool</th><th>What it is</th><th>Browser it drives</th><th>Your real logged-in sessions</th><th>Separate browser needed</th><th>Debugging port or CDP</th></tr></thead>
+<tbody>
+<tr><td><strong>orbweave</strong> (planned)</td><td>A browser with a CLI, MCP server and HTTP API built in</td><td>Itself, on the system engine</td><td class="yes">Yes, in background tabs per Space</td><td class="yes">No, it is your browser</td><td class="yes">No port</td></tr>
+<tr><td>Playwright</td><td>Automation library for Node, Python, Java and .NET</td><td>Its own Chromium, Firefox and WebKit builds</td><td class="part">Separate contexts, saved storage state</td><td class="no">Yes</td><td class="part">Uses CDP and its own protocols</td></tr>
+<tr><td>Playwright MCP</td><td>MCP server built on Playwright</td><td>Chromium and others; your Chrome through an extension</td><td class="part">Through the extension, in your visible tabs</td><td class="part">Yes, or your Chrome</td><td class="part">Yes</td></tr>
+<tr><td>Puppeteer</td><td>Node library for Chrome and Firefox</td><td>Chrome or Firefox</td><td class="part">By attaching to a running browser</td><td class="part">Usually</td><td class="part">CDP or WebDriver BiDi</td></tr>
+<tr><td>Chrome DevTools MCP</td><td>MCP server from the Chrome team for debugging</td><td>Chrome</td><td class="part">By attaching to your Chrome</td><td class="part">Usually</td><td class="part">CDP</td></tr>
+<tr><td>browser-use</td><td>Agent framework with its own LLM loop</td><td>Chromium</td><td class="part">Can attach to a Chrome profile</td><td class="part">Usually</td><td class="part">CDP</td></tr>
+<tr><td>Browserbase and Stagehand</td><td>Hosted browsers, and an act, extract and observe framework</td><td>Cloud Chromium or local Chromium</td><td class="part">Saved contexts in the cloud</td><td class="no">Yes, often hosted</td><td class="part">CDP</td></tr>
+<tr><td>agent-browser</td><td>Terse Rust CLI for coding agents</td><td>Chromium</td><td class="part">Saved profiles and state</td><td class="no">Yes</td><td class="part">CDP</td></tr>
+</tbody>
+</table>
+<h3>Where these tools are better</h3>
+<ul>
+<li><strong>Playwright</strong> is the standard for cross-browser testing, with mature auto-waiting and trusted input on every OS. orbweave does not do cross-browser testing.</li>
+<li><strong>Playwright MCP</strong> is very reliable and widely supported by agent clients today.</li>
+<li><strong>Puppeteer</strong> is the most direct way to script Chrome itself.</li>
+<li><strong>Chrome DevTools MCP</strong> is the best tool for performance traces, network and console debugging of a page. orbweave's skill tells agents to use it for deep performance work.</li>
+<li><strong>browser-use</strong> is good for "do this task" with one sentence and no outer agent.</li>
+<li><strong>Browserbase and Stagehand</strong> run browsers at scale in the cloud, with session replays, and handle unfamiliar pages through natural language.</li>
+<li><strong>agent-browser</strong> proved how token-lean a CLI can be, and is simple to run in headless Linux CI. orbweave adopts its <code>@e12</code> ref syntax so its users feel at home.</li>
+<li>All of them use Chromium, which is what most sites are tested against.</li>
+</ul>
+<h3>Where orbweave aims to be better</h3>
+<ul>
+<li><strong>Real sessions, in the background, without a second browser.</strong> Agents open hidden tabs in your Spaces that share your logins live. Your window, focus and cursor are never touched.</li>
+<li><strong>No debugging port.</strong> Nothing listens for the DevTools Protocol. The local API needs a token, checks Host and Origin, and only listens on loopback.</li>
+<li><strong>Human parity.</strong> Anything you can do in the UI, an agent can do, and the other way round, from one command registry.</li>
+<li><strong>One tool for people and agents.</strong> The browser you use all day is the one your agents use, so there is no profile copying or separate login flow.</li>
+<li><strong>Token-efficient by default.</strong> Compact snapshots with stable refs, diffs after every action, <code>read</code> in one call, and <code>run</code> and <code>parallel</code> for batches.</li>
+<li><strong>A safety layer for logged-in work.</strong> Approvals, a vault that never reveals secrets, a logout guard, an audit log, handoff to you for CAPTCHAs, and a kill switch.</li>
+<li><strong>Small.</strong> No Chromium download, and a tiny binary.</li>
+</ul>
+
+<h2>When not to use orbweave</h2>
+<ul>
+<li><strong>You need it today.</strong> orbweave is not released. Use one of the tools above until it is.</li>
+<li><strong>You need Chrome extensions.</strong> orbweave runs none, and has no plans to in the first release.</li>
+<li><strong>You need Chromium behaviour on macOS or Linux.</strong> orbweave uses WebKit there. If a site only works in Chromium, or you are testing Chromium specifically, use Chrome or Playwright.</li>
+<li><strong>You are scraping at scale.</strong> orbweave is a desktop browser for one person and their agents. Production crawling across thousands of pages belongs in a headless fleet or a hosted service.</li>
+<li><strong>You need cross-browser test runs.</strong> Use Playwright.</li>
+<li><strong>You need CAPTCHA solving or stealth.</strong> orbweave deliberately does not offer either; it hands CAPTCHAs to you.</li>
+</ul>
+
+<h2>Questions</h2>
+<details><summary>Is orbweave a Chromium fork?</summary><p>No. It uses the engine your OS ships: WebKit through WKWebView on macOS, WebView2 (which is Chromium based) on Windows, and WebKitGTK on Linux. orbweave does not modify any engine.</p></details>
+<details><summary>Can I use orbweave with Playwright?</summary><p>Not through a debugging port, because orbweave does not open one. Agents use orbweave's own CLI, MCP server or HTTP API instead, which cover the same kinds of actions: snapshots, clicks, form fills, waits, screenshots and extraction.</p></details>
+<details><summary>Does orbweave include an AI assistant?</summary><p>No. orbweave ships no model. You connect the agent you already use, such as Claude Code, Codex or Cursor, through MCP or the CLI.</p></details>
+<details><summary>Will orbweave import from Arc?</summary><p>Yes, that is planned: Spaces and pinned tabs from Arc's sidebar file, and bookmarks and history from Chrome, Edge, Brave, Firefox and Safari. See <a href="/docs/import/">import</a>.</p></details>
+
+<h2>Related</h2>
+<div class="cards">
+<a class="card" href="/benchmarks/"><b>Benchmarks</b><span>How the comparisons will be measured.</span></a>
+<a class="card" href="/docs/agents/"><b>Agents</b><span>How agents use orbweave.</span></a>
+<a class="card" href="/docs/stack/"><b>The stack</b><span>System engines and their trade-offs.</span></a>
+<a class="card" href="/roadmap/"><b>Roadmap</b><span>What is planned and when.</span></a>
+</div>

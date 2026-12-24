@@ -1,0 +1,106 @@
+title: Downloads and history
+description: The orbweave downloads panel and settings, where agent downloads go, per-Space history and search, clearing browsing data, and the matching CLI commands.
+status: planned
+---
+<p>Downloads and history are two of the least exciting parts of a browser and two of the most used. This page covers how orbweave handles both, for you and for agents, and how to clear what you do not want kept.</p>
+
+<h2>The downloads panel</h2>
+<p>Open the downloads panel with <kbd>Cmd+Shift+J</kbd> (<kbd>Ctrl+J</kbd> on Windows and Linux), from the download indicator that appears at the bottom of the sidebar while something is downloading, or from the Library. Each entry shows the file name, size, source site, Space, and progress with an estimate of time left.</p>
+<table>
+<thead><tr><th>Action</th><th>How</th></tr></thead>
+<tbody>
+<tr><td>Open the file</td><td>Click the entry, or press <kbd>Return</kbd> (<kbd>Enter</kbd>)</td></tr>
+<tr><td>Show in Finder, Explorer or your file manager</td><td>The folder button, or <strong>Show in Folder</strong> from the context menu</td></tr>
+<tr><td>Pause, resume, cancel</td><td>Buttons on an active download. Interrupted downloads can be resumed where the server allows it</td></tr>
+<tr><td>Retry a failed download</td><td><strong>Retry</strong> on the entry</td></tr>
+<tr><td>Copy the download link</td><td>Context menu</td></tr>
+<tr><td>Remove from the list</td><td>Context menu, or <strong>Clear</strong> for all finished entries. The file stays on disk</td></tr>
+</tbody>
+</table>
+<p>Progress comes from each engine's native download API (<code>WKDownload</code> on macOS, the WebView2 download operation on Windows, WebKitGTK's download object on Linux), so it is accurate, and the OS's own quarantine marks are applied to downloaded files: <code>com.apple.quarantine</code> on macOS and the Mark of the Web on Windows.</p>
+
+<h2>Download settings</h2>
+<table>
+<thead><tr><th>Setting</th><th>Default</th><th>Key</th></tr></thead>
+<tbody>
+<tr><td>Download folder</td><td>Your system Downloads folder</td><td><code>general.downloads_dir</code></td></tr>
+<tr><td>Ask where to save each file</td><td>Off</td><td><code>general.ask_where_to_save</code></td></tr>
+</tbody>
+</table>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave settings set general.downloads_dir "~/Downloads/web"
+$ orbweave settings set general.ask_where_to_save true</code></pre>
+<p>If a file with the same name already exists, orbweave adds a number rather than overwriting it.</p>
+
+<h2>Agent downloads</h2>
+<p>Files that agents download never land loose in your Downloads folder. Each agent task gets its own folder, by default <code>~/Downloads/orbweave-agents/&lt;agent&gt;/&lt;task&gt;/</code>, and the agent gets the file's path, size, type and SHA-256 hash back when the download finishes.</p>
+<ul>
+<li>An action that starts a download says so in its result, for example <code>download d3 started "report.csv"</code>, and <code>download_wait</code> returns when it completes.</li>
+<li>Executables and archives, and anything over 500 MB, need your approval before the agent can keep them.</li>
+<li>Agent downloads appear in your downloads panel with the agent's badge, so you always know where a file came from.</li>
+</ul>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave click @e12 --tab t7
+ok click @e12 native 38ms
+download d3 started "invoices-2026-12.csv"
+$ orbweave download wait --match "*.csv"
+d3 done ~/Downloads/orbweave-agents/claude-code-2/invoices/invoices-2026-12.csv 18 KB text/csv sha256:9f2c...</code></pre>
+<p>See <a href="/docs/agents/recipes/">agent recipes</a> for complete examples.</p>
+
+<h2>History</h2>
+<p>orbweave records a visit each time a page finishes loading or a single-page app changes its URL, with the title, URL, time and Space. History is stored per Space, in orbweave's data folder, and is never sent anywhere.</p>
+<ul>
+<li><strong>Per Space:</strong> a Space's history is its own. The command bar, the history page and agents see only the history of Spaces they are looking at. Ephemeral Spaces record no history.</li>
+<li><strong>Search:</strong> the command bar searches history as you type, matching every word in titles and URLs and ranking by recency and frequency. The history page (<kbd>Cmd+Y</kbd>, <kbd>Ctrl+H</kbd>) adds filters by date, site and Space.</li>
+<li><strong>Kept until you clear it:</strong> history has no expiry by default. It is included in <a href="/docs/backups/">backups</a> if you choose.</li>
+</ul>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave history search "webkit snapshot" --space work --since 30d --limit 3
+2026-12-21 14:02  "Taking snapshots · Docs"   docs.example.com/webkit/snapshot
+2026-12-18 09:47  "Snapshot API notes"        notes.example.com/snapshots
+2026-12-02 17:30  "WebKit snapshot bug #88"   tracker.example.com/acme/88</code></pre>
+
+<h2>Clearing browsing data</h2>
+<p>Open <strong>Clear Browsing Data</strong> from the command bar, the Library or a Space's settings. You choose a time range, which Spaces, and what to clear.</p>
+<table>
+<thead><tr><th>Data type</th><th>What is removed</th></tr></thead>
+<tbody>
+<tr><td>History</td><td>Visits in the range, from the chosen Spaces</td></tr>
+<tr><td>Cookies and site data</td><td>Cookies, local storage, IndexedDB and service workers in the chosen Spaces, through the engine's own data store APIs. You are signed out of affected sites</td></tr>
+<tr><td>Cache</td><td>Cached files and images; sites stay signed in</td></tr>
+<tr><td>Downloads list</td><td>Entries in the panel; files stay on disk</td></tr>
+<tr><td>Site permissions and zoom</td><td>Your remembered decisions for sites in the chosen Spaces</td></tr>
+<tr><td>Archive</td><td>Archived tabs in the range</td></tr>
+</tbody>
+</table>
+<p>Ranges are the last hour, the last day, the last 7 days, the last 4 weeks, or everything. You can also forget one site: <strong>Forget This Site</strong> in the site settings panel removes its history, cookies, storage and permissions from the current Space.</p>
+<p>To clear history automatically, turn on <code>privacy.clear_history_on_exit</code>, or stop recording with <code>privacy.record_history</code>. For anything you never want written down, use an ephemeral Space.</p>
+<pre data-lang="sh" data-title="Terminal"><code># clear the last hour of history in Work
+$ orbweave history clear --space work --since 1h
+
+# clear cookies and site data for one Space, everything
+$ orbweave data clear --space research --types cookies,storage
+
+# forget one site in the current Space
+$ orbweave site data clear example.com</code></pre>
+<p>Clearing is permanent. If you might want it back, take a <a href="/docs/backups/">backup</a> first.</p>
+
+<h2>CLI and MCP equivalents</h2>
+<table>
+<thead><tr><th>Action</th><th>CLI</th><th>MCP tool</th></tr></thead>
+<tbody>
+<tr><td>List downloads</td><td><code>orbweave downloads list [--since 1d] [--state done]</code></td><td><code>downloads_list</code></td></tr>
+<tr><td>Wait for a download</td><td><code>orbweave download wait --match "*.pdf"</code></td><td><code>download_wait</code></td></tr>
+<tr><td>Cancel a download</td><td><code>orbweave download cancel d3</code></td><td><code>download_cancel</code></td></tr>
+<tr><td>Clear the downloads list</td><td><code>orbweave downloads clear</code></td><td><code>downloads_clear</code></td></tr>
+<tr><td>Search history</td><td><code>orbweave history search "query" [--space work] [--since 7d]</code></td><td><code>history_search</code></td></tr>
+<tr><td>Delete history</td><td><code>orbweave history clear --since 1h</code>, or <code>--url</code> for one page</td><td><code>history_clear</code></td></tr>
+<tr><td>Clear Space data</td><td><code>orbweave data clear --space research --types cookies,storage,cache</code></td><td><code>data_clear</code></td></tr>
+<tr><td>Clear one site's data</td><td><code>orbweave site data clear example.com</code></td><td><code>site_data_clear</code></td></tr>
+</tbody>
+</table>
+<p>Agents can list and wait for their own downloads and search history in Spaces they can access. Clearing history or site data outside an ephemeral Space needs your approval, because it changes your data, not the agent's.</p>
+
+<h2>Related</h2>
+<div class="cards">
+<a class="card" href="/docs/privacy/"><b>Privacy</b><span>History settings and where data lives.</span></a>
+<a class="card" href="/docs/command-bar/"><b>Command bar</b><span>Search history, tabs and the archive together.</span></a>
+<a class="card" href="/docs/backups/"><b>Backups</b><span>Keep history and settings safe before you clear.</span></a>
+</div>

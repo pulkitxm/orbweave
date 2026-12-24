@@ -1,0 +1,129 @@
+title: Sessions and sign-in vault
+description: How orbweave keeps logins per Space and stores passwords, passkeys and 2FA codes in the OS keychain, so agents can sign in without ever seeing a secret.
+status: planned
+---
+<p>orbweave keeps two kinds of sign-in state apart. <strong>Sessions</strong> are the cookies and site storage a website leaves behind after you log in, kept separately for each Space by the OS web engine. The <strong>vault</strong> holds the secrets you log in with: passwords, one-time code seeds and, where the OS allows it, passkeys. Sessions let you and your agents stay logged in. The vault lets orbweave log you back in when a session expires, without handing any secret to an agent.</p>
+
+<div class="callout"><p>orbweave is in development. This page describes the design for the first release. Nothing here ships yet; see <a href="/docs/status/">project status</a>.</p></div>
+
+<h2>Logged-in sessions per Space</h2>
+<p>Every Space has its own data store in the system web engine. Cookies, localStorage, IndexedDB and service workers in one Space are invisible to every other Space, so you can be logged in to two GitHub accounts, one in <code>work</code> and one in <code>home</code>, at the same time.</p>
+<table>
+<thead><tr><th>OS</th><th>How a Space gets its own store</th></tr></thead>
+<tbody>
+<tr><td>macOS 26+</td><td>A persistent <code>WKWebsiteDataStore</code> created with <code>dataStoreForIdentifier:</code>, one UUID per Space.</td></tr>
+<tr><td>Windows 11</td><td>One WebView2 environment with one named profile per Space. Each profile has its own cookie jar, storage, cache and permissions.</td></tr>
+<tr><td>Linux</td><td>One <code>WebKitNetworkSession</code> per Space, with cookies stored persistently in a SQLite file inside that Space's data folder.</td></tr>
+</tbody>
+</table>
+<p>Because each store belongs to a Space, the Space is also the unit of trust for agents. An agent working in the <code>work</code> Space opens background tabs that share your work logins and nothing else. Each Space sets whether agents may use it at all:</p>
+<ul>
+<li><code>off</code>: the Space is invisible to agents.</li>
+<li><code>read_only</code>: agents may read, snapshot and screenshot, but not type, click or navigate away from the site.</li>
+<li><code>full</code>: agents may act, subject to approval prompts for sensitive actions.</li>
+</ul>
+<p>Cookie <em>values</em> are session credentials, so agents see cookie names and metadata only. Reading values needs the <code>cookies:read</code> grant, which is off by default for every Space that is not ephemeral, and every read is written to the audit log. See <a href="/docs/agents/safety/">agent safety</a> for access levels and grants.</p>
+
+<h2>What the vault stores</h2>
+<p>A vault entry is tied to an origin (scheme plus registrable domain, such as <code>https://github.com</code>) and belongs to one Space, or to all of them if you choose. It can hold:</p>
+<ul>
+<li>a username and password,</li>
+<li>a TOTP seed for two-factor codes (the six-digit codes from an authenticator app),</li>
+<li>custom secret fields, such as an API token a site asks you to paste,</li>
+<li>later, an agent passkey you create on purpose (see <a href="#passkeys">passkeys</a>).</li>
+</ul>
+<p>Metadata such as the origin, username and "has a 2FA seed" is kept so the sidebar and <code>vault_list</code> can show entries without unlocking anything. Secrets never leave the OS keystore except to be filled into a page.</p>
+
+<h2>Where secrets live: the OS keychain</h2>
+<p>orbweave does not invent its own password store or encryption. Secret storage, randomness and encryption all come from the operating system, which follows the project's <a href="/docs/dependencies/">near-zero dependency policy</a> and means secrets get the same protection as the rest of your OS credentials.</p>
+<table>
+<thead><tr><th>OS</th><th>Keystore</th><th>How the vault uses it</th></tr></thead>
+<tbody>
+<tr><td>macOS</td><td>Keychain (Security framework, <code>SecItem</code> APIs)</td><td>Secrets are stored as generic password items for the orbweave service. Signed release builds use the data protection keychain; entries can require Touch ID or your login password before use.</td></tr>
+<tr><td>Windows</td><td>Credential Manager, protected by DPAPI</td><td>Credential Manager holds a 32-byte vault master key (its blob limit is 2,560 bytes, too small for the whole vault). Vault records are sealed with AES-256-GCM through CNG using that key. If a policy blocks generic credentials, the key is protected with DPAPI directly.</td></tr>
+<tr><td>Linux</td><td>Secret Service over D-Bus (GNOME Keyring, KWallet, KeePassXC)</td><td>Items are created with a standard schema, so tools like <code>secret-tool</code> can see them. Inside Flatpak the Secret portal provides a per-app master secret instead.</td></tr>
+</tbody>
+</table>
+<p>DPAPI and Secret Service protect secrets from other users on the machine and from someone who steals the disk. Like every OS keystore, they do not protect against malware running as you. That limit is the same for every browser that uses them.</p>
+<div class="callout warn"><p>Headless Linux machines and containers often have no Secret Service. There, orbweave falls back to a key file readable only by your user (mode 0600) and shows a warning, or, in containers, takes the vault key from a Docker secret or environment variable. See <a href="/docs/agents/headless/">headless mode</a>.</p></div>
+
+<h2>Autofill for people</h2>
+<p>When you browse, the vault works like the password manager you expect:</p>
+<ul>
+<li>On a login form, a key button appears in the field. Pick an entry to fill the username and password.</li>
+<li>After you submit a new login, orbweave offers to save it to the current Space's vault.</li>
+<li>On a two-factor screen, orbweave fills the current TOTP code if the entry has a seed. Codes are computed locally (RFC 6238) using the OS's HMAC, with no network call.</li>
+<li>Split code inputs, one box per digit, are filled as if you typed into the first box.</li>
+</ul>
+<p>Every fill checks that the page's top-level origin and the frame's origin both match the entry. A lookalike domain such as <code>github.com.example.net</code> gets nothing, which is free protection against phishing. Single sign-on domains that legitimately host your login (for example an identity provider) can be added to an entry's allowlist.</p>
+<p>Every action here is also a <a href="/docs/command-bar/">command bar</a> entry and a CLI command, because orbweave defines each human action once in the command registry.</p>
+<pre data-lang="sh" data-title="Terminal"><code># list entries; secrets are never printed
+$ orbweave vault list --origin github.com
+c3 github.com ada@example.com totp</code></pre>
+
+<h2>How agents sign in with auth_login</h2>
+<p>Agents never type passwords. They ask the browser to sign in, and the browser does the work inside the page's isolated agent world. The <code>auth_login</code> tool (in the default <code>core</code> MCP profile) handles the whole flow:</p>
+<ol class="steps">
+<li>Find the login form, including two-step "username, then password" flows and "Continue with email" buttons.</li>
+<li>Pick the vault entry for the tab's origin (or the one the agent names), after checking the agent has the <code>vault:use</code> grant for this Space.</li>
+<li>Ask you for approval if this agent has not used this entry before.</li>
+<li>Fill the username, advance, fill the password and submit.</li>
+<li>Detect what comes next: an account page, a 2FA form (filled with the TOTP code if there is a seed), a CAPTCHA, or an error.</li>
+<li>Return a state to the agent, never a secret.</li>
+</ol>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave open https://github.com/login --space work --bg
+t7 "Sign in to GitHub · GitHub"
+$ orbweave auth login --tab t7 --credential auto
+logged_in github.com as ada@example.com (totp filled)</code></pre>
+<p>The possible states are <code>logged_in</code>, <code>needs_2fa</code> (with the kind: SMS, email, push or app), <code>captcha</code>, <code>wrong_credentials</code> and <code>needs_human</code> with a reason. orbweave never solves CAPTCHAs. When one appears, or the site sends a push or SMS code, the agent gets <code>captcha</code> or <code>needs_human</code> and should call <code>handoff</code>, which shows you the tab with a short banner and waits until you click Done. Because agent tabs run in your real browser with your history and cookies, CAPTCHAs appear much less often than in a fresh headless Chromium.</p>
+<p>For finer control, <code>vault_fill</code> fills one field (username, password, TOTP or a custom field) into a target such as <code>label:Password</code>, and returns only <code>filled</code>. <code>form_fill</code> refuses secret fields unless the value is a vault reference such as <code>vault:github.com/password</code>.</p>
+
+<h3>Redaction: secrets never reach the agent</h3>
+<p>Every secret filled into a tab joins that tab's redaction set. Before any output leaves the browser (snapshot values, page text and markdown, network bodies, console logs, traces), orbweave scans it for those secrets, including URL-encoded and base64 forms, and replaces them with a marker like <code>[vault:github.com/password]</code>. Password inputs always appear as <code>value=•••</code> in snapshots, and recordings skip frames while a secret field is focused.</p>
+
+<h2>Approval prompts</h2>
+<p>The first time an agent wants to use a vault entry, orbweave shows a native prompt: <em>"Claude Code wants to sign in to github.com as ada@example.com."</em> You choose:</p>
+<table>
+<thead><tr><th>Choice</th><th>Effect</th></tr></thead>
+<tbody>
+<tr><td>Allow once</td><td>This sign-in only.</td></tr>
+<tr><td>Allow for this task</td><td>Until the agent's session ends.</td></tr>
+<tr><td>Always allow this agent</td><td>Remembered for this entry and this agent identity.</td></tr>
+<tr><td>Deny</td><td>The agent gets <code>denied_by_policy</code>.</td></tr>
+</tbody>
+</table>
+<p>While the prompt is open, the agent's call returns <code>approval_required</code> with an id, and the agent waits with <code>approval_wait</code>. You can make an entry stricter, for example "ask every time", and on Windows a "ask every time" entry can require Windows Hello before the secret is read. Banking and payment domains default to asking every time.</p>
+
+<h2 id="passkeys">Passkeys, where the OS allows</h2>
+<p>Passkeys are bound to a platform authenticator (Touch ID, Windows Hello, a security key) and need you to be present. That makes them a human step by design:</p>
+<ul>
+<li><strong>macOS.</strong> Platform passkeys in a third-party browser need a browser passkey entitlement from Apple. Where the engine and that entitlement allow it, the system sheet appears for you. Your passkeys stay in iCloud Keychain or Passwords, not in the orbweave vault.</li>
+<li><strong>Windows.</strong> Passkey requests go to the OS authenticator through the engine. They stay in Windows Hello or your security key.</li>
+<li><strong>Linux.</strong> WebKitGTK has no platform authenticator, so platform passkeys are not available. Use a password plus TOTP, or a hardware key where the site supports it.</li>
+</ul>
+<p>When an agent meets a passkey prompt, it gets <code>needs_human</code> and hands the tab to you. A later release may add <em>agent passkeys</em>: a software authenticator whose keys live in the vault, created by you for agent use on sites that accept software authenticators. It is not part of the first release.</p>
+
+<h2>Importing passwords</h2>
+<p>orbweave does not read saved passwords or cookies out of other browsers' profiles. Those stores are encrypted with keys tied to the other browser (Chrome Safe Storage in the macOS Keychain, DPAPI and app-bound encryption on Windows), so reading them is fragile and would look alarming. Instead, export a CSV from Chrome, Safari or Firefox, or from 1Password or Bitwarden, and import that file. Third-party apps cannot read Apple Passwords entries directly, so on macOS export a CSV from the Passwords app. Bookmarks, history and Arc Spaces have their own <a href="/docs/import/">importer</a>.</p>
+
+<h2>What is eligible for backup, and why</h2>
+<p>Sessions and the vault are treated differently by <a href="/docs/backups/">backups</a>:</p>
+<table>
+<thead><tr><th>Data</th><th>In backups?</th><th>Why</th></tr></thead>
+<tbody>
+<tr><td>Cookies per Space, including HttpOnly and session cookies</td><td class="part">Opt-in, always encrypted</td><td>They are what keeps you logged in, so restoring them saves signing in again. They are credentials, so a bundle that contains them is always sealed.</td></tr>
+<tr><td>Site storage (localStorage, IndexedDB) per Space</td><td class="part">Opt-in, always encrypted</td><td>Copied from the Space's data folder while the Space is closed. Restorable on the same OS only.</td></tr>
+<tr><td>Vault entries: passwords, TOTP seeds, custom secrets</td><td class="no">Never</td><td>They are long-lived and far more valuable than a session. They stay where the OS protects them, bound to your account and device, rather than in files that travel to cloud folders or GitHub.</td></tr>
+<tr><td>Passkeys</td><td class="no">Never</td><td>They belong to the OS authenticator and cannot be exported by apps.</td></tr>
+<tr><td>The backup encryption key</td><td class="no">Never</td><td>A backup cannot contain its own key.</td></tr>
+</tbody>
+</table>
+<p>To move your vault to a new machine, export it as a CSV from the vault settings and import it there, then delete the CSV. Restored cookies work "where sites allow it": some sites bind a session to an IP address, device or browser fingerprint and will ask you to log in again, which is when <code>auth_login</code> and the vault take over.</p>
+
+<h2>Related</h2>
+<div class="cards">
+<a class="card" href="/docs/agents/forms-sign-in/"><b>Forms and sign-in</b><span>Agent tools for forms, vault fills and 2FA.</span></a>
+<a class="card" href="/docs/agents/safety/"><b>Agent safety</b><span>Access levels, grants, approvals and the kill switch.</span></a>
+<a class="card" href="/docs/spaces/"><b>Spaces</b><span>Separate cookies, storage and theme per Space.</span></a>
+<a class="card" href="/docs/backups/"><b>Backups</b><span>What a backup bundle contains and how it is sealed.</span></a>
+</div>

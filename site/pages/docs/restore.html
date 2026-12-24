@@ -1,0 +1,111 @@
+title: Restore from a backup
+description: Restore the whole orbweave browser or a single Space from a folder, cloud drive or GitHub, with staging, validation, undo, and notes on new machines and other OSes.
+status: planned
+---
+<p>A restore takes a <a href="/docs/backups/">backup bundle</a> from any target and brings back either the whole browser or one Space. orbweave stages and validates the bundle before it changes anything, and takes a pre-restore backup first, so every restore can be undone.</p>
+
+<div class="callout"><p>Restore is planned for the first release and is not available yet. This page describes the intended behavior.</p></div>
+
+<h2>Whole browser or one Space</h2>
+<table>
+<thead><tr><th></th><th>Whole browser</th><th>One Space</th></tr></thead>
+<tbody>
+<tr><td>Settings, shortcuts, search engines</td><td class="yes">Replaced</td><td class="no">Kept as they are</td></tr>
+<tr><td>Spaces, favorites, pinned tabs, folders</td><td class="yes">All Spaces replaced</td><td class="yes">That Space only</td></tr>
+<tr><td>History and site permissions</td><td class="yes">Replaced</td><td class="yes">That Space's entries</td></tr>
+<tr><td>Cookies (if in the bundle)</td><td class="yes">Every Space</td><td class="yes">That Space</td></tr>
+<tr><td>Website data (if in the bundle)</td><td class="yes">Every Space, same OS only</td><td class="yes">That Space, same OS only</td></tr>
+<tr><td>Other Spaces</td><td>Removed if not in the bundle</td><td>Untouched</td></tr>
+</tbody>
+</table>
+<p>Restoring one Space is the common case: you broke your <code>work</code> layout, or want yesterday's logins back for one Space, and the rest of the browser should stay as it is. A Space can also be restored as a <em>new</em> Space next to the current one, so you can compare before you switch.</p>
+
+<h2>Restore from any target</h2>
+<pre data-lang="sh" data-title="Terminal"><code># see what is available
+$ orbweave backup list --target icloud
+$ orbweave backup list --target github
+$ orbweave backup list --all-devices
+
+# whole browser, newest backup on a target
+$ orbweave backup restore latest --from icloud
+
+# one Space from a specific backup
+$ orbweave backup restore b_20261224T0300Z --from github --space work
+
+# the same Space, as a new Space called "work (restored)"
+$ orbweave backup restore b_20261224T0300Z --space work --as-new
+
+# a bundle file you copied by hand
+$ orbweave backup restore ~/Downloads/b_20261224T0300Z.owb
+
+# show what would change, without changing anything
+$ orbweave backup restore latest --from icloud --dry-run</code></pre>
+<p>Agents can call the same operation as the MCP tool <code>backup_restore</code>. Restore is an admin action, so the call returns <code>approval_required</code> and nothing happens until you approve it in the browser. In the app, Settings, then Backups, then Restore shows the same list with a preview of each bundle's Spaces.</p>
+
+<h2>Staging and validation</h2>
+<p>Nothing in your profile changes until the whole bundle has been checked:</p>
+<ol class="steps">
+<li><strong>Fetch.</strong> The bundle is copied or downloaded into a private staging folder inside the orbweave data folder. For cloud folders, only this one bundle is downloaded.</li>
+<li><strong>Read the header.</strong> orbweave checks the magic, format version, source OS, compressor and cipher, and stops early with a clear message if this machine cannot open it.</li>
+<li><strong>Decrypt.</strong> The key comes from the keychain, your recovery code or your backup password. A wrong key or a tampered file fails here, before any entry is used.</li>
+<li><strong>Verify.</strong> Every entry's SHA-256 must match the manifest, and every JSON entry must parse and pass schema checks for its format version.</li>
+<li><strong>Pre-restore backup.</strong> orbweave backs up the current state of everything the restore will touch, kept for 30 days.</li>
+<li><strong>Apply.</strong> Files are written beside the live ones and swapped in with atomic renames. Cookies are written through the OS cookie API into the Space's store. If any step fails, the swap is rolled back.</li>
+<li><strong>Clean up.</strong> The staging folder is deleted, decrypted data included.</li>
+</ol>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave backup restore b_20261224T0300Z --from github --space work
+fetch    b_20261224T0300Z.owb 2.1 MB
+header   OWB1 v1 macos lzfse aea
+decrypt  ok (keychain)
+verify   14 entries ok
+backup   pre-restore b_20261224T1012Z-pre
+apply    Space work: layout, history, permissions, 412 cookies, site data
+ok restore work from b_20261224T0300Z (undo: orbweave backup restore b_20261224T1012Z-pre)</code></pre>
+
+<h2>What happens to open tabs</h2>
+<ul>
+<li><strong>One Space.</strong> The Space's open tabs are closed, its web views are released, and then the restore runs. Website data can only be written into a store that no web view is using, which is why the Space has to close. When the restore finishes, the restored tabs come back <em>lazy</em>: each loads only when you open it.</li>
+<li><strong>Whole browser.</strong> orbweave closes its windows, restores, and reopens with the restored Spaces and tabs.</li>
+<li><strong>Agent tabs.</strong> Agents working in an affected Space get <code>navigation_failed</code> for their tabs and should open new ones. orbweave asks you before restoring while an agent is active in that Space.</li>
+<li><strong>Merge or replace cookies.</strong> By default restored cookies are merged with the current ones, matched by domain, path and name. Add <code>--replace</code> to clear the Space's cookies and site data first.</li>
+</ul>
+<div class="callout warn"><p>Restored cookies log you back in where sites allow it. Some sites tie a session to an IP address, device or browser fingerprint and will ask you to sign in again. The <a href="/docs/sessions-vault/">vault</a> makes that quick, and passwords were never in the backup anyway.</p></div>
+
+<h2>Moving to a new machine</h2>
+<ol class="steps">
+<li>Install orbweave on the new machine (packages ship with the first release; see <a href="/docs/install/">install</a>).</li>
+<li>Make the target reachable: sign in to your cloud provider and let it sync the <code>orbweave</code> folder, run <code>gh auth login</code> for GitHub, or copy a bundle file over.</li>
+<li>Add the target: <code>orbweave backup target add icloud</code>, or <code>orbweave backup target add github --repo ada/orbweave-backup</code>.</li>
+<li>Run <code>orbweave backup list --all-devices</code> and choose the old machine's newest bundle.</li>
+<li>Restore it. Because the new machine's keychain does not have the old backup key, orbweave asks for the recovery code or the backup password.</li>
+<li>Import your vault from the CSV you exported on the old machine, then delete the CSV.</li>
+<li>Set up a schedule on the new machine. It becomes a new device in the target folder, and the old machine's bundles stay where they are.</li>
+</ol>
+
+<h2>Cross-OS restore</h2>
+<p>A backup has a portable layer and an OS-specific layer:</p>
+<table>
+<thead><tr><th>Data</th><th>Same OS</th><th>Another OS</th></tr></thead>
+<tbody>
+<tr><td>Settings, Spaces, favorites, pinned tabs, folders</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
+<tr><td>History and site permissions</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
+<tr><td>Cookies</td><td class="yes">Yes</td><td class="yes">Yes, through the target engine's cookie API</td></tr>
+<tr><td>Website data (localStorage, IndexedDB, service workers)</td><td class="yes">Yes</td><td class="no">No: each engine has its own on-disk format</td></tr>
+<tr><td>Keyboard shortcuts</td><td class="yes">Yes</td><td class="part">Mapped: Cmd on macOS becomes Ctrl on Windows and Linux</td></tr>
+<tr><td>Vault secrets</td><td colspan="2">Never in a backup. Move them with a CSV export.</td></tr>
+</tbody>
+</table>
+<p>On Windows, website data is best restored on the same machine and user account. WebView2 protects stored cookie values with a key wrapped by DPAPI for that user, so a data folder copied to another machine is likely to come back logged out even though localStorage and IndexedDB survive. Cookies from the portable layer cover that case.</p>
+<div class="callout"><p>Open design question: bundles are sealed with each OS's own crypto, and those APIs do not share a single file format (Apple Encrypted Archive is macOS only, and macOS has no public AES-GCM in CommonCrypto). Cross-OS restore therefore needs a portable bundle that every OS can open with its own crypto APIs. The format for that portable bundle is not settled yet, so cross-OS restore may arrive after same-OS restore.</p></div>
+
+<h2>Undo a restore</h2>
+<p>Every restore prints the id of its pre-restore backup. Restoring that id puts things back as they were:</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave backup restore b_20261224T1012Z-pre</code></pre>
+
+<h2>Related</h2>
+<div class="cards">
+<a class="card" href="/docs/backups/"><b>Backups</b><span>What a bundle contains and how it is sealed.</span></a>
+<a class="card" href="/docs/cloud-backups/"><b>Cloud backups</b><span>Folders, detection and several machines.</span></a>
+<a class="card" href="/docs/github-backups/"><b>GitHub backups</b><span>Restore from a release asset in a private repo.</span></a>
+<a class="card" href="/docs/import/"><b>Import</b><span>Bring bookmarks, history and Arc Spaces from other browsers.</span></a>
+</div>

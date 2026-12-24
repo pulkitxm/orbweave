@@ -1,0 +1,239 @@
+title: Benchmark plan
+description: How orbweave will measure size, startup, idle CPU, memory, energy, tab sleeping, page load and agent speed against other browsers, with v1 targets and CI ceilings.
+---
+<p>Every performance claim orbweave makes ("tiny", "light", "fast for agents", "parallel without disturbing you") gets a reproducible benchmark, a target number and a CI gate. This page is the plan: how measurements are taken, what is measured, the v1 targets, and how you will be able to reproduce the results.</p>
+
+<div class="callout warn"><p><strong>No results yet.</strong> orbweave is not released, so nothing on this page is a measurement. Every number below is a <strong>target</strong> (what v1 aims for) or a <strong>ceiling</strong> (the initial budget that fails CI). Results will be published with the first builds.</p></div>
+
+<h2>Principles</h2>
+<ol>
+<li><strong>Measure what ships.</strong> Benchmarks run the release binary built with the release profile. Bench instrumentation is a runtime flag that costs nothing when off, not a separate build.</li>
+<li><strong>Count every process.</strong> Memory, CPU and energy cover the whole process set the browser causes to exist, including every WebKit or WebView2 helper. A number for "our process only" is never a headline.</li>
+<li><strong>Same machine, same run, interleaved.</strong> Competitors run on the same machine in the same session, in randomized interleaved order, with the same window size and the same pages.</li>
+<li><strong>Competitor-relative.</strong> Many targets are ratios against another browser measured in the same run, such as "at most 0.8x Safari", so OS and hardware drift cancel out.</li>
+<li><strong>Deterministic first.</strong> Gated numbers come from a locally served, recorded page corpus. Live sites are measured for realism, never gated.</li>
+<li><strong>Medians and tails.</strong> Median and p95 (p99 for latency with enough samples), with bootstrap confidence intervals and the measured noise floor of the machine.</li>
+<li><strong>Engine results are labelled.</strong> Speedometer, JetStream and MotionMark mostly measure the system engine. They are tracked to catch orbweave's own overhead, not to claim engine wins.</li>
+<li><strong>CI gates.</strong> Regressions fail builds, with thresholds that are never tighter than twice the machine's measured noise.</li>
+<li><strong>No real user data.</strong> Every run uses a fresh synthetic profile. Logged-in scenarios use synthetic accounts on locally hosted apps.</li>
+</ol>
+
+<h2>Reference machines</h2>
+<p>Gated numbers come only from dedicated bare-metal machines. Hosted CI runners are virtual machines with noisy neighbours, so they gate only deterministic metrics such as sizes, instruction counts and token counts.</p>
+<table>
+<thead><tr><th>Id</th><th>Machine</th><th>OS and engine</th><th>Role</th></tr></thead>
+<tbody>
+<tr><td><code>mac-ref</code></td><td>Mac mini, Apple silicon (M4, 16 GB), wired network, one display at fixed scale</td><td>Latest macOS, WKWebView</td><td>Primary reference, nightly gates, competitor runs</td></tr>
+<tr><td><code>mac-laptop</code></td><td>MacBook Air, Apple silicon, 16 GB</td><td>Latest macOS</td><td>Energy and battery rundown</td></tr>
+<tr><td><code>linux-ref</code></td><td>Intel or AMD desktop with RAPL energy counters, 16 GB</td><td>Ubuntu LTS, distribution WebKitGTK, X11 and Wayland sessions</td><td>Nightly gates, energy, instruction counts</td></tr>
+<tr><td><code>win-ref</code></td><td>Intel or AMD desktop, 16 GB, bare metal</td><td>Windows 11, WebView2 Evergreen (version recorded)</td><td>Nightly gates</td></tr>
+<tr><td><code>gh-hosted</code></td><td>GitHub-hosted macOS, Ubuntu and Windows runners</td><td>As provided</td><td>Per pull request deterministic gates only</td></tr>
+</tbody>
+</table>
+<p>Before any gated run, a preflight checks power, load, thermal state, display configuration and that no other browser is running, and refuses to produce results if a check fails. The preflight result is stored with every result file, along with versions of the OS, engine, competitors and toolchain.</p>
+
+<h2>What is measured</h2>
+<table>
+<thead><tr><th>Family</th><th>Examples</th><th>How</th></tr></thead>
+<tbody>
+<tr><td>Size</td><td>Stripped binary, app bundle, every distributed artifact, installed size per channel</td><td>Bytes per target, with size attribution per crate on every nightly</td></tr>
+<tr><td>Startup</td><td>Cold, warm, warm with 10 and 500 restored tabs, CLI start, CLI round trip, MCP connect</td><td>Milestone log inside the app plus a beacon page that reports first paint</td></tr>
+<tr><td>Idle</td><td>CPU and wakeups with a blank window focused, covered and minimized; 10 typical pages; 50 tabs with 40 asleep; agent server listening</td><td>10 minutes after a settle, sampled every second, per process and summed</td></tr>
+<tr><td>Memory</td><td>1, 10 and 50 tabs; 5 Spaces; 8 agent tabs; an 8 hour soak</td><td>macOS physical footprint, Linux PSS, Windows private working set, summed over every attributed process</td></tr>
+<tr><td>Energy</td><td>Idle, a scripted browse loop, video playback, 4 background agents, battery rundown</td><td><code>powermetrics</code> on macOS, RAPL on Linux, minus an idle baseline</td></tr>
+<tr><td>Interaction</td><td>Tab switch (awake, across Spaces, asleep), command bar open and query, sidebar scroll with 500 tabs</td><td>Input to painted frame</td></tr>
+<tr><td>Tab sleeping</td><td>Memory reclaimed, residual cost per sleeping tab, time to reclaim, restore fidelity, policy correctness</td><td>Force tabs to sleep and compare against a one-tab baseline</td></tr>
+<tr><td>Page load and engine</td><td>A 50-page recorded corpus; Speedometer 3.1, JetStream, MotionMark</td><td>Replayed locally over TLS; compared with the same-engine browser</td></tr>
+<tr><td>Agent</td><td>Per-command latency, parallel throughput, snapshot tokens and coverage, tool definition tokens, end-to-end task success</td><td>Same pages and tasks through orbweave, Playwright MCP, agent-browser and Chrome DevTools MCP</td></tr>
+</tbody>
+</table>
+<p>Two agent metrics guard the promise that agents never disturb you: <code>par.user_disturbance</code> measures frame times and input latency in your visible tab while agents run (and counts focus steals, which must be zero), and <code>par.bg_liveness</code> measures timer and animation rates inside background agent tabs.</p>
+
+<h2>v1 targets and ceilings</h2>
+<p>These are the initial targets on the reference machines, to be revised after the first month of real data. Relative targets are measured on the same machine in the same run.</p>
+
+<h3>Size</h3>
+<table>
+<thead><tr><th>Metric</th><th>Target</th><th>Ceiling</th></tr></thead>
+<tbody>
+<tr><td>macOS arm64 stripped binary</td><td>6 MB</td><td>10 MB</td></tr>
+<tr><td>macOS universal <code>.app</code></td><td>14 MB</td><td>22 MB</td></tr>
+<tr><td>macOS <code>.dmg</code> or tar.gz</td><td>6 MB</td><td>10 MB</td></tr>
+<tr><td>Windows x64 <code>.exe</code></td><td>7 MB</td><td>12 MB</td></tr>
+<tr><td>Windows installer or zip</td><td>5 MB</td><td>9 MB</td></tr>
+<tr><td>Linux x64 binary (excluding WebKitGTK)</td><td>7 MB</td><td>12 MB</td></tr>
+<tr><td><code>.deb</code>, AUR <code>-bin</code> tarball</td><td>4 MB</td><td>7 MB</td></tr>
+<tr><td>npm package tarball (binary fetched per platform)</td><td>20 KB</td><td>100 KB</td></tr>
+<tr><td>PyPI wheel per platform</td><td>7 MB</td><td>12 MB</td></tr>
+<tr><td>Docker image (compressed, includes WebKitGTK and Xvfb)</td><td>150 MB</td><td>250 MB</td></tr>
+</tbody>
+</table>
+<p>For context, Chromium-based browsers ship hundreds of megabytes; the aim is a download at least 50x smaller than Chrome, Edge or Arc.</p>
+
+<h3>Startup (warm, <code>mac-ref</code>)</h3>
+<table>
+<thead><tr><th>Metric</th><th>Target</th><th>Ceiling</th><th>Relative target</th></tr></thead>
+<tbody>
+<tr><td>Process to <code>main</code></td><td>10 ms</td><td>25 ms</td><td></td></tr>
+<tr><td>Chrome first paint</td><td>100 ms</td><td>200 ms</td><td>Faster than Safari's first window</td></tr>
+<tr><td>New tab page first contentful paint</td><td>200 ms</td><td>350 ms</td><td>At most Safari, at most 0.6x Chrome</td></tr>
+<tr><td>Cold first contentful paint</td><td>450 ms</td><td>800 ms</td><td>At most Safari cold</td></tr>
+<tr><td>500 restored tabs, extra time</td><td>30 ms</td><td>80 ms</td><td></td></tr>
+<tr><td><code>orbweave --version</code></td><td>3 ms</td><td>8 ms</td><td></td></tr>
+<tr><td>CLI round trip to the running browser</td><td>10 ms</td><td>25 ms</td><td></td></tr>
+<tr><td>MCP connect to tool list</td><td>30 ms</td><td>80 ms</td><td>5x faster than Playwright MCP</td></tr>
+</tbody>
+</table>
+<p>Windows: chrome first paint 200 ms (ceiling 400) and first contentful paint 450 ms (ceiling 800), at most Edge's. Linux: first contentful paint 300 ms (ceiling 600), at most GNOME Web's.</p>
+
+<h3>Idle</h3>
+<table>
+<thead><tr><th>Scenario</th><th>Metric</th><th>Target</th><th>Ceiling</th></tr></thead>
+<tbody>
+<tr><td>Blank window, focused</td><td>orbweave process CPU</td><td>0.05%</td><td>0.2%</td></tr>
+<tr><td>Blank window, focused</td><td>orbweave process wakeups per second</td><td>0.5</td><td>2</td></tr>
+<tr><td>Blank window, focused</td><td>Whole tree CPU</td><td>0.2%</td><td>0.5%</td></tr>
+<tr><td>Blank window, focused</td><td>Whole tree wakeups per second</td><td>3</td><td>10</td></tr>
+<tr><td>Blank window, covered or minimized</td><td>Whole tree wakeups per second</td><td>1</td><td>5</td></tr>
+<tr><td>10 typical pages</td><td>Whole tree CPU</td><td>At most Safari's</td><td>1.2x Safari</td></tr>
+<tr><td>Agent server listening, client connected</td><td>Extra wakeups per second</td><td>0</td><td>0.5</td></tr>
+<tr><td>50 tabs, 40 asleep</td><td>Whole tree CPU</td><td>Within 10% of 10 static pages</td><td>1.3x</td></tr>
+</tbody>
+</table>
+
+<h3>Memory</h3>
+<table>
+<thead><tr><th>Scenario</th><th>macOS target / ceiling</th><th>Linux target / ceiling</th><th>Windows target / ceiling</th><th>Relative target</th></tr></thead>
+<tbody>
+<tr><td>One blank tab</td><td>110 / 160 MB</td><td>120 / 180 MB</td><td>150 / 220 MB</td><td>At most 0.8x Safari, 0.4x Chrome</td></tr>
+<tr><td>orbweave process alone, one blank tab</td><td>35 / 55 MB</td><td>35 / 55 MB</td><td>30 / 50 MB</td><td></td></tr>
+<tr><td>10 tabs</td><td>At most Safari</td><td>At most GNOME Web</td><td>At most Edge</td><td>At most 0.6x Chrome</td></tr>
+<tr><td>50 tabs, sleeping on</td><td colspan="3">At most 1.5x our own 10-tab number</td><td>At most 0.5x Chrome, at most Safari</td></tr>
+<tr><td>Each extra Space</td><td>8 / 20 MB</td><td>10 / 25 MB</td><td>15 / 35 MB</td><td></td></tr>
+<tr><td>8 background agent tabs</td><td colspan="3">At most 0.7x Playwright with 8 headed pages</td><td></td></tr>
+<tr><td>8 hour soak growth</td><td colspan="3">Under 5% after the first hour</td><td></td></tr>
+</tbody>
+</table>
+
+<h3>Energy</h3>
+<table>
+<thead><tr><th>Workload</th><th>Target</th></tr></thead>
+<tbody>
+<tr><td>Idle blank window</td><td>At most Safari's energy impact, at most 0.5x Chrome's</td></tr>
+<tr><td>Scripted browse loop</td><td>At most 1.05x Safari, at most 0.75x Chrome</td></tr>
+<tr><td>Video playback</td><td>At most 1.05x Safari, with hardware decode active</td></tr>
+<tr><td>4 background agents</td><td>At most 0.6x Playwright headed Chromium doing the same loop</td></tr>
+<tr><td>Battery rundown</td><td>At least 0.95x Safari's hours</td></tr>
+</tbody>
+</table>
+
+<h3>Interaction</h3>
+<table>
+<thead><tr><th>Metric</th><th>Target p50 / p95</th><th>Ceiling p95</th></tr></thead>
+<tbody>
+<tr><td>Switch to an awake tab, same Space</td><td>8 / 16 ms</td><td>33 ms</td></tr>
+<tr><td>Switch to an awake tab, another Space</td><td>10 / 20 ms</td><td>40 ms</td></tr>
+<tr><td>Switch to a sleeping tab, snapshot shown</td><td>10 / 16 ms</td><td>33 ms</td></tr>
+<tr><td>Switch to a sleeping tab, live content (local page)</td><td>150 / 300 ms</td><td>500 ms</td></tr>
+<tr><td>Command bar open</td><td>16 / 33 ms</td><td>50 ms</td></tr>
+<tr><td>Command bar query over 10,000 history entries</td><td>4 / 8 ms</td><td>16 ms</td></tr>
+<tr><td>Sidebar scroll with 500 tabs, frame time</td><td>8 / 16 ms</td><td>20 ms</td></tr>
+</tbody>
+</table>
+
+<h3>Tab sleeping</h3>
+<table>
+<thead><tr><th>Metric</th><th>Target</th><th>Ceiling</th></tr></thead>
+<tbody>
+<tr><td>Share of a tab's memory reclaimed by sleeping</td><td>At least 0.90</td><td>At least 0.80 (floor)</td></tr>
+<tr><td>Residual cost per sleeping tab</td><td>0.5 MB</td><td>1.5 MB</td></tr>
+<tr><td>Time to reclaim</td><td>3 s</td><td>10 s</td></tr>
+<tr><td>Restore fidelity</td><td>100% URL, at least 95% scroll</td><td>90% scroll (floor)</td></tr>
+</tbody>
+</table>
+
+<h3>Page load and engine</h3>
+<table>
+<thead><tr><th>Metric</th><th>Target</th></tr></thead>
+<tbody>
+<tr><td>Corpus first contentful paint and load, versus the same-engine browser (Safari, Edge, GNOME Web)</td><td>Within 3% (ceiling 5%)</td></tr>
+<tr><td>orbweave's injected scripts, main-thread cost per navigation</td><td>Under 2 ms (ceiling 5 ms)</td></tr>
+<tr><td>Speedometer 3.1, JetStream, MotionMark versus the same-engine browser</td><td>At least 0.98x (floor 0.97x)</td></tr>
+</tbody>
+</table>
+
+<h3>Agent</h3>
+<table>
+<thead><tr><th>Metric</th><th>Target p50 / p95 (over MCP stdio)</th><th>Relative target</th></tr></thead>
+<tbody>
+<tr><td>Snapshot, typical page (about 1,500 nodes)</td><td>25 / 60 ms</td><td>At most 0.5x Playwright MCP</td></tr>
+<tr><td>Snapshot, 20,000 node stress page</td><td>150 / 300 ms</td><td>At most 0.7x Playwright MCP</td></tr>
+<tr><td>Click (no navigation)</td><td>8 / 20 ms</td><td>At most 0.5x Playwright MCP</td></tr>
+<tr><td>Fill (20 characters)</td><td>10 / 25 ms</td><td>At most 0.5x Playwright MCP</td></tr>
+<tr><td>Viewport screenshot, JPEG</td><td>40 / 80 ms</td><td>At most agent-browser</td></tr>
+<tr><td>Viewport screenshot, PNG</td><td>70 / 120 ms</td><td></td></tr>
+<tr><td>CLI overhead over MCP stdio</td><td>5 ms</td><td></td></tr>
+<tr><td>First command, browser already running</td><td>100 ms</td><td>At most 0.2x Playwright MCP, which launches a browser</td></tr>
+<tr><td>Scaling efficiency, 8 agents on 8 or more cores</td><td>At least 0.75</td><td>Better than Playwright with N contexts</td></tr>
+<tr><td>Scaling efficiency, 16 agents</td><td>At least 0.6</td><td></td></tr>
+<tr><td>Your visible tab's frame time p95 with 8 agents running</td><td>At most 1.1x no-agent baseline, zero focus steals</td><td></td></tr>
+<tr><td>Animation frame rate inside agent tabs</td><td>At least 30 Hz when the agent needs rendering</td><td></td></tr>
+<tr><td>Snapshot tokens</td><td colspan="2">At most 0.6x Playwright MCP, at most agent-browser at equal coverage</td></tr>
+<tr><td>Snapshot coverage of interactive elements</td><td colspan="2">At least 0.99</td></tr>
+<tr><td>Tool definition tokens</td><td colspan="2">At most 0.5x Playwright MCP</td></tr>
+<tr><td>Task success on the local task suite</td><td colspan="2">At least Playwright MCP's rate, and at least 85%</td></tr>
+<tr><td>Task time and tokens per task</td><td colspan="2">At most 0.8x and 0.7x Playwright MCP</td></tr>
+</tbody>
+</table>
+<p>Task suites use local synthetic apps with programmatic success checks: shops, CRMs, form-heavy pages, iframes and shadow DOM, cookie banners and dialogs, prompt-injection pages and a mock CAPTCHA. The same model, prompt and task text are used for every tool; only the browser tool changes. Sign-in tasks also check that no vault secret appears in any tool result, log, snapshot or screenshot.</p>
+
+<h2>CI gates</h2>
+<table>
+<thead><tr><th>When</th><th>Where</th><th>What</th></tr></thead>
+<tbody>
+<tr><td>Every pull request</td><td>Hosted runners on all three OSes</td><td>Binary and artifact size, size attribution diff, instruction counts on hot paths, snapshot token counts and coverage, tool definition tokens</td></tr>
+<tr><td>Pull requests labelled <code>bench</code></td><td><code>mac-ref</code></td><td>Warm startup, memory, idle, tab switch and agent latency, A/B against a fresh build of <code>main</code></td></tr>
+<tr><td>Nightly</td><td>All reference machines</td><td>Everything for orbweave alone, with automatic bisect on a regression</td></tr>
+<tr><td>Weekly</td><td>All reference machines</td><td>Competitor comparisons, energy, live sites, task suites, noise calibration</td></tr>
+<tr><td>Release</td><td>All, plus clean virtual machines</td><td>The full suite, install size per channel, cold first launch, an 8 hour soak, battery rundown, and the published report</td></tr>
+</tbody>
+</table>
+<p>A metric fails when it crosses its ceiling, or regresses past its threshold against a baseline built from the last five green nightly runs. Examples: binary size more than 2% or 256 KiB, memory more than 5%, warm startup more than 7%, agent command latency more than 10% at the median. When the OS or engine version changes, the run is marked as an environment change and not gated, so an engine improvement is never credited to orbweave and an engine regression is never blamed on it. Loosening a ceiling needs a labelled pull request and a written reason.</p>
+
+<h2>Competitors measured</h2>
+<table>
+<thead><tr><th>Browser or tool</th><th>macOS</th><th>Windows</th><th>Linux</th><th>Used for</th></tr></thead>
+<tbody>
+<tr><td>Safari</td><td class="yes">Yes</td><td>n/a</td><td>n/a</td><td>Same-engine reference on macOS</td></tr>
+<tr><td>Chrome</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td><td>Browser comparison</td></tr>
+<tr><td>Edge</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td><td>Same-engine reference on Windows</td></tr>
+<tr><td>Firefox</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td><td>Browser comparison</td></tr>
+<tr><td>Arc</td><td>If installed</td><td>If installed</td><td>n/a</td><td>Startup, idle, memory, energy, page load</td></tr>
+<tr><td>Orion</td><td>If installed</td><td>n/a</td><td>n/a</td><td>WebKit reference</td></tr>
+<tr><td>GNOME Web (Epiphany)</td><td>n/a</td><td>n/a</td><td class="yes">Yes</td><td>Same-engine reference on Linux</td></tr>
+<tr><td>Playwright MCP, headed and headless Chromium</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td><td>Agent suites, memory, CPU, energy</td></tr>
+<tr><td>agent-browser</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td><td>Agent suites</td></tr>
+<tr><td>Chrome DevTools MCP</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td><td>Agent latency reference</td></tr>
+</tbody>
+</table>
+<p>Competitor versions are pinned and recorded with every result. Browsers that are not installed are recorded as absent, so the same suite runs on any machine.</p>
+
+<h2>Reproducing the results</h2>
+<p>Once builds exist, the harness lives in the repository and runs on any machine. A short local run needs no administrator rights:</p>
+<pre data-lang="sh" data-title="Terminal"><code># five minute smoke run, orbweave only
+$ cargo run -p bench --release -- quick
+
+# a single suite, for example agent latency
+$ cargo run -p bench --release -- agent</code></pre>
+<p>Gated numbers need a prepared machine (power, thermal and display checks), which the preflight verifies before it records anything. Every result is a JSON file plus a markdown report, with the full environment and all raw samples, so a published number can be traced to the run that produced it. The recorded page corpus and the synthetic task apps are versioned in the repository so anyone can run the same pages.</p>
+
+<h2>Results</h2>
+<p>Results will be published here with the first builds, starting with size and startup on <code>mac-ref</code>, then idle, memory and agent latency against Safari, Chrome and Playwright MCP. Until then, treat every number on this page as a goal, not a fact.</p>
+
+<h2>Related</h2>
+<div class="cards">
+<a class="card" href="/docs/performance/"><b>Performance design</b><span>The design decisions behind these targets.</span></a>
+<a class="card" href="/compare/"><b>Compare</b><span>How orbweave differs from other browsers and tools.</span></a>
+<a class="card" href="/docs/status/"><b>Project status</b><span>What exists today.</span></a>
+<a class="card" href="/roadmap/"><b>Roadmap</b><span>When benchmarks get published.</span></a>
+</div>

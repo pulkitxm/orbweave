@@ -1,0 +1,158 @@
+title: Connect your agent
+description: Connect Claude Code, Codex, Cursor, VS Code, Windsurf, Zed, Goose or Claude Desktop to orbweave over MCP, install the skill, and verify the connection.
+status: planned
+---
+<p>orbweave registers the same server entry everywhere: a stdio MCP server started with <code>orbweave mcp</code>. Only the config file format differs between clients. One command can write all of them for you, or you can add the entry by hand using the snippets on this page.</p>
+
+<div class="callout"><p>Packages ship with the first release, so none of these commands work yet. The config shapes below follow each client's documented format as of late 2026. Client config paths change often; <code>orbweave skills install --mcp</code> keeps the table of paths as data so it can be updated without code changes.</p></div>
+
+<h2>The fastest path: one command for every client</h2>
+<pre data-lang="sh" data-title="Terminal"><code># install orbweave (any channel works, see the install page)
+$ brew install pulkitxm/tap/orbweave
+
+# write the skill and the MCP entry for every agent client found on this machine
+$ orbweave skills install --agent all --mcp</code></pre>
+<p><code>--agent</code> takes <code>claude</code>, <code>codex</code>, <code>cursor</code> or <code>all</code>. <code>--mcp</code> also registers the MCP server, using each client's own command where one exists (<code>claude mcp add</code>, <code>codex mcp add</code>) and a careful file merge otherwise. It only writes to clients it detects, leaves entries you edited alone, and prints a table of what it did.</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave skills install --agent all --mcp
+client          action     what   where
+claude-code     added      mcp    claude mcp add --scope user
+claude-code     added      skill  ~/.claude/skills/orbweave
+codex           added      mcp    ~/.codex/config.toml
+cursor          added      rule   .cursor/rules/orbweave.mdc
+(shared)        added      skill  ~/.agents/skills/orbweave</code></pre>
+
+<h2>What every entry contains</h2>
+<table>
+  <thead><tr><th>Field</th><th>Value</th><th>Why</th></tr></thead>
+  <tbody>
+    <tr><td>Server name</td><td><code>orbweave</code></td><td>Valid in every client's naming rules.</td></tr>
+    <tr><td>Transport</td><td>stdio</td><td>Supported everywhere, needs no token in config files.</td></tr>
+    <tr><td>Command</td><td>Absolute path to the stable launcher, such as <code>/opt/homebrew/bin/orbweave</code></td><td>GUI apps started from the Dock get a minimal <code>PATH</code> on macOS, so a bare name can fail.</td></tr>
+    <tr><td>Args</td><td><code>["mcp"]</code></td><td>Starts the stdio bridge.</td></tr>
+    <tr><td>Startup timeout</td><td>20 seconds where the client has the setting</td><td>The first call may launch the browser in agent-only mode.</td></tr>
+  </tbody>
+</table>
+<p>If orbweave is not running, the first CLI or MCP call launches it with no visible window, just a menu bar or tray indicator. You can open the full UI at any time and see the agent tabs.</p>
+
+<h2>Claude Code</h2>
+<pre data-lang="sh" data-title="Terminal"><code>$ claude mcp add --scope user orbweave -- orbweave mcp
+$ orbweave skills install --agent claude</code></pre>
+<p>The skill lands in <code>~/.claude/skills/orbweave/SKILL.md</code> with reference pages beside it. Because Claude Code has a shell, the skill steers it to the CLI for most work and keeps MCP for clients without one. To share the setup with a team, use project scope, which writes <code>.mcp.json</code> in the repository:</p>
+<pre data-title=".mcp.json"><code>{
+  "mcpServers": {
+    "orbweave": { "command": "orbweave", "args": ["mcp"] }
+  }
+}</code></pre>
+
+<h2>Codex</h2>
+<p>Codex CLI, the Codex IDE extension and the ChatGPT desktop app share <code>~/.codex/config.toml</code>, so one entry covers all three.</p>
+<pre data-title="~/.codex/config.toml"><code>[mcp_servers.orbweave]
+command = "/opt/homebrew/bin/orbweave"
+args = ["mcp"]
+startup_timeout_sec = 20
+tool_timeout_sec = 900</code></pre>
+<p>Raise <code>tool_timeout_sec</code> above the 60 second default, because <code>handoff</code> and <code>ask_human</code> block until you answer. The same entry can be added with <code>codex mcp add orbweave -- orbweave mcp</code>. The skill goes to <code>~/.agents/skills/orbweave/</code>, which Codex and many other agents read.</p>
+
+<h2>Cursor</h2>
+<p>As of late 2026 the Cursor desktop app is branded Grok Build, and it still reads <code>~/.cursor/mcp.json</code> (global) and <code>.cursor/mcp.json</code> (project).</p>
+<pre data-title="~/.cursor/mcp.json"><code>{
+  "mcpServers": {
+    "orbweave": { "type": "stdio", "command": "/opt/homebrew/bin/orbweave", "args": ["mcp"] }
+  }
+}</code></pre>
+<p>For guidance, orbweave writes a project rule at <code>.cursor/rules/orbweave.mdc</code> with <code>alwaysApply: false</code> and a description, so the agent pulls it in for browser tasks only.</p>
+
+<h2>VS Code</h2>
+<p>VS Code's Copilot agent reads the portable Copilot file, which Copilot CLI shares. The older editor-format <code>mcp.json</code> still works but is being phased out.</p>
+<pre data-title="~/.copilot/mcp-config.json"><code>{
+  "mcpServers": {
+    "orbweave": { "type": "stdio", "command": "/opt/homebrew/bin/orbweave", "args": ["mcp"], "tools": ["*"] }
+  }
+}</code></pre>
+<pre data-title=".vscode/mcp.json"><code>{
+  "servers": {
+    "orbweave": { "type": "stdio", "command": "orbweave", "args": ["mcp"] }
+  }
+}</code></pre>
+
+<h2>Windsurf</h2>
+<p>As of late 2026 Windsurf's documentation points to Devin Desktop, which reads <code>~/.config/devin/mcp_config.json</code> and the project file <code>.devin/mcp_config.json</code>. Older Windsurf installs read <code>~/.codeium/windsurf/mcp_config.json</code>. Both use the same shape:</p>
+<pre data-title="mcp_config.json"><code>{
+  "mcpServers": {
+    "orbweave": { "command": "/opt/homebrew/bin/orbweave", "args": ["mcp"] }
+  }
+}</code></pre>
+
+<h2>Zed</h2>
+<p>Zed calls MCP servers context servers. Add the entry to your Zed <code>settings.json</code> or the project's <code>.zed/settings.json</code>:</p>
+<pre data-title="settings.json"><code>{
+  "context_servers": {
+    "orbweave": { "command": "/opt/homebrew/bin/orbweave", "args": ["mcp"], "env": {} }
+  }
+}</code></pre>
+
+<h2>Goose</h2>
+<pre data-title="~/.config/goose/config.yaml"><code>extensions:
+  orbweave:
+    name: orbweave
+    type: stdio
+    cmd: /opt/homebrew/bin/orbweave
+    args: [mcp]
+    envs: {}
+    enabled: true
+    timeout: 300</code></pre>
+<p>For a single session, <code>goose session --with-extension "orbweave mcp"</code> works without editing the file.</p>
+
+<h2>Claude Desktop</h2>
+<p>Claude Desktop reads <code>claude_desktop_config.json</code> from <code>~/Library/Application Support/Claude/</code> on macOS and <code>%APPDATA%\Claude\</code> on Windows. Use an absolute path, then restart the app.</p>
+<pre data-title="claude_desktop_config.json"><code>{
+  "mcpServers": {
+    "orbweave": { "command": "/opt/homebrew/bin/orbweave", "args": ["mcp"] }
+  }
+}</code></pre>
+<p>Claude Desktop has no shell, so it works through tools only. The skill text is available to it as the MCP resource <code>orbweave://skill</code>, and a condensed version is sent as the server's instructions.</p>
+
+<h2>Any other MCP client</h2>
+<p>Every client that speaks MCP over stdio needs the same two fields: command <code>orbweave</code> (absolute path if the client is a GUI app) and args <code>["mcp"]</code>. If orbweave is installed through npm or uv instead, these launchers work as the command:</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ npx -y @pulkitxm/orbweave mcp
+$ uvx orbweave mcp</code></pre>
+<p>Agents that read Agent Skills from <code>~/.agents/skills/</code> or <code>.agents/skills/</code> pick up the shared skill copy automatically.</p>
+
+<h2>HTTP transport with a token</h2>
+<p>For clients that cannot start a process, or to reach orbweave in a container or VM, use MCP Streamable HTTP at <code>http://127.0.0.1:&lt;port&gt;/mcp</code>. The port and the token are discovered from files in the data directory (see <a href="/docs/agents/http-api/">HTTP API</a>). Reference the token through an environment variable instead of writing it into a config file:</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ export ORBWEAVE_TOKEN="$(cat "$ORBWEAVE_DATA_DIR/run/token")"
+$ claude mcp add --transport http --scope user orbweave http://127.0.0.1:7777/mcp --header "Authorization: Bearer $ORBWEAVE_TOKEN"</code></pre>
+<pre data-title="~/.codex/config.toml"><code>[mcp_servers.orbweave]
+url = "http://127.0.0.1:7777/mcp"
+bearer_token_env_var = "ORBWEAVE_TOKEN"</code></pre>
+<p>The HTTP listener binds to loopback only, checks <code>Host</code> and rejects any <code>Origin</code>, so web pages cannot reach it. Remote use goes through an SSH tunnel or a TLS proxy; see <a href="/docs/agents/headless/">Headless and remote</a>.</p>
+
+<h2>Verify the connection</h2>
+<ol class="steps">
+  <li><p>Check the install and the browser's health (output shown is illustrative of the format):</p><pre data-lang="sh" data-title="Terminal"><code>$ orbweave doctor
+engine      WKWebView (macOS 26.2)
+socket      ok
+http        127.0.0.1:7777 (token present)
+agents      2 clients configured: claude-code, codex
+policy      default Space read only, agent Spaces full</code></pre></li>
+  <li><p>Ask for the session info, which is also the first call the skill makes:</p><pre data-lang="sh" data-title="Terminal"><code>$ orbweave session info
+agent       cli#1
+spaces      work (full, confirm sensitive), home (read only), scratch (ephemeral, full)
+platform    macos arm64
+tab         none</code></pre></li>
+  <li><p>In your agent, ask it to "read https://example.com with orbweave". The first connection from a new agent identity shows a consent prompt in orbweave asking which Spaces it may use. Choose, and the call completes.</p></li>
+  <li><p>Look at the sidebar: the agent's tab appears under Agents with its badge and caption, then closes when the read is done.</p></li>
+</ol>
+
+<h2>Troubleshooting</h2>
+<details><summary>The client says the server failed to start.</summary><p>Use the absolute path to <code>orbweave</code> in the config, since GUI clients do not inherit your shell's <code>PATH</code>. Raise the client's startup timeout to 20 seconds so the first launch can finish.</p></details>
+<details><summary>Every call returns denied_by_policy.</summary><p>The agent has no access to the Space it is trying to use. Open orbweave's agent settings and give that agent access to the Space, or let it work in an ephemeral Space.</p></details>
+<details><summary>My client lists too many tools.</summary><p>Start the server with the default <code>core</code> profile, which exposes 20 tools, and let the agent call <code>tools_enable</code> for extra packs when it needs them. See <a href="/docs/agents/mcp/">MCP server</a>.</p></details>
+
+<h2>Related</h2>
+<div class="cards">
+  <a class="card" href="/docs/install/"><b>Install orbweave</b><span>Every package channel.</span></a>
+  <a class="card" href="/docs/agents/skills/"><b>Skills</b><span>What the generated skill teaches.</span></a>
+  <a class="card" href="/docs/agents/mcp/"><b>MCP server</b><span>Profiles, transports and protocol details.</span></a>
+  <a class="card" href="/docs/agents/cli/"><b>CLI</b><span>The shell-first path for agents.</span></a>
+</div>

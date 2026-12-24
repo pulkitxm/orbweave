@@ -1,0 +1,71 @@
+title: License
+description: orbweave is open source under the MIT license. What that means for users and contributors, and the licenses of the OS frameworks and Rust crates it uses.
+---
+<p>orbweave is free and open source software under the <strong>MIT license</strong>. The full text is in the <a href="https://github.com/pulkitxm/orbweave/blob/main/LICENSE"><code>LICENSE</code></a> file at the root of the repository, and every crate in the workspace declares <code>license = "MIT"</code>.</p>
+
+<h2>The MIT license in short</h2>
+<p>The MIT license is one of the most permissive open source licenses. In plain terms:</p>
+<ul>
+<li><strong>You may</strong> use, copy, modify, merge, publish, distribute, sublicense and sell copies of the software, for any purpose, including commercial use.</li>
+<li><strong>You must</strong> keep the copyright notice and the license text in all copies or substantial portions of the software.</li>
+<li><strong>There is no warranty.</strong> The software is provided "as is", and the authors are not liable for any claim or damage arising from its use.</li>
+</ul>
+<p>This summary is for convenience. The license text in the repository is what applies.</p>
+
+<h2>What it means for users</h2>
+<ul>
+<li>orbweave costs nothing to use, at home or at work, on as many machines as you like.</li>
+<li>You can read every line of the browser, the CLI and the MCP server, and build it yourself from source.</li>
+<li>You can fork it, change it, and ship your own build, including inside a commercial product, as long as you keep the notice.</li>
+<li>The license gives no warranty. orbweave is in development; see <a href="/docs/status/">project status</a> before relying on it.</li>
+</ul>
+
+<h2>What it means for contributors</h2>
+<ul>
+<li>Contributions are licensed under the same MIT license as the rest of the project ("inbound equals outbound"). GitHub's terms of service already say that content added to a repository with a license is licensed under that license.</li>
+<li>Only submit code you wrote or have the right to license under MIT. Do not paste code from projects with incompatible licenses.</li>
+<li>New dependencies must have a license compatible with MIT, and they also have to pass the <a href="/docs/dependencies/">near-zero dependency policy</a>. See <a href="/docs/contributing/">contributing</a>.</li>
+</ul>
+
+<h2>Third-party components</h2>
+<p>orbweave keeps its dependency list very short, so the list of third-party licenses is short too. It has two kinds of third-party components: operating system frameworks that are already on your machine, and a small set of Rust crates that are compiled into the binary.</p>
+
+<h3>Operating system frameworks</h3>
+<p>The web engine and the other OS services are linked dynamically from the operating system. orbweave does not ship copies of them; they are installed and updated by your OS or distribution under their own terms.</p>
+<table>
+<thead><tr><th>Component</th><th>Platform</th><th>Provided by</th></tr></thead>
+<tbody>
+<tr><td>WebKit (WKWebView), AppKit, Security, Apple Archive, Compression, AVFoundation</td><td>macOS</td><td>Apple, as part of macOS</td></tr>
+<tr><td>Microsoft Edge WebView2 Runtime</td><td>Windows</td><td>Microsoft, preinstalled on Windows 11</td></tr>
+<tr><td>Win32, CNG, Credential Manager, DPAPI, Media Foundation, <code>cabinet.dll</code></td><td>Windows</td><td>Microsoft, as part of Windows</td></tr>
+<tr><td>WebKitGTK 6.0, GTK 4, GLib, libsoup, GStreamer</td><td>Linux</td><td>Your distribution's packages, under LGPL and other open source licenses</td></tr>
+<tr><td>libgcrypt or OpenSSL 3 libcrypto</td><td>Linux</td><td>Your distribution's packages, loaded at runtime</td></tr>
+</tbody>
+</table>
+<p>The Docker image and some Linux packages install these libraries from the distribution as dependencies. They keep their own licenses, which are listed in the image or package metadata.</p>
+
+<h3>Rust crates compiled into orbweave</h3>
+<table>
+<thead><tr><th>Crates</th><th>Used for</th><th>License</th></tr></thead>
+<tbody>
+<tr><td><code>serde</code>, <code>serde_core</code>, <code>serde_derive</code>, <code>serde_json</code></td><td>Settings, state and protocol JSON</td><td>MIT or Apache-2.0</td></tr>
+<tr><td><code>itoa</code>, <code>proc-macro2</code>, <code>quote</code>, <code>syn</code></td><td>Support crates for serde</td><td>MIT or Apache-2.0</td></tr>
+<tr><td><code>unicode-ident</code></td><td>Support crate for <code>syn</code></td><td>(MIT or Apache-2.0) and Unicode-3.0</td></tr>
+<tr><td><code>memchr</code></td><td>Support crate for <code>serde_json</code></td><td>Unlicense or MIT</td></tr>
+<tr><td><code>zmij</code></td><td>Float formatting for <code>serde_json</code></td><td>MIT</td></tr>
+<tr><td><code>objc2</code>, <code>block2</code>, <code>objc2-foundation</code></td><td>Objective-C runtime bindings on macOS</td><td>MIT</td></tr>
+<tr><td><code>objc2-app-kit</code>, <code>objc2-web-kit</code>, <code>dispatch2</code> and the other generated framework crates</td><td>AppKit, WebKit and other Apple framework bindings</td><td>Zlib or Apache-2.0 or MIT</td></tr>
+<tr><td><code>windows</code>, <code>windows-sys</code> and related crates</td><td>Win32 and WinRT bindings</td><td>MIT or Apache-2.0</td></tr>
+<tr><td><code>webview2-com</code>, <code>webview2-com-sys</code></td><td>WebView2 COM bindings</td><td>MIT</td></tr>
+<tr><td><code>gtk4-sys</code>, <code>webkit6-sys</code>, <code>javascriptcore6-sys</code>, <code>soup3-sys</code>, <code>glib-sys</code>, <code>gio-sys</code> and the other gtk-rs <code>-sys</code> crates</td><td>C bindings to GTK 4 and WebKitGTK 6.0</td><td>MIT</td></tr>
+<tr><td><code>libc</code>, <code>system-deps</code>, <code>pkg-config</code>, <code>cc</code></td><td>libc bindings and build-time helpers</td><td>MIT or Apache-2.0</td></tr>
+</tbody>
+</table>
+<p>"MIT or Apache-2.0" means you may use the crate under either license. Every license in this table is permissive and compatible with distributing orbweave under MIT. The authoritative list is <code>Cargo.lock</code> together with <code>policy/allowed-crates.txt</code>, which CI checks on every change.</p>
+
+<h2>Related</h2>
+<div class="cards">
+<a class="card" href="/docs/dependencies/"><b>Dependencies</b><span>The near-zero dependency policy and its allowlist.</span></a>
+<a class="card" href="/docs/contributing/"><b>Contributing</b><span>Dev setup, policy checks and the PR process.</span></a>
+<a class="card" href="/docs/stack/"><b>Stack</b><span>The OS engines and APIs orbweave is built on.</span></a>
+</div>
