@@ -651,7 +651,9 @@ impl App {
     pub fn url(&self, id: WebViewId) -> Option<String> {
         let entry = self.webviews.get(&id)?;
         match &entry.live {
-            Some(live) => read(|value| unsafe { live.webview.Source(value) }).filter(|url| !url.is_empty()).or_else(|| entry.current_url.clone()),
+            Some(live) => {
+                read(|value| unsafe { live.webview.Source(value) }).filter(|url| !url.is_empty()).or_else(|| entry.current_url.clone())
+            }
             None => entry.address.clone(),
         }
     }

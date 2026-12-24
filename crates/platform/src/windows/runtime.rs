@@ -59,5 +59,8 @@ pub(crate) fn drain() {
 }
 
 pub(crate) fn shutdown() -> Option<App> {
-    RUNTIME.take().map(|runtime| runtime.app)
+    let runtime = RUNTIME.take();
+    let queued = QUEUE.take();
+    drop(queued);
+    runtime.map(|runtime| runtime.app)
 }

@@ -147,10 +147,6 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
         if condition(app) {
             next(app);
         } else if started.elapsed() > WAIT_LIMIT {
-            if let Some(restored) = STATE.with_borrow(|state| state.restored) {
-                let url = app.url(restored).map(|url| url.chars().take(80).collect::<String>());
-                println!("restored view: url {url:?}, back {}, loads {}", app.can_go_back(restored), loads(restored));
-            }
             fail(&format!("timed out waiting for {label}"));
         } else {
             later(app, POLL, move |app| poll(app, label, started, condition));
@@ -246,15 +242,7 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
     fn handle(app: &mut App, event: Event) {
         match event {
             Event::Ready => setup(app),
-            Event::LoadFinished { webview, url } => {
-                if STATE.with_borrow(|state| state.restored == Some(webview)) {
-                    println!("restored view loaded {}", url.chars().take(80).collect::<String>());
-                }
-                with_state(|state| *state.loads.entry(webview).or_default() += 1)
-            }
-            Event::NavigationStarted { webview, url } if STATE.with_borrow(|state| state.restored == Some(webview)) => {
-                println!("restored view started {}", url.chars().take(80).collect::<String>());
-            }
+            Event::LoadFinished { webview, .. } => with_state(|state| *state.loads.entry(webview).or_default() += 1),
             Event::LoadFailed { url, error, .. } => fail(&format!("load failed for {url}: {error}")),
             Event::ChromeMessage { json, .. } => with_state(|state| state.chrome_messages.push(json)),
             Event::AgentMessage { json, .. } => with_state(|state| state.agent_messages.push(json)),
@@ -607,9 +595,6 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
             let restored = id(|state| state.restored);
             let bytes = STATE.with_borrow(|state| state.session.clone());
             let before = loads(restored);
-            let saved: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
-            let titles: Vec<&str> = saved["entries"].as_array().into_iter().flatten().filter_map(|entry| entry["title"].as_str()).collect();
-            println!("session state index {} titles {titles:?}", saved["index"]);
             check(app.restore_session_state(restored, &bytes), "restore accepted");
             wait_until(app, "restored history", move |app| {
                 loads(restored) > before && app.can_go_back(restored) && app.url(restored).is_some_and(|url| url.contains("Page%20B"))

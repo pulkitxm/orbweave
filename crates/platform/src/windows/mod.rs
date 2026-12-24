@@ -17,7 +17,10 @@ mod system;
 mod webview;
 mod window;
 
-use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+use std::io::Write;
+
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GA_ROOT, GetAncestor, GetMessageW, MSG, TranslateMessage, WM_KEYDOWN, WM_SYSKEYDOWN,
@@ -71,6 +74,10 @@ pub fn run(handler: impl FnMut(&mut App, Event) + 'static) -> ! {
     if let Some(app) = runtime::shutdown() {
         app.close_all();
     }
-    unsafe { CoUninitialize() };
+    dispatch::forget_timers();
+    download::forget();
+    let _ = std::io::stdout().flush();
+    let _ = std::io::stderr().flush();
+    let _ = unsafe { TerminateProcess(GetCurrentProcess(), 0) };
     std::process::exit(0)
 }
