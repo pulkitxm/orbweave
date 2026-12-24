@@ -6,7 +6,7 @@
   const Icons = root.OrbIcons;
   const bridge = root.orbweave;
 
-  const view = { settings: null, controls: new Map(), errors: new Map(), sections: new Map(), engines: null, active: Model.SECTIONS[0].id };
+  const view = { settings: null, update: null, controls: new Map(), errors: new Map(), sections: new Map(), engines: null, updates: null, active: Model.SECTIONS[0].id };
 
   function h(tag, props, children) {
     const node = doc.createElement(tag);
@@ -137,18 +137,71 @@
     );
   }
 
+  function updatesSection() {
+    const version = h('span', { class: 'value' });
+    const channel = h('select', { 'aria-label': 'Update channel' }, Model.CHANNELS.map((o) => h('option', { value: o.value, text: o.label })));
+    channel.addEventListener('change', () => bridge.fire('update.settings.set', { channel: channel.value }));
+    const warning = h('div', { class: 'field-hint', text: 'Nightly builds are untested and may break.' });
+    const automatic = h('input', { type: 'checkbox', role: 'switch', 'aria-label': 'Automatic updates' });
+    automatic.addEventListener('change', () => bridge.fire('update.settings.set', { automatic: automatic.checked }));
+    const checked = h('span', { class: 'value' });
+    const result = h('span', { class: 'error', 'aria-live': 'polite' });
+    const check = h('button', { class: 'btn', type: 'button', text: 'Check Now', onclick: () => bridge.fire('update.check', {}) });
+    const relaunch = h('button', { class: 'btn', type: 'button', text: 'Relaunch to Update', onclick: () => bridge.fire('update.apply', {}) });
+    const row = (label, hint, control) =>
+      h('div', { class: 'field' }, [h('div', { class: 'field-text' }, [h('div', { class: 'field-label', text: label }), hint]), h('div', { class: 'field-control' }, control)]);
+    view.updates = { version, channel, warning, automatic, checked, result, check, relaunch };
+    return h('section', { class: 'section', id: 'section-updates' }, [
+      h('h2', { text: 'Updates' }),
+      h('div', { class: 'card' }, [
+        row('Version', null, [version]),
+        row('Channel', warning, [channel]),
+        row('Automatic updates', null, [h('label', { class: 'switch' }, [automatic, h('span', { class: 'knob' })])]),
+        row('Last checked', result, [h('span', { class: 'target' }, [checked, check, relaunch])]),
+      ]),
+    ]);
+  }
+
+  function renderUpdates() {
+    const u = view.updates;
+    const status = view.update;
+    if (!u) return;
+    if (!status) {
+      u.version.textContent = 'Unknown';
+      u.relaunch.hidden = true;
+      return;
+    }
+    const current = status.current || {};
+    u.version.textContent = (current.version || '') + (current.build ? ' (' + current.build + ')' : '');
+    if (doc.activeElement !== u.channel) u.channel.value = status.channel || 'stable';
+    u.warning.hidden = u.channel.value !== 'nightly';
+    u.automatic.checked = !!status.automatic;
+    const parsed = status.last_checked_at ? Date.parse(status.last_checked_at) : NaN;
+    const at = isNaN(parsed) ? null : parsed;
+    u.checked.textContent = status.state === 'checking' ? 'Checking...' : Model.relativeTime(at, Date.now());
+    u.checked.title = status.last_checked_at || '';
+    u.check.disabled = status.state === 'checking' || status.state === 'downloading';
+    u.relaunch.hidden = status.state !== 'ready';
+    const error = status.error;
+    const managed = status.install && status.install.self_update === false && status.install.command;
+    u.result.textContent = error ? error.message : managed ? 'Update with: ' + status.install.command : status.available ? status.available.version + ' is available' : '';
+  }
+
   function build() {
     Icons.install(doc);
     const nav = h('nav', { class: 'nav' }, [h('div', { class: 'nav-title', text: 'Settings' })]);
     const main = h('main', { class: 'content' });
-    const sections = Model.SECTIONS.concat([{ id: 'engines', title: 'Search Engines', icon: 'search', fields: null }]);
+    const sections = Model.SECTIONS.concat([
+      { id: 'engines', title: 'Search Engines', icon: 'search', fields: null },
+      { id: 'updates', title: 'Updates', icon: 'download', fields: null },
+    ]);
     for (const section of sections) {
       const link = h('button', { class: 'nav-item', type: 'button', icon: section.icon, onclick: () => jump(section.id) }, [h('span', { text: section.title })]);
       link.dataset.id = section.id;
       nav.appendChild(link);
       view.sections.set(section.id, link);
       if (!section.fields) {
-        main.appendChild(engineList());
+        main.appendChild(section.id === 'updates' ? updatesSection() : engineList());
         continue;
       }
       main.appendChild(h('section', { class: 'section', id: 'section-' + section.id }, [h('h2', { text: section.title }), h('div', { class: 'card' }, section.fields.map(fieldRow))]));
@@ -195,6 +248,7 @@
       c.set(Model.get(view.settings, key));
     });
     renderEngines();
+    renderUpdates();
   }
 
   function start() {
@@ -202,9 +256,11 @@
     bridge.on('state', (message) => {
       if (!message.state || !message.state.settings) return;
       view.settings = message.state.settings;
+      view.update = (message.state.update && message.state.update.status) || null;
       render();
     });
     bridge.send({ type: 'ready' });
+    if (root.location && root.location.hash === '#updates') jump('updates');
   }
 
   root.OrbSettingsPage = { start, view };

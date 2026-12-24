@@ -103,6 +103,8 @@
     option('folder', 'Folder'),
   ];
 
+  const CHANNELS = [option('stable', 'Stable'), option('beta', 'Beta'), option('nightly', 'Nightly')];
+
   function get(object, key) {
     return key.split('.').reduce((value, part) => (value == null ? undefined : value[part]), object);
   }
@@ -164,5 +166,5 @@
     return Math.round(hours / 24) + ' days ago';
   }
 
-  root.OrbSettingsModel = { SECTIONS, TARGETS, get, field, coerce, command, relativeTime };
+  root.OrbSettingsModel = { SECTIONS, TARGETS, CHANNELS, get, field, coerce, command, relativeTime };
 })(globalThis);

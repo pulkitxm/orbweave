@@ -301,6 +301,7 @@ pub fn state_json(browser: &Browser) -> Value {
         "agents": [],
         "prompts": [],
         "downloads": [],
+        "update": crate::commands::data::update::chrome_state(browser),
     })
 }
 

@@ -183,7 +183,13 @@
       if (event.button === 0 && event.target === el.footer) fire('window.drag');
     });
     el.resizer = h('div', { class: 'resizer', title: 'Drag to resize' });
-    el.sidebar = h('aside', { class: 'sidebar' }, [el.toolbar, el.urlbar, el.prompts, el.favorites, el.listWrap, el.agents, el.toasts, el.downloads, el.footer, el.resizer]);
+    el.update = h('button', { class: 'update-pill', type: 'button', hidden: true });
+    el.update.addEventListener('click', () => {
+      const pill = el.update.dataset.command;
+      if (pill === 'settings.show') fire('tab.open', { url: 'orbweave://settings#updates' });
+      else if (pill) fire(pill, {});
+    });
+    el.sidebar = h('aside', { class: 'sidebar' }, [el.toolbar, el.urlbar, el.prompts, el.favorites, el.listWrap, el.agents, el.toasts, el.downloads, el.update, el.footer, el.resizer]);
     el.lane = h('div', { class: 'lane' });
     el.frame = h('div', { class: 'frame', id: 'frame' });
     el.edge = h('div', { class: 'edge' });
@@ -233,6 +239,7 @@
     renderList(true);
     renderSpaces();
     renderDownloads();
+    renderUpdate();
     renderAgents();
     renderPrompts();
     renderLane();
@@ -1158,6 +1165,18 @@
   function toggleDownloads(force) {
     ui.downloadsOpen = force == null ? !ui.downloadsOpen : force;
     renderDownloads();
+  }
+
+  function renderUpdate() {
+    const pill = ui.state && ui.state.update && ui.state.update.pill;
+    el.update.hidden = !pill;
+    if (!pill) return;
+    const key = [pill.label, pill.tone, pill.command].join('|');
+    if (el.update.dataset.key === key) return;
+    el.update.dataset.key = key;
+    el.update.dataset.tone = pill.tone || 'neutral';
+    el.update.dataset.command = pill.command || '';
+    el.update.replaceChildren(h('span', { class: 'update-dot' }), h('span', { class: 'update-label', text: pill.label }));
   }
 
   function renderDownloads() {
