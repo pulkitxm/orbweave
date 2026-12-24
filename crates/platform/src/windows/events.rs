@@ -1,0 +1,411 @@
+use webview2_com::Microsoft::Web::WebView2::Win32::{
+    COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
+    COREWEBVIEW2_PERMISSION_KIND, COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY, COREWEBVIEW2_PERMISSION_KIND_CAMERA,
+    COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ, COREWEBVIEW2_PERMISSION_KIND_FILE_READ_WRITE, COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION,
+    COREWEBVIEW2_PERMISSION_KIND_LOCAL_FONTS, COREWEBVIEW2_PERMISSION_KIND_MICROPHONE,
+    COREWEBVIEW2_PERMISSION_KIND_MIDI_SYSTEM_EXCLUSIVE_MESSAGES, COREWEBVIEW2_PERMISSION_KIND_MULTIPLE_AUTOMATIC_DOWNLOADS,
+    COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS, COREWEBVIEW2_PERMISSION_KIND_OTHER_SENSORS, COREWEBVIEW2_PERMISSION_KIND_WINDOW_MANAGEMENT,
+    COREWEBVIEW2_PERMISSION_STATE_ALLOW, COREWEBVIEW2_PERMISSION_STATE_DENY, COREWEBVIEW2_PROCESS_FAILED_KIND,
+    COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED, COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
+    COREWEBVIEW2_SCRIPT_DIALOG_KIND, COREWEBVIEW2_SCRIPT_DIALOG_KIND_ALERT, COREWEBVIEW2_SCRIPT_DIALOG_KIND_BEFOREUNLOAD,
+    COREWEBVIEW2_SCRIPT_DIALOG_KIND_CONFIRM, COREWEBVIEW2_WEB_ERROR_STATUS, COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED,
+    COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED, ICoreWebView2, ICoreWebView2_2, ICoreWebView2_4, ICoreWebView2_8,
+    ICoreWebView2Controller, ICoreWebView2NavigationCompletedEventArgs, ICoreWebView2NavigationCompletedEventArgs2,
+    ICoreWebView2NavigationStartingEventArgs, ICoreWebView2PermissionRequestedEventArgs, ICoreWebView2ScriptDialogOpeningEventArgs,
+};
+use webview2_com::{
+    AcceleratorKeyPressedEventHandler, ContentLoadingEventHandler, DOMContentLoadedEventHandler, DocumentTitleChangedEventHandler,
+    DownloadStartingEventHandler, FocusChangedEventHandler, HistoryChangedEventHandler, IsDocumentPlayingAudioChangedEventHandler,
+    NavigationCompletedEventHandler, NavigationStartingEventHandler, NewWindowRequestedEventHandler, PermissionRequestedEventHandler,
+    ProcessFailedEventHandler, ScriptDialogOpeningEventHandler, SourceChangedEventHandler, WebMessageReceivedEventHandler,
+    WebResourceRequestedEventHandler,
+};
+use windows::core::{BOOL, Interface};
+
+use super::cdp;
+use super::download;
+use super::menu;
+use super::runtime;
+use super::scheme;
+use super::settle::Settle;
+use super::strings::{hstring, read};
+use super::webview::Setup;
+use crate::chrome_url::is_chrome_url;
+use crate::devtools::binding_payload;
+use crate::formats::origin_of;
+use crate::types::{DialogKind, Event, WebViewId};
+
+const PROGRESS_STARTED: f64 = 0.1;
+const PROGRESS_COMMITTED: f64 = 0.5;
+const PROGRESS_INTERACTIVE: f64 = 0.8;
+const PROGRESS_DONE: f64 = 1.0;
+
+fn source(webview: &ICoreWebView2) -> String {
+    read(|value| unsafe { webview.Source(value) }).unwrap_or_default()
+}
+
+fn progress(id: WebViewId, value: f64) {
+    runtime::emit(Event::ProgressChanged { webview: id, progress: value });
+}
+
+pub(crate) fn web_error_name(status: COREWEBVIEW2_WEB_ERROR_STATUS) -> &'static str {
+    match status.0 {
+        1 => "certificate common name is incorrect",
+        2 => "certificate expired",
+        3 => "client certificate contains errors",
+        4 => "certificate revoked",
+        5 => "certificate is invalid",
+        6 => "server unreachable",
+        7 => "timeout",
+        8 => "invalid server response",
+        9 => "connection aborted",
+        10 => "connection reset",
+        11 => "disconnected",
+        12 => "cannot connect",
+        13 => "host name not resolved",
+        14 => "operation canceled",
+        15 => "redirect failed",
+        16 => "unexpected error",
+        17 => "authentication credentials required",
+        18 => "proxy authentication required",
+        _ => "navigation failed",
+    }
+}
+
+fn starting(id: WebViewId, chrome: bool, args: &ICoreWebView2NavigationStartingEventArgs) -> windows::core::Result<()> {
+    let url = read(|value| unsafe { args.Uri(value) }).unwrap_or_default();
+    if chrome && !is_chrome_url(&url) && !url.starts_with("about:") {
+        unsafe { args.SetCancel(true)? };
+        runtime::emit(Event::NewWindowRequested { webview: id, url, user_gesture: true });
+        return Ok(());
+    }
+    if !chrome && is_chrome_url(&url) {
+        unsafe { args.SetCancel(true)? };
+        runtime::emit(Event::LoadFailed { webview: id, url, error: "unsupported URL".to_string() });
+        return Ok(());
+    }
+    runtime::emit(Event::NavigationStarted { webview: id, url });
+    progress(id, PROGRESS_STARTED);
+    Ok(())
+}
+
+fn completed(id: WebViewId, webview: &ICoreWebView2, args: &ICoreWebView2NavigationCompletedEventArgs) -> windows::core::Result<()> {
+    let mut success = BOOL::default();
+    unsafe { args.IsSuccess(&mut success)? };
+    let url = source(webview);
+    progress(id, PROGRESS_DONE);
+    if success.as_bool() {
+        runtime::emit(Event::LoadFinished { webview: id, url });
+        runtime::schedule(move |app| {
+            app.navigation_settled(id, true);
+        });
+        return Ok(());
+    }
+    let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
+    unsafe { args.WebErrorStatus(&mut status)? };
+    let mut http = 0;
+    if let Ok(args) = args.cast::<ICoreWebView2NavigationCompletedEventArgs2>() {
+        let _ = unsafe { args.HttpStatusCode(&mut http) };
+    }
+    let error = web_error_name(status).to_string();
+    let aborted_response = status == COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED && (200..300).contains(&http);
+    let canceled = status == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED;
+    runtime::schedule(move |app| {
+        let quiet = app.navigation_settled(id, false) || canceled || aborted_response;
+        if !quiet {
+            app.emit_load_failed(id, url, error);
+        }
+    });
+    Ok(())
+}
+
+fn dialog_kind(kind: COREWEBVIEW2_SCRIPT_DIALOG_KIND) -> DialogKind {
+    match kind {
+        COREWEBVIEW2_SCRIPT_DIALOG_KIND_ALERT => DialogKind::Alert,
+        COREWEBVIEW2_SCRIPT_DIALOG_KIND_CONFIRM => DialogKind::Confirm,
+        COREWEBVIEW2_SCRIPT_DIALOG_KIND_BEFOREUNLOAD => DialogKind::BeforeUnload,
+        _ => DialogKind::Prompt,
+    }
+}
+
+fn dialog(id: WebViewId, args: ICoreWebView2ScriptDialogOpeningEventArgs) -> windows::core::Result<()> {
+    let mut kind = COREWEBVIEW2_SCRIPT_DIALOG_KIND::default();
+    unsafe { args.Kind(&mut kind)? };
+    let kind = dialog_kind(kind);
+    let message = read(|value| unsafe { args.Message(value) }).unwrap_or_default();
+    let default = match kind {
+        DialogKind::Prompt => read(|value| unsafe { args.DefaultText(value) }),
+        _ => None,
+    };
+    let deferral = unsafe { args.GetDeferral()? };
+    let fallback = if kind == DialogKind::BeforeUnload { Some(String::new()) } else { None };
+    let settle = Settle::new(
+        move |answer: Option<String>| unsafe {
+            if let Some(text) = answer {
+                if kind == DialogKind::Prompt {
+                    let _ = args.SetResultText(&hstring(&text));
+                }
+                let _ = args.Accept();
+            }
+            let _ = deferral.Complete();
+        },
+        fallback,
+    );
+    runtime::emit(Event::Dialog { webview: id, kind, message, default, reply: Box::new(move |answer| settle.finish(answer)) });
+    Ok(())
+}
+
+pub(crate) fn permission_name(kind: COREWEBVIEW2_PERMISSION_KIND) -> &'static str {
+    match kind {
+        COREWEBVIEW2_PERMISSION_KIND_MICROPHONE => "microphone",
+        COREWEBVIEW2_PERMISSION_KIND_CAMERA => "camera",
+        COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION => "geolocation",
+        COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS => "notifications",
+        COREWEBVIEW2_PERMISSION_KIND_OTHER_SENSORS => "sensors",
+        COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ => "clipboard-read",
+        COREWEBVIEW2_PERMISSION_KIND_MULTIPLE_AUTOMATIC_DOWNLOADS => "automatic-downloads",
+        COREWEBVIEW2_PERMISSION_KIND_FILE_READ_WRITE => "file-system",
+        COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY => "autoplay",
+        COREWEBVIEW2_PERMISSION_KIND_LOCAL_FONTS => "local-fonts",
+        COREWEBVIEW2_PERMISSION_KIND_MIDI_SYSTEM_EXCLUSIVE_MESSAGES => "midi-sysex",
+        COREWEBVIEW2_PERMISSION_KIND_WINDOW_MANAGEMENT => "window-management",
+        _ => "unknown",
+    }
+}
+
+fn permission(id: WebViewId, args: ICoreWebView2PermissionRequestedEventArgs) -> windows::core::Result<()> {
+    let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+    unsafe { args.PermissionKind(&mut kind)? };
+    let origin = origin_of(&read(|value| unsafe { args.Uri(value) }).unwrap_or_default());
+    let deferral = unsafe { args.GetDeferral()? };
+    let settle = Settle::new(
+        move |granted: bool| unsafe {
+            let state = if granted { COREWEBVIEW2_PERMISSION_STATE_ALLOW } else { COREWEBVIEW2_PERMISSION_STATE_DENY };
+            let _ = args.SetState(state);
+            let _ = deferral.Complete();
+        },
+        false,
+    );
+    runtime::emit(Event::PermissionRequested {
+        webview: id,
+        origin,
+        kind: permission_name(kind).to_string(),
+        reply: Box::new(move |granted| settle.finish(granted)),
+    });
+    Ok(())
+}
+
+fn attach_navigation(id: WebViewId, chrome: bool, webview: &ICoreWebView2, token: &mut i64) -> windows::core::Result<()> {
+    unsafe {
+        webview.add_NavigationStarting(
+            &NavigationStartingEventHandler::create(Box::new(move |_, args| match args {
+                Some(args) => starting(id, chrome, &args),
+                None => Ok(()),
+            })),
+            token,
+        )?;
+        webview.add_ContentLoading(
+            &ContentLoadingEventHandler::create(Box::new(move |sender, _| {
+                if let Some(sender) = sender {
+                    runtime::emit(Event::NavigationCommitted { webview: id, url: source(&sender) });
+                    progress(id, PROGRESS_COMMITTED);
+                }
+                Ok(())
+            })),
+            token,
+        )?;
+        webview.add_NavigationCompleted(
+            &NavigationCompletedEventHandler::create(Box::new(move |sender, args| match (sender, args) {
+                (Some(sender), Some(args)) => completed(id, &sender, &args),
+                _ => Ok(()),
+            })),
+            token,
+        )?;
+        webview.add_SourceChanged(
+            &SourceChangedEventHandler::create(Box::new(move |sender, _| {
+                if let Some(sender) = sender {
+                    runtime::emit(Event::UrlChanged { webview: id, url: source(&sender) });
+                }
+                Ok(())
+            })),
+            token,
+        )?;
+        webview.add_DocumentTitleChanged(
+            &DocumentTitleChangedEventHandler::create(Box::new(move |sender, _| {
+                if let Some(sender) = sender {
+                    let title = read(|value| sender.DocumentTitle(value)).unwrap_or_default();
+                    runtime::emit(Event::TitleChanged { webview: id, title });
+                }
+                Ok(())
+            })),
+            token,
+        )?;
+        webview.add_HistoryChanged(
+            &HistoryChangedEventHandler::create(Box::new(move |_, _| {
+                runtime::schedule(move |app| app.refresh_history(id));
+                Ok(())
+            })),
+            token,
+        )?;
+        if let Ok(webview) = webview.cast::<ICoreWebView2_2>() {
+            webview.add_DOMContentLoaded(
+                &DOMContentLoadedEventHandler::create(Box::new(move |_, _| {
+                    progress(id, PROGRESS_INTERACTIVE);
+                    Ok(())
+                })),
+                token,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn attach_ui(id: WebViewId, webview: &ICoreWebView2, token: &mut i64) -> windows::core::Result<()> {
+    unsafe {
+        webview.add_NewWindowRequested(
+            &NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
+                if let Some(args) = args {
+                    args.SetHandled(true)?;
+                    let url = read(|value| args.Uri(value)).unwrap_or_default();
+                    let mut gesture = BOOL::default();
+                    let _ = args.IsUserInitiated(&mut gesture);
+                    runtime::emit(Event::NewWindowRequested { webview: id, url, user_gesture: gesture.as_bool() });
+                }
+                Ok(())
+            })),
+            token,
+        )?;
+        webview.add_ScriptDialogOpening(
+            &ScriptDialogOpeningEventHandler::create(Box::new(move |_, args| match args {
+                Some(args) => dialog(id, args),
+                None => Ok(()),
+            })),
+            token,
+        )?;
+        webview.add_PermissionRequested(
+            &PermissionRequestedEventHandler::create(Box::new(move |_, args| match args {
+                Some(args) => permission(id, args),
+                None => Ok(()),
+            })),
+            token,
+        )?;
+        webview.add_ProcessFailed(
+            &ProcessFailedEventHandler::create(Box::new(move |_, args| {
+                if let Some(args) = args {
+                    let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+                    args.ProcessFailedKind(&mut kind)?;
+                    if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
+                        || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED
+                    {
+                        runtime::emit(Event::WebProcessTerminated { webview: id });
+                    }
+                }
+                Ok(())
+            })),
+            token,
+        )?;
+        if let Ok(webview) = webview.cast::<ICoreWebView2_4>() {
+            webview.add_DownloadStarting(
+                &DownloadStartingEventHandler::create(Box::new(move |_, args| match args {
+                    Some(args) => download::begin(id, &args),
+                    None => Ok(()),
+                })),
+                token,
+            )?;
+        }
+        if let Ok(webview) = webview.cast::<ICoreWebView2_8>() {
+            webview.add_IsDocumentPlayingAudioChanged(
+                &IsDocumentPlayingAudioChangedEventHandler::create(Box::new(move |sender, _| {
+                    if let Some(sender) = sender.and_then(|sender| sender.cast::<ICoreWebView2_8>().ok()) {
+                        let mut playing = BOOL::default();
+                        sender.IsDocumentPlayingAudio(&mut playing)?;
+                        let playing = playing.as_bool();
+                        runtime::schedule(move |app| app.update_audio(id, playing));
+                    }
+                    Ok(())
+                })),
+                token,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn attach_channels(setup: &Setup, webview: &ICoreWebView2, token: &mut i64) -> windows::core::Result<()> {
+    let id = setup.id;
+    if setup.chrome {
+        let environment = setup.environment.clone();
+        unsafe {
+            webview.add_WebMessageReceived(
+                &WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
+                    if let Some(args) = args {
+                        let json = read(|value| args.TryGetWebMessageAsString(value))
+                            .or_else(|| read(|value| args.WebMessageAsJson(value)))
+                            .unwrap_or_else(|| "null".to_string());
+                        runtime::emit(Event::ChromeMessage { webview: id, json });
+                    }
+                    Ok(())
+                })),
+                token,
+            )?;
+            webview.add_WebResourceRequested(
+                &WebResourceRequestedEventHandler::create(Box::new(move |_, args| match args {
+                    Some(args) => scheme::respond(&environment, &args),
+                    None => Ok(()),
+                })),
+                token,
+            )?;
+        }
+        return Ok(());
+    }
+    cdp::subscribe(webview, "Runtime.bindingCalled", move |event| {
+        if let Some(json) = binding_payload(&event) {
+            runtime::emit(Event::AgentMessage { webview: id, json });
+        }
+    })
+}
+
+fn key_down(kind: COREWEBVIEW2_KEY_EVENT_KIND) -> bool {
+    kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN || kind == COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN
+}
+
+fn attach_controller(id: WebViewId, controller: &ICoreWebView2Controller, token: &mut i64) -> windows::core::Result<()> {
+    unsafe {
+        controller.add_AcceleratorKeyPressed(
+            &AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else {
+                    return Ok(());
+                };
+                let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
+                args.KeyEventKind(&mut kind)?;
+                if !key_down(kind) {
+                    return Ok(());
+                }
+                let mut key = 0u32;
+                args.VirtualKey(&mut key)?;
+                if let Some(action) = u16::try_from(key).ok().and_then(menu::find_pressed) {
+                    args.SetHandled(true)?;
+                    runtime::schedule(move |app| app.perform_for_webview(id, action));
+                }
+                Ok(())
+            })),
+            token,
+        )?;
+        controller.add_GotFocus(
+            &FocusChangedEventHandler::create(Box::new(move |_, _| {
+                runtime::schedule(move |app| app.note_focus(id));
+                Ok(())
+            })),
+            token,
+        )?;
+    }
+    Ok(())
+}
+
+pub(crate) fn attach(setup: &Setup, controller: &ICoreWebView2Controller, webview: &ICoreWebView2) -> windows::core::Result<()> {
+    let mut token = 0i64;
+    attach_navigation(setup.id, setup.chrome, webview, &mut token)?;
+    attach_ui(setup.id, webview, &mut token)?;
+    attach_channels(setup, webview, &mut token)?;
+    attach_controller(setup.id, controller, &mut token)
+}

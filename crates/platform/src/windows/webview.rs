@@ -1,0 +1,285 @@
+use std::collections::VecDeque;
+
+use webview2_com::AddScriptToExecuteOnDocumentCreatedCompletedHandler;
+use webview2_com::CreateCoreWebView2ControllerCompletedHandler;
+use webview2_com::Microsoft::Web::WebView2::Win32::{
+    COREWEBVIEW2_COLOR, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, ICoreWebView2, ICoreWebView2_19, ICoreWebView2Controller, ICoreWebView2Controller2,
+    ICoreWebView2Environment, ICoreWebView2Environment10, ICoreWebView2Settings2, ICoreWebView2Settings3, ICoreWebView2Settings6,
+};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::DestroyWindow;
+use windows::core::Interface;
+
+use super::app::App;
+use super::cdp::{self, Countdown};
+use super::events;
+use super::runtime;
+use super::strings::{error_text, hstring};
+use super::window::pixel_size;
+use crate::chrome_url::chrome_url;
+use crate::devtools::{agent_shim, binding_params, frame_guard, new_document_script};
+use crate::history::History;
+use crate::types::{Content, Event, Parent, Rect, Store, UserScript, WebViewId, WebViewOptions, World};
+use crate::uuid::uuid_string;
+
+pub(crate) type Job = Box<dyn FnOnce(&mut App)>;
+
+#[derive(Clone)]
+pub(crate) struct Live {
+    pub controller: ICoreWebView2Controller,
+    pub webview: ICoreWebView2,
+}
+
+pub(crate) struct WebViewEntry {
+    pub view: HWND,
+    pub frame: Rect,
+    pub parent: Parent,
+    pub store: Store,
+    pub chrome: bool,
+    pub agent: bool,
+    pub visible: bool,
+    pub zoom: f64,
+    pub muted: bool,
+    pub live: Option<Live>,
+    pub address: Option<String>,
+    pub queued: Vec<Job>,
+    pub history: Option<History>,
+    pub restoring: VecDeque<String>,
+    pub audible: bool,
+    pub downloading: bool,
+    pub suspended: bool,
+    pub failed: bool,
+    pub find_term: Option<String>,
+}
+
+impl WebViewEntry {
+    pub(crate) fn new(view: HWND, options: &WebViewOptions) -> Self {
+        Self {
+            view,
+            frame: options.frame,
+            parent: options.parent,
+            store: options.store,
+            chrome: matches!(options.content, Content::Chrome { .. }),
+            agent: options.agent,
+            visible: true,
+            zoom: 1.0,
+            muted: false,
+            live: None,
+            address: Some(content_address(&options.content)),
+            queued: Vec::new(),
+            history: None,
+            restoring: VecDeque::new(),
+            audible: false,
+            downloading: false,
+            suspended: false,
+            failed: false,
+            find_term: None,
+        }
+    }
+
+    pub(crate) fn teardown(self) {
+        if let Some(live) = &self.live {
+            unsafe {
+                let _ = live.controller.Close();
+            }
+        }
+        let _ = unsafe { DestroyWindow(self.view) };
+    }
+}
+
+pub(crate) fn content_address(content: &Content) -> String {
+    match content {
+        Content::Url(url) => url.clone(),
+        Content::Chrome { path } => chrome_url(path),
+    }
+}
+
+pub(crate) fn profile_name(store: Store) -> (String, bool) {
+    match store {
+        Store::Persistent(bytes) => (uuid_string(bytes), false),
+        Store::Ephemeral(number) => (format!("ephemeral-{number}"), true),
+    }
+}
+
+pub(crate) struct Setup {
+    pub id: WebViewId,
+    pub chrome: bool,
+    pub agent: bool,
+    pub transparent: bool,
+    pub user_agent: Option<String>,
+    pub user_scripts: Vec<UserScript>,
+    pub world: String,
+    pub environment: ICoreWebView2Environment,
+}
+
+pub(crate) fn create_controller(
+    environment: &ICoreWebView2Environment,
+    view: HWND,
+    store: Store,
+    done: impl FnOnce(Result<ICoreWebView2Controller, String>) + 'static,
+) {
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(Some(Box::new(done) as Box<dyn FnOnce(Result<ICoreWebView2Controller, String>)>)));
+    let callback_slot = std::rc::Rc::clone(&slot);
+    let handler = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(move |result, controller| {
+        let outcome = match (result, controller) {
+            (Ok(()), Some(controller)) => Ok(controller),
+            (Err(error), _) => Err(error_text(&error)),
+            (Ok(()), None) => Err("WebView2 returned no controller".to_string()),
+        };
+        if let Some(done) = callback_slot.borrow_mut().take() {
+            done(outcome);
+        }
+        Ok(())
+    }));
+    let (name, private) = profile_name(store);
+    let started = (|| -> windows::core::Result<()> {
+        let environment = environment.cast::<ICoreWebView2Environment10>()?;
+        let options = unsafe { environment.CreateCoreWebView2ControllerOptions()? };
+        unsafe {
+            options.SetProfileName(&hstring(&name))?;
+            options.SetIsInPrivateModeEnabled(private)?;
+            environment.CreateCoreWebView2ControllerWithOptions(view, &options, &handler)
+        }
+    })();
+    if let Err(error) = started
+        && let Some(done) = slot.borrow_mut().take()
+    {
+        done(Err(error_text(&error)));
+    }
+}
+
+fn configure(setup: &Setup, controller: &ICoreWebView2Controller, webview: &ICoreWebView2, view: HWND) -> windows::core::Result<()> {
+    unsafe {
+        controller.SetBounds(pixel_size(view))?;
+        if setup.transparent
+            && let Ok(controller) = controller.cast::<ICoreWebView2Controller2>()
+        {
+            controller.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR { A: 0, R: 0, G: 0, B: 0 })?;
+        }
+        let settings = webview.Settings()?;
+        settings.SetAreDefaultScriptDialogsEnabled(false)?;
+        settings.SetIsWebMessageEnabled(setup.chrome)?;
+        settings.SetAreDevToolsEnabled(cfg!(debug_assertions))?;
+        settings.SetIsZoomControlEnabled(false)?;
+        settings.SetAreHostObjectsAllowed(false)?;
+        settings.SetIsStatusBarEnabled(!setup.chrome)?;
+        settings.SetAreDefaultContextMenusEnabled(!setup.chrome || cfg!(debug_assertions))?;
+        if let Ok(settings) = settings.cast::<ICoreWebView2Settings3>() {
+            settings.SetAreBrowserAcceleratorKeysEnabled(!setup.chrome)?;
+        }
+        if let Ok(settings) = settings.cast::<ICoreWebView2Settings6>() {
+            settings.SetIsSwipeNavigationEnabled(!setup.chrome)?;
+        }
+        if let Some(agent) = &setup.user_agent
+            && let Ok(settings) = settings.cast::<ICoreWebView2Settings2>()
+        {
+            settings.SetUserAgent(&hstring(agent))?;
+        }
+        if setup.chrome {
+            webview.AddWebResourceRequestedFilter(&hstring("orbweave://*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)?;
+        }
+    }
+    events::attach(setup, controller, webview)
+}
+
+fn add_page_script(webview: &ICoreWebView2, source: &str, countdown: &std::rc::Rc<Countdown>) {
+    countdown.add();
+    let tick = std::rc::Rc::clone(countdown);
+    let handler = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |_, _| {
+        tick.tick();
+        Ok(())
+    }));
+    if unsafe { webview.AddScriptToExecuteOnDocumentCreated(&hstring(source), &handler) }.is_err() {
+        countdown.tick();
+    }
+}
+
+fn add_devtools(webview: &ICoreWebView2, method: &str, params: serde_json::Value, countdown: &std::rc::Rc<Countdown>) {
+    countdown.add();
+    let tick = std::rc::Rc::clone(countdown);
+    cdp::call(webview, method, &params, move |_| tick.tick());
+}
+
+fn install_scripts(setup: &Setup, webview: &ICoreWebView2, countdown: &std::rc::Rc<Countdown>) {
+    add_devtools(webview, "Page.enable", serde_json::json!({}), countdown);
+    add_devtools(webview, "Runtime.enable", serde_json::json!({}), countdown);
+    if !setup.chrome {
+        add_devtools(webview, "Runtime.addBinding", binding_params(&setup.world), countdown);
+        add_devtools(webview, "Page.addScriptToEvaluateOnNewDocument", new_document_script(&agent_shim(), Some(&setup.world)), countdown);
+    }
+    for script in &setup.user_scripts {
+        let source = frame_guard(&script.source, script.all_frames);
+        match script.world {
+            World::Page => add_page_script(webview, &source, countdown),
+            World::Agent => {
+                add_devtools(webview, "Page.addScriptToEvaluateOnNewDocument", new_document_script(&source, Some(&setup.world)), countdown)
+            }
+        }
+    }
+    if setup.agent {
+        add_devtools(webview, "Emulation.setFocusEmulationEnabled", serde_json::json!({ "enabled": true }), countdown);
+        add_devtools(webview, "Page.setWebLifecycleState", serde_json::json!({ "state": "active" }), countdown);
+    }
+}
+
+pub(crate) fn prepare(setup: Setup, controller: ICoreWebView2Controller, view: HWND) {
+    let id = setup.id;
+    let webview = match unsafe { controller.CoreWebView2() } {
+        Ok(webview) => webview,
+        Err(error) => {
+            fail(id, &controller, &error_text(&error));
+            return;
+        }
+    };
+    if let Err(error) = configure(&setup, &controller, &webview, view) {
+        fail(id, &controller, &error_text(&error));
+        return;
+    }
+    let live = Live { controller, webview: webview.clone() };
+    let countdown = Countdown::new(move || runtime::schedule(move |app| app.webview_ready(id, live)));
+    install_scripts(&setup, &webview, &countdown);
+    countdown.tick();
+}
+
+fn fail(id: WebViewId, controller: &ICoreWebView2Controller, error: &str) {
+    unsafe {
+        let _ = controller.Close();
+    }
+    let message = error.to_string();
+    runtime::schedule(move |app| app.webview_failed(id, message));
+}
+
+pub(crate) fn apply_bounds(entry: &WebViewEntry) {
+    if let Some(live) = &entry.live {
+        unsafe {
+            let _ = live.controller.SetBounds(pixel_size(entry.view));
+            let _ = live.controller.NotifyParentWindowPositionChanged();
+        }
+    }
+}
+
+pub(crate) fn apply_visibility(entry: &WebViewEntry) {
+    let Some(live) = &entry.live else {
+        return;
+    };
+    unsafe {
+        let _ = live.controller.SetIsVisible(entry.visible);
+        if !entry.chrome
+            && let Ok(webview) = live.webview.cast::<ICoreWebView2_19>()
+        {
+            let level = if entry.visible || entry.agent {
+                COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+            } else {
+                COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+            };
+            let _ = webview.SetMemoryUsageTargetLevel(level);
+        }
+    }
+}
+
+pub(crate) fn navigate(webview: &ICoreWebView2, id: WebViewId, address: &str) {
+    if let Err(error) = unsafe { webview.Navigate(&hstring(address)) } {
+        runtime::emit(Event::LoadFailed { webview: id, url: address.to_string(), error: error_text(&error) });
+    }
+}
