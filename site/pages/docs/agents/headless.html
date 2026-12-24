@@ -63,9 +63,13 @@ $ docker run -d --name orbweave --init --shm-size=512m -p 127.0.0.1:7777:7777 -v
   <tbody>
     <tr><td><code>latest</code></td><td>Default fonts (Liberation, DejaVu, emoji)</td><td>Agents, CI, cloud sandboxes</td></tr>
     <tr><td><code>full</code></td><td>Noto fonts including CJK</td><td>International sites, screenshots, demo videos</td></tr>
-    <tr><td><code>vnc</code></td><td>A VNC server with a web viewer</td><td>Watching the whole virtual display</td></tr>
+    <tr><td><code>vnc</code></td><td>A view-only VNC server with a web viewer on port 6080, behind the password in <code>ORBWEAVE_VNC_PASSWORD</code></td><td>Watching the whole virtual display</td></tr>
   </tbody>
 </table>
+<p>Each tag also comes pinned to a release, for example <code>0.2.0</code>, <code>0.2.0-full</code> and <code>0.2.0-vnc</code>, and per channel as <code>beta</code>, <code>beta-full</code> or <code>nightly-vnc</code>. With no command the image runs <code>orbweave serve --headless</code>, listening on loopback inside the container; pass <code>--listen</code> and <code>--auth</code> as in the example above to reach it from the host. The image's health check runs <code>orbweave health --local</code>.</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ export ORBWEAVE_VNC_PASSWORD="$(openssl rand -hex 12)"
+$ docker run -d --name orbweave-vnc --init --shm-size=512m -p 127.0.0.1:6080:6080 -e ORBWEAVE_VNC_PASSWORD ghcr.io/pulkitxm/orbweave:vnc
+# open http://127.0.0.1:6080/vnc.html and enter the password</code></pre>
 <p>Budget: the <code>latest</code> image targets 150 MB compressed, with a CI ceiling of 250 MB (see the <a href="/benchmarks/#size">benchmark plan</a>).</p>
 
 <h2>CI with GitHub Actions</h2>
