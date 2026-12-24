@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 pub const APP_DIR: &str = "orbweave";
+pub const RUN_DIR: &str = "run";
 
 fn env_path(key: &str) -> Option<PathBuf> {
     std::env::var_os(key).filter(|v| !v.is_empty()).map(PathBuf::from)
@@ -28,7 +29,7 @@ fn platform_data_dir() -> PathBuf {
 
 #[cfg(target_os = "windows")]
 fn platform_data_dir() -> PathBuf {
-    env_path("LOCALAPPDATA").unwrap_or_else(|| home_dir().join("AppData").join("Local"))
+    env_path("APPDATA").unwrap_or_else(|| home_dir().join("AppData").join("Roaming"))
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -37,13 +38,11 @@ fn platform_data_dir() -> PathBuf {
 }
 
 pub fn run_dir() -> PathBuf {
-    #[cfg(all(unix, not(target_os = "macos")))]
-    if std::env::var_os("ORBWEAVE_DATA_DIR").is_none()
-        && let Some(dir) = env_path("XDG_RUNTIME_DIR")
-    {
-        return dir.join(APP_DIR);
-    }
-    data_dir().join("run")
+    data_dir().join(RUN_DIR)
+}
+
+pub fn audit_dir() -> PathBuf {
+    data_dir().join("audit")
 }
 
 pub fn spaces_dir() -> PathBuf {
@@ -83,6 +82,12 @@ mod tests {
         assert_eq!(std::fs::read(&file).unwrap(), b"two");
         assert_eq!(std::fs::read_dir(file.parent().unwrap()).unwrap().count(), 1);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_run_dir_is_inside_the_data_dir_on_every_os() {
+        assert_eq!(run_dir(), data_dir().join("run"));
+        assert_eq!(audit_dir(), data_dir().join("audit"));
     }
 
     #[test]

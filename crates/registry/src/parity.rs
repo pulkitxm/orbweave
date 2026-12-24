@@ -4,7 +4,7 @@ use std::fmt;
 use serde_json::Value;
 
 use crate::cli::help::{WIDTH, command as command_help, group as group_help, root as root_help};
-use crate::cli::{Invocation, JSON_ARGS_FLAG, RESERVED_WORDS, parse, split_words};
+use crate::cli::{ALIASES, HELP_COMMAND, Invocation, JSON_ARGS_FLAG, RESERVED_WORDS, parse, split_words};
 use crate::command::CommandSpec;
 use crate::mcp::{MAX_TOOL_NAME_LEN, is_valid_tool_name};
 use crate::registry::Registry;
@@ -111,7 +111,7 @@ fn check_surfaces(report: &mut Report, spec: &CommandSpec) {
         report.add(spec.id, "has no CLI path");
     } else if !spec.cli.iter().all(|word| is_word(word, '-')) {
         report.add(spec.id, "CLI path words must be lowercase words");
-    } else if RESERVED_WORDS.contains(&spec.cli[0]) {
+    } else if RESERVED_WORDS.contains(&spec.cli[0]) && !is_help_tool(spec) {
         report.add(spec.id, format!("CLI path {} starts with the reserved word {}", spec.cli_path(), spec.cli[0]));
     }
     if !spec.surfaces.cli {
@@ -129,6 +129,10 @@ fn check_surfaces(report: &mut Report, spec: &CommandSpec) {
     if spec.effects.read_only && spec.effects.destructive {
         report.add(spec.id, "cannot be both read-only and destructive");
     }
+}
+
+fn is_help_tool(spec: &CommandSpec) -> bool {
+    spec.id == HELP_COMMAND && spec.cli == [HELP_COMMAND]
 }
 
 fn check_params(report: &mut Report, spec: &CommandSpec) {
@@ -250,6 +254,7 @@ fn check_examples(report: &mut Report, registry: &Registry, spec: &CommandSpec) 
             Ok(Invocation::Run { id, .. }) => {
                 report.add(spec.id, format!("example {label:?} CLI line runs {id}"));
             }
+            Ok(Invocation::Print(_)) if is_help_tool(spec) => {}
             Ok(Invocation::Print(_)) => {
                 report.add(spec.id, format!("example {label:?} CLI line prints help"));
             }
@@ -305,11 +310,9 @@ fn check_collisions(report: &mut Report, registry: &Registry) {
             }
         }
     }
-    for spec in registry.commands() {
-        for other in registry.commands() {
-            if other.id != spec.id && !spec.cli.is_empty() && other.cli.len() > spec.cli.len() && other.cli.starts_with(spec.cli) {
-                report.add(spec.id, format!("CLI path {} is a prefix of {}", spec.cli_path(), other.cli_path()));
-            }
+    for (alias, path) in ALIASES {
+        if let Some(spec) = registry.cli_commands().find(|spec| spec.cli.first() == Some(alias) && spec.cli.len() == 1) {
+            report.add(spec.id, format!("CLI path {} hides the alias {alias} for {}", spec.cli_path(), path.join(" ")));
         }
     }
 }
@@ -441,7 +444,9 @@ mod tests {
         assert!(!has(&problems, "tool name tab_open_x is also used"));
         assert!(has(&problems, "CLI path tab open is also used by"));
         let problems = problems_after(|spec| spec.cli = &["tab"]);
-        assert!(has(&problems, "CLI path tab is a prefix of tab close"));
+        assert!(!has(&problems, "prefix"), "{problems:?}");
+        let problems = problems_after(|spec| spec.cli = &["tabs"]);
+        assert!(has(&problems, "CLI path tabs hides the alias tabs for tabs list"), "{problems:?}");
         let mut registry = sample();
         let mut spec = registry.get("tab.open").unwrap().clone();
         spec.id = "tab_open.x";
@@ -562,6 +567,18 @@ mod tests {
             let problems = problems_after(|spec| spec.cli = path);
             assert!(has(&problems, &format!("starts with the reserved word {}", path[0])), "{path:?}: {problems:#?}");
         }
+    }
+
+    #[test]
+    fn the_help_tool_may_use_the_help_word() {
+        let problems = problems_after(|spec| {
+            spec.id = "help";
+            spec.cli = &["help"];
+            spec.positionals = &[];
+            spec.params = vec![Field::optional("tool", "Tool to explain", Shape::string())];
+            spec.examples = &[Example { summary: "Help", args: r#"{}"#, cli: "help" }];
+        });
+        assert!(problems.is_empty(), "{problems:?}");
     }
 
     #[test]

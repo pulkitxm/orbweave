@@ -8,6 +8,7 @@ use crate::validate::ValidationError;
 use super::UsageError;
 
 pub const JSON_ARGS_FLAG: &str = "json-args";
+pub const PARAMS_FLAG: &str = "params";
 pub const HELP_FLAG: &str = "help";
 
 pub fn is_flag(word: &str) -> bool {
@@ -43,6 +44,25 @@ pub fn flag_names(spec: &CommandSpec) -> Vec<String> {
     names
 }
 
+fn is_json_args(spec: &CommandSpec, name: &str) -> bool {
+    name == JSON_ARGS_FLAG || (name == PARAMS_FLAG && lookup(spec, PARAMS_FLAG).is_none())
+}
+
+fn read_json_args(raw: &str) -> Result<Value, String> {
+    let text = match raw {
+        "-" => {
+            let mut text = String::new();
+            std::io::Read::read_to_string(&mut std::io::stdin(), &mut text).map_err(|error| format!("cannot read stdin: {error}"))?;
+            text
+        }
+        _ => match raw.strip_prefix('@') {
+            Some(path) => std::fs::read_to_string(path).map_err(|error| format!("cannot read {path}: {error}"))?,
+            None => raw.to_owned(),
+        },
+    };
+    serde_json::from_str::<Value>(&text).map_err(|error| format!("expects a JSON object: {error}"))
+}
+
 pub fn takes_value(spec: &CommandSpec, word: &str) -> bool {
     let Some(name) = word.strip_prefix("--") else {
         return false;
@@ -50,7 +70,7 @@ pub fn takes_value(spec: &CommandSpec, word: &str) -> bool {
     if name.contains('=') {
         return false;
     }
-    if name == JSON_ARGS_FLAG {
+    if is_json_args(spec, name) {
         return true;
     }
     matches!(lookup(spec, name), Some((field, false)) if !field.shape.is_bool())
@@ -116,10 +136,10 @@ pub fn parse_args(program: &str, spec: &CommandSpec, words: &[&str]) -> Result<V
             index += 1;
             Ok(value)
         };
-        if name == JSON_ARGS_FLAG {
+        if is_json_args(spec, name) {
             let raw = next_value()?;
-            let Ok(Value::Object(entries)) = serde_json::from_str::<Value>(raw) else {
-                return Err(fail(format!("--{JSON_ARGS_FLAG} expects a JSON object, got {raw:?}")));
+            let Ok(Value::Object(entries)) = read_json_args(raw) else {
+                return Err(fail(format!("--{name} expects a JSON object, got {raw:?}")));
             };
             collected.args.extend(entries);
             continue;
