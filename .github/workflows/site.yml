@@ -1,0 +1,36 @@
+name: site
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - site/**
+      - crates/xtask/**
+      - .github/workflows/site.yml
+  workflow_dispatch:
+
+concurrency:
+  group: site-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    environment:
+      name: site
+      url: https://orbweave.pulkit.page
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y libglib2.0-dev pkg-config
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo xtask site
+      - name: deploy
+        if: env.CLOUDFLARE_API_TOKEN != ''
+        run: npx --yes wrangler@4 deploy --config site/wrangler.json
+      - name: skipped
+        if: env.CLOUDFLARE_API_TOKEN == ''
+        run: echo "CLOUDFLARE_API_TOKEN is not set, skipping deploy" | tee -a "$GITHUB_STEP_SUMMARY"
