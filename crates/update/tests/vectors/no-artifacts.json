@@ -1,0 +1,9 @@
+{
+  "payload": "eyJhcnRpZmFjdHMiOltdLCJidWlsZCI6NDIsImNoYW5uZWwiOiJzdGFibGUiLCJjcml0aWNhbCI6ZmFsc2UsImV4cGlyZXNfYXQiOiIyMDI3LTAxLTA3VDEwOjAwOjAwWiIsImlzc3VlZF9hdCI6IjIwMjYtMTItMjRUMTA6MDA6MDBaIiwibWluX29zIjp7Im1hY29zIjoiMjYuMCIsIndpbmRvd3MiOiIxMC4wLjIyMDAwIn0sIm1pbmltdW1fc3VwcG9ydGVkX2J1aWxkIjozMCwibm90ZXNfdXJsIjoiaHR0cHM6Ly9vcmJ3ZWF2ZS5wdWxraXQucGFnZS9jaGFuZ2Vsb2cvMC40LjIvIiwicHJvZHVjdCI6Im9yYndlYXZlIiwicHVibGlzaGVkX2F0IjoiMjAyNi0xMi0yMFQwOTowMDowMFoiLCJyb2xsb3V0X3BlcmNlbnQiOjEwMCwic2NoZW1hIjoxLCJ2ZXJzaW9uIjoiMC40LjIifQ==",
+  "signatures": [
+    {
+      "key_id": "test1",
+      "sig": "lEfAwOxlqUu+PQIpE9twpy1dP5q0Ta4jmZB/yyM+GTyjzF8si7O2oL74AfcD+xJj5jMSFfH9RzDn7Im2xt3HEw=="
+    }
+  ]
+}

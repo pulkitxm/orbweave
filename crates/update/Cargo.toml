@@ -1,0 +1,16 @@
+[package]
+name = "orbweave-update"
+description = "Automatic updates for orbweave: signed manifests, rollout policy, scheduling, download, staging, apply and rollback"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+orbweave-sys.workspace = true
+
+[lints]
+workspace = true
