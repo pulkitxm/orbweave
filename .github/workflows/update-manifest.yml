@@ -1,0 +1,162 @@
+name: update-manifest
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Channel to change
+        type: choice
+        options: [stable, beta, nightly]
+        required: true
+      mode:
+        description: publish a release, resign the current manifest, or change its rollout
+        type: choice
+        options: [publish, resign, rollout]
+        default: resign
+      percent:
+        description: Rollout percent for publish and rollout, 0 halts the release
+        type: string
+        default: "100"
+      tag:
+        description: Release tag for publish, for example v0.4.2
+        type: string
+        default: ""
+      build:
+        description: Build number for publish, the release.yml run number
+        type: string
+        default: ""
+      critical:
+        description: Security fix that skips the rollout
+        type: boolean
+        default: false
+      minimum_supported_build:
+        description: Builds below this must update, empty keeps the current floor
+        type: string
+        default: ""
+  workflow_call:
+    inputs:
+      channel:
+        type: string
+        required: true
+      mode:
+        type: string
+        default: publish
+      percent:
+        type: string
+        default: "100"
+      tag:
+        type: string
+        default: ""
+      build:
+        type: string
+        default: ""
+      critical:
+        type: boolean
+        default: false
+      minimum_supported_build:
+        type: string
+        default: ""
+  schedule:
+    - cron: "23 5 * * 1"
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: update-manifests
+  cancel-in-progress: false
+
+jobs:
+  manifest:
+    runs-on: ubuntu-24.04
+    environment: update-signing
+    env:
+      GH_TOKEN: ${{ github.token }}
+      MODE: ${{ inputs.mode }}
+      CHANNELS: ${{ inputs.channel }}
+      PERCENT: ${{ inputs.percent }}
+      TAG: ${{ inputs.tag }}
+      BUILD: ${{ inputs.build }}
+      CRITICAL: ${{ inputs.critical }}
+      MINIMUM_SUPPORTED_BUILD: ${{ inputs.minimum_supported_build }}
+      SIGNER_MACOS: ${{ vars.UPDATE_SIGNER_MACOS }}
+      SIGNER_WINDOWS: ${{ vars.UPDATE_SIGNER_WINDOWS }}
+      KEY_ID: ${{ vars.UPDATE_SIGNING_KEY_ID || '2026a' }}
+      NEXT_KEY_ID: ${{ vars.UPDATE_SIGNING_KEY_NEXT_ID || '2027a' }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: manifests branch
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git fetch --no-tags origin update-manifests:refs/remotes/origin/update-manifests; then
+            git worktree add -B update-manifests manifests origin/update-manifests
+          else
+            git worktree add --orphan -b update-manifests manifests
+          fi
+          mkdir -p manifests/manifest
+      - name: release assets
+        if: inputs.mode == 'publish'
+        run: |
+          test -n "$TAG" && test -n "$BUILD"
+          gh release download "$TAG" --dir "$RUNNER_TEMP/assets" --pattern "orbweave-*"
+      - name: build, sign and verify
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          UPDATE_SIGNING_KEY_NEXT: ${{ secrets.UPDATE_SIGNING_KEY_NEXT }}
+        run: |
+          set -eu
+          tools=site/worker/tools
+          payload="$RUNNER_TEMP/payload.json"
+          mode="${MODE:-resign}"
+          for channel in ${CHANNELS:-stable beta nightly}; do
+            case "$channel" in
+              stable | beta | nightly) ;;
+              *) echo "unknown channel $channel" >&2; exit 1 ;;
+            esac
+            file="manifests/manifest/$channel.json"
+            if [ "$mode" = publish ]; then
+              node "$tools/make-manifest.mjs" publish --channel "$channel" --tag "$TAG" --build "$BUILD" \
+                --assets "$RUNNER_TEMP/assets" --previous "$file" --rollout "${PERCENT:-100}" --critical "${CRITICAL:-false}" \
+                --minimum-supported-build "$MINIMUM_SUPPORTED_BUILD" \
+                --signer-macos "$SIGNER_MACOS" --signer-windows "$SIGNER_WINDOWS" --out "$payload"
+            elif [ ! -f "$file" ]; then
+              echo "$channel: no manifest published yet, skipped" | tee -a "$GITHUB_STEP_SUMMARY"
+              continue
+            elif [ "$mode" = rollout ]; then
+              node "$tools/make-manifest.mjs" rollout --channel "$channel" --envelope "$file" --percent "$PERCENT" --out "$payload"
+            else
+              node "$tools/make-manifest.mjs" resign --channel "$channel" --envelope "$file" --out "$payload"
+            fi
+            if [ -z "$UPDATE_SIGNING_KEY" ]; then
+              echo "UPDATE_SIGNING_KEY is not set in the update-signing environment" >&2
+              exit 1
+            fi
+            set -- --key "$KEY_ID=env:UPDATE_SIGNING_KEY"
+            if [ -n "$UPDATE_SIGNING_KEY_NEXT" ]; then
+              set -- "$@" --key "$NEXT_KEY_ID=env:UPDATE_SIGNING_KEY_NEXT"
+            fi
+            node "$tools/sign-manifest.mjs" --payload "$payload" --out "$file" "$@"
+            node "$tools/verify-manifest.mjs" "$file" --channel "$channel"
+            git -C manifests add "manifest/$channel.json"
+            echo "$channel: $mode signed" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+      - name: commit
+        id: commit
+        run: |
+          if git -C manifests diff --cached --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git -C manifests commit -m "Update ${CHANNELS:-all} manifests: ${MODE:-resign}"
+          git -C manifests push origin update-manifests
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+      - name: deploy site
+        if: steps.commit.outputs.changed == 'true'
+        run: gh workflow run site.yml --ref main

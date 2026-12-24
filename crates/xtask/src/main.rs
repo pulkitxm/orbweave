@@ -105,7 +105,7 @@ fn check_comments(root: &Path) -> Vec<String> {
     let mut problems = Vec::new();
     for path in tracked_files(root) {
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-        if !matches!(ext, "rs" | "js" | "css" | "html") {
+        if !matches!(ext, "rs" | "js" | "mjs" | "css" | "html") {
             continue;
         }
         if path.components().any(|c| c.as_os_str() == "docs") {
