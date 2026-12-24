@@ -1,6 +1,7 @@
 const MAGIC: &[u8; 8] = b"bplist00";
 const TRAILER_LEN: usize = 32;
 const MAX_DEPTH: usize = 128;
+const MAX_VISITS: usize = 1_000_000;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
@@ -43,6 +44,7 @@ struct Reader<'a> {
     data: &'a [u8],
     offsets: Vec<usize>,
     ref_size: usize,
+    visits: std::cell::Cell<usize>,
 }
 
 fn be_uint(bytes: &[u8]) -> u64 {
@@ -77,6 +79,11 @@ impl<'a> Reader<'a> {
         if depth > MAX_DEPTH {
             return Err("plist nests too deeply".into());
         }
+        let visits = self.visits.get() + 1;
+        if visits > MAX_VISITS {
+            return Err("plist expands to too many objects".into());
+        }
+        self.visits.set(visits);
         let start = *self.offsets.get(index).ok_or_else(|| format!("plist object {index} does not exist"))?;
         let marker = *self.data.get(start).ok_or("plist offset points past the end")?;
         let (kind, info) = (marker >> 4, marker & 0x0F);
@@ -156,7 +163,7 @@ pub fn parse_binary(data: &[u8]) -> Result<Value, String> {
     let table_len = count.checked_mul(offset_size).ok_or("plist offset table is too large")?;
     let table_bytes = table.checked_add(table_len).and_then(|end| data.get(table..end)).ok_or("plist offset table runs past the end")?;
     let offsets = table_bytes.chunks(offset_size).map(|c| be_uint(c) as usize).collect();
-    let reader = Reader { data, offsets, ref_size };
+    let reader = Reader { data, offsets, ref_size, visits: std::cell::Cell::new(0) };
     reader.object(top, 0)
 }
 
@@ -196,5 +203,15 @@ mod tests {
         assert!(parse_binary(b"bplist00").is_err());
         assert!(parse_binary(&build(&[vec![0xA1, 9]], 0)).is_err());
         assert!(parse_binary(&build(&[vec![0x5F, 0x10, 200]], 0)).is_err());
+    }
+
+    #[test]
+    fn shared_references_cannot_explode() {
+        let levels = 60u8;
+        let mut objects: Vec<Vec<u8>> = (0..levels).map(|i| vec![0xA2, i + 1, i + 1]).collect();
+        objects.push(vec![0x09]);
+        let started = std::time::Instant::now();
+        assert!(parse_binary(&build(&objects, 0)).unwrap_err().contains("too many"));
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
     }
 }

@@ -1,6 +1,7 @@
 use super::BookmarkNode;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 
 const MAX_DEPTH: usize = 64;
 
@@ -21,6 +22,7 @@ pub struct ArcSidebar {
 struct Items<'a> {
     by_id: HashMap<&'a str, &'a Value>,
     ordered: Vec<&'a Value>,
+    expanded: RefCell<HashSet<&'a str>>,
 }
 
 fn text(value: Option<&Value>) -> Option<&str> {
@@ -31,11 +33,11 @@ impl<'a> Items<'a> {
     fn new(list: &'a [Value]) -> Self {
         let ordered: Vec<&Value> = list.iter().filter(|v| v.is_object()).collect();
         let by_id = ordered.iter().filter_map(|v| Some((v.get("id")?.as_str()?, *v))).collect();
-        Items { by_id, ordered }
+        Items { by_id, ordered, expanded: RefCell::new(HashSet::new()) }
     }
 
-    fn children(&self, id: &str, depth: usize) -> Vec<BookmarkNode> {
-        if depth > MAX_DEPTH {
+    fn children(&self, id: &'a str, depth: usize) -> Vec<BookmarkNode> {
+        if depth > MAX_DEPTH || !self.expanded.borrow_mut().insert(id) {
             return Vec::new();
         }
         let explicit: Option<Vec<&Value>> = self
@@ -53,7 +55,7 @@ impl<'a> Items<'a> {
         out
     }
 
-    fn push_node(&self, item: &Value, depth: usize, out: &mut Vec<BookmarkNode>) {
+    fn push_node(&self, item: &'a Value, depth: usize, out: &mut Vec<BookmarkNode>) {
         let data = item.get("data");
         if let Some(tab) = data.and_then(|d| d.get("tab")) {
             let Some(url) = text(tab.get("savedURL")) else { return };
@@ -62,6 +64,9 @@ impl<'a> Items<'a> {
             return;
         }
         let Some(id) = item.get("id").and_then(Value::as_str) else { return };
+        if self.expanded.borrow().contains(id) {
+            return;
+        }
         let children = self.children(id, depth);
         match text(item.get("title")) {
             Some(name) => out.push(BookmarkNode::Folder { name: name.to_owned(), children }),
@@ -70,10 +75,10 @@ impl<'a> Items<'a> {
     }
 }
 
-fn container_after(list: Option<&Value>, marker: &str) -> Option<String> {
+fn container_after<'a>(list: Option<&'a Value>, marker: &str) -> Option<&'a str> {
     let list = list?.as_array()?;
     let at = list.iter().position(|v| v.get(marker).is_some() || v.as_str() == Some(marker))?;
-    list.get(at + 1)?.as_str().map(str::to_owned)
+    list.get(at + 1)?.as_str()
 }
 
 fn icon(space: &Value) -> String {
@@ -103,12 +108,40 @@ pub fn parse(json: &str) -> Result<ArcSidebar, String> {
         sidebar.spaces.push(ArcSpace {
             name: text(space.get("title")).map(str::to_owned).unwrap_or_else(|| format!("Space {}", n + 1)),
             icon: icon(space),
-            pinned: pinned.map(|id| items.children(&id, 0)).unwrap_or_default(),
-            unpinned: unpinned.map(|id| items.children(&id, 0)).unwrap_or_default(),
+            pinned: pinned.map(|id| items.children(id, 0)).unwrap_or_default(),
+            unpinned: unpinned.map(|id| items.children(id, 0)).unwrap_or_default(),
         });
     }
     for id in target.get("topAppsContainerIDs").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
         sidebar.favorites.extend(items.children(id, 0));
     }
     Ok(sidebar)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folder_cycles_and_shared_children_terminate() {
+        let mut items = vec![serde_json::json!({ "id": "pins", "childrenIds": ["loop", "loop"] })];
+        items.push(serde_json::json!({ "id": "loop", "title": "Loop", "childrenIds": ["loop", "loop", "tab"] }));
+        items.push(serde_json::json!({ "id": "tab", "data": { "tab": { "savedURL": "https://example.com/" } } }));
+        let sidebar = serde_json::json!({
+            "sidebar": { "containers": [
+                { "global": {} },
+                { "spaces": [{ "title": "S", "newContainerIDs": [{ "pinned": {} }, "pins"] }], "items": items }
+            ] }
+        });
+        let started = std::time::Instant::now();
+        let parsed = parse(&sidebar.to_string()).unwrap();
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        assert_eq!(
+            parsed.spaces[0].pinned,
+            vec![BookmarkNode::Folder {
+                name: "Loop".into(),
+                children: vec![BookmarkNode::Link { title: String::new(), url: "https://example.com/".into() }],
+            }]
+        );
+    }
 }
