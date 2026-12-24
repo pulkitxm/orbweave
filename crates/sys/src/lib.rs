@@ -4,6 +4,7 @@ pub mod crypto;
 #[cfg(all(unix, not(target_vendor = "apple")))]
 mod dylib;
 pub mod hash;
+pub mod keychain;
 pub mod paths;
 pub mod random;
 pub mod time;
