@@ -417,9 +417,13 @@ jobs:
             curl -fsS -o /dev/null http://127.0.0.1:6080/vnc.html && break
             sleep 1
           done
-          curl -fsS -o /dev/null http://127.0.0.1:6080/vnc.html
-          docker logs vnc
+          if ! curl -fsS -o /dev/null http://127.0.0.1:6080/vnc.html; then
+            docker logs vnc
+            docker exec vnc sh -c 'cat "$XDG_CACHE_HOME"/vnc/*.log' || true
+            exit 1
+          fi
           docker rm -f vnc
+          docker run --rm --entrypoint sh orbweave:latest -c "dpkg-query -Wf '\${Installed-Size}\t\${Package}\n' | sort -rn | head -25"
           size=$(docker save orbweave:latest | gzip -6 | wc -c)
           echo "orbweave:latest is $((size / 1048576)) MiB compressed ($ARCH)" | tee -a "$GITHUB_STEP_SUMMARY"
           test "$size" -le $((250 * 1048576))

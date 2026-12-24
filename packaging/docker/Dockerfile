@@ -10,8 +10,6 @@ RUN apt-get update \
       fonts-liberation \
       fonts-noto-color-emoji \
       glib-networking \
-      gstreamer1.0-libav \
-      gstreamer1.0-plugins-bad \
       gstreamer1.0-plugins-good \
       libgtk-4-1 \
       libwebkitgtk-6.0-4 \
@@ -19,6 +17,7 @@ RUN apt-get update \
       xauth \
       xvfb \
  && rm -rf /var/lib/apt/lists/* \
+ && install -d -m 1777 /tmp/.X11-unix \
  && useradd --create-home --uid 10001 agent \
  && mkdir -p /data \
  && chown agent:agent /data
@@ -54,6 +53,8 @@ RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       fonts-noto-cjk \
       fonts-noto-core \
+      gstreamer1.0-libav \
+      gstreamer1.0-plugins-bad \
  && rm -rf /var/lib/apt/lists/*
 USER agent
 
@@ -63,7 +64,7 @@ USER root
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       novnc \
-      python3-websockify \
+      websockify \
       x11vnc \
  && rm -rf /var/lib/apt/lists/*
 COPY --chmod=0755 vnc.sh /usr/local/bin/orbweave-vnc
