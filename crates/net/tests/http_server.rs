@@ -115,9 +115,59 @@ fn repeated_auth_failures_are_throttled() {
     for _ in 0..3 {
         assert_eq!(fetch(addr, &ClientRequest::get("/count").bearer("bad")).unwrap().status, 401);
     }
-    let locked = fetch(addr, &ClientRequest::get("/count").bearer(TOKEN)).unwrap();
+    let locked = fetch(addr, &ClientRequest::get("/count").bearer("bad")).unwrap();
     assert_eq!(locked.status, 429);
     assert!(locked.header("retry-after").is_some());
+    let anonymous = fetch(addr, &ClientRequest::get("/count")).unwrap();
+    assert_eq!(anonymous.status, 429);
+}
+
+#[test]
+fn a_locked_out_peer_cannot_lock_out_the_valid_token() {
+    let config = ServerConfig { max_auth_failures: 3, ..authed() };
+    let server = start(config);
+    let addr = server.local_addr();
+    for _ in 0..5 {
+        let _ = fetch(addr, &ClientRequest::get("/count"));
+    }
+    assert_eq!(fetch(addr, &ClientRequest::get("/count").bearer(TOKEN)).unwrap().status, 200);
+    assert_eq!(fetch(addr, &ClientRequest::get("/count").bearer("bad")).unwrap().status, 429);
+}
+
+#[test]
+fn rejected_requests_with_unread_bodies_still_deliver_the_response() {
+    let server = start(authed());
+    let addr = server.local_addr();
+    let auth = format!("Authorization: Bearer {TOKEN}\r\n");
+    for (extra, declared, expected) in [("", 512 * 1024, "401"), (auth.as_str(), 40 * 1024 * 1024, "413")] {
+        let mut stream = TcpStream::connect(addr).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let body = vec![b'x'; 512 * 1024];
+        let head = format!("POST /echo HTTP/1.1\r\nHost: {addr}\r\n{extra}Content-Length: {declared}\r\n\r\n");
+        let mut writer = stream.try_clone().unwrap();
+        let sender = thread::spawn(move || {
+            let _ = writer.write_all(head.as_bytes());
+            let _ = writer.write_all(&body);
+        });
+        let mut out = Vec::new();
+        let read = stream.read_to_end(&mut out);
+        let _ = sender.join();
+        let text = String::from_utf8_lossy(&out);
+        assert!(status_line(&text).contains(expected), "read {read:?}, got {text:?}");
+    }
+}
+
+#[test]
+fn shutdown_refuses_further_requests_on_idle_keep_alive_connections() {
+    let mut server = start(authed());
+    let addr = server.local_addr();
+    let mut client = HttpClient::connect(addr).unwrap().with_bearer(TOKEN);
+    assert_eq!(client.send(&ClientRequest::get("/count")).unwrap().status, 200);
+    assert!(client.is_reusable());
+    server.shutdown();
+    if let Ok(response) = client.send(&ClientRequest::get("/count")) {
+        assert_eq!(response.status, 503);
+    }
 }
 
 #[test]

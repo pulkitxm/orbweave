@@ -1,4 +1,4 @@
-use std::io::{self, BufReader};
+use std::io::{self, BufReader, Read};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -311,6 +311,10 @@ fn serve_connection(stream: TcpStream, shared: Arc<Shared>) {
             }
         };
         request.peer = Some(peer);
+        if shared.shutdown.is_set() {
+            let _ = write_response(&mut writer, &Response::error(503, "shutting_down", "the server is shutting down"), false);
+            break;
+        }
         if let Err(rejection) = shared.guard.check(&request, peer, Instant::now()) {
             let _ = write_response(&mut writer, &rejection, false);
             break;
@@ -350,5 +354,29 @@ fn serve_connection(stream: TcpStream, shared: Arc<Shared>) {
             _ => break,
         }
     }
-    let _ = writer.shutdown(Shutdown::Both);
+    linger_close(&writer, reader);
+}
+
+const LINGER_TIME: Duration = Duration::from_secs(2);
+const LINGER_BYTES: usize = 4 * 1024 * 1024;
+
+fn linger_close(writer: &TcpStream, mut reader: BufReader<TcpStream>) {
+    if writer.shutdown(Shutdown::Write).is_err() {
+        return;
+    }
+    let deadline = Instant::now() + LINGER_TIME;
+    let mut drained = reader.buffer().len();
+    let mut sink = [0u8; 16 * 1024];
+    let stream = reader.get_mut();
+    while drained < LINGER_BYTES {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() || stream.set_read_timeout(Some(left)).is_err() {
+            break;
+        }
+        match stream.read(&mut sink) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => drained += n,
+        }
+    }
+    let _ = stream.shutdown(Shutdown::Both);
 }

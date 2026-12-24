@@ -74,14 +74,14 @@ impl Guard {
         }
         let token = read(&self.token);
         let Some(expected) = token.as_deref() else { return Ok(()) };
+        if token_matches(expected, request.header("authorization")) {
+            self.throttle.record_success(peer.ip());
+            return Ok(());
+        }
         if let Some(left) = self.throttle.locked_for(peer.ip(), now) {
             return Err(self
                 .rejection(request, 429, "too_many_requests", "too many failed authentication attempts")
                 .header("Retry-After", left.as_secs().max(1).to_string()));
-        }
-        if token_matches(expected, request.header("authorization")) {
-            self.throttle.record_success(peer.ip());
-            return Ok(());
         }
         self.throttle.record_failure(peer.ip(), now);
         Err(self
@@ -169,9 +169,11 @@ mod tests {
         for _ in 0..3 {
             let _ = g.check(&bad, peer(), now);
         }
-        let locked = g.check(&good, peer(), now).unwrap_err();
+        let locked = g.check(&bad, peer(), now).unwrap_err();
         assert_eq!(locked.status, 429);
         assert!(locked.get_header("retry-after").is_some());
+        assert_eq!(status(g.check(&good, peer(), now)), 200);
+        assert_eq!(status(g.check(&bad, peer(), now)), 429);
         g.set_token(Some("new".into()));
         assert!(g.has_token());
     }
