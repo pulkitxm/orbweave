@@ -74,6 +74,10 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --workspace --all-targets
+      - name: webview2 scenario
+        if: runner.os == 'Windows'
+        timeout-minutes: 10
+        run: cargo test --package orbweave-platform --test windows_webview
       - name: test
         if: runner.os != 'Linux'
         run: cargo test --workspace

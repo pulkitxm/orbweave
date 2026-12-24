@@ -510,6 +510,16 @@ impl App {
         self.run_script(id, World::Agent, &input::scroll_script(x, y, dx, dy));
     }
 
+    pub fn suspend(&mut self, id: WebViewId, reply: Reply<bool>) {
+        if self.webviews.contains_key(&id) {
+            runtime::schedule(move |app| reply(app, Ok(false)));
+        } else {
+            dispatch::fail_later(reply, "unknown web view");
+        }
+    }
+
+    pub fn resume(&mut self, _id: WebViewId) {}
+
     pub fn open_external(&mut self, url: &str) {
         desktop::open_external(url);
     }
