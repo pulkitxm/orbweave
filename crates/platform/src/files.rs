@@ -17,6 +17,10 @@ pub fn sanitize_file_name(name: &str) -> String {
     if trimmed.is_empty() { "download".to_string() } else { trimmed.to_string() }
 }
 
+pub fn is_attachment_disposition(disposition: &str) -> bool {
+    disposition.split(';').next().is_some_and(|kind| kind.trim().eq_ignore_ascii_case("attachment"))
+}
+
 fn split_extension(name: &str) -> (&str, &str) {
     match name.rfind('.') {
         Some(dot) if dot > 0 => (&name[..dot], &name[dot..]),
@@ -54,6 +58,16 @@ mod tests {
         assert_eq!(sanitize_file_name("\u{0}"), "_");
         assert_eq!(sanitize_file_name("   "), "download");
         assert_eq!(sanitize_file_name(""), "download");
+    }
+
+    #[test]
+    fn attachment_dispositions_are_recognised() {
+        assert!(is_attachment_disposition("attachment"));
+        assert!(is_attachment_disposition("Attachment; filename=\"a.pdf\""));
+        assert!(is_attachment_disposition("  attachment ;filename=x"));
+        assert!(!is_attachment_disposition("inline; filename=\"a.pdf\""));
+        assert!(!is_attachment_disposition("filename=attachment"));
+        assert!(!is_attachment_disposition(""));
     }
 
     #[test]

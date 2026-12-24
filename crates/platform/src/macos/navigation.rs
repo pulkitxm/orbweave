@@ -2,7 +2,7 @@ use objc2::rc::Retained;
 use objc2::runtime::NSObjectProtocol;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::NSEventModifierFlags;
-use objc2_foundation::{NSError, NSObject, NSString, NSURLErrorCancelled, ns_string};
+use objc2_foundation::{NSError, NSHTTPURLResponse, NSObject, NSString, NSURLErrorCancelled, ns_string};
 use objc2_web_kit::{
     WKDownload, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
     WKNavigationResponsePolicy, WKNavigationType, WKWebView,
@@ -12,6 +12,7 @@ use super::download;
 use super::runtime;
 use super::strings::{error_message, url_string};
 use crate::chrome_url::is_chrome_url;
+use crate::files::is_attachment_disposition;
 use crate::types::{Event, WebViewId};
 
 const FRAME_LOAD_INTERRUPTED: isize = 102;
@@ -49,7 +50,7 @@ define_class!(
             response: &WKNavigationResponse,
             decision: &block2::DynBlock<dyn Fn(WKNavigationResponsePolicy)>,
         ) {
-            let downloadable = unsafe { response.isForMainFrame() && !response.canShowMIMEType() };
+            let downloadable = !unsafe { response.canShowMIMEType() } || is_attachment(response);
             let policy = if downloadable { WKNavigationResponsePolicy::Download } else { WKNavigationResponsePolicy::Allow };
             decision.call((policy,));
         }
@@ -95,6 +96,14 @@ define_class!(
         }
     }
 );
+
+fn is_attachment(response: &WKNavigationResponse) -> bool {
+    unsafe { response.response() }
+        .downcast::<NSHTTPURLResponse>()
+        .ok()
+        .and_then(|http| http.valueForHTTPHeaderField(ns_string!("Content-Disposition")))
+        .is_some_and(|disposition| is_attachment_disposition(&disposition.to_string()))
+}
 
 fn current_url(web_view: &WKWebView) -> String {
     url_string(unsafe { web_view.URL() })

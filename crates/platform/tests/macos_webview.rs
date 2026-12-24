@@ -10,6 +10,9 @@ fn main() {
 mod scenario {
     use std::cell::RefCell;
     use std::collections::{HashMap, VecDeque};
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::path::PathBuf;
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
     use orbweave_platform::{
@@ -40,6 +43,13 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
 
     const PAGE_B: &str = "<!doctype html><html><head><title>Page B</title></head><body>second page</body></html>";
 
+    const FILE_PAGE: &str =
+        "<!doctype html><html><head><title>File Page</title><script src=\"sibling.js\"></script></head><body>from disk</body></html>";
+
+    const FILE_SCRIPT: &str = "window.siblingLoaded = \"sibling\";";
+
+    const ATTACHMENT_BODY: &str = "orbweave attachment body";
+
     #[derive(Default)]
     struct State {
         window: Option<WindowId>,
@@ -47,6 +57,11 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
         chrome: Option<WebViewId>,
         page: Option<WebViewId>,
         restored: Option<WebViewId>,
+        extra: Option<WebViewId>,
+        file_dir: Option<PathBuf>,
+        server_port: u16,
+        downloads_started: Vec<(u32, String)>,
+        downloads_finished: Vec<(u32, Option<PathBuf>, Option<String>)>,
         loads: HashMap<WebViewId, usize>,
         chrome_messages: Vec<String>,
         agent_messages: Vec<String>,
@@ -227,6 +242,8 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
             Event::LoadFailed { url, error, .. } => fail(&format!("load failed for {url}: {error}")),
             Event::ChromeMessage { json, .. } => with_state(|state| state.chrome_messages.push(json)),
             Event::AgentMessage { json, .. } => with_state(|state| state.agent_messages.push(json)),
+            Event::DownloadStarted { id, suggested_name, .. } => with_state(|state| state.downloads_started.push((id, suggested_name))),
+            Event::DownloadFinished { id, path, error } => with_state(|state| state.downloads_finished.push((id, path, error))),
             Event::WebProcessTerminated { .. } => fail("web content process terminated"),
             _ => {}
         }
@@ -301,6 +318,19 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
                 STATE.with_borrow(|state| state.agent_messages.iter().any(|json| json.contains("from agent")))
             });
         });
+        step("agent messages that JSON cannot encode arrive as null", |app| {
+            expect_eval(
+                app,
+                page(),
+                World::Agent,
+                "window.webkit.messageHandlers.agent.postMessage([NaN, new Date(0)]); return \"sent\";",
+                "sent",
+                "unencodable agent message posted",
+            );
+        });
+        step("unencodable agent message is delivered", |app| {
+            wait_until(app, "null agent message", |_| STATE.with_borrow(|state| state.agent_messages.iter().any(|json| json == "null")));
+        });
         step("background host page is visible", |app| {
             expect_eval(app, page(), World::Page, "return document.visibilityState;", "visible", "visibility in host");
         });
@@ -335,9 +365,9 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
                 "document.getElementById(\"field\").focus(); return document.activeElement.id;",
                 Box::new(move |app, result| {
                     check(result.as_deref() == Ok("field"), "input focused");
-                    app.native_text(page, "hi!");
+                    app.native_text(page, "hé!");
                     app.native_key(page, Key::Named("Backspace"), Modifiers::default());
-                    eventually(app, page, "return document.getElementById(\"field\").value;", "hi", "typed value");
+                    eventually(app, page, "return document.getElementById(\"field\").value;", "hé", "typed value");
                 }),
             );
         });
@@ -370,6 +400,56 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
                     eventually(app, page(), "return window.scrollY > 0;", "true", "scrolled");
                 }),
             );
+        });
+        step("file URLs load from disk", |app| {
+            let dir = std::env::temp_dir().join(format!("orbweave-file-check-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap_or_else(|error| fail(&format!("temp dir: {error}")));
+            let file = dir.join("index.html");
+            std::fs::write(&file, FILE_PAGE).unwrap_or_else(|error| fail(&format!("temp file: {error}")));
+            std::fs::write(dir.join("sibling.js"), FILE_SCRIPT).unwrap_or_else(|error| fail(&format!("temp script: {error}")));
+            let host = STATE.with_borrow(|state| state.host).unwrap_or_else(|| fail("host missing"));
+            let mut options = page_options(Parent::Host(host), Content::Url(format!("file://{}", file.display())));
+            options.user_scripts.clear();
+            let extra = app.create_webview(options);
+            with_state(|state| {
+                state.extra = Some(extra);
+                state.file_dir = Some(dir);
+            });
+            wait_until(app, "file page load", move |_| loads(extra) > 0);
+        });
+        step("file page content is readable", |app| {
+            let extra = id(|state| state.extra);
+            expect_eval(
+                app,
+                extra,
+                World::Page,
+                "return [document.title, window.siblingLoaded ?? null];",
+                "[\"File Page\",\"sibling\"]",
+                "file page and sibling script",
+            );
+        });
+        step("attachment responses download into the Downloads folder", |app| {
+            let extra = id(|state| state.extra);
+            let port = STATE.with_borrow(|state| state.server_port);
+            app.load_url(extra, &format!("http://127.0.0.1:{port}/report.txt"));
+            wait_until(app, "attachment download", |_| STATE.with_borrow(|state| !state.downloads_finished.is_empty()));
+        });
+        step("downloaded attachment has the served bytes", |app| {
+            let (started, finished) = STATE.with_borrow(|state| (state.downloads_started.clone(), state.downloads_finished.clone()));
+            let (download, path, error) = finished.first().cloned().unwrap_or_else(|| fail("no finished download"));
+            check(error.is_none(), &format!("download error {error:?}"));
+            check(started.iter().any(|(started_id, _)| *started_id == download), &format!("download started {started:?}"));
+            let path = path.unwrap_or_else(|| fail("download has no path"));
+            let body = std::fs::read_to_string(&path).unwrap_or_else(|error| fail(&format!("read download: {error}")));
+            let _ = std::fs::remove_file(&path);
+            check(body == ATTACHMENT_BODY, &format!("download body {body:?}"));
+            check(path.file_name().is_some_and(|name| name.to_string_lossy().starts_with("orbweave-download-check")), "download name");
+            let extra = id(|state| state.extra);
+            app.destroy_webview(extra);
+            if let Some(dir) = STATE.with_borrow(|state| state.file_dir.clone()) {
+                let _ = std::fs::remove_dir_all(dir);
+            }
+            next(app);
         });
         step("reparent into the window keeps JS state", |app| {
             app.eval(
@@ -507,12 +587,40 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
         });
     }
 
+    fn serve_attachment() -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap_or_else(|error| fail(&format!("bind: {error}")));
+        let port = listener.local_addr().map(|address| address.port()).unwrap_or_else(|error| fail(&format!("port: {error}")));
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else {
+                    continue;
+                };
+                let mut request = Vec::new();
+                let mut buffer = [0u8; 1024];
+                while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                    match stream.read(&mut buffer) {
+                        Ok(0) | Err(_) => break,
+                        Ok(read) => request.extend_from_slice(&buffer[..read]),
+                    }
+                }
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=\"orbweave-download-check.txt\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{ATTACHMENT_BODY}",
+                    ATTACHMENT_BODY.len()
+                );
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        port
+    }
+
     pub fn start() {
         std::thread::spawn(|| {
             std::thread::sleep(WATCHDOG);
             eprintln!("FAIL: watchdog expired");
             std::process::exit(2);
         });
+        let port = serve_attachment();
+        with_state(|state| state.server_port = port);
         set_chrome_resolver(Box::new(|path| match path {
             "index.html" => Some(("text/html".to_string(), CHROME_HTML.as_bytes().to_vec())),
             _ => None,

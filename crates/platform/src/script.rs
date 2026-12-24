@@ -40,6 +40,11 @@ pub fn chrome_receive(json: &str) -> String {
     )
 }
 
+pub fn single_array_element(json: &str) -> Option<&str> {
+    let inner = json.trim().strip_prefix('[')?.strip_suffix(']')?.trim();
+    (!inner.is_empty()).then_some(inner)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -59,6 +64,15 @@ mod tests {
         assert!(body.contains("await (async () => {\nreturn 1 + 1;\n})()"));
         assert!(body.contains("JSON.stringify(__orbweaveValue)"));
         assert!(body.ends_with("?? \"null\");"));
+    }
+
+    #[test]
+    fn single_array_elements_are_unwrapped() {
+        assert_eq!(single_array_element("[1]"), Some("1"));
+        assert_eq!(single_array_element("[{\"a\":[1,2]}]"), Some("{\"a\":[1,2]}"));
+        assert_eq!(single_array_element("[\"x\"]"), Some("\"x\""));
+        assert_eq!(single_array_element("[]"), None);
+        assert_eq!(single_array_element("1"), None);
     }
 
     #[test]
