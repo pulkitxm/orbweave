@@ -188,7 +188,12 @@ pub(crate) fn text_script(text: &str) -> String {
     format!("(() => {{ {body} }})(); void 0;")
 }
 
+fn finite(value: f64) -> f64 {
+    if value.is_finite() { value } else { 0.0 }
+}
+
 pub(crate) fn click_script(x: f64, y: f64, button: u8, count: u8) -> String {
+    let (x, y) = (finite(x), finite(y));
     format!(
         "(() => {{ const x = {x}, y = {y}, button = {button}, count = {count}; \
 const target = document.elementFromPoint(x, y) || document.body || document.documentElement; if (!target) return; \
@@ -208,6 +213,7 @@ if (button === 2) mouse(\"contextmenu\", 0, 1); }})(); void 0;"
 }
 
 pub(crate) fn scroll_script(x: f64, y: f64, dx: f64, dy: f64) -> String {
+    let (x, y, dx, dy) = (finite(x), finite(y), finite(dx), finite(dy));
     format!(
         "(() => {{ const x = {x}, y = {y}, dx = {dx}, dy = {dy}; \
 const target = document.elementFromPoint(x, y) || document.scrollingElement || document.documentElement; if (!target) return; \
@@ -267,5 +273,14 @@ mod tests {
         assert!(click_script(5.0, 6.0, 0, 2).contains("dblclick"));
         assert!(scroll_script(1.0, 2.0, 0.0, 400.0).contains("window.scrollBy(dx, dy)"));
         assert!(key_script(Key::Named("Nope"), Modifiers::default()).is_none());
+    }
+
+    #[test]
+    fn non_finite_coordinates_become_zero() {
+        let click = click_script(f64::NAN, f64::INFINITY, 0, 1);
+        assert!(click.contains("const x = 0, y = 0,"));
+        let scroll = scroll_script(1.0, 2.0, f64::NEG_INFINITY, f64::NAN);
+        assert!(scroll.contains("dx = 0, dy = 0;"));
+        assert!(!click.contains("NaN") && !scroll.contains("inf"));
     }
 }

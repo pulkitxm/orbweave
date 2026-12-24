@@ -4,14 +4,14 @@ use std::ffi::{c_char, c_int};
 use std::path::PathBuf;
 
 use super::ffi::{
-    GError, Ptr, TRUE, borrowed, connect, cstring, disconnect_data, g_object_ref, g_object_unref, webkit_download_cancel,
-    webkit_download_get_received_data_length, webkit_download_get_request, webkit_download_get_response, webkit_download_get_web_view,
-    webkit_download_set_destination, webkit_uri_request_get_uri, webkit_uri_response_get_content_length,
+    GError, Ptr, TRUE, borrowed, connect, cstring, disconnect_data, g_get_user_special_dir, g_object_ref, g_object_unref,
+    webkit_download_cancel, webkit_download_get_received_data_length, webkit_download_get_request, webkit_download_get_response,
+    webkit_download_get_web_view, webkit_download_set_destination, webkit_uri_request_get_uri, webkit_uri_response_get_content_length,
 };
 use super::navigation::error_text;
 use super::registry;
 use super::runtime;
-use crate::files::{downloads_dir, unique_path};
+use crate::files::{downloads_dir as home_downloads, unique_path};
 use crate::types::{Event, WebViewId};
 
 struct Record {
@@ -28,6 +28,17 @@ thread_local! {
 
 pub(crate) fn connect_session(session: Ptr) {
     connect(session, c"download-started", on_download_started as Ptr, std::ptr::null_mut());
+}
+
+const DIRECTORY_DOWNLOAD: c_int = 2;
+
+pub(crate) fn choose_downloads_dir(special: Option<String>, fallback: PathBuf) -> PathBuf {
+    special.filter(|dir| dir.starts_with('/')).map_or(fallback, PathBuf::from)
+}
+
+fn downloads_dir() -> PathBuf {
+    let special = borrowed(unsafe { g_get_user_special_dir(DIRECTORY_DOWNLOAD) });
+    choose_downloads_dir(Some(special), home_downloads())
 }
 
 fn key(download: Ptr) -> usize {
@@ -105,4 +116,21 @@ unsafe extern "C" fn on_finished(download: Ptr, data: Ptr) {
     unsafe { g_object_unref(download) };
     let path = if record.error.is_none() { record.destination } else { None };
     runtime::emit(Event::DownloadFinished { id: record.id, path, error: record.error });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn downloads_follow_the_xdg_folder_when_it_is_set() {
+        let fallback = PathBuf::from("/home/ada/Downloads");
+        assert_eq!(
+            choose_downloads_dir(Some("/home/ada/Telechargements".into()), fallback.clone()),
+            PathBuf::from("/home/ada/Telechargements")
+        );
+        assert_eq!(choose_downloads_dir(Some(String::new()), fallback.clone()), fallback);
+        assert_eq!(choose_downloads_dir(Some("relative".into()), fallback.clone()), fallback);
+        assert_eq!(choose_downloads_dir(None, fallback.clone()), fallback);
+    }
 }
