@@ -37,12 +37,6 @@ fn platform_data_dir() -> PathBuf {
 }
 
 pub fn run_dir() -> PathBuf {
-    #[cfg(all(unix, not(target_os = "macos")))]
-    if std::env::var_os("ORBWEAVE_DATA_DIR").is_none()
-        && let Some(dir) = env_path("XDG_RUNTIME_DIR")
-    {
-        return dir.join(APP_DIR);
-    }
     data_dir().join("run")
 }
 
@@ -83,6 +77,11 @@ mod tests {
         assert_eq!(std::fs::read(&file).unwrap(), b"two");
         assert_eq!(std::fs::read_dir(file.parent().unwrap()).unwrap().count(), 1);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn run_files_live_under_the_data_dir_on_every_os() {
+        assert_eq!(run_dir(), data_dir().join("run"));
     }
 
     #[test]
