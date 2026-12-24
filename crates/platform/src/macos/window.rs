@@ -1,0 +1,154 @@
+use objc2::rc::Retained;
+use objc2::runtime::ProtocolObject;
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2_app_kit::{
+    NSBackingStoreType, NSScreen, NSWindow, NSWindowAnimationBehavior, NSWindowCollectionBehavior, NSWindowDelegate, NSWindowSharingType,
+    NSWindowStyleMask, NSWindowTabbingMode, NSWindowTitleVisibility,
+};
+use objc2_foundation::{NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize};
+
+use super::runtime;
+use super::strings::ns;
+use super::views::FlippedView;
+use crate::types::{Event, Rect, WindowId, WindowOptions};
+
+pub(crate) const HOST_ORIGIN: f64 = -30000.0;
+const DEFAULT_SIZE: (f64, f64) = (1280.0, 800.0);
+
+pub(crate) struct WindowDelegateIvars {
+    id: WindowId,
+}
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "OrbweaveWindowDelegate"]
+    #[ivars = WindowDelegateIvars]
+    pub(crate) struct WindowDelegate;
+
+    unsafe impl NSObjectProtocol for WindowDelegate {}
+
+    unsafe impl NSWindowDelegate for WindowDelegate {
+        #[unsafe(method(windowShouldClose:))]
+        fn window_should_close(&self, _sender: &NSWindow) -> bool {
+            runtime::emit(Event::WindowCloseRequested(self.ivars().id));
+            false
+        }
+
+        #[unsafe(method(windowDidResize:))]
+        fn window_did_resize(&self, notification: &NSNotification) {
+            if let Some(window) = notification_window(notification) {
+                let (width, height) = content_size(&window);
+                runtime::emit(Event::WindowResized { window: self.ivars().id, width, height });
+            }
+        }
+
+        #[unsafe(method(windowDidBecomeKey:))]
+        fn window_did_become_key(&self, _notification: &NSNotification) {
+            runtime::emit(Event::WindowFocusChanged { window: self.ivars().id, focused: true });
+        }
+
+        #[unsafe(method(windowDidResignKey:))]
+        fn window_did_resign_key(&self, _notification: &NSNotification) {
+            runtime::emit(Event::WindowFocusChanged { window: self.ivars().id, focused: false });
+        }
+    }
+);
+
+impl WindowDelegate {
+    fn new(mtm: MainThreadMarker, id: WindowId) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(WindowDelegateIvars { id });
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
+fn notification_window(notification: &NSNotification) -> Option<Retained<NSWindow>> {
+    notification.object().and_then(|object| object.downcast::<NSWindow>().ok())
+}
+
+pub(crate) fn content_size(window: &NSWindow) -> (f64, f64) {
+    window
+        .contentView()
+        .map(|view| {
+            let size = view.frame().size;
+            (size.width, size.height)
+        })
+        .unwrap_or((0.0, 0.0))
+}
+
+pub(crate) fn primary_screen_height(mtm: MainThreadMarker) -> f64 {
+    NSScreen::screens(mtm).firstObject().map(|screen| screen.frame().size.height).unwrap_or(0.0)
+}
+
+fn screen_rect(mtm: MainThreadMarker, frame: Rect) -> NSRect {
+    let top = primary_screen_height(mtm);
+    NSRect::new(NSPoint::new(frame.x, top - frame.y - frame.height), NSSize::new(frame.width, frame.height))
+}
+
+pub(crate) struct WindowParts {
+    pub window: Retained<NSWindow>,
+    pub content: Retained<FlippedView>,
+    pub _delegate: Retained<WindowDelegate>,
+}
+
+pub(crate) fn build_window(mtm: MainThreadMarker, id: WindowId, options: &WindowOptions) -> WindowParts {
+    let style = NSWindowStyleMask::Titled
+        | NSWindowStyleMask::Closable
+        | NSWindowStyleMask::Miniaturizable
+        | NSWindowStyleMask::Resizable
+        | NSWindowStyleMask::FullSizeContentView;
+    let rect = match options.frame {
+        Some(frame) => screen_rect(mtm, frame),
+        None => NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(DEFAULT_SIZE.0, DEFAULT_SIZE.1)),
+    };
+    let window = unsafe {
+        NSWindow::initWithContentRect_styleMask_backing_defer(NSWindow::alloc(mtm), rect, style, NSBackingStoreType::Buffered, false)
+    };
+    unsafe { window.setReleasedWhenClosed(false) };
+    window.setTitlebarAppearsTransparent(true);
+    window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
+    window.setTabbingMode(NSWindowTabbingMode::Disallowed);
+    window.setTitle(&ns(&options.title));
+    window.setContentMinSize(NSSize::new(options.min_size.0, options.min_size.1));
+    let content = FlippedView::new(mtm, NSRect::new(NSPoint::new(0.0, 0.0), rect.size));
+    window.setContentView(Some(&content));
+    let delegate = WindowDelegate::new(mtm, id);
+    window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+    if options.frame.is_none() {
+        window.center();
+    }
+    window.makeKeyAndOrderFront(None);
+    WindowParts { window, content, _delegate: delegate }
+}
+
+pub(crate) struct HostParts {
+    pub _window: Retained<NSWindow>,
+    pub content: Retained<FlippedView>,
+}
+
+pub(crate) fn build_host(mtm: MainThreadMarker, width: f64, height: f64) -> HostParts {
+    let rect = NSRect::new(NSPoint::new(HOST_ORIGIN, HOST_ORIGIN), NSSize::new(width, height));
+    let window = unsafe {
+        NSWindow::initWithContentRect_styleMask_backing_defer(
+            NSWindow::alloc(mtm),
+            rect,
+            NSWindowStyleMask::Borderless,
+            NSBackingStoreType::Buffered,
+            false,
+        )
+    };
+    unsafe { window.setReleasedWhenClosed(false) };
+    window.setIgnoresMouseEvents(true);
+    window.setHasShadow(false);
+    window.setExcludedFromWindowsMenu(true);
+    window.setSharingType(NSWindowSharingType::None);
+    window.setCollectionBehavior(
+        NSWindowCollectionBehavior::Transient | NSWindowCollectionBehavior::IgnoresCycle | NSWindowCollectionBehavior::Stationary,
+    );
+    window.setAnimationBehavior(NSWindowAnimationBehavior::None);
+    let content = FlippedView::new(mtm, NSRect::new(NSPoint::new(0.0, 0.0), rect.size));
+    window.setContentView(Some(&content));
+    window.setFrameOrigin(NSPoint::new(HOST_ORIGIN, HOST_ORIGIN));
+    window.orderBack(None);
+    HostParts { _window: window, content }
+}
