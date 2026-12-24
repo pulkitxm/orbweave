@@ -86,6 +86,22 @@ impl App {
             .clone()
     }
 
+    pub(crate) fn main_thread(&self) -> MainThreadMarker {
+        self.mtm
+    }
+
+    pub(crate) fn entry(&self, id: WebViewId) -> Option<&WebViewEntry> {
+        self.webviews.get(&id)
+    }
+
+    pub(crate) fn website_data_store(&mut self, store: Store) -> Retained<WKWebsiteDataStore> {
+        self.data_store(store)
+    }
+
+    pub(crate) fn content_world(&self, world: World) -> Retained<WKContentWorld> {
+        self.worlds.world(self.mtm, world)
+    }
+
     fn parent_view(&self, parent: Parent) -> Option<Retained<NSView>> {
         let content: &Retained<FlippedView> = match parent {
             Parent::Window(id) => &self.windows.get(&id)?.content,

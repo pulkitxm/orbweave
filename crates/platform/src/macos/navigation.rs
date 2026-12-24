@@ -50,6 +50,7 @@ define_class!(
             response: &WKNavigationResponse,
             decision: &block2::DynBlock<dyn Fn(WKNavigationResponsePolicy)>,
         ) {
+            super::env::document_response(self.ivars().webview, response);
             let downloadable = !unsafe { response.canShowMIMEType() } || is_attachment(response);
             let policy = if downloadable { WKNavigationResponsePolicy::Download } else { WKNavigationResponsePolicy::Allow };
             decision.call((policy,));
