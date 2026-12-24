@@ -15,7 +15,11 @@ use support::{BINARY, READY_WAIT, Run, TempDir};
 
 static LAUNCHES: Mutex<()> = Mutex::new(());
 
-const QUIET_ENV: [(&str, &str); 2] = [("ORBWEAVE_SCHEDULER", "off"), ("ORBWEAVE_UPDATE_BASE", "https://127.0.0.1:9/")];
+const QUIET_ENV: [(&str, &str); 3] = [
+    ("ORBWEAVE_SCHEDULER", "off"),
+    ("ORBWEAVE_UPDATE_BASE", "https://127.0.0.1:9/"),
+    ("ORBWEAVE_KEYCHAIN_SERVICE", "orbweave.backup.e2e-never-created"),
+];
 
 struct Site {
     server: Server,
@@ -80,8 +84,41 @@ impl App {
         app
     }
 
+    fn relaunch(mut previous: App) -> App {
+        previous.stop();
+        let child = quiet(previous.dir()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::inherit()).spawn();
+        previous.child = Some(child.unwrap_or_else(|error| panic!("cannot start {BINARY}: {error}")));
+        previous.wait_ready();
+        previous
+    }
+
     fn dir(&self) -> &Path {
         self.data.path()
+    }
+
+    fn stop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        let run = RunDir::new(self.dir().join("run"));
+        let started = Instant::now();
+        while run.lock_is_held().unwrap_or(false) {
+            assert!(started.elapsed() < Duration::from_secs(10), "the browser still holds its lock");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    fn wait_saved(&self, file: &str, needle: &str) {
+        let started = Instant::now();
+        loop {
+            let saved = std::fs::read_to_string(self.dir().join(file)).unwrap_or_default();
+            if saved.replace([' ', '\n'], "").contains(needle) {
+                return;
+            }
+            assert!(started.elapsed() < Duration::from_secs(10), "{file} never contained {needle}: {saved}");
+            std::thread::sleep(Duration::from_millis(200));
+        }
     }
 
     fn wait_ready(&mut self) {
@@ -229,7 +266,9 @@ fn spaces_are_created_themed_switched_and_guarded() {
     let seen = app.agent_json(&["spaces", "list"]);
     assert!(!names(&seen).contains(&"Office".to_owned()), "{seen}");
     let missing = app.agent(&["space", "switch", "Office"]);
-    assert!(missing.stderr.starts_with("denied_by_policy") || missing.stderr.starts_with("not_found"), "{}", missing.stderr);
+    assert!(missing.stderr.starts_with("not_found: no Space named Office"), "{}", missing.stderr);
+    let unnamed = app.agent(&["space", "set", "Scratch", "--name", "   "]);
+    assert_eq!(unnamed.status, Some(2), "{}", unnamed.stderr);
     let all = app.human_json(&["spaces", "list"]);
     assert!(names(&all).contains(&"Office".to_owned()), "{all}");
 
@@ -351,11 +390,23 @@ fn backups_run_verify_restore_and_schedule_with_sessions_sealed() {
 
     let listed = app.agent_json(&["backup", "list", "--target", "nas"]);
     assert_eq!(listed["bundles"][0]["name"], json!(name), "{listed}");
-    let verified = app.agent_json(&["backup", "verify", "latest", "--target", "nas", "--password", "correct horse"]);
+    let verified = app.human_json(&["backup", "verify", "latest", "--target", "nas", "--password", "correct horse"]);
     assert_eq!(verified["ok"], json!(true), "{verified}");
     assert_eq!(verified["sealed"], json!(true));
-    let wrong = app.agent(&["backup", "verify", "latest", "--target", "nas", "--password", "wrong"]);
-    assert!(!wrong.ok(), "{}", wrong.stderr);
+    let wrong = app.human(&["backup", "verify", "latest", "--target", "nas", "--password", "wrong"]);
+    assert!(!wrong.0, "{}", wrong.1);
+
+    let guessing = app.agent(&["backup", "verify", "latest", "--target", "nas", "--password", "correct horse"]);
+    assert!(guessing.stderr.starts_with("denied_by_policy"), "agents never pass backup passwords: {}", guessing.stderr);
+    let exfiltrate = app.dir().join("agent-copy").to_string_lossy().into_owned();
+    let elsewhere = app.agent(&["backup", "run", "--target", &format!("folder:{exfiltrate}")]);
+    assert!(elsewhere.stderr.starts_with("denied_by_policy"), "{}", elsewhere.stderr);
+    assert!(!app.dir().join("agent-copy").exists(), "an agent wrote a bundle outside the user's targets");
+    let own_password = app.agent(&["backup", "run", "--target", "nas", "--password", "agent knows this"]);
+    assert!(own_password.stderr.starts_with("denied_by_policy"), "{}", own_password.stderr);
+    let no_key = app.agent(&["backup", "run", "--target", "nas"]);
+    assert!(no_key.stderr.starts_with("needs_human"), "agents never create the keychain key: {}", no_key.stderr);
+    assert!(!no_key.stdout.contains("recovery"), "{}", no_key.stdout);
 
     let approval = app.agent(&["backup", "restore", "latest", "--from", "nas", "--password", "correct horse"]);
     assert!(approval.stderr.starts_with("approval_required"), "{}", approval.stderr);
@@ -383,15 +434,7 @@ fn backups_run_verify_restore_and_schedule_with_sessions_sealed() {
     assert!(names(&with_copy).contains(&copy_name), "{with_copy}");
     assert!(!space_id(&with_copy, &copy_name).is_empty());
 
-    let undone = app.human_json(&[
-        "backup",
-        "restore",
-        &undo,
-        "--from",
-        &format!("folder:{}", app.dir().join("backups").join("pre-restore").display()),
-        "--password",
-        "correct horse",
-    ]);
+    let undone = app.human_json(&["backup", "restore", &undo, "--password", "correct horse"]);
     assert_eq!(undone["scope"], json!("whole"));
     assert!(names(&app.agent_json(&["spaces", "list"])).contains(&"Later".to_owned()));
 
@@ -426,4 +469,57 @@ fn update_status_and_settings_are_wired_to_the_updater() {
     assert_eq!(again["automatic"], json!(false), "{again}");
     let denied = app.agent(&["update", "rollback"]);
     assert!(denied.stderr.starts_with("denied_by_policy"), "{}", denied.stderr);
+}
+
+#[test]
+fn a_scheduled_job_backs_up_while_the_browser_is_closed_and_then_quits() {
+    let mut app = App::launch();
+    let folder = app.dir().join("nightly");
+    let folder_text = folder.to_string_lossy().into_owned();
+    app.human_json(&["backup", "target", "add", "folder", &folder_text, "--id", "nas"]);
+    app.human_json(&["settings", "set", "backup.include_sessions", "false"]);
+    app.human_json(&["settings", "set", "backup.encrypt", "false"]);
+    let schedule = app.human_json(&["backup", "schedule", "set", "0 3 * * *", "--target", "nas"]);
+    let id = schedule["id"].as_str().expect("schedule id").to_owned();
+    app.human_json(&["settings", "set", "agents.enabled", "false"]);
+    let refused = app.agent(&["backup", "run", "--target", "nas"]);
+    assert!(refused.stderr.starts_with("denied_by_policy"), "{}", refused.stderr);
+    let mixed = app.agent(&["backup", "run", "--schedule", &id, "--password", "x"]);
+    assert_eq!(mixed.status, Some(2), "{}", mixed.stderr);
+    app.wait_saved("settings.json", "\"agents\":{\"enabled\":false");
+    app.wait_saved("settings.json", "\"cron\":\"03***\"");
+    app.stop();
+
+    let job = format!("schedule-{id}");
+    let output = quiet(app.dir())
+        .args(["backup", "run", "--target", &format!("folder:{folder_text}"), "--schedule", &job, "--json"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap_or_else(|error| panic!("cannot run {BINARY}: {error}"));
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let run = RunDir::new(app.dir().join("run"));
+    let spawned = run.live_endpoint().ok().flatten().map(|endpoint| endpoint.pid);
+    assert!(output.status.success(), "the scheduled job failed: {stderr}");
+    let answer = first_json(&stdout);
+    let name = answer["name"].as_str().expect("bundle name").to_owned();
+    assert!(folder.join(&name).is_file(), "{name} was not written to the schedule's target");
+    assert_eq!(answer["sealed"], json!(false), "{answer}");
+
+    let started = Instant::now();
+    while run.lock_is_held().unwrap_or(false) {
+        if started.elapsed() > Duration::from_secs(20) {
+            if let Some(pid) = spawned {
+                let _ = Command::new("/bin/kill").arg(pid.to_string()).status();
+            }
+            panic!("the browser started for the scheduled job did not quit");
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+
+    let again = App::relaunch(app);
+    let listed = again.human_json(&["backup", "schedule", "list"]);
+    assert_eq!(listed["schedules"][0]["lastBackup"], json!(name), "{listed}");
+    let soon = again.agent(&["backup", "run", "--schedule", &id]);
+    assert!(soon.stderr.starts_with("resource_limit"), "{}", soon.stderr);
 }
