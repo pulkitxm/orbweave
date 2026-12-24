@@ -94,7 +94,7 @@ Each channel has one envelope file, `<channel>.json`, at most 64 KiB:
 | `artifacts` | array | one entry per `(target, kind)`, no duplicates |
 | `artifacts[].target` | string | one of the five targets |
 | `artifacts[].kind` | string | `app_zip`, `msi`, `exe` or `bin` (section 8) |
-| `artifacts[].url` | string | must start with `https://github.com/pulkitxm/orbweave/releases/download/` |
+| `artifacts[].url` | string | exactly `https://github.com/pulkitxm/orbweave/releases/download/<tag>/<file>`: two segments of `A-Z a-z 0-9 . - _ +`, neither starting with `.`, so no `..`, query, fragment, escape or extra path |
 | `artifacts[].size` | integer | bytes, `1 ..= 536870912` |
 | `artifacts[].sha256` | string | 64 lowercase hex characters |
 | `artifacts[].signer` | string or absent | macOS Team ID, or the Windows Authenticode leaf subject common name; absent when the artifact is not OS-signed |
@@ -265,7 +265,7 @@ Pure function `policy::decide(&Payload, &Local) -> Decision`, in this order:
 
 ### 5.3 Persisted state
 
-`<data_dir>/update/state.json`, written with `orbweave_sys::paths::write_atomic`, guarded by `<data_dir>/update/lock` (exclusive create holding the pid, stale when the pid is gone):
+`<data_dir>/update/state.json`, written with `orbweave_sys::paths::write_atomic`, guarded by `<data_dir>/update/lock`: an OS advisory lock (`File::try_lock`) on that file, which also holds the pid of the owner. The OS drops the lock when the owner exits, so a stale lock never needs cleaning up and two processes can never both take it:
 
 ```json
 {
@@ -343,12 +343,13 @@ Check-only installs follow section 5 for checks; `update.download` and `update.a
 
 1. File length equals `size`, else `size_mismatch`; delete.
 2. Streaming SHA-256 (`orbweave_sys::hash::Sha256`) equals `sha256`, else `hash_mismatch`; delete.
-3. Move to the staging path (same volume as the install; copy then rename when the download dir is on another volume). macOS: `/usr/bin/ditto -x -k <zip> <staging>`.
+3. Hash the download again right before it leaves the download folder (size and SHA-256 as in 1 and 2), then move it to the staging path (same volume as the install; copy then rename when the download dir is on another volume). macOS: `/usr/bin/ditto -x -k <zip> <staging>`. A failed check here leaves an older `ready` staging slot untouched.
 4. OS code signature, same-signer rule: the new code must be signed by the same identity as the running code, and must equal `signer` when the manifest names one.
    - macOS: `SecStaticCodeCreateWithPath` on the staged bundle, `SecStaticCodeCheckValidityWithErrors` with `kSecCSCheckAllArchitectures | kSecCSCheckNestedCode | kSecCSStrictValidate | kSecCSRestrictSymlinks` against the running app's own designated requirement (`SecCodeCopySelf` plus `SecCodeCopyDesignatedRequirement`), then the Team ID from `SecCodeCopySigningInformation` equals `signer`. This also keeps TCC grants. Then remove `com.apple.quarantine` recursively with `removexattr(..., XATTR_NOFOLLOW)`.
    - Windows: `WinVerifyTrust` with `WINTRUST_ACTION_GENERIC_VERIFY_V2`, `WTD_UI_NONE`, `WTD_REVOKE_WHOLECHAIN`, `WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT`, then the leaf subject CN (`WTHelperProvDataFromStateData`, `WTHelperGetProvSignerFromChain`, `CertGetNameStringW`) equals both the running exe's signer and `signer`. A running exe without a signature accepts only an artifact without `signer`.
    - Linux: no OS code signature; the signed manifest plus SHA-256 is the chain.
-5. Write `staged` to `state.json`. State becomes `ready`, `ready_since = now`.
+   - On macOS and Windows, when the running code's own signature cannot be read (an OS error, as opposed to "unsigned"), the check fails closed with `code_signature`; it never falls back to treating the running code as unsigned.
+5. Write `staged` to `state.json`, including the artifact `sha256` and `signer`. State becomes `ready`, `ready_since = now`. If the staging slot of an older `ready` build was cleared by a failed attempt, that `ready` build is dropped.
 
 Any failure here is an `error` with the matching code; staging is removed; the next background check retries.
 
@@ -356,12 +357,13 @@ Any failure here is an `error` with the matching code; staging is removed; the n
 
 Preconditions: state `ready`; no agent task running other than the caller's (else `busy`, unless `force`); sessions flushed through the normal quit path.
 
+0. Re-verify the staged build, because it may have sat on disk for days: `app_zip` repeats the step 4 code signature check on the staged bundle; `exe`, `msi` and `bin` hash the staged file against the stored `sha256`. Failure is `code_signature` or `hash_mismatch`, removes the staging slot and clears `staged`; nothing is swapped and the previous copy is kept.
 1. Write `<data_dir>/update/transaction.json`: `{from_build, from_version, to_build, to_version, layout, installed_path, previous_path, started_at, launches: 0, healthy: false}`.
 2. Swap, per layout:
    - `app_zip`: `renamex_np(staging, installed, RENAME_SWAP)`, then rename the staging path (now the old bundle) to `<dir>/.Orbweave.app.previous`. The running process keeps its mapped files.
    - `exe`: `MoveFileExW(installed, <dir>\orbweave.previous.exe, 0)`, then `MoveFileExW(staging, installed, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`. Never `MOVEFILE_DELAY_UNTIL_REBOOT`.
    - `bin`: `link(installed, <dir>/.orbweave.previous)`, `fsync`, `chmod 0755` on staging, `rename(staging, installed)`, `fsync` the directory.
-   - `msi`: copy the running exe to `<data_dir>\update\helper\orbweave.exe`, spawn it detached as `orbweave update finish --wait-pid <pid> --msi <staged.msi> [--relaunch]`, which waits for the pid to exit, runs `msiexec /i <msi> /qn /norestart`, accepts exit codes 0 and 3010, then relaunches. The previous MSI is kept as `<data_dir>\update\previous.msi`.
+   - `msi`: copy the running exe to `<data_dir>\update\helper\orbweave.exe`, spawn it detached as `orbweave update finish --wait-pid <pid> --msi <staged.msi> [--relaunch]`, which waits for the pid to exit, runs `%SystemRoot%\System32\msiexec.exe /i <msi> /qn /norestart` by full path (never a search-path lookup), accepts exit codes 0 and 3010, then relaunches. The previous MSI is kept as `<data_dir>\update\previous.msi`.
 3. Relaunch (unless applying on quit): macOS `/usr/bin/open -n <bundle> --args --after-update <pid>` (LaunchServices, so the app stays its own TCC-responsible process); Windows `CreateProcessW` with `DETACHED_PROCESS`; Linux spawn with `setsid`. The new process waits for `<pid>` to exit before taking `instance.lock`.
 4. Exit.
 
@@ -373,7 +375,7 @@ Forced updates: when the running build is below `minimum_supported_build` and a 
 
 - Early in `main`, before platform init, the binary reads `transaction.json`. If present and not `healthy`, it increments `launches` (atomic write).
 - The new build marks `healthy: true` when its first chrome view sent `ready` and either 30 s passed or the user quit cleanly. Then the transaction moves to `<data_dir>/update/history.json` (last 10 entries).
-- If `launches > 2` while not healthy, the early guard rolls back: reverse swap (`app_zip`: `renamex_np` swap with `.Orbweave.app.previous`; `exe` and `bin`: rename previous over installed; `msi`: `update finish --msi previous.msi`), adds `to_build` to `blocked_builds`, relaunches the previous build with `--update-rolled-back`, and exits. The restored build shows a toast and an `error` with code `rolled_back`.
+- If `launches > 2` while not healthy, the early guard rolls back: reverse swap (`app_zip`: `renamex_np` swap with `.Orbweave.app.previous`; `exe`: rename the running installed exe to `orbweave.failed.exe` (Windows lets a running image be renamed but never replaced), then rename previous to installed, and the next apply deletes `orbweave.failed.exe`; `bin`: rename previous over installed; `msi`: `update finish --msi previous.msi`), adds `to_build` to `blocked_builds`, relaunches the previous build with `--update-rolled-back`, and exits. The restored build shows a toast and an `error` with code `rolled_back`.
 - `update.rollback` does the same on request while the previous copy exists. Previous copies are deleted at the start of the next apply.
 - Downgrade protection: the client never stages a build at or below the running build, except through rollback. Rollback never removes entries from `blocked_builds`; a higher build fixes things.
 
