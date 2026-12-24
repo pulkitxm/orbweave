@@ -298,8 +298,8 @@ pub fn state_json(browser: &Browser) -> Value {
         "favorites": browser.state.favorites,
         "tabs": tab_entries(browser),
         "settings": browser.settings,
-        "agents": [],
-        "prompts": [],
+        "agents": crate::commands::surfaces::chrome_agents(browser),
+        "prompts": crate::commands::surfaces::chrome_prompts(browser),
         "downloads": [],
     })
 }

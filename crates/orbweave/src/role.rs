@@ -1,6 +1,8 @@
 pub const HIDDEN_ENV: &str = "ORBWEAVE_HIDDEN";
 pub const AGENT_ENV: &str = "ORBWEAVE_AGENT";
 pub const WATCH_PID_ENV: &str = "ORBWEAVE_WATCH_PID";
+pub const URL_ENV: &str = "ORBWEAVE_URL";
+pub const TOKEN_FILE_ENV: &str = "ORBWEAVE_TOKEN_FILE";
 
 const AGENT_MARKERS: &[(&str, &str)] = &[
     ("CLAUDECODE", "claude-code"),
@@ -18,6 +20,8 @@ pub struct LaunchOptions {
     pub agents_only: bool,
     pub headless: Option<String>,
     pub listen: Option<String>,
+    pub listen_auth: Option<String>,
+    pub listen_scope: Option<String>,
     pub instance: Option<String>,
     pub watch_pid: Option<u32>,
 }
@@ -114,6 +118,12 @@ pub fn parse(args: &[String], env: &dyn Environment) -> Result<Role, String> {
     if client.agent.is_none() {
         client.agent = env.var(AGENT_ENV);
     }
+    if client.remote.is_none() {
+        client.remote = env.var(URL_ENV);
+    }
+    if client.token_file.is_none() {
+        client.token_file = env.var(TOKEN_FILE_ENV);
+    }
     if client.agent.is_none() {
         client.agent = AGENT_MARKERS.iter().find(|(key, _)| env.var(key).is_some()).map(|(_, name)| (*name).to_owned());
     }
@@ -144,6 +154,22 @@ fn serve(args: &[String], mut options: LaunchOptions) -> Result<Role, String> {
             }
             "--listen" => {
                 options.listen = Some(args.get(index).cloned().ok_or("--listen expects an address")?);
+                index += 1;
+            }
+            "--auth" => {
+                let auth = args.get(index).cloned().ok_or("--auth expects token-env:NAME or token-file:PATH")?;
+                if !auth.starts_with("token-env:") && !auth.starts_with("token-file:") {
+                    return Err(format!("unknown --auth {auth}; use token-env:NAME or token-file:PATH"));
+                }
+                options.listen_auth = Some(auth);
+                index += 1;
+            }
+            "--scope" => {
+                let scope = args.get(index).cloned().ok_or("--scope expects read, interact or full")?;
+                if !matches!(scope.as_str(), "read" | "interact" | "full") {
+                    return Err(format!("unknown --scope {scope}; use read, interact or full"));
+                }
+                options.listen_scope = Some(scope);
                 index += 1;
             }
             other => match other.strip_prefix("--headless=") {
@@ -241,6 +267,15 @@ mod tests {
         };
         assert_eq!(options.headless.as_deref(), Some("xvfb"));
         assert_eq!(options.listen.as_deref(), Some("0.0.0.0:7777"));
+        let Ok(Role::Browser(options)) =
+            parse(&words("serve --listen 0.0.0.0:7777 --auth token-env:OW_TOKEN --scope interact"), &env(&[], false))
+        else {
+            panic!("browser")
+        };
+        assert_eq!(options.listen_auth.as_deref(), Some("token-env:OW_TOKEN"));
+        assert_eq!(options.listen_scope.as_deref(), Some("interact"));
+        assert!(parse(&words("serve --auth basic"), &env(&[], false)).is_err());
+        assert!(parse(&words("serve --scope admin"), &env(&[], false)).is_err());
         assert!(parse(&words("serve --bogus"), &env(&[], false)).is_err());
     }
 

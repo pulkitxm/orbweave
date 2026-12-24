@@ -1,3 +1,4 @@
+pub mod http;
 pub mod profiles;
 
 use std::collections::HashMap;
@@ -12,14 +13,17 @@ use orbweave_net::endpoint::EndpointInfo;
 use orbweave_net::ipc::{IpcListener, IpcStream};
 use orbweave_net::jsonrpc::Error as RpcError;
 use orbweave_net::mcp::{
-    CallContext, CallError, Caller as McpCaller, Content, Server, ServerInfo, ToolProvider, ToolResult, VendorHandler,
+    CacheHint, CallContext, CallError, Caller as McpCaller, Content, ResourceError, ResourceProvider, ResourceRead, Server, ServerInfo,
+    ToolProvider, ToolResult, VendorHandler,
 };
 use orbweave_platform::{App, Proxy};
+use orbweave_registry::Permission;
 use serde_json::{Value, json};
 
 use crate::browser::{self, Browser};
 use crate::catalogue::Catalogue;
 use crate::command::{Agent, Caller, Responder, Surface};
+use crate::commands::surfaces::skills;
 use crate::dispatch::dispatch;
 use crate::error::{CommandError, Failure, Outcome, outcome_to_value};
 
@@ -63,17 +67,41 @@ impl Session {
         }
         let id = match (&self.agent, self.client.as_str()) {
             (Some(agent), _) => agent.clone(),
-            (None, "cli") => "cli".to_owned(),
+            (None, "cli" | "http" | "remote") => self.client.clone(),
             (None, client) => format!("{client}#{}", self.connection),
         };
         Caller::Agent(Agent { id, client: self.client.clone(), connection: self.connection })
     }
+
+    pub fn agent_id(&self) -> String {
+        self.caller().agent_id().unwrap_or("user").to_owned()
+    }
+
+    pub fn adopt_client_name(&mut self, client_info: Option<&Value>) -> bool {
+        if self.agent.is_some() || self.human || self.client != "mcp" {
+            return false;
+        }
+        let Some(name) = client_info.and_then(|info| info.get("name")).and_then(Value::as_str) else {
+            return false;
+        };
+        let slug = crate::browser::agents::slug(name);
+        if slug.is_empty() {
+            return false;
+        }
+        self.agent = Some(format!("{slug}#{}", self.connection));
+        true
+    }
+}
+
+pub fn http_principal(session: &Session) -> String {
+    format!("{}|{}|{}|{}", session.client, session.agent.as_deref().unwrap_or_default(), session.profile, session.packs.join(","))
 }
 
 pub struct Shared {
     pub proxy: Proxy,
     pub catalogue: Arc<Catalogue>,
     sessions: Mutex<HashMap<String, Session>>,
+    extra_packs: Mutex<HashMap<String, Vec<String>>>,
     connections: AtomicU64,
 }
 
@@ -88,6 +116,48 @@ impl Shared {
             profile: "core".into(),
             ..Session::default()
         })
+    }
+
+    pub fn remember(&self, principal: &str, session: Session) {
+        lock(&self.sessions).entry(principal.to_owned()).or_insert(session);
+    }
+
+    pub fn adopt_client_name(&self, principal: Option<&str>, client_info: Option<&Value>) {
+        if let Some(principal) = principal
+            && let Some(session) = lock(&self.sessions).get_mut(principal)
+        {
+            session.adopt_client_name(client_info);
+        }
+    }
+
+    pub fn packs(&self, session: &Session) -> Vec<String> {
+        let mut packs = session.packs.clone();
+        if let Some(extra) = lock(&self.extra_packs).get(&session.agent_id()) {
+            for pack in extra {
+                if !packs.contains(pack) {
+                    packs.push(pack.clone());
+                }
+            }
+        }
+        packs
+    }
+
+    pub fn enable_packs(&self, agent: &str, packs: &[String]) -> Vec<String> {
+        let mut map = lock(&self.extra_packs);
+        let entry = map.entry(agent.to_owned()).or_default();
+        for pack in packs {
+            if !entry.contains(pack) {
+                entry.push(pack.clone());
+            }
+        }
+        entry.clone()
+    }
+
+    pub fn tool_enabled(&self, session: &Session, name: &str) -> bool {
+        let Some(spec) = self.catalogue.registry.by_tool_name(name) else {
+            return false;
+        };
+        spec.surfaces.mcp && spec.permission != Permission::Admin && profiles::enabled(&session.profile, &self.packs(session), name)
     }
 
     pub fn call(&self, caller: Caller, id: &str, args: Value, cancel: &CancelFlag) -> Outcome {
@@ -129,18 +199,17 @@ impl ToolProvider for Tools {
         let session = self.0.session(caller.principal.as_deref());
         orbweave_registry::mcp::tools(&self.0.catalogue.registry)
             .into_iter()
-            .filter(|tool| {
-                tool.get("name").and_then(Value::as_str).is_some_and(|name| profiles::enabled(&session.profile, &session.packs, name))
-            })
+            .filter(|tool| tool.get("name").and_then(Value::as_str).is_some_and(|name| self.0.tool_enabled(&session, name)))
             .collect()
     }
 
     fn call(&self, name: &str, arguments: Value, context: &CallContext) -> Result<ToolResult, CallError> {
+        self.0.adopt_client_name(context.caller.principal.as_deref(), context.protocol.client_info.as_ref());
         let session = self.0.session(context.caller.principal.as_deref());
         let Some(spec) = self.0.catalogue.registry.by_tool_name(name) else {
             return Err(CallError::NotFound);
         };
-        if !profiles::enabled(&session.profile, &session.packs, name) {
+        if !self.0.tool_enabled(&session, name) {
             return Err(CallError::NotFound);
         }
         match self.0.call(session.caller(), spec.id, arguments, &context.cancel) {
@@ -186,15 +255,70 @@ impl VendorHandler for Vendor {
     }
 }
 
+pub const SKILL_URI: &str = "orbweave://skill";
+pub const REFERENCE_URI: &str = "orbweave://reference";
+pub const CAPABILITIES_URI: &str = "orbweave://capabilities";
+pub const TABS_URI: &str = "orbweave://tabs";
+
+struct Resources(Arc<Shared>);
+
+impl ResourceProvider for Resources {
+    fn resources(&self, _caller: &McpCaller) -> Vec<Value> {
+        vec![
+            json!({ "uri": SKILL_URI, "name": "skill", "title": "orbweave skill", "description": "How to use orbweave well: fast paths, token rules and safety rules", "mimeType": "text/markdown" }),
+            json!({ "uri": REFERENCE_URI, "name": "reference", "title": "Command reference", "description": "Every command with its parameters", "mimeType": "text/markdown" }),
+            json!({ "uri": CAPABILITIES_URI, "name": "capabilities", "title": "Capabilities", "description": "Version, engine, packs and endpoints", "mimeType": "application/json" }),
+            json!({ "uri": TABS_URI, "name": "tabs", "title": "Tabs", "description": "Your tabs with their URLs and titles", "mimeType": "application/json" }),
+        ]
+    }
+
+    fn read(&self, uri: &str, context: &CallContext) -> Result<ResourceRead, ResourceError> {
+        let registry = &self.0.catalogue.registry;
+        match uri {
+            SKILL_URI => Ok(ResourceRead::text(uri, "text/markdown", &skills::main_skill(registry), CacheHint::private(0))),
+            REFERENCE_URI => {
+                Ok(ResourceRead::text(uri, "text/markdown", &orbweave_registry::docs::reference(registry), CacheHint::private(0)))
+            }
+            CAPABILITIES_URI | TABS_URI => {
+                let session = self.0.session(context.caller.principal.as_deref());
+                let id = if uri == TABS_URI { "tabs.list" } else { "capabilities" };
+                match self.0.call(session.caller(), id, json!({}), &context.cancel) {
+                    Ok(value) => Ok(ResourceRead::text(uri, "application/json", &value.to_string(), CacheHint::private(0))),
+                    Err(failure) => Err(ResourceError::Rpc(RpcError::internal(failure.line()))),
+                }
+            }
+            _ => Err(ResourceError::NotFound),
+        }
+    }
+}
+
 pub struct Handle {
     pub shared: Arc<Shared>,
     pub mcp: Arc<Server>,
+    pub http: Option<orbweave_net::http::Server>,
+    pub remote: Option<orbweave_net::http::Server>,
+}
+
+impl Handle {
+    pub fn http_url(&self) -> Option<String> {
+        self.http.as_ref().map(orbweave_net::http::Server::url)
+    }
+
+    pub fn set_token(&self, token: &str) {
+        if let Some(http) = &self.http {
+            http.set_token(Some(token.to_owned()));
+        }
+    }
+
+    pub fn enable_packs(&self, agent: &str, packs: &[String]) -> Vec<String> {
+        let enabled = self.shared.enable_packs(agent, packs);
+        self.mcp.notify_tools_changed();
+        enabled
+    }
 }
 
 pub fn server_info() -> ServerInfo {
-    ServerInfo::new("orbweave", env!("CARGO_PKG_VERSION")).with_title("orbweave").with_instructions(
-        "Drive the user's orbweave browser in background tabs. Call session_info first, then tab_open, snapshot and act.",
-    )
+    ServerInfo::new("orbweave", env!("CARGO_PKG_VERSION")).with_title("orbweave").with_instructions(&skills::instructions())
 }
 
 pub fn start(browser: &mut Browser, app: &mut App) -> Option<Handle> {
@@ -203,9 +327,14 @@ pub fn start(browser: &mut Browser, app: &mut App) -> Option<Handle> {
         proxy: app.proxy(),
         catalogue: Arc::clone(&browser.catalogue),
         sessions: Mutex::default(),
+        extra_packs: Mutex::default(),
         connections: AtomicU64::new(0),
     });
-    let mcp = Arc::new(Server::new(server_info(), Tools(Arc::clone(&shared))).with_vendor(Vendor(Arc::clone(&shared))));
+    let mcp = Arc::new(
+        Server::new(server_info(), Tools(Arc::clone(&shared)))
+            .with_resources(Resources(Arc::clone(&shared)))
+            .with_vendor(Vendor(Arc::clone(&shared))),
+    );
     let ipc = listener.name();
     let accept_shared = Arc::clone(&shared);
     let accept_mcp = Arc::clone(&mcp);
@@ -214,18 +343,35 @@ pub fn start(browser: &mut Browser, app: &mut App) -> Option<Handle> {
         eprintln!("orbweave: cannot start the IPC server: {error}");
         return None;
     }
-    if let Err(error) = browser.boot.run_dir.load_or_create_token() {
-        eprintln!("orbweave: cannot create the token file: {error}");
-    }
-    if let Err(error) = browser.boot.run_dir.write_endpoint(&EndpointInfo::for_current_process(ipc, None)) {
+    let token = match browser.boot.run_dir.load_or_create_token() {
+        Ok(token) => Some(token),
+        Err(error) => {
+            eprintln!("orbweave: cannot create the token file: {error}");
+            None
+        }
+    };
+    let local = if browser.settings.agents.enabled { http::start_local(&shared, &mcp, browser.settings.agents.port, token) } else { None };
+    let (remote, scope) = match browser.options.listen.clone() {
+        Some(addr) => http::start_remote(&shared, &mcp, &browser.boot.run_dir, &addr, &browser.options),
+        None => (None, Permission::Read),
+    };
+    browser.surfaces.remote_scope = scope;
+    let url = local.as_ref().map(orbweave_net::http::Server::url);
+    if let Err(error) = browser.boot.run_dir.write_endpoint(&EndpointInfo::for_current_process(ipc, url)) {
         eprintln!("orbweave: cannot write endpoint.json: {error}");
     }
-    Some(Handle { shared, mcp })
+    Some(Handle { shared, mcp, http: local, remote })
 }
 
 pub fn stop(browser: &mut Browser) {
-    if let Some(handle) = browser.surfaces.server.take() {
+    if let Some(mut handle) = browser.surfaces.server.take() {
         handle.mcp.close_subscriptions();
+        if let Some(http) = handle.http.as_mut() {
+            http.shutdown();
+        }
+        if let Some(remote) = handle.remote.as_mut() {
+            remote.shutdown();
+        }
     }
     let _ = browser.boot.run_dir.remove_endpoint();
 }

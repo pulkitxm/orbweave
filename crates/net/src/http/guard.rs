@@ -25,6 +25,8 @@ pub struct Guard {
     throttle: AuthThrottle,
 }
 
+pub const ANY_HOST: &str = "*";
+
 pub fn loopback_hosts(port: u16) -> Vec<String> {
     vec![format!("127.0.0.1:{port}"), format!("localhost:{port}"), format!("[::1]:{port}")]
 }
@@ -58,7 +60,7 @@ impl Guard {
             Some(h) if request.headers.count("host") == 1 => h.to_ascii_lowercase(),
             _ => return Err(self.rejection(request, 400, "bad_request", "exactly one Host header is required")),
         };
-        if !self.config.allowed_hosts.iter().any(|h| h == &host) {
+        if !self.config.allowed_hosts.iter().any(|h| h == ANY_HOST || h == &host) {
             return Err(self.rejection(request, 421, "misdirected", "Host is not allowed"));
         }
         if let Some(origin) = request.header("origin")
@@ -133,6 +135,12 @@ mod tests {
         assert_eq!(status(g.check(&request("GET", "/healthz", &[("Host", "127.0.0.1:8081")]), peer(), now)), 421);
         let two = request("GET", "/healthz", &[("Host", "127.0.0.1:8080"), ("Host", "127.0.0.1:8080")]);
         assert_eq!(status(g.check(&two, peer(), now)), 400);
+        let open = Guard::new(
+            GuardConfig { allowed_hosts: vec![ANY_HOST.into()], ..GuardConfig::default() },
+            None,
+            AuthThrottle::new(3, Duration::from_secs(60), Duration::from_secs(60)),
+        );
+        assert_eq!(status(open.check(&request("GET", "/x", &[("Host", "box.tailnet:7777")]), peer(), now)), 200);
     }
 
     #[test]
