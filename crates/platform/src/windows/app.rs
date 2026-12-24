@@ -194,9 +194,13 @@ impl App {
         };
         let quiet = std::mem::take(&mut entry.downloading);
         entry.find_term = None;
-        let next = entry.restoring.pop_front();
         let live = entry.live.clone();
-        if let (Some(next), Some(live)) = (next, live) {
+        if success && let Some(live) = &live {
+            let url = read(|value| unsafe { live.webview.Source(value) }).unwrap_or_default();
+            let title = read(|value| unsafe { live.webview.DocumentTitle(value) }).unwrap_or_default();
+            entry.history.get_or_insert_with(History::default).visit(&url, &title);
+        }
+        if let (Some(next), Some(live)) = (entry.restoring.pop_front(), &live) {
             navigate(&live.webview, id, &next);
         }
         if success {

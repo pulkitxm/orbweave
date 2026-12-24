@@ -63,6 +63,24 @@ impl History {
         Some(History { index, entries })
     }
 
+    pub fn visit(&mut self, url: &str, title: &str) {
+        if !restorable(url) {
+            return;
+        }
+        let at = |position: Option<usize>| position.and_then(|position| self.entries.get(position)).is_some_and(|entry| entry.url == url);
+        if at(Some(self.index)) {
+            self.entries[self.index].title = title.to_string();
+        } else if at(self.index.checked_sub(1)) {
+            self.index -= 1;
+        } else if at(self.index.checked_add(1)) {
+            self.index += 1;
+        } else {
+            self.entries.truncate(if self.entries.is_empty() { 0 } else { self.index + 1 });
+            self.entries.push(Entry { url: url.to_string(), title: title.to_string() });
+            self.index = self.entries.len() - 1;
+        }
+    }
+
     pub fn restore_plan(&self) -> Vec<String> {
         let end = self.index + 1;
         let start = end.saturating_sub(RESTORE_LIMIT);
@@ -73,6 +91,26 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn visits_follow_back_forward_and_new_entries() {
+        let mut history = History::default();
+        history.visit("about:blank", "");
+        assert!(history.entries.is_empty());
+        history.visit("https://a.test/", "A");
+        history.visit("https://b.test/", "B");
+        assert_eq!((history.index, history.entries.len()), (1, 2));
+        history.visit("https://a.test/", "A");
+        assert_eq!((history.index, history.entries.len()), (0, 2));
+        history.visit("https://b.test/", "B2");
+        assert_eq!((history.index, history.entries[1].title.as_str()), (1, "B"));
+        history.visit("https://b.test/", "B2");
+        assert_eq!(history.entries[1].title, "B2");
+        history.index = 0;
+        history.visit("https://c.test/", "C");
+        assert_eq!(history.entries.iter().map(|entry| entry.url.as_str()).collect::<Vec<_>>(), ["https://a.test/", "https://c.test/"]);
+        assert_eq!(history.index, 1);
+    }
 
     const HISTORY: &str = r#"{"currentIndex":2,"entries":[
         {"id":1,"url":"about:blank","title":""},
