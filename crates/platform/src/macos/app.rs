@@ -67,6 +67,18 @@ impl App {
         }
     }
 
+    pub(crate) fn main_thread(&self) -> MainThreadMarker {
+        self.mtm
+    }
+
+    pub(crate) fn web_view(&self, id: WebViewId) -> Option<Retained<objc2_web_kit::WKWebView>> {
+        self.webviews.get(&id).map(|entry| entry.view.clone())
+    }
+
+    pub(crate) fn ns_window(&self, id: WindowId) -> Option<Retained<objc2_app_kit::NSWindow>> {
+        self.windows.get(&id).map(|parts| parts.window.clone())
+    }
+
     fn allocate(&mut self) -> u32 {
         self.next_id += 1;
         self.next_id

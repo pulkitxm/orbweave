@@ -1,0 +1,260 @@
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use orbweave_platform::{App, DialogKind, WebViewId};
+use orbweave_registry::{Field, Permission, Shape};
+use serde_json::{Value, json};
+
+use super::util::{flag, spec, text};
+use crate::browser::Browser;
+use crate::command::{Command, Ctx, Responder};
+use crate::error::CommandError;
+
+pub enum Answer {
+    Permission(Box<dyn FnOnce(bool)>),
+    Dialog(Box<dyn FnOnce(Option<String>)>),
+}
+
+pub struct Prompt {
+    pub id: String,
+    pub tab: String,
+    pub kind: String,
+    pub origin: String,
+    pub message: String,
+    pub default: Option<String>,
+    pub answer: Answer,
+}
+
+#[derive(Default)]
+pub struct Prompts {
+    pub open: Vec<Prompt>,
+    pub decisions: HashMap<(String, String, String), bool>,
+    next: u64,
+}
+
+impl Prompts {
+    fn next_id(&mut self) -> String {
+        self.next += 1;
+        format!("p{}", self.next)
+    }
+}
+
+pub fn dialog_kind(kind: DialogKind) -> &'static str {
+    match kind {
+        DialogKind::Alert => "alert",
+        DialogKind::Confirm => "confirm",
+        DialogKind::Prompt => "prompt",
+        DialogKind::BeforeUnload => "beforeunload",
+    }
+}
+
+pub fn permission_label(kind: &str) -> String {
+    match kind {
+        "camera" => "Allow camera".to_owned(),
+        "microphone" => "Allow microphone".to_owned(),
+        "camera_and_microphone" | "camera-and-microphone" => "Allow camera and microphone".to_owned(),
+        other => format!("Allow {}", other.replace(['_', '-'], " ")),
+    }
+}
+
+pub fn origin_of(url: &str) -> String {
+    match url.split_once("://") {
+        Some((scheme, rest)) => format!("{scheme}://{}", rest.split(['/', '?', '#']).next().unwrap_or_default()),
+        None => url.to_owned(),
+    }
+}
+
+pub fn json(browser: &Browser) -> Value {
+    Value::Array(
+        browser
+            .browse
+            .prompts
+            .open
+            .iter()
+            .map(|prompt| {
+                json!({
+                    "id": prompt.id,
+                    "tab": prompt.tab,
+                    "kind": prompt.kind,
+                    "origin": prompt.origin,
+                    "message": prompt.message,
+                    "default": prompt.default,
+                    "label": if prompt.kind == "permission" { permission_label(&prompt.message) } else { String::new() },
+                })
+            })
+            .collect(),
+    )
+}
+
+fn tab_of(browser: &Browser, webview: WebViewId) -> Option<String> {
+    browser.tabs.tab_of(webview).map(str::to_owned)
+}
+
+fn push(browser: &mut Browser, prompt: Prompt) {
+    browser.events.emit("prompt_opened", json!({ "prompt": prompt.id, "tab": prompt.tab, "kind": prompt.kind }));
+    browser.browse.prompts.open.push(prompt);
+    browser.windows.mark_dirty();
+}
+
+pub fn permission(browser: &mut Browser, _app: &mut App, webview: WebViewId, origin: &str, kind: &str, reply: Box<dyn FnOnce(bool)>) {
+    let Some(tab) = tab_of(browser, webview) else {
+        return reply(false);
+    };
+    let space = super::util::space_of(browser, &tab).unwrap_or_default();
+    if let Some(decision) = browser.browse.prompts.decisions.get(&(space, origin.to_owned(), kind.to_owned())) {
+        return reply(*decision);
+    }
+    let id = browser.browse.prompts.next_id();
+    push(
+        browser,
+        Prompt { id, tab, kind: "permission".into(), origin: origin.to_owned(), message: kind.to_owned(), default: None, answer: Answer::Permission(reply) },
+    );
+}
+
+pub fn dialog(
+    browser: &mut Browser,
+    _app: &mut App,
+    webview: WebViewId,
+    kind: DialogKind,
+    message: &str,
+    default: Option<String>,
+    reply: Box<dyn FnOnce(Option<String>)>,
+) {
+    let Some(tab) = tab_of(browser, webview) else {
+        return reply(None);
+    };
+    let origin = origin_of(&browser.tab_url(&tab));
+    let id = browser.browse.prompts.next_id();
+    push(browser, Prompt { id, tab, kind: dialog_kind(kind).into(), origin, message: message.to_owned(), default, answer: Answer::Dialog(reply) });
+}
+
+pub fn file_chooser(browser: &mut Browser, app: &mut App, webview: WebViewId, multiple: bool, reply: Box<dyn FnOnce(Vec<PathBuf>)>) {
+    let window = tab_of(browser, webview).and_then(|tab| browser.windows.showing(&tab).map(|window| window.id));
+    app.choose_files(window, multiple, reply);
+}
+
+pub fn forget_tab(browser: &mut Browser, tab: &str) {
+    let (gone, kept): (Vec<Prompt>, Vec<Prompt>) = std::mem::take(&mut browser.browse.prompts.open).into_iter().partition(|prompt| prompt.tab == tab);
+    browser.browse.prompts.open = kept;
+    for prompt in gone {
+        settle(prompt, false, None);
+    }
+}
+
+fn settle(prompt: Prompt, allow: bool, text: Option<String>) {
+    match prompt.answer {
+        Answer::Permission(reply) => reply(allow),
+        Answer::Dialog(reply) => {
+            let answer = match prompt.kind.as_str() {
+                "prompt" if allow => Some(text.or(prompt.default).unwrap_or_default()),
+                "alert" => Some(String::new()),
+                _ if allow => Some(String::new()),
+                _ => None,
+            };
+            reply(answer);
+        }
+    }
+}
+
+pub fn commands() -> Vec<Command> {
+    vec![respond()]
+}
+
+fn respond() -> Command {
+    let spec = orbweave_registry::CommandSpec {
+        positionals: &["prompt"],
+        params: vec![
+            Field::optional("prompt", "Prompt id such as p3; defaults to the oldest open prompt", Shape::string()),
+            Field::required("allow", "Allow the permission or accept the dialog; false blocks or cancels", Shape::Bool),
+            Field::optional("text", "Answer for a prompt() dialog", Shape::string()),
+            Field::optional("remember", "Remember a permission answer for this site in this Space until quit", Shape::Bool),
+        ],
+        output: Shape::object(vec![
+            Field::required("prompt", "Prompt id that was answered", Shape::string()),
+            Field::required("kind", "permission, alert, confirm, prompt or beforeunload", Shape::string()),
+            Field::required("allow", "The answer", Shape::Bool),
+        ]),
+        examples: &[
+            ex!("Allow the camera", r#"{"prompt":"p3","allow":true}"#, "permission respond p3 --allow"),
+            ex!("Block and remember", r#"{"allow":false,"remember":true}"#, "permission respond --no-allow --remember"),
+            ex!("Answer a prompt dialog", r#"{"prompt":"p4","allow":true,"text":"Ada"}"#, "permission respond p4 --allow --text Ada"),
+        ],
+        ..spec(
+            "permission.respond",
+            &["permission", "respond"],
+            "window",
+            "Answer prompt",
+            "Answer a site's permission request or JavaScript dialog",
+            "Use when the user allows or blocks a camera, microphone or location request, or answers a dialog",
+            Permission::Admin,
+        )
+    };
+    Command::new(spec, run_respond).with_text(|value| {
+        let verdict = if value.get("allow").and_then(Value::as_bool) == Some(true) { "allowed" } else { "blocked" };
+        format!("{} {verdict}", value.get("prompt").and_then(Value::as_str).unwrap_or_default())
+    })
+}
+
+fn run_respond(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
+    let prompts = &mut ctx.browser.browse.prompts;
+    let position = match text(&args, "prompt") {
+        Some(id) => prompts.open.iter().position(|prompt| prompt.id == id),
+        None => (!prompts.open.is_empty()).then_some(0),
+    };
+    let Some(position) = position else {
+        return responder.fail(CommandError::not_found("no prompt is waiting").with_hint("tabs_list"));
+    };
+    let prompt = prompts.open.remove(position);
+    let allow = flag(&args, "allow").unwrap_or(false);
+    let (id, kind) = (prompt.id.clone(), prompt.kind.clone());
+    if kind == "permission" && flag(&args, "remember") == Some(true) {
+        let space = super::util::space_of(ctx.browser, &prompt.tab).unwrap_or_default();
+        ctx.browser.browse.prompts.decisions.insert((space, prompt.origin.clone(), prompt.message.clone()), allow);
+    }
+    settle(prompt, allow, text(&args, "text").map(str::to_owned));
+    ctx.browser.events.emit("prompt_answered", json!({ "prompt": id, "allow": allow }));
+    ctx.browser.windows.mark_dirty();
+    responder.ok(json!({ "prompt": id, "kind": kind, "allow": allow }));
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use super::*;
+
+    fn dialog_prompt(kind: &str, default: Option<&str>, seen: Rc<RefCell<Option<Option<String>>>>) -> Prompt {
+        Prompt {
+            id: "p1".into(),
+            tab: "t1".into(),
+            kind: kind.into(),
+            origin: "https://a.test".into(),
+            message: "hi".into(),
+            default: default.map(str::to_owned),
+            answer: Answer::Dialog(Box::new(move |answer| *seen.borrow_mut() = Some(answer))),
+        }
+    }
+
+    #[test]
+    fn dialogs_get_the_answer_their_kind_expects() {
+        let seen = Rc::new(RefCell::new(None));
+        settle(dialog_prompt("confirm", None, seen.clone()), false, None);
+        assert_eq!(*seen.borrow(), Some(None));
+        settle(dialog_prompt("confirm", None, seen.clone()), true, None);
+        assert_eq!(*seen.borrow(), Some(Some(String::new())));
+        settle(dialog_prompt("prompt", Some("x"), seen.clone()), true, None);
+        assert_eq!(*seen.borrow(), Some(Some("x".into())));
+        settle(dialog_prompt("prompt", Some("x"), seen.clone()), true, Some("Ada".into()));
+        assert_eq!(*seen.borrow(), Some(Some("Ada".into())));
+        settle(dialog_prompt("alert", None, seen.clone()), false, None);
+        assert_eq!(*seen.borrow(), Some(Some(String::new())));
+    }
+
+    #[test]
+    fn labels_and_origins() {
+        assert_eq!(permission_label("camera"), "Allow camera");
+        assert_eq!(permission_label("geolocation"), "Allow geolocation");
+        assert_eq!(origin_of("https://a.test:8443/x?y"), "https://a.test:8443");
+    }
+}

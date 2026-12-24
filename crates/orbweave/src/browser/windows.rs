@@ -1,30 +1,58 @@
-use orbweave_core::{Node, Section};
+use orbweave_core::{Node, Section, SplitLayout};
 use orbweave_platform::{App, Content, Parent, Rect, Store, WebViewId, WebViewOptions, WindowId, WindowOptions};
 use serde_json::{Map, Value, json};
 
 use super::Browser;
 use super::tabs::OpenTab;
 use crate::command::{Caller, Responder, Surface};
+use crate::commands::browse;
 use crate::dispatch::dispatch;
 use crate::error::outcome_to_value;
 
 pub const BLANK: &str = "about:blank";
 pub const CHROME_STORE: Store = Store::Ephemeral(0);
 const MIN_SIZE: (f64, f64) = (640.0, 420.0);
+const QUICK_MIN_SIZE: (f64, f64) = (420.0, 320.0);
+const QUICK_SIZE: (f64, f64) = (760.0, 560.0);
+pub const PANE_GAP: f64 = 1.0;
+pub const FOCUS_EDGE: f64 = 2.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowKind {
+    Main,
+    Quick,
+}
+
+impl WindowKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            WindowKind::Main => "main",
+            WindowKind::Quick => "quick",
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChromeWindow {
     pub id: WindowId,
     pub chrome: WebViewId,
+    pub kind: WindowKind,
     pub content: Rect,
     pub overlay: bool,
     pub ready: bool,
     pub active_tab: Option<String>,
+    pub peek: Option<String>,
+    pub peek_frame: Option<Rect>,
+    pub peek_pip: bool,
+    pub shown: Vec<String>,
+    pub fullscreen: bool,
 }
 
 #[derive(Debug, Default)]
 pub struct Windows {
     pub list: Vec<ChromeWindow>,
+    pub focused: Option<WindowId>,
+    pub pages: Vec<(WebViewId, bool)>,
     dirty: bool,
 }
 
@@ -34,19 +62,36 @@ impl Windows {
     }
 
     pub fn main(&self) -> Option<&ChromeWindow> {
-        self.list.first()
+        self.list.iter().find(|window| window.kind == WindowKind::Main)
+    }
+
+    pub fn current(&self) -> Option<&ChromeWindow> {
+        self.focused.and_then(|id| self.by_id(id)).or_else(|| self.main()).or_else(|| self.list.first())
     }
 
     pub fn by_id(&self, id: WindowId) -> Option<&ChromeWindow> {
         self.list.iter().find(|window| window.id == id)
     }
 
-    fn by_id_mut(&mut self, id: WindowId) -> Option<&mut ChromeWindow> {
+    pub fn by_id_mut(&mut self, id: WindowId) -> Option<&mut ChromeWindow> {
         self.list.iter_mut().find(|window| window.id == id)
     }
 
     fn by_chrome_mut(&mut self, webview: WebViewId) -> Option<&mut ChromeWindow> {
         self.list.iter_mut().find(|window| window.chrome == webview)
+    }
+
+    pub fn showing(&self, tab: &str) -> Option<&ChromeWindow> {
+        self.list.iter().find(|window| window.shown.iter().any(|shown| shown == tab) || window.peek.as_deref() == Some(tab))
+    }
+
+    pub fn visible_tabs(&self) -> Vec<String> {
+        let mut tabs = Vec::new();
+        for window in &self.list {
+            tabs.extend(window.shown.iter().cloned());
+            tabs.extend(window.peek.iter().cloned());
+        }
+        tabs
     }
 }
 
@@ -54,36 +99,120 @@ fn initial_content(width: f64, height: f64) -> Rect {
     Rect::new(268.0, 8.0, (width - 276.0).max(1.0), (height - 16.0).max(1.0))
 }
 
-pub fn open_main(browser: &mut Browser, app: &mut App) -> WindowId {
-    let window = app.create_window(WindowOptions { title: "orbweave".into(), frame: None, min_size: MIN_SIZE });
-    let (width, height) = app.window_size(window);
-    let chrome = app.create_webview(WebViewOptions {
+pub fn pane_rects(content: Rect, layout: SplitLayout, count: usize) -> Vec<Rect> {
+    if count <= 1 {
+        return vec![content];
+    }
+    let inner = |rect: Rect| Rect::new(rect.x, rect.y + FOCUS_EDGE, rect.width.max(1.0), (rect.height - FOCUS_EDGE).max(1.0));
+    let n = count as f64;
+    match layout {
+        SplitLayout::Columns => {
+            let width = ((content.width - PANE_GAP * (n - 1.0)) / n).max(1.0);
+            (0..count).map(|i| inner(Rect::new(content.x + i as f64 * (width + PANE_GAP), content.y, width, content.height))).collect()
+        }
+        SplitLayout::Rows => {
+            let height = ((content.height - PANE_GAP * (n - 1.0)) / n).max(1.0);
+            (0..count).map(|i| inner(Rect::new(content.x, content.y + i as f64 * (height + PANE_GAP), content.width, height))).collect()
+        }
+        SplitLayout::Grid => {
+            let columns = if count > 2 { 2 } else { count };
+            let rows = count.div_ceil(columns);
+            let width = ((content.width - PANE_GAP * (columns as f64 - 1.0)) / columns as f64).max(1.0);
+            let height = ((content.height - PANE_GAP * (rows as f64 - 1.0)) / rows as f64).max(1.0);
+            (0..count)
+                .map(|i| {
+                    let (row, column) = (i / columns, i % columns);
+                    let last_alone = i == count - 1 && count % columns == 1;
+                    let w = if last_alone { content.width } else { width };
+                    inner(Rect::new(content.x + column as f64 * (width + PANE_GAP), content.y + row as f64 * (height + PANE_GAP), w, height))
+                })
+                .collect()
+        }
+    }
+}
+
+pub fn default_peek_frame(width: f64, height: f64) -> Rect {
+    let w = (width - 64.0).clamp(1.0, 960.0);
+    let h = (height - 96.0).max(1.0);
+    Rect::new(((width - w) / 2.0).round(), 72.0, w, (h - 24.0).max(1.0))
+}
+
+fn chrome_webview(app: &mut App, window: WindowId, width: f64, height: f64, path: &str) -> WebViewId {
+    app.create_webview(WebViewOptions {
         parent: Parent::Window(window),
         frame: Rect::new(0.0, 0.0, width, height),
         store: CHROME_STORE,
-        content: Content::Chrome { path: orbweave_ui::CHROME_PAGE.into() },
+        content: Content::Chrome { path: path.into() },
         user_scripts: Vec::new(),
         transparent: true,
         agent: false,
         user_agent: None,
-    });
+    })
+}
+
+fn add_window(browser: &mut Browser, app: &mut App, kind: WindowKind) -> WindowId {
+    let (title, frame, min_size, path) = match kind {
+        WindowKind::Main => ("orbweave", None, MIN_SIZE, orbweave_ui::CHROME_PAGE.to_owned()),
+        WindowKind::Quick => (
+            "orbweave quick window",
+            Some(Rect::new(160.0, 160.0, QUICK_SIZE.0, QUICK_SIZE.1)),
+            QUICK_MIN_SIZE,
+            format!("{}?mode=quick", orbweave_ui::CHROME_PAGE),
+        ),
+    };
+    let window = app.create_window(WindowOptions { title: title.into(), frame, min_size });
+    let (width, height) = app.window_size(window);
+    let chrome = chrome_webview(app, window, width, height, &path);
+    let content = match kind {
+        WindowKind::Main => initial_content(width, height),
+        WindowKind::Quick => Rect::new(0.0, 40.0, width.max(1.0), (height - 40.0).max(1.0)),
+    };
     browser.windows.list.push(ChromeWindow {
         id: window,
         chrome,
-        content: initial_content(width, height),
+        kind,
+        content,
         overlay: false,
         ready: false,
         active_tab: None,
+        peek: None,
+        peek_frame: None,
+        peek_pip: false,
+        shown: Vec::new(),
+        fullscreen: false,
     });
     browser.windows.mark_dirty();
     window
+}
+
+pub fn open_main(browser: &mut Browser, app: &mut App) -> WindowId {
+    add_window(browser, app, WindowKind::Main)
+}
+
+pub fn open_window(browser: &mut Browser, app: &mut App) -> WindowId {
+    let window = add_window(browser, app, WindowKind::Main);
+    let url = initial_url(browser);
+    let request = OpenTab { url, space: None, background: false, owner: None, section: Some(Section::Today) };
+    if let Ok(tab) = browser.open_tab_hidden(app, request) {
+        show_in(browser, app, window, &tab);
+    }
+    app.focus_window(window);
+    window
+}
+
+pub fn open_quick(browser: &mut Browser, app: &mut App, url: &str) -> Result<(WindowId, String), crate::error::CommandError> {
+    let tab = browser.open_transient(app, url)?;
+    let window = add_window(browser, app, WindowKind::Quick);
+    show_in(browser, app, window, &tab);
+    app.focus_window(window);
+    Ok((window, tab))
 }
 
 pub fn open_urls(browser: &mut Browser, app: &mut App, urls: Vec<String>, surface: Surface) {
     if browser.windows.main().is_none() {
         open_main(browser, app);
     }
-    let restored = browser.state.active().active_tab.clone().filter(|id| browser.state.find_tab(id).is_some());
+    let restored = browser.state.active().active_tab.clone().filter(|id| browser.state.find_tab(id).is_some_and(|(_, tab)| tab.is_user_tab()));
     let urls = if urls.is_empty() && restored.is_none() { vec![initial_url(browser)] } else { urls };
     if urls.is_empty() {
         if let Some(tab) = restored {
@@ -104,49 +233,126 @@ pub fn open_urls(browser: &mut Browser, app: &mut App, urls: Vec<String>, surfac
     }
 }
 
-fn initial_url(browser: &Browser) -> String {
+pub fn initial_url(browser: &Browser) -> String {
     let configured = browser.settings.general.new_tab_url.trim();
     if configured.is_empty() { BLANK.to_owned() } else { configured.to_owned() }
 }
 
 pub fn show_tab(browser: &mut Browser, app: &mut App, tab: &str) {
-    let Some(window) = browser.windows.main().cloned() else {
-        return;
-    };
-    if let Some(previous) = window.active_tab.as_deref().filter(|previous| *previous != tab)
-        && let Some(webview) = browser.tabs.webview(previous)
-    {
-        app.set_visible(webview, false);
+    let target = browser
+        .windows
+        .list
+        .iter()
+        .find(|window| window.shown.iter().any(|shown| shown == tab))
+        .or_else(|| browser.windows.current().filter(|window| window.kind == WindowKind::Main))
+        .or_else(|| browser.windows.main())
+        .map(|window| window.id);
+    if let Some(window) = target {
+        show_in(browser, app, window, tab);
     }
-    let webview = match browser.tabs.webview(tab) {
-        Some(webview) => {
-            app.reparent(webview, Parent::Window(window.id));
-            app.set_frame(webview, window.content);
-            Some(webview)
-        }
-        None => browser.wake_tab(app, tab, Parent::Window(window.id), window.content),
-    };
-    if let Some(webview) = webview {
-        app.set_visible(webview, !window.overlay);
-        app.raise(webview);
-    }
-    if let Some(entry) = browser.windows.by_id_mut(window.id) {
+}
+
+pub fn show_in(browser: &mut Browser, app: &mut App, window: WindowId, tab: &str) {
+    if let Some(entry) = browser.windows.by_id_mut(window) {
         entry.active_tab = Some(tab.to_owned());
     }
     activate(browser, tab);
+    present(browser, app, window);
     browser.changed();
 }
 
-fn activate(browser: &mut Browser, tab: &str) {
-    let Some(space_id) = browser.state.find_tab(tab).map(|(space, _)| space.id.clone()) else {
+fn panes_for(browser: &Browser, tab: &str) -> (Vec<String>, SplitLayout, usize) {
+    match browser.state.find_tab(tab).and_then(|(space, _)| space.split_of(tab).cloned()) {
+        Some(split) => {
+            let focused = split.tabs.iter().position(|id| id == tab).unwrap_or(split.focused);
+            (split.tabs, split.layout, focused)
+        }
+        None => (vec![tab.to_owned()], SplitLayout::Columns, 0),
+    }
+}
+
+pub fn present(browser: &mut Browser, app: &mut App, window: WindowId) {
+    let Some(entry) = browser.windows.by_id(window).cloned() else {
         return;
     };
+    let (panes, layout, _) = match entry.active_tab.as_deref() {
+        Some(tab) if browser.state.find_tab(tab).is_some() => panes_for(browser, tab),
+        _ => (Vec::new(), SplitLayout::Columns, 0),
+    };
+    let peek = entry.peek.clone().filter(|tab| browser.state.find_tab(tab).is_some());
+    for old in &entry.shown {
+        if !panes.contains(old)
+            && peek.as_deref() != Some(old.as_str())
+            && let Some(webview) = browser.tabs.webview(old)
+        {
+            app.set_visible(webview, false);
+            browse::lifecycle::hidden(browser, old);
+        }
+    }
+    let rects = pane_rects(entry.content, layout, panes.len());
+    for (tab, rect) in panes.iter().zip(rects) {
+        let webview = match browser.tabs.webview(tab) {
+            Some(webview) => {
+                app.reparent(webview, Parent::Window(window));
+                app.set_frame(webview, rect);
+                if let Some(live) = browser.tabs.live_mut(tab) {
+                    live.parent = Parent::Window(window);
+                }
+                Some(webview)
+            }
+            None => browser.wake_tab(app, tab, Parent::Window(window), rect),
+        };
+        if let Some(webview) = webview {
+            app.set_visible(webview, !entry.overlay && peek.is_none());
+            app.raise(webview);
+        }
+    }
+    if let Some(tab) = &peek {
+        let frame = entry.peek_frame.unwrap_or_else(|| {
+            let (width, height) = app.window_size(window);
+            default_peek_frame(width, height)
+        });
+        let webview = match browser.tabs.webview(tab) {
+            Some(webview) => {
+                app.reparent(webview, Parent::Window(window));
+                app.set_frame(webview, frame);
+                if let Some(live) = browser.tabs.live_mut(tab) {
+                    live.parent = Parent::Window(window);
+                }
+                Some(webview)
+            }
+            None => browser.wake_tab(app, tab, Parent::Window(window), frame),
+        };
+        if let Some(webview) = webview {
+            app.set_visible(webview, true);
+            app.raise(webview);
+        }
+    }
+    if let Some(entry) = browser.windows.by_id_mut(window) {
+        entry.shown = panes;
+        entry.peek = peek;
+    }
+    browser.windows.mark_dirty();
+}
+
+fn activate(browser: &mut Browser, tab: &str) {
+    let Some((space_id, user)) = browser.state.find_tab(tab).map(|(space, entry)| (space.id.clone(), entry.is_user_tab())) else {
+        return;
+    };
+    if let Some(entry) = browser.state.find_tab_mut(tab) {
+        entry.last_active_ms = orbweave_sys::now_ms();
+    }
+    if !user {
+        return;
+    }
     browser.state.active_space = space_id.clone();
     if let Some(space) = browser.state.space_mut(&space_id) {
         space.active_tab = Some(tab.to_owned());
-    }
-    if let Some(entry) = browser.state.find_tab_mut(tab) {
-        entry.last_active_ms = orbweave_sys::now_ms();
+        if let Some(split) = space.splits.iter_mut().find(|split| split.tabs.iter().any(|id| id == tab))
+            && let Some(position) = split.tabs.iter().position(|id| id == tab)
+        {
+            split.focused = position;
+        }
     }
 }
 
@@ -161,57 +367,85 @@ pub fn close(browser: &mut Browser, app: &mut App, window: WindowId) {
         return;
     };
     let entry = browser.windows.list.remove(position);
-    let shown: Vec<String> = browser
+    if browser.windows.focused == Some(window) {
+        browser.windows.focused = None;
+    }
+    let attached: Vec<String> = browser
         .state
         .all_tabs()
         .iter()
-        .filter(|(_, tab)| !tab.background)
         .map(|(_, tab)| tab.id.clone())
         .filter(|id| browser.tabs.live(id).is_some_and(|live| live.parent == Parent::Window(window)))
         .collect();
-    for tab in shown {
-        browser.release_webview(app, &tab);
+    for tab in attached {
+        let transient = browser.state.find_tab(&tab).is_some_and(|(_, entry)| entry.transient);
+        if transient {
+            let _ = browser.discard_tab(app, &tab);
+        } else if browser.state.find_tab(&tab).is_some_and(|(_, entry)| !entry.is_user_tab()) {
+            browser.park_in_host(app, &tab);
+        } else {
+            browser.release_webview(app, &tab);
+        }
     }
     app.close_window(entry.id);
+    browser.changed();
 }
 
 fn apply_layout(browser: &mut Browser, app: &mut App, chrome: WebViewId, message: &Value) {
     let Some(window) = browser.windows.by_chrome_mut(chrome) else {
         return;
     };
+    let rect = |value: &Value| {
+        let number = |key: &str| value.get(key).and_then(Value::as_f64).unwrap_or(0.0);
+        Rect::new(number("x"), number("y"), number("width").max(1.0), number("height").max(1.0))
+    };
     if let Some(content) = message.get("content") {
-        let number = |key: &str| content.get(key).and_then(Value::as_f64).unwrap_or(0.0);
-        window.content = Rect::new(number("x"), number("y"), number("width").max(1.0), number("height").max(1.0));
+        window.content = rect(content);
     }
+    window.peek_frame = message.get("peek").filter(|peek| peek.is_object()).map(rect);
     window.overlay = message.get("overlay").and_then(Value::as_bool).unwrap_or(false);
-    let (content, overlay, active) = (window.content, window.overlay, window.active_tab.clone());
-    if let Some(webview) = active.and_then(|tab| browser.tabs.webview(&tab)) {
-        app.set_frame(webview, content);
-        app.set_visible(webview, !overlay);
-    }
+    let id = window.id;
+    present(browser, app, id);
 }
 
 pub fn on_chrome_message(browser: &mut Browser, app: &mut App, chrome: WebViewId, json: &str) {
     let Ok(message) = serde_json::from_str::<Value>(json) else {
         return;
     };
+    let page_window = page_window(browser, chrome);
     match message.get("type").and_then(Value::as_str) {
         Some("ready") => {
             if let Some(window) = browser.windows.by_chrome_mut(chrome) {
                 window.ready = true;
+            } else if let Some(page) = browser.windows.pages.iter_mut().find(|(webview, _)| *webview == chrome) {
+                page.1 = true;
+            } else if page_window.is_some() {
+                browser.windows.pages.push((chrome, true));
             }
+            let commands = json!({ "type": "commands", "commands": browse::palette::commands_json(browser) }).to_string();
+            app.post_to_chrome(chrome, &commands);
             browser.windows.mark_dirty();
         }
         Some("layout") => apply_layout(browser, app, chrome, &message),
-        Some("invoke") => invoke(browser, app, chrome, &message),
+        Some("invoke") => {
+            let window = browser.windows.list.iter().find(|window| window.chrome == chrome).map(|window| window.id).or(page_window);
+            if let Some(window) = window {
+                invoke(browser, app, chrome, window, &message);
+            }
+        }
         _ => {}
     }
 }
 
-fn invoke(browser: &mut Browser, app: &mut App, chrome: WebViewId, message: &Value) {
-    let Some(window) = browser.windows.list.iter().find(|window| window.chrome == chrome).map(|window| window.id) else {
-        return;
-    };
+fn page_window(browser: &Browser, webview: WebViewId) -> Option<WindowId> {
+    let tab = browser.tabs.tab_of(webview)?;
+    match browser.tabs.live(tab)?.parent {
+        Parent::Window(window) => Some(window),
+        Parent::Host(_) => None,
+    }
+}
+
+fn invoke(browser: &mut Browser, app: &mut App, chrome: WebViewId, window: WindowId, message: &Value) {
     let Some(command) = message.get("command").and_then(Value::as_str).map(str::to_owned) else {
         return;
     };
@@ -239,8 +473,9 @@ fn invoke(browser: &mut Browser, app: &mut App, chrome: WebViewId, message: &Val
 
 fn tab_entries(browser: &Browser) -> Value {
     let mut tabs = Map::new();
-    for (_, tab) in browser.state.all_tabs() {
+    for (space, tab) in browser.state.all_tabs() {
         let live = browser.tabs.live(&tab.id);
+        let zoom = browse::zoom::effective(browser, &space.id, &tab.url);
         tabs.insert(
             tab.id.clone(),
             json!({
@@ -253,8 +488,12 @@ fn tab_entries(browser: &Browser) -> Value {
                 "audible": live.is_some_and(|l| l.audible),
                 "muted": tab.muted,
                 "sleeping": live.is_none(),
+                "state": browse::lifecycle::state_name(browser, &tab.id),
                 "owner": tab.owner,
                 "background": tab.background,
+                "transient": tab.transient,
+                "keep_awake": tab.keep_awake,
+                "zoom": zoom,
                 "can_go_back": live.is_some_and(|l| l.can_go_back),
                 "can_go_forward": live.is_some_and(|l| l.can_go_forward),
             }),
@@ -267,7 +506,7 @@ fn visible_nodes(nodes: &[Node]) -> Vec<Node> {
     nodes
         .iter()
         .filter_map(|node| match node {
-            Node::Tab(tab) if tab.background => None,
+            Node::Tab(tab) if !tab.is_user_tab() => None,
             Node::Tab(_) => Some(node.clone()),
             Node::Folder(folder) => {
                 let mut folder = folder.clone();
@@ -298,10 +537,40 @@ pub fn state_json(browser: &Browser) -> Value {
         "favorites": browser.state.favorites,
         "tabs": tab_entries(browser),
         "settings": browser.settings,
-        "agents": [],
-        "prompts": [],
-        "downloads": [],
+        "agents": browse::agents_json(browser),
+        "prompts": browse::prompts::json(browser),
+        "downloads": browse::downloads::json(browser),
+        "find": browse::find::json(browser),
+        "archive": browse::lifecycle::archive_json(browser, 50),
     })
+}
+
+fn window_json(window: &ChromeWindow, focused: Option<WindowId>) -> Value {
+    json!({
+        "id": window.id.0,
+        "kind": window.kind.as_str(),
+        "active_tab": window.active_tab,
+        "shown": window.shown,
+        "peek": window.peek,
+        "peek_mode": if window.peek_pip { "pip" } else { "panel" },
+        "focused": focused == Some(window.id),
+        "fullscreen": window.fullscreen,
+    })
+}
+
+pub fn post_all(browser: &Browser, app: &mut App, message: &Value) {
+    let text = message.to_string();
+    let targets: Vec<WebViewId> = browser
+        .windows
+        .list
+        .iter()
+        .filter(|window| window.ready)
+        .map(|window| window.chrome)
+        .chain(browser.windows.pages.iter().filter(|(_, ready)| *ready).map(|(webview, _)| *webview))
+        .collect();
+    for target in targets {
+        app.post_to_chrome(target, &text);
+    }
 }
 
 pub fn flush(browser: &mut Browser, app: &mut App) {
@@ -309,13 +578,28 @@ pub fn flush(browser: &mut Browser, app: &mut App) {
         return;
     }
     browser.windows.dirty = false;
-    let ready: Vec<WebViewId> = browser.windows.list.iter().filter(|window| window.ready).map(|window| window.chrome).collect();
-    if ready.is_empty() {
+    let has_ready = browser.windows.list.iter().any(|window| window.ready) || browser.windows.pages.iter().any(|(_, ready)| *ready);
+    if !has_ready {
         return;
     }
-    let message = json!({ "type": "state", "state": state_json(browser) }).to_string();
-    for chrome in ready {
+    let mut state = state_json(browser);
+    let windows: Vec<(WebViewId, Value)> = browser
+        .windows
+        .list
+        .iter()
+        .filter(|window| window.ready)
+        .map(|window| (window.chrome, window_json(window, browser.windows.focused)))
+        .collect();
+    for (chrome, window) in windows {
+        state["window"] = window;
+        let message = json!({ "type": "state", "state": state }).to_string();
         app.post_to_chrome(chrome, &message);
+    }
+    state["window"] = Value::Null;
+    let message = json!({ "type": "state", "state": state }).to_string();
+    let pages: Vec<WebViewId> = browser.windows.pages.iter().filter(|(_, ready)| *ready).map(|(webview, _)| *webview).collect();
+    for page in pages {
+        app.post_to_chrome(page, &message);
     }
 }
 
@@ -326,11 +610,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn agent_tabs_are_hidden_from_the_sidebar_tree() {
+    fn agent_and_transient_tabs_are_hidden_from_the_sidebar_tree() {
         let mut state = State::default();
         let space = state.spaces[0].id.clone();
         state.open_tab(&space, Tab::new("https://a.test/"), Section::Today, None, None);
         state.open_tab(&space, Tab { background: true, ..Tab::new("https://b.test/") }, Section::Today, None, None);
+        state.open_tab(&space, Tab { transient: true, ..Tab::new("https://c.test/") }, Section::Today, None, None);
         let nodes = visible_nodes(&state.spaces[0].today);
         assert_eq!(nodes.len(), 1);
     }
@@ -339,5 +624,30 @@ mod tests {
     fn the_initial_content_rect_leaves_room_for_the_sidebar() {
         let rect = initial_content(1280.0, 800.0);
         assert!(rect.x > 0.0 && rect.width < 1280.0 && rect.height < 800.0);
+    }
+
+    #[test]
+    fn panes_share_the_content_area_without_overlap() {
+        let content = Rect::new(100.0, 10.0, 901.0, 600.0);
+        let columns = pane_rects(content, SplitLayout::Columns, 2);
+        assert_eq!(columns.len(), 2);
+        assert_eq!(columns[0].width, 450.0);
+        assert_eq!(columns[1].x, 551.0);
+        assert_eq!(columns[0].y, 10.0 + FOCUS_EDGE);
+        let rows = pane_rects(content, SplitLayout::Rows, 3);
+        assert!(rows[1].y > rows[0].y + rows[0].height);
+        let grid = pane_rects(content, SplitLayout::Grid, 3);
+        assert_eq!(grid[2].width, content.width);
+        assert_eq!(grid[0].width, grid[1].width);
+        assert_eq!(pane_rects(content, SplitLayout::Grid, 1), vec![content]);
+    }
+
+    #[test]
+    fn the_default_peek_frame_is_centered_and_capped() {
+        let frame = default_peek_frame(1600.0, 900.0);
+        assert_eq!(frame.width, 960.0);
+        assert_eq!(frame.x, 320.0);
+        let small = default_peek_frame(500.0, 400.0);
+        assert_eq!(small.width, 436.0);
     }
 }

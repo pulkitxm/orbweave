@@ -146,7 +146,7 @@ impl History {
     pub fn search(&self, query: &Query<'_>, now_ms: i64) -> Vec<Hit> {
         let mut grouped: HashMap<(&str, &str), Hit> = HashMap::new();
         for visit in &self.visits {
-            if query.spaces.is_some_and(|spaces| !spaces.iter().any(|space| *space == visit.space)) {
+            if query.spaces.is_some_and(|spaces| !spaces.contains(&visit.space)) {
                 continue;
             }
             if query.since_ms.is_some_and(|since| visit.at_ms < since) {
@@ -185,7 +185,7 @@ impl History {
     pub fn clear(&mut self, spaces: Option<&[String]>, since_ms: Option<i64>, url: Option<&str>) -> std::io::Result<usize> {
         let before = self.visits.len();
         self.visits.retain(|visit| {
-            let in_space = spaces.is_none_or(|spaces| spaces.iter().any(|space| *space == visit.space));
+            let in_space = spaces.is_none_or(|spaces| spaces.contains(&visit.space));
             let in_range = since_ms.is_none_or(|since| visit.at_ms >= since);
             let same_url = url.is_none_or(|url| visit.url == url);
             !(in_space && in_range && same_url)

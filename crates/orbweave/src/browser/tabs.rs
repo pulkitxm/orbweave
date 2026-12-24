@@ -4,8 +4,21 @@ use orbweave_core::{Node, Section, State, Tab, store_key_bytes};
 use orbweave_platform::{App, Content, Event, Parent, Rect, Store, WebViewId, WebViewOptions, World};
 
 use super::Browser;
-use crate::commands::page;
+use crate::commands::{browse, page};
 use crate::error::{CommandError, ErrorCode};
+
+pub const CHROME_PAGES: &[(&str, &str)] = &[("settings", "settings.html"), ("library", "library.html")];
+
+pub fn chrome_page(url: &str) -> Option<&'static str> {
+    let rest = url.strip_prefix("orbweave://")?;
+    let rest = rest.strip_prefix("chrome/").unwrap_or(rest);
+    let name = rest.split(['?', '#']).next().unwrap_or_default().trim_end_matches('/').trim_end_matches(".html");
+    CHROME_PAGES.iter().find(|(page, _)| *page == name).map(|(_, path)| *path)
+}
+
+pub fn page_url(name: &str) -> String {
+    format!("orbweave://{name}")
+}
 
 pub type LoadWaiter = Box<dyn FnOnce(&mut Browser, &mut App, Result<String, String>)>;
 
@@ -155,6 +168,33 @@ impl Browser {
         Ok(id)
     }
 
+    pub fn open_tab_hidden(&mut self, _app: &mut App, request: OpenTab) -> Result<String, CommandError> {
+        let space_id = self.resolve_space(request.space.as_deref())?;
+        let mut tab = Tab::new(request.url.clone());
+        tab.id = self.tabs.next_id();
+        tab.owner = request.owner.clone();
+        let section = request.section.unwrap_or(Section::Today);
+        let id = self
+            .state
+            .open_tab(&space_id, tab, section, None, None)
+            .ok_or_else(|| CommandError::new(ErrorCode::ResourceLimit, "the tab could not be added to the Space"))?;
+        self.changed();
+        Ok(id)
+    }
+
+    pub fn open_transient(&mut self, _app: &mut App, url: &str) -> Result<String, CommandError> {
+        let space_id = self.state.active().id.clone();
+        let mut tab = Tab::new(url.to_owned());
+        tab.id = self.tabs.next_id();
+        tab.transient = true;
+        let id = self
+            .state
+            .open_tab(&space_id, tab, Section::Today, None, None)
+            .ok_or_else(|| CommandError::new(ErrorCode::ResourceLimit, "the tab could not be added to the Space"))?;
+        self.changed();
+        Ok(id)
+    }
+
     pub fn wake_tab(&mut self, app: &mut App, tab: &str, parent: Parent, frame: Rect) -> Option<WebViewId> {
         if let Some(webview) = self.tabs.webview(tab) {
             return Some(webview);
@@ -162,18 +202,31 @@ impl Browser {
         let (space, entry) = self.state.find_tab(tab)?;
         let space_id = space.id.clone();
         let url = entry.url.clone();
+        let (muted, zoom) = (entry.muted, browse::zoom::effective(self, &space_id, &url));
         let store = self.space_store(&space_id)?;
-        let user_scripts = page::user_scripts(self, tab);
+        let mut user_scripts = page::user_scripts(self, tab);
+        user_scripts.extend(browse::engines::boost_scripts(&self.settings));
+        let content = match chrome_page(&url) {
+            Some(path) => Content::Chrome { path: path.to_owned() },
+            None => Content::Url(url),
+        };
         let webview = app.create_webview(WebViewOptions {
             parent,
             frame,
             store,
-            content: Content::Url(url),
+            content,
             user_scripts,
             transparent: false,
             agent: matches!(parent, Parent::Host(_)),
             user_agent: self.settings.general.user_agent.clone(),
         });
+        if muted {
+            app.set_muted(webview, true);
+        }
+        if (zoom - 1.0).abs() > f64::EPSILON {
+            app.set_zoom(webview, zoom);
+        }
+        browse::lifecycle::woke(self, tab);
         self.tabs.insert(
             tab.to_owned(),
             LiveTab {
@@ -191,28 +244,124 @@ impl Browser {
     }
 
     pub fn close_tab(&mut self, app: &mut App, tab: &str) -> Result<(), CommandError> {
-        if self.state.find_tab(tab).is_none() {
+        let Some((space, entry)) = self.state.find_tab(tab) else {
             return Err(CommandError::not_found(format!("no tab {tab}")).with_hint("tabs_list"));
+        };
+        let (user, pinned) = (entry.is_user_tab(), space.is_pinned(tab));
+        if user && pinned {
+            self.release_webview(app, tab);
+            self.state.reset_pinned(tab);
+            self.state.forget_in_splits(tab);
+            self.after_removal(app, tab);
+            return Ok(());
         }
-        if let Some(mut live) = self.tabs.remove(tab) {
-            app.destroy_webview(live.webview);
-            for waiter in std::mem::take(&mut live.waiters) {
-                waiter(self, app, Err("the tab was closed".into()));
-            }
+        self.free_webview(app, tab, "the tab was closed");
+        if user {
+            self.state.archive_with(tab, orbweave_sys::now_ms(), true);
+        } else {
+            self.state.remove_tab(tab, false);
         }
-        self.state.close_tab(tab);
         self.agents.forget_tab(tab);
-        self.changed();
+        self.events.emit("tab.closed", serde_json::json!({ "tab": tab }));
+        self.after_removal(app, tab);
         Ok(())
     }
 
-    pub fn release_webview(&mut self, app: &mut App, tab: &str) {
+    pub fn discard_tab(&mut self, app: &mut App, tab: &str) -> Result<(), CommandError> {
+        if self.state.find_tab(tab).is_none() {
+            return Err(CommandError::not_found(format!("no tab {tab}")).with_hint("tabs_list"));
+        }
+        self.free_webview(app, tab, "the tab was closed");
+        self.state.remove_tab(tab, false);
+        self.agents.forget_tab(tab);
+        self.after_removal(app, tab);
+        Ok(())
+    }
+
+    fn free_webview(&mut self, app: &mut App, tab: &str, reason: &str) {
+        browse::prompts::forget_tab(self, tab);
+        self.browse.find.by_tab.remove(tab);
         if let Some(mut live) = self.tabs.remove(tab) {
+            self.windows.pages.retain(|(webview, _)| *webview != live.webview);
             app.destroy_webview(live.webview);
             for waiter in std::mem::take(&mut live.waiters) {
-                waiter(self, app, Err("the tab went to sleep".into()));
+                waiter(self, app, Err(reason.into()));
             }
         }
+    }
+
+    fn after_removal(&mut self, app: &mut App, tab: &str) {
+        let windows: Vec<_> = self
+            .windows
+            .list
+            .iter()
+            .filter(|window| window.active_tab.as_deref() == Some(tab) || window.shown.iter().any(|shown| shown == tab) || window.peek.as_deref() == Some(tab))
+            .map(|window| window.id)
+            .collect();
+        for window in windows {
+            let next = self.state.active().active_tab.clone().filter(|id| id != tab && self.state.find_tab(id).is_some());
+            if let Some(entry) = self.windows.by_id_mut(window) {
+                if entry.peek.as_deref() == Some(tab) {
+                    entry.peek = None;
+                } else {
+                    entry.active_tab = next.clone();
+                }
+                entry.shown.retain(|shown| shown != tab);
+            }
+            match next {
+                Some(next) if self.windows.by_id(window).is_some_and(|entry| entry.active_tab.as_deref() == Some(next.as_str())) => {
+                    super::windows::show_in(self, app, window, &next);
+                }
+                _ => super::windows::present(self, app, window),
+            }
+        }
+        browse::lifecycle::forget(self, tab);
+        self.changed();
+    }
+
+    pub fn park_in_host(&mut self, app: &mut App, tab: &str) {
+        let Some(space_id) = self.state.find_tab(tab).map(|(space, _)| space.id.clone()) else {
+            return;
+        };
+        let Some(webview) = self.tabs.webview(tab) else {
+            return;
+        };
+        let host = self.hosts.for_space(app, &space_id);
+        app.reparent(webview, Parent::Host(host));
+        app.set_frame(webview, Rect::new(0.0, 0.0, super::hosts::HOST_SIZE.0, super::hosts::HOST_SIZE.1));
+        app.set_visible(webview, true);
+        if let Some(live) = self.tabs.live_mut(tab) {
+            live.parent = Parent::Host(host);
+        }
+    }
+
+    pub fn navigate_tab(&mut self, app: &mut App, tab: &str, url: &str) -> bool {
+        if let Some(entry) = self.state.find_tab_mut(tab) {
+            entry.url = url.to_owned();
+        }
+        let rebuild = chrome_page(url).is_some() || self.tabs.webview(tab).is_some_and(|_| chrome_page(&self.tab_url(tab)).is_some());
+        match self.tabs.webview(tab) {
+            Some(webview) if !rebuild => {
+                if let Some(live) = self.tabs.live_mut(tab) {
+                    live.loading = true;
+                }
+                app.load_url(webview, url);
+                true
+            }
+            Some(_) => {
+                self.release_webview(app, tab);
+                super::windows::show_tab(self, app, tab);
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn release_webview(&mut self, app: &mut App, tab: &str) {
+        if self.tabs.is_live(tab) {
+            browse::lifecycle::slept(self, tab);
+        }
+        self.free_webview(app, tab, "the tab went to sleep");
         self.changed();
     }
 
@@ -313,6 +462,7 @@ pub fn observe(browser: &mut Browser, app: &mut App, event: &Event) {
                         {
                             entry.title = title;
                         }
+                        browse::loaded(browser, app, &tab);
                         browser.changed();
                         settle(browser, app, &tab, Ok(url));
                     });

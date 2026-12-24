@@ -760,7 +760,7 @@ impl State {
         if let Some(existing) = self.favorites.iter().find(|favorite| favorite.url == url) {
             return existing.id.clone();
         }
-        let id = self.next_short_id("v");
+        let id = self.next_short_id("b");
         self.favorites.push(Favorite { id: id.clone(), url: url.to_owned(), title: title.to_owned(), favicon });
         id
     }
@@ -1097,8 +1097,8 @@ mod tests {
         let second = s.create_folder(&space, "Two", Section::Pinned, None).unwrap();
         let group = s.create_folder(&space, "Task", Section::Today, Some("codex".into())).unwrap();
         assert_eq!((first.as_str(), second.as_str(), group.as_str()), ("f1", "f2", "g1"));
-        assert_eq!(s.add_favorite("https://m.test/", "Mail", None), "v1");
-        assert_eq!(s.add_favorite("https://m.test/", "Mail again", None), "v1");
+        assert_eq!(s.add_favorite("https://m.test/", "Mail", None), "b1");
+        assert_eq!(s.add_favorite("https://m.test/", "Mail again", None), "b1");
         assert_eq!(s.favorites.len(), 1);
         assert!(s.remove_favorite("https://m.test/").is_some());
     }
