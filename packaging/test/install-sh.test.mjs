@@ -92,6 +92,19 @@ for (const shell of SHELLS) {
   });
 }
 
+test("a data folder with spaces and shell characters is quoted in the desktop file", { skip: platform() !== "linux" }, async () => {
+  const { home, env } = sandbox();
+  const data = join(home, "my data & more");
+  const result = await install("sh", { ...env, XDG_DATA_HOME: data });
+  assert.equal(result.code, 0, result.stderr);
+  const exe = join(data, "orbweave", "bin", "orbweave");
+  const desktop = readFileSync(join(data, "applications", "page.pulkit.orbweave.desktop"), "utf8");
+  assert.ok(desktop.includes(`\nExec="${exe}" %U\n`), desktop);
+  assert.ok(desktop.includes(`\nExec="${exe}" --new-window`), desktop);
+  const { stdout } = await run(exe, ["--version"]);
+  assert.equal(stdout.trim(), "orbweave 1.2.3");
+});
+
 test("installs a pinned beta and replaces the previous install", { skip: !supported }, async () => {
   const { home, env } = sandbox();
   assert.equal((await install("sh", env)).code, 0);

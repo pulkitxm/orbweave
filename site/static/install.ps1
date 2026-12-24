@@ -26,9 +26,13 @@ function Install-Orbweave {
     throw "install.ps1 is for Windows; on macOS and Linux run: curl -LsSf https://orbweave.pulkit.page/install.sh | sh"
   }
 
-  $machine = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+  $machine = $null
+  try { $machine = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() } catch {}
+  if (-not $machine) {
+    $machine = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+  }
   switch ($machine) {
-    "AMD64" { $arch = "x64" }
+    { $_ -in @("X64", "AMD64") } { $arch = "x64" }
     "ARM64" { $arch = "arm64" }
     default { throw "Windows on $machine is not supported; orbweave ships x64 and arm64 builds" }
   }

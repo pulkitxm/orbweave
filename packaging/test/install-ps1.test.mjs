@@ -132,3 +132,14 @@ test("no release yet fails with a clear message", { skip: SHELLS.length === 0 },
     await empty.close();
   }
 });
+
+for (const shell of SHELLS) {
+  test(`${shell}: the documented irm | iex form installs from the piped script text`, async () => {
+    const { dir, env } = sandbox();
+    const command = `$ErrorActionPreference = 'Stop'; Get-Content -Raw -LiteralPath '${SCRIPT.replaceAll("'", "''")}' | Invoke-Expression`;
+    const { stdout } = await run(shell, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command], { env });
+    assert.match(stdout, /Verified SHA-256 [0-9a-f]{64}/);
+    assert.ok(existsSync(join(dir, "orbweave.exe")));
+    assert.equal(JSON.parse(readFileSync(join(dir, "install.json"), "utf8")).layout, "exe");
+  });
+}

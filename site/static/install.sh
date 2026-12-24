@@ -232,7 +232,12 @@ install_linux() {
   ln -sf "$exe" "$bin_dir/orbweave"
 
   mkdir -p "$share/applications" "$share/metainfo"
-  sed "s|^Exec=orbweave|Exec=$exe|" "$unpacked/share/applications/page.pulkit.orbweave.desktop" > "$share/applications/page.pulkit.orbweave.desktop"
+  case "$exe" in
+    *[!A-Za-z0-9_./+-]*) exec_field="\"$(printf '%s' "$exe" | sed -e 's/\\/\\\\\\\\/g' -e 's/["`$]/\\\\&/g')\"" ;;
+    *) exec_field=$exe ;;
+  esac
+  replacement=$(printf '%s' "$exec_field" | sed 's/[\\|&]/\\&/g')
+  sed "s|^Exec=orbweave|Exec=$replacement|" "$unpacked/share/applications/page.pulkit.orbweave.desktop" > "$share/applications/page.pulkit.orbweave.desktop"
   cp "$unpacked/share/metainfo/page.pulkit.orbweave.metainfo.xml" "$share/metainfo/"
   (cd "$unpacked/share" && find icons -type f) | while IFS= read -r icon; do
     mkdir -p "$share/$(dirname "$icon")"
