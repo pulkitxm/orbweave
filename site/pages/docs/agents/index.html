@@ -1,12 +1,12 @@
-title: Agents
+title: Browser for AI agents
 description: How AI agents use orbweave: one command registry behind a CLI, an MCP server and skills, background tabs with your sessions, parallel work and a safety model.
 status: building
 ---
-<p>orbweave is a browser for people that is also built, from the first line, to be driven by AI agents. Claude Code, Codex, Cursor, VS Code, Zed, Goose or your own scripts can open pages with your logged-in sessions, read them cheaply, fill forms, work in many tabs at once and record demos, all in background tabs that never touch the window you are using.</p>
+<p>orbweave is a browser for AI agents and for people: built from the first line to be driven by agents, and still a daily browser for you. Claude Code, Codex, Cursor, VS Code, Zed, Goose or your own scripts can open pages with your logged-in sessions, read them cheaply, fill forms, work in many tabs at once and record demos, all in background tabs that never touch the window you are using.</p>
 
-<div class="callout"><p>orbweave is in development and nothing has shipped yet. This section documents the agent design that the code is being built against. Commands, tool names and formats are stable design decisions, but none of it is something you can run today. See <a href="/docs/status/">project status</a>.</p></div>
+<div class="callout"><p>orbweave is in development and nothing has shipped yet. This section documents the agent design that the code is being built against. Commands, tool names and formats are the current design and may change before the first release. None of it runs today. See <a href="/docs/status/">project status</a>.</p></div>
 
-<h2>Why an agent-first browser</h2>
+<h2>Why a browser built for AI agents</h2>
 <p>Most agent browser tools start a separate Chromium, attach to a debugging port, or drive the tabs you are looking at. That forces a bad trade: either the agent works in a clean browser with none of your logins, or it shares your browser and fights you for focus, the mouse and the active tab.</p>
 <p>orbweave removes the trade. Agents get their own tabs inside your browser. Those tabs share the cookies and storage of a <a href="/docs/spaces/">Space</a>, so they are signed in wherever you are, but they live in hidden host windows. Your window, your cursor, your clipboard and your focus stay yours.</p>
 <ul>
@@ -16,7 +16,7 @@ status: building
   <li><strong>Built for trust.</strong> Per-Space access, approvals for sensitive steps, a vault agents can use but never read, an audit log and a kill switch.</li>
 </ul>
 
-<h2>One command registry, guaranteed parity</h2>
+<h2>One command registry, parity by design</h2>
 <p>Every action in orbweave, whether a person or an agent triggers it, is one entry in a command registry. An entry is data: an id such as <code>tab.open</code>, a summary, a "when to use" line, typed parameters, an output shape, a permission class, effect hints and examples. Everything else is generated from it:</p>
 <table>
   <thead><tr><th>Surface</th><th>Generated as</th><th>Example for <code>tab.open</code></th></tr></thead>
@@ -28,7 +28,7 @@ status: building
     <tr><td>Skill</td><td>A section in the generated <code>SKILL.md</code></td><td>Usage line, parameters, examples</td></tr>
   </tbody>
 </table>
-<p>A parity check runs in CI and fails the build when any command lacks a CLI path, an MCP tool name, a summary, a "when to use" line or an example, or when a human-facing command has no agent surface. If you can click it, your agent can call it. Validation, defaults and error messages are shared too, so a bad parameter fails the same way on every surface.</p>
+<p>A parity check in CI is designed to fail the build when any command lacks a CLI path, an MCP tool name, a summary, a "when to use" line or an example, or when a human-facing command has no agent surface. If you can click it, your agent can call it. Validation, defaults and error messages are shared too, so a bad parameter fails the same way on every surface.</p>
 
 <h2>The surfaces: CLI, MCP, skills, HTTP and events</h2>
 <p>One binary, <code>orbweave</code>, is the browser, the CLI client and the MCP bridge. Every surface is a thin client of the same local control socket.</p>
@@ -57,7 +57,7 @@ download d3 started "invoices-2026-12.csv"</code></pre>
   <tbody>
     <tr><td>Claude Code, Codex, Goose, any agent that runs shell commands</td><td>CLI plus skill</td><td>No tool schemas in context on every turn, plain text output, and pipes, loops and files for free.</td></tr>
     <tr><td>Cursor, VS Code, Windsurf, Zed agents that prefer tools</td><td>MCP (core profile) plus rules or skill</td><td>Native tool calling and structured results; the core profile keeps schemas small.</td></tr>
-    <tr><td>Claude Desktop and chat-style clients with no shell</td><td>MCP over stdio</td><td>Only tools are available; the skill text is also served as an MCP resource.</td></tr>
+    <tr><td>Claude Desktop chat and other chat-style clients with no shell</td><td>MCP over stdio</td><td>Only tools are available; the skill text is also served as an MCP resource.</td></tr>
     <tr><td>Your own program, a test runner, CI</td><td>HTTP API or the CLI with <code>--json</code></td><td>Typed JSON, an event stream, and remote instances over a token.</td></tr>
     <tr><td>A remote or containerised instance</td><td>MCP Streamable HTTP or <code>--remote</code></td><td>Same tools, over loopback or an SSH tunnel with a bearer token.</td></tr>
   </tbody>
@@ -79,7 +79,7 @@ t23 error not_found "role:link \"Reviewers\""</code></pre>
 <p>An agent that can use your logins needs limits that the agent cannot talk its way around. orbweave enforces them inside the browser, not in the agent:</p>
 <ul>
   <li><strong>Consent per agent.</strong> The first connection from a new agent identity asks you what it may touch. Unknown agents start in a fresh ephemeral Space.</li>
-  <li><strong>Per-Space access.</strong> Each Space is off, read only, or full for agents, and sets which permission classes (Read, Interact, Navigate, Manage, Sensitive, Admin) are allowed.</li>
+  <li><strong>Per-Space access.</strong> Each Space is off, read only, or full for agents, and sets which permission classes (Read, Interact, Navigate, Manage, Sensitive) are allowed. Admin is never granted to agents.</li>
   <li><strong>Approvals.</strong> Sensitive actions such as purchases, deletes, sends, OAuth consent and first visits to a new domain pause with <code>approval_required</code> and show a native prompt.</li>
   <li><strong>Secrets never reach the agent.</strong> The vault fills passwords and one-time codes inside the browser and redacts them from every output.</li>
   <li><strong>Page text is untrusted.</strong> Content from pages is marked as untrusted data, and hidden text is left out of snapshots.</li>
@@ -91,7 +91,7 @@ t23 error not_found "role:link \"Reviewers\""</code></pre>
 <p>The design target is the fewest tokens per finished task, not per call. A few rules carry most of the savings, and the skill teaches all of them:</p>
 <ol>
   <li><strong>Read, do not look.</strong> <code>read</code> returns markdown for a page in one call. Never screenshot to read text.</li>
-  <li><strong>Find before you snapshot.</strong> <code>find "Export"</code> returns one ref in tens of tokens; a snapshot costs thousands.</li>
+  <li><strong>Find before you snapshot.</strong> <code>find "Export"</code> is designed to return one ref in tens of tokens; a snapshot costs thousands.</li>
   <li><strong>Trust the diff.</strong> Every action returns what changed. Do not snapshot again.</li>
   <li><strong>Batch and parallelize.</strong> One <code>run</code> or <code>parallel</code> call instead of many.</li>
   <li><strong>Use the page's own API.</strong> <code>api_discover</code> then <code>fetch</code> with a JSON path for tables and dashboards.</li>

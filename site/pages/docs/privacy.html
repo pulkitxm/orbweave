@@ -11,7 +11,7 @@ status: planned
 <li>No crash reporter that uploads anything. Crash logs stay on disk, and you can attach one to a bug report yourself.</li>
 <li>No remote configuration or kill switch controlled by anyone but you.</li>
 </ul>
-<p>The network requests orbweave makes on its own behalf are ones you turn on or start: downloading an update when you run <code>orbweave update</code>, uploading backups to a target you configured, and remote search suggestions if you enabled them for an engine. Pages you visit make their own requests, of course, and the protections below apply to those.</p>
+<p>The network requests orbweave makes on its own behalf are ones you turn on or start: downloading an update when you run <code>orbweave update</code>, uploading backups to a target you configured, and remote search suggestions if you enabled them for an engine. Pages you visit make their own requests, of course, and the protections on this page apply to those.</p>
 <p>The web engines are your OS's own, and their behaviour is set by Apple, Microsoft or your distribution. On Windows, WebView2 is part of Microsoft Edge's runtime, and orbweave turns off the Edge features it can that check URLs with a remote service, such as SmartScreen, when it creates the engine.</p>
 
 <h2>Isolation per Space</h2>
@@ -26,7 +26,7 @@ status: planned
 <tr><td>Tracker blocking</td><td>Compiled content rule lists on macOS and Linux (the Safari content blocker format, evaluated by the engine with no per-request cost), and narrow request filters plus strict tracking prevention on Windows</td><td><code>privacy.block_trackers</code></td></tr>
 <tr><td>HTTPS upgrade</td><td>Navigations to <code>http://</code> are tried over HTTPS first</td><td><code>privacy.https_upgrade</code></td></tr>
 <tr><td>Tracking parameter stripping</td><td>Known click-tracking query parameters are removed from links before navigation</td><td>with tracker blocking</td></tr>
-<tr><td>Do Not Track and Global Privacy Control signals</td><td>Sent if you choose; off by default because few sites honour them and they add a fingerprinting bit</td><td><code>privacy.send_do_not_track</code></td></tr>
+<tr><td>Do Not Track and Global Privacy Control signals</td><td>Sent if you choose; off by default because support varies by site and region, and they add a fingerprinting bit</td><td><code>privacy.send_do_not_track</code></td></tr>
 </tbody>
 </table>
 <p>orbweave does not try to make every user look identical the way Tor Browser does. That needs changes inside the engine that a system web engine does not allow. If you need that level of anonymity, use Tor Browser.</p>
@@ -53,7 +53,7 @@ $ orbweave site permissions reset meet.example.com --space work</code></pre>
 <table>
 <thead><tr><th>Agents can</th><th>Agents cannot</th></tr></thead>
 <tbody>
-<tr><td>Use Spaces you set to Full or ReadOnly, in their own background tabs</td><td>See Spaces you set to Off; they do not even appear in the list</td></tr>
+<tr><td>Use Spaces you set to <code>full</code> or <code>read_only</code>, in their own background tabs</td><td>See Spaces you set to <code>off</code>; they do not even appear in the list</td></tr>
 <tr><td>Read pages they open, as text, snapshots or screenshots</td><td>Read your own tabs, unless you hand one over or let them clone it</td></tr>
 <tr><td>Act on pages, within the Space's access level</td><td>Complete sensitive actions (payment, delete, send, publish, account changes) without your approval</td></tr>
 <tr><td>Sign in through the vault by naming a login</td><td>See any password, one-time code or vault secret; values are redacted from every output, log and recording</td></tr>
@@ -69,7 +69,7 @@ $ orbweave site permissions reset meet.example.com --space work</code></pre>
 <li>Every agent action is written to an append-only audit log with a hash chain, so tampering is detectable.</li>
 <li>The kill switch stops every agent at once.</li>
 </ul>
-<p>The control socket is readable only by your user account, and the optional HTTP endpoint listens on <code>127.0.0.1</code> only, requires a bearer token, and checks the <code>Host</code> and <code>Origin</code> headers. See <a href="/docs/agents/safety/">Agent safety</a> and <a href="/docs/security/">Security</a>.</p>
+<p>The control socket is readable only by your user account, and the optional HTTP endpoint listens on <code>127.0.0.1</code> only (a listener on any other address needs an explicit flag and its own tokens), requires a bearer token, and checks the <code>Host</code> and <code>Origin</code> headers. See <a href="/docs/agents/safety/">Agent safety</a> and <a href="/docs/security/">Security</a>.</p>
 
 <h2>History settings</h2>
 <ul>
@@ -85,7 +85,7 @@ $ orbweave site permissions reset meet.example.com --space work</code></pre>
 <tr><td>Spaces, tabs, settings, history</td><td><code>~/Library/Application Support/orbweave/</code></td><td><code>%LOCALAPPDATA%\orbweave\</code></td><td><code>~/.local/share/orbweave/</code> (<code>$XDG_DATA_HOME</code>)</td></tr>
 <tr><td>Website data per Space</td><td>WebKit's data stores under <code>~/Library/WebKit/</code>, one per Space identifier</td><td>One WebView2 profile per Space, under <code>%LOCALAPPDATA%\orbweave\WebView2\</code></td><td><code>~/.local/share/orbweave/spaces/&lt;id&gt;/</code>, with cache in <code>~/.cache/orbweave/</code></td></tr>
 <tr><td>Passwords and vault secrets</td><td>Keychain</td><td>Credential Manager</td><td>Secret Service (GNOME Keyring, KWallet)</td></tr>
-<tr><td>Control socket and token</td><td><code>run/</code> inside the data folder</td><td>A named pipe, and <code>run\</code> inside the data folder</td><td><code>$XDG_RUNTIME_DIR/orbweave/</code></td></tr>
+<tr><td>Control socket and token</td><td><code>run/</code> inside the data folder</td><td>A named pipe, and <code>run\</code> inside the data folder</td><td><code>run/</code> inside the data folder</td></tr>
 <tr><td>Backups</td><td colspan="3">Only where you point them: a folder, a cloud folder or a private GitHub repository. See <a href="/docs/backups/">Backups</a></td></tr>
 </tbody>
 </table>

@@ -3,7 +3,7 @@ description: Every orbweave agent tool grouped by area, with parameters, return 
 ---
 <p>This page lists every tool in the orbweave agent catalogue, from session basics to escape hatches. Each tool is one command in the registry, so the same name, parameters and results are available as an MCP tool, a CLI command, an HTTP endpoint and a section of the generated skill. Use it as a lookup table: the guides elsewhere in this section explain when to reach for each tool and how to keep token costs down.</p>
 
-<div class="callout warn"><p><strong>Design, not a shipped API.</strong> orbweave is in development and nothing here is released yet. The catalogue below is the planned surface. Names and defaults can still change before the first agent release.</p></div>
+<div class="callout warn"><p><strong>Design, not a shipped API.</strong> orbweave is in development and nothing here is released yet. The catalogue below is the planned surface. Names and defaults can still change before the first release.</p></div>
 
 <h2 id="how-to-read">How to read this reference</h2>
 <p>Every area has one table with five columns:</p>
@@ -18,7 +18,7 @@ description: Every orbweave agent tool grouped by area, with parameters, return 
 <table>
 <thead><tr><th>Phase</th><th>Meaning</th></tr></thead>
 <tbody>
-<tr><td>P0</td><td>Required for the first agent-first release. Without it orbweave is not credibly agent-first.</td></tr>
+<tr><td>P0</td><td>Required for the first release. Without it orbweave is not credibly agent-first.</td></tr>
 <tr><td>P1</td><td>The next release. High value, more work or more risk.</td></tr>
 <tr><td>P2</td><td>Later, or only if a spike shows it is cheap to build.</td></tr>
 </tbody>
@@ -73,9 +73,9 @@ description: Every orbweave agent tool grouped by area, with parameters, return 
 <tr><td><code>read</code></td><td><code>url</code>, <code>space?</code>, <code>mode</code> (<code>markdown</code>, <code>text</code>, <code>snapshot</code>, <code>extract</code>), <code>schema?</code>, <code>waitFor?</code>, <code>maxChars</code> (8000), <code>keep</code> (false)</td><td>Content in the chosen mode, final URL, title, <code>tab</code> if kept</td><td><code>orbweave read URL --max 3000</code></td><td>P0</td></tr>
 <tr><td><code>tab_clone</code></td><td><code>tab</code> (a user tab), <code>sessionStorage</code> (bool), <code>scroll</code> (bool)</td><td>New agent tab id, URL</td><td><code>orbweave tab clone t3 --session-storage</code></td><td>P0</td></tr>
 <tr><td><code>space_resolve</code></td><td><code>url</code></td><td>Spaces ranked by how likely the user is signed in to that site</td><td><code>orbweave space resolve &lt;url&gt;</code></td><td>P1</td></tr>
-<tr><td><code>session_fork</code></td><td><code>space</code>, <code>origins?</code>, <code>ephemeral</code> (true)</td><td>New Space id</td><td><code>orbweave session fork --space work</code></td><td>P1</td></tr>
-<tr><td><code>storage_state_export</code></td><td><code>space</code>, <code>origins?</code>, <code>path</code></td><td>File path (cookies plus localStorage, Playwright-compatible JSON)</td><td><code>orbweave storage-state export --space work --path state.json</code></td><td>P1</td></tr>
-<tr><td><code>storage_state_import</code></td><td><code>path</code>, <code>space</code> (new ephemeral by default)</td><td>Space id, counts</td><td><code>orbweave storage-state import state.json</code></td><td>P1</td></tr>
+<tr><td><code>session_fork</code></td><td><code>space</code>, <code>origins?</code>, <code>ephemeral</code> (true)</td><td>New Space id</td><td><code>orbweave session fork work</code></td><td>P1</td></tr>
+<tr><td><code>storage_state_export</code></td><td><code>space</code>, <code>origins?</code>, <code>path</code></td><td>File path (cookies plus localStorage, Playwright-compatible JSON)</td><td><code>orbweave storage state export --space work --path state.json</code></td><td>P1</td></tr>
+<tr><td><code>storage_state_import</code></td><td><code>path</code>, <code>space</code> (new ephemeral by default)</td><td>Space id, counts</td><td><code>orbweave storage state import --path state.json</code></td><td>P1</td></tr>
 <tr><td><code>peek</code></td><td><code>tab</code>, <code>mode</code> (<code>panel</code> or <code>pip</code>)</td><td>ok</td><td><code>orbweave peek t7</code></td><td>P1</td></tr>
 </tbody>
 </table>
@@ -138,7 +138,7 @@ description: Every orbweave agent tool grouped by area, with parameters, return 
 </table>
 <ul>
 <li>Snapshots are computed by a script in an isolated world the page cannot see. They include open shadow roots and frames, skip hidden nodes, and collapse repeated siblings after the first five.</li>
-<li><code>find</code> typically costs 30 to 80 tokens, against 1,500 to 4,000 for an interactive snapshot. Use it when you already know what you want.</li>
+<li><code>find</code> is estimated at 30 to 80 tokens, against 1,500 to 4,000 for an interactive snapshot (design estimates, to be replaced by benchmark results). Use it when you already know what you want.</li>
 <li>Markdown extraction picks the main content with an in-house, Readability-style scorer when the page looks like an article. <code>links: refs</code> prints <code>[text][3]</code> with a link table, which is shorter on link-heavy pages.</li>
 <li><code>extract</code> is deterministic and needs no model or API key. Field accessors: <code>@text</code>, <code>@href</code>, <code>@src</code>, <code>@value</code>, <code>@number</code>, <code>@date</code>, <code>@attr:name</code>. When it cannot map a schema with confidence it returns <code>needs_mapping</code> so the calling agent writes the map.</li>
 <li>The snapshot format, refs, diffs and token tips are covered in <a href="/docs/agents/snapshots/">snapshots and page reading</a>.</li>
@@ -148,9 +148,9 @@ description: Every orbweave agent tool grouped by area, with parameters, return 
 <table>
 <thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
 <tbody>
-<tr><td><code>screenshot</code></td><td><code>target?</code>, <code>fullPage</code> (bool), <code>format</code> (<code>jpeg</code>, <code>png</code>, <code>webp</code>), <code>quality</code> (70), <code>maxWidth</code> (1280), <code>scale</code> (<code>css</code>, <code>device</code>), <code>annotate</code> (bool), <code>clip?</code>, <code>output</code> (<code>image</code>, <code>path</code>, <code>both</code>)</td><td>Image or file path, size, scale factor</td><td><code>orbweave screenshot @e6 --output path</code></td><td>P0</td></tr>
+<tr><td><code>screenshot</code></td><td><code>target?</code>, <code>fullPage</code> (bool), <code>format</code> (<code>jpeg</code>, <code>png</code>, <code>webp</code>), <code>quality</code> (70), <code>maxWidth</code> (1280), <code>scale</code> (<code>css</code>, <code>device</code>), <code>annotate</code> (bool), <code>clip?</code>, <code>output</code> (<code>image</code>, <code>path</code>, <code>both</code>)</td><td>Image or file path, size, scale factor</td><td><code>orbweave screenshot --target @e6 --output shot.jpg</code></td><td>P0</td></tr>
 <tr><td><code>pdf</code></td><td><code>paginated</code> (true), <code>paper</code>, <code>landscape</code>, <code>margins</code>, <code>background</code> (bool), <code>path</code></td><td>File path, page count</td><td><code>orbweave pdf --path invoice.pdf</code></td><td>P1</td></tr>
-<tr><td><code>viewport_set</code></td><td><code>width</code>, <code>height</code>, <code>dpr?</code></td><td>ok</td><td><code>orbweave viewport set 1280 800</code></td><td>P1</td></tr>
+<tr><td><code>viewport_set</code></td><td><code>width</code>, <code>height</code>, <code>dpr?</code></td><td>ok</td><td><code>orbweave viewport set --width 1280 --height 800</code></td><td>P1</td></tr>
 <tr><td><code>highlight</code></td><td><code>target</code>, <code>label?</code>, <code>color?</code>, <code>duration?</code></td><td>ok (draws a box for people watching or for demos)</td><td><code>orbweave highlight @e12 --label "Export"</code></td><td>P1</td></tr>
 <tr><td><code>visual_diff</code></td><td><code>baseline</code> (path or snapshot id), <code>target?</code>, <code>threshold</code></td><td>Changed-pixel ratio, diff image path, bounding boxes</td><td><code>orbweave visual diff --baseline before.png</code></td><td>P2</td></tr>
 <tr><td><code>archive_page</code></td><td><code>format</code> (<code>webarchive</code>, <code>mhtml</code>), <code>path</code></td><td>File path</td><td><code>orbweave archive page --format mhtml --path page.mhtml</code></td><td>P2</td></tr>
@@ -172,10 +172,10 @@ description: Every orbweave agent tool grouped by area, with parameters, return 
 <tr><td><code>fill</code></td><td><code>target</code>, <code>value</code>, <code>submit</code> (bool)</td><td>Envelope with the field's new value (masked for passwords)</td><td><code>orbweave fill label:Title "Crash on resume"</code></td><td>P0</td></tr>
 <tr><td><code>type</code></td><td><code>target?</code>, <code>text</code>, <code>delay?</code>, <code>input</code></td><td>Envelope</td><td><code>orbweave type @e2 "usb c hub" --delay 30</code></td><td>P0</td></tr>
 <tr><td><code>press</code></td><td><code>keys</code> (<code>"Enter"</code>, <code>"Meta+A"</code>, <code>"Shift+Tab Tab Enter"</code>), <code>target?</code></td><td>Envelope</td><td><code>orbweave press Enter</code></td><td>P0</td></tr>
-<tr><td><code>select</code></td><td><code>target</code>, <code>values?</code> / <code>labels?</code> / <code>indices?</code></td><td>Selected options</td><td><code>orbweave select @e4 India</code></td><td>P0</td></tr>
-<tr><td><code>set_checked</code></td><td><code>target</code>, <code>checked</code></td><td>State</td><td><code>orbweave set checked @e5 true</code></td><td>P0</td></tr>
+<tr><td><code>select</code></td><td><code>target</code>, <code>values?</code> / <code>labels?</code> / <code>indices?</code></td><td>Selected options</td><td><code>orbweave select @e4 --labels India</code></td><td>P0</td></tr>
+<tr><td><code>set_checked</code></td><td><code>target</code>, <code>checked</code></td><td>State</td><td><code>orbweave set checked @e5 --checked</code></td><td>P0</td></tr>
 <tr><td><code>scroll</code></td><td><code>target?</code>, <code>direction?</code>, <code>amount?</code>, <code>to?</code> (<code>top</code>, <code>bottom</code>), <code>until?</code> (target, or <code>end</code> with <code>max</code>)</td><td>New scroll position, items loaded, envelope</td><td><code>orbweave scroll --until end --max 10</code></td><td>P0</td></tr>
-<tr><td><code>upload</code></td><td><code>target</code>, <code>files[]</code> or <code>blobs[]</code>, <code>mode</code> (<code>auto</code>, <code>input</code>, <code>drop</code>, <code>chooser</code>)</td><td>File names accepted, envelope</td><td><code>orbweave upload @e17 ./cv.pdf</code></td><td>P0</td></tr>
+<tr><td><code>upload</code></td><td><code>target</code>, <code>files[]</code> or <code>blobs[]</code>, <code>mode</code> (<code>auto</code>, <code>input</code>, <code>drop</code>, <code>chooser</code>)</td><td>File names accepted, envelope</td><td><code>orbweave upload @e17 --files ./cv.pdf</code></td><td>P0</td></tr>
 <tr><td><code>act</code></td><td><code>action</code> (<code>click</code>, <code>fill</code>, <code>type</code>, <code>press</code>, <code>select</code>, <code>check</code>, <code>hover</code>, <code>scroll</code>, <code>upload</code>, <code>drag</code>) plus that action's params</td><td>Envelope</td><td><code>orbweave act click @e14</code></td><td>P0</td></tr>
 <tr><td><code>drag</code></td><td><code>from</code>, <code>to</code>, <code>mode</code> (<code>auto</code>, <code>html5</code>, <code>pointer</code>, <code>native</code>), <code>steps</code> (10)</td><td>Envelope</td><td><code>orbweave drag @e14 @e20</code></td><td>P1</td></tr>
 <tr><td><code>focus</code> / <code>blur</code> / <code>clear</code></td><td><code>target</code></td><td>Envelope</td><td><code>orbweave clear @e3</code></td><td>P1</td></tr>
@@ -275,7 +275,7 @@ description: Every orbweave agent tool grouped by area, with parameters, return 
 <tr><td><code>errors_read</code></td><td><code>since?</code></td><td>Uncaught errors and unhandled rejections with the first 5 stack frames</td><td><code>orbweave errors read</code></td><td>P0</td></tr>
 <tr><td><code>dialog_handle</code></td><td><code>action</code> (<code>accept</code>, <code>dismiss</code>), <code>text?</code></td><td>The dialog's type and message</td><td><code>orbweave dialog handle accept</code></td><td>P0</td></tr>
 <tr><td><code>dialog_policy</code></td><td><code>alert</code>, <code>confirm</code>, <code>prompt</code>, <code>beforeunload</code>, each <code>accept</code>, <code>dismiss</code> or <code>ask</code></td><td>ok</td><td><code>orbweave dialog policy --confirm ask</code></td><td>P0</td></tr>
-<tr><td><code>permission_set</code></td><td><code>origin</code>, <code>permission</code> (<code>geolocation</code>, <code>camera</code>, <code>microphone</code>, <code>notifications</code>, <code>clipboard-read</code>), <code>state</code></td><td>ok</td><td><code>orbweave permission set example.com geolocation granted</code></td><td>P1</td></tr>
+<tr><td><code>permission_set</code></td><td><code>origin</code>, <code>permission</code> (<code>geolocation</code>, <code>camera</code>, <code>microphone</code>, <code>notifications</code>, <code>clipboard-read</code>), <code>state</code></td><td>ok</td><td><code>orbweave permission set example.com --permission geolocation --state granted</code></td><td>P1</td></tr>
 </tbody>
 </table>
 <ul>
@@ -309,8 +309,8 @@ description: Every orbweave agent tool grouped by area, with parameters, return 
 <tr><td><code>cookies_delete</code></td><td><code>url</code> or <code>domain</code>, <code>names?</code></td><td>Count</td><td><code>orbweave cookies delete --domain example.com</code></td><td>P1</td></tr>
 <tr><td><code>storage_get</code></td><td><code>type</code> (<code>local</code>, <code>session</code>), <code>keys?</code>, <code>maxChars</code></td><td>Key and value pairs, values truncated</td><td><code>orbweave storage get local</code></td><td>P1</td></tr>
 <tr><td><code>storage_set</code></td><td><code>type</code>, <code>entries</code></td><td>ok</td><td><code>orbweave storage set local --entries @e.json</code></td><td>P1</td></tr>
-<tr><td><code>site_data_clear</code></td><td><code>origin</code>, <code>types[]</code></td><td>ok (approval outside ephemeral Spaces)</td><td><code>orbweave site-data clear example.com</code></td><td>P2</td></tr>
-<tr><td><code>indexeddb_dump</code></td><td><code>origin</code>, <code>db</code>, <code>store</code>, <code>limit</code></td><td>Rows</td><td><code>orbweave indexeddb dump example.com app items</code></td><td>P2</td></tr>
+<tr><td><code>site_data_clear</code></td><td><code>origin</code>, <code>types[]</code></td><td>ok (approval outside ephemeral Spaces)</td><td><code>orbweave site data clear example.com</code></td><td>P2</td></tr>
+<tr><td><code>indexeddb_dump</code></td><td><code>origin</code>, <code>db</code>, <code>store</code>, <code>limit</code></td><td>Rows</td><td><code>orbweave indexeddb dump example.com --db app --store items</code></td><td>P2</td></tr>
 </tbody>
 </table>
 <ul>
@@ -323,7 +323,7 @@ description: Every orbweave agent tool grouped by area, with parameters, return 
 <thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
 <tbody>
 <tr><td><code>emulate</code></td><td><code>colorScheme</code> (<code>light</code>, <code>dark</code>), <code>userAgent?</code>, <code>media</code> (<code>screen</code>, <code>print</code>), <code>reducedMotion?</code>, <code>geolocation?</code>, <code>locale?</code>, <code>timezone?</code>, <code>javascript</code> (bool), <code>zoom?</code></td><td>Which settings applied and which are unsupported here</td><td><code>orbweave emulate --color-scheme dark</code></td><td>P1</td></tr>
-<tr><td><code>mute</code></td><td><code>tab</code>, <code>muted</code></td><td>State</td><td><code>orbweave mute t7 true</code></td><td>P1</td></tr>
+<tr><td><code>mute</code></td><td><code>tab</code>, <code>muted</code></td><td>State</td><td><code>orbweave mute t7 --muted</code></td><td>P1</td></tr>
 </tbody>
 </table>
 <ul>
@@ -426,7 +426,7 @@ description: Every orbweave agent tool grouped by area, with parameters, return 
 <thead><tr><th>Capability</th><th>What it does</th><th>CLI</th><th>Phase</th></tr></thead>
 <tbody>
 <tr><td>Agent connect consent</td><td>The first connection of a new agent asks the user which access to grant. Unknown agents start with a fresh ephemeral Space only</td><td>UI only</td><td>P0</td></tr>
-<tr><td>Per-Space access</td><td><code>off</code>, <code>read_only</code> or <code>full</code>, plus a confirm level of <code>never</code>, <code>sensitive</code> (default) or <code>always</code></td><td>UI only</td><td>P0</td></tr>
+<tr><td>Per-Space access</td><td><code>off</code>, <code>read_only</code> or <code>full</code> (default <code>full</code>), plus a confirm level of <code>never</code>, <code>sensitive</code> (default) or <code>always</code></td><td>UI only</td><td>P0</td></tr>
 <tr><td>Capability grants</td><td>Per agent and Space: page fetch, cookie values, page-world eval, showing tabs, uploads, vault use, keeping executables, mail access</td><td>UI only</td><td>P0</td></tr>
 <tr><td>Sensitive action classifier</td><td>Holds purchases, payment submits, delete, transfer, send, publish, merge and approve actions, account settings, OAuth consent, first visits to new domains in a user Space</td><td>implicit</td><td>P0</td></tr>
 <tr><td>Approval prompts</td><td>A held action returns <code>approval_required</code> and shows a native prompt with the target highlighted: allow once, allow for this task, deny, always deny</td><td>implicit</td><td>P0</td></tr>
@@ -519,10 +519,10 @@ description: Every orbweave agent tool grouped by area, with parameters, return 
 <tbody>
 <tr><td><code>evaluate</code></td><td><code>js</code> (expression or function body), <code>args</code> (JSON; refs like <code>"@e12"</code> arrive as elements), <code>world</code> (<code>isolated</code>, or <code>page</code> with a grant), <code>await</code> (true), <code>maxBytes</code> (4 KB)</td><td>JSON result (truncated with a notice), or an error with stack</td><td><code>orbweave evaluate "document.title"</code></td><td>P0</td></tr>
 <tr><td><code>devtools_open</code></td><td><code>tab</code></td><td>Opens the native inspector for a person</td><td><code>orbweave devtools open t7</code></td><td>P1</td></tr>
-<tr><td><code>init_script</code></td><td><code>js</code>, <code>scope</code> (<code>tab</code>, <code>space</code>, <code>agent</code>), <code>world</code></td><td>Id (runs at every document start)</td><td><code>orbweave init-script --js @setup.js</code></td><td>P2</td></tr>
+<tr><td><code>init_script</code></td><td><code>js</code>, <code>scope</code> (<code>tab</code>, <code>space</code>, <code>agent</code>), <code>world</code></td><td>Id (runs at every document start)</td><td><code>orbweave init script --js @setup.js</code></td><td>P2</td></tr>
 <tr><td><code>perf_metrics</code></td><td><code>tab</code></td><td>Navigation timing, LCP, CLS, INP, long tasks, JS heap where available, resource totals</td><td><code>orbweave perf metrics</code></td><td>P2</td></tr>
 <tr><td><code>a11y_audit</code></td><td><code>within?</code>, <code>rules?</code></td><td>Accessibility violations, compact: rule, impact, count, first 3 refs</td><td><code>orbweave a11y audit</code></td><td>P2</td></tr>
-<tr><td><code>find_in_page</code></td><td><code>text</code></td><td>Native find, match count, highlights</td><td><code>orbweave find-in-page "refund"</code></td><td>P2</td></tr>
+<tr><td><code>find_in_page</code></td><td><code>text</code></td><td>Native find, match count, highlights</td><td><code>orbweave find in page "refund"</code></td><td>P2</td></tr>
 </tbody>
 </table>
 <ul>
@@ -536,7 +536,7 @@ description: Every orbweave agent tool grouped by area, with parameters, return 
 <thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
 <tbody>
 <tr><td><code>capabilities</code></td><td><code>area?</code></td><td>What works on this OS and engine version, per tool and mode</td><td><code>orbweave capabilities</code></td><td>P0</td></tr>
-<tr><td><code>tools_enable</code></td><td><code>packs[]</code> (<code>forms</code>, <code>network</code>, <code>recording</code>, <code>macros</code>, <code>watchers</code>, <code>storage</code>, <code>dev</code>, <code>multiagent</code>, <code>vault</code>)</td><td>Enabled tools; the server announces that the tool list changed</td><td><code>orbweave tools enable recording</code></td><td>P1</td></tr>
+<tr><td><code>tools_enable</code></td><td><code>packs[]</code> (<code>forms</code>, <code>network</code>, <code>recording</code>, <code>macros</code>, <code>watchers</code>, <code>storage</code>, <code>dev</code>, <code>multiagent</code>, <code>vault</code>)</td><td>Enabled tools; the server announces that the tool list changed</td><td><code>orbweave tools enable --packs recording</code></td><td>P1</td></tr>
 <tr><td><code>help</code></td><td><code>tool?</code></td><td>One paragraph of usage with an example, for agents without the skill</td><td><code>orbweave help tab open</code></td><td>P1</td></tr>
 <tr><td><code>doctor</code></td><td>none (CLI only)</td><td>Engine versions, permissions, socket health, policy summary</td><td><code>orbweave doctor</code></td><td>P1</td></tr>
 </tbody>

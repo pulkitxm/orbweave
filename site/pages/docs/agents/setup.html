@@ -110,7 +110,7 @@ tool_timeout_sec = 900</code></pre>
     "orbweave": { "command": "/opt/homebrew/bin/orbweave", "args": ["mcp"] }
   }
 }</code></pre>
-<p>Claude Desktop has no shell, so it works through tools only. The skill text is available to it as the MCP resource <code>orbweave://skill</code>, and a condensed version is sent as the server's instructions.</p>
+<p>In Claude Desktop's chat mode there is no shell, so it works through MCP tools only; the app's Code tab is Claude Code and can use the CLI and skill like Claude Code does. The skill text is available to it as the MCP resource <code>orbweave://skill</code>, and a condensed version is sent as the server's instructions.</p>
 
 <h2>Any other MCP client</h2>
 <p>Every client that speaks MCP over stdio needs the same two fields: command <code>orbweave</code> (absolute path if the client is a GUI app) and args <code>["mcp"]</code>. If orbweave is installed through npm or uv instead, these launchers work as the command:</p>
@@ -125,7 +125,7 @@ $ claude mcp add --transport http --scope user orbweave http://127.0.0.1:7777/mc
 <pre data-title="~/.codex/config.toml"><code>[mcp_servers.orbweave]
 url = "http://127.0.0.1:7777/mcp"
 bearer_token_env_var = "ORBWEAVE_TOKEN"</code></pre>
-<p>The HTTP listener binds to loopback only, checks <code>Host</code> and rejects any <code>Origin</code>, so web pages cannot reach it. Remote use goes through an SSH tunnel or a TLS proxy; see <a href="/docs/agents/headless/">Headless and remote</a>.</p>
+<p>The HTTP listener binds to loopback only, checks <code>Host</code> and rejects any <code>Origin</code>, so web pages cannot reach it. Remote use goes through an SSH tunnel, a tailnet or a TLS-terminating proxy; see <a href="/docs/agents/headless/">Headless and remote</a>.</p>
 
 <h2>Verify the connection</h2>
 <ol class="steps">
@@ -134,7 +134,7 @@ engine      WKWebView (macOS 26.2)
 socket      ok
 http        127.0.0.1:7777 (token present)
 agents      2 clients configured: claude-code, codex
-policy      default Space read only, agent Spaces full</code></pre></li>
+policy      default access full, confirm sensitive</code></pre></li>
   <li><p>Ask for the session info, which is also the first call the skill makes:</p><pre data-lang="sh" data-title="Terminal"><code>$ orbweave session info
 agent       cli#1
 spaces      work (full, confirm sensitive), home (read only), scratch (ephemeral, full)
@@ -145,9 +145,9 @@ tab         none</code></pre></li>
 </ol>
 
 <h2>Troubleshooting</h2>
-<details><summary>The client says the server failed to start.</summary><p>Use the absolute path to <code>orbweave</code> in the config, since GUI clients do not inherit your shell's <code>PATH</code>. Raise the client's startup timeout to 20 seconds so the first launch can finish.</p></details>
-<details><summary>Every call returns denied_by_policy.</summary><p>The agent has no access to the Space it is trying to use. Open orbweave's agent settings and give that agent access to the Space, or let it work in an ephemeral Space.</p></details>
-<details><summary>My client lists too many tools.</summary><p>Start the server with the default <code>core</code> profile, which exposes 20 tools, and let the agent call <code>tools_enable</code> for extra packs when it needs them. See <a href="/docs/agents/mcp/">MCP server</a>.</p></details>
+<details><summary>Why does my client say the server failed to start?</summary><p>Use the absolute path to <code>orbweave</code> in the config, since GUI clients do not inherit your shell's <code>PATH</code>. Raise the client's startup timeout to 20 seconds so the first launch can finish.</p></details>
+<details><summary>Why does every call return denied_by_policy?</summary><p>The agent has no access to the Space it is trying to use. Open orbweave's agent settings and give that agent access to the Space, or let it work in an ephemeral Space.</p></details>
+<details><summary>Why does my client list too many tools?</summary><p>Start the server with the default <code>core</code> profile, which exposes 20 tools, and let the agent call <code>tools_enable</code> for extra packs when it needs them. See <a href="/docs/agents/mcp/">MCP server</a>.</p></details>
 
 <h2>Related</h2>
 <div class="cards">

@@ -1,8 +1,9 @@
 title: Keyboard shortcuts
 description: Every default orbweave keyboard shortcut for macOS, Windows and Linux: tabs, Spaces, navigation, command bar, split view, find, zoom, sidebar, devtools and agents.
 ---
-<p>These are orbweave's default shortcuts. Each one is bound to a command in the registry, which means three things: every shortcut also works as a CLI command and an MCP tool, the command bar shows the shortcut next to each command, and you can rebind any of them.</p>
+<p>These are orbweave's planned default shortcuts. Each one is bound to a command in the registry, which means three things: every shortcut also works as a CLI command and an MCP tool, the command bar shows the shortcut next to each command, and you can rebind any of them.</p>
 <p>The defaults follow Arc where Arc had a convention, and the platform's own conventions everywhere else. On Windows and Linux, <kbd>Ctrl</kbd> generally takes the place of <kbd>Cmd</kbd> and <kbd>Alt</kbd> the place of <kbd>Opt</kbd>.</p>
+<div class="callout"><p>orbweave is in development and nothing is released; these bindings are the design and may change.</p></div>
 
 <h2>Tabs</h2>
 <table>
@@ -18,7 +19,7 @@ description: Every default orbweave keyboard shortcut for macOS, Windows and Lin
 <tr><td>Clear Today tabs</td><td><kbd>Cmd+Shift+K</kbd></td><td><kbd>Ctrl+Shift+K</kbd></td><td><code>today.clear</code></td></tr>
 <tr><td>Copy URL</td><td><kbd>Cmd+Shift+C</kbd></td><td><kbd>Ctrl+Shift+C</kbd></td><td><code>tab.copy_url</code></td></tr>
 <tr><td>Copy URL as Markdown link</td><td><kbd>Cmd+Shift+Opt+C</kbd></td><td><kbd>Ctrl+Shift+Alt+C</kbd></td><td><code>tab.copy_markdown</code></td></tr>
-<tr><td>Mute or unmute tab</td><td><kbd>Cmd+Shift+M</kbd></td><td><kbd>Ctrl+Shift+M</kbd></td><td><code>tab.mute</code></td></tr>
+<tr><td>Mute or unmute tab</td><td><kbd>Cmd+Shift+M</kbd></td><td><kbd>Ctrl+Shift+M</kbd></td><td><code>mute</code></td></tr>
 <tr><td>New quick window</td><td><kbd>Cmd+Opt+N</kbd></td><td><kbd>Ctrl+Alt+N</kbd></td><td><code>window.quick</code></td></tr>
 <tr><td>New window</td><td><kbd>Cmd+N</kbd></td><td><kbd>Ctrl+N</kbd></td><td><code>window.new</code></td></tr>
 </tbody>
@@ -41,10 +42,10 @@ description: Every default orbweave keyboard shortcut for macOS, Windows and Lin
 <table>
 <thead><tr><th>Action</th><th>macOS</th><th>Windows and Linux</th><th>Command</th></tr></thead>
 <tbody>
-<tr><td>Back</td><td><kbd>Cmd+[</kbd></td><td><kbd>Alt+Left</kbd></td><td><code>history.back</code></td></tr>
-<tr><td>Forward</td><td><kbd>Cmd+]</kbd></td><td><kbd>Alt+Right</kbd></td><td><code>history.forward</code></td></tr>
-<tr><td>Reload</td><td><kbd>Cmd+R</kbd></td><td><kbd>Ctrl+R</kbd> or <kbd>F5</kbd></td><td><code>tab.reload</code></td></tr>
-<tr><td>Hard reload (bypass cache)</td><td><kbd>Cmd+Shift+R</kbd></td><td><kbd>Ctrl+Shift+R</kbd></td><td><code>tab.reload</code></td></tr>
+<tr><td>Back</td><td><kbd>Cmd+[</kbd></td><td><kbd>Alt+Left</kbd></td><td><code>history.nav back</code></td></tr>
+<tr><td>Forward</td><td><kbd>Cmd+]</kbd></td><td><kbd>Alt+Right</kbd></td><td><code>history.nav forward</code></td></tr>
+<tr><td>Reload</td><td><kbd>Cmd+R</kbd></td><td><kbd>Ctrl+R</kbd> or <kbd>F5</kbd></td><td><code>history.nav reload</code></td></tr>
+<tr><td>Hard reload (bypass cache)</td><td><kbd>Cmd+Shift+R</kbd></td><td><kbd>Ctrl+Shift+R</kbd></td><td><code>history.nav hard_reload</code></td></tr>
 <tr><td>Stop loading</td><td><kbd>Cmd+.</kbd></td><td><kbd>Esc</kbd></td><td><code>tab.stop</code></td></tr>
 <tr><td>Reset pinned tab</td><td>none by default</td><td>none by default</td><td><code>tab.reset</code></td></tr>
 <tr><td>Print</td><td><kbd>Cmd+P</kbd></td><td><kbd>Ctrl+P</kbd></td><td><code>tab.print</code></td></tr>
@@ -69,6 +70,7 @@ description: Every default orbweave keyboard shortcut for macOS, Windows and Lin
 </table>
 
 <h2>Split view and peek</h2>
+<p>How splits and peek work: <a href="/docs/split-view/">Split view and peek</a>.</p>
 <table>
 <thead><tr><th>Action</th><th>macOS</th><th>Windows and Linux</th><th>Command</th></tr></thead>
 <tbody>
@@ -85,7 +87,7 @@ description: Every default orbweave keyboard shortcut for macOS, Windows and Lin
 <table>
 <thead><tr><th>Action</th><th>macOS</th><th>Windows and Linux</th><th>Command</th></tr></thead>
 <tbody>
-<tr><td>Find in page</td><td><kbd>Cmd+F</kbd></td><td><kbd>Ctrl+F</kbd></td><td><code>find.open</code></td></tr>
+<tr><td>Find in page</td><td><kbd>Cmd+F</kbd></td><td><kbd>Ctrl+F</kbd></td><td><code>find.in.page</code></td></tr>
 <tr><td>Find next</td><td><kbd>Cmd+G</kbd></td><td><kbd>Ctrl+G</kbd> or <kbd>F3</kbd></td><td><code>find.next</code></td></tr>
 <tr><td>Find previous</td><td><kbd>Cmd+Shift+G</kbd></td><td><kbd>Ctrl+Shift+G</kbd> or <kbd>Shift+F3</kbd></td><td><code>find.previous</code></td></tr>
 <tr><td>Zoom in</td><td><kbd>Cmd+=</kbd></td><td><kbd>Ctrl+=</kbd></td><td><code>zoom.in</code></td></tr>
@@ -128,20 +130,20 @@ description: Every default orbweave keyboard shortcut for macOS, Windows and Lin
 <tr><td>Kill switch: stop all agents (works system-wide)</td><td><kbd>Ctrl+Opt+Cmd+K</kbd></td><td><kbd>Ctrl+Alt+Shift+K</kbd></td><td><code>agents.stop</code></td></tr>
 </tbody>
 </table>
-<p>The kill switch is a global hotkey, so it works even when orbweave is not the front app. It revokes every agent's tab leases, cancels running batches, stops loading in agent tabs and pauses recordings. Until you turn agents back on, every agent call returns <code>killed_by_user</code>. See <a href="/docs/agents/safety/">Agent safety</a>.</p>
+<p>The kill switch is a global hotkey, so it is designed to work even when orbweave is not the front app. It revokes every agent's tab leases, cancels running batches, stops loading in agent tabs and pauses recordings. Until you turn agents back on, every agent call returns <code>killed_by_user</code>. See <a href="/docs/agents/safety/">Agent safety</a>.</p>
 
 <h2>Customise shortcuts</h2>
-<p>Every shortcut is a binding from keys to a registry command, so any command can have a shortcut, including ones that have none by default, like Reset Tab. Change them in <strong>Settings, Shortcuts</strong>: click a row and press the new keys. orbweave warns when a binding clashes with another command or with a common OS shortcut.</p>
+<p>Every shortcut is a binding from keys to a registry command, so any command can have a shortcut, including ones that have none by default, like Reset tab. Change them in <strong>Settings, Shortcuts</strong>: click a row and press the new keys. orbweave warns when a binding clashes with another command or with a common OS shortcut.</p>
 <pre data-lang="sh" data-title="Terminal"><code># list bindings, optionally for one area
 $ orbweave shortcuts list --group tabs
 
-# bind Reset Tab and move Clear Today
-$ orbweave shortcut set tab.reset "Cmd+Shift+H"
-$ orbweave shortcut set today.clear "Cmd+Opt+K"
+# bind Reset tab and move Clear Today
+$ orbweave shortcuts set tab.reset "Cmd+Shift+H"
+$ orbweave shortcuts set today.clear "Cmd+Opt+K"
 
 # remove a binding, or go back to the defaults
-$ orbweave shortcut unset tab.mute
-$ orbweave shortcut reset --all</code></pre>
+$ orbweave shortcuts unset mute
+$ orbweave shortcuts reset --all</code></pre>
 <p>Bindings are stored in your settings, so they travel with <a href="/docs/backups/">backups</a>. On macOS, shortcuts also appear in the native menu bar, where macOS shows them next to each menu item.</p>
 <div class="callout"><p>When a web page has focus, a few keys (such as <kbd>Cmd+F</kbd> or <kbd>Ctrl+F</kbd>) go to orbweave first. Pages that need a key for themselves, like an editor that uses <kbd>Ctrl+S</kbd> to save, can be added to the "pass keys to page" list in a site's settings.</p></div>
 

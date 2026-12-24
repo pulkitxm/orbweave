@@ -1,8 +1,9 @@
 title: Project status
-description: Where orbweave is today: what exists in the repository, what is in progress, what is planned, the six-phase plan, and how to follow development on GitHub.
+description: Where orbweave is today: what exists in the repository, what is in progress, what is planned, the phase plan, and how to follow development on GitHub.
 ---
 <div class="callout warn"><p><strong>orbweave is not ready for personal use yet.</strong> Its author is building it as a personal daily browser, which is the bar it has to clear first. It is in active development, nothing is released, and the docs on this site describe the design the code is being built against.</p></div>
-<p>This page is the honest snapshot. Every docs page carries a status badge: <strong>planned</strong> means designed but not started, <strong>building</strong> means work has started, and <strong>shipped</strong> will mean it is in a release. Overview and reference pages carry no badge.</p>
+<p>orbweave is in phase 1 of 6: the state model, settings and persistence exist with tests, the repository policy checks are in place, and the <code>orbweave</code> binary currently prints its version and exits. The command registry, the macOS platform layer and the Spaces, sidebar and command bar UI are in progress.</p>
+<p>Every docs page carries a status badge: <strong>planned</strong> means designed but not started, <strong>building</strong> means work has started, and <strong>shipped</strong> will mean it is in a release. Overview and reference pages carry no badge.</p>
 
 <h2>What exists today</h2>
 <p>The repository has the foundations that everything else is built on. None of it is a usable browser yet: the <code>orbweave</code> binary currently prints its version and exits.</p>
@@ -23,22 +24,14 @@ description: Where orbweave is today: what exists in the repository, what is in 
 <ul>
 <li><strong>Command registry:</strong> the command descriptors, JSON Schema output, validation, CLI parsing, MCP tool mapping, skill generation and the parity check.</li>
 <li><strong>macOS platform layer:</strong> windows, menus and WKWebView with a data store per Space, the background host for agent tabs, snapshots and native input, on raw AppKit and WebKit APIs.</li>
-<li><strong>Spaces, sidebar and command bar:</strong> the UI pieces that sit directly on the state model. Their pages carry the building badge.</li>
+<li><strong>Spaces, sidebar and command bar:</strong> the UI pieces that sit directly on the state model. Their pages, and the backup and agent pages, carry the building badge.</li>
+<li><strong>Backups and backup targets:</strong> the bundle format, folder, cloud folder and GitHub targets, and cron schedules are designed, and backup settings exist in the core model. The bundle code is not written yet.</li>
+<li><strong>Agent surfaces:</strong> the CLI, MCP tool mapping, generated skills and the snapshot format, designed against the command registry.</li>
 </ul>
 
 <h2>The phase plan</h2>
-<p>Work is split into six phases. Each phase ends with something its author can use every day, and the next one starts from there.</p>
-<table>
-<thead><tr><th>Phase</th><th>Scope</th><th>Status</th></tr></thead>
-<tbody>
-<tr><td>1. Core and macOS platform layer</td><td>State model, settings, persistence, command registry, local socket and CLI client, the macOS platform layer with per-Space WKWebView stores</td><td>In progress</td></tr>
-<tr><td>2. Arc UI</td><td>Sidebar, Spaces UI and switching, command bar, pinned and Today tabs, folders, favorites, split view, peek, tab sleep and auto-archive, keyboard shortcuts, search engines, downloads and history</td><td>Planned</td></tr>
-<tr><td>3. Agent stack</td><td>The in-page agent runtime, snapshots with refs and diffs, actions, background agent tabs, the MCP server, generated skills, batching with <code>run</code> and <code>parallel</code>, approvals and the kill switch</td><td>Planned</td></tr>
-<tr><td>4. Sessions, vault, backup, recording</td><td>The sign-in vault on the OS keychain, encrypted backups to folders, cloud folders and GitHub, restore, browser import, and tab recording to video</td><td>Planned</td></tr>
-<tr><td>5. Windows and Linux, plus headless</td><td>The WebView2 and WebKitGTK 6.0 platform layers behind the same platform API, and headless mode for containers, VMs and CI</td><td>Planned</td></tr>
-<tr><td>6. Benchmarks and install channels</td><td>The reproducible benchmark suite with CI gates, and publishing to every install channel: Homebrew, winget, Scoop, Chocolatey, npm, PyPI, crates.io, the PPA, AUR, Snap, Nix, mise and Docker</td><td>Planned</td></tr>
-</tbody>
-</table>
+<p>Work is split into phases 0 to 6, macOS first. Phase 0, research and the plan, is done. Phase 1, the core and the macOS platform layer, is in progress. The phase table, with what each phase delivers, is on the <a href="/roadmap/#phases">roadmap</a>.</p>
+<p>Some groundwork for phases 3 and 4 has started early: backup settings in the core model, and the CLI and MCP mapping in the command registry.</p>
 <p>macOS comes first because it is the author's daily machine. Windows and Linux follow the same platform API, so most of phases 2 to 4 carry over without changes.</p>
 
 <h2>Why it is not ready for personal use</h2>
@@ -61,9 +54,8 @@ description: Where orbweave is today: what exists in the repository, what is in 
 <p>Want to help? See <a href="/docs/contributing/">Contributing</a>.</p>
 
 <h2>Questions</h2>
-<details><summary>When is the first release?</summary><p>When its author can use orbweave as a daily browser on macOS without switching back. There is no date yet; the <a href="/roadmap/">roadmap</a> will show one when there is.</p></details>
-<details><summary>Can I use it today?</summary><p>You can build it from source and run the tests, but there is no usable browser yet. It is not ready for personal use.</p></details>
 <details><summary>Will Windows and Linux be supported?</summary><p>Yes. Windows 11 with WebView2 and Linux with GTK 4 and WebKitGTK 6.0 are phase 5, behind the same platform API as macOS.</p></details>
+<p>More answers are in the <a href="/faq/">FAQ</a>.</p>
 
 <h2>Related</h2>
 <div class="cards">

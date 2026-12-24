@@ -15,7 +15,7 @@ description: orbweave is open source under the MIT license. What that means for 
 <h2>What it means for users</h2>
 <ul>
 <li>orbweave costs nothing to use, at home or at work, on as many machines as you like.</li>
-<li>You can read every line of the browser, the CLI and the MCP server, and build it yourself from source.</li>
+<li>You can read every line of orbweave as it is written, including the browser, the CLI and the MCP server, and build it yourself from source.</li>
 <li>You can fork it, change it, and ship your own build, including inside a commercial product, as long as you keep the notice.</li>
 <li>The license gives no warranty. orbweave is in development; see <a href="/docs/status/">project status</a> before relying on it.</li>
 </ul>
@@ -39,7 +39,7 @@ description: orbweave is open source under the MIT license. What that means for 
 <tr><td>Microsoft Edge WebView2 Runtime</td><td>Windows</td><td>Microsoft, preinstalled on Windows 11</td></tr>
 <tr><td>Win32, CNG, Credential Manager, DPAPI, Media Foundation, <code>cabinet.dll</code></td><td>Windows</td><td>Microsoft, as part of Windows</td></tr>
 <tr><td>WebKitGTK 6.0, GTK 4, GLib, libsoup, GStreamer</td><td>Linux</td><td>Your distribution's packages, under LGPL and other open source licenses</td></tr>
-<tr><td>libgcrypt or OpenSSL 3 libcrypto</td><td>Linux</td><td>Your distribution's packages, loaded at runtime</td></tr>
+<tr><td>libgcrypt</td><td>Linux</td><td>Your distribution's packages, already linked by WebKitGTK</td></tr>
 </tbody>
 </table>
 <p>The Docker image and some Linux packages install these libraries from the distribution as dependencies. They keep their own licenses, which are listed in the image or package metadata.</p>

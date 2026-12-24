@@ -1,8 +1,8 @@
-title: MCP server
-description: orbweave's MCP server in depth: stdio bridge and Streamable HTTP, protocol versions, core and full profiles, resources, prompts, progress, errors and annotations.
+title: MCP server for browser automation
+description: Connect Claude Code, Codex, Cursor or any MCP client to a real, logged-in browser: stdio or Streamable HTTP, a 20-tool core profile, typed results and errors with hints.
 status: building
 ---
-<p>orbweave includes a Model Context Protocol server, written in the project like the rest of its networking stack. Every MCP tool is a registry command, so the tools, their schemas and their errors match the CLI and the HTTP API exactly. This page covers how to connect, which protocol versions are spoken, how to keep the tool list small, and what results look like.</p>
+<p>orbweave's built-in MCP server is designed to let Claude Code, Codex, Cursor, VS Code and any other MCP client drive your real browser in background tabs, over stdio with <code>orbweave mcp</code> or over Streamable HTTP. The Model Context Protocol server will be written in the project like the rest of its networking stack. Every MCP tool is a registry command, so the tools, their schemas and their errors match the CLI and the HTTP API exactly. This page covers how to connect, which protocol versions are spoken, how to keep the tool list small, and what results look like.</p>
 
 <div class="callout"><p>orbweave is in development. This describes the designed server; it does not run yet.</p></div>
 
@@ -89,7 +89,7 @@ $ orbweave mcp --profile core --packs forms,network</code></pre>
 <p>Business errors are tool execution errors, not protocol errors: <code>isError: true</code> with a text block that gives a stable code, a one-line reason and a hint naming the next tool. Agents recover from codes, not prose.</p>
 <pre data-title="tools/call result"><code>{
   "content": [
-    { "type": "text", "text": "not_actionable: covered by @e88 dialog \"We use cookies\"\nhint: try dismiss_overlays" }
+    { "type": "text", "text": "not_actionable: covered by @e88 dialog \"We use cookies\"; try dismiss_overlays" }
   ],
   "isError": true
 }</code></pre>

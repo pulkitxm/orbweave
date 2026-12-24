@@ -34,12 +34,12 @@ $ curl -s -o /dev/null -w "%{http_code}\n" -H "Origin: https://evil.example" htt
 403
 $ curl -s -o /dev/null -w "%{http_code}\n" -H "Host: rebind.example:53211" http://127.0.0.1:53211/mcp
 421</code></pre>
-<p>Remote access is a separate, opt-in listener with its own tokens, which default to read-only and are stored only as hashes. orbweave does not implement TLS; use an SSH tunnel or a private network for remote agents. See <a href="/docs/agents/http-api/">HTTP API</a> and <a href="/docs/agents/headless/">headless</a>.</p>
+<p>A non-loopback listener needs an explicit flag and its own tokens, which are read only by default and stored only as hashes. orbweave does not implement TLS in the first release; for remote agents, use an SSH tunnel, a tailnet or a TLS-terminating proxy. See <a href="/docs/agents/http-api/">HTTP API</a> and <a href="/docs/agents/headless/">headless</a>.</p>
 
 <h2>Agent permissions and approvals</h2>
-<p>Every registry command has a permission class: <code>Read</code>, <code>Interact</code>, <code>Navigate</code>, <code>Manage</code>, <code>Sensitive</code> or <code>Admin</code>. Each Space sets which classes agents may use, from off (the Space is invisible to agents) through read-only to full. On top of that:</p>
+<p>Every registry command has a permission class: <code>Read</code>, <code>Interact</code>, <code>Navigate</code>, <code>Manage</code>, <code>Sensitive</code> or <code>Admin</code>. Each Space sets an access level for agents: <code>off</code> (the Space is invisible to agents), <code>read_only</code> or <code>full</code>, which is the default. Admin is never granted to agents. On top of that:</p>
 <ul>
-<li><strong>Approvals.</strong> Sensitive actions such as payments, deletes, publishing, OAuth consent, uploads outside an allowlist or a first visit to a new domain in one of your Spaces return <code>approval_required</code> and show a prompt in your window with the target highlighted.</li>
+<li><strong>Approvals.</strong> Only actions in the <code>Sensitive</code> class go through approval. Sensitive actions such as payments, deletes, publishing, OAuth consent, uploads outside an allowlist or a first visit to a new domain in one of your Spaces return <code>approval_required</code> and show a prompt in your window with the target highlighted.</li>
 <li><strong>Domain lists.</strong> Allow and deny lists per Space and per agent, enforced on navigation, new windows and subresources.</li>
 <li><strong>Kill switch.</strong> One control stops every agent at once; calls return <code>killed_by_user</code> until you re-enable them.</li>
 <li><strong>Audit log.</strong> An append-only log of agent actions with secrets redacted, where each line includes the hash of the previous one so tampering is visible.</li>
@@ -72,7 +72,7 @@ $ curl -s -o /dev/null -w "%{http_code}\n" -H "Host: rebind.example:53211" http:
 <h2>Backup encryption</h2>
 <ul>
 <li>Any backup that contains sessions (cookies or site data) is always encrypted. Settings-only backups can be plain if you choose.</li>
-<li>Encryption is done by the OS: Apple Encrypted Archive on macOS, CNG AES-GCM on Windows, libgcrypt AES-GCM on Linux.</li>
+<li>Encryption is done by the OS: Apple Encrypted Archive on macOS, CNG AES-GCM on Windows, libgcrypt AES-256-GCM on Linux, with a kernel <code>AF_ALG</code> fallback.</li>
 <li>The key stays in the OS keychain for scheduled backups, or comes from a passphrase you enter.</li>
 <li>GitHub backups go to a private repository through your existing <code>gh</code> login as encrypted release assets. orbweave never stores a GitHub token, and the optional plain settings history never includes sessions.</li>
 </ul>

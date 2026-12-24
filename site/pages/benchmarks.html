@@ -47,7 +47,7 @@ description: How orbweave will measure size, startup, idle CPU, memory, energy, 
 <tr><td>Agent</td><td>Per-command latency, parallel throughput, snapshot tokens and coverage, tool definition tokens, end-to-end task success</td><td>Same pages and tasks through orbweave, Playwright MCP, agent-browser and Chrome DevTools MCP</td></tr>
 </tbody>
 </table>
-<p>Two agent metrics guard the promise that agents never disturb you: <code>par.user_disturbance</code> measures frame times and input latency in your visible tab while agents run (and counts focus steals, which must be zero), and <code>par.bg_liveness</code> measures timer and animation rates inside background agent tabs.</p>
+<p>Two agent metrics guard the promise that <a href="/docs/agents/background-tabs/#never-disturb-guarantees">agents never disturb you</a>: <code>par.user_disturbance</code> measures frame times and input latency in your visible tab while agents run (and counts focus steals, which must be zero), and <code>par.bg_liveness</code> measures timer and animation rates inside background agent tabs.</p>
 
 <h2>v1 targets and ceilings</h2>
 <p>These are the initial targets on the reference machines, to be revised after the first month of real data. Relative targets are measured on the same machine in the same run.</p>
@@ -68,7 +68,7 @@ description: How orbweave will measure size, startup, idle CPU, memory, energy, 
 <tr><td>Docker image (compressed, includes WebKitGTK and Xvfb)</td><td>150 MB</td><td>250 MB</td></tr>
 </tbody>
 </table>
-<p>For context, Chromium-based browsers ship hundreds of megabytes; the aim is a download at least 50x smaller than Chrome, Edge or Arc.</p>
+<p>For context, Chrome's macOS disk image is about 250 MB; the 6 MB target would make orbweave's download roughly 40x smaller.</p>
 
 <h3>Startup (warm, <code>mac-ref</code>)</h3>
 <table>
@@ -142,6 +142,7 @@ description: How orbweave will measure size, startup, idle CPU, memory, energy, 
 </table>
 
 <h3>Tab sleeping</h3>
+<p>The policy being measured is on <a href="/docs/tab-lifecycle/">tab lifecycle</a>.</p>
 <table>
 <thead><tr><th>Metric</th><th>Target</th><th>Ceiling</th></tr></thead>
 <tbody>
@@ -178,7 +179,7 @@ description: How orbweave will measure size, startup, idle CPU, memory, energy, 
 <tr><td>Scaling efficiency, 16 agents</td><td>At least 0.6</td><td></td></tr>
 <tr><td>Your visible tab's frame time p95 with 8 agents running</td><td>At most 1.1x no-agent baseline, zero focus steals</td><td></td></tr>
 <tr><td>Animation frame rate inside agent tabs</td><td>At least 30 Hz when the agent needs rendering</td><td></td></tr>
-<tr><td>Snapshot tokens</td><td colspan="2">At most 0.6x Playwright MCP, at most agent-browser at equal coverage</td></tr>
+<tr><td><a href="/docs/agents/snapshots/">Snapshot tokens</a></td><td colspan="2">At most 0.6x Playwright MCP, at most agent-browser at equal coverage</td></tr>
 <tr><td>Snapshot coverage of interactive elements</td><td colspan="2">At least 0.99</td></tr>
 <tr><td>Tool definition tokens</td><td colspan="2">At most 0.5x Playwright MCP</td></tr>
 <tr><td>Task success on the local task suite</td><td colspan="2">At least Playwright MCP's rate, and at least 85%</td></tr>
@@ -208,7 +209,6 @@ description: How orbweave will measure size, startup, idle CPU, memory, energy, 
 <tr><td>Chrome</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td><td>Browser comparison</td></tr>
 <tr><td>Edge</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td><td>Same-engine reference on Windows</td></tr>
 <tr><td>Firefox</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td><td>Browser comparison</td></tr>
-<tr><td>Arc</td><td>If installed</td><td>If installed</td><td>n/a</td><td>Startup, idle, memory, energy, page load</td></tr>
 <tr><td>Orion</td><td>If installed</td><td>n/a</td><td>n/a</td><td>WebKit reference</td></tr>
 <tr><td>GNOME Web (Epiphany)</td><td>n/a</td><td>n/a</td><td class="yes">Yes</td><td>Same-engine reference on Linux</td></tr>
 <tr><td>Playwright MCP, headed and headless Chromium</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td><td>Agent suites, memory, CPU, energy</td></tr>
@@ -219,13 +219,13 @@ description: How orbweave will measure size, startup, idle CPU, memory, energy, 
 <p>Competitor versions are pinned and recorded with every result. Browsers that are not installed are recorded as absent, so the same suite runs on any machine.</p>
 
 <h2>Reproducing the results</h2>
-<p>Once builds exist, the harness lives in the repository and runs on any machine. A short local run needs no administrator rights:</p>
+<p>Once builds exist, the harness will live in the repository and run on any machine. A short local run needs no administrator rights:</p>
 <pre data-lang="sh" data-title="Terminal"><code># five minute smoke run, orbweave only
 $ cargo run -p bench --release -- quick
 
 # a single suite, for example agent latency
 $ cargo run -p bench --release -- agent</code></pre>
-<p>Gated numbers need a prepared machine (power, thermal and display checks), which the preflight verifies before it records anything. Every result is a JSON file plus a markdown report, with the full environment and all raw samples, so a published number can be traced to the run that produced it. The recorded page corpus and the synthetic task apps are versioned in the repository so anyone can run the same pages.</p>
+<p>Gated numbers need a prepared machine (power, thermal and display checks), which the preflight verifies before it records anything. Every result is a JSON file plus a markdown report, with the full environment and all raw samples, so a published number can be traced to the run that produced it. The recorded page corpus and the synthetic task apps will be versioned in the repository so anyone can run the same pages.</p>
 
 <h2>Results</h2>
 <p>Results will be published here with the first builds, starting with size and startup on <code>mac-ref</code>, then idle, memory and agent latency against Safari, Chrome and Playwright MCP. Until then, treat every number on this page as a goal, not a fact.</p>

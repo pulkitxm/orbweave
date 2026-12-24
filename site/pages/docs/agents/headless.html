@@ -1,5 +1,5 @@
-title: Headless, containers and CI
-description: Run orbweave headless for agents: Linux with Xvfb or headless Wayland, macOS and Windows options, the Docker image, GitHub Actions, remote instances and sizing.
+title: Headless browser in Docker and CI
+description: Run orbweave as a headless browser for agents in Docker, CI and VMs: Linux on Xvfb or headless Wayland, macOS and Windows options, GitHub Actions and remote instances.
 status: planned
 ---
 <p>orbweave is a desktop browser first, but the same binary can run with no visible window for agents: on a server, in a container, in a VM, or on a CI runner. The tools are identical everywhere, so a flow that works on your laptop works in CI.</p>
@@ -16,7 +16,7 @@ status: planned
   </tbody>
 </table>
 <pre data-lang="sh" data-title="Terminal"><code>$ orbweave spawn --headless --ephemeral --json
-{"id": "i_7fk2", "http": "http://127.0.0.1:41873", "mcp": "http://127.0.0.1:41873/mcp", "token_file": "/run/user/1000/orbweave/i_7fk2.token"}</code></pre>
+{"id": "i_7fk2", "http": "http://127.0.0.1:41873", "mcp": "http://127.0.0.1:41873/mcp", "token_file": "/home/ada/.local/share/orbweave/instances/i_7fk2/run/token"}</code></pre>
 <p>The token is always returned as a file path or an environment variable name, never inline.</p>
 
 <h2>Linux: WebKitGTK on a virtual display</h2>
@@ -32,15 +32,15 @@ status: planned
 <h2>macOS: a logged-in session is required</h2>
 <p>WKWebView needs a connection to the window server, which means a logged-in graphical session. There is no WebKit headless mode on macOS. Headless on macOS is therefore the agent-only mode: no Dock icon, no focus stealing, agent tabs in off-screen host windows, in a session that is logged in.</p>
 <ul>
-  <li><strong>GitHub-hosted macOS runners</strong> have an auto-logged-in GUI session, so orbweave works there directly.</li>
+  <li><strong>GitHub-hosted macOS runners</strong> have an auto-logged-in GUI session, so orbweave is designed to work there directly.</li>
   <li><strong>macOS VMs</strong> such as Tart images with auto-login work; Apple's license allows two macOS VMs per Mac, so scale comes from many tabs per VM, not many VMs.</li>
-  <li><strong>From SSH</strong>, launch into the GUI session with <code>launchctl asuser "$(id -u)" orbweave serve --headless</code>, or install a per-user launch agent.</li>
+  <li><strong>From SSH</strong>, install a per-user launch agent and start it with <code>launchctl kickstart gui/$(id -u)/&lt;label&gt;</code>, or run <code>sudo launchctl asuser "$(id -u)" sudo -u "$USER" orbweave serve --headless</code> (both to be verified on macOS 26).</li>
 </ul>
 <p>Recording on macOS needs no Screen Recording permission, because frames come from the web view's own snapshots. That matters on CI images where the permission cannot be granted.</p>
 
 <h2>Windows: VMs, Windows Sandbox and runners</h2>
 <ul>
-  <li>Works on Windows 11 desktops and VMs, and on GitHub-hosted Windows runners, which run jobs in an interactive desktop session.</li>
+  <li>Designed for Windows 11 desktops and VMs. GitHub-hosted Windows runners (Windows Server 2025) run jobs in an interactive desktop session and are planned as a CI target.</li>
   <li>Windows Sandbox works with a mapped folder and a logon command that starts <code>orbweave serve --headless --listen</code>; the agent connects over the network.</li>
   <li>Do not run orbweave as a Windows service under LocalSystem or an elevated account: WebView2 is not supported there. For start at logon, orbweave registers a per-user scheduled task.</li>
   <li>Windows containers are not supported in v1: WebView2 has no documented container story and Server Core images lack the GUI and media components it needs.</li>
@@ -66,7 +66,7 @@ $ docker run -d --name orbweave --init --shm-size=512m -p 127.0.0.1:7777:7777 -v
     <tr><td><code>vnc</code></td><td>A VNC server with a web viewer</td><td>Watching the whole virtual display</td></tr>
   </tbody>
 </table>
-<p>Budget: the <code>latest</code> image is targeted at under 200 MB compressed, and CI will fail the build above that.</p>
+<p>Budget: the <code>latest</code> image targets 150 MB compressed, with a CI ceiling of 250 MB (see the <a href="/benchmarks/#size">benchmark plan</a>).</p>
 
 <h2>CI with GitHub Actions</h2>
 <p>On a Linux runner, install orbweave with its runtime dependencies and let it own its virtual display. This example tests a local app: it starts the app, opens it in an ephemeral Space, fails on console errors, and keeps screenshots as artifacts.</p>
@@ -76,7 +76,7 @@ jobs:
   browser:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: sudo add-apt-repository -y ppa:pulkitxm/orbweave &amp;&amp; sudo apt-get install -y orbweave xvfb
       - run: npm ci &amp;&amp; (npm run dev &amp;) &amp;&amp; npx wait-on http://localhost:3000
       - run: orbweave serve --headless --ephemeral &amp;
@@ -87,12 +87,12 @@ jobs:
           orbweave screenshot --full-page --output shots/home.jpg
           orbweave console read --levels error --json &gt; console.json
           test "$(jq length console.json)" -eq 0
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: screenshots
           path: shots/</code></pre>
-<p>The same steps run on <code>macos-15</code> and <code>windows-2025</code> runners with Homebrew or winget as the install step. For agents in CI, <code>orbweave mcp</code> works the same as on a desktop.</p>
+<p>The same steps are planned for <code>macos-26</code> runners with Homebrew as the install step, and for <code>windows-2025</code> runners once Windows support lands in phase 5. <code>windows-2025</code> is Windows Server 2025, so it is a CI convenience, not a supported desktop target. For agents in CI, <code>orbweave mcp</code> works the same as on a desktop.</p>
 
 <h2>Remote instances over HTTP</h2>
 <p>A headless instance on another machine is reached over HTTP with a bearer token. Every CLI command and the MCP server take the same remote settings, as flags or environment variables.</p>
@@ -106,13 +106,13 @@ $ orbweave --remote http://127.0.0.1:7777 --token-file ./orbweave.token tabs
 $ export ORBWEAVE_URL=http://127.0.0.1:7777 ORBWEAVE_TOKEN_FILE=./orbweave.token
 $ orbweave read https://example.com --max 2000</code></pre>
 <p>For an MCP client, point a Streamable HTTP entry at <code>http://127.0.0.1:7777/mcp</code> with the <code>Authorization</code> header (see <a href="/docs/agents/setup/">Connect your agent</a>).</p>
-<p><strong>Binding rules.</strong> Loopback is the default. Binding a non-loopback address requires a token and an explicit flag, prints a warning banner, and shows a persistent "remote control enabled" indicator. orbweave does not terminate TLS itself in v1: put it behind an SSH tunnel, a private network such as a tailnet, or a TLS-terminating proxy with <code>--behind-tls-proxy</code>. Remote tokens can be scoped to read only, interact or full, and default to read only.</p>
+<p><strong>Binding rules.</strong> Loopback is the default. Binding a non-loopback address requires an explicit flag and its own tokens, prints a warning banner, and shows a persistent "remote control enabled" indicator. orbweave does not terminate TLS itself in v1: put it behind an SSH tunnel, a private network such as a tailnet, or a TLS-terminating proxy with <code>--behind-tls-proxy</code>. Remote tokens can be scoped to read only, interact or full, and default to read only.</p>
 <p><strong>Handoff on servers.</strong> When an agent on a headless instance calls <code>handoff</code> for a CAPTCHA or 2FA, it gets a short-lived link to a web live view of that tab, which streams frames and forwards your clicks and keys (a later release).</p>
 
 <h2>Bringing logins to a container</h2>
 <p>A fresh container has no sessions. To give a remote agent your login for one site, export the cookies and storage of a Space explicitly, and import them at container start, never into an image layer:</p>
-<pre data-lang="sh" data-title="Terminal"><code>$ orbweave storage-state export --space work --origins https://app.example.com --path work-state.json
-$ orbweave --remote http://127.0.0.1:7777 --token-file ./orbweave.token storage-state import --path work-state.json</code></pre>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave storage state export --space work --origins https://app.example.com --path work-state.json
+$ orbweave --remote http://127.0.0.1:7777 --token-file ./orbweave.token storage state import --path work-state.json</code></pre>
 <p>This is a deliberate, approved step. Sessions bound to a device or IP may not survive the move; the agent then falls back to vault sign-in.</p>
 
 <h2>Health and exit codes</h2>

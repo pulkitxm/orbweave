@@ -1,8 +1,8 @@
-title: Install
+title: Install on macOS, Windows and Linux
 description: Install orbweave on macOS, Windows or Linux with Homebrew, winget, npm, uv, Cargo, Docker and more, or build it from source with Rust.
 status: planned
 ---
-<div class="callout warn"><p><strong>Packages ship with the first release.</strong> orbweave is in development and none of the package channels below are published yet. The commands are the ones each channel will use. Until the first release, <a href="#build-from-source">build from source</a>.</p></div>
+<div class="callout warn"><p><strong>Packages ship with the first release.</strong> orbweave is in development and none of the package channels on this page are published yet. The commands are the ones each channel will use. Until the first release, <a href="#build-from-source">build from source</a>.</p></div>
 <p>orbweave is a single binary that is the browser, the CLI and the MCP server. Every channel installs the same build. On macOS, channels that install apps (Homebrew, the shell script) install the signed <code>.app</code> and put the <code>orbweave</code> command on your <code>PATH</code>. Channels aimed at developers (npm, uv, Cargo, Nix, mise) install the binary only.</p>
 
 <h2>System requirements</h2>
@@ -59,7 +59,7 @@ status: planned
 <tr><td>Homebrew on Linux</td><td><code>brew install pulkitxm/tap/orbweave</code></td></tr>
 <tr><td>Ubuntu PPA</td><td><code>sudo add-apt-repository ppa:pulkitxm/orbweave &amp;&amp; sudo apt install orbweave</code></td></tr>
 <tr><td>Arch (AUR)</td><td><code>yay -S orbweave-bin</code></td></tr>
-<tr><td>Snap</td><td><code>sudo snap install orbweave --classic</code></td></tr>
+<tr><td>Snap</td><td><code>sudo snap install orbweave</code></td></tr>
 <tr><td>Nix</td><td><code>nix profile install github:pulkitxm/orbweave</code></td></tr>
 <tr><td>mise</td><td><code>mise use -g github:pulkitxm/orbweave</code></td></tr>
 <tr><td>npm</td><td><code>npm i -g @pulkitxm/orbweave</code></td></tr>
@@ -72,7 +72,7 @@ status: planned
 <p>The Docker image runs orbweave headless for agents in containers and CI. See <a href="/docs/agents/headless/">headless mode</a>.</p>
 
 <h2>Build from source</h2>
-<p>Building from source is the way to run orbweave before the first release. You need Rust 1.92 or newer (install it with <a href="https://rustup.rs">rustup</a>) and the platform prerequisites below.</p>
+<p>Building from source lets you follow development before the first release. Today the binary only prints its version; the browser, CLI and MCP server are not implemented yet. You need Rust 1.92 or newer (install it with <a href="https://rustup.rs">rustup</a>) and the prerequisites for your platform, listed in the next sections.</p>
 <pre data-lang="sh" data-title="Terminal"><code>$ git clone https://github.com/pulkitxm/orbweave &amp;&amp; cd orbweave &amp;&amp; cargo build --release
 # the binary is at target/release/orbweave</code></pre>
 <h3>macOS prerequisites</h3>
@@ -93,7 +93,7 @@ $ rustup default stable-msvc</code></pre>
 <tr><td>Ubuntu 24.04+, Debian 13+</td><td><code>sudo apt install build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev</code></td></tr>
 <tr><td>Fedora</td><td><code>sudo dnf install gcc pkgconf-pkg-config gtk4-devel webkitgtk6.0-devel</code></td></tr>
 <tr><td>Arch</td><td><code>sudo pacman -S --needed base-devel gtk4 webkitgtk-6.0</code></td></tr>
-<tr><td>openSUSE Tumbleweed</td><td><code>sudo zypper install gcc pkgconf gtk4-devel webkitgtk-6_0-devel</code></td></tr>
+<tr><td>openSUSE Tumbleweed</td><td><code>sudo zypper install gcc pkgconf gtk4-devel webkit2gtk4-devel</code></td></tr>
 </tbody>
 </table>
 <p>Debian 12 ships GTK 4.8, which is older than the GTK 4.12 floor, so it is not supported for native builds.</p>
@@ -101,9 +101,8 @@ $ rustup default stable-msvc</code></pre>
 <h2>Verify the install</h2>
 <pre data-lang="sh" data-title="Terminal"><code>$ orbweave --version
 orbweave 0.1.0
-# open the browser
+# from the first release: open the browser, then ask it for its status
 $ orbweave
-# ask the running browser for its status
 $ orbweave session info</code></pre>
 <p>Release assets are published on GitHub Releases with a <code>SHA256SUMS</code> file and GitHub artifact attestations, so you can check a download before you run it:</p>
 <pre data-lang="sh" data-title="Terminal"><code>$ shasum -a 256 -c SHA256SUMS --ignore-missing

@@ -122,7 +122,7 @@ impl Proxy {
 <li>The skill docs (<code>SKILL.md</code> and reference pages) are rendered from summaries, <code>when_to_use</code> lines and examples.</li>
 <li>Menus, shortcuts and the command bar list registry commands, so they cannot point at an action that does not exist.</li>
 </ul>
-<p>A parity check fails the build when a command lacks a CLI path, a tool name, a summary, a <code>when_to_use</code> line or an example, or when names collide. That is how "anything you can do, your agent can do" stays true as features are added. Each command also has a permission class (<code>Read</code>, <code>Interact</code>, <code>Navigate</code>, <code>Manage</code>, <code>Sensitive</code> or <code>Admin</code>), and each Space decides which classes agents may use. See <a href="/docs/agents/safety/">agent safety</a>.</p>
+<p>A parity check fails the build when a command lacks a CLI path, a tool name, a summary, a <code>when_to_use</code> line or an example, or when names collide. That is how "anything you can do, your agent can do" stays true as features are added. Each command also has a permission class (<code>Read</code>, <code>Interact</code>, <code>Navigate</code>, <code>Manage</code>, <code>Sensitive</code> or <code>Admin</code>), and each Space decides which classes agents may use. Admin is never granted to agents. See <a href="/docs/agents/safety/">agent safety</a>.</p>
 
 <h2>Networking and backup</h2>
 <p><code>orbweave-net</code> holds the whole agent-facing network stack, written on <code>std::net</code>: an HTTP/1.1 server with SSE and WebSocket, JSON-RPC 2.0, and an MCP server that speaks the stateless <code>2026-07-28</code> revision plus the older <code>initialize</code>-based revisions. The local socket carries newline-delimited JSON-RPC, byte-compatible with MCP stdio framing, so <code>orbweave mcp</code> is a simple pump. With tens of local agent connections, a thread per connection is simpler to write and measure than an event loop per OS; more on that on <a href="/docs/stack/">the stack</a>.</p>
@@ -139,7 +139,7 @@ impl Proxy {
 <tr><td>Secrets</td><td>The OS keychain</td><td>Vault passwords, one-time code seeds and backup keys stay in Keychain, Credential Manager or the Secret Service. They are never written to orbweave's files or backups.</td></tr>
 </tbody>
 </table>
-<p>The data directory follows each OS's conventions: under <code>~/Library/Application Support</code> on macOS, <code>%LOCALAPPDATA%</code> on Windows, and the XDG data and runtime directories on Linux.</p>
+<p>The data directory follows each OS's conventions: <code>orbweave</code> under <code>~/Library/Application Support</code> on macOS, under <code>%LOCALAPPDATA%</code> on Windows, and <code>~/.local/share/orbweave</code> (the XDG data directory) on Linux. The run files live in its <code>run</code> folder on every OS.</p>
 
 <h2>A request, end to end: an MCP click</h2>
 <p>Here is what happens when an agent in an MCP client clicks a button in a background tab. Assume the agent already took a snapshot of tab <code>t7</code> and saw <code>button "Export CSV" @e12</code>.</p>
@@ -158,7 +158,7 @@ impl Proxy {
 diff t7 s41-&gt;s42 (+1 ~1 -0)
 + status "Export started" @e40
 ~ button "Export CSV" @e12 enabled -&gt; disabled</code></pre>
-<p>The same command from a shell is <code>orbweave click @e12 --tab t7</code>. It takes the same path from step 2 onward, which is why the CLI, MCP and the sidebar always behave the same.</p>
+<p>The same command from a shell is <code>orbweave act click @e12 --tab t7</code>, or the short form <code>orbweave click @e12 --tab t7</code>. It takes the same path from step 2 onward, which is why the CLI, MCP and the sidebar always behave the same.</p>
 
 <h2>Related</h2>
 <div class="cards">

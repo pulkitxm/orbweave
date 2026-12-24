@@ -1,7 +1,9 @@
 title: Dependency policy
 description: orbweave's near-zero dependency policy: the crate allowlist, why each crate is allowed, what is written in-house, and how cargo xtask policy enforces it in CI.
 ---
-<p>orbweave depends on almost nothing. The only third-party crates allowed are serde for JSON and thin crates that declare OS functions. Everything else, from the HTTP server to the CLI parser to the window layer, is written in the project, and cryptography comes from the operating system. A CI check reads <code>Cargo.lock</code> and fails the build if anything else sneaks in.</p>
+<p>orbweave depends on almost nothing. The only third-party crates allowed are serde for JSON and thin crates that declare OS functions. Everything else, from the HTTP server to the CLI parser to the window layer, is to be written in the project, and cryptography comes from the operating system. A CI check reads <code>Cargo.lock</code> and fails the build if anything else sneaks in.</p>
+
+<div class="callout"><p>orbweave is in development. The policy check exists today; most of the in-house code it protects is still to be written.</p></div>
 
 <h2>The policy in one paragraph</h2>
 <p>A crate may be a dependency only if it matches a pattern in <code>policy/allowed-crates.txt</code>. The allowed set is: serde and serde_json (plus what they need to build), the objc2 family on Apple platforms, <code>windows</code> and <code>webview2-com</code> on Windows, the GTK 4 and WebKitGTK 6.0 <code>-sys</code> crates on Linux, and the build-time helpers those binding crates require. Crypto, randomness, compression, secret storage and video encoding are OS calls. No cryptographic algorithm is ever implemented in the project.</p>
@@ -73,7 +75,8 @@ equivalent</code></pre>
 <tbody>
 <tr><td><code>orbweave*</code>, <code>xtask</code></td><td>The project's own crates and its build tasks.</td></tr>
 <tr><td><code>serde</code>, <code>serde_core</code>, <code>serde_derive</code>, <code>serde_json</code></td><td>JSON is everywhere in orbweave: the chrome protocol, JSON-RPC, MCP, the HTTP API, saved state. serde is the most reviewed serialization code in the Rust ecosystem, it has no runtime cost beyond what it is asked to do, and getting JSON edge cases right by hand is not a good use of time.</td></tr>
-<tr><td><code>itoa</code>, <code>ryu</code>, <code>zmij</code>, <code>memchr</code></td><td>Number formatting and byte search helpers that serde_json depends on.</td></tr>
+<tr><td><code>itoa</code>, <code>zmij</code>, <code>memchr</code></td><td>Number formatting and byte search helpers that serde_json depends on.</td></tr>
+<tr><td><code>ryu</code></td><td>A legacy entry: older serde_json releases used it for float formatting. The current serde_json no longer depends on it, so it is not in <code>Cargo.lock</code>. It is licensed Apache-2.0 OR BSL-1.0.</td></tr>
 <tr><td><code>proc-macro2</code>, <code>quote</code>, <code>syn</code>, <code>unicode-ident</code></td><td>Build-time only, for <code>serde_derive</code>. They do not end up in the binary.</td></tr>
 <tr><td><code>objc2*</code>, <code>block2</code>, <code>dispatch2</code>, <code>bitflags</code></td><td>Generated bindings to AppKit, Foundation, WebKit and the other Apple frameworks, plus Objective-C blocks and libdispatch. They are declarations of OS functions with no logic of their own.</td></tr>
 <tr><td><code>windows*</code>, <code>webview2-com*</code></td><td>Microsoft's generated Win32 and WinRT bindings, and the WebView2 COM interfaces. <code>webview2-com-sys</code> also links Microsoft's static WebView2 loader, so no extra DLL ships.</td></tr>
@@ -125,7 +128,7 @@ Cargo.lock: crate `mio` is not in policy/allowed-crates.txt
 <p>The allowlist is meant to change rarely, but it can change. To propose a crate:</p>
 <ol class="steps">
 <li><strong>Open an issue first.</strong> Describe what you need and why the OS or a short in-house implementation is not enough.</li>
-<li><strong>Show the cost.</strong> List every crate the addition pulls into <code>Cargo.lock</code> (transitive ones count), the binary size change in a release build, and whether it runs at build time or in the shipped binary.</li>
+<li><strong>Show the cost.</strong> List every crate the addition pulls into <code>Cargo.lock</code> (transitive ones count), the binary size change in a release build, and whether it runs at build time or in the shipped binary. Give its license, which must be compatible with MIT, and say how actively it is maintained and how often it publishes breaking releases.</li>
 <li><strong>Fit the categories.</strong> The strongest cases are thin OS bindings (declarations only, no logic) and build-time helpers that binding crates require. General-purpose runtime libraries are very unlikely to be accepted. Anything that implements cryptography will not be.</li>
 <li><strong>Edit the allowlist in the same pull request</strong> as the code that uses it, so the reason and the change land together in the commit message.</li>
 </ol>
@@ -134,7 +137,7 @@ Cargo.lock: crate `mio` is not in policy/allowed-crates.txt
 <h2>Supply chain benefits</h2>
 <ul>
 <li><strong>A short audit.</strong> The full list above fits on one screen, and most of it is generated OS bindings published by the OS vendors or the Rust projects that track them.</li>
-<li><strong>No network code from third parties.</strong> The HTTP, WebSocket and MCP code that faces agents is the project's own, reviewed and tested with the rest of the codebase.</li>
+<li><strong>No network code from third parties.</strong> The HTTP, WebSocket and MCP code that faces agents will be the project's own, reviewed and tested with the rest of the codebase.</li>
 <li><strong>No home-made crypto, no third-party crypto.</strong> Encryption, hashing and randomness come from Apple, Microsoft and the Linux kernel and system libraries, which are audited and patched with the OS.</li>
 <li><strong>Engine patches from the OS.</strong> The largest and most attacked component, the web engine, is updated by the OS vendor, not by orbweave releases.</li>
 <li><strong>Reproducible checks.</strong> The policy is a file in the repository and a command anyone can run, not a convention.</li>

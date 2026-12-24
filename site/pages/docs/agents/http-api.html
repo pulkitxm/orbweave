@@ -4,10 +4,10 @@ status: planned
 ---
 <p>Everything the CLI and MCP server can do is also available over a local HTTP API, for your own programs, test runners and agents that prefer plain HTTP. It is the same command registry with the same schemas, plus an event stream so you can react to what happens in the browser instead of polling.</p>
 
-<div class="callout"><p>orbweave is in development. This documents the designed API; it does not run yet. The HTTP server, WebSocket and MCP code are written in the project on top of the standard library, with no web framework.</p></div>
+<div class="callout"><p>orbweave is in development. This documents the designed API; it does not run yet. The HTTP server, WebSocket and MCP code will be written in the project on top of the standard library, with no web framework.</p></div>
 
 <h2>Endpoint discovery</h2>
-<p>When the browser starts, it writes two files into the <code>run</code> folder of its data directory. Clients read them instead of guessing ports.</p>
+<p>When the browser starts, it writes its run files into the <code>run</code> folder of its data directory on every OS: <code>endpoint.json</code>, <code>token</code> and <code>instance.lock</code>, plus the IPC socket on macOS and Linux. Clients read them instead of guessing ports.</p>
 <pre data-title="&lt;data_dir&gt;/run/endpoint.json"><code>{
   "pid": 41237,
   "version": "0.1.0",
@@ -19,7 +19,7 @@ status: planned
 }</code></pre>
 <ul>
   <li><code>endpoint.json</code> is written last and atomically, so its presence means the browser is ready. It is removed on a clean quit, and a stale file is detected by its process id.</li>
-  <li><code>token</code> holds the bearer token, readable only by your user (mode 0600 in a 0700 folder on macOS and Linux, a user-only folder on Windows). It stays the same across restarts so client configs keep working, until you rotate it with <code>orbweave agent token rotate</code>.</li>
+  <li><code>token</code> holds the bearer token, readable only by your user (mode 0600 in a 0700 folder on macOS and Linux, a user-only folder on Windows). It stays the same across restarts so client configs keep working, until you rotate it with <code>orbweave agents token rotate</code>.</li>
   <li>The HTTP port is chosen by the OS unless you fix it in settings, which is useful for MCP client configs.</li>
   <li><code>orbweave doctor</code> prints the data directory, the socket path and the HTTP address.</li>
 </ul>
@@ -34,7 +34,7 @@ $ TOKEN=$(cat "$RUN/token")</code></pre>
   <li><strong>No browser origins.</strong> Any request with an <code>Origin</code> header, including <code>null</code>, gets <code>403</code>. No CORS headers are ever sent and <code>OPTIONS</code> returns <code>405</code>, so no web page, including pages in orbweave's own tabs, can call the API.</li>
   <li><strong>Bearer token.</strong> <code>Authorization: Bearer &lt;token&gt;</code>, compared in constant time. Failures get <code>401</code>; ten failures a minute from one peer get <code>429</code> for five minutes.</li>
 </ol>
-<p>Only <code>GET /healthz</code> skips auth, and it returns nothing but <code>{"ok":true}</code>. Requests are attributed to an agent identity for the audit log and the sidebar; pass <code>X-Orbweave-Agent: my-script</code> to name yours.</p>
+<p>Only <code>GET /healthz</code> and <code>GET /readyz</code> skip auth, and they return only status. Requests are attributed to an agent identity for the audit log and the sidebar; pass <code>X-Orbweave-Agent: my-script</code> to name yours.</p>
 
 <h2>Routes</h2>
 <table>
@@ -47,6 +47,7 @@ $ TOKEN=$(cat "$RUN/token")</code></pre>
     <tr><td><code>/mcp</code></td><td><code>POST</code></td><td>MCP Streamable HTTP endpoint (JSON-RPC 2.0).</td></tr>
     <tr><td><code>/ws</code></td><td><code>GET</code> with upgrade</td><td>WebSocket carrying JSON-RPC for commands and event subscriptions.</td></tr>
     <tr><td><code>/healthz</code></td><td><code>GET</code></td><td>Liveness, no auth, no data.</td></tr>
+    <tr><td><code>/readyz</code></td><td><code>GET</code></td><td>Readiness: engine initialized, display up, a tab can be created. No auth, no data.</td></tr>
   </tbody>
 </table>
 
@@ -78,7 +79,7 @@ $ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: applicatio
     <tr><td><code>504</code></td><td>Timeout</td></tr>
   </tbody>
 </table>
-<pre data-title="error body"><code>{"error": {"kind": "not_actionable", "message": "covered by @e88 dialog \"We use cookies\"", "hint": "try dismiss_overlays"}}</code></pre>
+<pre data-title="error body"><code>{"error": {"code": "not_actionable", "message": "covered by @e88 dialog \"We use cookies\"", "hint": "try dismiss_overlays"}}</code></pre>
 
 <h2>JSON-RPC over HTTP</h2>
 <p>If you already speak JSON-RPC, use <code>/mcp</code>: it is a full MCP endpoint, so <code>tools/list</code> and <code>tools/call</code> work with any MCP client library. Batches are rejected; send one request per call.</p>

@@ -4,7 +4,7 @@ status: planned
 ---
 <p>orbweave can record any tab, including hidden agent tabs, to a polished video: an animated cursor that glides to each target, a ripple on every click, captions that explain each step, and the dead time while the agent thinks cut out. It is built for product demos and for PR evidence that shows a finished feature working.</p>
 
-<div class="callout"><p>orbweave is in development. Recording is planned for the release after the first agent release; this page documents the design.</p></div>
+<div class="callout"><p>orbweave is in development. Recording is planned for phase 4 (see <a href="/docs/status/">project status</a>); this page documents the design.</p></div>
 
 <h2>Start and stop</h2>
 <pre data-lang="sh" data-title="Terminal"><code>$ orbweave record start --tab t7 --format mp4 --captions auto
@@ -53,7 +53,7 @@ r2 demo-2026-12-24.mp4 0:35 4.1 MB poster demo-2026-12-24.jpg chapters 5</code><
 </ul>
 
 <h2>Idle compression</h2>
-<p>Agents pause to think, and those pauses make raw recordings unwatchable. With <code>compressIdle</code>, orbweave cuts the gaps between actions to about 400 ms, while keeping the page's own animations after each action until the page settles. A four-minute agent session becomes a demo of well under a minute, with no editing.</p>
+<p>Agents pause to think, and those pauses make raw recordings unwatchable. With <code>compressIdle</code>, orbweave cuts the gaps between actions to about 400 ms, while keeping the page's own animations after each action until the page settles. Idle compression is designed to turn a session of several minutes into a demo of under a minute, with no editing.</p>
 
 <h2>Privacy: passwords never appear</h2>
 <p>Frames are not captured while a vault-filled secret field is focused, password inputs always render masked, and any vault value is redacted from captions and traces. Record only synthetic or test data when a video will be shared; the <code>orbweave-demo</code> skill reminds agents of that.</p>

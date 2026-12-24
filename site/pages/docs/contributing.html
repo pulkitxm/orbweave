@@ -90,23 +90,17 @@ $ cargo fmt --all</code></pre>
 </ul>
 <p>Crypto, randomness, compression, secret storage and video encoding come from OS APIs, and orbweave never implements a cryptographic algorithm itself. Errors are plain enums or strings (no <code>anyhow</code> or <code>thiserror</code>), and there is no async runtime: std threads, channels and the platform main loop. The <a href="/docs/dependencies/">dependencies page</a> explains why.</p>
 <h3>How to propose a crate</h3>
-<p>Adding a pattern to <code>policy/allowed-crates.txt</code> is a design decision, made in an issue before any code. Include:</p>
-<ol>
-<li>What the crate does and why an OS API or a few hundred lines in-house cannot do it.</li>
-<li>Its full transitive dependency tree (<code>cargo tree</code>) and the release binary size change.</li>
-<li>Its license, which must be compatible with MIT.</li>
-<li>How actively it is maintained and how often it publishes breaking releases.</li>
-</ol>
-<p>The bar is high on purpose. Thin bindings to OS facilities are usually accepted; libraries that implement functionality are usually not.</p>
+<p>Adding a crate is a design decision made in an issue before any code. The criteria and steps are in <a href="/docs/dependencies/#proposing-an-exception">Proposing an exception</a>.</p>
 
 <h2>CI jobs</h2>
 <table>
 <thead><tr><th>Job</th><th>Runs on</th><th>What it does</th></tr></thead>
 <tbody>
-<tr><td><code>policy</code></td><td>Ubuntu 24.04</td><td><code>cargo fmt --all --check</code>, the xtask unit tests, then <code>cargo xtask policy</code>.</td></tr>
-<tr><td><code>test</code></td><td>macOS 26, Windows Server 2025, Ubuntu 24.04</td><td><code>cargo clippy --workspace --all-targets</code> and <code>cargo test --workspace</code> on each OS.</td></tr>
-<tr><td><code>msrv</code></td><td>Ubuntu 24.04</td><td><code>cargo check --workspace</code> with Rust 1.92.</td></tr>
-<tr><td><code>size</code></td><td>macOS 26</td><td>Builds the release binary and reports its size in the job summary, so size changes are visible on every PR.</td></tr>
+<tr><td><code>policy</code></td><td><code>ubuntu-24.04</code></td><td><code>cargo fmt --all --check</code>, the xtask unit tests, then <code>cargo xtask policy</code>.</td></tr>
+<tr><td><code>site</code></td><td><code>ubuntu-24.04</code></td><td><code>cargo xtask site</code> builds this website and uploads it as a build artifact.</td></tr>
+<tr><td><code>test</code></td><td><code>macos-26</code>, <code>windows-2025</code>, <code>ubuntu-24.04</code></td><td><code>cargo clippy --workspace --all-targets</code> and <code>cargo test --workspace</code> on each OS.</td></tr>
+<tr><td><code>msrv</code></td><td><code>ubuntu-24.04</code></td><td><code>cargo check --workspace</code> with Rust 1.92.</td></tr>
+<tr><td><code>size</code></td><td><code>macos-26</code></td><td>Builds the release binary and reports its size in the job summary, so size changes are visible on every PR.</td></tr>
 </tbody>
 </table>
 

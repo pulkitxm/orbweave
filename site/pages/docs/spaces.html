@@ -1,4 +1,4 @@
-title: Spaces
+title: Spaces: separate logins in one window
 description: Spaces in orbweave: a separate website data store per Space, themes, pinned and Today sections, ephemeral Spaces, per-Space agent access, and CLI commands.
 status: building
 ---
@@ -45,12 +45,12 @@ scratch "scratch" ephemeral</code></pre>
 <table>
 <thead><tr><th>Level</th><th>Agents can</th><th>Agents cannot</th></tr></thead>
 <tbody>
-<tr><td><strong>Full</strong></td><td>Open background tabs, read, snapshot, click, type, fill forms, navigate, download</td><td>Bypass approvals for sensitive actions, see vault secrets, or read cookie values without an extra grant</td></tr>
-<tr><td><strong>ReadOnly</strong></td><td>Open background tabs, read, snapshot, screenshot, extract</td><td>Type, click, submit, or navigate away from the tab's site</td></tr>
-<tr><td><strong>Off</strong></td><td>Nothing. The Space does not appear in <code>spaces_list</code></td><td>Anything at all</td></tr>
+<tr><td><code>full</code></td><td>Open background tabs, read, snapshot, click, type, fill forms, navigate, download</td><td>Bypass approvals for sensitive actions, see vault secrets, or read cookie values without an extra grant</td></tr>
+<tr><td><code>read_only</code></td><td>Open background tabs, read, snapshot, screenshot, extract</td><td>Type, click, submit, or navigate away from the tab's site</td></tr>
+<tr><td><code>off</code></td><td>Nothing. The Space does not appear in <code>spaces_list</code></td><td>Anything at all</td></tr>
 </tbody>
 </table>
-<p>Within Full, sensitive actions (payments, deleting things, sending, publishing, account settings, OAuth consent) still stop for your approval. Agents can read their own access with <code>permissions_get</code>; they can never change it, because changing access is an Admin command that is never granted to agents. See <a href="/docs/agents/safety/">Agent safety</a>.</p>
+<p>Within <code>full</code>, sensitive actions (payments, deleting things, sending, publishing, account settings, OAuth consent) still stop for your approval. Agents can read their own access with <code>permissions_get</code>; they can never change it, because changing access is an Admin command that is never granted to agents. See <a href="/docs/agents/safety/">Agent safety</a>.</p>
 <pre data-lang="sh" data-title="Terminal"><code># from your own terminal
 $ orbweave space access banking off
 $ orbweave space access work full
@@ -66,7 +66,7 @@ $ orbweave space access research read_only</code></pre>
 <p>Switching is instant: orbweave hides one Space's web views and shows the other's. Pages in the Space you left keep running until they qualify for sleep under the normal <a href="/docs/tab-lifecycle/">tab lifecycle</a> rules.</p>
 
 <h2>Moving tabs between Spaces</h2>
-<p>Drag a tab onto a Space's dot in the switcher, choose <strong>Move to Space</strong> from its context menu, or use the command bar. As noted above, the tab reloads in the destination Space's store. Folders move with all their tabs.</p>
+<p>Drag a tab onto a Space's dot in the switcher, choose <strong>Move to Space</strong> from its context menu, or use the command bar. The tab reloads in the destination Space's store (see <a href="#one-data-store-per-space">One data store per Space</a>). Folders move with all their tabs.</p>
 <pre data-lang="sh" data-title="Terminal"><code>$ orbweave tab move t7 --space personal
 $ orbweave tab move t7 --space work --pinned</code></pre>
 
@@ -79,7 +79,7 @@ $ orbweave tab move t7 --space work --pinned</code></pre>
 <tr><td>Same window</td><td class="no">No, each profile opens its own windows</td><td class="yes">Yes, swipe between Spaces in one window</td></tr>
 <tr><td>Own pinned tabs, folders and theme</td><td class="part">Theme per profile, tabs per window</td><td class="yes">Yes</td></tr>
 <tr><td>Throwaway variant</td><td class="part">Guest or incognito window</td><td class="yes">Ephemeral Space, with its own sidebar</td></tr>
-<tr><td>Agent access control</td><td class="no">No</td><td class="yes">Full, ReadOnly or Off per Space</td></tr>
+<tr><td>Agent access control</td><td class="no">No</td><td class="yes"><code>full</code>, <code>read_only</code> or <code>off</code> per Space</td></tr>
 </tbody>
 </table>
 <p>Arc let several Spaces share one profile. orbweave keeps it simple: one Space, one store. If you want two Spaces with the same logins, sign in to both.</p>

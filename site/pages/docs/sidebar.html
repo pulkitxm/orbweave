@@ -1,9 +1,9 @@
-title: Sidebar
+title: Vertical tab sidebar
 description: The orbweave sidebar: URL pill, favorites, pinned tabs and folders, Today tabs, Space switcher, drag and drop, agent badges, keyboard use and CLI commands.
 status: building
 ---
-<p>orbweave replaces the horizontal tab strip with a vertical sidebar, in the style Arc made popular. Vertical tabs fit far more titles on screen, folders give structure that a strip cannot, and the split between pinned and Today tabs keeps the list short without you having to tidy it.</p>
-<p>The sidebar is part of orbweave's chrome, drawn in HTML and CSS by a single web view per window. It never acts on its own: every click, drag and key press in it calls a registry command, which is why each action below has a CLI equivalent.</p>
+<p>orbweave replaces the horizontal tab strip with vertical tabs in a sidebar, in the style Arc made popular. Vertical tabs fit far more titles on screen, folders give structure that a strip cannot, and the split between pinned and Today tabs keeps the list short without you having to tidy it.</p>
+<p>The sidebar is part of orbweave's chrome, drawn in HTML and CSS by a single web view per window. It never acts on its own: every click, drag and key press in it calls a registry command, which is why each action on this page has a CLI equivalent.</p>
 
 <h2>Anatomy of the sidebar</h2>
 <p>From top to bottom:</p>
@@ -13,7 +13,7 @@ status: building
 <tr><td><strong>URL pill</strong></td><td>The current page's domain, with a lock for secure pages and the site settings button</td><td>Click to edit the URL in the command bar. Shows the full URL on hover</td></tr>
 <tr><td><strong>Favorites grid</strong></td><td>Up to 12 icon-only tiles, shared by every Space</td><td>Opens the site in the current Space. Unread counts from page titles, such as "(3)", show as badges</td></tr>
 <tr><td><strong>Pinned</strong></td><td>The Space's pinned tabs and folders</td><td>Tabs you keep. They never auto-archive, and each can reset to its pinned URL</td></tr>
-<tr><td><strong>+ New Tab</strong> and the divider</td><td>The line between kept and temporary</td><td>Opens the command bar for a new tab</td></tr>
+<tr><td><strong>+ New tab</strong> and the divider</td><td>The line between kept and temporary</td><td>Opens the command bar for a new tab</td></tr>
 <tr><td><strong>Today</strong></td><td>Unpinned tabs, newest at the top</td><td>Temporary tabs that archive after 12 hours unused. A Clear button archives them all</td></tr>
 <tr><td><strong>Agents</strong></td><td>Tabs that agents are working in, when there are any</td><td>Watch, take over, pause or stop agents</td></tr>
 <tr><td><strong>Space switcher</strong></td><td>A dot per Space, the current one highlighted, plus <strong>+</strong></td><td>Click to switch, drag a tab onto a dot to move it, <strong>+</strong> to create a Space</td></tr>
@@ -23,11 +23,11 @@ status: building
 
 <h2>Pinned tabs and reset</h2>
 <p>A pinned tab stores two URLs: where you pinned it and where it is now. When they differ, a small mark appears next to the title. Click the favicon or choose <strong>Reset</strong> to go back to the pinned URL. This keeps "app" tabs, like your mail or issue tracker, always one click from home.</p>
-<p>When you open a link to another site from a pinned tab, it opens in a <a href="/docs/split-view/">peek</a> over the page instead of replacing it, so the pinned tab stays where it is. You can turn this off in Settings.</p>
-<p>Closing a pinned tab with <kbd>Cmd+W</kbd> (<kbd>Ctrl+W</kbd>) does not unpin it. It resets the tab and puts it to sleep, ready for next time. Unpin with <kbd>Cmd+D</kbd> (<kbd>Ctrl+D</kbd>) or by dragging it below the divider.</p>
+<p>When you open a link to another site from a pinned tab, it opens in a <a href="/docs/split-view/#peek">peek</a> over the page instead of replacing it, so the pinned tab stays where it is. You can turn this off in Settings.</p>
+<p>Closing a pinned tab with <kbd>Cmd+W</kbd> (<kbd>Ctrl+W</kbd>) does not unpin it. It resets the tab and puts it to sleep, ready for next time. Unpin with <kbd>Cmd+D</kbd> (<kbd>Ctrl+D</kbd>) or by dragging it across the divider into Today.</p>
 
 <h2>Folders</h2>
-<p>Folders group pinned tabs, and they nest. Create one from the context menu (<strong>New Folder</strong>), from the command bar, or by dropping one tab onto another while holding <kbd>Opt</kbd> (<kbd>Alt</kbd>). Click a folder to collapse or expand it; the state is remembered per Space.</p>
+<p>Folders group pinned tabs, and they nest. Create one from the context menu (<strong>New folder</strong>), from the command bar, or by dropping one tab onto another while holding <kbd>Opt</kbd> (<kbd>Alt</kbd>). Click a folder to collapse or expand it; the state is remembered per Space.</p>
 <ul>
 <li>Folder actions: rename, set a color, open all, sleep all, archive all, move to Space.</li>
 <li>Folders created by agents (task groups) show the agent's badge, and the agent archives them when its task is done.</li>
@@ -43,20 +43,20 @@ status: building
 </ul>
 <p>Every drop is one <code>tab move</code> command, which is why it can be undone with <kbd>Cmd+Z</kbd> (<kbd>Ctrl+Z</kbd>) while the sidebar has focus.</p>
 
-<h2>Peek at a pinned tab</h2>
+<h2>Hover preview of a pinned tab</h2>
 <p>Hover over a pinned tab that has wandered from its pinned URL to see both: the pinned URL and the current one, with a snapshot of the page. Sleeping tabs show their last snapshot and a dimmed favicon, so you can see what is there without waking them.</p>
 
 <h2>Agent badges</h2>
 <p>When an agent works in a background tab, that tab appears in the Agents section with:</p>
 <ul>
-<li>a colored ring and an <strong>AGENT</strong> badge in the agent's color;</li>
+<li>a colored ring and an agent badge in the agent's color;</li>
 <li>the agent's name, such as <code>claude-code#2</code>, and a live caption of its current step, set by the agent with <code>status_set</code>;</li>
 <li>buttons to <strong>Watch</strong> (open a live peek), <strong>Take over</strong>, <strong>Pause</strong> and <strong>Stop</strong>.</li>
 </ul>
 <p>Agent tabs never appear among your own tabs unless an agent hands one to you or you ask to see it. The kill switch at the top of the Agents section stops every agent at once. See <a href="/docs/agents/background-tabs/">Background tabs</a>.</p>
 
 <h2>Hide the sidebar</h2>
-<p>Press <kbd>Cmd+S</kbd> (<kbd>Ctrl+S</kbd>) to hide the sidebar and give the page the full window. While it is hidden, push the pointer to the window's left edge (or right, if the sidebar is on the right) and it slides back over the page until you move away. Press the shortcut again to dock it. Save Page moves to <kbd>Cmd+Shift+S</kbd> (<kbd>Ctrl+Shift+S</kbd>).</p>
+<p>Press <kbd>Cmd+S</kbd> (<kbd>Ctrl+S</kbd>) to hide the sidebar and give the page the full window. While it is hidden, push the pointer to the window edge where the sidebar sits and it slides back over the page until you move away. Press the shortcut again to dock it. <strong>Save page</strong> moves to <kbd>Cmd+Shift+S</kbd> (<kbd>Ctrl+Shift+S</kbd>).</p>
 
 <h2>Keyboard use</h2>
 <p>The sidebar is fully usable without a mouse:</p>

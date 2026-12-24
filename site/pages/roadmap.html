@@ -1,5 +1,5 @@
 title: Roadmap
-description: The orbweave roadmap: build phases from core to release, features no browser has yet, ideas adopted from open source browsers, and what is deliberately out of scope.
+description: The orbweave roadmap: build phases from core to release, the features orbweave is designed around, ideas adopted from open source browsers, and what is out of scope.
 ---
 <p>orbweave is built in phases, macOS first, with every feature landing as a registry command that people and agents share. This page lists the phases, the features that set orbweave apart, the ideas borrowed from other open source browsers, and what is deliberately left out.</p>
 
@@ -18,10 +18,10 @@ description: The orbweave roadmap: build phases from core to release, features n
 <tr><td>6. Ship</td><td>Published benchmarks, every install channel, signed builds, listings in agent tool directories</td><td>Planned</td></tr>
 </tbody>
 </table>
-<p>Every phase ends with the same checks: the parity check passes (every UI action has a CLI command and an MCP tool), the dependency policy passes, and benchmark ceilings hold. See the <a href="/benchmarks/">benchmark plan</a>.</p>
+<p>Every phase ends with the same checks: the parity check passes (every UI action has a CLI command and an MCP tool) and the dependency policy passes. Once the benchmark suite lands in phase 6, benchmark ceilings must hold too. See the <a href="/benchmarks/">benchmark plan</a>.</p>
 
-<h2>Features no browser has yet</h2>
-<p>These are the features orbweave is designed around. As far as we know, no other browser combines them, and several do not exist in any browser. They are all planned, none are built.</p>
+<h2>Features orbweave is designed around</h2>
+<p>Everything in this section is planned; none of it is built yet.</p>
 
 <h3>Agents that share your sessions, without sharing your screen</h3>
 <ul>
@@ -84,7 +84,7 @@ description: The orbweave roadmap: build phases from core to release, features n
 <tr><td>Link hints</td><td>qutebrowser, Nyxt, Vimium</td><td>Keyboard link hints for people; the same labels help agents</td></tr>
 <tr><td>Built-in one-time codes</td><td>Nyxt</td><td>TOTP from the vault, filled without showing the code to agents</td></tr>
 <tr><td>Per-site settings cascade</td><td>qutebrowser, Cromite</td><td>Site settings that override Space settings</td></tr>
-<tr><td>Content blocking compiled to WebKit rules</td><td>Brave for iOS, Waterfox</td><td>Built-in blocking on the system engine</td></tr>
+<tr><td>Content blocking compiled to WebKit rules</td><td>Brave for iOS, Firefox for iOS</td><td>Built-in blocking on the system engine</td></tr>
 <tr><td>Unresponsive page dialog</td><td>GNOME Web</td><td>Offer to stop a hung page</td></tr>
 </tbody>
 </table>
@@ -108,7 +108,7 @@ description: The orbweave roadmap: build phases from core to release, features n
 <li><strong>Windows containers.</strong> Headless containers are Linux only.</li>
 <li><strong>Tor-grade anonymity.</strong> Use Tor Browser for that.</li>
 <li><strong>Cross-browser testing.</strong> Use Playwright.</li>
-<li><strong>TLS or HTTP/2 on the local API.</strong> It listens on loopback; use an SSH tunnel for remote access.</li>
+<li><strong>TLS or HTTP/2 on the local API</strong> in the first release. It listens on loopback only; for remote access, use an SSH tunnel, a tailnet or a TLS-terminating proxy.</li>
 <li><strong>The Mac App Store.</strong> orbweave is distributed outside it, signed and notarized.</li>
 </ul>
 

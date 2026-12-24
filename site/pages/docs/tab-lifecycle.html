@@ -32,7 +32,7 @@ status: planned
 <tr><td>Lazy restore at launch</td><td>On</td><td><code>tabs.lazy_restore</code></td></tr>
 </tbody>
 </table>
-<p>The sleep timer starts when a tab is hidden and resets whenever you look at it. When more than 10 tabs are awake, the tab that has been hidden longest goes to sleep first. Unlike Arc, auto-archive can be turned off, and the timeout can be set per Space: 12 hours, 24 hours, 7 days, 30 days or never.</p>
+<p>The sleep timer starts when a tab is hidden and resets whenever you look at it. When more than 10 tabs are awake, the tab that has been hidden longest goes to sleep first. Auto-archive can be turned off, and the timeout can be set per Space: 12 hours, 24 hours, 7 days, 30 days or never.</p>
 
 <h2>Tabs that never sleep</h2>
 <p>Some tabs are doing something you would notice losing. orbweave never puts these to sleep on a timer or for the awake limit:</p>
@@ -45,7 +45,7 @@ status: planned
 <li>Tabs that are loading, downloading, recording, in fullscreen or picture-in-picture, or have developer tools open.</li>
 <li>Tabs in an ephemeral Space, since sleeping would throw away the only copy of their state.</li>
 </ul>
-<p>You can add your own exceptions: right-click a tab and choose <strong>Keep Awake</strong>, or add URL patterns in Settings (for example <code>meet.example.com/*</code>). An explicit <strong>Sleep</strong> from you overrides activity exceptions like audio, but never visibility or agent ownership.</p>
+<p>You can add your own exceptions: right-click a tab and choose <strong>Keep awake</strong>, or add URL patterns in Settings (for example <code>meet.example.com/*</code>). An explicit <strong>Sleep</strong> from you overrides activity exceptions like audio, but never visibility or agent ownership.</p>
 <p>Under memory pressure from the OS, orbweave sleeps one eligible tab at a time, rechecks a few seconds later, and repeats while pressure lasts. Sleeping a batch at once overshoots and loses tabs you wanted.</p>
 
 <h2>What sleeping does on each OS</h2>
@@ -62,14 +62,14 @@ status: planned
 <p>Agent tabs never enter the freeze tier, and any agent call on a sleeping tab wakes it first. The response says <code>woke: true</code> so the agent knows the page reloaded and old element refs are gone.</p>
 
 <h2>Lazy restore at launch</h2>
-<p>When orbweave starts, every tab begins lazy. Only the selected tab of each visible Space is loaded. A few nearby tabs are then warmed in the background, at most three loading at once and never while you are navigating, so startup stays fast even with hundreds of tabs.</p>
+<p>When orbweave starts, every tab begins lazy. Only the selected tab of each visible Space is loaded. A few nearby tabs are then warmed in the background, at most three loading at once and never while you are navigating, so startup is designed to stay fast with hundreds of tabs (v1 target: at most 30 ms extra for 500 restored tabs).</p>
 
 <h2>Archive and restore</h2>
 <p>The archive holds tabs that left the sidebar: Today tabs that timed out, tabs you closed, and agent task groups that finished. Each entry keeps the URL, title, favicon, Space and time. Find archived tabs in the command bar (they appear with an archive mark) or in the Library, and press Enter to restore one to the Space it came from. <kbd>Cmd+Shift+T</kbd> (<kbd>Ctrl+Shift+T</kbd>) restores the most recently closed tab.</p>
 <p>Entries are kept for 30 days by default, then removed. Archiving never touches pinned tabs. Clear Today (<kbd>Cmd+Shift+K</kbd>, <kbd>Ctrl+Shift+K</kbd>) archives every Today tab in the current Space in one step.</p>
 
 <h2>Why it matters for memory</h2>
-<p>On system web engines each tab typically has its own content process, and every process carries a fixed cost on top of the page itself. A sleeping tab costs a few kilobytes of saved state and a small thumbnail. Ten awake tabs and forty asleep is a very different machine from fifty awake, and most people cannot tell which of their tabs are which. The <a href="/docs/performance/">performance</a> page lists the memory targets the benchmark suite will hold orbweave to.</p>
+<p>On system web engines each tab typically has its own content process, and every process carries a fixed cost on top of the page itself. A sleeping tab is targeted to cost about 0.5 MB, mostly its thumbnail and saved state. That is a v1 target, not a measurement. Ten awake tabs and forty asleep is a very different machine from fifty awake, and most people cannot tell which of their tabs are which. The <a href="/docs/performance/">performance</a> page lists the memory targets the benchmark suite will hold orbweave to.</p>
 
 <h2>Prior art</h2>
 <p>The eligibility rules and pacing follow the lessons of browsers that have done this for years. Chromium's tab discarding keeps a long list of reasons a tab must not be discarded (audio, capture, unsaved forms and more). Ladybird's discarder runs a slow ticker only while some tab is hidden and discards one tab at a time. DuckDuckGo's macOS browser, also built on WKWebView, saves the history blob, destroys the web view, and lets the page veto suspension when it has unsaved input. orbweave combines these, adds agent ownership as a blocker, and uses shorter timeouts because system engine tabs wake quickly from saved state.</p>
@@ -85,7 +85,7 @@ $ orbweave space set work --archive-after 24h
 # sleep, wake and keep awake
 $ orbweave tab sleep t9
 $ orbweave tab wake t9
-$ orbweave tab keep-awake t4 on
+$ orbweave tab keep_awake t4 on
 
 # see lifecycle state for every tab
 $ orbweave tabs list --fields id,state,title

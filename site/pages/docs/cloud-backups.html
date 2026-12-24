@@ -1,10 +1,10 @@
-title: Cloud backups
+title: Cloud backups: iCloud, OneDrive, Dropbox
 description: Back up orbweave to iCloud Drive, OneDrive, Dropbox, Google Drive, Box or any synced folder, with automatic detection and safe handling of several machines.
 status: building
 ---
 <p>orbweave backs up to the cloud by writing encrypted <a href="/docs/backups/">bundles</a> into a folder that your cloud provider already syncs. It finds iCloud Drive, OneDrive, Dropbox, Google Drive and Box on their standard paths, and any other folder works too: a Nextcloud or Syncthing folder, a NAS share, an external disk.</p>
 
-<div class="callout"><p>Backup targets are being built now and are not released yet. Paths and commands describe the planned behavior.</p></div>
+<div class="callout"><p>Backups are designed, and their settings exist in the core model; the bundle and target code is not written yet. Nothing is released. Paths and commands describe the planned behavior.</p></div>
 
 <h2>Why files in a synced folder, not a sync protocol</h2>
 <p>orbweave never talks to a cloud provider's API. It writes files to a local folder and lets the provider's own client upload them. That choice is deliberate:</p>
@@ -15,7 +15,7 @@ status: building
 <li><strong>Provider features keep working:</strong> version history, deleted-file recovery and sharing controls all apply to your bundles.</li>
 <li><strong>No extra code to trust.</strong> orbweave follows a <a href="/docs/dependencies/">near-zero dependency policy</a>. A folder target needs no HTTP client for each provider, no OAuth flows and no SDKs.</li>
 </ul>
-<p>Apple's CloudKit was considered for macOS, but it needs iCloud entitlements and a provisioning profile, does not exist on Windows or Linux, and its key-value store is limited to 1 MB. A folder in iCloud Drive gives the same result on every platform where iCloud Drive exists.</p>
+<p>Apple's iCloud APIs were considered for macOS (CloudKit, and iCloud key-value storage, which is limited to 1 MB), but they need iCloud entitlements and a provisioning profile and do not exist on Windows or Linux. A folder in iCloud Drive gives the same result on every platform where iCloud Drive exists.</p>
 
 <h2>Supported providers and paths</h2>
 <table>
@@ -23,7 +23,7 @@ status: building
 <tbody>
 <tr><td>iCloud Drive</td><td><code>~/Library/Mobile Documents/com~apple~CloudDocs/orbweave</code></td><td>The iCloud Drive folder of iCloud for Windows, <code>%USERPROFILE%\iCloud Drive</code> by default</td><td class="no">No official client</td></tr>
 <tr><td>OneDrive</td><td><code>~/Library/CloudStorage/OneDrive-Personal</code> or <code>OneDrive-&lt;organization&gt;</code></td><td>The folder named by <code>%OneDrive%</code>, <code>%OneDriveConsumer%</code> or <code>%OneDriveCommercial%</code></td><td class="part">Pick the folder of a third-party client</td></tr>
-<tr><td>Dropbox</td><td>Read from Dropbox's <code>info.json</code>, usually under <code>~/Library/CloudStorage/</code></td><td>Read from <code>info.json</code> in <code>%APPDATA%\Dropbox</code> or <code>%LOCALAPPDATA%\Dropbox</code></td><td>Read from <code>~/.dropbox/info.json</code></td></tr>
+<tr><td>Dropbox</td><td>Read from <code>~/.dropbox/info.json</code> (the Dropbox folder it names is usually under <code>~/Library/CloudStorage/</code>)</td><td>Read from <code>info.json</code> in <code>%APPDATA%\Dropbox</code> or <code>%LOCALAPPDATA%\Dropbox</code></td><td>Read from <code>~/.dropbox/info.json</code></td></tr>
 <tr><td>Google Drive</td><td><code>~/Library/CloudStorage/GoogleDrive-&lt;account&gt;/My Drive</code></td><td>The Google Drive virtual drive, <code>G:\My Drive</code> by default</td><td class="part">Pick the folder of a third-party client</td></tr>
 <tr><td>Box</td><td><code>~/Library/CloudStorage/Box-Box</code></td><td><code>%USERPROFILE%\Box</code></td><td class="no">No official client</td></tr>
 <tr><td>Any folder</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
@@ -41,7 +41,7 @@ status: building
 <pre data-lang="sh" data-title="Terminal"><code>$ orbweave backup targets
 icloud        ~/Library/Mobile Documents/com~apple~CloudDocs/orbweave
 dropbox       ~/Library/CloudStorage/Dropbox
-google-drive  ~/Library/CloudStorage/GoogleDrive-ada@example.com/My Drive
+google_drive  ~/Library/CloudStorage/GoogleDrive-ada@example.com/My Drive
 github        not set up (see orbweave backup target add github)
 
 $ orbweave backup target add icloud

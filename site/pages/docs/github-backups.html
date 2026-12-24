@@ -1,10 +1,10 @@
-title: GitHub backups
+title: Encrypted backups to GitHub
 description: Scheduled, encrypted browser backups to a private GitHub repository through the gh CLI: setup, release assets, settings history, pruning, restore and troubleshooting.
 status: building
 ---
 <p>orbweave can back up to a private GitHub repository on a cron schedule. It uses the GitHub CLI, <code>gh</code>, which you have already signed in to, so the browser never stores a GitHub token. Each backup is an encrypted <a href="/docs/backups/">bundle</a> uploaded as a release asset. Optionally, your plain settings and Space layout are also committed, so you get a readable history of how your setup changed.</p>
 
-<div class="callout"><p>GitHub backups are being built now and are not released yet. Commands and names on this page are the planned interface.</p></div>
+<div class="callout"><p>Backups are designed, and their settings exist in the core model; the bundle and target code is not written yet. Nothing is released. Commands and names on this page are the planned interface.</p></div>
 
 <h2>Prerequisites</h2>
 <ol class="steps">
@@ -56,8 +56,8 @@ $ orbweave backup schedule set "0 3 * * *" --target github
 # weekdays at 18:30, after work
 $ orbweave backup schedule set "30 18 * * 1-5" --target github
 
-# Fridays at 17:00, with logins included
-$ orbweave backup schedule set "0 17 * * 5" --target github --include sessions
+# Fridays at 17:00, with website data included
+$ orbweave backup schedule set "0 17 * * 5" --target github --include site-data
 
 # GitHub weekly, iCloud Drive nightly
 $ orbweave backup schedule set "0 9 * * 0" --target github
@@ -93,7 +93,7 @@ $ orbweave backup restore b_20261224T0300Z --from github --space work</code></pr
 <li><strong>Keep the key elsewhere.</strong> Store the recovery code or password in a password manager, not in the repository or in a GitHub secret on the same account.</li>
 <li><strong>Token scope.</strong> orbweave uses whatever token <code>gh</code> holds. If you prefer a fine-grained personal access token, give it access to the backup repository only, with Contents set to read and write (releases and commits) and Metadata read. Repository creation needs Administration write, so create the repository yourself and pass <code>--repo</code> if your token lacks it.</li>
 <li><strong>No token in the browser.</strong> orbweave never stores a GitHub token, never puts one in a backup and never passes one to agents.</li>
-<li><strong>Agents need approval.</strong> An agent can call <code>backup_run</code>, but setting up a GitHub target, changing schedules and restoring are admin actions that wait for your approval.</li>
+<li><strong>Agents need approval.</strong> An agent can call <code>backup_run</code>, but setting up a GitHub target, changing schedules and restoring are sensitive actions that wait for your approval.</li>
 </ul>
 
 <h2>Troubleshooting</h2>

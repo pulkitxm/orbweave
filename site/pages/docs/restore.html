@@ -40,7 +40,7 @@ $ orbweave backup restore ~/Downloads/b_20261224T0300Z.owb
 
 # show what would change, without changing anything
 $ orbweave backup restore latest --from icloud --dry-run</code></pre>
-<p>Agents can call the same operation as the MCP tool <code>backup_restore</code>. Restore is an admin action, so the call returns <code>approval_required</code> and nothing happens until you approve it in the browser. In the app, Settings, then Backups, then Restore shows the same list with a preview of each bundle's Spaces.</p>
+<p>Agents can call the same operation as the MCP tool <code>backup_restore</code>. Restore is a sensitive action, so the call returns <code>approval_required</code> and nothing happens until you approve it in the browser. In the app, Settings, then Backups, then Restore shows the same list with a preview of each bundle's Spaces.</p>
 
 <h2>Staging and validation</h2>
 <p>Nothing in your profile changes until the whole bundle has been checked:</p>
@@ -66,7 +66,7 @@ ok restore work from b_20261224T0300Z (undo: orbweave backup restore b_20261224T
 <ul>
 <li><strong>One Space.</strong> The Space's open tabs are closed, its web views are released, and then the restore runs. Website data can only be written into a store that no web view is using, which is why the Space has to close. When the restore finishes, the restored tabs come back <em>lazy</em>: each loads only when you open it.</li>
 <li><strong>Whole browser.</strong> orbweave closes its windows, restores, and reopens with the restored Spaces and tabs.</li>
-<li><strong>Agent tabs.</strong> Agents working in an affected Space get <code>navigation_failed</code> for their tabs and should open new ones. orbweave asks you before restoring while an agent is active in that Space.</li>
+<li><strong>Agent tabs.</strong> Agents working in an affected Space get a <code>tab_closed</code> event for each of their tabs and should open new ones. orbweave asks you before restoring while an agent is active in that Space.</li>
 <li><strong>Merge or replace cookies.</strong> By default restored cookies are merged with the current ones, matched by domain, path and name. Add <code>--replace</code> to clear the Space's cookies and site data first.</li>
 </ul>
 <div class="callout warn"><p>Restored cookies log you back in where sites allow it. Some sites tie a session to an IP address, device or browser fingerprint and will ask you to sign in again. The <a href="/docs/sessions-vault/">vault</a> makes that quick, and passwords were never in the backup anyway.</p></div>

@@ -1,4 +1,4 @@
-title: Import from other browsers
+title: Import from Arc and other browsers
 description: Import bookmarks, history, Spaces and pinned tabs into orbweave from Chrome, Edge, Brave, Firefox, Safari and Arc, and why cookies and passwords are handled differently.
 status: planned
 ---
@@ -39,7 +39,7 @@ status: planned
 <tr><td>Bookmarks and history from Arc's Chromium profiles</td><td>Imported into the matching Space</td></tr>
 </tbody>
 </table>
-<p>Arc's sidebar format is not documented by The Browser Company, and Arc has been in maintenance mode since 2025. The importer reads the structure that Arc has written for years (containers, Spaces with pinned and unpinned container ids, and items with parent ids) and reports anything it cannot place instead of guessing.</p>
+<p>Arc's sidebar format was never documented by The Browser Company, and Arc was shut down on December 22, 2026. If Arc's files are still on disk, the importer is designed to read the structure that Arc wrote for years (containers, Spaces with pinned and unpinned container ids, and items with parent ids) and reports anything it cannot place instead of guessing.</p>
 
 <h2>Mapping profiles to Spaces</h2>
 <p>For Chrome, Edge, Brave, Firefox and Safari, each source profile becomes one orbweave Space, named after the profile. You can pick another target instead:</p>
@@ -66,7 +66,7 @@ $ orbweave import chrome --profile "Profile 1" --into work --what bookmarks
 
 # Firefox history from the last 90 days
 $ orbweave import firefox --what history --since 90d</code></pre>
-<p>Every import is a registry command, so agents can run it too: the MCP tools are <code>import_list</code> and <code>import_run</code>. Import is in the <code>Manage</code> permission class, so an agent needs your approval to change your Spaces this way. Add <code>--json</code> to any CLI form for structured output.</p>
+<p>Every import is a registry command, so agents can run it too: the MCP tools are <code>import_list</code> and <code>import_run</code>. <code>import_list</code> is in the <code>Read</code> permission class. <code>import_run</code> reads another browser's files and changes your Spaces, so it is <code>Sensitive</code> and an agent needs your approval to run it. Add <code>--json</code> to any CLI form for structured output.</p>
 <p>Running an import twice does not create duplicates: bookmarks and history entries are matched by URL and time, and pinned tabs by URL within their folder.</p>
 
 <h2>What is not imported, and why</h2>
@@ -81,13 +81,13 @@ $ orbweave import firefox --what history --since 90d</code></pre>
 <p>orbweave never reads another browser's saved passwords from disk. Where the source browser and your OS let you export passwords (most offer a CSV export from their password settings, sometimes after an OS authentication prompt), you can import that file on the vault page, which stores each entry in the OS keychain. If the browser or OS does not allow an export, there is no back door: you add those sign-ins as you use them. Delete the CSV after importing; it holds your passwords in plain text. See <a href="/docs/sessions-vault/">Sessions and vault</a>.</p>
 <h3>Also not imported</h3>
 <ul>
-<li><strong>Extensions.</strong> orbweave does not run Chrome or Firefox extensions. Many common needs are built in or covered by per-site Boosts; the <a href="/docs/search-engines/">search engines</a> page covers Boosts.</li>
+<li><strong>Extensions.</strong> orbweave does not run Chrome or Firefox extensions. Many common needs are built in or covered by per-site Boosts; the <a href="/docs/search-engines/#boosts-per-site-css-and-javascript">search engines</a> page covers Boosts.</li>
 <li><strong>Open tabs and windows</strong> from Chromium, Firefox and Safari sessions. Arc's sidebar is the exception, because it is a saved structure rather than a session.</li>
 <li><strong>Autofill addresses and cards, site permissions, and per-site zoom.</strong> These are set fresh in orbweave, per Space.</li>
 </ul>
 
 <h2>Moving from orbweave on another machine</h2>
-<p>Import is for other browsers. To move orbweave itself, including Spaces, settings, history and (if you choose) eligible sessions, use an encrypted <a href="/docs/backups/">backup</a> and <a href="/docs/restore/">restore</a> it on the new machine.</p>
+<p>Import is for other browsers. To move orbweave itself, including Spaces, settings, history and the cookies that keep you logged in, use an encrypted <a href="/docs/backups/">backup</a> and <a href="/docs/restore/">restore</a> it on the new machine.</p>
 
 <h2>Related</h2>
 <div class="cards">

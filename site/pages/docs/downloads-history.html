@@ -10,7 +10,7 @@ status: planned
 <thead><tr><th>Action</th><th>How</th></tr></thead>
 <tbody>
 <tr><td>Open the file</td><td>Click the entry, or press <kbd>Return</kbd> (<kbd>Enter</kbd>)</td></tr>
-<tr><td>Show in Finder, Explorer or your file manager</td><td>The folder button, or <strong>Show in Folder</strong> from the context menu</td></tr>
+<tr><td>Show in Finder, Explorer or your file manager</td><td>The folder button, or <strong>Show in folder</strong> from the context menu</td></tr>
 <tr><td>Pause, resume, cancel</td><td>Buttons on an active download. Interrupted downloads can be resumed where the server allows it</td></tr>
 <tr><td>Retry a failed download</td><td><strong>Retry</strong> on the entry</td></tr>
 <tr><td>Copy the download link</td><td>Context menu</td></tr>
@@ -50,7 +50,7 @@ d3 done ~/Downloads/orbweave-agents/claude-code-2/invoices/invoices-2026-12.csv 
 <ul>
 <li><strong>Per Space:</strong> a Space's history is its own. The command bar, the history page and agents see only the history of Spaces they are looking at. Ephemeral Spaces record no history.</li>
 <li><strong>Search:</strong> the command bar searches history as you type, matching every word in titles and URLs and ranking by recency and frequency. The history page (<kbd>Cmd+Y</kbd>, <kbd>Ctrl+H</kbd>) adds filters by date, site and Space.</li>
-<li><strong>Kept until you clear it:</strong> history has no expiry by default. It is included in <a href="/docs/backups/">backups</a> if you choose.</li>
+<li><strong>Kept until you clear it:</strong> history has no expiry by default. It is included in <a href="/docs/backups/">backups</a> by default (<code>backup.include_history</code>).</li>
 </ul>
 <pre data-lang="sh" data-title="Terminal"><code>$ orbweave history search "webkit snapshot" --space work --since 30d --limit 3
 2026-12-21 14:02  "Taking snapshots · Docs"   docs.example.com/webkit/snapshot
@@ -58,7 +58,7 @@ d3 done ~/Downloads/orbweave-agents/claude-code-2/invoices/invoices-2026-12.csv 
 2026-12-02 17:30  "WebKit snapshot bug #88"   tracker.example.com/acme/88</code></pre>
 
 <h2>Clearing browsing data</h2>
-<p>Open <strong>Clear Browsing Data</strong> from the command bar, the Library or a Space's settings. You choose a time range, which Spaces, and what to clear.</p>
+<p>Open <strong>Clear browsing data</strong> from the command bar, the Library or a Space's settings. You choose a time range, which Spaces, and what to clear.</p>
 <table>
 <thead><tr><th>Data type</th><th>What is removed</th></tr></thead>
 <tbody>
@@ -70,7 +70,7 @@ d3 done ~/Downloads/orbweave-agents/claude-code-2/invoices/invoices-2026-12.csv 
 <tr><td>Archive</td><td>Archived tabs in the range</td></tr>
 </tbody>
 </table>
-<p>Ranges are the last hour, the last day, the last 7 days, the last 4 weeks, or everything. You can also forget one site: <strong>Forget This Site</strong> in the site settings panel removes its history, cookies, storage and permissions from the current Space.</p>
+<p>Ranges are the last hour, the last day, the last 7 days, the last 4 weeks, or everything. You can also forget one site: <strong>Forget this site</strong> in the site settings panel removes its history, cookies, storage and permissions from the current Space.</p>
 <p>To clear history automatically, turn on <code>privacy.clear_history_on_exit</code>, or stop recording with <code>privacy.record_history</code>. For anything you never want written down, use an ephemeral Space.</p>
 <pre data-lang="sh" data-title="Terminal"><code># clear the last hour of history in Work
 $ orbweave history clear --space work --since 1h

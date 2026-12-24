@@ -1,5 +1,5 @@
-title: The orbweave CLI for agents
-description: The orbweave command line in depth: grammar, global flags, plain text and JSON output, exit codes, piping, examples for common browser tasks, and completions.
+title: Browser automation CLI for agents
+description: Drive a real, logged-in browser from the shell with the orbweave CLI: command grammar, global flags, plain text and JSON output, exit codes, piping and examples.
 status: building
 ---
 <p>The CLI is the cheapest way for an agent with a shell to drive orbweave. There are no tool schemas sitting in the context window, output is terse plain text, and the shell gives you <code>&amp;&amp;</code>, loops, files and pipes for free. Every CLI command is the same registry command an MCP client calls, with the same parameters, defaults and errors.</p>
@@ -7,17 +7,17 @@ status: building
 <div class="callout"><p>orbweave is in development. This page documents the designed CLI; nothing here runs yet. Output samples show the documented formats, not captured results.</p></div>
 
 <h2>How the CLI reaches the browser</h2>
-<p><code>orbweave &lt;command&gt;</code> is a small client. It reads <code>endpoint.json</code> in the data directory to find the running browser's local socket (a Unix domain socket on macOS and Linux, a named pipe on Windows), sends one command as JSON-RPC, prints the result and exits. If the browser is not running it launches it in agent-only mode, detached from your terminal so it outlives the shell, and waits for it to be ready. Pass <code>--no-launch</code> to fail instead.</p>
+<p><code>orbweave &lt;command&gt;</code> is a small client. It reads <a href="/docs/agents/http-api/#endpoint-discovery"><code>endpoint.json</code></a> in the data directory to find the running browser's local socket (a Unix domain socket on macOS and Linux, a named pipe on Windows), sends one command as JSON-RPC, prints the result and exits. If the browser is not running it launches it in agent-only mode, detached from your terminal so it outlives the shell, and waits for it to be ready. Pass <code>--no-launch</code> to fail instead.</p>
 <p>Because each call is a fresh process, state that must last between calls lives in the browser and is named by handles: tab ids such as <code>t7</code>, snapshot ids such as <code>s41</code>, element refs such as <code>@e12</code>, and recording ids. The browser also remembers the agent's current tab, so after <code>orbweave open</code> later commands can omit <code>--tab</code>.</p>
 
 <h2>Command grammar</h2>
 <pre data-lang="sh" data-title="Grammar"><code>orbweave [global flags] &lt;command words&gt; [positionals] [--flag value | --flag=value | --bool | --no-bool] [--params &lt;json|@file|-&gt;]</code></pre>
 <ul>
   <li><strong>Command words</strong> are the registry id split on dots. MCP tool <code>tab_open</code> and registry id <code>tab.open</code> are <code>orbweave tab open</code>. A partial path such as <code>orbweave tab</code> lists the commands in that group.</li>
-  <li><strong>Short forms</strong> exist for the commands agents use most: <code>open</code> (tab open), <code>snap</code> (snapshot), <code>close</code> (tab close), <code>tabs</code> (tabs list), <code>ask</code> (ask human), and <code>events</code>.</li>
+  <li><strong>Short forms</strong> exist for the commands agents use most: <code>open</code> (tab open), <code>snap</code> (snapshot), <code>close</code> (tab close), <code>tabs</code> (tabs list), <code>ask</code> (ask human), and <code>events</code>. Actions such as <code>click</code>, <code>fill</code> and <code>press</code> are their own commands too, and the core profile's combined <code>act</code> tool has the CLI form <code>orbweave act click @e14</code>.</li>
   <li><strong>Flags</strong> are parameter names in kebab case: <code>maxChars</code> is <code>--max-chars</code>, <code>fullPage</code> is <code>--full-page</code>. Booleans accept <code>--x</code>, <code>--no-x</code> or <code>--x=true</code>. Arrays repeat the flag: <code>--url a --url b</code>.</li>
   <li><strong>Objects</strong> take a JSON literal, <code>@file.json</code>, or <code>-</code> for stdin. <code>--params</code> merges a whole argument object, which is handy when an agent already has MCP arguments.</li>
-  <li><strong>Targets</strong> are one string: <code>@e12</code>, <code>role:button "Save"</code>, <code>label:Email</code>, <code>text:"Sign in"</code>, <code>placeholder:Search</code>, <code>testid:submit</code>, <code>css:form input[type=password]</code> or <code>xy:420,318</code>, optionally with <code>&gt;&gt; nth=2</code> or <code>within @e5</code>.</li>
+  <li><strong><a href="/docs/agents/tools/#targets">Targets</a></strong> are one string: <code>@e12</code>, <code>role:button "Save"</code>, <code>label:Email</code>, <code>text:"Sign in"</code>, <code>placeholder:Search</code>, <code>testid:submit</code>, <code>css:form input[type=password]</code> or <code>xy:420,318</code>, optionally with <code>&gt;&gt; nth=2</code> or <code>within @e5</code>.</li>
   <li><strong>Typos</strong> get "did you mean" suggestions for commands, flags and enum values.</li>
 </ul>
 
@@ -32,13 +32,13 @@ status: building
     <tr><td><code>--no-launch</code></td><td>Do not start the browser if it is not running; exit with code 3.</td></tr>
     <tr><td><code>--agent name</code></td><td>Agent identity for this call, shown in the sidebar and the audit log. Also read from <code>ORBWEAVE_AGENT</code>.</td></tr>
     <tr><td><code>--instance work</code></td><td>Talk to a named instance with its own data directory.</td></tr>
-    <tr><td><code>--remote URL --token-file PATH</code></td><td>Talk to a remote or containerised instance over HTTP.</td></tr>
+    <tr><td><code>--remote URL --token-file PATH</code></td><td>Talk to a remote or containerised instance over HTTP. See <a href="/docs/agents/headless/#remote-instances-over-http">remote instances</a>.</td></tr>
     <tr><td><code>-h</code>, <code>--help</code></td><td>Help generated from the registry, with examples.</td></tr>
   </tbody>
 </table>
 
 <h2>Output: plain text first, JSON when you parse</h2>
-<p>Plain text is the default because it is the cheapest thing for a model to read. Each command prints the documented compact form: a tab line, a snapshot, a diff, or an action envelope.</p>
+<p>Plain text is the default because it is the cheapest thing for a model to read. Each command prints <a href="/docs/agents/snapshots/#the-snapshot-text-format">the documented compact form</a>: a tab line, a snapshot, a diff, or an action envelope.</p>
 <pre data-lang="sh" data-title="Terminal"><code>$ orbweave open https://linear.app/acme --space work
 t7 "Inbox · Linear"
 $ orbweave find "New issue"

@@ -6,13 +6,13 @@ description: Answers about orbweave: is it Chromium, extensions, offline use, ag
 <h2>General</h2>
 
 <details><summary>What is orbweave?</summary>
-<p>orbweave is an open source desktop browser with Arc-style Spaces and a vertical sidebar, built in Rust on the web engine your operating system already ships. It is also built for AI agents: every action a person can take is also a CLI command, an MCP tool and a documented skill, so agents can work in background tabs with your logged-in sessions without taking over your window.</p></details>
+<p>orbweave is an open source desktop browser with Arc-style Spaces and a vertical sidebar, built in Rust on the web engine your operating system already ships. It is also built for AI agents: every action a person can take is also a terminal command (CLI), a tool that agent apps can call over MCP (Model Context Protocol), and a documented skill, so agents can work in background tabs with your logged-in sessions without taking over your window.</p></details>
 
 <details><summary>Is orbweave based on Chromium?</summary>
 <p>Not on macOS or Linux. orbweave uses the system web engine on each OS: WKWebView (WebKit, the engine behind Safari) on macOS, WebView2 on Windows, and WebKitGTK 6.0 on Linux. WebView2 is Microsoft's embeddable version of the Edge engine, so on Windows pages are rendered by Chromium code that Windows installs and updates. orbweave never downloads or bundles a copy of Chromium.</p></details>
 
 <details><summary>Why not bundle a browser engine like most browsers do?</summary>
-<p>A bundled Chromium adds roughly 150 to 250 MB to every install, its own update cycle, and its own process overhead. The system engine is already on your machine, already in memory for other apps, and gets security fixes through OS updates. That keeps orbweave's own binary in the megabytes. Other engines were considered: Servo and Ladybird are not ready for daily browsing yet, and embedding Gecko is heavy. Kagi's Orion browser shows that a full desktop browser can be built on WebKit.</p></details>
+<p>A bundled Chromium adds roughly 150 to 250 MB to every install, its own update cycle, and its own process overhead. The system engine is already on your machine, already in memory for other apps, and gets security fixes through OS updates. That keeps orbweave's own binary in the megabytes. Other engines were considered: Servo and Ladybird are not ready for daily browsing yet, and embedding Gecko is heavy. Kagi's Orion browser shows that a full desktop browser can be built on WebKit. See <a href="/docs/stack/#system-web-engines-instead-of-bundled-chromium">the stack</a> for the trade-offs.</p></details>
 
 <details><summary>Which platforms will it run on?</summary>
 <p>macOS 26 or newer (one universal binary for Apple silicon and Intel), Windows 11 on x64 and arm64, and Linux with GTK 4 and WebKitGTK 6.0, which means Ubuntu 24.04 or newer and comparable distributions. Older systems are not supported, which keeps the code small. See <a href="/docs/platforms/">platforms</a>.</p></details>
@@ -26,16 +26,16 @@ description: Answers about orbweave: is it Chromium, extensions, offline use, ag
 <h2>Browsing</h2>
 
 <details><summary>Will browser extensions work?</summary>
-<p>Not in the first release. Extension support differs per engine: WKWebView on macOS can run Safari Web Extensions (from macOS 15.4, through <code>WKWebExtensionController</code>), WebView2 on Windows can load unpacked Chromium extensions but has no web store, and WebKitGTK on Linux has no WebExtensions API orbweave can use. There is no single extension model that works on all three. Safari Web Extensions on macOS may come later. Common needs such as content blocking are planned as built-in features instead.</p></details>
+<p>Not in the first release. Extension support differs per engine: WKWebView on macOS can run Safari Web Extensions (from macOS 15.4, through <code>WKWebExtensionController</code>), WebView2 on Windows can load unpacked Chromium extensions but has no web store, and WebKitGTK on Linux has no WebExtensions API orbweave can use. There is no single extension model that works on all three. Safari Web Extensions on macOS may come later. Common needs such as content blocking are planned as built-in features instead. Per-site Boosts, small CSS and JavaScript tweaks applied on every visit, cover many jobs people install extensions for; see <a href="/docs/search-engines/#boosts-per-site-css-and-javascript">Boosts</a>.</p></details>
 
 <details><summary>Will every website work?</summary>
-<p>Most will. On macOS and Linux, sites see a WebKit browser, the same engine family as Safari, so sites that work in Safari generally work in orbweave. A few sites degrade or block engines other than Chrome. On Windows the engine is Chromium-based, so compatibility matches Edge.</p></details>
+<p>Most will. On macOS and Linux, sites see a WebKit browser, the same engine family as Safari, so sites that work in Safari generally work in orbweave. A few sites degrade or block engines other than Chrome. On Windows the engine is Chromium-based, so compatibility matches Edge. See <a href="/docs/platforms/#feature-parity-across-oses">feature parity across OSes</a>.</p></details>
 
 <details><summary>Can I import from Chrome, Safari, Firefox or Arc?</summary>
 <p>Yes, that is planned. Bookmarks and history come from Chrome, Edge, Brave, Firefox and Safari, and Spaces, pinned tabs and folders come from Arc's sidebar file. Passwords come in through a CSV export from the other browser or password manager. See <a href="/docs/import/">import</a>.</p></details>
 
 <details><summary>How is orbweave different from Arc?</summary>
-<p>orbweave borrows Arc's best ideas: Spaces, a vertical sidebar with favorites, pinned tabs and folders, a command bar, split view, peek and auto-archive. The differences: Arc is built on Chromium and is closed source, while orbweave is MIT-licensed and uses the system engine. orbweave also runs on Linux and is designed for agents from the start. In 2025 The Browser Company said Arc would get maintenance rather than new features while it focused on its Dia browser. See <a href="/compare/">compare</a>.</p></details>
+<p>orbweave borrows Arc's best ideas: Spaces, a vertical sidebar with favorites, pinned tabs and folders, a command bar, split view, peek and auto-archive. The differences: Arc was built on Chromium and closed source, while orbweave is MIT-licensed and uses the system engine. orbweave also runs on Linux and is designed for agents from the start. The Browser Company stopped adding features to Arc in 2025 to focus on Dia, and shut Arc down on December 22, 2026. See <a href="/compare/">compare</a>.</p></details>
 
 <details><summary>Does it work offline?</summary>
 <p>orbweave needs no account and no server of its own. The browser, the CLI and the MCP server all run on your machine and talk over a local socket, so nothing about orbweave depends on a connection. Websites still need the network, of course. Backups to a local folder work offline; backups to a cloud folder are written locally and upload when your provider's client is back online.</p></details>
@@ -44,7 +44,7 @@ description: Answers about orbweave: is it Chromium, extensions, offline use, ag
 <p>That is a design goal: no bundled engine, tabs that load lazily, sleep after 15 minutes idle and keep at most 10 awake by default. There are no measurements yet, because there is no release yet. Targets and the method for measuring them are on the <a href="/benchmarks/">benchmarks page</a>, and results will be published there once they exist.</p></details>
 
 <details><summary>Can I make it my default browser?</summary>
-<p>Yes. orbweave registers itself as a web browser with each OS so you can pick it in system settings, and links you click in other apps open in the right window.</p></details>
+<p>Yes, once it is released. orbweave is designed to register itself as a web browser with each OS so you can pick it in system settings, and links from other apps open in the right window.</p></details>
 
 <h2>Agents</h2>
 
@@ -52,19 +52,19 @@ description: Answers about orbweave: is it Chromium, extensions, offline use, ag
 <p>Any agent that speaks MCP, such as Claude Code, Codex, Cursor, VS Code, Windsurf, Zed and Goose, through <code>orbweave mcp</code> or the built-in Streamable HTTP endpoint. Agents with a shell can also use the CLI directly, which is often cheaper in tokens. <code>orbweave skills install --agent all --mcp</code> sets up skills and MCP entries for the agents it finds. See <a href="/docs/agents/setup/">agent setup</a>.</p></details>
 
 <details><summary>How is it different from Playwright?</summary>
-<p>Playwright is a library and test runner that drives its own browser builds (Chromium, Firefox and WebKit), which makes it excellent for cross-browser testing. orbweave is a browser you use every day that agents can also drive. Agents work in background tabs that share your logged-in Spaces, several tabs at once, with a vault that signs in without revealing passwords, approval prompts and a kill switch. If you need cross-browser test coverage, keep using Playwright.</p></details>
+<p>Playwright is a library and test runner that drives its own browser builds (Chromium, Firefox and WebKit), which makes it excellent for cross-browser testing. orbweave is a browser you use every day that agents can also drive. Agents work in background tabs that share your logged-in Spaces, several tabs at once, with a vault that signs in without revealing passwords, approval prompts and a kill switch. If you need cross-browser test coverage, keep using Playwright. See <a href="/compare/#orbweave-vs-playwright-browser-use-and-cdp-tools">the comparison with automation tools</a>.</p></details>
 
 <details><summary>How is it different from browser-use?</summary>
-<p>browser-use is a Python agent framework that runs its own LLM loop over a Chromium browser. orbweave has no LLM inside: your agent does the reasoning, and orbweave executes each step quickly and predictably, with compact snapshots and diffs to save tokens. Your pages are only seen by the agent you chose.</p></details>
+<p>browser-use is a Python agent framework that runs its own LLM loop over a Chromium browser. orbweave has no LLM inside: your agent does the reasoning, and orbweave executes each step quickly and predictably, with compact snapshots and diffs to save tokens. Your pages are only seen by the agent you chose. See <a href="/compare/#orbweave-vs-playwright-browser-use-and-cdp-tools">the comparison with automation tools</a>.</p></details>
 
 <details><summary>Do I need an API key or a model subscription?</summary>
 <p>Not for orbweave. It contains no model and calls no AI service. You bring your own agent, from any vendor, and that agent's own setup decides which model it uses.</p></details>
 
 <details><summary>Will agents get in my way while I browse?</summary>
-<p>No. Agents work in hidden background tabs that run at full speed without taking focus or moving your window. Agent tabs are marked in the sidebar, and you can watch one live with peek or take it over with one click. See <a href="/docs/agents/background-tabs/">background tabs</a>.</p></details>
+<p>They are designed not to. Agents work in hidden background tabs that are meant to run at full speed without taking focus or moving your window. Full-speed hidden tabs on Linux are still an open design. Agent tabs are marked in the sidebar, and you can watch one live with peek or take it over with one click. See <a href="/docs/agents/background-tabs/">background tabs</a>.</p></details>
 
 <details><summary>Can I run it headless in Docker?</summary>
-<p>Yes, on Linux. The image runs WebKitGTK under a virtual display with no window manager, and exposes MCP over Streamable HTTP for remote agents: <code>docker run --rm -it pulkitxm/orbweave --headless</code> (the image is published with the first release). macOS has no truly headless web view, so orbweave's headless mode there needs a logged-in user session, for example in a macOS VM. Windows containers are not supported in the first release. See <a href="/docs/agents/headless/">headless mode</a>.</p></details>
+<p>That is planned for Linux. The image is designed to run WebKitGTK under a virtual display with no window manager, and exposes MCP over Streamable HTTP for remote agents: <code>docker run --rm -it pulkitxm/orbweave --headless</code> (the image is published with the first release). macOS has no truly headless web view, so orbweave's headless mode there needs a logged-in user session, for example in a macOS VM. Windows containers are not supported in the first release. See <a href="/docs/agents/headless/">headless mode</a>.</p></details>
 
 <details><summary>How do I stop an agent?</summary>
 <p>Use the kill switch: a global shortcut, a button in the sidebar or menu bar, or <code>orbweave agents stop --all</code>. It cancels running work, stops loading in agent tabs, and every agent call returns <code>killed_by_user</code> until you turn agents back on. You can also turn agent access off per Space. See <a href="/docs/agents/safety/">agent safety</a>.</p></details>
@@ -75,16 +75,16 @@ description: Answers about orbweave: is it Chromium, extensions, offline use, ag
 <p>No. Passwords and 2FA seeds live in the OS keychain. When an agent needs to sign in, it calls <code>auth_login</code> and the browser fills the form itself, after you approve the first use. The agent gets back a state such as <code>logged_in</code>, never the secret, and any secret that shows up in page output is replaced with a placeholder. See <a href="/docs/sessions-vault/">sessions and vault</a>.</p></details>
 
 <details><summary>Can agents read my cookies?</summary>
-<p>By default agents see cookie names and metadata only. Reading cookie values needs a grant that is off by default for your normal Spaces, and every read is logged. Spaces you mark <code>off</code> are invisible to agents.</p></details>
+<p>By default agents see cookie names and metadata only. Reading cookie values needs a grant that is off by default for your normal Spaces, and every read is logged. Spaces you mark <code>off</code> are invisible to agents. See <a href="/docs/agents/safety/#what-agents-can-never-do">what agents can never do</a>.</p></details>
 
 <details><summary>Does my browsing data leave my machine?</summary>
 <p>orbweave has no server of its own to send it to. Your data goes where you send it: to the websites you visit, to the agent you connect, and to the backup targets you set up. Backups that contain logins are always encrypted with OS crypto before they are written.</p></details>
 
 <details><summary>Is the MCP server reachable from the network?</summary>
-<p>Not by default. The CLI and <code>orbweave mcp</code> use a local socket readable only by your user. The HTTP endpoint binds to <code>127.0.0.1</code>, requires a bearer token and checks the <code>Origin</code> and <code>Host</code> headers. Exposing it beyond loopback is a separate, deliberate step that requires TLS or an explicit flag.</p></details>
+<p>Not by default. The CLI and <code>orbweave mcp</code> use a local socket readable only by your user. The HTTP endpoint binds to <code>127.0.0.1</code>, requires a bearer token and checks the <code>Origin</code> and <code>Host</code> headers. Exposing it beyond loopback is a separate opt-in listener that needs an explicit flag and its own tokens, read only by default. orbweave does not terminate TLS itself, so put it behind an SSH tunnel, a private network or a TLS-terminating proxy. See <a href="/docs/security/#local-api-authentication">local API authentication</a>.</p></details>
 
 <details><summary>Can I back up and sync my browser?</summary>
-<p>Yes. Encrypted backups run on a cron schedule to a folder, iCloud Drive, OneDrive, Dropbox, Google Drive, Box, or a private GitHub repository, and you can restore the whole browser or one Space. Optional settings sync shares settings and Space layout between machines through the same cloud folder. See <a href="/docs/backups/">backups</a>.</p></details>
+<p>That is planned. Encrypted backups are designed to run on a cron schedule to a folder, iCloud Drive, OneDrive, Dropbox, Google Drive, Box, or a private GitHub repository, and you will be able to restore the whole browser or one Space. Optional settings sync will share settings and Space layout between machines through the same cloud folder. See <a href="/docs/backups/">backups</a>.</p></details>
 
 <h2>Project</h2>
 
@@ -92,7 +92,7 @@ description: Answers about orbweave: is it Chromium, extensions, offline use, ag
 <p>There is no date yet. The project is in active development, and packages for Homebrew, winget, npm, PyPI, crates.io, Docker and the Linux channels ship with the first release. Follow the <a href="/roadmap/">roadmap</a> and <a href="/docs/status/">project status</a>, or watch the <a href="https://github.com/pulkitxm/orbweave">GitHub repository</a> for releases.</p></details>
 
 <details><summary>Can I use it today?</summary>
-<p>Not as a daily browser. You can build it from source to follow along (<code>git clone https://github.com/pulkitxm/orbweave &amp;&amp; cd orbweave &amp;&amp; cargo build --release</code>), but features are incomplete and data formats may change. Do not trust it with important data yet.</p></details>
+<p>Not as a daily browser. You can build it from source to follow along (<code>git clone https://github.com/pulkitxm/orbweave &amp;&amp; cd orbweave &amp;&amp; cargo build --release</code>), but it is not a usable browser yet: the binary currently prints its version and exits, and data formats may change.</p></details>
 
 <details><summary>How can I contribute?</summary>
 <p>Read the <a href="/docs/contributing/">contributing guide</a> for dev setup, tests and the policy checks, then pick an issue or open one to discuss your idea. Small, focused pull requests are easiest to review.</p></details>

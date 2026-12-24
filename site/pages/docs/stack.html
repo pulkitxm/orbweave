@@ -1,7 +1,7 @@
-title: The stack
+title: The stack: Rust on WebKit and WebView2
 description: The orbweave stack and the reasons behind it: Rust, the OS web engine instead of bundled Chromium, an in-house platform layer, plain HTML chrome and OS crypto.
 ---
-<p>orbweave is a Rust shell on the web engine your operating system already ships. Almost everything above the engine is written in the project, and the few things that should never be home-made (cryptography, codecs, the engine itself) come from the OS. This page explains each choice and the trade-offs that come with it.</p>
+<p>orbweave is a Rust browser on the web engine your operating system already ships: WebKit on macOS and Linux, WebView2 on Windows. Almost everything above the engine is written in the project, and the few things that should never be home-made (cryptography, codecs, the engine itself) come from the OS. This page explains each choice and the trade-offs that come with it.</p>
 
 <div class="callout"><p>orbweave is in development. The stack below is the design the code is being written against, not a description of a shipped product.</p></div>
 
@@ -40,10 +40,10 @@ description: The orbweave stack and the reasons behind it: Rust, the OS web engi
 <li><strong>No DevTools Protocol on macOS and Linux.</strong> Automation has to be built in the page (an isolated script world) rather than over CDP. On Windows, WebView2 exposes CDP in process, with no debugging port.</li>
 <li><strong>Uneven APIs.</strong> Each engine exposes a different set of features. Network bodies, for example, are fully observable on Windows and Linux but only for <code>fetch</code> and XHR on macOS. The <a href="/docs/platforms/">platforms</a> page lists the gaps.</li>
 </ul>
-<p>Engines that were considered and rejected for now: Servo and Ladybird are not ready to be a daily engine, and embedding Gecko is heavy.</p>
+<p>Engines that were considered and rejected for now: Servo and Ladybird are not ready to be a daily engine as of late 2026, and embedding Gecko is heavy.</p>
 
 <h2>Our own platform layer instead of wry and tao</h2>
-<p>The usual way to put a system web view in a Rust app is <a href="https://github.com/tauri-apps/wry">wry</a> (web views) and tao (windows and the event loop). They are excellent for app shells. A browser that runs agents in background tabs needs things they do not expose, so orbweave talks to the OS directly. The concrete reasons, checked against their source:</p>
+<p>The usual way to put a system web view in a Rust app is <a href="https://github.com/tauri-apps/wry">wry</a> (web views) and tao (windows and the event loop). They are excellent for app shells. A browser that runs agents in background tabs needs things they do not expose, so orbweave talks to the OS directly. The concrete reasons, checked against their source as of the wry and tao releases in late 2026:</p>
 <ul>
 <li><strong>Background throttling control.</strong> wry's background throttling switch is supported only on macOS. On Windows a hidden web view gets the normal hidden-page throttling, and Linux has no switch at all. Keeping agent tabs at full speed needs per-OS host windows (an off-screen host with occlusion detection off on macOS, an off-screen non-activating host with <code>IsVisible</code> kept true on Windows), which means owning window creation.</li>
 <li><strong>Cookie domain fidelity.</strong> wry passes cookies through a cookie type whose domain accessor strips the leading dot. Restoring a <code>.github.com</code> cookie gives back a host-only <code>github.com</code> cookie, which breaks logins that span subdomains, and partitioned cookies are not represented. Backups and session forks need the native cookie objects (<code>NSHTTPCookie</code>, <code>ICoreWebView2Cookie</code>, libsoup cookies).</li>
@@ -131,7 +131,7 @@ description: The orbweave stack and the reasons behind it: Rust, the OS web engi
 <li><strong>Secret storage.</strong> The OS keychain owns secrets and their access control.</li>
 <li><strong>JSON serialization.</strong> serde and serde_json, the one general-purpose dependency.</li>
 <li><strong>OS bindings.</strong> objc2, <code>windows</code>, <code>webview2-com</code> and the GTK <code>-sys</code> crates are generated declarations of OS functions, not logic.</li>
-<li><strong>TLS and HTTP/2 for the local API.</strong> The API listens on loopback only. For remote access, use an SSH tunnel or a private network rather than a home-made TLS stack.</li>
+<li><strong>TLS and HTTP/2 for the local API.</strong> The API listens on loopback only. For remote access, use an SSH tunnel, a tailnet or a TLS-terminating proxy rather than a home-made TLS stack.</li>
 <li><strong>An AI model.</strong> orbweave ships no assistant. You bring your own agent.</li>
 </ul>
 

@@ -1,10 +1,10 @@
-title: Background agent tabs
+title: Background tabs for AI agents
 description: How orbweave agent tabs run in hidden host windows with your logged-in Space sessions, at full speed, without focus, cursor or clipboard changes, plus peek and take over.
 status: planned
 ---
 <p>Background agent tabs are the core of orbweave's agent design. An agent opens a site with your logged-in session, works on it at full speed, and you never see a tab switch, a focus change or the cursor move. When you want to watch, you peek. When you want to step in, you take over.</p>
 
-<div class="callout"><p>orbweave is in development. The hosting approach below comes from prototype probes and platform research; it is not shipped, and parts of it, noted below, still depend on spikes.</p></div>
+<div class="callout"><p>orbweave is in development. The hosting approach on this page has been checked with prototype probes on macOS. It is not shipped, and the Windows and Linux parts still depend on spikes.</p></div>
 
 <h2>The model: same Space, different window</h2>
 <p>Each <a href="/docs/spaces/">Space</a> owns a data store: cookies, local storage, IndexedDB, service workers. Your tabs and the agent's tabs in that Space use the same store, live. If you are signed in to the issue tracker in your Work Space, an agent tab in Work is signed in too, with no copying and no password.</p>
@@ -37,7 +37,7 @@ t3 [user] "Docs" docs.example.com (sleeping)</code></pre>
 <div class="callout warn"><p>GTK 4 has no public way to synthesize input events, so on Linux agent actions use DOM-level input from the agent world. Most sites accept it, but actions that need a trusted gesture (some popups, file pickers opened by script) may need a human handoff there. This is a current limitation of the Linux design.</p></div>
 
 <h2>Never-disturb guarantees</h2>
-<p>These are design guarantees, each with a test in the benchmark suite:</p>
+<p>These are design guarantees, each to be covered by a test in the planned <a href="/benchmarks/#agent">benchmark suite</a>:</p>
 <ol>
   <li><strong>Focus.</strong> The frontmost app and key window never change because of an agent action.</li>
   <li><strong>Cursor.</strong> The real cursor never moves. Agent input goes to the agent window only, never through system-wide input injection.</li>
@@ -79,7 +79,7 @@ t9 "Quarterly report · Docs" docs.example.com/q4</code></pre>
 <p>Tabs an agent opens belong to it. Other agents can see them in <code>tabs_list scope: all</code> but cannot act on them without a lease. <code>tab_claim</code> takes a read lease (shared) or a write lease (exclusive) with a time to live that any call renews; expiry emits <code>lease_expired</code>. A tab held by another agent returns <code>lease_conflict</code>, and the hint suggests cloning it. Each agent also has its own current-tab pointer, so two sessions of the same agent never fight over "the active tab".</p>
 
 <h2>Lifecycle: sleeping and cleanup</h2>
-<p>Agent-owned tabs are exempt from tab sleeping while an agent is using them. Idle agent tabs auto-archive after a shorter time than yours (30 minutes idle by default), so the sidebar does not fill up with agent leftovers. The skill teaches agents to open one tab group per task and archive it in one call at the end. If a sleeping tab is touched, it wakes transparently and the response says <code>woke: true</code>, because the page reloaded and its refs are new.</p>
+<p>Agent-owned tabs are <a href="/docs/tab-lifecycle/#tabs-that-never-sleep">exempt from tab sleeping</a> while an agent is using them. Idle agent tabs auto-archive after a shorter time than yours (30 minutes idle by default), so the sidebar does not fill up with agent leftovers. The skill teaches agents to open one tab group per task and archive it in one call at the end. If a sleeping tab is touched, it wakes transparently and the response says <code>woke: true</code>, because the page reloaded and its refs are new.</p>
 
 <h2>Related</h2>
 <div class="cards">

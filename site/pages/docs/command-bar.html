@@ -12,7 +12,7 @@ status: building
 <tr><td><strong>Archive</strong></td><td>Tabs archived from Today in the last 30 days</td><td>Restores the tab to the Space it came from</td></tr>
 <tr><td><strong>History</strong></td><td>Pages you visited in the current Space, matched on title and URL</td><td>Opens the page in a new tab</td></tr>
 <tr><td><strong>Bookmarks</strong></td><td>Bookmarks of the current Space, including imported ones</td><td>Opens the bookmark</td></tr>
-<tr><td><strong>Commands</strong></td><td>Every command in the registry: Reset Tab, Split View, New Space, Clear Today, Copy URL, Sleep Other Tabs, settings, agent controls</td><td>Runs the command</td></tr>
+<tr><td><strong>Commands</strong></td><td>Every command in the registry: Reset tab, Split view, New Space, Clear Today, Copy URL, Sleep other tabs, settings, agent controls</td><td>Runs the command</td></tr>
 <tr><td><strong>Search engines</strong></td><td>A keyword such as <code>gh</code> or <code>w</code> scopes the query to that engine</td><td>Searches that engine</td></tr>
 <tr><td><strong>URL or web search</strong></td><td>Anything that looks like a URL, otherwise a search</td><td>Opens it or searches the default engine</td></tr>
 </tbody>
@@ -32,18 +32,18 @@ k webkit snapshot     Kagi</code></pre>
 <ol>
 <li><strong>Match quality:</strong> whole-word and prefix matches beat scattered letters, and title matches beat URL matches.</li>
 <li><strong>Source:</strong> an open tab beats a history entry for the same page, so you switch instead of opening a duplicate.</li>
-<li><strong>Your habits:</strong> the bar remembers what you pick for each prefix. If you type <code>sp</code> and choose Split View three times, <code>sp</code> means Split View from then on. Picks decay with a 30-day half-life, so old habits fade.</li>
+<li><strong>Your habits:</strong> the bar remembers what you pick for each prefix. If you type <code>sp</code> and choose Split view three times, <code>sp</code> means Split view from then on. Picks decay with a 30-day half-life, so old habits fade.</li>
 <li><strong>Recency and frequency:</strong> for history, recently and often visited pages rank higher.</li>
 </ol>
 <p>Ranking runs in Rust over in-memory indexes for tabs and commands, and over the history store for history, and stale queries are cancelled as you type, so the list keeps up with your typing.</p>
 
 <h2>Every command is in the bar</h2>
-<p>Because the command bar reads the same registry that generates the CLI and MCP tools, every command orbweave has is available here, with its shortcut shown on the right. Commands that need arguments prompt for them inline: choose <strong>Move Tab to Space</strong> and the list becomes your Spaces; choose <strong>New Space</strong> and it asks for a name.</p>
+<p>Because the command bar reads the same registry that generates the CLI and MCP tools, every command orbweave has is available here, with its shortcut shown next to it. Commands that need arguments prompt for them inline: choose <strong>Move tab to Space</strong> and the list becomes your Spaces; choose <strong>New Space</strong> and it asks for a name.</p>
 <p>A few you will use often:</p>
 <table>
 <thead><tr><th>Type</th><th>Command</th><th>Shortcut (macOS)</th></tr></thead>
 <tbody>
-<tr><td><code>reset</code></td><td>Reset Tab to its pinned URL</td><td>none</td></tr>
+<tr><td><code>reset</code></td><td>Reset tab to its pinned URL</td><td>none</td></tr>
 <tr><td><code>split</code></td><td>Add a split pane</td><td><kbd>Ctrl+Shift+=</kbd></td></tr>
 <tr><td><code>copy url</code></td><td>Copy URL (Markdown variant: Copy URL as Markdown)</td><td><kbd>Cmd+Shift+C</kbd></td></tr>
 <tr><td><code>clear today</code></td><td>Archive all Today tabs in this Space</td><td><kbd>Cmd+Shift+K</kbd></td></tr>
@@ -54,7 +54,7 @@ k webkit snapshot     Kagi</code></pre>
 <tr><td><code>import</code></td><td>Import from another browser</td><td>none</td></tr>
 </tbody>
 </table>
-<p>The bar also shows each command's registry id when you hover it, which is the name to use from the CLI: Reset Tab is <code>tab.reset</code>, so <code>orbweave tab reset</code> on the command line and <code>tab_reset</code> over MCP.</p>
+<p>The bar also shows each command's registry id when you hover it, which is the name to use from the CLI: Reset tab is <code>tab.reset</code>, so <code>orbweave tab reset</code> on the command line and <code>tab_reset</code> over MCP.</p>
 
 <h2>Keyboard navigation</h2>
 <table>
@@ -65,7 +65,7 @@ k webkit snapshot     Kagi</code></pre>
 <tr><td><kbd>Up</kbd>, <kbd>Down</kbd> or <kbd>Ctrl+P</kbd>, <kbd>Ctrl+N</kbd></td><td>Move through results</td></tr>
 <tr><td><kbd>Return</kbd> / <kbd>Enter</kbd></td><td>Run the default action for the highlighted result</td></tr>
 <tr><td><kbd>Cmd+Return</kbd> / <kbd>Ctrl+Enter</kbd></td><td>Open in a new background tab instead of switching</td></tr>
-<tr><td><kbd>Shift+Return</kbd> / <kbd>Shift+Enter</kbd></td><td>Open in split view next to the current tab</td></tr>
+<tr><td><kbd>Shift+Return</kbd> / <kbd>Shift+Enter</kbd></td><td>Open in <a href="/docs/split-view/">split view</a> next to the current tab</td></tr>
 <tr><td><kbd>Opt+Return</kbd> / <kbd>Alt+Enter</kbd></td><td>Open in peek</td></tr>
 <tr><td><kbd>Right</kbd> at the end of the query</td><td>Show all actions for the highlighted result: open, open in split, open in Space, copy link, archive, hand to an agent</td></tr>
 <tr><td><kbd>Tab</kbd></td><td>Accept a search keyword, or cycle the source filter on an empty query</td></tr>

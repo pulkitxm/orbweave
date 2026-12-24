@@ -75,7 +75,7 @@ c3 github.com ada@example.com totp</code></pre>
 t7 "Sign in to GitHub · GitHub"
 $ orbweave auth login --tab t7 --credential auto
 logged_in github.com as ada@example.com (totp filled)</code></pre>
-<p>The possible states are <code>logged_in</code>, <code>needs_2fa</code> (with the kind: SMS, email, push or app), <code>captcha</code>, <code>wrong_credentials</code> and <code>needs_human</code> with a reason. orbweave never solves CAPTCHAs. When one appears, or the site sends a push or SMS code, the agent gets <code>captcha</code> or <code>needs_human</code> and should call <code>handoff</code>, which shows you the tab with a short banner and waits until you click Done. Because agent tabs run in your real browser with your history and cookies, CAPTCHAs appear much less often than in a fresh headless Chromium.</p>
+<p>The possible states are <code>logged_in</code>, <code>needs_2fa</code> (with the kind: SMS, email, push or app), <code>captcha</code>, <code>wrong_credentials</code> and <code>needs_human</code> with a reason. orbweave never solves CAPTCHAs. When one appears, or the site sends a push or SMS code, the agent gets <code>captcha</code> or <code>needs_human</code> and should call <code>handoff</code>, which shows you the tab with a short banner and waits until you click Done. Because agent tabs run in your real browser with your history and cookies, CAPTCHAs are expected to appear less often than in a fresh headless browser.</p>
 <p>For finer control, <code>vault_fill</code> fills one field (username, password, TOTP or a custom field) into a target such as <code>label:Password</code>, and returns only <code>filled</code>. <code>form_fill</code> refuses secret fields unless the value is a vault reference such as <code>vault:github.com/password</code>.</p>
 
 <h3>Redaction: secrets never reach the agent</h3>
@@ -99,7 +99,7 @@ logged_in github.com as ada@example.com (totp filled)</code></pre>
 <ul>
 <li><strong>macOS.</strong> Platform passkeys in a third-party browser need a browser passkey entitlement from Apple. Where the engine and that entitlement allow it, the system sheet appears for you. Your passkeys stay in iCloud Keychain or Passwords, not in the orbweave vault.</li>
 <li><strong>Windows.</strong> Passkey requests go to the OS authenticator through the engine. They stay in Windows Hello or your security key.</li>
-<li><strong>Linux.</strong> WebKitGTK has no platform authenticator, so platform passkeys are not available. Use a password plus TOTP, or a hardware key where the site supports it.</li>
+<li><strong>Linux.</strong> WebKitGTK does not support WebAuthn yet, so neither passkeys nor hardware security keys work on Linux. Use a password plus TOTP.</li>
 </ul>
 <p>When an agent meets a passkey prompt, it gets <code>needs_human</code> and hands the tab to you. A later release may add <em>agent passkeys</em>: a software authenticator whose keys live in the vault, created by you for agent use on sites that accept software authenticators. It is not part of the first release.</p>
 
@@ -111,7 +111,7 @@ logged_in github.com as ada@example.com (totp filled)</code></pre>
 <table>
 <thead><tr><th>Data</th><th>In backups?</th><th>Why</th></tr></thead>
 <tbody>
-<tr><td>Cookies per Space, including HttpOnly and session cookies</td><td class="part">Opt-in, always encrypted</td><td>They are what keeps you logged in, so restoring them saves signing in again. They are credentials, so a bundle that contains them is always sealed.</td></tr>
+<tr><td>Cookies per Space, including HttpOnly and session cookies</td><td class="yes">On by default, always encrypted</td><td>They are what keeps you logged in, so restoring them saves signing in again. They are credentials, so a bundle that contains them is always sealed.</td></tr>
 <tr><td>Site storage (localStorage, IndexedDB) per Space</td><td class="part">Opt-in, always encrypted</td><td>Copied from the Space's data folder while the Space is closed. Restorable on the same OS only.</td></tr>
 <tr><td>Vault entries: passwords, TOTP seeds, custom secrets</td><td class="no">Never</td><td>They are long-lived and far more valuable than a session. They stay where the OS protects them, bound to your account and device, rather than in files that travel to cloud folders or GitHub.</td></tr>
 <tr><td>Passkeys</td><td class="no">Never</td><td>They belong to the OS authenticator and cannot be exported by apps.</td></tr>
