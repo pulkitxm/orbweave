@@ -40,10 +40,11 @@ test("PyPI versions map prereleases to PEP 440", () => {
 
 test("wrapper versions match the workspace version", () => {
   const root = join(import.meta.dirname, "..", "..");
-  const cargo = readFileSync(join(root, "Cargo.toml"), "utf8");
+  const read = (...parts) => readFileSync(join(root, ...parts), "utf8").replaceAll("\r\n", "\n");
+  const cargo = read("Cargo.toml");
   const workspace = /^\[workspace\.package\]\nversion = "([^"]+)"$/m.exec(cargo)[1];
-  const npm = JSON.parse(readFileSync(join(root, "packages", "npm", "package.json"), "utf8")).version;
-  const pypi = /^version = "([^"]+)"$/m.exec(readFileSync(join(root, "packages", "pypi", "pyproject.toml"), "utf8"))[1];
+  const npm = JSON.parse(read("packages", "npm", "package.json")).version;
+  const pypi = /^version = "([^"]+)"$/m.exec(read("packages", "pypi", "pyproject.toml"))[1];
   assert.equal(npm, workspace);
   assert.equal(pypi, pypiVersion(workspace));
 });

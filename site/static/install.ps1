@@ -97,7 +97,13 @@ function Install-Orbweave {
     if (-not $expected) {
       throw "SHA256SUMS has no entry for $asset"
     }
-    $actual = (Get-FileHash -Algorithm SHA256 -Path $assetPath).Hash.ToLowerInvariant()
+    $stream = [System.IO.File]::OpenRead($assetPath)
+    try {
+      $sha = [System.Security.Cryptography.SHA256]::Create()
+      $actual = -join ($sha.ComputeHash($stream) | ForEach-Object { $_.ToString("x2") })
+    } finally {
+      $stream.Dispose()
+    }
     if ($actual -ne $expected) {
       throw "checksum mismatch for ${asset}: expected $expected, got $actual"
     }

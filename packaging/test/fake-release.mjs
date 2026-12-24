@@ -22,7 +22,17 @@ function fakeWindowsBinary(path, version) {
   writeFileSync(path, `MZ fake orbweave ${version}\n`);
 }
 
-export function buildRelease(version, { targets = ["macos", "linux-x64", "linux-arm64", "windows-x64", "windows-arm64"] } = {}) {
+const ALL_TARGETS = ["macos", "linux-x64", "linux-arm64", "windows-x64", "windows-arm64"];
+
+function zipDir(cwd, out, name) {
+  try {
+    execFileSync("zip", ["-q", "-r", "-y", out, name], { cwd, stdio: "pipe" });
+  } catch {
+    execFileSync("tar", ["--format", "zip", "-cf", out, name], { cwd, stdio: "pipe" });
+  }
+}
+
+export function buildRelease(version, { targets = process.platform === "win32" ? ["windows-x64", "windows-arm64"] : ALL_TARGETS } = {}) {
   const work = mkdtempSync(join(tmpdir(), "orbweave-release-"));
   const assets = join(work, "assets");
   mkdirSync(assets, { recursive: true });
@@ -32,7 +42,7 @@ export function buildRelease(version, { targets = ["macos", "linux-x64", "linux-
       const app = join(work, "app", "Orbweave.app");
       fakeUnixBinary(join(app, "Contents", "MacOS", "orbweave"), version);
       writeFileSync(join(app, "Contents", "Info.plist"), "<plist/>\n");
-      execFileSync("zip", ["-q", "-r", "-y", join(assets, `${name}.app.zip`), "Orbweave.app"], { cwd: join(work, "app") });
+      zipDir(join(work, "app"), join(assets, `${name}.app.zip`), "Orbweave.app");
       fakeUnixBinary(join(assets, name), version);
       const dir = join(work, "mac", name);
       fakeUnixBinary(join(dir, "bin", "orbweave"), version);
@@ -46,9 +56,7 @@ export function buildRelease(version, { targets = ["macos", "linux-x64", "linux-
       const dir = join(work, "win", name);
       fakeWindowsBinary(join(dir, "orbweave.exe"), version);
       writeFileSync(join(dir, "LICENSE.txt"), "MIT\n");
-      if (process.platform !== "win32") {
-        execFileSync("zip", ["-q", "-r", join(assets, `${name}.zip`), name], { cwd: join(work, "win") });
-      }
+      zipDir(join(work, "win"), join(assets, `${name}.zip`), name);
       fakeWindowsBinary(join(assets, `${name}.exe`), version);
       writeFileSync(join(assets, `${name}.msi`), "fake msi\n");
     }
