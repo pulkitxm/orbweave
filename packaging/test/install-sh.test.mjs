@@ -1,0 +1,166 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { existsSync, lstatSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
+import { platform, tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+import { promisify } from "node:util";
+import { ROOT, buildRelease, serveReleases } from "./fake-release.mjs";
+
+const run = promisify(execFile);
+const SCRIPT = join(ROOT, "site", "static", "install.sh");
+const SHELLS = ["sh", "dash", "bash"].filter((shell) => {
+  try {
+    return existsSync(`/bin/${shell}`) || existsSync(`/usr/bin/${shell}`);
+  } catch {
+    return false;
+  }
+});
+const supported = platform() === "darwin" || platform() === "linux";
+
+let server;
+let releases;
+
+before(async () => {
+  if (!supported) {
+    return;
+  }
+  releases = {
+    "1.2.3": buildRelease("1.2.3").assets,
+    "1.3.0-beta.1": buildRelease("1.3.0-beta.1").assets,
+  };
+  server = await serveReleases(releases, { latest: "1.2.3" });
+});
+
+after(async () => {
+  await server?.close();
+});
+
+function sandbox() {
+  const home = mkdtempSync(join(tmpdir(), "orbweave-home-"));
+  return {
+    home,
+    env: {
+      HOME: home,
+      PATH: process.env.PATH,
+      ORBWEAVE_RELEASES_URL: server.url,
+      ORBWEAVE_APP_DIR: join(home, "Applications"),
+      XDG_DATA_HOME: join(home, ".local", "share"),
+    },
+  };
+}
+
+async function install(shell, env, args = []) {
+  try {
+    const { stdout, stderr } = await run(shell, [SCRIPT, ...args], { env });
+    return { code: 0, stdout, stderr };
+  } catch (e) {
+    return { code: e.code, stdout: e.stdout, stderr: e.stderr };
+  }
+}
+
+function linuxTarget() {
+  return process.arch === "arm64" ? "linux-arm64" : "linux-x64";
+}
+
+for (const shell of SHELLS) {
+  test(`${shell}: installs the latest release and links the command`, { skip: !supported }, async () => {
+    const { home, env } = sandbox();
+    const result = await install(shell, env);
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout, /Downloading orbweave 1\.2\.3/);
+    assert.match(result.stdout, /Verified SHA-256 [0-9a-f]{64}/);
+    assert.match(result.stdout, /Add .*\.local\/bin to your PATH/);
+    const link = join(home, ".local", "bin", "orbweave");
+    assert.ok(lstatSync(link).isSymbolicLink());
+    const { stdout } = await run(link, ["--version"]);
+    assert.equal(stdout.trim(), "orbweave 1.2.3");
+    if (platform() === "darwin") {
+      const exe = join(home, "Applications", "Orbweave.app", "Contents", "MacOS", "orbweave");
+      assert.equal(realpathSync(link), realpathSync(exe));
+      assert.ok(!existsSync(join(home, "Applications", "Orbweave.app.previous")));
+    } else {
+      const exe = join(home, ".local", "share", "orbweave", "bin", "orbweave");
+      assert.equal(readlinkSync(link), exe);
+      const receipt = JSON.parse(readFileSync(join(home, ".local", "share", "orbweave", "bin", "install.json"), "utf8"));
+      assert.deepEqual(receipt, { schema: 1, source: "direct", layout: "bin", channel: "stable" });
+      const desktop = readFileSync(join(home, ".local", "share", "applications", "page.pulkit.orbweave.desktop"), "utf8");
+      assert.match(desktop, new RegExp(`^Exec=${exe} %U$`, "m"));
+      assert.ok(existsSync(join(home, ".local", "share", "icons", "hicolor", "256x256", "apps", "page.pulkit.orbweave.png")));
+      assert.ok(existsSync(join(home, ".local", "share", "metainfo", "page.pulkit.orbweave.metainfo.xml")));
+    }
+  });
+}
+
+test("installs a pinned beta and replaces the previous install", { skip: !supported }, async () => {
+  const { home, env } = sandbox();
+  assert.equal((await install("sh", env)).code, 0);
+  const result = await install("sh", { ...env, PATH: `${join(home, ".local", "bin")}:${env.PATH}` }, ["--version", "1.3.0-beta.1"]);
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /Next steps:\n  orbweave --version/);
+  const { stdout } = await run(join(home, ".local", "bin", "orbweave"), ["--version"]);
+  assert.equal(stdout.trim(), "orbweave 1.3.0-beta.1");
+  if (platform() === "linux") {
+    const receipt = JSON.parse(readFileSync(join(home, ".local", "share", "orbweave", "bin", "install.json"), "utf8"));
+    assert.equal(receipt.channel, "beta");
+  }
+});
+
+test("ORBWEAVE_VERSION and --bin-dir are honoured", { skip: !supported }, async () => {
+  const { home, env } = sandbox();
+  const bin = join(home, "tools");
+  const result = await install("sh", { ...env, ORBWEAVE_VERSION: "1.3.0-beta.1" }, ["--bin-dir", bin]);
+  assert.equal(result.code, 0, result.stderr);
+  const { stdout } = await run(join(bin, "orbweave"), ["--version"]);
+  assert.equal(stdout.trim(), "orbweave 1.3.0-beta.1");
+});
+
+test("a checksum mismatch stops the install", { skip: !supported }, async () => {
+  const tampered = buildRelease("9.9.9").assets;
+  const target = platform() === "darwin" ? "macos-universal.app.zip" : `${linuxTarget()}.tar.gz`;
+  const sums = join(tampered, "SHA256SUMS");
+  writeFileSync(
+    sums,
+    readFileSync(sums, "utf8").replace(new RegExp(`^[0-9a-f]{64}(  orbweave-9\\.9\\.9-${target.replace(/\./g, "\\.")})$`, "m"), `${"0".repeat(64)}$1`),
+  );
+  releases["9.9.9"] = tampered;
+  const { home, env } = sandbox();
+  const result = await install("sh", env, ["--version", "9.9.9"]);
+  assert.notEqual(result.code, 0);
+  assert.match(result.stderr, /checksum mismatch/);
+  assert.ok(!existsSync(join(home, ".local", "bin", "orbweave")));
+});
+
+test("a missing version fails with a clear message", { skip: !supported }, async () => {
+  const { env } = sandbox();
+  const result = await install("sh", env, ["--version", "0.0.1"]);
+  assert.notEqual(result.code, 0);
+  assert.match(result.stderr, /could not download SHA256SUMS for v0\.0\.1/);
+});
+
+test("no release yet fails with a clear message", { skip: !supported }, async () => {
+  const empty = await serveReleases({});
+  try {
+    const { env } = sandbox();
+    const result = await install("sh", { ...env, ORBWEAVE_RELEASES_URL: empty.url });
+    assert.notEqual(result.code, 0);
+    assert.match(result.stderr, /could not find the latest release/);
+  } finally {
+    await empty.close();
+  }
+});
+
+test("unknown options print usage", { skip: !supported }, async () => {
+  const { env } = sandbox();
+  const result = await install("sh", env, ["--frobnicate"]);
+  assert.notEqual(result.code, 0);
+  assert.match(result.stderr, /Usage: install\.sh/);
+  assert.match(result.stderr, /unknown option --frobnicate/);
+});
+
+test("a non-http releases URL is refused", { skip: !supported }, async () => {
+  const { env } = sandbox();
+  const result = await install("sh", { ...env, ORBWEAVE_RELEASES_URL: "file:///etc" });
+  assert.notEqual(result.code, 0);
+  assert.match(result.stderr, /must be an http or https URL/);
+});
