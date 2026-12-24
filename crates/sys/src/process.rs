@@ -45,6 +45,55 @@ pub fn alive(pid: u32) -> bool {
     ok != 0 && code == STILL_ACTIVE
 }
 
+#[cfg(target_vendor = "apple")]
+pub fn os_version() -> Option<String> {
+    unsafe extern "C" {
+        fn sysctlbyname(
+            name: *const std::ffi::c_char,
+            old: *mut std::ffi::c_void,
+            old_len: *mut usize,
+            new: *mut std::ffi::c_void,
+            new_len: usize,
+        ) -> i32;
+    }
+    let mut buffer = [0u8; 64];
+    let mut len = buffer.len();
+    let status = unsafe { sysctlbyname(c"kern.osproductversion".as_ptr(), buffer.as_mut_ptr().cast(), &mut len, std::ptr::null_mut(), 0) };
+    if status != 0 || len == 0 {
+        return None;
+    }
+    let text = std::str::from_utf8(&buffer[..len]).ok()?.trim_end_matches('\0');
+    Some(text.to_string())
+}
+
+#[cfg(windows)]
+pub fn os_version() -> Option<String> {
+    #[repr(C)]
+    struct VersionInfo {
+        size: u32,
+        major: u32,
+        minor: u32,
+        build: u32,
+        platform: u32,
+        service_pack: [u16; 128],
+    }
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn RtlGetVersion(info: *mut VersionInfo) -> i32;
+    }
+    let mut info =
+        VersionInfo { size: std::mem::size_of::<VersionInfo>() as u32, major: 0, minor: 0, build: 0, platform: 0, service_pack: [0; 128] };
+    if unsafe { RtlGetVersion(&mut info) } != 0 {
+        return None;
+    }
+    Some(format!("{}.{}.{}", info.major, info.minor, info.build))
+}
+
+#[cfg(all(unix, not(target_vendor = "apple")))]
+pub fn os_version() -> Option<String> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -53,5 +102,12 @@ mod tests {
     fn own_process_is_alive_and_zero_is_not() {
         assert!(alive(current_pid()));
         assert!(!alive(0));
+    }
+
+    #[cfg(any(target_vendor = "apple", windows))]
+    #[test]
+    fn os_version_is_dotted_numbers() {
+        let version = os_version().expect("the OS reports a version");
+        assert!(version.split('.').all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())), "{version}");
     }
 }
