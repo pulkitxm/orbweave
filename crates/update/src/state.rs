@@ -481,40 +481,27 @@ impl std::error::Error for LockError {}
 
 #[derive(Debug)]
 pub struct Lock {
-    path: PathBuf,
+    _file: std::fs::File,
 }
 
 impl Lock {
     pub fn acquire(dir: &Path) -> Result<Lock, LockError> {
+        use std::io::Write;
         std::fs::create_dir_all(dir).map_err(LockError::Io)?;
         let path = dir.join("lock");
-        let own = orbweave_sys::process::current_pid();
-        for _ in 0..3 {
-            match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
-                Ok(mut file) => {
-                    use std::io::Write;
-                    file.write_all(own.to_string().as_bytes()).map_err(LockError::Io)?;
-                    return Ok(Lock { path });
-                }
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                    let holder = std::fs::read_to_string(&path).ok().and_then(|t| t.trim().parse::<u32>().ok());
-                    match holder {
-                        Some(pid) if pid != own && orbweave_sys::process::alive(pid) => return Err(LockError::Held(pid)),
-                        _ => {
-                            let _ = std::fs::remove_file(&path);
-                        }
-                    }
-                }
-                Err(e) => return Err(LockError::Io(e)),
+        let mut file =
+            std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path).map_err(LockError::Io)?;
+        match file.try_lock() {
+            Ok(()) => {}
+            Err(std::fs::TryLockError::WouldBlock) => {
+                let holder = std::fs::read_to_string(&path).ok().and_then(|t| t.trim().parse::<u32>().ok()).unwrap_or(0);
+                return Err(LockError::Held(holder));
             }
+            Err(std::fs::TryLockError::Error(e)) => return Err(LockError::Io(e)),
         }
-        Err(LockError::Io(io::Error::other("could not take the update lock")))
-    }
-}
-
-impl Drop for Lock {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
+        file.set_len(0).map_err(LockError::Io)?;
+        file.write_all(orbweave_sys::process::current_pid().to_string().as_bytes()).map_err(LockError::Io)?;
+        Ok(Lock { _file: file })
     }
 }
 
@@ -688,24 +675,16 @@ mod tests {
     fn the_lock_is_exclusive_and_stale_locks_are_taken_over() {
         let dir = std::env::temp_dir().join(format!("ow-lock-{}", orbweave_sys::random_u64()));
         let store = Store::new(&dir);
-        let lock = store.lock().unwrap();
-        let pid = std::fs::read_to_string(dir.join("lock")).unwrap();
-        assert_eq!(pid, orbweave_sys::process::current_pid().to_string());
-        drop(lock);
-        assert!(!dir.join("lock").exists());
+        std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("lock"), "999999999").unwrap();
-        let taken = store.lock().unwrap();
-        drop(taken);
-        let mut child = std::process::Command::new(if cfg!(windows) { "cmd" } else { "sleep" })
-            .args(if cfg!(windows) { vec!["/C", "timeout", "/T", "5"] } else { vec!["5"] })
-            .stdout(std::process::Stdio::null())
-            .spawn()
-            .unwrap();
-        std::fs::write(dir.join("lock"), child.id().to_string()).unwrap();
-        assert!(matches!(store.lock(), Err(LockError::Held(_))));
-        child.kill().unwrap();
-        child.wait().unwrap();
-        assert!(store.lock().is_ok());
+        let lock = store.lock().unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("lock")).unwrap(), orbweave_sys::process::current_pid().to_string());
+        for _ in 0..3 {
+            assert!(matches!(store.lock(), Err(LockError::Held(_))));
+        }
+        drop(lock);
+        let again = store.lock().unwrap();
+        drop(again);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
