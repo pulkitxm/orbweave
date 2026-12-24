@@ -31,6 +31,7 @@ use crate::types::{
     Content, Cookie, Event, HostId, Image, Key, Menu, Modifiers, Parent, Rect, Reply, Store, WebViewId, WebViewOptions, WindowId,
     WindowOptions, World,
 };
+use crate::uuid::uuid_string;
 
 const EVAL_TIMEOUT: Duration = Duration::from_secs(30);
 const AUDIO_POLL_INTERVAL: Duration = Duration::from_secs(1);
@@ -76,7 +77,10 @@ impl App {
         self.stores
             .entry(store)
             .or_insert_with(|| match store {
-                Store::Persistent(bytes) => unsafe { WKWebsiteDataStore::dataStoreForIdentifier(&NSUUID::from_bytes(bytes), mtm) },
+                Store::Persistent(bytes) => match NSUUID::from_string(&ns(&uuid_string(bytes))) {
+                    Some(identifier) => unsafe { WKWebsiteDataStore::dataStoreForIdentifier(&identifier, mtm) },
+                    None => unsafe { WKWebsiteDataStore::nonPersistentDataStore(mtm) },
+                },
                 Store::Ephemeral(_) => unsafe { WKWebsiteDataStore::nonPersistentDataStore(mtm) },
             })
             .clone()

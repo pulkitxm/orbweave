@@ -9,6 +9,8 @@ mod keymap;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod script;
 mod types;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod uuid;
 
 #[cfg(target_os = "linux")]
 mod linux;

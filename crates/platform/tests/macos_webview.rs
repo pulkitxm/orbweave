@@ -21,7 +21,7 @@ mod scenario {
     const WATCHDOG: Duration = Duration::from_secs(120);
     const WAIT_LIMIT: Duration = Duration::from_secs(20);
     const POLL: Duration = Duration::from_millis(50);
-    const COOKIE_STORE: Store = Store::Ephemeral(3);
+    const COOKIE_STORE: Store = Store::Persistent(*b"orbweave-test-01");
 
     const CHROME_HTML: &str = r#"<!doctype html><html><head><title>Chrome</title></head><body>
 <script>
