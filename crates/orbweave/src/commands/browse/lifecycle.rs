@@ -366,7 +366,7 @@ fn sleep_others() -> Command {
             "lifecycle",
             "Sleep other tabs",
             "Put every hidden tab in a Space to sleep",
-            "Use to free memory in one step; visible tabs and agent tabs keep running",
+            "Use to free memory in one step; visible, loading, kept awake and agent tabs keep running",
             Permission::Manage,
         )
     };
@@ -381,7 +381,7 @@ fn sleep_others() -> Command {
         let mut slept = Vec::new();
         for tab in tabs {
             if let Some(facts) = facts(ctx.browser, &tab)
-                && policy::blocker(&ctx.browser.settings.tabs, &facts, now, true).is_none()
+                && policy::blocker(&ctx.browser.settings.tabs, &facts, now, false).is_none()
             {
                 ctx.browser.release_webview(ctx.app, &tab);
                 slept.push(tab);
