@@ -45,6 +45,14 @@
     eq(P.fallbackItems('  ', null), []);
   });
 
+  test('addresses with a port open with a scheme', () => {
+    eq(P.fallbackItems('localhost:3000', null)[0].args, { url: 'http://localhost:3000' });
+    eq(P.fallbackItems('10.0.0.2:8080/x', null)[0].args, { url: 'http://10.0.0.2:8080/x' });
+    eq(P.fallbackItems('example.com:8443', null)[0].args, { url: 'https://example.com:8443' });
+    eq(P.fallbackItems('about:blank', null)[0].args, { url: 'about:blank' });
+    eq(P.fallbackItems('how to', null).map((i) => i.subtitle), ['Search the web']);
+  });
+
   test('segments merge adjacent matched characters', () => {
     eq(P.segments('GitHub', [0, 1, 3]), [
       { text: 'Gi', match: true },

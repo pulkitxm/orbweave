@@ -41,4 +41,26 @@
     ok(bridge.receive({ type: 'result', id: 999999, ok: true, value: 1 }));
     eq(outcome, {});
   });
+
+  test('a host that answers synchronously still resolves the invoke', () => {
+    globalThis.orbweaveHost = (text) => {
+      const message = JSON.parse(text);
+      if (message.type === 'invoke') bridge.receive({ type: 'result', id: message.id, ok: true, value: { echoed: message.command } });
+    };
+    const outcome = {};
+    bridge.invoke('palette.query', { query: 'x' }).then((v) => (outcome.value = v));
+    drainMicrotasks();
+    eq(outcome, { value: { echoed: 'palette.query' } });
+  });
+
+  test('failed results reject the invoke with the error', () => {
+    globalThis.orbweaveHost = (text) => {
+      const message = JSON.parse(text);
+      bridge.receive({ type: 'result', id: message.id, ok: false, error: { code: 'nope', message: 'denied' } });
+    };
+    const outcome = {};
+    bridge.invoke('tab.close', { id: 't' }).catch((e) => (outcome.error = e));
+    drainMicrotasks();
+    eq(outcome, { error: { code: 'nope', message: 'denied' } });
+  });
 })();

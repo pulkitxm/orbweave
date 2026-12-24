@@ -41,6 +41,7 @@
     toasts: [],
     findOpen: false,
     findResult: null,
+    findSeq: Palette.createSequencer(),
     downloadsOpen: false,
     menu: null,
     palette: { open: false, model: { groups: [], flat: [] }, selected: 0, seq: Palette.createSequencer(), mode: 'search' },
@@ -906,6 +907,7 @@
   function findQuery(backwards) {
     const text = el.findInput.value;
     const tab = activeTab();
+    const seq = ui.findSeq.next();
     if (!text || !tab) {
       ui.findResult = null;
       updateFindCount();
@@ -914,6 +916,7 @@
     bridge
       .invoke('find.query', { id: tab.id, text, backwards: !!backwards })
       .then((value) => {
+        if (!ui.findSeq.isCurrent(seq) || !ui.findOpen) return;
         ui.findResult = value;
         updateFindCount();
       })
@@ -1291,6 +1294,13 @@
   function start() {
     build();
     ui.listHeight = el.listWrap.clientHeight;
+    if (root.ResizeObserver) {
+      new root.ResizeObserver(() => {
+        ui.listHeight = el.listWrap.clientHeight;
+        ui.listRect = null;
+        schedule(true);
+      }).observe(el.listWrap);
+    }
     bridge.send({ type: 'ready' });
   }
 

@@ -25,20 +25,24 @@
     }
   }
 
+  function allocateId() {
+    const id = nextId;
+    nextId += 1;
+    return id;
+  }
+
   function send(message) {
     const out = Object.assign({}, message);
-    if (out.type === 'invoke' && out.id == null) {
-      out.id = nextId;
-      nextId += 1;
-    }
+    if (out.type === 'invoke' && out.id == null) out.id = allocateId();
     post(out);
     return out.id;
   }
 
   function invoke(command, args) {
     return new Promise((resolve, reject) => {
-      const id = send({ type: 'invoke', command, args: args || {} });
+      const id = allocateId();
       pending.set(id, { resolve, reject });
+      send({ type: 'invoke', id, command, args: args || {} });
     });
   }
 

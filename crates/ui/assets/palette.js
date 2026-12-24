@@ -40,8 +40,8 @@
     if (!text) return [];
     const out = [];
     const format = root.OrbFormat;
-    if (format && format.looksLikeUrl(text)) {
-      const url = /^[a-z][a-z0-9+.-]*:/i.test(text) ? text : 'https://' + text;
+    const url = format ? format.toUrl(text) : null;
+    if (url) {
       out.push({ kind: 'search', id: 'open:' + url, title: text, subtitle: 'Open address', icon: 'globe', score: 0, matches: [], command: 'tab.open', args: { url } });
     }
     const name = engine && engine.name ? engine.name : 'the web';

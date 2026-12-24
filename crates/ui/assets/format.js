@@ -66,10 +66,22 @@
   function looksLikeUrl(text) {
     const value = (text || '').trim();
     if (!value || /\s/.test(value)) return false;
-    if (/^[a-z][a-z0-9+.-]*:/i.test(value) && !/^[a-z0-9.-]+:\d+/i.test(value)) return /^(https?|file|about|orbweave|data):/i.test(value);
+    if (hasScheme(value)) return /^(https?|file|about|orbweave|data):/i.test(value);
     if (/^localhost(:\d+)?(\/|$)/i.test(value)) return true;
     if (/^\d{1,3}(\.\d{1,3}){3}(:\d+)?(\/|$)/.test(value)) return true;
     return /^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}(:\d+)?(\/.*)?$/i.test(value);
+  }
+
+  function hasScheme(value) {
+    return /^[a-z][a-z0-9+.-]*:/i.test(value) && !/^[a-z0-9.-]+:\d+/i.test(value);
+  }
+
+  function toUrl(text) {
+    const value = (text || '').trim();
+    if (!looksLikeUrl(value)) return null;
+    if (hasScheme(value)) return value;
+    const local = /^(localhost|\d{1,3}(\.\d{1,3}){3})(:\d+)?(\/|$)/i.test(value);
+    return (local ? 'http://' : 'https://') + value;
   }
 
   function initials(name) {
@@ -79,5 +91,5 @@
     return (words[0][0] + words[1][0]).toUpperCase();
   }
 
-  root.OrbFormat = { splitUrl, hostOf, displayUrl, displayTitle, bytes, fraction, downloadCaption, looksLikeUrl, initials };
+  root.OrbFormat = { splitUrl, hostOf, displayUrl, displayTitle, bytes, fraction, downloadCaption, looksLikeUrl, toUrl, initials };
 })(globalThis);
