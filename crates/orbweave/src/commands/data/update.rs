@@ -295,7 +295,7 @@ pub fn pill(status: Option<&Value>) -> Value {
             )
         }
         "available" if managed => ("Update available", "neutral", "settings.show"),
-        _ if outdated => ("Orbweave is out of date", "amber", "settings.show"),
+        _ if outdated => ("orbweave is out of date", "amber", "settings.show"),
         _ => return Value::Null,
     };
     json!({ "label": label, "tone": tone, "command": command })

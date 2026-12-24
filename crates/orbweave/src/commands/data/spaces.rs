@@ -460,6 +460,9 @@ fn set(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         Err(failure) => return responder.send(Err(failure)),
     };
     let name = text(&args, "name").map(str::trim).map(str::to_owned);
+    if name.as_deref() == Some("") {
+        return responder.send(Err(invalid("a Space needs a name")));
+    }
     if let Some(name) = &name
         && name_taken(ctx.browser, name, Some(&id))
     {
