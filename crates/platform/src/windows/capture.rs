@@ -208,10 +208,6 @@ pub(crate) fn find(webview: &ICoreWebView2, text: &str, backwards: bool, continu
         if backwards {
             let _ = unsafe { started_find.FindPrevious() };
         }
-        if match_count(&started_find) > 0 {
-            started.settle(Ok(true));
-            return Ok(());
-        }
         let late = started.clone();
         let late_find = started_find.clone();
         let late_token = Rc::clone(&token);
