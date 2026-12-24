@@ -18,8 +18,11 @@ macro_rules! asset {
 pub const ASSETS: &[Asset] = &[
     asset!("index.html", HTML),
     asset!("settings.html", HTML),
+    asset!("library.html", HTML),
+    asset!("tokens.css", CSS),
     asset!("ui.css", CSS),
     asset!("settings.css", CSS),
+    asset!("library.css", CSS),
     asset!("bridge.js", JS),
     asset!("icons.js", JS),
     asset!("theme.js", JS),
@@ -33,4 +36,5 @@ pub const ASSETS: &[Asset] = &[
     asset!("settings-model.js", JS),
     asset!("ui.js", JS),
     asset!("settings.js", JS),
+    asset!("library.js", JS),
 ];

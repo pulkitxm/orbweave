@@ -35,19 +35,56 @@
   function displayTitle(tab) {
     if (!tab) return '';
     if (tab.title && tab.title.trim()) return tab.title.trim();
-    return displayUrl(tab.url) || 'New Tab';
+    return displayUrl(tab.url) || 'New tab';
   }
 
   function bytes(n) {
     if (typeof n !== 'number' || !isFinite(n) || n < 0) return '';
     let value = n;
     let unit = 0;
-    while (value >= 1024 && unit < UNITS.length - 1) {
+    while (value >= 1000 && unit < UNITS.length - 1) {
       value /= 1024;
       unit += 1;
     }
-    const digits = unit === 0 || value >= 100 ? 0 : 1;
+    if (unit === 0) return Math.round(value) + ' B';
+    const digits = value >= 100 ? 0 : value >= 10 ? 1 : 2;
     return value.toFixed(digits) + ' ' + UNITS[unit];
+  }
+
+  function middle(text, max) {
+    const value = String(text || '');
+    if (value.length <= max) return value;
+    const dot = value.lastIndexOf('.');
+    const tail = dot > 0 && value.length - dot <= 8 ? value.slice(dot - 3) : value.slice(-Math.floor(max / 3));
+    return value.slice(0, Math.max(1, max - tail.length - 1)) + '\u2026' + tail;
+  }
+
+  function timeLeft(received, total, elapsedMs) {
+    if (!total || !received || !elapsedMs || received >= total) return '';
+    const seconds = ((total - received) * elapsedMs) / received / 1000;
+    if (seconds < 60) return 'Less than a minute left';
+    const minutes = Math.round(seconds / 60);
+    if (minutes < 60) return minutes === 1 ? 'About 1 minute left' : 'About ' + minutes + ' minutes left';
+    const hours = Math.round(minutes / 60);
+    return hours === 1 ? 'About 1 hour left' : 'About ' + hours + ' hours left';
+  }
+
+  function count(n) {
+    if (typeof n !== 'number' || !isFinite(n)) return '';
+    if (n < 1000) return String(n);
+    if (n < 10000) return (Math.round(n / 100) / 10).toFixed(1).replace(/\.0$/, '') + 'K';
+    return Math.round(n / 1000) + 'K';
+  }
+
+  function ago(ms, now) {
+    const seconds = Math.max(0, Math.round((now - ms) / 1000));
+    if (seconds < 60) return 'Just now';
+    const minutes = Math.round(seconds / 60);
+    if (minutes < 60) return minutes + ' min ago';
+    const hours = Math.round(minutes / 60);
+    if (hours < 24) return hours === 1 ? '1 hour ago' : hours + ' hours ago';
+    const days = Math.round(hours / 24);
+    return days === 1 ? 'Yesterday' : days + ' days ago';
   }
 
   function fraction(received, total) {
@@ -55,12 +92,13 @@
     return Math.min(1, Math.max(0, received / total));
   }
 
-  function downloadCaption(download) {
+  function downloadCaption(download, now) {
     if (download.state === 'failed') return download.error || 'Failed';
-    if (download.state === 'cancelled') return 'Cancelled';
     if (download.state === 'done') return bytes(download.total || download.received);
     const got = bytes(download.received || 0);
-    return download.total ? got + ' of ' + bytes(download.total) : got;
+    const left = timeLeft(download.received, download.total, typeof download.started_ms === 'number' && now ? now - download.started_ms : 0);
+    const sizes = download.total ? got + ' of ' + bytes(download.total) : got;
+    return left ? sizes + ', ' + left : sizes;
   }
 
   function looksLikeUrl(text) {
@@ -91,5 +129,5 @@
     return (words[0][0] + words[1][0]).toUpperCase();
   }
 
-  root.OrbFormat = { splitUrl, hostOf, displayUrl, displayTitle, bytes, fraction, downloadCaption, looksLikeUrl, toUrl, initials };
+  root.OrbFormat = { splitUrl, hostOf, displayUrl, displayTitle, bytes, middle, timeLeft, count, ago, fraction, downloadCaption, looksLikeUrl, toUrl, initials };
 })(globalThis);

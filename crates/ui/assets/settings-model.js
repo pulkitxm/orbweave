@@ -15,6 +15,7 @@
       fields: [
         { key: 'general.default_search', label: 'Search engine', hint: 'Used by the command bar for plain text.', type: 'engine' },
         toggle('general.restore_session', 'Restore tabs on launch'),
+        toggle('general.auto_peek', 'Open links from pinned tabs in peek', 'Links to other sites open over the pinned tab.'),
         text('general.new_tab_url', 'New tab page', 'Command bar'),
         toggle('general.ask_where_to_save', 'Ask where to save downloads'),
         text('general.downloads_dir', 'Downloads folder', 'System Downloads folder'),
@@ -25,12 +26,10 @@
       title: 'Appearance',
       icon: 'palette',
       fields: [
-        select('appearance.mode', 'Theme', [option('system', 'System'), option('light', 'Light'), option('dark', 'Dark')]),
         select('appearance.sidebar_side', 'Sidebar position', [option('left', 'Left'), option('right', 'Right')]),
-        number('appearance.sidebar_width', 'Sidebar width', 200, 480, 'px'),
-        toggle('appearance.sidebar_hidden', 'Hide sidebar', 'Reveal it by moving the pointer to the window edge.'),
+        number('appearance.sidebar_width', 'Sidebar width', 200, 400, 'px'),
+        toggle('appearance.sidebar_hidden', 'Hide sidebar', 'Show it again with the sidebar shortcut.'),
         toggle('appearance.show_url_bar', 'Show address in sidebar'),
-        number('appearance.page_inset', 'Page inset', 0, 32, 'px', 'Space around the page frame.'),
         toggle('appearance.reduce_motion', 'Reduce motion'),
       ],
     },
@@ -76,8 +75,8 @@
       ],
     },
     {
-      id: 'backup',
-      title: 'Backup',
+      id: 'backups',
+      title: 'Backups',
       icon: 'cloud',
       fields: [
         toggle('backup.auto', 'Back up automatically'),

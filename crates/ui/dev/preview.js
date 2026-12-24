@@ -5,17 +5,13 @@
   const core = root.MockCore;
 
   function fakePage() {
-    const frame = doc.getElementById('frame');
-    if (!frame) return;
-    const log = doc.createElement('div');
-    log.className = 'echo';
     const page = doc.createElement('div');
     page.className = 'mock-page';
     const lines = [
       ['h1', 'Roadmap 2027'],
       ['p', 'Spaces, pinned tabs and an agent-first command surface. Every action in the chrome is a registry command, so agents and people share one vocabulary.'],
       ['h2', 'Next up'],
-      ['p', 'Hover reveal for the hidden sidebar, smarter tab sleeping, and approvals for sensitive agent actions.'],
+      ['p', 'Split view, peek, tab sleeping on real timers, and prompts that speak for the site.'],
     ];
     for (const [tag, text] of lines) {
       const node = doc.createElement(tag);
@@ -26,34 +22,63 @@
     grid.className = 'mock-grid';
     for (let i = 0; i < 6; i += 1) grid.appendChild(doc.createElement('span'));
     page.appendChild(grid);
-    frame.append(page, log);
+    const peek = doc.createElement('div');
+    peek.className = 'mock-page mock-peek';
+    peek.innerHTML = '<h1>Orb-weaver spider</h1><p>Orb-weavers build spiral wheel-shaped webs in gardens, fields and forests.</p>';
+    doc.body.append(page, peek);
+    const place = (node, rect, show) => {
+      node.hidden = !show || !rect;
+      if (!rect) return;
+      node.style.left = rect.x + 'px';
+      node.style.top = rect.y + 'px';
+      node.style.width = rect.width + 'px';
+      node.style.height = rect.height + 'px';
+    };
     core.onMessage((message) => {
-      if (message.type !== 'invoke' && message.type !== 'layout') return;
-      const line = doc.createElement('div');
-      line.textContent = message.type === 'invoke' ? message.command + ' ' + JSON.stringify(message.args) : 'layout ' + JSON.stringify(message.content) + (message.overlay ? ' overlay' : '');
-      log.prepend(line);
-      while (log.childNodes.length > 5) log.lastChild.remove();
+      if (message.type !== 'layout') return;
+      place(page, message.content, !message.overlay && (!message.peek || core.state.window.peek_mode === 'pip'));
+      place(peek, message.peek, !!message.peek);
     });
   }
 
   function scenario() {
     const p = core.params;
     const chrome = root.OrbChrome;
-    if (p.has('palette')) setTimeout(() => chrome.openPalette(p.get('palette') || '', 'search'), 120);
-    if (p.has('find')) setTimeout(() => chrome.openFind(), 120);
-    if (p.has('downloads')) setTimeout(() => core.deliver({ type: 'overlay', kind: 'downloads' }), 120);
-    if (p.has('peek')) setTimeout(() => core.deliver({ type: 'overlay', kind: 'peek', tab: 't_peek', url: 'https://wiki.example.org/wiki/Orb-weaver_spider', title: 'Orb-weaver spider' }), 120);
-    if (p.has('toast')) setTimeout(() => core.deliver({ type: 'toast', message: 'Copied link' }), 120);
+    const later = (fn, ms) => setTimeout(fn, ms || 150);
+    if (p.has('palette')) later(() => chrome.openPalette(p.get('palette') || '', p.get('mode') || 'new_tab'));
+    if (p.has('find')) {
+      later(() => {
+        chrome.openFind();
+        const field = doc.querySelector('.find-field');
+        field.value = p.get('find') || 'orb';
+        field.dispatchEvent(new Event('input'));
+      });
+    }
+    if (p.has('downloads')) later(() => core.deliver({ type: 'downloads' }));
+    if (p.has('peek')) later(() => {
+      core.state.window.peek = 't_peek';
+      core.state.window.peek_mode = p.get('peek') === 'pip' ? 'pip' : 'panel';
+      core.state.tabs.t_peek = { id: 't_peek', url: 'https://wiki.example.org/wiki/Orb-weaver_spider', title: 'Orb-weaver spider' };
+      core.pushState();
+    });
+    if (p.has('split')) later(() => {
+      const s = core.state.spaces[0];
+      const a = s.active_tab;
+      const b = s.pinned[1].id;
+      s.splits = [{ id: 'v1', tabs: [a, b], layout: 'columns', focused: 0 }];
+      core.state.window.shown = [a, b];
+      core.pushState();
+    });
+    if (p.has('toast')) later(() => core.deliver({ type: 'toast', text: 'Link copied' }));
     if (p.has('menu')) {
-      setTimeout(() => {
-        const row = doc.querySelector('.row.tab:nth-child(4)') || doc.querySelector('.row.tab');
+      later(() => {
+        const row = doc.querySelectorAll('.row-tab')[3] || doc.querySelector('.row-tab');
         if (!row) return;
         const box = row.getBoundingClientRect();
         row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: box.left + 60, clientY: box.top + 16 }));
-      }, 200);
+      }, 900);
     }
-    if (p.has('reveal')) setTimeout(() => doc.querySelector('.edge').dispatchEvent(new PointerEvent('pointerenter')), 120);
-    if (p.has('rename')) setTimeout(() => doc.querySelector('.row.folder').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })), 150);
+    if (p.has('rename')) later(() => doc.querySelector('.row-folder').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })), 200);
   }
 
   function boot() {
