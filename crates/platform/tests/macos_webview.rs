@@ -154,6 +154,27 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
         );
     }
 
+    fn eventually(app: &mut App, webview: WebViewId, js: &'static str, expected: &'static str, label: &'static str) {
+        retry_eval(app, webview, js, expected, label, Instant::now());
+    }
+
+    fn retry_eval(app: &mut App, webview: WebViewId, js: &'static str, expected: &'static str, label: &'static str, started: Instant) {
+        app.eval(
+            webview,
+            World::Page,
+            js,
+            Box::new(move |app, result| match result {
+                Ok(value) if value == expected => {
+                    check(true, &format!("{label}: got {value}"));
+                    next(app);
+                }
+                Ok(value) if started.elapsed() > WAIT_LIMIT => fail(&format!("{label}: got {value}")),
+                Err(error) => fail(&format!("{label}: {error}")),
+                Ok(_) => later(app, POLL, move |app| retry_eval(app, webview, js, expected, label, started)),
+            }),
+        );
+    }
+
     fn loads(webview: WebViewId) -> usize {
         STATE.with_borrow(|state| state.loads.get(&webview).copied().unwrap_or(0))
     }
@@ -304,9 +325,7 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
         });
         step("native click is trusted", |app| {
             app.native_click(page(), 50.0, 50.0, 0, 1);
-            later(app, Duration::from_millis(100), |app| {
-                expect_eval(app, page(), World::Page, "return window.clicks;", "[true]", "trusted click");
-            });
+            eventually(app, page(), "return window.clicks;", "[true]", "trusted click");
         });
         step("native text and keys edit an input", |app| {
             let page = page();
@@ -318,9 +337,7 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
                     check(result.as_deref() == Ok("field"), "input focused");
                     app.native_text(page, "hi!");
                     app.native_key(page, Key::Named("Backspace"), Modifiers::default());
-                    later(app, Duration::from_millis(100), move |app| {
-                        expect_eval(app, page, World::Page, "return document.getElementById(\"field\").value;", "hi", "typed value");
-                    });
+                    eventually(app, page, "return document.getElementById(\"field\").value;", "hi", "typed value");
                 }),
             );
         });
@@ -350,9 +367,7 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
                 "window.scrollTo(0, 0); return window.scrollY;",
                 Box::new(|app, _| {
                     app.native_scroll(page(), 300.0, 300.0, 0.0, 400.0);
-                    later(app, Duration::from_millis(500), |app| {
-                        expect_eval(app, page(), World::Page, "return window.scrollY > 0;", "true", "scrolled");
-                    });
+                    eventually(app, page(), "return window.scrollY > 0;", "true", "scrolled");
                 }),
             );
         });
