@@ -370,6 +370,18 @@ fn is_lower_hex(text: &str, len: usize) -> bool {
     text.len() == len && text.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+fn is_release_segment(segment: &str) -> bool {
+    !segment.is_empty()
+        && !segment.starts_with('.')
+        && segment.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b'+'))
+}
+
+pub fn is_release_download(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix(ARTIFACT_URL_PREFIX) else { return false };
+    let mut segments = rest.split('/');
+    matches!((segments.next(), segments.next(), segments.next()), (Some(tag), Some(file), None) if is_release_segment(tag) && is_release_segment(file))
+}
+
 fn parse_artifact(value: &Value) -> Result<Artifact, VerifyError> {
     let object = value.as_object().ok_or_else(|| field("artifacts", "every entry must be an object"))?;
     let target = string(object, "target")?;
@@ -377,8 +389,8 @@ fn parse_artifact(value: &Value) -> Result<Artifact, VerifyError> {
     let kind = string(object, "kind")?;
     let kind = Kind::parse(kind).ok_or_else(|| field("kind", format!("{kind:?} is not a known kind")))?;
     let url = string(object, "url")?;
-    if !url.starts_with(ARTIFACT_URL_PREFIX) || url.len() == ARTIFACT_URL_PREFIX.len() {
-        return Err(field("url", format!("must start with {ARTIFACT_URL_PREFIX}")));
+    if !is_release_download(url) {
+        return Err(field("url", format!("must be {ARTIFACT_URL_PREFIX}<tag>/<file>")));
     }
     let size = integer(object, "size")?;
     if !(1..=MAX_ARTIFACT_BYTES).contains(&size) {
@@ -663,6 +675,14 @@ pub mod tests {
             (vec!["artifacts", "0", "url"], json!("https://example.com/orbweave.zip")),
             (vec!["artifacts", "0", "url"], json!("https://github.com/pulkitxm/other/releases/download/v1/x")),
             (vec!["artifacts", "0", "url"], json!(ARTIFACT_URL_PREFIX)),
+            (vec!["artifacts", "0", "url"], json!(format!("{ARTIFACT_URL_PREFIX}../../../../evil/orbweave/releases/download/v1/x"))),
+            (vec!["artifacts", "0", "url"], json!(format!("{ARTIFACT_URL_PREFIX}v1/../../../../../evil/x"))),
+            (vec!["artifacts", "0", "url"], json!(format!("{ARTIFACT_URL_PREFIX}v1/%2e%2e/x"))),
+            (vec!["artifacts", "0", "url"], json!(format!("{ARTIFACT_URL_PREFIX}v1/x?y=1"))),
+            (vec!["artifacts", "0", "url"], json!(format!("{ARTIFACT_URL_PREFIX}v1/x#y"))),
+            (vec!["artifacts", "0", "url"], json!(format!("{ARTIFACT_URL_PREFIX}v1/a/b"))),
+            (vec!["artifacts", "0", "url"], json!(format!("{ARTIFACT_URL_PREFIX}v1/"))),
+            (vec!["artifacts", "0", "url"], json!(format!("{ARTIFACT_URL_PREFIX}v1\\..\\x"))),
             (vec!["artifacts", "0", "size"], json!(0)),
             (vec!["artifacts", "0", "size"], json!(MAX_ARTIFACT_BYTES + 1)),
             (vec!["artifacts", "0", "sha256"], json!("A".repeat(64))),
@@ -708,6 +728,14 @@ pub mod tests {
         assert!(payload_from(&with(&["artifacts"], json!([]))).unwrap().artifacts.is_empty());
         assert!(payload_from(&with(&["rollout_percent"], json!(0))).is_ok());
         assert!(payload_from(&with(&["build"], json!(MAX_BUILD))).is_ok());
+    }
+
+    #[test]
+    fn release_download_urls_are_one_tag_and_one_file() {
+        assert!(is_release_download(&format!("{ARTIFACT_URL_PREFIX}v0.4.2-beta.1/orbweave-0.4.2_x+y.app.zip")));
+        assert!(!is_release_download(&format!("{ARTIFACT_URL_PREFIX}./x")));
+        assert!(!is_release_download(&format!("{ARTIFACT_URL_PREFIX}v1/.hidden")));
+        assert!(!is_release_download("https://github.com/pulkitxm/orbweave/releases/download"));
     }
 
     #[test]

@@ -234,17 +234,20 @@ pub fn registry() -> Registry {
     registry
 }
 
-fn flag(args: &Value, name: &str, default: bool) -> bool {
-    args.get(name).and_then(Value::as_bool).unwrap_or(default)
+fn flag(args: &Value, name: &str, default: bool) -> Result<bool, String> {
+    match args.get(name) {
+        None | Some(Value::Null) => Ok(default),
+        Some(value) => value.as_bool().ok_or_else(|| format!("{name} must be a boolean, not {value}")),
+    }
 }
 
 pub fn parse_call(id: &str, args: &Value, caller: Option<&str>) -> Result<Call, String> {
     let call = match id {
         STATUS => Call::Status,
         CHECK => Call::Check,
-        DOWNLOAD => Call::Download { wait: flag(args, "wait", false) },
+        DOWNLOAD => Call::Download { wait: flag(args, "wait", false)? },
         APPLY => {
-            Call::Apply { force: flag(args, "force", false), relaunch: flag(args, "relaunch", true), caller: caller.map(str::to_string) }
+            Call::Apply { force: flag(args, "force", false)?, relaunch: flag(args, "relaunch", true)?, caller: caller.map(str::to_string) }
         }
         ROLLBACK => Call::Rollback { relaunch: true },
         SETTINGS_GET => Call::SettingsGet,
@@ -255,7 +258,7 @@ pub fn parse_call(id: &str, args: &Value, caller: Option<&str>) -> Result<Call, 
             };
             let automatic = match args.get("automatic") {
                 None | Some(Value::Null) => None,
-                Some(value) => Some(value.as_bool().ok_or_else(|| format!("{value} is not a boolean"))?),
+                Some(_) => Some(flag(args, "automatic", true)?),
             };
             Call::SettingsSet { channel, automatic }
         }
@@ -330,6 +333,13 @@ mod tests {
         assert!(parse_call("update.nope", &json!({}), None).is_err());
         assert!(parse_call(SETTINGS_SET, &json!({"channel": "canary"}), None).is_err());
         assert!(parse_call(SETTINGS_SET, &json!({"automatic": "yes"}), None).is_err());
+        assert!(parse_call(APPLY, &json!({"relaunch": "no"}), None).is_err());
+        assert!(parse_call(APPLY, &json!({"force": 1}), None).is_err());
+        assert!(parse_call(DOWNLOAD, &json!({"wait": "true"}), None).is_err());
+        assert_eq!(
+            parse_call(APPLY, &json!({"relaunch": null}), None).unwrap(),
+            Call::Apply { force: false, relaunch: true, caller: None }
+        );
         assert_eq!(
             parse_call(SETTINGS_SET, &json!({"channel": null}), None).unwrap(),
             Call::SettingsSet { channel: None, automatic: None }

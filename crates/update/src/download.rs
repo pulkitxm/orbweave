@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use orbweave_sys::https::{Downloaded, HttpsError, Request, Response};
 
-use crate::manifest::{ARTIFACT_URL_PREFIX, Artifact, Channel, MAX_ENVELOPE_BYTES};
+use crate::manifest::{Artifact, Channel, MAX_ENVELOPE_BYTES, is_release_download};
 use crate::state::ErrorInfo;
 
 pub const MANIFEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -132,7 +132,7 @@ impl Job {
         progress: &mut dyn FnMut(u64, Option<u64>),
         cancel: &AtomicBool,
     ) -> Result<PathBuf, ErrorInfo> {
-        if !self.artifact.url.starts_with(ARTIFACT_URL_PREFIX) {
+        if !is_release_download(&self.artifact.url) {
             return Err(ErrorInfo::new("malformed_manifest", "the artifact URL is not a release download"));
         }
         std::fs::create_dir_all(&self.dir).map_err(|e| ErrorInfo::new("network", format!("could not create the download folder: {e}")))?;
