@@ -1,0 +1,181 @@
+pub mod detect;
+pub mod folder;
+pub mod github;
+
+pub use detect::{CloudFolder, Env, Os, Provider};
+pub use folder::FolderDestination;
+pub use github::{CommandOutput, GitHub, Runner, SystemRunner};
+
+use crate::error::{Error, Result};
+use crate::retention::{parse_bundle_time, select_expired};
+use orbweave_core::BackupTarget;
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+pub const APP_FOLDER: &str = "orbweave";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    Local,
+    Folder(PathBuf),
+    Cloud(Provider),
+    GitHub(String),
+}
+
+impl Target {
+    pub fn parse(text: &str) -> Result<Self> {
+        let text = text.trim();
+        if let Some(path) = text.strip_prefix("folder:") {
+            if path.is_empty() {
+                return Err(Error::Target("folder: needs a path".into()));
+            }
+            return Ok(Target::Folder(PathBuf::from(path)));
+        }
+        if let Some(repo) = text.strip_prefix("github:") {
+            github::validate_repo(repo)?;
+            return Ok(Target::GitHub(repo.to_owned()));
+        }
+        if text.eq_ignore_ascii_case("local") {
+            return Ok(Target::Local);
+        }
+        if let Some(provider) = Provider::from_name(text) {
+            return Ok(Target::Cloud(provider));
+        }
+        if Path::new(text).is_absolute() {
+            return Ok(Target::Folder(PathBuf::from(text)));
+        }
+        Err(Error::Target(format!(
+            "unknown target {text:?}; use local, folder:<path>, icloud, onedrive, dropbox, google-drive, box or github:<owner/repo>"
+        )))
+    }
+
+    pub fn from_setting(setting: &BackupTarget) -> Self {
+        match setting {
+            BackupTarget::Local => Target::Local,
+            BackupTarget::Icloud => Target::Cloud(Provider::ICloud),
+            BackupTarget::OneDrive => Target::Cloud(Provider::OneDrive),
+            BackupTarget::Dropbox => Target::Cloud(Provider::Dropbox),
+            BackupTarget::GoogleDrive => Target::Cloud(Provider::GoogleDrive),
+            BackupTarget::Folder(path) => Target::Folder(PathBuf::from(path)),
+        }
+    }
+}
+
+impl fmt::Display for Target {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Target::Local => f.write_str("local"),
+            Target::Folder(path) => write!(f, "folder:{}", path.display()),
+            Target::Cloud(provider) => f.write_str(provider.name()),
+            Target::GitHub(repo) => write!(f, "github:{repo}"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteBundle {
+    pub name: String,
+    pub created_ms: i64,
+    pub size: Option<u64>,
+}
+
+pub fn check_bundle_name(name: &str) -> Result<i64> {
+    if name.contains(['/', '\\']) {
+        return Err(Error::Target(format!("{name:?} is not a bundle file name")));
+    }
+    parse_bundle_time(name).ok_or_else(|| Error::Target(format!("{name:?} is not a bundle file name")))
+}
+
+pub trait Destination {
+    fn describe(&self) -> String;
+    fn upload(&self, bundle: &Path) -> Result<String>;
+    fn list(&self) -> Result<Vec<RemoteBundle>>;
+    fn download(&self, name: &str, into_dir: &Path) -> Result<PathBuf>;
+    fn remove(&self, name: &str) -> Result<()>;
+
+    fn prune(&self, keep: usize) -> Result<Vec<String>> {
+        let names: Vec<String> = self.list()?.into_iter().map(|b| b.name).collect();
+        let expired = select_expired(&names, keep);
+        for name in &expired {
+            self.remove(name)?;
+        }
+        Ok(expired)
+    }
+
+    fn latest(&self) -> Result<Option<RemoteBundle>> {
+        Ok(self.list()?.into_iter().next())
+    }
+}
+
+pub fn sort_newest_first(bundles: &mut [RemoteBundle]) {
+    bundles.sort_by(|a, b| b.created_ms.cmp(&a.created_ms).then_with(|| b.name.cmp(&a.name)));
+}
+
+pub fn resolve(target: &Target, env: &Env) -> Result<Box<dyn Destination>> {
+    match target {
+        Target::Local => Ok(Box::new(FolderDestination::new(orbweave_sys::paths::backups_dir()))),
+        Target::Folder(path) => {
+            if !path.is_absolute() {
+                return Err(Error::Target(format!("folder target {} must be an absolute path", path.display())));
+            }
+            Ok(Box::new(FolderDestination::new(path.clone())))
+        }
+        Target::Cloud(provider) => {
+            let found = detect::detect(*provider, env);
+            let folder = found.first().ok_or_else(|| Error::Target(format!("{} was not found on this computer", provider.label())))?;
+            Ok(Box::new(FolderDestination::new(folder.path.join(APP_FOLDER))))
+        }
+        Target::GitHub(repo) => {
+            let github = GitHub::new(repo, SystemRunner)?;
+            github.check()?;
+            Ok(Box::new(github))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn targets_parse_and_print() {
+        for (text, target) in [
+            ("local", Target::Local),
+            ("icloud", Target::Cloud(Provider::ICloud)),
+            ("OneDrive", Target::Cloud(Provider::OneDrive)),
+            ("google-drive", Target::Cloud(Provider::GoogleDrive)),
+            ("box", Target::Cloud(Provider::Box)),
+            ("github:me/backups", Target::GitHub("me/backups".into())),
+            ("folder:/tmp/x y", Target::Folder("/tmp/x y".into())),
+        ] {
+            assert_eq!(Target::parse(text).unwrap(), target, "{text}");
+        }
+        assert_eq!(Target::parse("github:me/backups").unwrap().to_string(), "github:me/backups");
+        assert_eq!(Target::parse("folder:/a/b").unwrap().to_string(), "folder:/a/b");
+        assert_eq!(Target::parse("dropbox").unwrap().to_string(), "dropbox");
+        assert!(Target::parse("ftp").is_err());
+        assert!(Target::parse("github:bad repo").is_err());
+        assert!(Target::parse("folder:").is_err());
+    }
+
+    #[test]
+    fn settings_targets_map_over() {
+        assert_eq!(Target::from_setting(&BackupTarget::Icloud), Target::Cloud(Provider::ICloud));
+        assert_eq!(Target::from_setting(&BackupTarget::Folder("/x".into())), Target::Folder("/x".into()));
+        assert_eq!(Target::from_setting(&BackupTarget::Local), Target::Local);
+    }
+
+    #[test]
+    fn bundle_names_are_checked() {
+        assert!(check_bundle_name("orbweave-20261224T131530.042Z.owbk").is_ok());
+        assert!(check_bundle_name("../orbweave-20261224T131530.042Z.owbk").is_err());
+        assert!(check_bundle_name("notes.txt").is_err());
+    }
+
+    #[test]
+    fn missing_cloud_provider_is_a_clear_error() {
+        let env = Env::fake(Os::Linux, std::env::temp_dir().join(format!("ow-nohome-{}", orbweave_sys::random_u64())));
+        let err = resolve(&Target::Cloud(Provider::ICloud), &env).err().unwrap();
+        assert!(err.to_string().contains("iCloud Drive"));
+    }
+}

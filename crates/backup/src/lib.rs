@@ -5,5 +5,8 @@ pub mod cron;
 pub mod error;
 pub mod restore;
 pub mod retention;
+pub mod run;
+pub mod targets;
 
 pub use error::{Error, Result};
+pub use run::{BackupOptions, create_backup, restore_latest, restore_named, run_backup};
