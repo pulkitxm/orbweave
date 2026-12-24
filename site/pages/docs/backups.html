@@ -1,0 +1,193 @@
+title: Encrypted, scheduled backups
+description: Encrypted, scheduled browser backups: what a bundle contains, how OS crypto seals it, cron schedules, retention, and the backup CLI and MCP tools.
+status: building
+---
+<p>orbweave backs up your browser into a single encrypted file called a <strong>bundle</strong>: settings, Spaces and their layout, history, site permissions and the cookies that keep you logged in. Bundles go to a folder, a synced cloud folder such as iCloud Drive, or a private GitHub repository, on a cron schedule you choose. Restoring brings back the whole browser or a single Space.</p>
+
+<div class="callout"><p>Backups are designed, and their settings exist in the core model; the bundle and target code is not written yet. Nothing is released. Commands and file names on this page are the planned interface and may change before the first release. See <a href="/docs/status/">project status</a>.</p></div>
+
+<h2>What a backup contains</h2>
+<table>
+<thead><tr><th>Data</th><th>Default</th><th>Notes</th></tr></thead>
+<tbody>
+<tr><td>Settings: shortcuts, search engines, theme, per-site zoom, agent policy</td><td class="yes">Always</td><td>Agent allowlists and access levels are included. Tokens are not.</td></tr>
+<tr><td>Spaces and layout: names, icons, colors, order, favorites, pinned tabs, folders, split views</td><td class="yes">Always</td><td>Everything you see in the <a href="/docs/sidebar/">sidebar</a>.</td></tr>
+<tr><td>Open tabs (unpinned Today tabs)</td><td class="yes">On</td><td>URL, title and folder for each tab.</td></tr>
+<tr><td>History and the downloads list</td><td class="yes">On</td><td>Download entries are metadata only, never the downloaded files.</td></tr>
+<tr><td>Site permissions</td><td class="yes">Always</td><td>Your camera, microphone, notification and location decisions per site.</td></tr>
+<tr><td>Cookies per Space, including HttpOnly and session cookies</td><td class="yes">On, always encrypted</td><td>Read through the OS cookie API for each Space's store. A bundle that contains them is always encrypted.</td></tr>
+<tr><td>Website data per Space: localStorage, IndexedDB, service worker registrations</td><td class="part">Opt-in</td><td>The Space's data folder, copied while the Space is closed, minus caches. Restorable on the same OS only.</td></tr>
+</tbody>
+</table>
+
+<h3>What a backup never contains</h3>
+<ul>
+<li>Vault secrets: passwords, TOTP seeds and passkeys stay in the OS keychain (<a href="/docs/sessions-vault/">why</a>).</li>
+<li>The backup encryption key itself.</li>
+<li>Caches: network cache, media cache, the service worker Cache Storage, GPU and shader caches, code caches.</li>
+<li>Ephemeral and private Spaces, sessionStorage, DRM and media key state, tracking-prevention statistics.</li>
+<li>Downloaded files, crash dumps and logs.</li>
+<li>Tokens of any kind: the MCP bearer token, GitHub tokens, cloud credentials.</li>
+</ul>
+
+<h3>Why website data is copied only while a Space is closed</h3>
+<p>Windows and Linux offer no API to export localStorage or IndexedDB. macOS 26 adds WKWebsiteDataStore <code>fetchDataOfTypes:</code> and <code>restoreData:</code>, which serialize a store's website data, though which types they support is not yet tested; where orbweave cannot use them, it copies the Space's data folder while no web view is using it, because the engine keeps SQLite and LevelDB files open with write-ahead logs. So the site-data part of a backup is taken at launch, before the Space opens, or after its last tab closes. If a scheduled backup runs while the Space is open, the manifest records "site data skipped: Space open" and the next cold moment fills it in. Cookies do not have this limit: they come through the OS cookie API at any time.</p>
+<p>Caches are left out per OS. On macOS that means <code>NetworkCache</code>, <code>MediaCache</code>, <code>CacheStorage</code>, <code>ResourceLoadStatistics</code> and <code>MediaKeys</code>; on Windows <code>Cache</code>, <code>Code Cache</code>, <code>GPUCache</code>, <code>DawnCache</code>, <code>ShaderCache</code> and the service worker caches; on Linux, where WebKitGTK keeps the cache in the same folder as the data, every <code>*Cache*</code> directory. A typical Space's site data is a few megabytes after that.</p>
+
+<h2>The bundle format</h2>
+<p>A bundle is an in-house container, not a zip or tar file, so orbweave needs no archive or compression crates. It has three parts:</p>
+<pre data-title="bundle layout"><code>header      magic OWB1, format version, source OS, compressor, cipher,
+            key id or password parameters
+manifest    JSON: created, device, app version, Spaces, what was included,
+            each entry's name, size and SHA-256
+entries     settings.json
+            spaces.json
+            history
+            permissions.json
+            spaces/&lt;space-id&gt;/cookies.json
+            spaces/&lt;space-id&gt;/site-data/...</code></pre>
+<ul>
+<li><strong>Compression</strong> uses the OS compressor: LZFSE through Apple's Compression framework, XPRESS with Huffman through <code>cabinet.dll</code> on Windows, and zlib through GIO on Linux. The header names the algorithm, so a reader knows what it is opening.</li>
+<li><strong>Encryption</strong> uses <a href="#encryption-with-os-crypto">OS crypto</a>. When a bundle is sealed, the manifest is sealed too, so Space names and URLs never appear in the clear.</li>
+<li><strong>Integrity.</strong> Every entry's SHA-256 (from the OS hash API) is in the manifest, and restore checks every one before touching your data.</li>
+<li><strong>Atomic writes.</strong> A bundle is written as <code>name.partial</code>, flushed to disk, then renamed. A half-written file never looks like a backup.</li>
+<li><strong>Skipping unchanged backups.</strong> If nothing changed since the last bundle on a target, the run is recorded and no new file is written.</li>
+</ul>
+<p>Cookies are stored in an engine-neutral JSON form (name, value, domain, path, expiry, Secure, HttpOnly, SameSite) and exported and imported through each engine's native cookie API, which keeps a cookie's domain scope intact. Partitioned (CHIPS) cookies are not part of the first format.</p>
+
+<h2>Encryption with OS crypto</h2>
+<p>orbweave never implements a cryptographic algorithm. Each OS seals bundles with its own vetted API, and the key either lives in the OS keychain or is derived from a password you choose.</p>
+<table>
+<thead><tr><th>OS</th><th>Cipher</th><th>Keychain-stored key</th><th>Password</th></tr></thead>
+<tbody>
+<tr><td>macOS</td><td>Apple Encrypted Archive (<code>AEAContext</code>, HKDF-SHA256, AES-CTR, HMAC), via <code>libAppleArchive</code></td><td>Symmetric-key profile, key in the Keychain</td><td>Password profile, key stretched with scrypt</td></tr>
+<tr><td>Windows</td><td>AES-256-GCM through CNG (<code>bcrypt.dll</code>)</td><td>Key in Credential Manager</td><td>PBKDF2-HMAC-SHA256, 600,000 iterations, through CNG</td></tr>
+<tr><td>Linux</td><td>AES-256-GCM through libgcrypt, the crypto library WebKitGTK already links, with the kernel's <code>AF_ALG</code> interface as a fallback</td><td>Key in the Secret Service</td><td>PBKDF2-HMAC-SHA256 through libgcrypt</td></tr>
+</tbody>
+</table>
+<p>On Windows and Linux each entry is sealed separately with a fresh random nonce, and the entry name and format version are bound in as associated data, so entries cannot be swapped or truncated without the restore noticing. On Linux, the crypto backend runs a known-answer self-test before it is trusted.</p>
+<h3>Keychain key or password</h3>
+<ul>
+<li><strong>Keychain key</strong> (default). Scheduled backups run with no prompt. When you turn this on, orbweave shows the key once as a recovery code; keep it in a password manager, because a new machine needs it to open your backups.</li>
+<li><strong>Password.</strong> Nothing is stored, and you type the password to back up and to restore. It suits one-off backups, such as moving to a new machine. Scheduled backups need a key that is available without you, so they use the keychain key.</li>
+</ul>
+<p>Settings-only bundles may be left unencrypted if you want plain files. Any bundle that contains cookies or website data is always encrypted, and so is anything uploaded to <a href="/docs/github-backups/">GitHub</a>.</p>
+
+<h2>Schedules with cron expressions</h2>
+<p>Schedules use standard five-field cron expressions, in your local time zone. orbweave parses them itself.</p>
+<pre data-title="cron fields"><code>┌──────── minute        0-59
+│ ┌────── hour          0-23
+│ │ ┌──── day of month  1-31
+│ │ │ ┌── month         1-12
+│ │ │ │ ┌ day of week   0-6 (0 is Sunday)
+│ │ │ │ │
+0 3 * * *</code></pre>
+<p>Each field takes <code>*</code>, a number, a list (<code>1,15</code>), a range (<code>1-5</code>) or a step (<code>*/6</code>).</p>
+<table>
+<thead><tr><th>Expression</th><th>Runs</th></tr></thead>
+<tbody>
+<tr><td><code>0 3 * * *</code></td><td>Every day at 03:00</td></tr>
+<tr><td><code>0 */6 * * *</code></td><td>Every six hours, on the hour</td></tr>
+<tr><td><code>30 18 * * 1-5</code></td><td>Weekdays at 18:30</td></tr>
+<tr><td><code>0 9 * * 0</code></td><td>Sundays at 09:00</td></tr>
+<tr><td><code>15 2 1 * *</code></td><td>02:15 on the first of every month</td></tr>
+</tbody>
+</table>
+
+<h3>The OS scheduler job</h3>
+<p>While the browser is open, it runs schedules itself. So that backups also happen when it is closed, <code>backup schedule set</code> installs a small job in the OS scheduler that runs <code>orbweave backup run</code>:</p>
+<table>
+<thead><tr><th>OS</th><th>Job</th><th>If the machine was asleep or off</th></tr></thead>
+<tbody>
+<tr><td>macOS</td><td>A launchd user agent with a calendar interval</td><td>launchd runs a missed job once when the Mac wakes.</td></tr>
+<tr><td>Windows</td><td>A Task Scheduler task for your user</td><td>The task is set to run as soon as possible after a missed start.</td></tr>
+<tr><td>Linux</td><td>A systemd user timer, or a crontab line where systemd is not available</td><td>The timer is persistent, so a missed run happens at next boot. Plain cron skips missed runs.</td></tr>
+</tbody>
+</table>
+<p>When the job fires and the browser is running, the job hands the request to it and exits. When the browser is closed, the job opens no window: it takes the backup and quits. Removing the last schedule removes the job.</p>
+
+<h2>Retention</h2>
+<p>Each target keeps, per kind of backup:</p>
+<ul>
+<li>the last 10 bundles,</li>
+<li>plus one per day for 7 days, one per week for 4 weeks and one per month for 6 months.</li>
+</ul>
+<p>Pruning runs after each successful backup and never deletes the bundle it just wrote. Before any restore, orbweave takes an automatic pre-restore bundle that pruning keeps for 30 days, so a restore can always be undone. All numbers are settings.</p>
+
+<h2>CLI commands</h2>
+<pre data-lang="sh" data-title="Terminal"><code># back up now to the default target
+$ orbweave backup run
+ok backup b_20261224T0300Z icloud 2.1 MB sealed (keychain) 3 Spaces
+
+# also include website data for one Space
+$ orbweave backup run --space work --include site-data
+
+# list bundles on a target
+$ orbweave backup list --target icloud
+b_20261224T0300Z  2026-12-24 03:00  full      2.1 MB  sealed
+b_20261223T0300Z  2026-12-23 03:00  full      2.0 MB  sealed
+b_20261222T1830Z  2026-12-22 18:30  settings  14 KB   plain
+
+# check a bundle's hashes without restoring
+$ orbweave backup verify b_20261224T0300Z
+
+# schedule a nightly backup to iCloud Drive
+$ orbweave backup schedule set "0 3 * * *" --target icloud
+ok schedule 1 "0 3 * * *" icloud, next run 2026-12-25 03:00, os job installed (launchd)
+
+$ orbweave backup schedule list
+$ orbweave backup schedule remove 1
+
+# targets found on this machine
+$ orbweave backup targets
+
+# apply retention now, showing what would be deleted first
+$ orbweave backup prune --dry-run</code></pre>
+<p>Restore commands are on the <a href="/docs/restore/">restore page</a>. Add <code>--json</code> to any command for structured output.</p>
+
+<h2>MCP tools for agents</h2>
+<p>Backups go through the same command registry as everything else, so every command above is also an MCP tool in the <code>full</code> profile, with the dots in its id replaced by underscores:</p>
+<table>
+<thead><tr><th>MCP tool</th><th>CLI</th></tr></thead>
+<tbody>
+<tr><td><code>backup_run</code></td><td><code>orbweave backup run</code></td></tr>
+<tr><td><code>backup_list</code></td><td><code>orbweave backup list</code></td></tr>
+<tr><td><code>backup_verify</code></td><td><code>orbweave backup verify</code></td></tr>
+<tr><td><code>backup_schedule_set</code></td><td><code>orbweave backup schedule set</code></td></tr>
+<tr><td><code>backup_targets</code></td><td><code>orbweave backup targets</code></td></tr>
+<tr><td><code>backup_restore</code></td><td><code>orbweave backup restore</code></td></tr>
+</tbody>
+</table>
+<p>Running and listing backups is ordinary management. Restoring, changing schedules and turning on session backups are sensitive actions, so an agent's call returns <code>approval_required</code> and waits for you to approve in the browser.</p>
+
+<h2>Settings</h2>
+<p>The <code>backup</code> section of <code>settings.json</code> in the orbweave data folder holds the backup choices. These are the defaults in the current settings model:</p>
+<pre data-title="settings.json"><code>{
+  "backup": {
+    "auto": false,
+    "interval_hours": 24,
+    "target": { "kind": "local" },
+    "keep": 10,
+    "include_sessions": true,
+    "include_history": true,
+    "encrypt": true,
+    "sync_settings": false
+  }
+}</code></pre>
+<ul>
+<li><code>auto</code> turns scheduled backups on, every <code>interval_hours</code> hours.</li>
+<li><code>target</code> is one of <code>local</code>, <code>icloud</code>, <code>one_drive</code>, <code>dropbox</code>, <code>google_drive</code>, or a folder written as <code>{ "kind": "folder", "path": "/Volumes/nas/backups" }</code>.</li>
+<li><code>keep</code> is how many bundles the target keeps.</li>
+<li><code>include_history</code> adds history and the downloads list; it is on by default.</li>
+<li><code>include_sessions</code> backs up cookies, and <code>encrypt</code> seals the bundle. Both are on by default.</li>
+<li><code>last_backup_ms</code> is written by orbweave after each run.</li>
+</ul>
+<p>Cron schedules, several targets at once, GitHub targets and the daily, weekly and monthly retention above are planned on top of this model and will add their own keys.</p>
+
+<h2>Related</h2>
+<div class="cards">
+<a class="card" href="/docs/cloud-backups/"><b>Cloud backups</b><span>iCloud Drive, OneDrive, Dropbox, Google Drive, Box or any folder.</span></a>
+<a class="card" href="/docs/github-backups/"><b>GitHub backups</b><span>Encrypted bundles as release assets in a private repo.</span></a>
+<a class="card" href="/docs/restore/"><b>Restore</b><span>The whole browser or one Space, on this or a new machine.</span></a>
+<a class="card" href="/docs/sessions-vault/"><b>Sessions and vault</b><span>Why passwords never go into backups.</span></a>
+</div>

@@ -1,0 +1,109 @@
+title: Security model
+description: orbweave's threat model: local API auth with bearer tokens and Host and Origin checks, isolated agent worlds, keychain-held secrets, encrypted backups and signed updates.
+---
+<p>orbweave gives agents access to a browser that holds your logged-in sessions. That is powerful, so the security design starts from who might try to misuse it and closes each path. This page describes the threat model and the controls that answer it.</p>
+
+<div class="callout"><p>orbweave is in development and has not had a security audit. This is the design the code is being written to.</p></div>
+
+<h2>Threat model</h2>
+<table>
+<thead><tr><th>Who</th><th>What they might try</th><th>Main defence</th></tr></thead>
+<tbody>
+<tr><td>Web pages you visit</td><td>Call the local agent API from JavaScript, forge messages to the core, tamper with or detect the agent runtime</td><td>Origin rejection and no CORS on HTTP, isolated script worlds, a chrome channel that only the chrome web view can use</td></tr>
+<tr><td>Other websites through DNS rebinding</td><td>Reach <code>127.0.0.1</code> under a hostile hostname</td><td>Host header allowlist on every request</td></tr>
+<tr><td>Other users on the machine</td><td>Read your token or talk to your browser's socket</td><td>Token file and socket readable only by you; named pipe restricted to your user</td></tr>
+<tr><td>The network</td><td>Connect to the API from another machine</td><td>Loopback only by default; remote access is opt-in with separate tokens</td></tr>
+<tr><td>Page content aimed at agents (prompt injection)</td><td>Trick an agent into doing something you did not ask for</td><td>Page text marked as untrusted, approvals for sensitive actions, per-Space access levels, domain lists, kill switch, audit log</td></tr>
+<tr><td>A misbehaving or over-eager agent</td><td>Act in the wrong Space, read secrets, log you out, buy something</td><td>Permission classes, approvals, a vault that never returns secrets, logout and spend guards</td></tr>
+</tbody>
+</table>
+<p><strong>Out of scope:</strong> malware already running as your user. Any process with your privileges can read your browser profile directly, on any browser, so the local token protects against other users, web pages and the network, not against same-user malware. A compromised OS or engine is also out of scope; orbweave relies on the OS for those.</p>
+
+<h2>Local API authentication</h2>
+<p>Agents reach the browser through the CLI, the <code>orbweave mcp</code> stdio bridge, or HTTP. Each path is locked down:</p>
+<ul>
+<li><strong>Local socket.</strong> The CLI and the MCP bridge use a Unix domain socket (macOS and Linux) inside a directory only your user can open, or a named pipe on Windows with an access list limited to your user.</li>
+<li><strong>Loopback only.</strong> The HTTP listener (the HTTP API, MCP Streamable HTTP at <code>/mcp</code> and the event stream) binds <code>127.0.0.1</code>. It is not reachable from other machines unless you configure a separate remote listener.</li>
+<li><strong>Bearer token.</strong> Every HTTP request needs <code>Authorization: Bearer &lt;token&gt;</code>. The token is 32 bytes from the OS random number generator, stored in <code>run/token</code> with mode 0600, compared in constant time, and rotatable with a command. Repeated failed attempts are rate limited.</li>
+<li><strong>Host check.</strong> Only <code>127.0.0.1:&lt;port&gt;</code>, <code>localhost:&lt;port&gt;</code> and <code>[::1]:&lt;port&gt;</code> are accepted, which defeats DNS rebinding. Anything else gets <code>421 Misdirected Request</code>.</li>
+<li><strong>Origin check.</strong> Any request with an <code>Origin</code> header, including <code>null</code>, is refused with <code>403</code>. The chrome UI talks to the core over the web view's native message channel, never over HTTP, so no browser origin is ever legitimate.</li>
+<li><strong>No CORS.</strong> No <code>Access-Control-Allow-*</code> headers are ever sent and <code>OPTIONS</code> returns <code>405</code>, so a page cannot even complete a preflight.</li>
+</ul>
+<pre data-lang="sh" data-title="Terminal"><code># planned behaviour: requests from web pages carry an Origin header and are refused
+$ curl -s -o /dev/null -w "%{http_code}\n" -H "Origin: https://evil.example" http://127.0.0.1:53211/mcp
+403
+$ curl -s -o /dev/null -w "%{http_code}\n" -H "Host: rebind.example:53211" http://127.0.0.1:53211/mcp
+421</code></pre>
+<p>A non-loopback listener needs an explicit flag and its own tokens, which are read only by default and stored only as hashes. orbweave does not implement TLS in the first release; for remote agents, use an SSH tunnel, a tailnet or a TLS-terminating proxy. See <a href="/docs/agents/http-api/">HTTP API</a> and <a href="/docs/agents/headless/">headless</a>.</p>
+
+<h2>Agent permissions and approvals</h2>
+<p>Every registry command has a permission class: <code>Read</code>, <code>Interact</code>, <code>Navigate</code>, <code>Manage</code>, <code>Sensitive</code> or <code>Admin</code>. Each Space sets an access level for agents: <code>off</code> (the Space is invisible to agents), <code>read_only</code> or <code>full</code>, which is the default. Admin is never granted to agents. On top of that:</p>
+<ul>
+<li><strong>Approvals.</strong> Only actions in the <code>Sensitive</code> class go through approval. Sensitive actions such as payments, deletes, publishing, OAuth consent, uploads outside an allowlist or a first visit to a new domain in one of your Spaces return <code>approval_required</code> and show a prompt in your window with the target highlighted.</li>
+<li><strong>Domain lists.</strong> Allow and deny lists per Space and per agent, enforced on navigation, new windows and subresources.</li>
+<li><strong>Kill switch.</strong> One control stops every agent at once; calls return <code>killed_by_user</code> until you re-enable them.</li>
+<li><strong>Audit log.</strong> An append-only log of agent actions with secrets redacted, where each line includes the hash of the previous one so tampering is visible.</li>
+<li><strong>Untrusted page text.</strong> Text that comes from pages is marked as untrusted in tool results, and hidden text is left out of snapshots by default.</li>
+<li><strong>Guards.</strong> A logout guard stops an agent from signing you out of a shared session, and a spend guard always asks before checkout.</li>
+</ul>
+<p>The full list of controls is on <a href="/docs/agents/safety/">agent safety</a>.</p>
+
+<h2>Agent isolation with content worlds</h2>
+<p>The agent runtime runs inside every page, so it must be invisible and untouchable to that page.</p>
+<ul>
+<li><strong>A separate script world.</strong> <code>agent.js</code> runs in its own world: <code>WKContentWorld</code> on macOS, a named script world on WebKitGTK, and an isolated world created through WebView2's in-process DevTools channel on Windows. It shares the DOM with the page but has its own globals and prototypes.</li>
+<li><strong>Pages cannot reach the agent world.</strong> A page cannot read the runtime's variables, patch its built-ins or call its message handler, because message handlers registered for the agent world exist only in that world.</li>
+<li><strong>A minimal page-world shim.</strong> The small script that has to live in the page world (to see <code>fetch</code>, XHR, console and dialogs) reports through DOM events with a random name chosen at each launch, and only carries observations, never commands.</li>
+<li><strong>The chrome channel is separate.</strong> Only the chrome web view, served from the private <code>orbweave://</code> scheme, can send registry commands through the chrome message channel. Page web views cannot.</li>
+<li><strong>No debugging port.</strong> orbweave never opens a remote debugging port. On Windows the DevTools Protocol is used through an in-process API owned by the browser, which no other process can attach to.</li>
+</ul>
+<p>Pages can still observe the effects of agent actions (a click is a click), and the skill teaches agents to treat page content as data, not instructions.</p>
+
+<h2>The vault never hands secrets to agents</h2>
+<p>Passwords and one-time code seeds live in the OS keychain: Keychain on macOS, Credential Manager on Windows, the Secret Service on Linux.</p>
+<ul>
+<li>When an agent calls <code>auth_login</code>, the browser checks that the saved entry's site matches the tab's site, reads the secret from the keychain and fills it from the agent world.</li>
+<li>The agent receives the outcome (signed in, needs a code, failed), never the secret. Password fields show as <code>•••</code> in snapshots.</li>
+<li>Secrets are redacted from tool results, logs, traces and recordings.</li>
+<li>Vault entries are never included in backups.</li>
+</ul>
+<p>See <a href="/docs/sessions-vault/">sessions and vault</a> and <a href="/docs/agents/forms-sign-in/">forms and sign-in</a>.</p>
+
+<h2>Backup encryption</h2>
+<ul>
+<li>Any backup that contains sessions (cookies or site data) is always encrypted. Settings-only backups can be plain if you choose.</li>
+<li>Encryption is done by the OS: Apple Encrypted Archive on macOS, CNG AES-GCM on Windows, libgcrypt AES-256-GCM on Linux, with a kernel <code>AF_ALG</code> fallback.</li>
+<li>The key stays in the OS keychain for scheduled backups, or comes from a passphrase you enter.</li>
+<li>GitHub backups go to a private repository through your existing <code>gh</code> login as encrypted release assets. orbweave never stores a GitHub token, and the optional plain settings history never includes sessions.</li>
+</ul>
+<p>See <a href="/docs/backups/">backups</a> and <a href="/docs/github-backups/">GitHub backups</a>.</p>
+
+<h2>OS sandboxing and engine process isolation</h2>
+<p>Page content never runs in orbweave's process. The engines run it in their own sandboxed processes:</p>
+<ul>
+<li><strong>macOS.</strong> WebKit runs pages in WebContent processes inside Apple's sandbox, with networking in a separate network process.</li>
+<li><strong>Windows.</strong> WebView2 runs pages in Chromium's sandboxed renderer processes with site isolation.</li>
+<li><strong>Linux.</strong> WebKitGTK 6.0 always sandboxes its web processes with bubblewrap.</li>
+</ul>
+<p>A crash or exploit in a page has to escape the engine's sandbox before it reaches orbweave. Engine security fixes arrive through OS updates, the WebView2 Evergreen runtime and your distribution's packages, without waiting for an orbweave release.</p>
+<p>orbweave's own process is a normal desktop application. On macOS it is signed with a Developer ID and the hardened runtime rather than the App Sandbox, because the CLI, the MCP bridge and the browser must share one data directory.</p>
+<p>One private WebKit call is used on macOS: turning off window occlusion detection for web views in the hidden agent host, so background agent tabs are not throttled. It is checked before use, has a tested fallback, and affects only agent hosts.</p>
+
+<h2>Updates and signing</h2>
+<ul>
+<li><strong>Signed builds.</strong> Release builds for macOS are to be signed with a Developer ID and notarized by Apple, and Windows executables and installers Authenticode signed with timestamps.</li>
+<li><strong>One updater per install.</strong> Package managers (Homebrew, winget, Scoop, apt and others) own their installs. Direct installs use orbweave's small built-in updater.</li>
+<li><strong>Verified before applying.</strong> The updater checks the download's SHA-256 and the release signature before installing, and on macOS also checks the new bundle's code signature and team id.</li>
+<li><strong>Safe timing.</strong> Updates are applied on quit or through "Relaunch to update", never while an agent task is running, and one previous version is kept for rollback.</li>
+</ul>
+
+<h2>Reporting a vulnerability</h2>
+<p>Please report security issues privately through the <a href="https://github.com/pulkitxm/orbweave/security">Security tab of the GitHub repository</a> rather than in a public issue. Include the OS, the version or commit, and the steps to reproduce. The aim is to reply quickly and to coordinate a fix with you before any details are published.</p>
+
+<h2>Related</h2>
+<div class="cards">
+<a class="card" href="/docs/agents/safety/"><b>Agent safety</b><span>Access levels, approvals and the kill switch.</span></a>
+<a class="card" href="/docs/privacy/"><b>Privacy</b><span>What orbweave stores and sends.</span></a>
+<a class="card" href="/docs/architecture/"><b>Architecture</b><span>Where each control lives.</span></a>
+<a class="card" href="/docs/platforms/"><b>Platforms</b><span>Per-OS details of isolation and storage.</span></a>
+</div>

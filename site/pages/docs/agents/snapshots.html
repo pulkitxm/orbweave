@@ -1,0 +1,177 @@
+title: Snapshots and page reading
+description: How agents understand pages in orbweave: snapshot format, stable refs, diffs, outline mode, maxTokens, frames, find, read, extract and screenshots, with token tips.
+status: building
+---
+<p>An agent can only act on what it can see, and everything it sees costs tokens. orbweave gives agents several ways to look at a page, from a one-line <code>find</code> to a full snapshot, and each action returns a diff so the agent rarely needs to look again. This page explains the formats and when to use which.</p>
+
+<div class="callout"><p>orbweave is in development. Formats here are the design. Token figures are rough estimates from the design and will be replaced by benchmark measurements.</p></div>
+
+<h2>The snapshot text format</h2>
+<p>A snapshot is an accessibility-style outline of the page: one node per line, indentation for structure, refs only on things you can act on, and states as bare words. It is built inside the page by orbweave's agent runtime, which computes roles and accessible names the way assistive technology does, and walks open shadow roots and frames.</p>
+<pre data-title="orbweave snap -i"><code>page t3 s41 "Pull requests · acme/app" github.com/acme/app/pulls
+banner
+  link "Homepage" @e1
+  searchbox "Search or jump to..." @e2
+  button "Open user navigation menu" @e3
+main
+  heading "Pull requests" h1
+  button "Filters" @e4 collapsed
+  searchbox "Search all pull requests" @e5 value="is:pr is:open"
+  link "New pull request" @e6
+  list "Pull requests" (48 items)
+    listitem
+      link "Fix race in sync worker" @e7
+      text "#412 opened 2 hours ago by mira"
+      link "3 comments" @e8
+    listitem
+      link "Bump tokio to 1.48" @e9
+      text "#411 opened yesterday by dependabot"
+    ... 46 more listitem like above (within @e10 to expand)
+  navigation "Pagination"
+    link "Next" @e11
+contentinfo (unchanged, collapsed)</code></pre>
+<ul>
+  <li><strong>First line:</strong> tab, snapshot id, title, and the URL without scheme (and without the query unless it is short).</li>
+  <li><strong>No noise:</strong> no YAML dashes, brackets or <code>ref=</code> on every line. Roles keep ARIA spelling, so a model's prior knowledge applies.</li>
+  <li><strong>Cut long values:</strong> names over 120 characters end in <code>...</code>, input values over 60 characters are cut, and password values always print as <code>•••</code>.</li>
+  <li><strong>Collapse repeats:</strong> repeated siblings with the same structure (results, rows, cards) collapse after the first five, with a pointer to expand them.</li>
+  <li><strong>Collapse the unchanged:</strong> navigation and footer landmarks that did not change since the last snapshot of the same site shrink to one line.</li>
+  <li><strong>Hidden content is skipped:</strong> <code>display:none</code>, <code>visibility:hidden</code>, <code>aria-hidden</code>, <code>inert</code>, zero size. That also removes a common prompt-injection trick.</li>
+  <li><strong>Deterministic:</strong> the same page state gives the same text, so diffs are meaningful and caches work.</li>
+</ul>
+
+<h2>Refs: stable handles for elements</h2>
+<p>A ref such as <code>@e12</code> names one element. Refs are stable for the life of the element in the document: the same element keeps the same ref across snapshots, so an agent can snapshot once and act many times. Elements inside a child frame carry the frame, as in <code>@f2e7</code>. Refs live in the agent's <a href="/docs/security/#agent-isolation-with-content-worlds">isolated script world</a>, where page scripts cannot read or forge them.</p>
+<p>Refs die on navigation. When an action's envelope contains a <code>nav</code> line, old refs return <code>stale_ref</code> with the hint "page navigated; run snapshot or find". Any target string works in place of a ref: <code>role:button "Save"</code>, <code>label:Email</code>, <code>text:"Sign in"</code>, <code>placeholder:Search</code>, <code>testid:submit</code>, <code>css:...</code> or <code>xy:420,318</code>, with <code>&gt;&gt; nth=2</code> or <code>within @e5</code> to disambiguate.</p>
+
+<h2>Modes: interactive, full and outline</h2>
+<table>
+  <thead><tr><th>Mode</th><th>Shows</th><th>Use when</th></tr></thead>
+  <tbody>
+    <tr><td><code>interactive</code> (default, <code>-i</code>)</td><td>Actionable elements plus the headings and landmarks that give them context</td><td>You need to see what can be clicked or typed</td></tr>
+    <tr><td><code>full</code></td><td>All visible nodes, including text</td><td>You need structure and text together, for a small region</td></tr>
+    <tr><td><code>outline</code></td><td>Only landmarks and headings, with refs to expand</td><td>The page is too large to show at once</td></tr>
+  </tbody>
+</table>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave snap --mode outline
+page t3 s44 "Settings · Acme" app.example.com/settings
+banner @e1
+navigation "Settings" @e2
+main
+  heading "Profile" h2 @e10
+  heading "Notifications" h2 @e30
+  heading "Danger zone" h2 @e52
+$ orbweave snapshot --within @e30</code></pre>
+<p><code>within</code> scopes any snapshot to one region, which is usually the single biggest saving. <code>viewport: true</code> limits it to what is on screen, and <code>depth</code> caps nesting.</p>
+
+<h2>maxTokens: a hard budget</h2>
+<p>Pass <code>maxTokens</code> and the engine collapses the deepest subtrees first until its estimate fits, then says so on the last line, with refs to expand what it folded. The agent never gets a surprise 15,000-token page.</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave snap -i --max-tokens 800
+...
+(collapsed 3 subtrees to fit 800 tokens: within @e30, @e41, @e52 to expand)</code></pre>
+
+<h2>Diffs after every action</h2>
+<p>Actions return what changed, keyed by ref, so the diff reports changes, not movement. That is why <a href="/docs/agents/skills/#what-the-skill-teaches">the skill says</a> "trust the diff": a click that opens a dialog costs a few lines, not a new snapshot.</p>
+<pre data-title="diff"><code>diff t3 s41-&gt;s42 (+3 ~1 -1)
++ dialog "Create pull request" @e88
++   textbox "Title" @e89 focused
++   button "Create" @e90 disabled
+~ button "Filters" @e4 collapsed -&gt; expanded
+- status "Loading..."</code></pre>
+<p>If the diff would be larger than about 60 percent of a fresh snapshot, or the document navigated, the response carries a full snapshot instead and says <code>full (navigated)</code>. You can also ask for a diff explicitly with <code>snapshot diff: since:s41</code>.</p>
+<pre data-title="action envelope"><code>ok click @e6 native 41ms settle 180ms
+nav github.com/acme/app/compare
+diff t3 s42-&gt;s43 full (navigated)
+page t3 s43 "Comparing changes" github.com/acme/app/compare
+...</code></pre>
+<p>The envelope also reports side effects: popups, dialogs and downloads, such as <code>download d3 started "report.csv"</code>. MCP clients get the same data as structured content: <code>{ok, action, input, ms, nav, events[], diff | snapshot, warnings[]}</code>.</p>
+
+<h2>Frames and shadow DOM</h2>
+<ul>
+  <li><strong>Open shadow roots</strong> are walked like normal children, and <code>css:</code> targets pierce them.</li>
+  <li><strong>Same-origin iframes</strong> are inlined.</li>
+  <li><strong>Cross-origin iframes</strong> run their own copy of the agent runtime; the browser stitches their output in under a frame line, and their refs carry the frame id.</li>
+</ul>
+<pre data-title="frames"><code>  iframe "Secure card payment" f2
+    textbox "Card number" @f2e1 required
+    textbox "MM / YY" @f2e2 required
+  iframe (cross-origin, not reachable)</code></pre>
+<p>A frame the runtime cannot reach prints as not reachable rather than silently disappearing. Linux relays cross-origin frames through the parent frame's runtime with a per-document secret, so frame listing there is the least mature path (see <a href="/docs/platforms/#known-gaps">known gaps</a>).</p>
+
+<h2>find: the cheapest way to one element</h2>
+<p>If you know what you want, do not snapshot. <code>find</code> takes target syntax or plain words, fuzzy matches role, name, label, text and placeholder, and returns the top matches with one line each and why they matched, then you act on it with the tools in <a href="/docs/agents/forms-sign-in/#the-action-tools">forms and input</a>. A response is estimated at 30 to 80 tokens.</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave find "export"
+@e31 button "Export" (name)
+@e44 link "Export settings" (name, partial)
+$ orbweave click @e31</code></pre>
+
+<h2>read: the whole page as markdown, in one call</h2>
+<p><code>read</code> is the most token-efficient tool for "look at this page". It opens a background tab in the right Space (the one where you are signed in, unless you name one), waits for load plus a short settle, extracts and closes the tab. No snapshot, no refs. Article-like pages go through Readability-style main-content detection; others use the <code>main</code> landmark or the body. Output is capped at <code>maxChars</code> (8,000 by default) and chunked, with a page number for continuation.</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave read https://docs.example.com/guide --max 3000
+# Getting started
+...
+(truncated, 14,200 more chars, use --page 2)
+$ orbweave read https://app.example.com/report --keep
+t12 "Q4 report"</code></pre>
+<p>With <code>keep</code> it returns the tab id for follow-up actions. On a tab you already have, <code>markdown</code> does the same extraction, with <code>links: refs</code> to print links as <code>[text][3]</code> plus a link table, which is shorter on link-heavy pages.</p>
+
+<h2>extract: structured data without a model</h2>
+<p><code>extract</code> is deterministic. A field map names targets with accessors: <code>@text</code>, <code>@href</code>, <code>@src</code>, <code>@value</code>, <code>@number</code>, <code>@date</code>, <code>@attr:name</code>.</p>
+<pre data-title="tools/call"><code>{
+  "name": "extract",
+  "arguments": {
+    "list": "css:.result",
+    "fields": { "title": "css:h3@text", "url": "css:a@href", "price": "css:.price@number" },
+    "limit": 20
+  }
+}</code></pre>
+<p>Given a JSON Schema and no field map, the runtime matches property names against labels, <code>itemprop</code>, class names and table headers. If it is not confident, it returns <code>needs_mapping</code> with a compact candidate list, and the calling agent, which is itself a model, writes the map. orbweave never embeds a model or needs an API key. <code>extract_auto</code> pulls tables, repeated card lists, JSON-LD, OpenGraph and microdata with no map at all; JSON-LD alone answers many product, article and event questions in under 200 tokens.</p>
+
+<h2>Screenshots: small and on purpose</h2>
+<p>Screenshots work on hidden agent tabs, for the viewport, one element (<code>target</code>) or the full page. Defaults keep them cheap: JPEG at quality 70, at most 1280 pixels wide. With <code>output: path</code> the result is a file path of about 20 tokens, and the agent looks only if it needs to. <code>annotate: true</code> draws numbered badges that are the refs, so a vision model can say "click @e12".</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave screenshot --target @e90 --max-width 800 --output create.jpg
+create.jpg 800x212 jpeg
+$ orbweave screenshot --annotate --output marks.jpg</code></pre>
+<p>Never use a screenshot to read text: it costs about as much as a markdown read and loses fidelity.</p>
+
+<h2>Worked example: four ways to answer one question</h2>
+<p>Task: "What does the Pro plan cost on app.example.com/pricing, and start a trial." Rough token cost per approach, using the design estimates:</p>
+<table>
+  <thead><tr><th>Approach</th><th>Calls</th><th>Approximate tokens read</th><th>Verdict</th></tr></thead>
+  <tbody>
+    <tr><td>Screenshot, read the price visually, screenshot again to find the button</td><td>3 or more</td><td>1,000 to 1,600 per image, plus misreads</td><td class="no">Avoid</td></tr>
+    <tr><td>Full snapshot, then click, then snapshot again</td><td>3</td><td>3,000 to 15,000 per snapshot</td><td class="no">Avoid</td></tr>
+    <tr><td>Interactive snapshot, click by ref, read the diff</td><td>2</td><td>1,500 to 4,000, plus a short diff</td><td class="part">Fine</td></tr>
+    <tr><td><code>extract_auto kind: jsonld</code> for the price, <code>find "Start trial"</code>, click, read the diff</td><td>3, or 1 as a <code>run</code></td><td>Under 200, plus 30 to 80, plus a short diff</td><td class="yes">Best</td></tr>
+  </tbody>
+</table>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave open https://app.example.com/pricing --bg
+t7 "Pricing · Example"
+$ orbweave extract auto --kind jsonld
+{"@type": "Product", "name": "Pro", "offers": {"price": 24, "priceCurrency": "USD"}}
+$ orbweave find "Start trial"
+@e19 button "Start free trial" (name, partial)
+$ orbweave click @e19
+ok click @e19 js 3ms settle 210ms
+nav app.example.com/signup?plan=pro
+diff t7 s1-&gt;s2 full (navigated)
+...</code></pre>
+<p>The same three steps as one <code>run</code> call save two full round trips of conversation, which for a long agent session is usually worth more than the tool output itself.</p>
+
+<h2>The rules, in order</h2>
+<ol>
+  <li>To learn something, <code>read</code> or <code>extract</code>. Never screenshot to read.</li>
+  <li>To act on a known thing, <code>find</code>. Snapshot only to discover.</li>
+  <li>When you snapshot, use interactive mode and <code>within</code>; add <code>maxTokens</code> on unknown pages.</li>
+  <li>After an action, read the diff. Snapshot again only after <code>full (navigated)</code>, and only if the diff is not enough.</li>
+  <li>Refs die on navigation.</li>
+  <li>Raise caps only when a result says <code>truncated</code>.</li>
+</ol>
+
+<h2>Related</h2>
+<div class="cards">
+  <a class="card" href="/docs/agents/forms-sign-in/"><b>Forms and sign-in</b><span>Acting on what you found.</span></a>
+  <a class="card" href="/docs/agents/tools/"><b>Tool reference</b><span>snapshot, find, read, extract parameters.</span></a>
+  <a class="card" href="/docs/agents/skills/"><b>Skills</b><span>How these rules are taught.</span></a>
+  <a class="card" href="/docs/agents/parallel/"><b>Parallel tabs</b><span>Extract from many pages at once.</span></a>
+</div>

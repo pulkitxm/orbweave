@@ -1,0 +1,87 @@
+title: Search engines and keywords
+description: orbweave's default search engines and keywords (ddg, g, b, k, br, pp, w, gh, yt), adding custom engines, per-site Boosts, and how search suggestions stay private.
+status: planned
+---
+<p>orbweave searches from the <a href="/docs/command-bar/">command bar</a>. Type anything that is not a URL and it searches your default engine. Type a short keyword first and it searches that engine instead. Keywords resolve inside orbweave, with no redirect through another service.</p>
+
+<h2>Default engines and keywords</h2>
+<table>
+<thead><tr><th>Keyword</th><th>Engine</th><th>Search URL</th></tr></thead>
+<tbody>
+<tr><td><code>ddg</code></td><td>DuckDuckGo (default)</td><td><code>https://duckduckgo.com/?q=%s</code></td></tr>
+<tr><td><code>g</code></td><td>Google</td><td><code>https://www.google.com/search?q=%s</code></td></tr>
+<tr><td><code>b</code></td><td>Bing</td><td><code>https://www.bing.com/search?q=%s</code></td></tr>
+<tr><td><code>k</code></td><td>Kagi</td><td><code>https://kagi.com/search?q=%s</code></td></tr>
+<tr><td><code>br</code></td><td>Brave Search</td><td><code>https://search.brave.com/search?q=%s</code></td></tr>
+<tr><td><code>pp</code></td><td>Perplexity</td><td><code>https://www.perplexity.ai/search?q=%s</code></td></tr>
+<tr><td><code>w</code></td><td>Wikipedia</td><td><code>https://en.wikipedia.org/w/index.php?search=%s</code></td></tr>
+<tr><td><code>gh</code></td><td>GitHub</td><td><code>https://github.com/search?q=%s</code></td></tr>
+<tr><td><code>yt</code></td><td>YouTube</td><td><code>https://www.youtube.com/results?search_query=%s</code></td></tr>
+</tbody>
+</table>
+<p><code>%s</code> is replaced with your query, URL-encoded. orbweave has no search deal with any engine, and the default is DuckDuckGo because it needs no account and does not profile you. Change it in <strong>Settings, Search</strong>, or:</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave settings set general.default_search k</code></pre>
+
+<h2>Using keywords</h2>
+<p>In the command bar, type a keyword followed by a space or <kbd>Tab</kbd>. The keyword turns into a chip showing the engine, and the rest of what you type is the query.</p>
+<pre data-title="Command bar"><code>w rust programming language
+gh is:pr is:open review-requested:@me
+yt webkit talk</code></pre>
+<p>If you are used to DuckDuckGo's bangs, the <code>!</code> form works the same way and can go anywhere in the query: <code>!w lisbon</code> and <code>lisbon !w</code> both search Wikipedia. orbweave resolves only keywords you have configured; it does not ship a third-party bang list.</p>
+<p>A word that is a keyword but that you meant literally, like searching for the letter <code>w</code>, still works: press <kbd>Backspace</kbd> on the chip to turn it back into text.</p>
+
+<h2>Custom search engines</h2>
+<p>Any site with a search URL can be an engine. Add one in Settings, from the command bar (<code>add search engine</code>), or from the terminal:</p>
+<pre data-lang="sh" data-title="Terminal"><code># add crates.io as "cr"
+$ orbweave engine add cr "crates.io" "https://crates.io/search?q=%s"
+
+# add an internal docs search for the Work Space only
+$ orbweave engine add docs "Acme docs" "https://docs.example.com/search?q=%s" --space work
+
+# list, change, remove
+$ orbweave engines list
+$ orbweave engine set cr --keyword crate
+$ orbweave engine remove pp</code></pre>
+<p>Engines are part of your settings, so they travel with backups. Keywords must be unique; orbweave refuses one that collides with an existing keyword. An engine can be limited to one Space, which is useful for work intranets that make no sense at home.</p>
+<table>
+<thead><tr><th>Action</th><th>CLI</th><th>MCP tool</th></tr></thead>
+<tbody>
+<tr><td>List engines</td><td><code>orbweave engines list</code></td><td><code>engines_list</code></td></tr>
+<tr><td>Add an engine</td><td><code>orbweave engine add KEYWORD NAME URL</code></td><td><code>engine_add</code></td></tr>
+<tr><td>Change an engine</td><td><code>orbweave engine set KEYWORD ...</code></td><td><code>engine_set</code></td></tr>
+<tr><td>Remove an engine</td><td><code>orbweave engine remove KEYWORD</code></td><td><code>engine_remove</code></td></tr>
+<tr><td>Search from the terminal</td><td><code>orbweave search "lisbon" --engine w</code></td><td><code>search</code></td></tr>
+</tbody>
+</table>
+
+<h2>Search suggestions and privacy</h2>
+<p>By default, the command bar's suggestions come only from your own data on your own machine: open tabs, the archive, history and bookmarks of the current Space, and commands. Nothing you type leaves orbweave until you press Enter.</p>
+<p>Remote suggestions, where the engine suggests completions as you type, are off by default. You can turn them on per engine, by giving it a suggestion URL. When they are on:</p>
+<ul>
+<li>Keystrokes are sent only to that engine, only while its chip is active or it is your default engine, and only after a short pause in typing.</li>
+<li>Suggestion requests are never sent for text that looks like a URL, a local file path, or a search of your history.</li>
+<li>Suggestion requests in an ephemeral Space use that Space's in-memory store and leave no trace afterwards.</li>
+<li>Suggestion requests go out with the Space's own cookies, the same as a normal search on that site would. Turn them on only for engines you already trust with your searches.</li>
+</ul>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave engine set ddg --suggest-url "https://duckduckgo.com/ac/?q=%s&amp;type=list"</code></pre>
+<p>See <a href="/docs/privacy/">Privacy</a> for everything else orbweave does, and does not, send.</p>
+
+<h2>Boosts: per-site CSS and JavaScript</h2>
+<p>A Boost is a small tweak that orbweave applies every time you visit a site: some CSS to hide a distracting sidebar or change a font, or a few lines of JavaScript to, say, expand every collapsed thread. Boosts are how orbweave covers many of the jobs people install extensions for, since orbweave does not run browser extensions.</p>
+<ul>
+<li>Each Boost has a name, a domain, CSS, optional JavaScript, and an on or off switch.</li>
+<li>A Boost for <code>example.com</code> also applies to <code>www.example.com</code> and <code>docs.example.com</code>, but not to <code>notexample.com</code>.</li>
+<li>CSS is injected at document start, so there is no flash of the original page.</li>
+<li>JavaScript Boosts run in the page, with the page's privileges, so only add code you understand. They never see the separate world that agent scripts run in.</li>
+</ul>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave boost add "Quiet news" --domain news.example.com --css quiet.css
+$ orbweave boosts list
+$ orbweave boost off "Quiet news"</code></pre>
+<p>Boosts are listed in the Library, are part of your settings, and are included in backups. A one-click "zap" mode for hiding page elements by pointing at them is planned on top of Boosts.</p>
+
+<h2>Related</h2>
+<div class="cards">
+<a class="card" href="/docs/command-bar/"><b>Command bar</b><span>Where keywords and searches happen.</span></a>
+<a class="card" href="/docs/privacy/"><b>Privacy</b><span>Telemetry, isolation and data locations.</span></a>
+<a class="card" href="/docs/shortcuts/"><b>Keyboard shortcuts</b><span>Every default binding.</span></a>
+</div>

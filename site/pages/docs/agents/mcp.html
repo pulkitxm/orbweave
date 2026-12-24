@@ -1,0 +1,145 @@
+title: MCP server for browser automation
+description: Connect Claude Code, Codex, Cursor or any MCP client to a real, logged-in browser: stdio or Streamable HTTP, a 20-tool core profile, typed results and errors with hints.
+status: building
+---
+<p>orbweave's built-in MCP server is designed to let Claude Code, Codex, Cursor, VS Code and any other MCP client drive your real browser in background tabs, over stdio with <code>orbweave mcp</code> or over Streamable HTTP. The Model Context Protocol server will be written in the project like the rest of its networking stack. Every MCP tool is a registry command, so the tools, their schemas and their errors match the CLI and the HTTP API exactly. This page covers how to connect, which protocol versions are spoken, how to keep the tool list small, and what results look like.</p>
+
+<div class="callout"><p>orbweave is in development. This describes the designed server; it does not run yet.</p></div>
+
+<h2>Transports: stdio bridge and Streamable HTTP</h2>
+<table>
+  <thead><tr><th>Transport</th><th>How to start</th><th>Auth</th><th>Use when</th></tr></thead>
+  <tbody>
+    <tr><td>stdio</td><td><code>orbweave mcp</code></td><td>Filesystem permissions on the local socket (user only)</td><td>Default for every desktop client. No token in config files.</td></tr>
+    <tr><td>Streamable HTTP</td><td><code>POST http://127.0.0.1:&lt;port&gt;/mcp</code></td><td><code>Authorization: Bearer &lt;token&gt;</code></td><td>Clients that cannot spawn processes, containers, VMs, remote instances.</td></tr>
+  </tbody>
+</table>
+<p><strong>The stdio bridge</strong> is deliberately dumb. <code>orbweave mcp</code> connects to the running browser's local socket (launching it in agent-only mode if needed) and pipes newline-delimited JSON-RPC between your client and the browser. The socket speaks byte-identical MCP framing, so the bridge never parses messages. When your client closes stdin, the browser sees end of file and cancels anything that connection had in flight. If the browser restarts, the bridge reconnects.</p>
+<p><strong>Streamable HTTP</strong> is a single <code>POST /mcp</code> endpoint on a loopback listener. Responses are JSON, or an SSE stream when the request carries a progress token and accepts <code>text/event-stream</code>. Every request passes, in order: a <code>Host</code> allowlist (DNS rebinding protection), rejection of any <code>Origin</code> header with <code>403</code>, and a constant-time bearer token check. No CORS headers are ever sent, so web pages, including pages inside orbweave's own tabs, cannot call it. <code>GET</code> and <code>DELETE</code> on <code>/mcp</code> return <code>405</code>.</p>
+
+<h2>Protocol versions</h2>
+<p>The server is dual era: it speaks the current stateless revision and the three earlier session-based revisions on the same endpoint, and picks per request.</p>
+<table>
+  <thead><tr><th>Revision</th><th>Style</th><th>How it is selected</th></tr></thead>
+  <tbody>
+    <tr><td><code>2026-07-28</code></td><td>Stateless: no <code>initialize</code>, no session id, <code>server/discover</code>, version and client capabilities in each request's <code>_meta</code></td><td>The request's <code>_meta</code> names it</td></tr>
+    <tr><td><code>2025-11-25</code></td><td>Legacy, negotiated with <code>initialize</code></td><td><code>initialize</code> or the <code>MCP-Protocol-Version</code> header</td></tr>
+    <tr><td><code>2025-06-18</code></td><td>Legacy</td><td>Same</td></tr>
+    <tr><td><code>2025-03-26</code></td><td>Legacy</td><td>Same; also assumed over HTTP when no version is given</td></tr>
+  </tbody>
+</table>
+<p>Even in legacy mode the server never mints a session id, so HTTP stays stateless. Cross-call state lives in explicit handles in tool arguments: tab ids, recording ids and watcher ids. An unknown version gets error <code>-32022</code> with the supported list. The server declares no logging capability; diagnostics go to its own log.</p>
+
+<h2>Profiles and packs: keep the tool list small</h2>
+<p>Every tool schema costs context tokens on every turn, unless the client loads tools lazily. A browser has well over a hundred commands, so orbweave ships profiles:</p>
+<table>
+  <thead><tr><th>Profile</th><th>Tools</th><th>Target schema budget</th></tr></thead>
+  <tbody>
+    <tr><td><code>core</code> (default)</td><td>20: <code>session_info</code>, <code>tabs_list</code>, <code>tab_open</code>, <code>tab_close</code>, <code>navigate</code>, <code>read</code>, <code>snapshot</code>, <code>find</code>, <code>act</code>, <code>form_fill</code>, <code>auth_login</code>, <code>screenshot</code>, <code>wait_for</code>, <code>run</code>, <code>parallel</code>, <code>ask_human</code>, <code>handoff</code>, <code>events_wait</code>, <code>evaluate</code>, <code>tools_enable</code></td><td>Under 3,000 tokens</td></tr>
+    <tr><td><code>full</code></td><td>Every tool in the catalogue</td><td>Under 9,000 tokens</td></tr>
+    <tr><td>Packs</td><td><code>forms</code>, <code>network</code>, <code>recording</code>, <code>macros</code>, <code>watchers</code>, <code>storage</code>, <code>dev</code>, <code>multiagent</code>, <code>vault</code></td><td>Added on demand</td></tr>
+  </tbody>
+</table>
+<pre data-lang="sh" data-title="Terminal"><code># core profile is the default
+$ orbweave mcp
+$ orbweave mcp --profile full
+$ orbweave mcp --profile core --packs forms,network</code></pre>
+<p>In the core profile, <code>act</code> is one tool that takes <code>action: click | fill | type | press | select | check | hover | scroll | upload | drag</code> plus that action's parameters, so ten schemas become one. When an agent needs more, it calls <code>tools_enable</code>:</p>
+<pre data-title="tools/call"><code>{ "name": "tools_enable", "arguments": { "packs": ["recording"] } }</code></pre>
+<p>The server then sends <code>notifications/tools/list_changed</code> and the client refetches the list. The schema budgets above are targets that the benchmark suite measures; they are not yet measured numbers.</p>
+<p>Tool lists are filtered by the caller's access. Tools whose permission class the agent's Spaces never allow are hidden, and tools are listed in a fixed order so prompt caches stay warm.</p>
+
+<h2>Tool names and schemas</h2>
+<p>Tool names are registry ids with dots replaced by underscores: <code>tab.open</code> is <code>tab_open</code>. Names stay within the character rules model APIs impose, and a test checks they are unique. Input and output schemas are JSON Schema 2020-12 generated from the registry's parameter descriptors. Descriptions are one sentence plus one example, and most parameters have defaults, so a typical call passes one or two fields.</p>
+<pre data-title="tools/list entry (abbreviated)"><code>{
+  "name": "screenshot",
+  "title": "Screenshot",
+  "description": "Capture a tab, element or full page, including hidden agent tabs.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "tab": { "type": "string", "description": "Tab id such as t7; default is your current tab" },
+      "target": { "type": "string", "description": "Element target such as @e12" },
+      "fullPage": { "type": "boolean", "default": false },
+      "format": { "type": "string", "enum": ["jpeg", "png", "webp"], "default": "jpeg" },
+      "maxWidth": { "type": "integer", "default": 1280 },
+      "output": { "type": "string", "enum": ["image", "path", "both"], "default": "image" }
+    },
+    "additionalProperties": false
+  },
+  "annotations": { "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false }
+}</code></pre>
+
+<h2>Results and structuredContent</h2>
+<p>A successful call returns a <code>text</code> block in the documented compact format (a snapshot, a diff, an envelope line) plus image blocks for screenshots, and <code>structuredContent</code> with the same data as typed JSON that matches the tool's output schema. Models read the text; programs read the structure.</p>
+<pre data-title="tools/call result"><code>{
+  "content": [
+    { "type": "text", "text": "ok click @e6 native 41ms settle 180ms\nnav github.com/acme/app/compare\ndiff t3 s42-&gt;s43 full (navigated)\n..." }
+  ],
+  "structuredContent": {
+    "ok": true, "action": "click", "input": "native", "ms": 41,
+    "nav": "github.com/acme/app/compare",
+    "events": [], "snapshot": "page t3 s43 ...", "warnings": []
+  },
+  "isError": false
+}</code></pre>
+<p>Page-derived text is wrapped as <code>&lt;page untrusted="true"&gt;...&lt;/page&gt;</code> in text content and flagged in structured content, so the agent can tell data from instructions. Large artifacts, such as recordings and screenshots over about 2 MB, come back as <code>resource_link</code> blocks with a file path instead of inline base64.</p>
+
+<h2>Errors with hints</h2>
+<p>Business errors are tool execution errors, not protocol errors: <code>isError: true</code> with a text block that gives a stable code, a one-line reason and a hint naming the next tool. Agents recover from codes, not prose.</p>
+<pre data-title="tools/call result"><code>{
+  "content": [
+    { "type": "text", "text": "not_actionable: covered by @e88 dialog \"We use cookies\"; try dismiss_overlays" }
+  ],
+  "isError": true
+}</code></pre>
+<p>Parameter errors name the JSON pointer (<code>/maxWidth must be &lt;= 8192</code>) so the model can fix the call. Unknown tools, or tools hidden by access level, are protocol error <code>-32602</code>. The full code list, from <code>not_found</code> to <code>navigation_failed</code>, is in the <a href="/docs/agents/tools/">tool reference</a>.</p>
+
+<h2>Tool annotations</h2>
+<p>Each tool carries MCP annotations derived from the registry's effect hints and permission class:</p>
+<table>
+  <thead><tr><th>Annotation</th><th>Set on</th><th>Examples</th></tr></thead>
+  <tbody>
+    <tr><td><code>readOnlyHint: true</code></td><td>Tools that only observe</td><td><code>snapshot</code>, <code>find</code>, <code>read</code>, <code>screenshot</code>, <code>console_read</code></td></tr>
+    <tr><td><code>destructiveHint: true</code></td><td>Tools that can delete, overwrite or send</td><td><code>tab_close</code>, <code>cookies_delete</code>, <code>site_data_clear</code>, <code>form_submit</code></td></tr>
+    <tr><td><code>idempotentHint: true</code></td><td>Repeat calls have no extra effect</td><td><code>navigate</code>, <code>emulate</code>, <code>dialog_policy</code></td></tr>
+    <tr><td><code>openWorldHint: true</code></td><td>Tools that reach arbitrary sites</td><td><code>tab_open</code>, <code>read</code>, <code>fetch</code></td></tr>
+  </tbody>
+</table>
+<p>Annotations help clients decide what to auto-approve, but they are hints, and the MCP spec says clients must treat them as untrusted. Enforcement happens in orbweave's dispatcher, which checks every call against the agent's access before it runs. See <a href="/docs/agents/safety/">Safety and permissions</a>.</p>
+
+<h2>Progress and cancellation</h2>
+<ul>
+  <li><strong>Progress.</strong> If a call carries <code>_meta.progressToken</code>, long tools (navigation waits, <code>parallel</code>, <code>handoff</code>, recordings) send <code>notifications/progress</code> with strictly increasing values, at most ten per second. Over HTTP, such calls get an SSE response stream.</li>
+  <li><strong>Cancellation.</strong> On stdio, <code>notifications/cancelled</code> with the request id cancels it, and closing the connection cancels everything in flight. Over HTTP, closing the response stream cancels the call. Cancelled requests get no response, as the spec requires.</li>
+  <li><strong>Long work.</strong> Recordings and watchers use handles: <code>record_start</code> returns an id that <code>record_stop</code> takes. Handle lifetimes are stated in each tool's description.</li>
+  <li><strong>Timeouts.</strong> Every tool has its own timeout and returns <code>timeout</code> with what it last observed instead of hanging.</li>
+</ul>
+<p>Many clients do not show server notifications to the model, so for events the reliable path is the long-poll tool <code>events_wait</code>, which blocks for up to 120 seconds and returns matching events with a cursor.</p>
+
+<h2>Resources</h2>
+<table>
+  <thead><tr><th>URI</th><th>Content</th></tr></thead>
+  <tbody>
+    <tr><td><code>orbweave://skill</code></td><td>The generated SKILL.md as markdown, for clients without skill support.</td></tr>
+    <tr><td><code>orbweave://capabilities</code></td><td>What works on this OS and engine, per tool and mode.</td></tr>
+    <tr><td><code>orbweave://tabs</code></td><td>The agent's tab list with ids, titles, URLs and owners.</td></tr>
+    <tr><td><code>orbweave://tab/{id}/snapshot</code></td><td>A tab's current snapshot. Subscribable: updates arrive when the page changes.</td></tr>
+    <tr><td><code>orbweave://files/{id}</code></td><td>Screenshots and recordings referenced by <code>resource_link</code> results.</td></tr>
+  </tbody>
+</table>
+<p>On the current protocol, subscriptions are delivered on a <code>subscriptions/listen</code> stream; legacy clients get <code>notifications/resources/updated</code>. The skill is also condensed into the server's <code>instructions</code> string, which many clients put in the system prompt.</p>
+
+<h2>Prompts</h2>
+<p>Three optional prompts expand into a ready-made user message for common workflows: <code>demo-recording</code> (rehearse, then record a clean take with captions), <code>fill-form-from-file</code> (describe the form, map fields, fill, check errors) and <code>scrape-list</code> (find the list, extract with a field map, paginate). They are shortcuts, not required for anything.</p>
+
+<h2>Approvals over MCP</h2>
+<p>When a call needs your approval, the tool returns <code>approval_required</code> with an id immediately, and orbweave shows the prompt in the browser, where you are. The agent then calls <code>approval_wait</code> or retries with the approval id. The decision is never delegated to the agent's client, which might auto-accept. Elicitation from the client is used only to ask for missing data, never for security decisions.</p>
+
+<h2>Related</h2>
+<div class="cards">
+  <a class="card" href="/docs/agents/setup/"><b>Connect your agent</b><span>Config snippets for every client.</span></a>
+  <a class="card" href="/docs/agents/tools/"><b>Tool reference</b><span>Every tool, params, returns, errors.</span></a>
+  <a class="card" href="/docs/agents/http-api/"><b>HTTP API</b><span>Tokens, endpoint discovery, events.</span></a>
+  <a class="card" href="/docs/agents/skills/"><b>Skills</b><span>What the agent is taught.</span></a>
+</div>

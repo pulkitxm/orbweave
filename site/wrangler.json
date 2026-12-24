@@ -1,0 +1,12 @@
+{
+  "name": "orbweave-site",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "../dist/site",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page"
+  },
+  "routes": [{ "pattern": "orbweave.pulkit.page", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false
+}

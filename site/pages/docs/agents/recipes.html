@@ -1,0 +1,363 @@
+title: Agent recipes
+description: End-to-end orbweave agent recipes with CLI and MCP flows: parallel research, long forms, invoice export, QA, demos, watchers, 2FA, scraping and CI.
+status: planned
+---
+<p>These recipes show how an agent is meant to finish real tasks with orbweave, start to end, in the fewest calls and tokens. Each one has a CLI flow, or a link to the page that has it, and the equivalent MCP tool calls. Every CLI command and every MCP tool comes from the same command registry, so the two flows do the same thing with the same parameters.</p>
+<p>orbweave is in development and nothing here is released. The recipes describe the intended design. When your agent has a shell (Claude Code, Codex, most terminal agents), prefer the CLI: it puts no tool schemas in context, prints terse text, and lets the shell do loops, files and sorting for free. Use MCP when the client has no shell.</p>
+<div class="callout">
+<p>Outputs shown below are illustrations of the documented formats (tab ids like <code>t7</code>, refs like <code>@e12</code>, the action envelope and diffs), not captured results. Exact numbers and text will differ.</p>
+</div>
+
+<h2>Research across 8 tabs in parallel</h2>
+<p>Use this when you need the same few facts from many pages: release notes, pull requests, product pages, docs. One <code>parallel</code> call opens background tabs, runs the same steps in each and returns one line per tab (see <a href="/docs/agents/parallel/">parallel tabs</a>). For a single page, use <code>read</code> instead: one call, markdown back, no refs.</p>
+<ol class="steps">
+<li>Put the URLs in a file, one per line.</li>
+<li>Write a steps file with one <code>extract</code> step and name its result with <code>as</code>.</li>
+<li>Run <code>parallel</code> with <code>--concurrency 8</code>. Tabs close at the end because they were opened from URLs.</li>
+</ol>
+<pre data-title="extract.yaml"><code>- tool: extract
+  as: info
+  fields:
+    title: "css:h1@text"
+    state: "css:.State@text"
+    author: "css:.author@text"</code></pre>
+<pre data-lang="sh" data-title="Terminal"><code># 8 pull requests, 8 background tabs, one call
+$ orbweave parallel --urls prs.txt --steps extract.yaml --concurrency 8 --space work
+t21 ok {"title": "Fix race in sync worker", "state": "open", "author": "mira"}
+t22 ok {"title": "Bump tokio to 1.48", "state": "merged", "author": "dependabot"}
+t23 ok {"title": "Add dark mode toggle", "state": "open", "author": "ada"}
+t24 error not_found css:.State
+...
+# one page only: read is cheaper than open plus snapshot
+$ orbweave read https://docs.example.com/changelog --max 3000</code></pre>
+<pre data-title="MCP tool calls"><code>parallel {
+  "urls": ["https://git.example.com/acme/app/pull/412", "https://git.example.com/acme/app/pull/411"],
+  "space": "work",
+  "concurrency": 8,
+  "steps": [{"tool": "extract", "as": "info", "fields": {"title": "css:h1@text", "state": "css:.State@text"}}],
+  "collect": ["info"]
+}</code></pre>
+<ul>
+<li>Failures are isolated per tab: one <code>not_found</code> does not stop the other seven.</li>
+<li>Results are tabular on purpose. Ask for snapshots only if you need them; they multiply tokens by the tab count.</li>
+</ul>
+
+<h2>Fill a long form from a file</h2>
+<p>Use this for job applications, onboarding forms, expense reports and multi-step wizards where the values already exist in a file. <code>form_fill</code> matches keys to fields by ref, <code>autocomplete</code> token, name, label and placeholder, and reports what it could not match instead of guessing. The matching rules are in <a href="/docs/agents/forms-sign-in/#form-fill-a-whole-form-in-one-call">form_fill: a whole form in one call</a>.</p>
+<ol class="steps">
+<li>Call <code>form_describe</code> once to see the fields, labels and required flags (values for secret fields are masked).</li>
+<li>Write the values as JSON or YAML. Keys can be labels, names, <code>autocomplete</code> tokens or refs.</li>
+<li>Call <code>form_fill</code> with <code>strict</code>, read the per-field status and the remaining required fields, then click the suggested Next button. Steps 3 and 4 fit in one <code>run</code> batch.</li>
+</ol>
+<pre data-title="values.json"><code>{
+  "given-name": "Ada",
+  "family-name": "Lovelace",
+  "email": "ada@example.com",
+  "Country": "India",
+  "Years of experience": "7",
+  "Résumé": "./cv.pdf",
+  "password": "vault:jobs.example.com/password"
+}</code></pre>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave open https://jobs.example.com/apply --bg
+t7 "Apply · Example Jobs"
+$ orbweave form describe --tab t7
+# fields, refs, types, required flags; secret values masked
+$ orbweave run apply.yaml --tab t7
+1 ok form_fill 6 filled, 0 not_found, required left: "Cover letter"
+2 ok click @e31 native 44ms settle 210ms
+nav jobs.example.com/apply/step-2
+diff t7 s3-&gt;s4 full (navigated)</code></pre>
+<pre data-title="apply.yaml"><code>- tool: form_fill
+  values: "@values.json"
+  strict: true
+- tool: click
+  target: 'role:button "Next"'</code></pre>
+<pre data-title="MCP tool calls"><code>form_describe { "tab": "t7" }
+run {
+  "tab": "t7",
+  "steps": [
+    {"tool": "form_fill", "values": {"given-name": "Ada", "email": "ada@example.com", "password": "vault:jobs.example.com/password"}, "strict": true},
+    {"tool": "click", "target": "role:button \"Next\""}
+  ]
+}</code></pre>
+<ul>
+<li>Secret fields (password, card number, CVC, one-time codes) are refused with a hint to use the vault unless the value is a <code>vault:</code> or <code>profile:</code> reference. The secret is filled inside the browser and never returned.</li>
+<li>File fields delegate to <code>upload</code>, and only paths in the upload allowlist are accepted without approval.</li>
+<li>Validation errors come back with the fill result, so you fix them without another snapshot.</li>
+</ul>
+
+<h2>Export invoices with the user's login</h2>
+<p>Use this when the data lives behind the user's account: billing portals, dashboards, admin panels. The agent opens a background tab in the Space where the user is already signed in, so it never logs in and never sees a password.</p>
+<ol class="steps">
+<li>Open the billing page in the <code>work</code> Space as a background tab.</li>
+<li>Find the Export button with <code>find</code> (an estimated 30 to 80 tokens) instead of a snapshot.</li>
+<li>Click it and wait for the download. Agent downloads land in a <a href="/docs/downloads-history/#agent-downloads">per-agent folder</a>, never the user's Downloads root.</li>
+</ol>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave open https://billing.example.com/invoices --space work --bg
+t7 "Invoices · Acme Billing"
+$ orbweave find "Export CSV" --tab t7
+@e12 button "Export CSV"
+$ orbweave click @e12 --tab t7
+ok click @e12 native 38ms settle 160ms
+download d3 started "invoices-2026-12.csv"
+$ orbweave download wait --match "invoices-*.csv"
+# prints path, size, MIME type and sha256</code></pre>
+<p>Faster when the page uses a JSON API: discover the endpoint once and fetch only the fields you need. For lists and tables this is expected to cost far fewer tokens than scrolling and extracting; the benchmark suite will measure it.</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave api discover --tab t7
+GET /api/v2/invoices?page=&amp;status=  -&gt; {items[{id, number, total, due}], next}
+$ orbweave fetch "https://billing.example.com/api/v2/invoices?status=open" --tab t7 --json-path '$.items[*].number'</code></pre>
+<pre data-title="MCP tool calls"><code>tab_open { "url": "https://billing.example.com/invoices", "space": "work", "background": true }
+find { "tab": "t7", "query": "Export CSV" }
+act { "tab": "t7", "action": "click", "target": "@e12" }
+download_wait { "match": "invoices-*.csv" }</code></pre>
+<ul>
+<li>A CSV download needs no approval. Executables and archives get the OS quarantine mark and need approval to keep; downloads above the size cap do too.</li>
+<li><code>fetch</code> runs same-origin inside the tab, carries the user's cookies, needs the <code>net:fetch</code> grant for that Space and is written to the audit log.</li>
+</ul>
+
+<h2>QA a local dev server: console errors, screenshots, accessibility</h2>
+<p>Use this after a code change to check that a local app still loads cleanly. Open it in an ephemeral Space so test sign-ins and storage never touch the user's real sessions. The <code>orbweave-qa</code> <a href="/docs/agents/skills/#sub-skills">sub-skill</a> teaches this loop to the agent.</p>
+<ol class="steps">
+<li>Create or pick an ephemeral Space and open <code>http://localhost:3000</code>.</li>
+<li>Read console errors and uncaught exceptions, then failed requests with status 400 to 599.</li>
+<li>Screenshot each route to a file path (about 20 tokens each) and look only at the ones that matter.</li>
+<li>Run an accessibility audit and read the compact violation list.</li>
+</ol>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave space create qa --ephemeral
+$ orbweave open http://localhost:3000 --space qa --bg
+t9 "Acme Dev"
+$ orbweave console read --tab t9 --levels error
+error 12:04:11 TypeError: Cannot read properties of undefined (reading 'id') at Cart.tsx:42 (x3)
+$ orbweave errors read --tab t9
+$ orbweave network log --tab t9 --status 400-599
+r18 GET 404 fetch localhost:3000/api/cart/items 1.2kB 31ms
+# one screenshot per route, written to files instead of returned inline
+$ for r in / /cart /checkout; do orbweave navigate "http://localhost:3000$r" --tab t9 --quiet; orbweave screenshot --tab t9 --output "shots/${r//\//_}.jpg"; done
+$ orbweave a11y audit --tab t9
+color-contrast serious 4 @e7 @e19 @e22
+image-alt critical 1 @e40</code></pre>
+<pre data-title="MCP tool calls"><code>space_create { "name": "qa", "ephemeral": true }
+tab_open { "url": "http://localhost:3000", "space": "qa" }
+console_read { "tab": "t9", "levels": ["error"] }
+errors_read { "tab": "t9" }
+network_log { "tab": "t9", "filter": {"status": [400, 599]} }
+screenshot { "tab": "t9", "format": "jpeg", "maxWidth": 1024, "output": "path" }
+a11y_audit { "tab": "t9" }</code></pre>
+<ul>
+<li>Network bodies are complete on Windows and Linux; on macOS only fetch and XHR bodies are visible. <code>capabilities</code> tells the agent which applies.</li>
+<li>Never screenshot to read text. Use <code>read</code> or <code>extract</code> for text and screenshots only for visual checks.</li>
+</ul>
+
+<h2>Record a product demo video</h2>
+<p>Use this for launch videos, docs walkthroughs and PR evidence. The clean way is to rehearse first, save the working steps, then replay them at human pace while recording, so the take has no hesitation or mistakes.</p>
+<ol class="steps">
+<li>Explore without recording until the flow works, using <code>run</code> batches.</li>
+<li>Save the successful steps as a macro with <code>macro_save</code>.</li>
+<li>Start recording with cursor, click ripples, captions and idle compression.</li>
+<li>Replay the macro with <code>demo: true</code>, adding <code>caption</code> calls at each meaningful step.</li>
+<li>Stop. The result is an MP4 path plus a poster frame and a chapter list.</li>
+</ol>
+<p>The CLI version of this flow, with sample output and the GIF take for a pull request, is in <a href="/docs/agents/recording/#a-demo-recipe-rehearse-then-record">A demo recipe: rehearse, then record</a>. Over MCP the same plan is:</p>
+<pre data-title="MCP tool calls"><code>macro_save { "name": "create-project", "steps": [ ... ] }
+record_start { "tab": "t7", "format": "mp4", "cursor": true, "ripples": true, "captions": "manual", "compressIdle": true }
+caption { "text": "Create a project in two clicks" }
+macro_run { "name": "create-project", "tab": "t7", "demo": true, "params": {"name": "Launch site"} }
+record_stop { "id": "r2" }</code></pre>
+<ul>
+<li>Frames come from the tab's own snapshot loop, so a hidden agent tab records without screen recording permission and nothing outside the page is captured. MP4 uses OS encoders.</li>
+<li>Password fields are masked and frames are excluded while a secret field is focused. Record demos on synthetic data, never a real account.</li>
+<li>Idle compression cuts the agent's thinking pauses, so a long session becomes a short video with no editing.</li>
+</ul>
+
+<h2>Monitor a page for changes with a watcher</h2>
+<p>Use this for "tell me when" tasks: a deploy status turns green, a price drops, a ticket appears, an export finishes. A <a href="/docs/agents/tools/#watchers">watcher</a> runs inside the browser, survives restarts and shows up in the UI, so the agent does not have to poll.</p>
+<ol class="steps">
+<li>Create a watcher with a target, a condition and a mode: <code>poll</code> every 15 minutes is cheapest; <code>live</code> keeps a tab with a mutation observer for instant results.</li>
+<li>Choose notifications: <code>os</code> for the user, <code>event</code> for the agent.</li>
+<li>Block on <code>events_wait</code>, or tail the event stream from a background shell command.</li>
+</ol>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave watch create --url https://shop.example.com/p/hub-7 --target css:.price@number --condition number_below --value 40 --mode poll --every 15m --notify os,event --space home
+w4
+$ orbweave events --follow --types watcher_fired
+{"type":"watcher_fired","watcher":"w4","old":44.99,"new":39.99,"url":"shop.example.com/p/hub-7"}</code></pre>
+<pre data-title="MCP tool calls"><code>watch_create {
+  "url": "https://status.example.com",
+  "target": "css:.overall-status@text",
+  "condition": "changed",
+  "mode": "live",
+  "notify": ["event", "os"],
+  "expires": "24h"
+}
+events_wait { "types": ["watcher_fired"], "timeout": 120000 }</code></pre>
+<ul>
+<li>Many MCP clients do not show server notifications to the model, so <code>events_wait</code> (a long poll, up to 120 seconds per call) is the reliable path.</li>
+<li><code>command</code> notifications only run commands the user wrote into config, never strings supplied by an agent.</li>
+<li>Delete watchers you created when the task ends, unless the user wants to keep them.</li>
+</ul>
+
+<h2>Sign in with 2FA and a human handoff</h2>
+<p>Use this when a page says you are logged out. Try reusing the user's sessions first; call <code>auth_login</code> only when needed. The agent names a credential, the browser fills it, and secrets never reach the agent.</p>
+<ol class="steps">
+<li>Call <code>auth_login</code> with <code>credential: auto</code>. It detects the login form, fills username and password, submits, and reads the next state.</li>
+<li>If the vault has a TOTP secret, the one-time code is generated and filled inside the browser.</li>
+<li>On <code>needs_2fa</code> (push or SMS), <code>captcha</code> or <code>needs_human</code>, call <code>handoff</code> (see <a href="/docs/agents/forms-sign-in/#2fa-passkeys-and-captchas-hand-over-to-a-human">handing over to a human</a>). It shows the tab to the user with a banner and blocks until the condition you set is met.</li>
+</ol>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave auth login --tab t7 --credential auto
+needs_2fa push "Approve the sign-in on your phone"
+$ orbweave handoff --tab t7 --reason 2fa --until-url "**/dashboard" --timeout 300000
+completed app.example.com/dashboard
+$ orbweave snap -i --tab t7</code></pre>
+<pre data-title="MCP tool calls"><code>auth_login { "tab": "t7", "credential": "auto", "totp": "auto" }
+# returns one of: logged_in, needs_2fa, captcha, wrong_credentials, needs_human
+handoff { "tab": "t7", "reason": "2fa", "instructions": "Approve the push on your phone", "until": {"url": "**/dashboard"}, "timeout": 300000 }</code></pre>
+<ul>
+<li>Never ask the user for a password in chat and never type one. Lookalike domains get nothing because the browser checks the credential's origin.</li>
+<li>The first use of a credential by an agent asks the user to approve it (once, for this task, or always).</li>
+<li>orbweave never solves CAPTCHAs. Stop retrying on <code>captcha</code> and hand off.</li>
+</ul>
+
+<h2>Compare prices across sites</h2>
+<p>Use this for shopping research and competitor checks. Many product pages carry JSON-LD, which answers price, currency and availability in under 200 tokens without any selector.</p>
+<pre data-title="price.yaml"><code>- tool: extract_auto
+  kind: jsonld
+  as: product
+- tool: extract
+  optional: true
+  as: fallback
+  fields:
+    name: "css:h1@text"
+    price: "css:[itemprop=price], .price@number"</code></pre>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave parallel --urls shops.txt --steps price.yaml --concurrency 6 --space home --json \
+    | jq -r '.[] | [.url, (.product.offers.price // .fallback.price)] | @tsv' | sort -t$'\t' -k2 -n
+https://shop-b.example.com/hub-7    37.50
+https://shop-a.example.com/p/hub    39.99
+https://shop-c.example.com/usb-hub  42.00</code></pre>
+<pre data-title="MCP tool calls"><code>parallel {
+  "urls": ["https://shop-a.example.com/p/hub", "https://shop-b.example.com/hub-7"],
+  "concurrency": 6,
+  "steps": [
+    {"tool": "extract_auto", "kind": "jsonld", "as": "product"},
+    {"tool": "extract", "optional": true, "as": "fallback", "fields": {"price": "css:.price@number"}}
+  ],
+  "collect": ["product", "fallback"]
+}</code></pre>
+<ul>
+<li>Use <code>--json</code> only when you parse the output, as here. Otherwise the plain text lines are shorter.</li>
+<li>The <code>@number</code> accessor strips currency symbols and separators, so sorting works in the shell.</li>
+</ul>
+
+<h2>Scrape a paginated list</h2>
+<p>Use this for search results, tables and feeds. <code>extract</code> with a <code>list</code> target and a field map is deterministic and needs no model: accessors like <code>@text</code>, <code>@href</code> and <code>@number</code> pick what you want from each item.</p>
+<pre data-title="page.yaml"><code>- tool: extract
+  as: rows
+  list: "css:.result"
+  fields:
+    title: "css:h3@text"
+    url: "css:a@href"
+    stars: "css:.stars@number"
+- tool: click
+  if: 'exists:role:link "Next"'
+  target: 'role:link "Next"'</code></pre>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave open "https://directory.example.com/search?q=rust" --bg
+t7 "Search · Example Directory"
+# run the page steps until there is no Next link, appending rows to a file
+$ for i in $(seq 1 20); do orbweave run page.yaml --tab t7 --json &gt;&gt; rows.ndjson || break; orbweave find 'role:link "Next"' --tab t7 &gt;/dev/null || break; done
+# infinite scroll instead of pages: one call loads everything, then extract once
+$ orbweave scroll --tab t7 --until end --max 30
+$ orbweave extract --tab t7 --list css:.result --fields @fields.json</code></pre>
+<pre data-title="MCP tool calls"><code>run {
+  "tab": "t7",
+  "steps": [
+    {"tool": "extract", "as": "rows", "list": "css:.result", "fields": {"title": "css:h3@text", "url": "css:a@href"}},
+    {"tool": "click", "if": "exists:role:link \"Next\"", "target": "role:link \"Next\""}
+  ],
+  "return": "each"
+}</code></pre>
+<ul>
+<li>If the list is backed by a JSON endpoint, <code>api_discover</code> plus <code>fetch</code> with a JSON path beats both pagination and scrolling.</li>
+<li><code>scroll</code> with <code>until: end</code> never returns the content itself; follow it with one <code>extract</code>.</li>
+<li>Repeated items in snapshots collapse after the first five, so do not snapshot a list to read it.</li>
+</ul>
+
+<h2>Run orbweave in Docker and in CI</h2>
+<p>Use this to test a web app in a pipeline or give a remote agent its own browser. The Docker image runs Linux headless with WebKitGTK and exposes the HTTP and MCP endpoints with a bearer token. On a CI runner you can also skip Docker and run orbweave directly, which keeps <code>localhost</code> simple. Images and packages ship with the first release.</p>
+<pre data-lang="sh" data-title="Terminal"><code># the host binds loopback only; the token comes from the environment
+$ export ORBWEAVE_TOKEN="$(openssl rand -hex 32)"
+$ docker run -d --name ow --init --shm-size=512m --add-host=host.docker.internal:host-gateway -p 127.0.0.1:7777:7777 -e ORBWEAVE_TOKEN pulkitxm/orbweave serve --headless --listen 0.0.0.0:7777 --auth token-env:ORBWEAVE_TOKEN
+$ printf '%s' "$ORBWEAVE_TOKEN" &gt; token &amp;&amp; chmod 600 token
+# the container reaches your dev server on the host through host.docker.internal
+$ orbweave --remote http://127.0.0.1:7777 --token-file token open http://host.docker.internal:3000 --bg
+t1 "Acme Dev"</code></pre>
+<p>For a complete GitHub Actions workflow, see <a href="/docs/agents/headless/#ci-with-github-actions">CI with GitHub Actions</a>. To point an MCP client at the container:</p>
+<pre data-title="MCP client config (HTTP)"><code>{
+  "type": "http",
+  "url": "http://127.0.0.1:7777/mcp",
+  "headers": { "Authorization": "Bearer ${ORBWEAVE_TOKEN}" }
+}</code></pre>
+<ul>
+<li>Never bake a token or a session bundle into an image layer. Generate the token at start time.</li>
+<li>CI containers have no user sessions. Use synthetic test accounts, never real ones.</li>
+<li>For an exposed, non-loopback bind, put the endpoint behind an SSH tunnel, a tailnet or a TLS-terminating proxy. See <a href="/docs/agents/headless/#remote-instances-over-http">remote instances</a>.</li>
+</ul>
+
+<h2>Let the agent use the tab you are looking at</h2>
+<p>Use this when the user says "look at this page" or "finish this for me". Agents never type into a visible user tab. <code>tab_clone</code> copies the URL, back and forward history, and optionally <code>sessionStorage</code> and scroll position into a new background agent tab, so the user's tab is never touched. More in <a href="/docs/agents/background-tabs/#using-the-tab-you-are-looking-at-tab-clone">using the tab you are looking at</a>.</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave tabs list --scope user
+t3 [user] "Order #1042 · Acme Store" shop.example.com/orders/1042
+$ orbweave tab clone t3 --session-storage --scroll
+t11 "Order #1042 · Acme Store"
+$ orbweave find "Download receipt" --tab t11
+@e9 link "Download receipt"</code></pre>
+<pre data-title="MCP tool calls"><code>tabs_list { "scope": "user" }
+tab_clone { "tab": "t3", "sessionStorage": true, "scroll": true }
+find { "tab": "t11", "query": "Download receipt" }</code></pre>
+<ul>
+<li>Copying <code>sessionStorage</code> needs read permission on the user's tab. It matters on sites that keep the sign-in there.</li>
+<li>The user can also hand a tab over from its context menu, which gives the agent a lease and an event to pick up.</li>
+</ul>
+
+<h2>Test a destructive flow on a forked session</h2>
+<p>Use this before "delete", "reset" or bulk-edit flows, or when parallel agents must not share browser state. <code>session_fork</code> (see <a href="/docs/agents/parallel/#isolation-shared-forked-or-ephemeral">isolation choices</a>) creates an ephemeral Space with a copy of a Space's cookies and storage for the listed origins. The agent can sign out, clear data or break things without affecting the user's browser.</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave session fork work --origins app.example.com
+s_eph4
+$ orbweave open https://app.example.com/settings/danger --space s_eph4 --bg
+t12 "Danger zone · Acme"
+$ orbweave click 'role:button "Delete workspace"' --tab t12
+approval_required: Delete workspace on app.example.com (approval a7); try approval_wait id=a7</code></pre>
+<pre data-title="MCP tool calls"><code>session_fork { "space": "work", "origins": ["app.example.com"], "ephemeral": true }
+tab_open { "url": "https://app.example.com/settings/danger", "space": "s_eph4" }
+act { "tab": "t12", "action": "click", "target": "role:button \"Delete workspace\"" }
+approval_wait { "id": "a7" }</code></pre>
+<div class="callout warn">
+<p>A forked session isolates the browser, not the account. The server still sees the same user, so deleting data in a fork deletes it for real. Use a staging account or synthetic data for destructive tests.</p>
+</div>
+<ul>
+<li>Sensitive verbs (delete, transfer, publish, merge, purchase) return <code>approval_required</code>. Wait for the user's answer; do not try another path around a denial.</li>
+<li>Logout clicks are blocked in non-ephemeral Spaces unless approved, because shared cookies mean an agent logout would log the user out too.</li>
+</ul>
+
+<h2>Choosing the cheapest path</h2>
+<table>
+<thead><tr><th>Task shape</th><th>Cheapest call</th><th>Avoid</th></tr></thead>
+<tbody>
+<tr><td>Read one page</td><td><code>read</code> (markdown)</td><td>open, snapshot, screenshot</td></tr>
+<tr><td>Click one known thing</td><td><code>find</code> then <code>click</code></td><td>full snapshot to locate it</td></tr>
+<tr><td>Known sequence of steps</td><td><code>run</code></td><td>one call per step</td></tr>
+<tr><td>Same steps on many pages</td><td><code>parallel</code></td><td>looping over tabs one call at a time</td></tr>
+<tr><td>Data behind a UI</td><td><code>api_discover</code> plus <code>fetch</code></td><td>scrolling and extracting</td></tr>
+<tr><td>Wait for something later</td><td><code>watch_create</code> plus <code>events_wait</code></td><td>sleeping and re-reading</td></tr>
+<tr><td>CAPTCHA, 2FA, unsure</td><td><code>handoff</code> or <code>ask_human</code></td><td>guessing or retrying</td></tr>
+</tbody>
+</table>
+
+<h2>Related</h2>
+<div class="cards">
+<a class="card" href="/docs/agents/tools/"><b>Tool reference</b><span>Every tool, its params, returns and CLI form.</span></a>
+<a class="card" href="/docs/agents/cli/"><b>CLI</b><span>Grammar, flags, output formats and exit codes.</span></a>
+<a class="card" href="/docs/agents/mcp/"><b>MCP server</b><span>Transports, profiles, packs and resources.</span></a>
+<a class="card" href="/docs/agents/parallel/"><b>Parallel tabs</b><span>Concurrency, batching and isolation choices.</span></a>
+<a class="card" href="/docs/agents/forms-sign-in/"><b>Forms and sign-in</b><span>Field maps, the vault, 2FA and handoff.</span></a>
+<a class="card" href="/docs/agents/recording/"><b>Demo recording</b><span>MP4 and GIF with cursor, ripples and captions.</span></a>
+<a class="card" href="/docs/agents/headless/"><b>Headless and CI</b><span>Containers, VMs and remote instances.</span></a>
+<a class="card" href="/docs/agents/safety/"><b>Safety</b><span>Permissions, approvals, kill switch and audit log.</span></a>
+</div>

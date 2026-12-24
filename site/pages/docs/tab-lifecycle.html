@@ -1,0 +1,116 @@
+title: Tab lifecycle: sleep and archive
+description: How orbweave keeps memory low: tabs move between lazy, awake, asleep and archived, sleeping after 15 minutes and archiving Today tabs after 12 hours.
+status: planned
+---
+<p>Every open web page costs memory, usually in its own engine process. A browser that keeps fifty tabs fully alive is a browser that uses gigabytes. orbweave treats a tab as data first and a live page second: the sidebar entry, URL, title and history are cheap and always there, while the live web view is created only when it is useful and released when it is not.</p>
+<p>A tab is always in one of four states.</p>
+
+<h2>The four states</h2>
+<table>
+<thead><tr><th>State</th><th>What exists</th><th>Looks like</th><th>How it gets here</th></tr></thead>
+<tbody>
+<tr><td><strong>Lazy</strong></td><td>The record only: URL, title, favicon, saved history. No web view yet</td><td>Normal, until you click it</td><td>Restored at launch, or opened in the background and never shown</td></tr>
+<tr><td><strong>Awake</strong></td><td>A live web view with the page loaded and running</td><td>Normal</td><td>You select it, an agent uses it, or it is warmed after launch</td></tr>
+<tr><td><strong>Asleep</strong></td><td>The record plus a state snapshot and a thumbnail. The web view is gone and its memory returned</td><td>Dimmed favicon, last snapshot on hover</td><td>Unused for the sleep timeout, or over the awake limit, or you chose Sleep</td></tr>
+<tr><td><strong>Archived</strong></td><td>A record in the archive, out of the sidebar, searchable from the command bar</td><td>Not in the sidebar</td><td>A Today tab unused for the archive timeout, or closed with <kbd>Cmd+W</kbd> (<kbd>Ctrl+W</kbd>)</td></tr>
+</tbody>
+</table>
+<p>Lazy and asleep tabs wake when you select them: orbweave creates a web view in the tab's Space store, restores the saved state, and loads the page. Pinned tabs return to their current URL, not their pinned one, unless you reset them.</p>
+
+<h2>Defaults</h2>
+<table>
+<thead><tr><th>Setting</th><th>Default</th><th>Key</th></tr></thead>
+<tbody>
+<tr><td>Tab sleeping</td><td>On</td><td><code>tabs.sleep_enabled</code></td></tr>
+<tr><td>Sleep a hidden tab after</td><td>15 minutes</td><td><code>tabs.sleep_after_minutes</code></td></tr>
+<tr><td>Maximum awake tabs</td><td>10</td><td><code>tabs.max_awake_tabs</code></td></tr>
+<tr><td>Never sleep tabs playing audio</td><td>On</td><td><code>tabs.never_sleep_audible</code></td></tr>
+<tr><td>Never sleep pinned tabs</td><td>Off</td><td><code>tabs.never_sleep_pinned</code></td></tr>
+<tr><td>Auto-archive Today tabs</td><td>On</td><td><code>tabs.archive_enabled</code></td></tr>
+<tr><td>Archive Today tabs unused for</td><td>12 hours</td><td><code>tabs.archive_after_hours</code></td></tr>
+<tr><td>Keep the archive for</td><td>30 days</td><td><code>tabs.archive_keep_days</code></td></tr>
+<tr><td>Lazy restore at launch</td><td>On</td><td><code>tabs.lazy_restore</code></td></tr>
+</tbody>
+</table>
+<p>The sleep timer starts when a tab is hidden and resets whenever you look at it. When more than 10 tabs are awake, the tab that has been hidden longest goes to sleep first. Auto-archive can be turned off, and the timeout can be set per Space: 12 hours, 24 hours, 7 days, 30 days or never.</p>
+
+<h2>Tabs that never sleep</h2>
+<p>Some tabs are doing something you would notice losing. orbweave never puts these to sleep on a timer or for the awake limit:</p>
+<ul>
+<li>Tabs that are visible: the selected tab, every pane of a split, an open peek.</li>
+<li>Tabs playing audio or video, including muted ones, and for a minute after they stop.</li>
+<li>Tabs using the camera, microphone, screen sharing or location.</li>
+<li>Tabs with unsaved form input: text you typed into a field or editor and have not submitted.</li>
+<li>Tabs owned by an agent that is working in them. An idle agent releases its tabs after 10 minutes, so a forgotten agent cannot pin memory forever.</li>
+<li>Tabs that are loading, downloading, recording, in fullscreen or picture-in-picture, or have developer tools open.</li>
+<li>Tabs in an ephemeral Space, since sleeping would throw away the only copy of their state.</li>
+</ul>
+<p>You can add your own exceptions: right-click a tab and choose <strong>Keep awake</strong>, or add URL patterns in Settings (for example <code>meet.example.com/*</code>). An explicit <strong>Sleep</strong> from you overrides activity exceptions like audio, but never visibility or agent ownership.</p>
+<p>Under memory pressure from the OS, orbweave sleeps one eligible tab at a time, rechecks a few seconds later, and repeats while pressure lasts. Sleeping a batch at once overshoots and loses tabs you wanted.</p>
+
+<h2>What sleeping does on each OS</h2>
+<p>"Asleep" means the web view is destroyed and its process memory returned, after saving enough state to bring the page back where you left it.</p>
+<table>
+<thead><tr><th>OS</th><th>Saved before sleeping</th><th>Extra tier</th></tr></thead>
+<tbody>
+<tr><td>macOS</td><td>WKWebView's <code>interactionState</code> (back and forward list and current entry), scroll position, non-password form values, and a thumbnail from <code>takeSnapshot</code></td><td>Hidden tabs are throttled by WebKit, and media in them is suspended</td></tr>
+<tr><td>Windows</td><td>orbweave's own back list and current URL, scroll position, form values, and a thumbnail from <code>CapturePreview</code></td><td>Before sleeping, a hidden tab is first frozen with WebView2's <code>TrySuspend</code>: no script or timers run, but the page stays in memory and resumes instantly. Long-hidden tabs are then fully slept</td></tr>
+<tr><td>Linux</td><td>WebKitGTK's serialized session state, scroll position, form values, and a thumbnail from <code>webkit_web_view_get_snapshot</code></td><td>Hidden tabs are throttled by WebKit</td></tr>
+</tbody>
+</table>
+<p>On wake, the page reloads from the network or cache with its history intact, then scroll and form values are put back once the document is ready. Pages that keep state only in JavaScript memory (an unsent chat draft in a single-page app, for example) can lose that state, which is exactly why tabs with unsaved input never sleep.</p>
+<p>Agent tabs never enter the freeze tier, and any agent call on a sleeping tab wakes it first. The response says <code>woke: true</code> so the agent knows the page reloaded and old element refs are gone.</p>
+
+<h2>Lazy restore at launch</h2>
+<p>When orbweave starts, every tab begins lazy. Only the selected tab of each visible Space is loaded. A few nearby tabs are then warmed in the background, at most three loading at once and never while you are navigating, so startup is designed to stay fast with hundreds of tabs (v1 target: at most 30 ms extra for 500 restored tabs).</p>
+
+<h2>Archive and restore</h2>
+<p>The archive holds tabs that left the sidebar: Today tabs that timed out, tabs you closed, and agent task groups that finished. Each entry keeps the URL, title, favicon, Space and time. Find archived tabs in the command bar (they appear with an archive mark) or in the Library, and press Enter to restore one to the Space it came from. <kbd>Cmd+Shift+T</kbd> (<kbd>Ctrl+Shift+T</kbd>) restores the most recently closed tab.</p>
+<p>Entries are kept for 30 days by default, then removed. Archiving never touches pinned tabs. Clear Today (<kbd>Cmd+Shift+K</kbd>, <kbd>Ctrl+Shift+K</kbd>) archives every Today tab in the current Space in one step.</p>
+
+<h2>Why it matters for memory</h2>
+<p>On system web engines each tab typically has its own content process, and every process carries a fixed cost on top of the page itself. A sleeping tab is targeted to cost about 0.5 MB, mostly its thumbnail and saved state. That is a v1 target, not a measurement. Ten awake tabs and forty asleep is a very different machine from fifty awake, and most people cannot tell which of their tabs are which. The <a href="/docs/performance/">performance</a> page lists the memory targets the benchmark suite will hold orbweave to.</p>
+
+<h2>Prior art</h2>
+<p>The eligibility rules and pacing follow the lessons of browsers that have done this for years. Chromium's tab discarding keeps a long list of reasons a tab must not be discarded (audio, capture, unsaved forms and more). Ladybird's discarder runs a slow ticker only while some tab is hidden and discards one tab at a time. DuckDuckGo's macOS browser, also built on WKWebView, saves the history blob, destroys the web view, and lets the page veto suspension when it has unsaved input. orbweave combines these, adds agent ownership as a blocker, and uses shorter timeouts because system engine tabs wake quickly from saved state.</p>
+
+<h2>Settings and CLI controls</h2>
+<pre data-lang="sh" data-title="Terminal"><code># change the sleep timeout and awake limit
+$ orbweave settings set tabs.sleep_after_minutes 30
+$ orbweave settings set tabs.max_awake_tabs 6
+
+# archive Today tabs after a day in the Work Space only
+$ orbweave space set work --archive-after 24h
+
+# sleep, wake and keep awake
+$ orbweave tab sleep t9
+$ orbweave tab wake t9
+$ orbweave tab keep_awake t4 on
+
+# see lifecycle state for every tab
+$ orbweave tabs list --fields id,state,title
+t3   awake   "Inbox · Mail"
+t9   asleep  "Release notes"
+t14  lazy    "Docs · Example"
+
+# search and restore the archive
+$ orbweave archive search invoice
+$ orbweave archive restore a31</code></pre>
+<table>
+<thead><tr><th>Action</th><th>CLI</th><th>MCP tool</th></tr></thead>
+<tbody>
+<tr><td>Sleep or wake a tab</td><td><code>orbweave tab sleep t9</code>, <code>orbweave tab wake t9</code></td><td><code>tab_sleep</code>, <code>tab_wake</code></td></tr>
+<tr><td>Archive a tab</td><td><code>orbweave tab archive t9</code></td><td><code>tab_archive</code></td></tr>
+<tr><td>Search the archive</td><td><code>orbweave archive search invoice</code></td><td><code>archive_search</code></td></tr>
+<tr><td>Restore from the archive</td><td><code>orbweave archive restore a31</code></td><td><code>archive_restore</code></td></tr>
+<tr><td>Read or change a setting</td><td><code>orbweave settings get tabs</code>, <code>orbweave settings set ...</code></td><td><code>settings_get</code>, <code>settings_set</code></td></tr>
+</tbody>
+</table>
+<p>Changing settings is an Admin command, so agents can read lifecycle settings but not change them.</p>
+
+<h2>Related</h2>
+<div class="cards">
+<a class="card" href="/docs/performance/"><b>Performance</b><span>Memory and speed targets, and how they are measured.</span></a>
+<a class="card" href="/docs/sidebar/"><b>Sidebar</b><span>Pinned and Today sections, and Clear Today.</span></a>
+<a class="card" href="/docs/agents/background-tabs/"><b>Background tabs</b><span>How agent tabs interact with sleep.</span></a>
+</div>

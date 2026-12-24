@@ -1,0 +1,160 @@
+title: Browser automation CLI for agents
+description: Drive a real, logged-in browser from the shell with the orbweave CLI: command grammar, global flags, plain text and JSON output, exit codes, piping and examples.
+status: building
+---
+<p>The CLI is the cheapest way for an agent with a shell to drive orbweave. There are no tool schemas sitting in the context window, output is terse plain text, and the shell gives you <code>&amp;&amp;</code>, loops, files and pipes for free. Every CLI command is the same registry command an MCP client calls, with the same parameters, defaults and errors.</p>
+
+<div class="callout"><p>orbweave is in development. This page documents the designed CLI; nothing here runs yet. Output samples show the documented formats, not captured results.</p></div>
+
+<h2>How the CLI reaches the browser</h2>
+<p><code>orbweave &lt;command&gt;</code> is a small client. It reads <a href="/docs/agents/http-api/#endpoint-discovery"><code>endpoint.json</code></a> in the data directory to find the running browser's local socket (a Unix domain socket on macOS and Linux, a named pipe on Windows), sends one command as JSON-RPC, prints the result and exits. If the browser is not running it launches it in agent-only mode, detached from your terminal so it outlives the shell, and waits for it to be ready. Pass <code>--no-launch</code> to fail instead.</p>
+<p>Because each call is a fresh process, state that must last between calls lives in the browser and is named by handles: tab ids such as <code>t7</code>, snapshot ids such as <code>s41</code>, element refs such as <code>@e12</code>, and recording ids. The browser also remembers the agent's current tab, so after <code>orbweave open</code> later commands can omit <code>--tab</code>.</p>
+
+<h2>Command grammar</h2>
+<pre data-lang="sh" data-title="Grammar"><code>orbweave [global flags] &lt;command words&gt; [positionals] [--flag value | --flag=value | --bool | --no-bool] [--params &lt;json|@file|-&gt;]</code></pre>
+<ul>
+  <li><strong>Command words</strong> are the registry id split on dots. MCP tool <code>tab_open</code> and registry id <code>tab.open</code> are <code>orbweave tab open</code>. A partial path such as <code>orbweave tab</code> lists the commands in that group.</li>
+  <li><strong>Short forms</strong> exist for the commands agents use most: <code>open</code> (tab open), <code>snap</code> (snapshot), <code>close</code> (tab close), <code>tabs</code> (tabs list), <code>ask</code> (ask human), and <code>events</code>. Actions such as <code>click</code>, <code>fill</code> and <code>press</code> are their own commands too, and the core profile's combined <code>act</code> tool has the CLI form <code>orbweave act click @e14</code>.</li>
+  <li><strong>Flags</strong> are parameter names in kebab case: <code>maxChars</code> is <code>--max-chars</code>, <code>fullPage</code> is <code>--full-page</code>. Booleans accept <code>--x</code>, <code>--no-x</code> or <code>--x=true</code>. Arrays repeat the flag: <code>--url a --url b</code>.</li>
+  <li><strong>Objects</strong> take a JSON literal, <code>@file.json</code>, or <code>-</code> for stdin. <code>--params</code> merges a whole argument object, which is handy when an agent already has MCP arguments.</li>
+  <li><strong><a href="/docs/agents/tools/#targets">Targets</a></strong> are one string: <code>@e12</code>, <code>role:button "Save"</code>, <code>label:Email</code>, <code>text:"Sign in"</code>, <code>placeholder:Search</code>, <code>testid:submit</code>, <code>css:form input[type=password]</code> or <code>xy:420,318</code>, optionally with <code>&gt;&gt; nth=2</code> or <code>within @e5</code>.</li>
+  <li><strong>Typos</strong> get "did you mean" suggestions for commands, flags and enum values.</li>
+</ul>
+
+<h2>Global flags</h2>
+<table>
+  <thead><tr><th>Flag</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td><code>--tab t7</code></td><td>Tab to act on. Default: the agent's current tab.</td></tr>
+    <tr><td><code>--space work</code></td><td>Space by name or id, for commands that open tabs or read pages.</td></tr>
+    <tr><td><code>--json</code></td><td>Print the structured result as one JSON value instead of plain text.</td></tr>
+    <tr><td><code>--timeout 8000</code></td><td>Timeout in milliseconds. Defaults are 5000 for actions and 15000 for navigation.</td></tr>
+    <tr><td><code>--no-launch</code></td><td>Do not start the browser if it is not running; exit with code 3.</td></tr>
+    <tr><td><code>--agent name</code></td><td>Agent identity for this call, shown in the sidebar and the audit log. Also read from <code>ORBWEAVE_AGENT</code>.</td></tr>
+    <tr><td><code>--instance work</code></td><td>Talk to a named instance with its own data directory.</td></tr>
+    <tr><td><code>--remote URL --token-file PATH</code></td><td>Talk to a remote or containerised instance over HTTP. See <a href="/docs/agents/headless/#remote-instances-over-http">remote instances</a>.</td></tr>
+    <tr><td><code>-h</code>, <code>--help</code></td><td>Help generated from the registry, with examples.</td></tr>
+  </tbody>
+</table>
+
+<h2>Output: plain text first, JSON when you parse</h2>
+<p>Plain text is the default because it is the cheapest thing for a model to read. Each command prints <a href="/docs/agents/snapshots/#the-snapshot-text-format">the documented compact form</a>: a tab line, a snapshot, a diff, or an action envelope.</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave open https://linear.app/acme --space work
+t7 "Inbox · Linear"
+$ orbweave find "New issue"
+@e14 button "New issue"
+$ orbweave click @e14
+ok click @e14 native 41ms settle 180ms
+diff t7 s2-&gt;s3 (+3 ~0 -0)
++ dialog "New issue" @e88
++   textbox "Title" @e89 focused
++   button "Create issue" @e90 disabled</code></pre>
+<p>Pass <code>--json</code> when a script parses the result. You get the same object an MCP client receives as structured content.</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave tabs --json | jq -r '.tabs[] | select(.owner == "mine") | .id'
+t7
+t9</code></pre>
+<p>Images and recordings are never printed as bytes. They are written to <code>--output &lt;path&gt;</code> or a generated file name, and the path is printed. Progress for long commands goes to stderr, so stdout stays clean for pipes.</p>
+
+<h2>Exit codes</h2>
+<table>
+  <thead><tr><th>Code</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td><code>0</code></td><td>Success.</td></tr>
+    <tr><td><code>1</code></td><td>Command error. The message carries an error code such as <code>not_found</code> or <code>timeout</code> and a hint naming the next command.</td></tr>
+    <tr><td><code>2</code></td><td>Usage error: unknown command or flag, invalid value.</td></tr>
+    <tr><td><code>3</code></td><td>Browser not running and <code>--no-launch</code> was given.</td></tr>
+    <tr><td><code>4</code></td><td>Permission denied or approval rejected (<code>denied_by_policy</code>, a denied approval, <code>killed_by_user</code>).</td></tr>
+    <tr><td><code>5</code></td><td>Timeout.</td></tr>
+    <tr><td><code>130</code></td><td>Interrupted with Ctrl-C. The browser cancels everything that call had in flight.</td></tr>
+  </tbody>
+</table>
+<p>Errors print on stderr in one line, code first, then the hint:</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave click role:button "Export"
+not_actionable: covered by @e88 dialog "We use cookies"; try dismiss_overlays</code></pre>
+<p>See the <a href="/docs/agents/tools/">tool reference</a> for the full error code table.</p>
+
+<h2>Piping and composition</h2>
+<p>The shell is the CLI's superpower. A few patterns cover most needs:</p>
+<pre data-lang="sh" data-title="Terminal"><code># chain dependent steps; stop at the first failure
+$ orbweave fill label:Title "Crash on resume" &amp;&amp; orbweave press Enter
+
+# loop over a file of URLs and save markdown per page
+$ while read -r url; do orbweave read "$url" --max 3000 &gt; "pages/$(basename "$url").md"; done &lt; urls.txt
+
+# but prefer one parallel call to a shell loop when steps are the same
+$ orbweave parallel --urls urls.txt --steps extract.yaml --concurrency 6 &gt; results.txt
+
+# capture a tab id for later calls
+$ TAB=$(orbweave open https://app.example.com --bg --json | jq -r .tab)
+$ orbweave snap -i --tab "$TAB"
+
+# tail events in the background while the agent works
+$ orbweave events --follow --types watcher_fired,approval_requested --json &gt;&gt; events.ndjson</code></pre>
+<div class="callout tip"><p>A shell loop of <code>read</code> calls costs one process start per page and runs pages one after another. <code>parallel</code> runs them in background tabs at the same time and returns one line per page. Use loops only when each step depends on the last.</p></div>
+
+<h2>Examples for common tasks</h2>
+<h3>Read a page with your login</h3>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave read https://news.ycombinator.com --max 3000
+$ orbweave read https://app.example.com/report --space work --mode extract --schema @report.schema.json</code></pre>
+<h3>Look at what can be clicked</h3>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave snap -i
+$ orbweave snap --mode outline
+$ orbweave snapshot --within @e10 --max-tokens 800</code></pre>
+<h3>Act on the page</h3>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave click "role:button \"Save\""
+$ orbweave fill label:Email ada@example.com
+$ orbweave select label:Country --labels India
+$ orbweave press "Meta+A"
+$ orbweave upload "testid:avatar-drop" --files ./avatar.png
+$ orbweave scroll --until end --max 20</code></pre>
+<h3>Forms and sign-in</h3>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave form describe
+$ orbweave form fill --values @signup.json --submit
+$ orbweave auth login --credential auto</code></pre>
+<h3>Batches and many tabs</h3>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave run steps.yaml --tab t7
+$ orbweave parallel --urls urls.txt --steps extract.yaml --concurrency 6</code></pre>
+<pre data-title="steps.yaml"><code>- tool: fill
+  target: label:Email
+  value: ada@example.com
+- tool: vault_fill
+  target: label:Password
+  credential: acme
+- tool: click
+  target: role:button "Sign in"
+- tool: wait_for
+  url: "**/dashboard"</code></pre>
+<h3>Screenshots, recordings and downloads</h3>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave screenshot --target @e12 --max-width 1024 --output button.jpg
+$ orbweave record start --gif
+$ orbweave record stop
+$ orbweave download wait --match "*.csv"</code></pre>
+<h3>Ask a human</h3>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave ask "Which workspace should I export from?" --options Acme --options Globex
+$ orbweave handoff --reason captcha</code></pre>
+
+<h2>Help and discovery</h2>
+<p>Help text is generated from the registry, so it always matches the code. <code>orbweave --help</code> lists command groups; <code>orbweave tab open --help</code> shows parameters with types, defaults and ranges, plus examples. <code>orbweave help &lt;tool&gt;</code> prints the one-paragraph usage an agent without the skill can read, and <code>orbweave capabilities</code> says which features work on this OS and engine.</p>
+
+<h2>Shell completions</h2>
+<p>Completions are generated for bash, zsh, fish and PowerShell. They call back into orbweave for live values, so tab ids complete when the browser is running and are skipped silently when it is not.</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave completions bash &gt; ~/.local/share/bash-completion/completions/orbweave
+$ orbweave completions zsh &gt; "${fpath[1]}/_orbweave"
+$ orbweave completions fish &gt; ~/.config/fish/completions/orbweave.fish
+$ orbweave completions pwsh &gt;&gt; $PROFILE</code></pre>
+
+<h2>Why agents with a shell should prefer the CLI</h2>
+<ul>
+  <li><strong>No schema tax.</strong> An MCP server's tool list is resent in the context on every turn unless the client defers it. The CLI costs nothing until the agent runs a command.</li>
+  <li><strong>Terse output.</strong> A click prints one envelope line and a diff, not a full page dump.</li>
+  <li><strong>Composition.</strong> Files, loops, <code>jq</code> and <code>&amp;&amp;</code> replace whole classes of tool calls.</li>
+  <li><strong>Same power.</strong> Parity is enforced, so nothing is MCP-only.</li>
+</ul>
+
+<h2>Related</h2>
+<div class="cards">
+  <a class="card" href="/docs/agents/tools/"><b>Tool reference</b><span>Every command with its CLI form.</span></a>
+  <a class="card" href="/docs/agents/snapshots/"><b>Snapshots</b><span>The text formats the CLI prints.</span></a>
+  <a class="card" href="/docs/agents/recipes/"><b>Recipes</b><span>Full CLI flows for real tasks.</span></a>
+  <a class="card" href="/docs/agents/mcp/"><b>MCP server</b><span>The same commands as tools.</span></a>
+</div>

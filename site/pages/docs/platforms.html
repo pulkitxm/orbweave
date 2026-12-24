@@ -1,0 +1,136 @@
+title: Supported platforms: macOS, Windows, Linux
+description: orbweave on macOS 26+, Windows 11 and Linux with GTK 4 and WebKitGTK 6.0: requirements, engine APIs, keychains, and a feature parity table with known gaps.
+---
+<p>orbweave runs on the web engine each operating system ships, so each platform is a little different under the hood. The core, the command registry and the agent tools are the same everywhere; this page covers what differs, what each OS needs, and where features are not yet equal.</p>
+
+<div class="callout"><p>orbweave is in development and nothing is released. macOS is being built first; Windows and Linux follow on the same platform interface. Requirements may still change before the first release.</p></div>
+
+<h2>Requirements at a glance</h2>
+<table>
+<thead><tr><th></th><th>macOS</th><th>Windows</th><th>Linux</th></tr></thead>
+<tbody>
+<tr><td>OS</td><td>macOS 26 or newer</td><td>Windows 11</td><td>GTK 4 and WebKitGTK 6.0 (Ubuntu 24.04 or newer class distros)</td></tr>
+<tr><td>CPU</td><td>Apple silicon and Intel (universal binary)</td><td>x64 and arm64</td><td>x86_64 and aarch64</td></tr>
+<tr><td>Engine</td><td>WKWebView (system WebKit)</td><td>WebView2 (Chromium, Evergreen runtime)</td><td>WebKitGTK 6.0</td></tr>
+<tr><td>Secrets</td><td>Keychain</td><td>Credential Manager and DPAPI</td><td>Secret Service over D-Bus</td></tr>
+<tr><td>Backup encryption</td><td>Apple Encrypted Archive</td><td>CNG AES-GCM</td><td>libgcrypt AES-256-GCM</td></tr>
+<tr><td>Video recording</td><td>AVFoundation</td><td>Windows.Graphics.Capture and Media Foundation</td><td>GStreamer</td></tr>
+</tbody>
+</table>
+<p>Only recent OS versions are supported. That keeps the test matrix small and lets orbweave use the newest engine APIs without fallbacks for every older release.</p>
+
+<h2>macOS</h2>
+<p>orbweave on macOS is an AppKit app that hosts WKWebView directly through the objc2 bindings. It ships as a universal app for Apple silicon and Intel.</p>
+<h3>WebKit APIs used</h3>
+<table>
+<thead><tr><th>Feature</th><th>API</th></tr></thead>
+<tbody>
+<tr><td>Spaces</td><td><code>WKWebsiteDataStore dataStoreForIdentifier:</code>, one persistent store per Space. The same identifier returns the same store, so agent tabs share your logins live.</td></tr>
+<tr><td>Private Spaces</td><td><code>WKWebsiteDataStore nonPersistentDataStore</code></td></tr>
+<tr><td>Agent world</td><td><code>WKContentWorld worldWithName:</code>, <code>WKUserScript</code> at document start in all frames, <code>addScriptMessageHandlerWithReply:contentWorld:name:</code></td></tr>
+<tr><td>Agent calls</td><td><code>callAsyncJavaScript:arguments:inFrame:inContentWorld:</code>, which awaits promises</td></tr>
+<tr><td>Chrome UI</td><td><code>WKURLSchemeHandler</code> for the <code>orbweave://</code> scheme</td></tr>
+<tr><td>Screenshots and PDF</td><td><code>takeSnapshotWithConfiguration:</code> (works for hidden views), <code>createPDFWithConfiguration:</code></td></tr>
+<tr><td>Sleeping tabs</td><td><code>interactionState</code> to save and restore history</td></tr>
+<tr><td>Cookies</td><td><code>WKHTTPCookieStore</code> with native <code>NSHTTPCookie</code> objects, so domain cookies keep their scope</td></tr>
+<tr><td>Downloads, dialogs, permissions</td><td><code>WKDownload</code>, <code>WKUIDelegate</code> panels, <code>WKNavigationDelegate</code></td></tr>
+<tr><td>Native input</td><td><code>NSEvent</code> mouse and key events sent to the web view, which pages see as trusted</td></tr>
+<tr><td>Website data export</td><td><code>fetchDataOfTypes:</code> and <code>restoreData:</code> (macOS 26)</td></tr>
+</tbody>
+</table>
+<p>APIs added in macOS 27, such as content worlds that can see closed shadow roots and JS handles for stable element references, are used when present and skipped otherwise.</p>
+<h3>Background agent tabs</h3>
+<p>WebKit throttles any page it considers hidden: <code>requestAnimationFrame</code> stops and timers drop to about once a second. Agent tabs live in a borderless host window placed far off-screen that never becomes key and ignores the mouse, with window occlusion detection turned off on each hosted web view. That keeps their pages <code>visible</code> to WebKit, with animation frames and timers at full rate, and many agent tabs can share one host. The occlusion switch is a private WebKit call, so it is checked before use and has a tested fallback (agent tabs still work, but throttled).</p>
+<h3>Keychain, archives and the rest</h3>
+<ul>
+<li><strong>Keychain</strong> (<code>SecItem*</code>) holds vault secrets and backup keys.</li>
+<li><strong>Apple Encrypted Archive</strong> seals backup bundles, with a key from the keychain or a passphrase.</li>
+<li><strong>Compression framework</strong> for local data, <strong>Security</strong> for randomness, <strong>CommonCrypto</strong> for hashing.</li>
+<li><strong>AVFoundation</strong> encodes recordings to H.264 from WebKit snapshots, so recording needs no screen-recording permission.</li>
+<li><strong>Default browser</strong> registration through <code>NSWorkspace</code>, and links from other apps through <code>application:openURLs:</code>.</li>
+</ul>
+
+<h2>Windows 11</h2>
+<p>orbweave on Windows is a Win32 app hosting WebView2 through the <code>windows</code> and <code>webview2-com</code> bindings, built with MSVC for x64 and arm64.</p>
+<h3>WebView2 runtime and profiles</h3>
+<ul>
+<li>The WebView2 Evergreen runtime ships with Windows 11. The installer runs Microsoft's bootstrapper if it is missing, and orbweave checks for a minimum runtime version at startup. The runtime updates itself with Chromium security fixes.</li>
+<li>Microsoft's loader is linked statically, so there is no extra DLL to ship.</li>
+<li>One WebView2 environment holds the whole browser, and each Space is a WebView2 profile inside it. All Spaces share one browser process while keeping cookies and storage separate. Private Spaces use in-private profiles.</li>
+<li>When a runtime update is staged, orbweave offers a restart and tells agents through an event.</li>
+</ul>
+<h3>Accelerator keys and the title bar</h3>
+<p>When a page has focus, keystrokes go to WebView2's own windows, not to the app. orbweave matches its keymap (generated from the command registry) in the controller's <code>AcceleratorKeyPressed</code> event and turns off WebView2's built-in shortcuts with <code>SetAreBrowserAcceleratorKeysEnabled(false)</code>, so Ctrl+T, Ctrl+L, Ctrl+W, find, zoom and reload are all orbweave commands that agents can call too. Single-key shortcuts are handled by a small script in the page. The title bar is custom, with native caption buttons so Windows 11 Snap Layouts keep working.</p>
+<h3>Background agent tabs and sleeping</h3>
+<ul>
+<li>Agent tabs live in their own off-screen host windows that never take focus, never show in the taskbar and never appear in Alt+Tab. The web view stays "visible" to Chromium so it renders and can be captured.</li>
+<li>Sleeping user tabs go through tiers: hidden, then a low memory target, then <code>TrySuspend</code> (script and timers frozen), then discarded after a longer idle.</li>
+<li>Promoting an agent tab into your window reparents the live web view, with no reload.</li>
+</ul>
+<h3>DevTools Protocol, in process</h3>
+<p>WebView2 exposes the Chrome DevTools Protocol to the host app through <code>CallDevToolsProtocolMethod</code>. orbweave uses it for what only it does well on Windows: trusted input without stealing focus, an isolated world for the agent runtime, full-page screenshots and the accessibility tree. It is an in-process channel; no remote debugging port is ever opened.</p>
+<h3>Credential Manager and the rest</h3>
+<ul>
+<li><strong>Credential Manager</strong> holds the vault's master key, with DPAPI for local blobs.</li>
+<li><strong>CNG</strong> provides randomness, SHA-256, HMAC, AES-256-GCM and PBKDF2.</li>
+<li><strong>Windows.Graphics.Capture</strong> and <strong>Media Foundation</strong> record agent tabs to H.264 MP4. Windows N editions need the Media Feature Pack for recording.</li>
+<li>Two executables come from one crate: a GUI executable for the browser and a console executable for the CLI and <code>orbweave mcp</code>, the same pattern VS Code uses.</li>
+</ul>
+
+<h2>Linux</h2>
+<p>orbweave on Linux is a GTK 4 app hosting WebKitGTK 6.0 through the <code>-sys</code> binding crates.</p>
+<h3>GTK 4 and WebKitGTK 6.0</h3>
+<ul>
+<li>The planned floor is WebKitGTK 2.44, GTK 4.12, GLib 2.76 and libsoup 3. That means Ubuntu 24.04 or newer, Debian 13 or newer, Fedora 40 or newer, Arch and openSUSE Tumbleweed. Exact package versions will be checked before release.</li>
+<li>Each Space is its own <code>WebKitNetworkSession</code> with separate data and cache directories, sharing one web context. Private Spaces use ephemeral sessions.</li>
+<li>The agent runtime runs in a named script world, and agent calls use <code>webkit_web_view_call_async_javascript_function</code>, which awaits promises.</li>
+<li>Screenshots use <code>webkit_web_view_get_snapshot</code>, including full-document capture. Sleeping uses serialized session state.</li>
+<li>Network requests and response bodies are observable through <code>resource-load-started</code>.</li>
+<li>Media playback and recording rely on GStreamer plugins from your distribution.</li>
+</ul>
+<h3>Wayland and X11</h3>
+<p>GTK 4 runs natively on both Wayland and X11, and orbweave uses no X11-only window tricks. Global shortcuts (outside the window) work through the desktop portal on Wayland and directly on X11. Headless runs use a headless Wayland compositor (weston, mutter) or Xvfb; see <a href="/docs/agents/headless/">headless</a>.</p>
+<h3>Secret Service and crypto</h3>
+<ul>
+<li>Secrets go to the Secret Service over D-Bus, which gnome-keyring, KWallet and KeePassXC provide. Under Flatpak the secret portal is used. On a machine with no Secret Service, orbweave falls back to a private key file with a visible warning.</li>
+<li>Encryption uses AES-256-GCM from libgcrypt, the crypto library WebKitGTK already links, with the kernel's <code>AF_ALG</code> interface as a fallback. A known-answer self-test runs before a backend is used.</li>
+<li>Randomness is <code>getrandom(2)</code>; hashing and HMAC come from GLib; compression from GIO.</li>
+<li>Default browser registration writes a <code>.desktop</code> file and sets it as the handler for <code>http</code>, <code>https</code> and HTML.</li>
+</ul>
+
+<h2>Feature parity across OSes</h2>
+<p>The command registry is the same everywhere. When an engine cannot do something, the tool returns <code>unsupported_on_platform</code> with the nearest alternative, and agents can check capabilities up front.</p>
+<table>
+<thead><tr><th>Feature</th><th>macOS</th><th>Windows</th><th>Linux</th></tr></thead>
+<tbody>
+<tr><td>Spaces with separate storage</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
+<tr><td>Agent tabs sharing your logins</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
+<tr><td>Background agent tabs at full speed</td><td class="yes">Yes</td><td class="part">Planned; spike pending</td><td class="part">Planned; design open</td></tr>
+<tr><td>Isolated agent world</td><td class="yes">Yes</td><td class="yes">Yes, through in-process CDP</td><td class="yes">Yes</td></tr>
+<tr><td>Trusted native input</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="part">Synthetic events only on GTK 4</td></tr>
+<tr><td>Viewport screenshots</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
+<tr><td>Full-page screenshots</td><td class="part">Via resize or PDF</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
+<tr><td>Network log with response bodies</td><td class="part">fetch and XHR only</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
+<tr><td>Tab sleeping with history restore</td><td class="yes">Yes</td><td class="part">Current URL plus own back list; freeze tier</td><td class="yes">Yes</td></tr>
+<tr><td>Native cookie export for backups</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
+<tr><td>Recording without screen permission</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
+<tr><td>Default browser from the app</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="part">Not under Flatpak</td></tr>
+<tr><td>Browser extensions</td><td class="no">No</td><td class="no">No</td><td class="no">No</td></tr>
+</tbody>
+</table>
+<h3>Known gaps</h3>
+<ul>
+<li><strong>Linux background hosts.</strong> GTK 4 has no off-screen window, so the hidden host for agent tabs is still to be prototyped. Until it is proven, agent tabs on Linux may be throttled while hidden.</li>
+<li><strong>Linux trusted input.</strong> GTK 4 cannot synthesize trusted input events. Agent clicks on Linux are DOM events, which most sites accept and a few reject.</li>
+<li><strong>macOS network bodies.</strong> WKWebView has no public network observation API, so request bodies are captured only for <code>fetch</code> and XHR.</li>
+<li><strong>Engine differences.</strong> macOS and Linux render with WebKit and Windows with Chromium, so a site can behave differently across OSes.</li>
+<li><strong>Focus in agent tabs.</strong> Hidden agent hosts never take focus, so <code>document.hasFocus()</code> is false there. A few sites behave differently because of it.</li>
+</ul>
+
+<h2>Related</h2>
+<div class="cards">
+<a class="card" href="/docs/install/"><b>Install</b><span>Packages for every OS, with the first release.</span></a>
+<a class="card" href="/docs/stack/"><b>The stack</b><span>The per-OS API tables in context.</span></a>
+<a class="card" href="/docs/agents/background-tabs/"><b>Background tabs</b><span>How agents work without touching your window.</span></a>
+<a class="card" href="/docs/security/"><b>Security model</b><span>Sandboxing and secrets on each OS.</span></a>
+</div>

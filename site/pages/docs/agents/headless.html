@@ -1,0 +1,141 @@
+title: Headless browser in Docker and CI
+description: Run orbweave as a headless browser for agents in Docker, CI and VMs: Linux on Xvfb or headless Wayland, macOS and Windows options, GitHub Actions and remote instances.
+status: planned
+---
+<p>orbweave is a desktop browser first, but the same binary can run with no visible window for agents: on a server, in a container, in a VM, or on a CI runner. The tools are identical everywhere, so a flow that works on your laptop works in CI.</p>
+
+<div class="callout"><p>orbweave is in development. Headless mode, the Docker image and the CI setup are designed but not released; image tags and packages ship with the first release. Sizes and capacities below are estimates or targets, not measurements.</p></div>
+
+<h2>Three ways to run without a window</h2>
+<table>
+  <thead><tr><th>Mode</th><th>Command</th><th>For</th></tr></thead>
+  <tbody>
+    <tr><td>Agent-only desktop</td><td><code>orbweave serve --agents-only</code></td><td>Your own machine: no window, just a menu bar or tray icon. This is what the CLI and MCP bridge launch automatically.</td></tr>
+    <tr><td>Headless server</td><td><code>orbweave serve --headless</code></td><td>Linux servers and containers, macOS and Windows VMs, CI runners.</td></tr>
+    <tr><td>Isolated instance</td><td><code>orbweave spawn --headless --ephemeral --json</code></td><td>A fresh, throwaway browser for one task, with its connection info printed as JSON.</td></tr>
+  </tbody>
+</table>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave spawn --headless --ephemeral --json
+{"id": "i_7fk2", "http": "http://127.0.0.1:41873", "mcp": "http://127.0.0.1:41873/mcp", "token_file": "/home/ada/.local/share/orbweave/instances/i_7fk2/run/token"}</code></pre>
+<p>The token is always returned as a file path or an environment variable name, never inline.</p>
+
+<h2>Linux: WebKitGTK on a virtual display</h2>
+<p>WebKitGTK has no true headless mode; it needs a display connection, even if nothing is ever shown. So <code>orbweave serve --headless</code> on Linux starts and owns its own Xvfb, an in-memory X server, instead of relying on a wrapper script:</p>
+<ol class="steps">
+  <li>If you pass <code>--display</code>, or a display is already set and you choose <code>--headless=reuse</code>, orbweave uses it.</li>
+  <li>Otherwise it starts Xvfb with a free display number chosen by Xvfb itself, so many instances never collide on <code>:99</code>, and ties Xvfb's life to its own.</li>
+  <li>With <code>--headless=wayland</code> it starts a headless Wayland compositor (weston's headless backend) instead.</li>
+</ol>
+<p>Headless defaults favor robustness under software rendering: software OpenGL, accelerated compositing off in the default <code>compat</code> render profile, and a <code>fast</code> profile that keeps compositing on with shared-memory buffers. Both profiles are in the benchmark matrix.</p>
+<p><strong>The web content sandbox.</strong> WebKitGTK sandboxes its web processes with bubblewrap, which needs unprivileged user namespaces that Docker's default seccomp profile usually blocks. orbweave probes at startup. If the probe fails inside a detected container, it disables only WebKit's inner sandbox, logs a warning, and reports <code>sandbox: container-only</code> in <code>orbweave doctor</code>, because the container is then the security boundary. Outside a container, a failed probe is an error unless you pass <code>--allow-unsandboxed</code>. Rootless Podman, gVisor or microVM sandboxes keep the inner sandbox working.</p>
+
+<h2>macOS: a logged-in session is required</h2>
+<p>WKWebView needs a connection to the window server, which means a logged-in graphical session. There is no WebKit headless mode on macOS. Headless on macOS is therefore the agent-only mode: no Dock icon, no focus stealing, agent tabs in off-screen host windows, in a session that is logged in.</p>
+<ul>
+  <li><strong>GitHub-hosted macOS runners</strong> have an auto-logged-in GUI session, so orbweave is designed to work there directly.</li>
+  <li><strong>macOS VMs</strong> such as Tart images with auto-login work; Apple's license allows two macOS VMs per Mac, so scale comes from many tabs per VM, not many VMs.</li>
+  <li><strong>From SSH</strong>, install a per-user launch agent and start it with <code>launchctl kickstart gui/$(id -u)/&lt;label&gt;</code>, or run <code>sudo launchctl asuser "$(id -u)" sudo -u "$USER" orbweave serve --headless</code> (both to be verified on macOS 26).</li>
+</ul>
+<p>Recording on macOS needs no Screen Recording permission, because frames come from the web view's own snapshots. That matters on CI images where the permission cannot be granted.</p>
+
+<h2>Windows: VMs, Windows Sandbox and runners</h2>
+<ul>
+  <li>Designed for Windows 11 desktops and VMs. GitHub-hosted Windows runners (Windows Server 2025) run jobs in an interactive desktop session and are planned as a CI target.</li>
+  <li>Windows Sandbox works with a mapped folder and a logon command that starts <code>orbweave serve --headless --listen</code>; the agent connects over the network.</li>
+  <li>Do not run orbweave as a Windows service under LocalSystem or an elevated account: WebView2 is not supported there. For start at logon, orbweave registers a per-user scheduled task.</li>
+  <li>Windows containers are not supported in v1: WebView2 has no documented container story and Server Core images lack the GUI and media components it needs.</li>
+</ul>
+
+<h2>The Docker image</h2>
+<p>One Linux image is the unit of deployment for containers and cloud sandboxes. It contains the orbweave binary, the WebKitGTK runtime, Xvfb, a small init, CA certificates and a default font set, runs as an unprivileged <code>agent</code> user, keeps data in <code>/data</code>, and exposes port 7777.</p>
+<pre data-lang="sh" data-title="Terminal"><code># quick start, interactive
+$ docker run --rm -it pulkitxm/orbweave --headless
+
+# a long-running instance with a token and persistent data
+$ docker run -d --name orbweave --init --shm-size=512m -p 127.0.0.1:7777:7777 -v orbweave-data:/data -e ORBWEAVE_TOKEN="$(openssl rand -hex 32)" pulkitxm/orbweave serve --headless --listen 0.0.0.0:7777 --auth token-env:ORBWEAVE_TOKEN</code></pre>
+<ul>
+  <li><code>--init</code> reaps WebKit's helper processes; <code>--shm-size=512m</code> gives WebKit and GStreamer enough shared memory (Docker's default is 64 MB).</li>
+  <li>The host side binds <code>127.0.0.1</code>, so only your machine can reach the container. Remote exposure is a separate, deliberate step.</li>
+  <li>Generate the token at start time, never in the image or in a shared snapshot.</li>
+</ul>
+<table>
+  <thead><tr><th>Tag</th><th>Adds</th><th>Use</th></tr></thead>
+  <tbody>
+    <tr><td><code>latest</code></td><td>Default fonts (Liberation, DejaVu, emoji)</td><td>Agents, CI, cloud sandboxes</td></tr>
+    <tr><td><code>full</code></td><td>Noto fonts including CJK</td><td>International sites, screenshots, demo videos</td></tr>
+    <tr><td><code>vnc</code></td><td>A VNC server with a web viewer</td><td>Watching the whole virtual display</td></tr>
+  </tbody>
+</table>
+<p>Budget: the <code>latest</code> image targets 150 MB compressed, with a CI ceiling of 250 MB (see the <a href="/benchmarks/#size">benchmark plan</a>).</p>
+
+<h2>CI with GitHub Actions</h2>
+<p>On a Linux runner, install orbweave with its runtime dependencies and let it own its virtual display. This example tests a local app: it starts the app, opens it in an ephemeral Space, fails on console errors, and keeps screenshots as artifacts.</p>
+<pre data-title=".github/workflows/e2e.yml"><code>name: e2e
+on: [pull_request]
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo add-apt-repository -y ppa:pulkitxm/orbweave &amp;&amp; sudo apt-get install -y orbweave xvfb
+      - run: npm ci &amp;&amp; (npm run dev &amp;) &amp;&amp; npx wait-on http://localhost:3000
+      - run: orbweave serve --headless --ephemeral &amp;
+      - run: orbweave doctor
+      - run: |
+          orbweave open http://localhost:3000 --bg
+          orbweave wait for --load network
+          orbweave screenshot --full-page --output shots/home.jpg
+          orbweave console read --levels error --json &gt; console.json
+          test "$(jq length console.json)" -eq 0
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screenshots
+          path: shots/</code></pre>
+<p>The same steps are planned for <code>macos-26</code> runners with Homebrew as the install step, and for <code>windows-2025</code> runners once Windows support lands in phase 5. <code>windows-2025</code> is Windows Server 2025, so it is a CI convenience, not a supported desktop target. For agents in CI, <code>orbweave mcp</code> works the same as on a desktop.</p>
+
+<h2>Remote instances over HTTP</h2>
+<p>A headless instance on another machine is reached over HTTP with a bearer token. Every CLI command and the MCP server take the same remote settings, as flags or environment variables.</p>
+<pre data-lang="sh" data-title="Terminal"><code># tunnel the remote loopback port to your machine
+$ ssh -N -L 7777:127.0.0.1:7777 agent-box &amp;
+
+# CLI against the remote instance
+$ orbweave --remote http://127.0.0.1:7777 --token-file ./orbweave.token tabs
+
+# or export once for every later call
+$ export ORBWEAVE_URL=http://127.0.0.1:7777 ORBWEAVE_TOKEN_FILE=./orbweave.token
+$ orbweave read https://example.com --max 2000</code></pre>
+<p>For an MCP client, point a Streamable HTTP entry at <code>http://127.0.0.1:7777/mcp</code> with the <code>Authorization</code> header (see <a href="/docs/agents/setup/">Connect your agent</a>).</p>
+<p><strong>Binding rules.</strong> Loopback is the default. Binding a non-loopback address requires an explicit flag and its own tokens, prints a warning banner, and shows a persistent "remote control enabled" indicator. orbweave does not terminate TLS itself in v1: put it behind an SSH tunnel, a private network such as a tailnet, or a TLS-terminating proxy with <code>--behind-tls-proxy</code>. Remote tokens can be scoped to read only, interact or full, and default to read only.</p>
+<p><strong>Handoff on servers.</strong> When an agent on a headless instance calls <code>handoff</code> for a CAPTCHA or 2FA, it gets a short-lived link to a web live view of that tab, which streams frames and forwards your clicks and keys (a later release).</p>
+
+<h2>Bringing logins to a container</h2>
+<p>A fresh container has no sessions. To give a remote agent your login for one site, export the cookies and storage of a Space explicitly, and import them at container start, never into an image layer:</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave storage state export --space work --origins https://app.example.com --path work-state.json
+$ orbweave --remote http://127.0.0.1:7777 --token-file ./orbweave.token storage state import --path work-state.json</code></pre>
+<p>This is a deliberate, approved step. Sessions bound to a device or IP may not survive the move; the agent then falls back to vault sign-in.</p>
+
+<h2>Health and exit codes</h2>
+<p><code>GET /healthz</code> says the process is alive (no auth, no data); <code>GET /readyz</code> says the engine is initialized, the display is up and a tab can be created. <code>orbweave health --local</code> wraps them for container health checks. Server-side exit codes are specific: <code>10</code> engine missing (with an install hint), <code>11</code> display unavailable, <code>12</code> sandbox probe failed.</p>
+
+<h2>Resource sizing</h2>
+<p>WebKit is multi-process: the orbweave process, one network process per Space, and web content processes per site. Use PSS (proportional set size), not RSS, when you measure, because those processes share large libraries. Initial targets and estimates for Linux headless, to be replaced by benchmark results:</p>
+<table>
+  <thead><tr><th>Item</th><th>Value</th><th>Kind</th></tr></thead>
+  <tbody>
+    <tr><td>Cold start to ready in a container (4 vCPU)</td><td>Under 1.0 s, hard fail over 1.5 s</td><td>Target</td></tr>
+    <tr><td>Idle instance with one blank tab, including Xvfb</td><td>Under 150 MB PSS</td><td>Target</td></tr>
+    <tr><td>Each additional light agent tab</td><td>Under 60 MB</td><td>Target</td></tr>
+    <tr><td>Idle CPU with 10 sleeping tabs</td><td>Under 0.5 percent of one core</td><td>Target</td></tr>
+    <tr><td>Capacity of a 4 vCPU, 8 GB box</td><td>Roughly 20 to 40 light agent tabs in one instance, or 8 to 12 separate instances</td><td>Estimate</td></tr>
+  </tbody>
+</table>
+<p>Server flags cap usage: <code>--max-tabs</code>, <code>--max-pss</code> (sleep least recently used tabs, then refuse new ones), and <code>--idle-timeout</code>, which shuts down an instance with no connections so cloud sandboxes stop billing. <code>orbweave doctor --capacity</code> reports what the current machine can handle.</p>
+
+<h2>Related</h2>
+<div class="cards">
+  <a class="card" href="/docs/agents/http-api/"><b>HTTP API</b><span>Tokens, endpoints and events.</span></a>
+  <a class="card" href="/docs/agents/parallel/"><b>Parallel tabs</b><span>Scaling inside one instance.</span></a>
+  <a class="card" href="/docs/platforms/"><b>Platforms</b><span>OS and engine requirements.</span></a>
+  <a class="card" href="/docs/agents/recipes/"><b>Recipes</b><span>Run in Docker in CI.</span></a>
+</div>

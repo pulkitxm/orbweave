@@ -1,0 +1,169 @@
+title: Architecture
+description: How orbweave is put together: one Rust binary with three roles, nine crates, a main-thread platform layer, one command registry and an isolated agent engine.
+---
+<p>orbweave is a small Rust program wrapped around the web engine your operating system already ships. This page describes the design that the crates are being built against: how the processes fit together, what each crate owns, how the chrome UI and agents reach the core, and what happens on disk.</p>
+
+<div class="callout"><p>orbweave is in development and nothing is released yet. Everything here is the design the code is being written to. See <a href="/docs/status/">project status</a> for what exists today.</p></div>
+
+<h2>One binary, three roles</h2>
+<p>There is a single executable, <code>orbweave</code>. Its first argument decides what it does:</p>
+<table>
+<thead><tr><th>Invocation</th><th>Role</th></tr></thead>
+<tbody>
+<tr><td><code>orbweave</code> or <code>orbweave open &lt;url&gt;</code></td><td>The browser. If one is already running for this data directory, the URL is handed to it and the new process exits.</td></tr>
+<tr><td><code>orbweave &lt;command&gt; ...</code></td><td>A CLI client. It finds the running browser through the endpoint file, launches it if needed, sends one registry command and prints the result.</td></tr>
+<tr><td><code>orbweave mcp</code></td><td>An MCP stdio bridge. It pipes newline-delimited JSON-RPC between stdin/stdout and the browser's local socket.</td></tr>
+</tbody>
+</table>
+<p>The browser is the only process that owns windows, web views and Space data stores. Everything else is a client. That keeps one source of truth for tabs and sessions, and it means a CLI call and an MCP tool call from an agent reach exactly the same code.</p>
+<p>The running browser listens on a local socket (a Unix domain socket on macOS and Linux, a named pipe on Windows). When the HTTP surface is enabled it also listens on <code>127.0.0.1:&lt;port&gt;</code> for the HTTP API, MCP Streamable HTTP and the event stream. Three files in the data directory tie this together:</p>
+<ul>
+<li><code>run/instance.lock</code> makes the browser a single instance. The OS releases the lock when the process dies, so a crash never leaves a stale lock behind.</li>
+<li><code>run/endpoint.json</code> names the socket and the HTTP address, plus the PID and protocol version.</li>
+<li><code>run/token</code> holds the bearer token for HTTP, readable only by your user (mode 0600).</li>
+</ul>
+
+<h2>Crates and responsibilities</h2>
+<p>The workspace is split so that each crate can be built and tested on its own against the interfaces below. Pure logic lives in crates with no OS code, and the OS code is concentrated in one place.</p>
+<table>
+<thead><tr><th>Crate</th><th>Depends on</th><th>Responsibility</th></tr></thead>
+<tbody>
+<tr><td><code>orbweave-sys</code></td><td>std</td><td>Randomness, hashing, base64, paths, atomic writes, and later keychain, AEAD and compression, all through OS APIs.</td></tr>
+<tr><td><code>orbweave-core</code></td><td>sys</td><td>The state model: Spaces, tabs, folders, favorites, archive, settings, persistence, tab lifecycle policy, history store, fuzzy matching.</td></tr>
+<tr><td><code>orbweave-registry</code></td><td>serde_json</td><td>Command descriptors, parameter shapes, JSON Schema output, validation, CLI parsing and help, MCP tool mapping, skill doc generation, parity checks.</td></tr>
+<tr><td><code>orbweave-net</code></td><td>sys</td><td>HTTP/1.1 server and client, SSE, WebSocket, JSON-RPC 2.0, the MCP server, local IPC and endpoint discovery.</td></tr>
+<tr><td><code>orbweave-engine</code></td><td>serde_json</td><td>The in-page agent runtime (<code>agent.js</code>) and the Rust types for its operations.</td></tr>
+<tr><td><code>orbweave-backup</code></td><td>sys, core</td><td>Backup bundles, encryption through <code>orbweave-sys</code>, backup targets, cron schedules and browser import.</td></tr>
+<tr><td><code>orbweave-ui</code></td><td>none</td><td>The chrome UI assets (HTML, CSS, JS), embedded into the binary with <code>include_str!</code>.</td></tr>
+<tr><td><code>orbweave-platform</code></td><td>sys</td><td>Windows, menus, web views, data stores, snapshots, cookies and native input on raw OS APIs.</td></tr>
+<tr><td><code>orbweave</code></td><td>all</td><td>The wiring: the app state machine, every command handler, the tab sleeper and archiver, agent hosts, and the CLI and MCP entry points.</td></tr>
+</tbody>
+</table>
+<p>A few rules apply to all of them. Dependencies are limited to an allowlist (see <a href="/docs/dependencies/">dependency policy</a>). There is no async runtime: the code uses std threads, channels and the platform main loop. Errors are plain enums or strings. Every feature ships with tests, and platform behaviour gets integration tests that drive a real web view.</p>
+
+<h2>The main-thread platform model</h2>
+<p>Every OS web engine requires that its objects are touched only from the UI thread: AppKit and WebKit on macOS, the STA thread that owns WebView2 on Windows, the GTK main loop on Linux. orbweave embraces that instead of fighting it.</p>
+<ul>
+<li>All platform calls happen on the main thread through <code>&amp;mut App</code>.</li>
+<li>Other threads (the socket listener, HTTP workers, encoders) send work to the main thread with a <code>Proxy</code>.</li>
+<li>Asynchronous results (a script result, a snapshot, a cookie list) come back as a <code>Reply</code> callback, also on the main thread.</li>
+<li>Ids for windows, hosts and web views are small <code>Copy</code> newtypes, so nothing holds a reference to an OS object across threads.</li>
+</ul>
+<pre data-lang="rust" data-title="orbweave-platform (excerpt)"><code>pub enum Store { Persistent([u8; 16]), Ephemeral(u32) }
+pub enum World { Page, Agent }
+pub type Reply&lt;T&gt; = Box&lt;dyn FnOnce(&amp;mut App, Result&lt;T, String&gt;)&gt;;
+
+impl App {
+    pub fn create_webview(&amp;mut self, options: WebViewOptions) -&gt; WebViewId;
+    pub fn eval(&amp;mut self, id: WebViewId, world: World, js: &amp;str, reply: Reply&lt;String&gt;);
+    pub fn snapshot(&amp;mut self, id: WebViewId, rect: Option&lt;Rect&gt;, reply: Reply&lt;Image&gt;);
+    pub fn native_click(&amp;mut self, id: WebViewId, x: f64, y: f64, button: u8, count: u8);
+    pub fn cookies(&amp;mut self, store: Store, reply: Reply&lt;Vec&lt;Cookie&gt;&gt;);
+}
+
+impl Proxy {
+    pub fn send(&amp;self, job: Box&lt;dyn FnOnce(&amp;mut App) + Send&gt;);
+}</code></pre>
+<p>The main thread never blocks waiting for a web engine and never spins a nested run loop to fake a synchronous answer. Each asynchronous call gets its own timeout instead. Engine events (navigation started, title changed, audio playing, download progress, a permission request, a JS dialog, a crashed web process) arrive as one <code>Event</code> enum handled by the app state machine.</p>
+<p>On macOS the proxy is <code>dispatch_async_f</code> on the main queue, on Windows a <code>PostMessage</code> to the Win32 loop, and on Linux <code>g_main_context_invoke</code> on the GTK main loop.</p>
+<p>Background agent tabs live in hidden host windows that share the Space's data store, so they are logged in exactly like your visible tabs. How each OS keeps those tabs running at full speed is covered on the <a href="/docs/platforms/">platforms</a> page.</p>
+
+<h2>Chrome UI protocol</h2>
+<p>The browser chrome (sidebar, command bar, overlays) is plain HTML, CSS and JS in one web view per window that covers the whole window. Page web views sit on top of it inside the content rectangle the chrome reports. The chrome never acts on its own: every user action is sent to the core as a registry command.</p>
+<p>Chrome to core, through the web view's message channel (wrapped by <code>orbweave.send</code>):</p>
+<pre data-title="chrome to core"><code>{ "type": "invoke", "id": 7, "command": "tab.open", "args": { "url": "https://example.com" } }
+{ "type": "layout", "content": { "x": 268, "y": 8, "width": 1164, "height": 884 }, "sidebar": true }
+{ "type": "ready" }</code></pre>
+<p>Core to chrome, through <code>window.orbweave.receive(message)</code>:</p>
+<pre data-title="core to chrome"><code>{ "type": "result", "id": 7, "ok": true, "value": { "tab_id": "t_ab12cd34" } }
+{ "type": "state", "state": { "spaces": [], "active_space": "s_x", "favorites": [], "tabs": {}, "settings": {}, "agents": [] } }
+{ "type": "overlay", "kind": "palette", "query": "" }
+{ "type": "toast", "message": "Copied URL" }</code></pre>
+<p>The full <code>state</code> is sent once on <code>ready</code> and then whenever it changes, coalesced to one message per frame. Overlays such as the command bar, peek, the find bar, permission prompts and agent approvals are drawn by the chrome; when one needs the whole window, the core hides the page web views of that window while it is open. The chrome is served from the binary on a private <code>orbweave://</code> scheme, so it needs no files on disk and no network.</p>
+
+<h2>Agent engine</h2>
+<p><code>agent.js</code> is injected at document start into every frame, in a separate script world that the page cannot see. It has one entry point:</p>
+<pre data-lang="js" data-title="agent world"><code>await __orbweave.run({ op: "snapshot", args: { interactive: true } })</code></pre>
+<p>It resolves to a JSON result or throws <code>{ code, message }</code>. Rust calls it with <code>App::eval(.., World::Agent, ..)</code>. The operations cover everything an agent needs on a page:</p>
+<table>
+<thead><tr><th>Operations</th><th>Purpose</th></tr></thead>
+<tbody>
+<tr><td><code>snapshot</code></td><td>An accessibility-style outline with stable refs (<code>e1</code>, <code>e2</code>, ...), backed by a WeakMap so an element keeps its ref across snapshots. Supports interactive-only, scoping, depth limits and diffs.</td></tr>
+<tr><td><code>find</code></td><td>Elements by role, name, text, label, placeholder, test id or CSS.</td></tr>
+<tr><td><code>click</code>, <code>hover</code>, <code>focus</code>, <code>fill</code>, <code>type</code>, <code>press</code>, <code>select</code>, <code>check</code>, <code>scroll</code>, <code>upload</code>, <code>drag</code></td><td>Actions with actionability checks first (attached, visible, stable, enabled, actually hit at the click point). Form input uses native value setters plus <code>input</code> and <code>change</code> events so frameworks notice.</td></tr>
+<tr><td><code>wait</code>, <code>extract</code>, <code>eval</code>, <code>rect</code>, <code>console</code>, <code>network</code>, <code>dialogs</code>, <code>forms</code></td><td>Waits, extraction to text or markdown, functions, rects for native input, captured logs and requests, dialog policy and form descriptions.</td></tr>
+</tbody>
+</table>
+<p>A tiny shim in the page world captures console output, <code>fetch</code> and XHR, and dialogs, and reports them to the agent world through DOM events with a random name chosen at launch. Details of the snapshot format live in <a href="/docs/agents/snapshots/">snapshots and refs</a>.</p>
+
+<h2>Command registry and parity</h2>
+<p>A command is data plus a handler. The registry crate holds the data, and the handlers live in the <code>orbweave</code> crate:</p>
+<pre data-lang="rust" data-title="orbweave-registry"><code>pub struct CommandSpec {
+    pub id: &amp;'static str,
+    pub title: &amp;'static str,
+    pub summary: &amp;'static str,
+    pub when_to_use: &amp;'static str,
+    pub group: &amp;'static str,
+    pub cli: &amp;'static [&amp;'static str],
+    pub positionals: &amp;'static [&amp;'static str],
+    pub params: Vec&lt;Field&gt;,
+    pub output: Shape,
+    pub permission: Permission,
+    pub effects: Effects,
+    pub surfaces: Surfaces,
+    pub shortcut: Option&lt;&amp;'static str&gt;,
+    pub examples: &amp;'static [Example],
+}</code></pre>
+<p>Everything people and agents touch is generated from this one description:</p>
+<ul>
+<li>Parameter and output shapes produce JSON Schema 2020-12, and <code>validate</code> checks arguments before any handler runs.</li>
+<li>The CLI parser, help text and shell completions come from the same fields.</li>
+<li>MCP tool definitions come from it; tool names are the ids with dots replaced by underscores (<code>tab.open</code> becomes <code>tab_open</code>).</li>
+<li>The skill docs (<code>SKILL.md</code> and reference pages) are rendered from summaries, <code>when_to_use</code> lines and examples.</li>
+<li>Menus, shortcuts and the command bar list registry commands, so they cannot point at an action that does not exist.</li>
+</ul>
+<p>A parity check fails the build when a command lacks a CLI path, a tool name, a summary, a <code>when_to_use</code> line or an example, or when names collide. That is how "anything you can do, your agent can do" stays true as features are added. Each command also has a permission class (<code>Read</code>, <code>Interact</code>, <code>Navigate</code>, <code>Manage</code>, <code>Sensitive</code> or <code>Admin</code>), and each Space decides which classes agents may use. Admin is never granted to agents. See <a href="/docs/agents/safety/">agent safety</a>.</p>
+
+<h2>Networking and backup</h2>
+<p><code>orbweave-net</code> holds the whole agent-facing network stack, written on <code>std::net</code>: an HTTP/1.1 server with SSE and WebSocket, JSON-RPC 2.0, and an MCP server that speaks the stateless <code>2026-07-28</code> revision plus the older <code>initialize</code>-based revisions. The local socket carries newline-delimited JSON-RPC, byte-compatible with MCP stdio framing, so <code>orbweave mcp</code> is a simple pump. With tens of local agent connections, a thread per connection is simpler to write and measure than an event loop per OS; more on that on <a href="/docs/stack/">the stack</a>.</p>
+<p><code>orbweave-backup</code> writes an in-house bundle (header, JSON manifest, named entries), compressed and sealed with OS encryption whenever it holds sessions. Cookies are exported through the platform layer as native cookie objects so domain scope survives a restore. Targets, cron schedules and import are described on <a href="/docs/backups/">backups</a>.</p>
+
+<h2>Data on disk</h2>
+<p>orbweave keeps its own state small and separate from the engine's website data:</p>
+<table>
+<thead><tr><th>What</th><th>Where</th><th>Notes</th></tr></thead>
+<tbody>
+<tr><td>Run files</td><td><code>&lt;data_dir&gt;/run/</code></td><td><code>instance.lock</code>, <code>endpoint.json</code>, <code>token</code> (0600), and the IPC socket on macOS and Linux. The directory is private to your user.</td></tr>
+<tr><td>Browser state and history</td><td><code>&lt;data_dir&gt;</code></td><td>Spaces, tabs, folders, favorites, archive, settings and history, written atomically (temporary file, then rename) so a crash never leaves a half-written file.</td></tr>
+<tr><td>Website data per Space</td><td>Owned by the engine</td><td>macOS: one <code>WKWebsiteDataStore</code> per Space identifier. Windows: one WebView2 profile per Space inside one user data folder. Linux: one network session with its own data and cache directories per Space.</td></tr>
+<tr><td>Secrets</td><td>The OS keychain</td><td>Vault passwords, one-time code seeds and backup keys stay in Keychain, Credential Manager or the Secret Service. They are never written to orbweave's files or backups.</td></tr>
+</tbody>
+</table>
+<p>The data directory follows each OS's conventions: <code>orbweave</code> under <code>~/Library/Application Support</code> on macOS, under <code>%LOCALAPPDATA%</code> on Windows, and <code>~/.local/share/orbweave</code> (the XDG data directory) on Linux. The run files live in its <code>run</code> folder on every OS.</p>
+
+<h2>A request, end to end: an MCP click</h2>
+<p>Here is what happens when an agent in an MCP client clicks a button in a background tab. Assume the agent already took a snapshot of tab <code>t7</code> and saw <code>button "Export CSV" @e12</code>.</p>
+<pre data-title="tools/call"><code>{ "jsonrpc": "2.0", "id": 31, "method": "tools/call",
+  "params": { "name": "act", "arguments": { "tab": "t7", "action": "click", "target": "@e12" } } }</code></pre>
+<ol class="steps">
+<li><strong>Bridge.</strong> <code>orbweave mcp</code> reads the request from stdin and forwards the line unchanged over the local socket it found through <code>endpoint.json</code>.</li>
+<li><strong>Parse and map.</strong> A connection thread in <code>orbweave-net</code> parses JSON-RPC, and the MCP server maps the tool <code>act</code> to its registry command.</li>
+<li><strong>Validate and check policy.</strong> The registry validates the arguments. The handler resolves <code>t7</code> to its Space and checks that this agent may use the <code>Interact</code> class there. A sensitive action would stop here with <code>approval_required</code>.</li>
+<li><strong>Hop to the main thread.</strong> The connection thread posts a job through the <code>Proxy</code> and waits on a channel.</li>
+<li><strong>Resolve in the page.</strong> The handler runs <code>click</code> in the agent world. <code>agent.js</code> looks up <code>e12</code>, scrolls it into view, runs the actionability checks and returns its rect.</li>
+<li><strong>Native input.</strong> <code>App::native_click</code> clicks the centre of the rect. On macOS that is an <code>NSEvent</code> sent straight to the web view in its hidden host, so the page sees a trusted click and your cursor is not involved.</li>
+<li><strong>Settle, diff, reply.</strong> <code>agent.js</code> waits for the page to settle and diffs the snapshot by ref. The <code>Reply</code> fires and the result travels back through the socket and the bridge.</li>
+</ol>
+<pre data-title="result text"><code>ok click @e12 native 38ms settle 120ms
+diff t7 s41-&gt;s42 (+1 ~1 -0)
++ status "Export started" @e40
+~ button "Export CSV" @e12 enabled -&gt; disabled</code></pre>
+<p>The same command from a shell is <code>orbweave act click @e12 --tab t7</code>, or the short form <code>orbweave click @e12 --tab t7</code>. It takes the same path from step 2 onward, which is why the CLI, MCP and the sidebar always behave the same.</p>
+
+<h2>Related</h2>
+<div class="cards">
+<a class="card" href="/docs/stack/"><b>The stack</b><span>Why Rust, system web engines and an in-house platform layer.</span></a>
+<a class="card" href="/docs/dependencies/"><b>Dependency policy</b><span>The allowlist and how CI enforces it.</span></a>
+<a class="card" href="/docs/security/"><b>Security model</b><span>Local API auth, isolated worlds and the vault.</span></a>
+<a class="card" href="/docs/platforms/"><b>Platforms</b><span>macOS, Windows and Linux details and gaps.</span></a>
+</div>

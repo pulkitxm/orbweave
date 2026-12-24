@@ -1,0 +1,96 @@
+title: Demo recording for agents
+description: Record agent tabs to MP4 or GIF with OS encoders, a smooth cursor, click ripples, captions, highlights, chapters and traces, with passwords masked, plus a demo recipe.
+status: planned
+---
+<p>orbweave can record any tab, including hidden agent tabs, to a polished video: an animated cursor that glides to each target, a ripple on every click, captions that explain each step, and the dead time while the agent thinks cut out. It is built for product demos and for PR evidence that shows a finished feature working.</p>
+
+<div class="callout"><p>orbweave is in development. Recording is planned for phase 4 (see <a href="/docs/status/">project status</a>); this page documents the design.</p></div>
+
+<h2>Start and stop</h2>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave record start --tab t7 --format mp4 --captions auto
+rec r2 recording t7 1280x800 15fps
+# ... the agent works ...
+$ orbweave record stop
+r2 demo-2026-12-24.mp4 0:35 4.1 MB poster demo-2026-12-24.jpg chapters 5</code></pre>
+<table>
+  <thead><tr><th>Parameter</th><th>Default</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td><code>tab</code> or <code>tabs</code></td><td>current tab</td><td>What to record. Hidden agent tabs record fine.</td></tr>
+    <tr><td><code>format</code></td><td><code>mp4</code></td><td><code>mp4</code>, <code>gif</code>, or <code>webm</code> where the OS encoder supports it. <code>--gif</code> is a shortcut.</td></tr>
+    <tr><td><code>fps</code></td><td>15</td><td>Frame rate.</td></tr>
+    <tr><td><code>cursor</code>, <code>ripples</code></td><td>on</td><td>Animated cursor and click ripples.</td></tr>
+    <tr><td><code>keys</code></td><td>off</td><td>Show keystroke chips.</td></tr>
+    <tr><td><code>captions</code></td><td><code>auto</code></td><td><code>auto</code> from the action log, <code>manual</code> from <code>caption</code> calls, or <code>off</code>.</td></tr>
+    <tr><td><code>compressIdle</code></td><td>on</td><td>Cut pauses between actions.</td></tr>
+    <tr><td><code>chrome</code></td><td><code>none</code></td><td><code>none</code>, <code>minimal</code> (a URL bar frame) or <code>window</code>.</td></tr>
+  </tbody>
+</table>
+<p><code>record_stop</code> returns the file path, duration, size, a poster frame and the chapter list. Over MCP, recordings come back as a resource link, never as inline data.</p>
+
+<h2>How capture works without screen recording permission</h2>
+<p>Frames come from the web engine's own snapshot API in a fixed-rate loop, not from screen capture. That has three useful consequences: no Screen Recording permission prompt, hidden agent tabs record just as well as visible ones, and nothing outside the page can end up in the video, not your other windows, not notifications. A slow frame is dropped rather than queued, so timestamps stay even.</p>
+<p>Recording the visible window with the browser chrome, for user-initiated recordings, can use the OS window capture APIs instead, which do need permission.</p>
+
+<h2>MP4 through the OS encoders</h2>
+<p>orbweave ships no FFmpeg. Video is encoded by the operating system:</p>
+<table>
+  <thead><tr><th>OS</th><th>Encoder</th><th>Output</th></tr></thead>
+  <tbody>
+    <tr><td>macOS</td><td>AVAssetWriter (AVFoundation)</td><td>H.264 MP4 by default, HEVC optional</td></tr>
+    <tr><td>Windows</td><td>Media Foundation</td><td>H.264 MP4</td></tr>
+    <tr><td>Linux</td><td>GStreamer, already a WebKitGTK dependency</td><td>H.264 MP4 where an encoder is installed, WebM otherwise</td></tr>
+  </tbody>
+</table>
+<p>GIF output is meant for short clips such as PR evidence, where an inline animation in a pull request beats a video link. Snapshot frames carry no audio, so recordings are silent.</p>
+
+<h2>Cursor, ripples and captions, composited outside the page</h2>
+<p>The cursor, click ripples, keystroke chips and captions are drawn onto the frames by orbweave, not injected into the page. orbweave knows every action's coordinates and timestamps, so it animates a macOS-style cursor along an eased path to each target, ripples on each click, and lays captions over the frame. The page is never modified, cannot detect the overlay, and the same run produces the same video.</p>
+<ul>
+  <li><strong>Captions.</strong> In <code>auto</code> mode captions come from the action log through templates ("Filling the signup form", "Clicking Create project"). An agent can add its own with <code>caption</code>, with a duration and position.</li>
+  <li><strong>Highlight.</strong> <code>highlight</code> draws a labeled box around a target for a few seconds, for "look here" moments.</li>
+  <li><strong>Chapters.</strong> <code>marker</code> adds a chapter at the current time; chapters are returned by <code>record_stop</code>.</li>
+  <li><strong>Demo pace.</strong> <code>demo_mode</code> with <code>pace: human</code> makes actions animate at a human speed with eased cursor paths and a set typing speed, so the video is watchable.</li>
+</ul>
+
+<h2>Idle compression</h2>
+<p>Agents pause to think, and those pauses make raw recordings unwatchable. With <code>compressIdle</code>, orbweave cuts the gaps between actions to about 400 ms, while keeping the page's own animations after each action until the page settles. Idle compression is designed to turn a session of several minutes into a demo of under a minute, with no editing.</p>
+
+<h2>Privacy: passwords never appear</h2>
+<p>Frames are not captured while a vault-filled secret field is focused, password inputs always render masked, and any vault value is redacted from captions and traces. Record only synthetic or test data when a video will be shared; the <code>orbweave-demo</code> skill reminds agents of that.</p>
+
+<h2>Traces: a debuggable record of every step</h2>
+<p><code>trace_start</code> and <code>trace_stop</code> record every tool call with its parameters (secrets redacted), duration and result, before and after thumbnails, the snapshot text, and the console and network slices around it. The output is one self-contained HTML file that opens offline, plus a JSON trace in a documented format. Use traces to debug flaky runs, and as evidence of exactly what an agent did.</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave trace start --tabs t7 --screenshots each_action --network
+$ orbweave run checkout.yaml --tab t7
+$ orbweave trace stop
+trace-2026-12-24.html (42 steps)</code></pre>
+
+<h2>A demo recipe: rehearse, then record</h2>
+<p>The clean-take workflow the <code>orbweave-demo</code> skill teaches:</p>
+<ol class="steps">
+  <li><p><strong>Explore without recording.</strong> Let the agent find its way through the flow in a background tab, on a test account or a local build with synthetic data.</p></li>
+  <li><p><strong>Save the working steps.</strong> Turn the successful sequence into a macro.</p><pre data-lang="sh" data-title="Terminal"><code>$ orbweave macro save create-project --steps @working-steps.yaml
+~/.config/orbweave/macros/create-project.yaml</code></pre></li>
+  <li><p><strong>Record a fresh take at human pace.</strong></p><pre data-lang="sh" data-title="Terminal"><code>$ orbweave open http://localhost:3000 --space demo --bg
+t11 "Acme Projects"
+$ orbweave record start --tab t11 --captions manual --chrome minimal
+rec r3 recording t11 1280x800 15fps
+$ orbweave caption "Create a project in under a minute" --duration 2500
+$ orbweave macro run create-project --tab t11 --demo --params name="Launch plan"
+$ orbweave caption "The project is ready to share"
+$ orbweave record stop
+r3 create-project.mp4 0:28 3.2 MB poster create-project.jpg chapters 4</code></pre></li>
+  <li><p><strong>Make a GIF for the pull request</strong>, if the change needs inline evidence: repeat the take with <code>--gif</code> and a smaller size.</p></li>
+</ol>
+<p>Over MCP, the <code>demo-recording</code> prompt expands into the same plan.</p>
+
+<h2>Cost and targets</h2>
+<p>Recording reuses the same snapshot loop that powers live view, so there is one capture path to optimize. The v1 targets: recording a background tab at 15 fps uses less than one CPU core and causes no dropped frames in your visible tab. These are goals from the benchmark plan, not measurements.</p>
+
+<h2>Related</h2>
+<div class="cards">
+  <a class="card" href="/docs/agents/skills/"><b>Skills</b><span>The orbweave-demo sub-skill.</span></a>
+  <a class="card" href="/docs/agents/recipes/"><b>Recipes</b><span>Record a product demo end to end.</span></a>
+  <a class="card" href="/docs/agents/background-tabs/"><b>Background tabs</b><span>Why hidden tabs can be recorded.</span></a>
+  <a class="card" href="/docs/agents/tools/"><b>Tool reference</b><span>record, caption, marker, trace parameters.</span></a>
+</div>

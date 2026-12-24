@@ -1,0 +1,132 @@
+title: Forms, input and sign-in for agents
+description: How orbweave agents click, fill, select, upload and drag with actionability checks, fill whole forms from a field map, and sign in with the vault and 2FA.
+status: planned
+---
+<p>Reading a page is half the job. The other half is acting on it reliably: clicking the right button once it is ready, filling inputs so React or Vue notice, choosing from custom dropdowns, uploading files, and signing in without the agent ever holding your password. This page covers how orbweave does each, and when an agent should stop and hand over to you.</p>
+
+<div class="callout"><p>orbweave is in development. This page documents the design of the interaction and vault layers; nothing here runs yet.</p></div>
+
+<h2>The action tools</h2>
+<table>
+  <thead><tr><th>Tool</th><th>Does</th><th>CLI</th></tr></thead>
+  <tbody>
+    <tr><td><code>click</code></td><td>Click, double click or right click, with modifiers</td><td><code>orbweave click @e14</code></td></tr>
+    <tr><td><code>fill</code></td><td>Set a field's value the way frameworks observe; optional submit</td><td><code>orbweave fill label:Title "Crash on resume"</code></td></tr>
+    <tr><td><code>type</code></td><td>Per-character key events, for autocomplete, masks and OTP boxes</td><td><code>orbweave type placeholder:Search "usb c hub" --delay 30</code></td></tr>
+    <tr><td><code>press</code></td><td>Keys and chords such as <code>Enter</code>, <code>Meta+A</code>, <code>Shift+Tab Tab Enter</code></td><td><code>orbweave press Enter</code></td></tr>
+    <tr><td><code>select</code></td><td>Native selects and custom listboxes, by label, value or index</td><td><code>orbweave select label:Country --labels India</code></td></tr>
+    <tr><td><code>set_checked</code></td><td>Checkboxes, radios, switches</td><td><code>orbweave set checked label:Terms --checked</code></td></tr>
+    <tr><td><code>hover</code>, <code>scroll</code></td><td>Hover menus; scroll a container, to a target, or until the end of an infinite list</td><td><code>orbweave scroll --until end --max 20</code></td></tr>
+    <tr><td><code>upload</code></td><td>Files into an input, a dropzone or the native chooser</td><td><code>orbweave upload testid:cv --files ./cv.pdf</code></td></tr>
+    <tr><td><code>drag</code></td><td>HTML5 drag and drop, pointer-based sortable lists, canvas</td><td><code>orbweave drag @e14 @e20</code></td></tr>
+    <tr><td><code>act</code></td><td>Any of the above in one tool, for the small core MCP profile</td><td><code>orbweave act click @e14</code></td></tr>
+  </tbody>
+</table>
+<p>Every action returns the envelope described in <a href="/docs/agents/snapshots/">Snapshots</a>: how it was performed, the settle time, any navigation, popups, dialogs or downloads, and a diff of the page.</p>
+
+<h2>Actionability: wait until it can really be clicked</h2>
+<p>Before every action, the agent runtime checks the target the way mature test tools do, and auto-waits with a short backoff until the checks pass or the timeout (5 seconds for actions by default) runs out:</p>
+<table>
+  <thead><tr><th>Check</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td>Attached</td><td>The element is still in the document.</td></tr>
+    <tr><td>Visible</td><td>It has a box, passes visibility checks and is not fully transparent.</td></tr>
+    <tr><td>Stable</td><td>Its bounding box is the same across two animation frames, so it is not mid-animation.</td></tr>
+    <tr><td>Enabled</td><td>Not disabled, natively, through a disabled fieldset, or with <code>aria-disabled</code>.</td></tr>
+    <tr><td>Editable</td><td>For fill and type: an input, textarea or contenteditable that is not read only.</td></tr>
+    <tr><td>In view</td><td>Scrolled to the center of its scroll container if needed, then re-checked.</td></tr>
+    <tr><td>Receives events</td><td>A hit test at the action point lands on the element or a descendant.</td></tr>
+  </tbody>
+</table>
+<p>When something covers the target, the error names it so the agent can deal with it in one step:</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave click role:button "Continue"
+not_actionable: covered by @e88 dialog "We use cookies"; try dismiss_overlays
+$ orbweave dismiss overlays --kinds cookies
+closed cookies (rejected)</code></pre>
+<p><code>dismiss_overlays</code> uses established consent-rule lists for cookie banners, answering "reject" by default, then generic heuristics for modals. Agent tabs also block common ad and tracker scripts, which removes many overlays before they appear. After the action, a settle step waits for navigation, or for the DOM and in-flight requests to go quiet (capped at a short limit), before computing the diff. Agents should never sleep for fixed times.</p>
+
+<h2>Trusted input versus DOM input</h2>
+<p>There are two ways to perform an action, behind one tool:</p>
+<ul>
+  <li><strong>DOM input (<code>input: js</code>).</strong> The full sequence of pointer, mouse, focus and click events, dispatched from the isolated agent world with correct coordinates. It takes about a millisecond and works in any tab, but pages can tell the events are synthetic and they grant no user activation.</li>
+  <li><strong>Native input (<code>input: native</code>).</strong> Real OS events delivered to the agent's hidden window only: <code>NSEvent</code> sent straight to the web view on macOS, the WebView2 input protocol on Windows. Pages see trusted events with user activation and real hit testing. The real cursor never moves and no Accessibility permission is needed.</li>
+  <li><strong><code>auto</code> (default).</strong> Native where the platform supports it, and escalation to native for things that need a trusted gesture: file inputs, links that open new windows, video play buttons, and any click that produced no DOM change, navigation or request within the settle window.</li>
+</ul>
+<div class="callout warn"><p>On Linux, GTK 4 offers no public way to synthesize input events, so actions use DOM input. Sites that insist on trusted events may need a handoff there. <code>orbweave capabilities</code> reports what each platform supports.</p></div>
+
+<h2>Filling inputs so frameworks notice</h2>
+<p><code>fill</code> sets the value through the element prototype's native setter and dispatches <code>input</code> and <code>change</code>. Because it runs in an isolated world, frameworks that track the value on the element (React's value tracker, for example) see a real change. For rich editors built on contenteditable (ProseMirror, Lexical, Slate, Quill) it uses <code>beforeinput</code> plus an insert-text command, which they treat as typing. If a value does not stick, read back detects it and orbweave retries with native text insertion. Password fields always read back as <code>•••</code>.</p>
+<p><code>select</code> handles native <code>&lt;select&gt;</code> directly, and for custom comboboxes it opens the widget, finds the option by label in the popup and clicks it. <code>upload</code> builds <code>File</code> objects for an input, dispatches a drop on a dropzone, or arms the native file chooser so it completes with your paths and no panel is shown. Upload paths are limited to an allowlist (the agent's working directory and download folder by default); anything else is a sensitive action.</p>
+
+<h2>form_fill: a whole form in one call</h2>
+<p><code>form_describe</code> lists a form's fields with refs, labels, types, autocomplete tokens, required flags, current values (masked for secrets), options and validation messages, plus the submit buttons. <code>form_fill</code> then takes a map of values and fills everything at once.</p>
+<pre data-title="signup.json"><code>{
+  "given-name": "Ada",
+  "family-name": "Lovelace",
+  "email": "ada@example.com",
+  "Company": "Analytical Engines Ltd",
+  "country": "United Kingdom",
+  "Plan": "Team",
+  "Accept the terms": "yes",
+  "password": "vault:example.com/password"
+}</code></pre>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave form fill --values @signup.json
+filled   given-name   @e3
+filled   family-name  @e4
+filled   email        @e5
+filled   Company      @e6
+filled   country      @e7 "United Kingdom"
+filled   Plan         @e9 radio "Team"
+filled   Accept the terms  @e12 checked
+filled   password     @e8 (vault)
+remaining required: label:Phone @e10
+next: @e14 button "Continue"</code></pre>
+<ul>
+  <li><strong>Matching order</strong> for each key: exact ref, then the WHATWG autocomplete token (<code>given-name</code>, <code>email</code>, <code>postal-code</code>, ...), then <code>name</code> or <code>id</code>, then label text, then placeholder, then a fuzzy match. Unmatched keys are reported, never guessed. <code>strict: true</code> fails on any unmatched key.</li>
+  <li><strong>Values by type.</strong> Selects and comboboxes by label or value, case and accent insensitive; radio groups by option label; checkboxes from truthy strings; dates from ISO strings converted to the field's format; files through <code>upload</code>.</li>
+  <li><strong>Secrets are refused</strong> with a <code>use_vault</code> status unless the value is a vault or profile reference, such as <code>vault:example.com/password</code> or <code>profile:personal/cc-number</code>.</li>
+  <li><strong>Profiles.</strong> <code>profile: "personal"</code> fills every matching identity field (name, email, phone, address) in one call. Cards and IDs are filled by reference only and never returned.</li>
+  <li><strong>Validation readback.</strong> After filling, orbweave triggers blur and reads constraint validation and visible error text, so the agent can fix errors without another snapshot.</li>
+</ul>
+<p>For multi-step forms, the response names the remaining required fields and the likely Next button, so <code>form_fill</code> plus <code>click</code> fit in one <code>run</code> batch per step.</p>
+
+<h2>Signing in with the vault</h2>
+<p>The best login is no login: agent tabs share your Space's cookies, so most sites are already signed in. When a page says you are logged out, <code>auth_login</code> does the whole flow:</p>
+<ol class="steps">
+  <li>Detect the login form, including two-step "username, then password" flows and "Continue with email" buttons.</li>
+  <li>Resolve the credential (by id, or <code>auto</code> by origin) and check that both the tab's top-level origin and the field's frame origin match the credential's site. A lookalike domain gets nothing.</li>
+  <li>Fill the username and password inside the browser, advance and submit.</li>
+  <li>Detect the next state: a one-time code form, a CAPTCHA, an error message, or the signed-in app.</li>
+  <li>If a time-based code is stored for the account, generate it and fill it, including split one-box-per-digit inputs.</li>
+  <li>Return <code>logged_in</code>, <code>needs_2fa</code>, <code>captcha</code>, <code>wrong_credentials</code> or <code>needs_human</code> with a reason.</li>
+</ol>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave vault list --origin example.com
+c4 example.com ada@example.com totp
+$ orbweave auth login --credential auto
+logged_in example.com as ada@example.com (totp filled)
+nav app.example.com/dashboard</code></pre>
+<p>The agent never sees the password or the code. Every secret filled into a tab is added to that tab's redaction set, and before any output leaves the browser (snapshots, page text, network bodies, console, traces, recordings) it is scanned for those values and their common encodings and replaced with a label such as <code>[vault:example.com/password]</code>. Secrets live in the OS keychain: Keychain on macOS, Credential Manager on Windows, Secret Service on Linux.</p>
+<p>The first time an agent uses a credential, orbweave asks you: "Claude Code wants to sign in to example.com as ada@example.com". You can allow it once, for this task, or always for this agent. See <a href="/docs/sessions-vault/">Sessions and vault</a> for how credentials get into the vault.</p>
+
+<h2>2FA, passkeys and CAPTCHAs: hand over to a human</h2>
+<p>Some steps are for people by design. orbweave never solves CAPTCHAs and has no stealth features. Instead it detects them and routes them to you in one call:</p>
+<ul>
+  <li><strong>CAPTCHA.</strong> Common challenge widgets turn into the error <code>captcha</code>, so the agent stops retrying. Because agent tabs run in a real system browser with your history and cookies, challenges should appear far less often than in a fresh headless browser.</li>
+  <li><strong>SMS, email and push codes.</strong> <code>auth_login</code> returns <code>needs_human</code>. If policy allows mail access, an agent can read a code from your webmail in another background tab of the same Space.</li>
+  <li><strong>Platform passkeys</strong> need Touch ID or Windows Hello, so they are always a handoff.</li>
+  <li><strong>OAuth and SSO popups</strong> open as agent tabs with their opener intact; since your SSO provider is often already signed in, many complete on their own.</li>
+</ul>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave handoff --reason 2fa --instructions "Approve the sign-in on your phone" --until-url "**/dashboard" --timeout 300000
+completed app.example.com/dashboard</code></pre>
+<p><code>handoff</code> moves the agent tab into a visible panel in your window with a banner explaining what is needed, and blocks until the condition is met (a URL, some text, an element, or your click on Done). Then the tab goes back to the agent host with its state intact. <code>ask_human</code> works the same way for questions, choices and confirmations. On remote and headless instances, the handoff opens in a web live view instead.</p>
+
+<h2>Dialogs</h2>
+<p>JavaScript dialogs are handled natively, which matters because a blocking <code>alert()</code> freezes the page. Any call on a tab with an open dialog returns <code>dialog_open</code> immediately, with the message, instead of hanging. The default policy for agent tabs: accept and report alerts, ask the agent to decide confirms and prompts with <code>dialog_handle</code> (dismissed after 30 seconds), and accept <code>beforeunload</code>. <code>dialog_policy</code> changes it per tab.</p>
+
+<h2>Related</h2>
+<div class="cards">
+  <a class="card" href="/docs/sessions-vault/"><b>Sessions and vault</b><span>Where credentials live.</span></a>
+  <a class="card" href="/docs/agents/safety/"><b>Safety</b><span>Approvals and sensitive actions.</span></a>
+  <a class="card" href="/docs/agents/recipes/"><b>Recipes</b><span>Long forms and 2FA flows end to end.</span></a>
+  <a class="card" href="/docs/agents/tools/"><b>Tool reference</b><span>Every interaction and form parameter.</span></a>
+</div>

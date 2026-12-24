@@ -1,0 +1,112 @@
+title: Quickstart
+description: A first look at orbweave: first run, Spaces, pinning, the command bar, then connecting Claude Code, Codex or Cursor for a first agent task.
+status: planned
+---
+<div class="callout warn"><p>orbweave is in development and not released. None of these steps work yet: a source build currently prints its version and exits. Read this page as a preview of the planned first run. See <a href="/docs/status/">project status</a>.</p></div>
+<p>This page has two halves. The first is about you: Spaces, pinned tabs and the command bar. The second is about your agent: installing the skill, wiring up MCP, and a first task that runs in a background tab with your login.</p>
+
+<h2>First run</h2>
+<p>Start the browser from your launcher or a terminal:</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave</code></pre>
+<p>On first launch orbweave opens one window with two Spaces, <strong>Personal</strong> and <strong>Work</strong>, each with its own color and an empty sidebar. It then offers three optional steps, all of which you can skip and come back to later:</p>
+<ol class="steps">
+<li><strong>Import.</strong> Bring in bookmarks and history from Chrome, Edge, Brave, Firefox or Safari, or Spaces and pinned tabs from Arc. See <a href="/docs/import/">Import</a>.</li>
+<li><strong>Default browser.</strong> Make orbweave the system default so links from other apps open in it. The OS asks you to confirm.</li>
+<li><strong>Agents.</strong> Choose whether agents may connect at all. You can leave this off and turn it on later in Settings.</li>
+</ol>
+<p>Nothing on this screen sends data anywhere. orbweave has no account and no telemetry.</p>
+
+<h2>Create a Space</h2>
+<p>Spaces keep contexts apart. Each one has its own cookies and site data, so you can be signed in to two accounts on the same site at once, one per Space.</p>
+<ol class="steps">
+<li>Click <strong>+</strong> in the Space switcher at the bottom of the sidebar, or open the command bar with <kbd>Cmd+T</kbd> (<kbd>Ctrl+T</kbd> on Windows and Linux) and type <code>new space</code>.</li>
+<li>Name it, for example <code>Research</code>, then pick a color and an icon.</li>
+<li>Switch between Spaces with a two-finger swipe on the sidebar, <kbd>Ctrl+1</kbd> to <kbd>Ctrl+9</kbd> on macOS (<kbd>Alt+1</kbd> to <kbd>Alt+9</kbd> on Windows and Linux), or the dots in the switcher.</li>
+</ol>
+<p>The same thing from a terminal:</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave space create Research --color "#2f9e8f"
+research "Research"
+$ orbweave space switch research</code></pre>
+<p>Need a throwaway context, for a demo or a site you do not trust? Create an ephemeral Space with <code>--ephemeral</code>. Its data lives in memory and disappears when you close it.</p>
+
+<h2>Open, pin and organise tabs</h2>
+<p>New tabs land in the <strong>Today</strong> section. Today tabs are for now: after 12 hours without use they move to the archive, where the command bar can still find them.</p>
+<p>Tabs you keep coming back to belong in the <strong>Pinned</strong> section. Pin a tab with <kbd>Cmd+D</kbd> (<kbd>Ctrl+D</kbd>) or by dragging it across the divider into Pinned. A pinned tab remembers the URL you pinned. When you wander away from it, a reset mark appears; click it to go back.</p>
+<ul>
+<li>Group pinned tabs in <strong>folders</strong>: right-click and choose <strong>New folder</strong>, then drag tabs in.</li>
+<li>Drag your most used sites into the <strong>Favorites</strong> grid at the top. Favorites are shared across all Spaces.</li>
+<li>Close a Today tab with <kbd>Cmd+W</kbd> (<kbd>Ctrl+W</kbd>). It goes to the archive, and <kbd>Cmd+Shift+T</kbd> brings it back.</li>
+</ul>
+<p>See <a href="/docs/sidebar/">Sidebar</a> for the full anatomy.</p>
+
+<h2>Use the command bar</h2>
+<p>Press <kbd>Cmd+T</kbd> (<kbd>Ctrl+T</kbd>). The command bar searches open tabs in every Space, archived tabs, history, bookmarks and every command at once. Type a few letters of what you mean, in any order:</p>
+<ul>
+<li><code>lin iss</code> finds your open Linear issues tab and switches to it.</li>
+<li><code>split</code> offers the split view command.</li>
+<li><code>gh tokio</code> searches GitHub for tokio, because <code>gh</code> is a search keyword.</li>
+<li>A URL or anything else opens in a new tab or searches with your default engine (DuckDuckGo until you change it).</li>
+</ul>
+<p><kbd>Cmd+L</kbd> (<kbd>Ctrl+L</kbd>) opens the command bar with the current URL ready to edit. More in <a href="/docs/command-bar/">Command bar</a> and <a href="/docs/search-engines/">Search engines</a>.</p>
+
+<h2>Connect an agent</h2>
+<p>Agents talk to the same running browser you are using. There are two ways in, and most people set up both: the <strong>skill</strong>, which teaches the agent how to use orbweave well, and the <strong>MCP server</strong> (Model Context Protocol, the standard way agent apps such as Claude Code call tools), which gives those apps typed tools. Agents with a shell can also call the CLI directly, which is often the cheapest option in tokens.</p>
+<h3>1. Install the skill and MCP config</h3>
+<pre data-lang="sh" data-title="Terminal"><code># detect installed agent clients and write the skill and MCP entry for each
+$ orbweave skills install --agent all --mcp
+client          action     what   where
+claude-code     added      mcp    claude mcp add --scope user
+claude-code     added      skill  ~/.claude/skills/orbweave
+codex           added      mcp    ~/.codex/config.toml
+cursor          added      rule   .cursor/rules/orbweave.mdc
+(shared)        added      skill  ~/.agents/skills/orbweave</code></pre>
+<p>Use <code>--agent claude</code>, <code>--agent codex</code> or <code>--agent cursor</code> to pick one client. Leave out <code>--mcp</code> if you only want the skill and the CLI. Codex and other clients that read Agent Skills pick up the shared skill in <code>~/.agents/skills/orbweave/</code>.</p>
+<h3>2. Or add the MCP server by hand</h3>
+<p>For Claude Code:</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ claude mcp add orbweave -- orbweave mcp</code></pre>
+<p>For Codex, in <code>~/.codex/config.toml</code>:</p>
+<pre data-title="config.toml"><code>[mcp_servers.orbweave]
+command = "orbweave"
+args = ["mcp"]</code></pre>
+<p>For Cursor, Devin Desktop (formerly Windsurf), Claude Desktop, VS Code's Copilot file (<code>~/.copilot/mcp-config.json</code>) and other clients that read an <code>mcpServers</code> map:</p>
+<pre data-title="mcp.json"><code>{
+  "mcpServers": {
+    "orbweave": {
+      "command": "orbweave",
+      "args": ["mcp"]
+    }
+  }
+}</code></pre>
+<p>Zed uses a <code>context_servers</code> key and VS Code's <code>.vscode/mcp.json</code> uses <code>servers</code>; see <a href="/docs/agents/setup/">Connect your agent</a> for each client's exact file.</p>
+<p><code>orbweave mcp</code> uses stdio: the agent app starts orbweave and talks to it over standard input and output. It also starts the browser if it is not running. The default <code>core</code> profile exposes 20 tools; agents can turn on more with <code>tools_enable</code>. Clients that prefer to connect to a URL can use HTTP instead; the <a href="/docs/agents/mcp/">MCP</a> page covers that transport and its token.</p>
+<h3>3. Approve the agent</h3>
+<p>The first time a new agent connects, orbweave asks you, in its own window, whether to allow it and which Spaces it may use. Until you answer, the agent only sees a fresh ephemeral Space with no logins. For this walkthrough, give it <code>full</code> access to Work.</p>
+
+<h2>A first agent task</h2>
+<p>Ask your agent something that needs your login, for example: "Check my latest invoice on app.example.com and tell me the total." With the skill installed, a shell-capable agent is designed to do this:</p>
+<pre data-lang="sh" data-title="Terminal"><code># one call: open in the background with Work's logins, extract, close
+$ orbweave read https://app.example.com/billing --space work --max 3000
+# or step by step, keeping the tab
+$ orbweave open https://app.example.com/billing --space work --bg
+t7 "Billing · Acme"
+$ orbweave snap -i --tab t7
+page t7 s1 "Billing · Acme" app.example.com/billing
+main
+  heading "Billing" h1
+  link "Invoices" @e7
+  button "Export CSV" @e12
+$ orbweave click @e7 --tab t7
+ok click @e7 native 41ms settle 180ms
+nav app.example.com/billing/invoices
+diff t7 s1-&gt;s2 full (navigated)
+page t7 s2 "Invoices · Acme" app.example.com/billing/invoices</code></pre>
+<p>While it works, the tab appears in your sidebar's agent section with an agent badge and a live caption. Your window, cursor and focus are untouched. Click the tab to watch it in a peek panel, or choose <strong>Take over</strong> to drive it yourself; the agent's next write call gets <code>paused_by_user</code> until you hand it back.</p>
+<p>To stop every agent at once, use the kill switch: the button in the sidebar's agent section, the menu bar item, or <code>orbweave agents stop --all</code>.</p>
+
+<h2>What to read next</h2>
+<div class="cards">
+<a class="card" href="/docs/spaces/"><b>Spaces in depth</b><span>Data stores, themes, ephemeral Spaces and agent access.</span></a>
+<a class="card" href="/docs/shortcuts/"><b>Keyboard shortcuts</b><span>Every default shortcut on macOS, Windows and Linux.</span></a>
+<a class="card" href="/docs/agents/setup/"><b>Agent setup</b><span>Clients, profiles, tokens and remote use.</span></a>
+<a class="card" href="/docs/agents/safety/"><b>Agent safety</b><span>Approvals, access levels, audit log and the kill switch.</span></a>
+</div>

@@ -1,0 +1,151 @@
+title: Contributing
+description: How to contribute to orbweave: repository layout, dev setup on macOS, Windows and Linux, tests, cargo xtask policy checks, CI, dependency rules and the PR process.
+---
+<p>orbweave is an open source project under the <a href="/docs/license/">MIT license</a>, developed in the open at <a href="https://github.com/pulkitxm/orbweave">github.com/pulkitxm/orbweave</a>. Contributions are welcome: bug reports, fixes, platform work, docs and tests. This page covers how the code is laid out, how to build and test it on each OS, and the few strict rules every change has to follow.</p>
+
+<div class="callout"><p>The project is in early development and the architecture is still settling. For anything larger than a small fix, open an issue first so we can agree on the approach before you spend time on it.</p></div>
+
+<h2>Repository layout</h2>
+<p>The workspace is a set of small crates with one direction of dependencies. <code>docs/architecture.md</code> in the repository is the contract between them; read it before changing an interface.</p>
+<table>
+<thead><tr><th>Crate</th><th>Path</th><th>Responsibility</th></tr></thead>
+<tbody>
+<tr><td><code>orbweave-sys</code></td><td><code>crates/sys</code></td><td>OS primitives: randomness, hashing, base64, paths, atomic writes, and later keychain, encryption and compression.</td></tr>
+<tr><td><code>orbweave-core</code></td><td><code>crates/core</code></td><td>The state model: Spaces, tabs, folders, favorites, archive, settings, persistence, tab lifecycle, history store, fuzzy matching.</td></tr>
+<tr><td><code>orbweave-registry</code></td><td><code>crates/registry</code></td><td>Command descriptors, JSON Schema, validation, CLI parsing and help, MCP tool mapping, skill doc generation, parity checks.</td></tr>
+<tr><td><code>orbweave-net</code></td><td><code>crates/net</code></td><td>HTTP/1.1 server and client, SSE, WebSocket, JSON-RPC 2.0, the MCP server, local IPC, endpoint discovery.</td></tr>
+<tr><td><code>orbweave-engine</code></td><td><code>crates/engine</code></td><td>The in-page agent runtime (<code>agent.js</code>) and the Rust types for its operations.</td></tr>
+<tr><td><code>orbweave-backup</code></td><td><code>crates/backup</code></td><td>Backup bundles, encryption through <code>orbweave-sys</code>, targets, cron schedules, browser import.</td></tr>
+<tr><td><code>orbweave-ui</code></td><td><code>crates/ui</code></td><td>The browser chrome (HTML, CSS, JS), embedded into the binary.</td></tr>
+<tr><td><code>orbweave-platform</code></td><td><code>crates/platform</code></td><td>Windows, menus, web views, data stores, snapshots, cookies and native input, on raw OS APIs.</td></tr>
+<tr><td><code>orbweave</code></td><td><code>crates/orbweave</code></td><td>The binary: app state machine, command handlers, tab sleeper, archiver, agent hosts, CLI and MCP entry points.</td></tr>
+<tr><td><code>xtask</code></td><td><code>crates/xtask</code></td><td>Repository tooling: policy checks and the website generator.</td></tr>
+</tbody>
+</table>
+<p>Other top-level folders: <code>docs/</code> (architecture), <code>policy/</code> (the crate allowlist), <code>site/</code> (this website) and <code>.github/workflows/</code> (CI). The <a href="/docs/architecture/">architecture page</a> explains how the pieces fit together.</p>
+
+<h2>Development setup</h2>
+<p>Every platform needs Rust through <a href="https://rustup.rs">rustup</a>. The minimum supported Rust version is <strong>1.92</strong>, and CI checks it.</p>
+<h3>macOS</h3>
+<ul>
+<li>macOS 26 or newer, on Apple silicon or Intel.</li>
+<li>Xcode, or the Command Line Tools from <code>xcode-select --install</code>, for the SDK and linker.</li>
+<li>Unsigned development builds use the legacy keychain, so macOS may ask you to allow keychain access again after a rebuild changes the binary's signature.</li>
+</ul>
+<h3>Windows</h3>
+<ul>
+<li>Windows 11, x64 or arm64.</li>
+<li>Visual Studio Build Tools with the "Desktop development with C++" workload, which includes the MSVC toolchain and the Windows SDK.</li>
+<li>The WebView2 Runtime ships with Windows 11, so there is nothing else to install.</li>
+</ul>
+<h3>Linux</h3>
+<p>GTK 4 and WebKitGTK 6.0 development packages, plus <code>pkg-config</code>:</p>
+<pre data-lang="sh" data-title="Terminal"><code># Ubuntu 24.04 or newer, Debian 13
+$ sudo apt install build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev
+
+# Fedora
+$ sudo dnf install gcc pkgconf-pkg-config gtk4-devel webkitgtk6.0-devel
+
+# Arch
+$ sudo pacman -S base-devel gtk4 webkitgtk-6.0</code></pre>
+
+<h3>Build and run</h3>
+<pre data-lang="sh" data-title="Terminal"><code>$ git clone https://github.com/pulkitxm/orbweave &amp;&amp; cd orbweave
+$ cargo build
+
+# run with a throwaway profile so your real data is never touched
+$ ORBWEAVE_DATA_DIR=/tmp/orbweave-dev cargo run</code></pre>
+<p><code>ORBWEAVE_DATA_DIR</code> moves the whole data folder (settings, Spaces, run files), which is also how to run two development instances side by side.</p>
+
+<h2>Tests</h2>
+<p>Every feature comes with tests. Pure logic gets unit tests next to the code. Platform behavior gets integration tests that drive the real web view on that OS.</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ cargo test --workspace
+$ cargo test --package orbweave-core
+$ cargo clippy --workspace --all-targets
+$ cargo fmt --all</code></pre>
+<p>CI builds with <code>RUSTFLAGS=-D warnings</code>, so a clippy or compiler warning fails the build. Formatting follows <code>rustfmt.toml</code> in the repository root.</p>
+
+<h2>Policy checks with cargo xtask</h2>
+<p><code>cargo xtask</code> runs the repository's own checks. <code>cargo xtask policy</code> runs all three of the policy checks below, and CI runs it on every pull request.</p>
+<table>
+<thead><tr><th>Command</th><th>What it enforces</th></tr></thead>
+<tbody>
+<tr><td><code>cargo xtask deps</code></td><td>Every crate in <code>Cargo.lock</code> must match a pattern in <code>policy/allowed-crates.txt</code>.</td></tr>
+<tr><td><code>cargo xtask comments</code></td><td>No comments in Rust, JavaScript, CSS or HTML source files.</td></tr>
+<tr><td><code>cargo xtask dashes</code></td><td>No em-dash character (U+2014) in any tracked file.</td></tr>
+<tr><td><code>cargo xtask policy</code></td><td>All three of the above.</td></tr>
+<tr><td><code>cargo xtask site [out]</code></td><td>Builds this website into <code>dist/site</code> or the given folder, and fails on broken links and invalid pages.</td></tr>
+</tbody>
+</table>
+<h3>No comments</h3>
+<p>Names and structure carry the meaning, so source files contain no comments. The check allows only functional directives: <code>/*! ... */</code> license blocks in Rust, <code>eslint-</code> and <code>@ts-</code> directives, <code>biome-ignore</code> and <code>swift-tools-version</code>. If code needs a comment to be understood, rename or restructure it instead. Explanations belong in commit messages and in <code>docs/</code>.</p>
+<h3>No em-dash</h3>
+<p>The em-dash character is not allowed anywhere in the repository, including docs and this website. Use a comma, a colon, parentheses or a new sentence.</p>
+
+<h2>The near-zero dependency policy</h2>
+<p>orbweave writes almost everything itself: the window and web view layer, the automation engine, HTTP, WebSocket and MCP, the CLI parser, the history store, the backup format and recording. The only crates allowed are:</p>
+<ul>
+<li><strong>serde</strong> and <strong>serde_json</strong>, plus the small crates they need (<code>itoa</code>, <code>memchr</code>, <code>proc-macro2</code>, <code>quote</code>, <code>syn</code>, <code>unicode-ident</code> and similar).</li>
+<li><strong>Thin OS bindings:</strong> the <code>objc2</code> family on macOS, the <code>windows</code> crates and <code>webview2-com</code> on Windows, and the GTK 4 and WebKitGTK 6.0 <code>-sys</code> crates on Linux, plus the build helpers they use (<code>system-deps</code>, <code>pkg-config</code>, <code>cc</code>).</li>
+</ul>
+<p>Crypto, randomness, compression, secret storage and video encoding come from OS APIs, and orbweave never implements a cryptographic algorithm itself. Errors are plain enums or strings (no <code>anyhow</code> or <code>thiserror</code>), and there is no async runtime: std threads, channels and the platform main loop. The <a href="/docs/dependencies/">dependencies page</a> explains why.</p>
+<h3>How to propose a crate</h3>
+<p>Adding a crate is a design decision made in an issue before any code. The criteria and steps are in <a href="/docs/dependencies/#proposing-an-exception">Proposing an exception</a>.</p>
+
+<h2>CI jobs</h2>
+<table>
+<thead><tr><th>Job</th><th>Runs on</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td><code>policy</code></td><td><code>ubuntu-24.04</code></td><td><code>cargo fmt --all --check</code>, the xtask unit tests, then <code>cargo xtask policy</code>.</td></tr>
+<tr><td><code>site</code></td><td><code>ubuntu-24.04</code></td><td><code>cargo xtask site</code> builds this website and uploads it as a build artifact.</td></tr>
+<tr><td><code>test</code></td><td><code>macos-26</code>, <code>windows-2025</code>, <code>ubuntu-24.04</code></td><td><code>cargo clippy --workspace --all-targets</code> and <code>cargo test --workspace</code> on each OS.</td></tr>
+<tr><td><code>msrv</code></td><td><code>ubuntu-24.04</code></td><td><code>cargo check --workspace</code> with Rust 1.92.</td></tr>
+<tr><td><code>size</code></td><td><code>macos-26</code></td><td>Builds the release binary and reports its size in the job summary, so size changes are visible on every PR.</td></tr>
+</tbody>
+</table>
+
+<h2>Pull requests</h2>
+<ul>
+<li><strong>Small and focused.</strong> One change per pull request. A refactor and a feature are two PRs.</li>
+<li><strong>Branch from <code>main</code></strong> and keep your branch up to date with it.</li>
+<li><strong>Tests included.</strong> New behavior comes with the tests that prove it.</li>
+<li><strong>One-line PR description.</strong> The description is a single sentence saying what the change does. Context and reasoning go in the commit messages, where they stay with the code.</li>
+<li><strong>Clear commit messages:</strong> a short subject in the imperative ("Add cron parser for backup schedules") and, when needed, a body explaining why.</li>
+<li><strong>CI must pass</strong>, including policy checks, on all three operating systems.</li>
+<li><strong>Squash merge only.</strong> Each PR lands on <code>main</code> as one commit.</li>
+</ul>
+<p>If a change touches user-facing behavior, update the matching page in <code>site/pages/</code> in the same PR. Every human action is also a registry command with a CLI form, an MCP tool and skill docs, and the parity check fails the build if one is missing, so new features need all of them.</p>
+
+<h2>Reporting bugs</h2>
+<p>Open an issue on <a href="https://github.com/pulkitxm/orbweave/issues">GitHub</a> with:</p>
+<ul>
+<li>your OS and version, and the orbweave version or commit,</li>
+<li>steps to reproduce, with a public URL or a minimal HTML file if a site is involved,</li>
+<li>what you expected and what happened,</li>
+<li>for agent issues, the CLI command or MCP tool call and its output.</li>
+</ul>
+<p>Remove cookies, tokens and personal data from anything you paste. Never attach a backup bundle or a profile folder.</p>
+
+<h2>Security reports</h2>
+<p>Do not open a public issue for a security problem. Report it privately through GitHub's private vulnerability reporting ("Report a vulnerability" on the repository's Security tab). Areas of particular interest are the local control socket and MCP endpoint, agent permission checks, vault redaction, and backup encryption. The <a href="/docs/security/">security page</a> describes the threat model.</p>
+
+<h2>Building the website</h2>
+<p>This website is generated by <code>cargo xtask site</code> from the files in <code>site/</code>, with no other tools:</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ cargo xtask site
+xtask site: ok
+
+# or into a folder of your choice
+$ cargo xtask site /tmp/orbweave-site</code></pre>
+<ul>
+<li>Each page is <code>site/pages/&lt;key&gt;.html</code>: a short header with <code>title</code>, <code>description</code> and an optional <code>status</code>, a <code>---</code> line, then the body in plain HTML.</li>
+<li>The layout adds the page heading, navigation, table of contents and search data. Docs pages must be listed in <code>site/nav.json</code>.</li>
+<li>The build fails on broken links, missing anchors, titles over 60 characters and descriptions outside 70 to 170 characters.</li>
+</ul>
+
+<h2>Related</h2>
+<div class="cards">
+<a class="card" href="/docs/architecture/"><b>Architecture</b><span>Process model, crates and interfaces.</span></a>
+<a class="card" href="/docs/dependencies/"><b>Dependencies</b><span>Why orbweave writes almost everything itself.</span></a>
+<a class="card" href="/docs/license/"><b>License</b><span>MIT, and the licenses of the crates it uses.</span></a>
+<a class="card" href="/roadmap/"><b>Roadmap</b><span>What is being built next.</span></a>
+</div>
