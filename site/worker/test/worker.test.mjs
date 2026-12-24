@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { createHandler } from "../index.mjs";
+import worker from "../index.mjs";
+import { createHandler } from "../routes.mjs";
 import { KEYS, KEY_A, NOW, artifact, call, envelopeFor, fakeLimiter, memoryAssets, samplePayload, testKey } from "./helpers.mjs";
 
 const VERSIONS = { stable: "0.4.2", beta: "0.5.0-beta.1", nightly: "0.5.0-nightly.20261224" };
@@ -46,6 +47,11 @@ function assertError(result, status, code, param) {
 const check = (query) => `/api/v1/update/check?${new URLSearchParams(query)}`;
 
 describe("routing", () => {
+  test("the entry module exports only the default handler", async () => {
+    assert.deepEqual(Object.keys(await import("../index.mjs")), ["default"]);
+    assert.equal(typeof worker.fetch, "function");
+  });
+
   test("non-api paths fall through to the assets", async () => {
     const { get, assets } = setup();
     const result = await get("/index.html");

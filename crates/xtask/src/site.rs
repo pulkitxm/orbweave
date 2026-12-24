@@ -831,7 +831,7 @@ pub fn theme_script_hash() -> String {
 }
 
 pub fn headers() -> String {
-    "/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n  X-Frame-Options: DENY\n  Cross-Origin-Opener-Policy: same-origin\n  Permissions-Policy: camera=(), microphone=(), geolocation=(), interest-cohort=()\n  Strict-Transport-Security: max-age=63072000; includeSubDomains; preload\n  Content-Security-Policy: default-src 'self'; script-src 'self' '{theme}' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://cloudflareinsights.com; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests\n\n/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n\n/*.png\n  Cache-Control: public, max-age=604800\n\n/*.svg\n  Cache-Control: public, max-age=604800\n\n/search.json\n  Cache-Control: public, max-age=300\n\n/*.txt\n  Content-Type: text/plain; charset=utf-8\n  Cache-Control: public, max-age=300\n".replace("{theme}", &theme_script_hash())
+    "/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n  X-Frame-Options: DENY\n  Cross-Origin-Opener-Policy: same-origin\n  Permissions-Policy: camera=(), microphone=(), geolocation=(), interest-cohort=()\n  Strict-Transport-Security: max-age=63072000; includeSubDomains; preload\n  Content-Security-Policy: default-src 'self'; script-src 'self' '{theme}' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://cloudflareinsights.com; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests\n\n/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n\n/*.png\n  Cache-Control: public, max-age=604800\n\n/*.svg\n  Cache-Control: public, max-age=604800\n\n/search.json\n  Cache-Control: public, max-age=300\n\n/*.txt\n  Content-Type: text/plain; charset=utf-8\n  Cache-Control: public, max-age=300\n\n/api/v1/update/manifest/*\n  Cache-Control: public, max-age=300, must-revalidate\n  Access-Control-Allow-Origin: *\n".replace("{theme}", &theme_script_hash())
 }
 
 pub fn check_links(files: &BTreeMap<String, String>) -> Vec<String> {
@@ -1067,6 +1067,17 @@ mod tests {
         assert_eq!(base64(b"M"), "TQ==");
         let csp = headers();
         assert!(csp.contains(&format!("script-src 'self' '{}'", theme_script_hash())));
+    }
+
+    #[test]
+    fn update_manifests_get_cache_and_cors_headers() {
+        let all = headers();
+        let block = all.split("\n\n").find(|b| b.starts_with("/api/v1/update/manifest/*\n")).expect("manifest block");
+        assert!(!block.contains("Content-Type"));
+        assert!(block.contains("  Cache-Control: public, max-age=300, must-revalidate\n"));
+        assert!(block.contains("  Access-Control-Allow-Origin: *\n"));
+        assert!(all.starts_with("/*\n  X-Content-Type-Options: nosniff\n"));
+        assert!(!block.contains("X-Content-Type-Options"));
     }
 
     #[test]
