@@ -110,9 +110,13 @@ fn completed(id: WebViewId, webview: &ICoreWebView2, args: &ICoreWebView2Navigat
     let current = source(webview);
     progress(id, PROGRESS_DONE);
     if success.as_bool() {
-        runtime::emit(Event::LoadFinished { webview: id, url: current });
+        let url = if current.is_empty() { requested.unwrap_or_default() } else { current.clone() };
+        if current.is_empty() && !url.is_empty() {
+            runtime::emit(Event::UrlChanged { webview: id, url: url.clone() });
+        }
+        runtime::emit(Event::LoadFinished { webview: id, url: url.clone() });
         runtime::schedule(move |app| {
-            app.navigation_settled(id, true);
+            app.navigation_settled(id, Some(url));
         });
         return Ok(());
     }
@@ -128,7 +132,7 @@ fn completed(id: WebViewId, webview: &ICoreWebView2, args: &ICoreWebView2Navigat
     let canceled = status == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED;
     let url = requested.unwrap_or(current);
     runtime::schedule(move |app| {
-        let quiet = app.navigation_settled(id, false) || canceled || aborted_response;
+        let quiet = app.navigation_settled(id, None) || canceled || aborted_response;
         if !quiet {
             app.emit_load_failed(id, url, error);
         }
@@ -240,8 +244,9 @@ fn attach_navigation(id: WebViewId, chrome: bool, webview: &ICoreWebView2, token
         )?;
         webview.add_SourceChanged(
             &SourceChangedEventHandler::create(Box::new(move |sender, _| {
-                if let Some(sender) = sender {
-                    runtime::emit(Event::UrlChanged { webview: id, url: source(&sender) });
+                let url = sender.map(|sender| source(&sender)).unwrap_or_default();
+                if !url.is_empty() {
+                    runtime::emit(Event::UrlChanged { webview: id, url });
                 }
                 Ok(())
             })),

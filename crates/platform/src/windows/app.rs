@@ -188,18 +188,19 @@ impl App {
         }
     }
 
-    pub(crate) fn navigation_settled(&mut self, id: WebViewId, success: bool) -> bool {
+    pub(crate) fn navigation_settled(&mut self, id: WebViewId, finished: Option<String>) -> bool {
         let Some(entry) = self.webviews.get_mut(&id) else {
             return true;
         };
         let quiet = std::mem::take(&mut entry.downloading);
         entry.find_term = None;
         let live = entry.live.clone();
-        if success && let Some(live) = &live {
-            let url = read(|value| unsafe { live.webview.Source(value) }).unwrap_or_default();
+        let success = finished.is_some();
+        if let (Some(url), Some(live)) = (finished, &live) {
             let title = read(|value| unsafe { live.webview.DocumentTitle(value) }).unwrap_or_default();
             entry.history.get_or_insert_with(History::default).visit(&url, &title);
             entry.visits += 1;
+            entry.current_url = Some(url).filter(|url| !url.is_empty());
         }
         if let (Some(next), Some(live)) = (entry.restoring.pop_front(), &live) {
             navigate(&live.webview, id, &next);
@@ -650,7 +651,7 @@ impl App {
     pub fn url(&self, id: WebViewId) -> Option<String> {
         let entry = self.webviews.get(&id)?;
         match &entry.live {
-            Some(live) => read(|value| unsafe { live.webview.Source(value) }).filter(|url| !url.is_empty()),
+            Some(live) => read(|value| unsafe { live.webview.Source(value) }).filter(|url| !url.is_empty()).or_else(|| entry.current_url.clone()),
             None => entry.address.clone(),
         }
     }
