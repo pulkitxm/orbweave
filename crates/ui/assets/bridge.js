@@ -1,0 +1,77 @@
+(function (root) {
+  'use strict';
+
+  const listeners = new Map();
+  const pending = new Map();
+  const queue = [];
+  let nextId = 1;
+
+  function channel() {
+    const handlers = root.webkit && root.webkit.messageHandlers;
+    if (handlers && handlers.chrome) return (text) => handlers.chrome.postMessage(text);
+    if (root.chrome && root.chrome.webview) return (text) => root.chrome.webview.postMessage(text);
+    if (typeof root.orbweaveHost === 'function') return (text) => root.orbweaveHost(text);
+    return null;
+  }
+
+  function post(message) {
+    const deliver = channel();
+    const text = JSON.stringify(message);
+    if (deliver) {
+      while (queue.length) deliver(queue.shift());
+      deliver(text);
+    } else {
+      queue.push(text);
+    }
+  }
+
+  function send(message) {
+    const out = Object.assign({}, message);
+    if (out.type === 'invoke' && out.id == null) {
+      out.id = nextId;
+      nextId += 1;
+    }
+    post(out);
+    return out.id;
+  }
+
+  function invoke(command, args) {
+    return new Promise((resolve, reject) => {
+      const id = send({ type: 'invoke', command, args: args || {} });
+      pending.set(id, { resolve, reject });
+    });
+  }
+
+  function fire(command, args) {
+    send({ type: 'invoke', command, args: args || {} });
+  }
+
+  function on(type, handler) {
+    if (!listeners.has(type)) listeners.set(type, new Set());
+    listeners.get(type).add(handler);
+    return () => listeners.get(type).delete(handler);
+  }
+
+  function receive(input) {
+    let message = input;
+    if (typeof input === 'string') {
+      try {
+        message = JSON.parse(input);
+      } catch (error) {
+        return false;
+      }
+    }
+    if (!message || typeof message.type !== 'string') return false;
+    if (message.type === 'result' && pending.has(message.id)) {
+      const waiter = pending.get(message.id);
+      pending.delete(message.id);
+      if (message.ok) waiter.resolve(message.value);
+      else waiter.reject(message.error || { message: 'failed' });
+    }
+    const set = listeners.get(message.type);
+    if (set) set.forEach((handler) => handler(message));
+    return true;
+  }
+
+  root.orbweave = { send, invoke, fire, on, receive };
+})(globalThis);
