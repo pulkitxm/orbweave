@@ -1,0 +1,162 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "login form interactive snapshot",
+      "fixture": "login.html",
+      "runners": ["jsc", "webview"],
+      "steps": [
+        {
+          "request": { "op": "snapshot", "args": { "interactive": true } },
+          "expect": {
+            "contains": ["navigation \"Main\"", "form \"Sign in\"", "textbox \"Email\" [", "textbox \"Password\" [", "secret", "checkbox \"Remember me\" [", "button \"Sign in\" [", "link \"Forgot password?\" ["],
+            "excludes": ["Signed in as"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "login form fill and submit",
+      "fixture": "login.html",
+      "runners": ["webview"],
+      "steps": [
+        { "request": { "op": "fill", "args": { "selector": "#email", "value": "ada@example.com" } }, "expect": { "fields": { "value": "ada@example.com" } } },
+        { "request": { "op": "fill", "args": { "selector": "#password", "value": "correct horse" } }, "expect": { "fields": { "value": "***" } } },
+        { "request": { "op": "check", "args": { "selector": "#remember" } }, "expect": { "fields": { "checked": true } } },
+        { "request": { "op": "click", "args": { "selector": "[data-testid=submit]" } } },
+        { "request": { "op": "wait", "args": { "text": "Signed in as ada@example.com", "timeout_ms": 2000 } } }
+      ]
+    },
+    {
+      "name": "login form described for smart fill",
+      "fixture": "login.html",
+      "runners": ["jsc", "webview"],
+      "steps": [
+        {
+          "request": { "op": "forms", "args": {} },
+          "expect": { "contains": ["\"autocomplete\":\"username\"", "\"autocomplete\":\"current-password\""], "fields": { "forms.0.method": "post", "forms.0.submit.0.name": "Sign in" } }
+        },
+        {
+          "request": { "op": "find", "args": { "test_id": "submit" } },
+          "expect": { "fields": { "total": 1 } }
+        }
+      ]
+    },
+    {
+      "name": "controlled inputs notice agent edits",
+      "fixture": "controlled.html",
+      "runners": ["webview"],
+      "steps": [
+        { "request": { "op": "fill", "args": { "selector": "#name", "value": "Ada" } } },
+        { "request": { "op": "eval", "args": { "body": "return document.getElementById('greeting').textContent;" } }, "expect": { "fields": { "value": "Hello, Ada" } } },
+        { "request": { "op": "select", "args": { "selector": "#plan", "values": ["Pro"] } }, "expect": { "fields": { "values.0": "pro" } } },
+        { "request": { "op": "eval", "args": { "body": "return document.getElementById('summary').textContent;" } }, "expect": { "fields": { "value": "Plan pro" } } },
+        { "request": { "op": "check", "args": { "selector": "#terms" } } },
+        { "request": { "op": "eval", "args": { "body": "return document.getElementById('summary').textContent;" } }, "expect": { "fields": { "value": "Terms accepted" } } },
+        { "request": { "op": "fill", "args": { "selector": "#editor", "value": "Mathematician" } } },
+        { "request": { "op": "eval", "args": { "body": "return document.getElementById('summary').textContent;" } }, "expect": { "fields": { "value": "Bio Mathematician" } } },
+        { "request": { "op": "type", "args": { "selector": "#name", "text": " L" } } },
+        { "request": { "op": "eval", "args": { "body": "return [document.getElementById('greeting').textContent, document.getElementById('changes').textContent];" } }, "expect": { "fields": { "value.0": "Hello, Ada L", "value.1": "6" } } }
+      ]
+    },
+    {
+      "name": "price table extraction",
+      "fixture": "table.html",
+      "runners": ["jsc", "webview"],
+      "steps": [
+        {
+          "request": { "op": "extract", "args": { "kind": "tables" } },
+          "expect": { "fields": { "tables.0.caption": "Plans", "tables.0.headers.2": "Price", "tables.0.rows.2.0": "Team", "tables.0.total_rows": 3 } }
+        },
+        {
+          "request": { "op": "extract", "args": { "kind": "fields", "list": "li.result", "fields": { "title": "a", "price": ".price@number" } } },
+          "expect": { "fields": { "total": 8, "records.7.title": "Item eight", "records.7.price": 10 } }
+        },
+        {
+          "request": { "op": "snapshot", "args": { "selector": "#results", "interactive": true } },
+          "expect": { "contains": ["list items=8", "... 3 more listitem"] }
+        }
+      ]
+    },
+    {
+      "name": "iframe traversal",
+      "fixture": "iframe.html",
+      "runners": ["jsc", "webview"],
+      "steps": [
+        {
+          "request": { "op": "snapshot", "args": { "interactive": true } },
+          "expect": { "contains": ["iframe \"Payment\" [", "textbox \"Card number\" [", "button \"Pay now\" [", "cross-origin", "button \"Back to cart\" ["] }
+        },
+        {
+          "request": { "op": "extract", "args": { "kind": "markdown", "readability": false } },
+          "expect": { "contains": ["# Checkout", "[iframe: Ads]"] }
+        }
+      ]
+    },
+    {
+      "name": "iframe interaction",
+      "fixture": "iframe.html",
+      "runners": ["webview"],
+      "steps": [
+        { "request": { "op": "fill", "args": { "selector": "#card", "value": "4242 4242 4242 4242" } }, "expect": { "fields": { "value": "4242 4242 4242 4242" } } },
+        { "request": { "op": "rect", "args": { "selector": "#card" } } }
+      ]
+    },
+    {
+      "name": "shadow dom traversal",
+      "fixture": "shadow.html",
+      "runners": ["jsc", "webview"],
+      "steps": [
+        {
+          "request": { "op": "snapshot", "args": {} },
+          "expect": { "contains": ["region \"Card\"", "h2 \"Card title\"", "\"Slotted text\"", "button \"Shadow action\" [", "textbox \"Shadow field\" ["] }
+        },
+        {
+          "request": { "op": "find", "args": { "css": "fancy-card >>> #inner" } },
+          "expect": { "fields": { "total": 1 } }
+        }
+      ]
+    },
+    {
+      "name": "shadow dom scripted root",
+      "fixture": "shadow.html",
+      "runners": ["webview"],
+      "steps": [
+        { "request": { "op": "click", "args": { "selector": "#host >>> #scripted" } } },
+        { "request": { "op": "eval", "args": { "body": "return document.getElementById('host').getAttribute('data-clicked');" } }, "expect": { "fields": { "value": "yes" } } }
+      ]
+    },
+    {
+      "name": "long article to markdown",
+      "fixture": "article.html",
+      "runners": ["jsc", "webview"],
+      "steps": [
+        {
+          "request": { "op": "extract", "args": { "kind": "markdown" } },
+          "expect": {
+            "contains": ["# Building a Tiny Browser Engine", "## Tokenizing", "**attributes**", "- Start tags and end tags", "```js", "> Make it work", "| Stage | Lines of code |", "2. Compute styles", "[full specification](https://specs.example/html)"],
+            "excludes": ["Sidebar promo", "Great post", "Copyright Example Blog"]
+          }
+        },
+        {
+          "request": { "op": "extract", "args": { "kind": "meta" } },
+          "expect": { "fields": { "canonical": "https://blog.example/tiny-engine", "json_ld.0.@type": "Article" } }
+        },
+        {
+          "request": { "op": "extract", "args": { "kind": "markdown", "max_chars": 400 } },
+          "expect": { "fields": { "truncated": true } }
+        }
+      ]
+    },
+    {
+      "name": "errors carry codes",
+      "fixture": "login.html",
+      "runners": ["jsc", "webview"],
+      "steps": [
+        { "request": { "op": "click", "args": { "selector": "#does-not-exist", "timeout_ms": 50 } }, "expect": { "error_code": "not_found" } },
+        { "request": { "op": "fill", "args": { "selector": "#email" } }, "expect": { "error_code": "invalid_args" } },
+        { "request": { "op": "wait", "args": { "selector": "#never", "timeout_ms": 50 } }, "expect": { "error_code": "timeout" } }
+      ]
+    }
+  ]
+}
