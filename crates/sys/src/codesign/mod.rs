@@ -50,6 +50,10 @@ impl fmt::Display for CodeSignError {
 
 impl std::error::Error for CodeSignError {}
 
+pub fn known_own(own: Option<Signer>) -> Result<Signer, CodeSignError> {
+    own.ok_or_else(|| CodeSignError::Os("the running code's own signature could not be read".into()))
+}
+
 pub fn check_identity(found: &Signer, own: &Signer, expected: Option<&str>) -> Result<(), CodeSignError> {
     if let Some(expected) = expected
         && found.identity.as_deref() != Some(expected)
@@ -100,5 +104,11 @@ mod tests {
         assert!(matches!(check_identity(&team, &team, Some("ZZZZZ99999")), Err(CodeSignError::Mismatch { .. })));
         assert!(matches!(check_identity(&signer(None), &Signer::UNSIGNED, Some("ABCDE12345")), Err(CodeSignError::Mismatch { .. })));
         assert_eq!(check_identity(&signer(None), &Signer::UNSIGNED, None), Ok(()));
+    }
+
+    #[test]
+    fn an_unreadable_own_signature_fails_closed() {
+        assert!(matches!(known_own(None), Err(CodeSignError::Os(_))));
+        assert_eq!(known_own(Some(Signer::UNSIGNED)), Ok(Signer::UNSIGNED));
     }
 }

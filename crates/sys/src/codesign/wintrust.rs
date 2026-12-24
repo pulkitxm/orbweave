@@ -2,7 +2,7 @@ use std::ffi::c_void;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-use super::{CodeSignError, Signer, check_identity};
+use super::{CodeSignError, Signer, check_identity, known_own};
 
 #[repr(C)]
 struct Guid(u32, u16, u16, [u8; 8]);
@@ -153,7 +153,7 @@ pub fn own_signer() -> Option<Signer> {
 }
 
 pub fn verify_same_signer(path: &Path, expected: Option<&str>) -> Result<Signer, CodeSignError> {
-    let own = own_signer().unwrap_or(Signer::UNSIGNED);
+    let own = known_own(own_signer())?;
     let found = match inspect(path) {
         Ok(found) => found,
         Err(CodeSignError::Unsigned) if !own.signed && expected.is_none() => return Ok(Signer::UNSIGNED),

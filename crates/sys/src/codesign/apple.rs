@@ -1,7 +1,7 @@
 use std::ffi::{c_char, c_void};
 use std::path::Path;
 
-use super::{CodeSignError, Signer, check_identity};
+use super::{CodeSignError, Signer, check_identity, known_own};
 
 type CFTypeRef = *const c_void;
 type CFIndex = isize;
@@ -108,18 +108,17 @@ fn static_code(path: &Path) -> Result<Owned, CodeSignError> {
 
 pub fn verify_same_signer(path: &Path, expected: Option<&str>) -> Result<Signer, CodeSignError> {
     let code = static_code(path)?;
-    let own = own_code();
-    let own_signer = own.as_ref().and_then(|c| signer_of(c.0).ok()).unwrap_or(Signer::UNSIGNED);
-    let requirement = match (&own, own_signer.signed && !own_signer.ad_hoc) {
-        (Some(own), true) => {
-            let mut requirement: CFTypeRef = std::ptr::null();
-            let status = unsafe { SecCodeCopyDesignatedRequirement(own.0, 0, &mut requirement) };
-            if status != 0 {
-                return Err(CodeSignError::Os(format!("SecCodeCopyDesignatedRequirement returned {status}")));
-            }
-            Owned(requirement)
+    let own = own_code().ok_or_else(|| CodeSignError::Os("SecCodeCopySelf failed".into()))?;
+    let own_signer = known_own(signer_of(own.0).ok())?;
+    let requirement = if own_signer.signed && !own_signer.ad_hoc {
+        let mut requirement: CFTypeRef = std::ptr::null();
+        let status = unsafe { SecCodeCopyDesignatedRequirement(own.0, 0, &mut requirement) };
+        if status != 0 || requirement.is_null() {
+            return Err(CodeSignError::Os(format!("SecCodeCopyDesignatedRequirement returned {status}")));
         }
-        _ => Owned(std::ptr::null()),
+        Owned(requirement)
+    } else {
+        Owned(std::ptr::null())
     };
     let flags = CHECK_ALL_ARCHITECTURES | CHECK_NESTED_CODE | STRICT_VALIDATE | RESTRICT_SYMLINKS;
     let mut errors: CFTypeRef = std::ptr::null();
