@@ -6,6 +6,7 @@ pub mod error;
 pub mod restore;
 pub mod retention;
 pub mod run;
+pub mod schedule;
 pub mod targets;
 
 pub use error::{Error, Result};
