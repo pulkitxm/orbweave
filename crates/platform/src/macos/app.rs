@@ -361,7 +361,9 @@ impl App {
     }
 
     pub fn post_to_chrome(&mut self, id: WebViewId, json: &str) {
-        if let Some(entry) = self.webviews.get(&id) {
+        if let Some(entry) = self.webviews.get(&id)
+            && entry.chrome
+        {
             unsafe { entry.view.evaluateJavaScript_completionHandler(&ns(&chrome_receive(json)), None) };
         }
     }

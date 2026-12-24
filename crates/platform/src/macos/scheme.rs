@@ -4,7 +4,9 @@ use std::rc::Rc;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{AllocAnyThread, MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_foundation::{NSData, NSDictionary, NSHTTPURLResponse, NSObject, NSObjectProtocol, NSString};
+use objc2_foundation::{
+    NSData, NSDictionary, NSError, NSHTTPURLResponse, NSObject, NSObjectProtocol, NSString, NSURLErrorBadURL, ns_string,
+};
 use objc2_web_kit::{WKURLSchemeHandler, WKURLSchemeTask, WKWebView};
 
 use super::strings::{ns, url_string};
@@ -56,6 +58,7 @@ impl SchemeHandler {
 fn respond(task: &ProtocolObject<dyn WKURLSchemeTask>) {
     let request = unsafe { task.request() };
     let Some(url) = request.URL() else {
+        fail(task);
         return;
     };
     let address = url_string(Some(url.clone()));
@@ -76,11 +79,19 @@ fn respond(task: &ProtocolObject<dyn WKURLSchemeTask>) {
         Some(&headers),
     );
     let Some(response) = response else {
+        fail(task);
         return;
     };
     unsafe {
         task.didReceiveResponse(&response);
         task.didReceiveData(&NSData::with_bytes(&body));
         task.didFinish();
+    }
+}
+
+fn fail(task: &ProtocolObject<dyn WKURLSchemeTask>) {
+    unsafe {
+        let error = NSError::errorWithDomain_code_userInfo(ns_string!("NSURLErrorDomain"), NSURLErrorBadURL, None);
+        task.didFailWithError(&error);
     }
 }
