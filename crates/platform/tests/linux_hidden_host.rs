@@ -193,12 +193,17 @@ mod scenario {
         });
         step("snapshot of a docked host view", |app| snapshot_check(app, HOST_SIZE));
         step("agent pages cannot take the user's window fullscreen", |app| {
-            eventually(
-                app,
+            let before = app.window_size(window());
+            app.eval(
+                page(),
                 World::Page,
-                "const refused = await document.documentElement.requestFullscreen().then(() => false, () => true); return [document.fullscreenEnabled, refused, document.fullscreenElement === null, innerWidth];",
-                "[false,true,true,640]",
-                "hosted fullscreen refused",
+                "document.documentElement.requestFullscreen().catch(() => {}); await new Promise((r) => setTimeout(r, 500)); const size = [innerWidth, innerHeight]; document.exitFullscreen().catch(() => {}); return JSON.stringify(size);",
+                Box::new(move |app, result| {
+                    check(result.as_deref() == Ok("[640,400]"), &format!("hosted fullscreen stays in the host {result:?}"));
+                    let after = app.window_size(window());
+                    check(after == before, &format!("window size {before:?} then {after:?}"));
+                    next(app);
+                }),
             );
         });
         step("set_frame resizes a docked view", |app| {

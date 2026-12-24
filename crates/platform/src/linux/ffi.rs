@@ -380,8 +380,6 @@ api! {
     fn webkit_settings_set_user_agent(settings: Ptr, agent: *const c_char);
     fn webkit_settings_set_enable_developer_extras(settings: Ptr, enabled: c_int);
     fn webkit_settings_set_enable_back_forward_navigation_gestures(settings: Ptr, enabled: c_int);
-    fn webkit_settings_set_enable_fullscreen(settings: Ptr, enabled: c_int);
-    fn webkit_web_view_get_settings(view: Ptr) -> Ptr;
     fn webkit_web_view_load_uri(view: Ptr, uri: *const c_char);
     fn webkit_web_view_reload(view: Ptr);
     fn webkit_web_view_stop_loading(view: Ptr);
