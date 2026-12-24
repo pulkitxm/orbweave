@@ -1,5 +1,5 @@
 use serde::Serialize;
-use serde_json::{Map, json};
+use serde_json::{Map, Value, json};
 
 use crate::request::Request;
 
@@ -31,16 +31,24 @@ pub fn page_shim_script(channel: &str) -> String {
 }
 
 pub fn call_body(request: &Request) -> String {
-    let (payload, compiled) = match request {
+    match request {
         Request::Eval(eval) => {
             let mut args = Map::new();
             if !eval.args.is_null() {
                 args.insert("args".into(), eval.args.clone());
             }
-            (format!("{{\"op\":\"eval\",\"args\":{}}}", js_literal(&args)), Some(eval.body.as_str()))
+            wrap(&format!("{{\"op\":\"eval\",\"args\":{}}}", js_literal(&args)), Some(eval.body.as_str()))
         }
-        other => (js_literal(other), None),
-    };
+        other => wrap(&js_literal(other), None),
+    }
+}
+
+pub fn op_body(op: &str, args: &Value) -> String {
+    let args = if args.is_object() { args.clone() } else { Value::Object(Map::new()) };
+    wrap(&js_literal(&json!({ "op": op, "args": args })), None)
+}
+
+fn wrap(payload: &str, compiled: Option<&str>) -> String {
     let mut body = String::new();
     body.push_str("if (typeof __orbweave === \"undefined\" || typeof __orbweave.run !== \"function\") return ");
     body.push_str(&js_literal(NOT_READY));
@@ -51,7 +59,7 @@ pub fn call_body(request: &Request) -> String {
         body.push_str("\n};\n");
     }
     body.push_str("try {\n  return JSON.stringify({ ok: true, value: await __orbweave.run(");
-    body.push_str(&payload);
+    body.push_str(payload);
     if compiled.is_some() {
         body.push_str(", __orbweaveCompiled");
     }
@@ -66,7 +74,6 @@ pub fn call_body(request: &Request) -> String {
 mod tests {
     use super::*;
     use crate::request::{EvalArgs, FillArgs, SnapshotArgs, Target};
-    use serde_json::Value;
 
     #[test]
     fn assets_are_wrapped_installers() {
@@ -102,6 +109,14 @@ mod tests {
             Request::Fill(FillArgs { target: Target::selector("#q"), value: "\"); alert(1); (\"\u{2029}".into(), ..FillArgs::default() });
         let body = call_body(&request);
         assert!(body.contains(r#""value":"\"); alert(1); (\"\u2029""#), "{body}");
+    }
+
+    #[test]
+    fn op_bodies_carry_raw_arguments() {
+        let body = op_body("describe", &json!({ "target": "label:Email" }));
+        assert!(body.contains(r#"await __orbweave.run({"args":{"target":"label:Email"},"op":"describe"})"#), "{body}");
+        let empty = op_body("page_info", &Value::Null);
+        assert!(empty.contains(r#"__orbweave.run({"args":{},"op":"page_info"})"#), "{empty}");
     }
 
     #[test]

@@ -9,7 +9,7 @@
         {
           "request": { "op": "snapshot", "args": { "interactive": true } },
           "expect": {
-            "contains": ["navigation \"Main\"", "form \"Sign in\"", "textbox \"Email\" [", "textbox \"Password\" [", "secret", "checkbox \"Remember me\" [", "button \"Sign in\" [", "link \"Forgot password?\" ["],
+            "contains": ["navigation \"Main\"", "form \"Sign in\"", "textbox \"Email\" @", "textbox \"Password\" @", "secret", "checkbox \"Remember me\" @", "button \"Sign in\" @", "link \"Forgot password?\" @"],
             "excludes": ["Signed in as"]
           }
         }
@@ -85,7 +85,7 @@
       "steps": [
         {
           "request": { "op": "snapshot", "args": { "interactive": true } },
-          "expect": { "contains": ["iframe \"Payment\" [", "textbox \"Card number\" [", "button \"Pay now\" [", "cross-origin", "button \"Back to cart\" ["] }
+          "expect": { "contains": ["iframe \"Payment\" @", "textbox \"Card number\" @", "button \"Pay now\" @", "cross-origin", "button \"Back to cart\" @"] }
         },
         {
           "request": { "op": "extract", "args": { "kind": "markdown", "readability": false } },
@@ -109,7 +109,7 @@
       "steps": [
         {
           "request": { "op": "snapshot", "args": {} },
-          "expect": { "contains": ["region \"Card\"", "h2 \"Card title\"", "\"Slotted text\"", "button \"Shadow action\" [", "textbox \"Shadow field\" ["] }
+          "expect": { "contains": ["region \"Card\"", "h2 \"Card title\"", "\"Slotted text\"", "button \"Shadow action\" @", "textbox \"Shadow field\" @"] }
         },
         {
           "request": { "op": "find", "args": { "css": "fancy-card >>> #inner" } },
