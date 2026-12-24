@@ -1,19 +1,38 @@
 import { checkResponse, parseCheckQuery } from "./check.mjs";
-import { CHANNELS, ManifestError, isExpired, openEnvelope } from "./envelope.mjs";
-import { errors, json, withoutBody } from "./http.mjs";
+import { CHANNELS, MAX_ENVELOPE_BYTES, ManifestError, isExpired, openEnvelope } from "./envelope.mjs";
+import { errors, json, manifestResponse, withoutBody } from "./http.mjs";
 import { KEYS } from "./keys.mjs";
 
 export const API_PREFIX = "/api/";
 export const CHECK_PATH = "/api/v1/update/check";
 export const MANIFEST_PREFIX = "/api/v1/update/manifest/";
+export const MANIFEST_SOURCE = "https://raw.githubusercontent.com/pulkitxm/orbweave/update-manifests/manifest/";
+export const SOURCE_CACHE = Object.freeze({ cacheTtl: 300, cacheEverything: true });
 
-export function manifestPath(channel) {
-  return `${MANIFEST_PREFIX}${channel}.json`;
+export function sourceUrl(channel) {
+  return `${MANIFEST_SOURCE}${channel}.json`;
 }
 
 function channelFromManifestPath(pathname) {
   const name = pathname.slice(MANIFEST_PREFIX.length);
   return CHANNELS.find((channel) => name === `${channel}.json`) ?? null;
+}
+
+function edgeFetch(url, init) {
+  return fetch(url, init);
+}
+
+async function sha256Hex(bytes) {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function decodeUtf8(bytes) {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    throw new ManifestError("malformed_manifest", "envelope is not UTF-8");
+  }
 }
 
 async function allowed(request, env) {
@@ -29,28 +48,41 @@ async function allowed(request, env) {
   }
 }
 
-export function createHandler({ keys = KEYS, now = () => Date.now() } = {}) {
+export function createHandler({ keys = KEYS, now = () => Date.now(), fetcher = edgeFetch } = {}) {
   const memo = new Map();
 
-  async function loadManifest(request, env, channel) {
-    const asset = await env.ASSETS.fetch(new Request(new URL(manifestPath(channel), request.url), { method: "GET" }));
-    if (asset.status === 404) {
-      return { response: errors.noRelease(channel) };
-    }
-    if (!asset.ok) {
-      return { response: errors.internal() };
-    }
-    const etag = asset.headers.get("ETag");
-    const cached = memo.get(channel);
-    if (etag !== null && cached && cached.etag === etag) {
-      return { manifest: cached.manifest };
-    }
-    const text = await asset.text();
+  async function download(channel) {
     try {
-      const manifest = await openEnvelope(text, { keys, channel });
-      if (etag !== null) {
-        memo.set(channel, { etag, manifest });
+      const upstream = await fetcher(sourceUrl(channel), { cf: SOURCE_CACHE });
+      if (upstream.status === 404) {
+        return { response: errors.noRelease(channel) };
       }
+      if (upstream.status !== 200) {
+        return { response: errors.manifestUnavailable() };
+      }
+      return { bytes: new Uint8Array(await upstream.arrayBuffer()) };
+    } catch {
+      return { response: errors.manifestUnavailable() };
+    }
+  }
+
+  async function loadManifest(channel) {
+    const { response, bytes } = await download(channel);
+    if (response) {
+      return { response };
+    }
+    if (bytes.length > MAX_ENVELOPE_BYTES) {
+      return { response: errors.manifestInvalid("envelope is larger than 64 KiB") };
+    }
+    const etag = `"${await sha256Hex(bytes)}"`;
+    const cached = memo.get(channel);
+    if (cached && cached.etag === etag) {
+      return { manifest: cached };
+    }
+    try {
+      const opened = await openEnvelope(decodeUtf8(bytes), { keys, channel });
+      const manifest = { ...opened, bytes, etag };
+      memo.set(channel, manifest);
       return { manifest };
     } catch (e) {
       if (e instanceof ManifestError) {
@@ -60,12 +92,12 @@ export function createHandler({ keys = KEYS, now = () => Date.now() } = {}) {
     }
   }
 
-  async function check(request, env, url) {
+  async function check(url) {
     const parsed = parseCheckQuery(url.searchParams);
     if (parsed.error) {
       return errors.invalidParameter(parsed.error.param, parsed.error.message);
     }
-    const { response, manifest } = await loadManifest(request, env, parsed.query.channel);
+    const { response, manifest } = await loadManifest(parsed.query.channel);
     if (response) {
       return response;
     }
@@ -75,16 +107,16 @@ export function createHandler({ keys = KEYS, now = () => Date.now() } = {}) {
     return json(checkResponse(parsed.query, manifest.payload, manifest.envelope));
   }
 
-  async function manifest(request, env, url) {
+  async function manifest(request, url) {
     const channel = channelFromManifestPath(url.pathname);
     if (channel === null) {
       return errors.unknownChannel();
     }
-    const asset = await env.ASSETS.fetch(request);
-    if (asset.status === 404) {
-      return errors.noRelease(channel);
+    const loaded = await loadManifest(channel);
+    if (loaded.response) {
+      return loaded.response;
     }
-    return asset;
+    return manifestResponse(request, loaded.manifest.bytes, loaded.manifest.etag);
   }
 
   async function api(request, env, url) {
@@ -95,10 +127,10 @@ export function createHandler({ keys = KEYS, now = () => Date.now() } = {}) {
       return errors.methodNotAllowed();
     }
     if (url.pathname === CHECK_PATH) {
-      return check(request, env, url);
+      return check(url);
     }
     if (url.pathname.startsWith(MANIFEST_PREFIX)) {
-      return manifest(request, env, url);
+      return manifest(request, url);
     }
     return errors.notFound();
   }
@@ -119,4 +151,3 @@ export function createHandler({ keys = KEYS, now = () => Date.now() } = {}) {
     },
   };
 }
-

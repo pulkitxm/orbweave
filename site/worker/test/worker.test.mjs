@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { describe, test } from "node:test";
 import worker from "../index.mjs";
 import { createHandler } from "../routes.mjs";
-import { KEYS, KEY_A, NOW, artifact, call, envelopeFor, fakeLimiter, memoryAssets, samplePayload, testKey } from "./helpers.mjs";
+import { KEYS as EMBEDDED_KEYS } from "../keys.mjs";
+import { KEYS, KEY_A, NOW, SOURCE, artifact, call, envelopeFor, fakeLimiter, memoryAssets, memorySource, samplePayload, testKey } from "./helpers.mjs";
 
 const VERSIONS = { stable: "0.4.2", beta: "0.5.0-beta.1", nightly: "0.5.0-nightly.20261224" };
 const BUILDS = { stable: 42, beta: 50, nightly: 61 };
@@ -11,22 +13,24 @@ function channelPayload(channel, overrides = {}) {
   return samplePayload({ channel, version: VERSIONS[channel], build: BUILDS[channel], ...overrides });
 }
 
-function filesFor(payloads) {
+function manifestsFor(payloads) {
   const files = {};
   for (const [channel, payload] of Object.entries(payloads)) {
-    files[`/api/v1/update/manifest/${channel}.json`] = { body: typeof payload === "string" ? payload : envelopeFor(payload), etag: `"${channel}-1"` };
+    files[`${channel}.json`] = typeof payload === "string" || payload instanceof Uint8Array || payload instanceof Error || payload.status ? payload : envelopeFor(payload);
   }
-  files["/index.html"] = { body: "<h1>orbweave</h1>", etag: '"home"' };
   return files;
 }
 
 function setup(payloads = { stable: channelPayload("stable"), beta: channelPayload("beta"), nightly: channelPayload("nightly") }, options = {}) {
   let now = options.now ?? NOW;
-  const assets = memoryAssets(filesFor(payloads));
+  const assets = memoryAssets({ "/index.html": "<h1>orbweave</h1>" });
+  const source = memorySource(manifestsFor(payloads));
   const env = { ASSETS: assets, ...(options.env ?? {}) };
-  const handler = createHandler({ keys: options.keys ?? KEYS, now: () => now });
-  return { handler, env, assets, setNow: (ms) => (now = ms), get: (path, init) => call(handler, env, path, init) };
+  const handler = createHandler({ keys: options.keys ?? KEYS, now: () => now, fetcher: source.fetch });
+  return { handler, env, assets, source, setNow: (ms) => (now = ms), get: (path, init) => call(handler, env, path, init) };
 }
+
+const etagOf = (text) => `"${createHash("sha256").update(text).digest("hex")}"`;
 
 function assertJsonHeaders(headers, cache) {
   assert.equal(headers.get("Content-Type"), "application/json; charset=utf-8");
@@ -77,19 +81,166 @@ describe("routing", () => {
     }
   });
 
-  test("a known manifest that reaches the worker is served from the assets", async () => {
-    const { get } = setup();
-    const result = await get("/api/v1/update/manifest/stable.json");
-    assert.equal(result.status, 200);
-    assert.equal(result.headers.get("ETag"), '"stable-1"');
-    assert.equal(result.body.signatures[0].key_id, "2026a");
+  test("manifest paths with an unknown channel never reach the source", async () => {
+    const { get, source, assets } = setup();
+    await get("/api/v1/update/manifest/canary.json");
+    assert.deepEqual(source.log, []);
+    assert.deepEqual(assets.log, []);
+  });
+});
+
+describe("manifest endpoint", () => {
+  const manifest = (channel) => `/api/v1/update/manifest/${channel}.json`;
+
+  function assertManifestHeaders(headers, etag) {
+    assertJsonHeaders(headers, "public, max-age=300, must-revalidate");
+    assert.equal(headers.get("ETag"), etag);
+  }
+
+  for (const channel of ["stable", "beta", "nightly"]) {
+    test(`the verified ${channel} envelope is served byte for byte`, async () => {
+      const { get, source, assets } = setup();
+      const result = await get(manifest(channel));
+      const published = source.store.get(`${channel}.json`);
+      assert.equal(result.status, 200);
+      assert.equal(result.text, published);
+      assertManifestHeaders(result.headers, etagOf(published));
+      assert.match(result.headers.get("ETag"), /^"[0-9a-f]{64}"$/);
+      assert.equal(result.body.signatures[0].key_id, "2026a");
+      assert.deepEqual(assets.log, []);
+    });
+  }
+
+  test("the source is the update-manifests branch on GitHub with five minutes of edge caching", async () => {
+    const { get, source } = setup();
+    await get(manifest("beta"));
+    await get(check({ channel: "nightly", target: "linux-x64", build: "1" }));
+    assert.equal(SOURCE, "https://raw.githubusercontent.com/pulkitxm/orbweave/update-manifests/manifest/");
+    assert.deepEqual(source.log, [
+      { url: `${SOURCE}beta.json`, init: { cf: { cacheTtl: 300, cacheEverything: true } } },
+      { url: `${SOURCE}nightly.json`, init: { cf: { cacheTtl: 300, cacheEverything: true } } },
+    ]);
   });
 
-  test("a known manifest that is not published is no_release", async () => {
+  test("If-None-Match with the current ETag is a 304 without a body", async () => {
+    const { get, source } = setup();
+    const etag = etagOf(source.store.get("stable.json"));
+    for (const header of [etag, `W/${etag}`, `"other", ${etag}`, `"a",W/${etag} , "b"`, "*"]) {
+      const result = await get(manifest("stable"), { headers: { "If-None-Match": header } });
+      assert.equal(result.status, 304, header);
+      assert.equal(result.text, "");
+      assertManifestHeaders(result.headers, etag);
+    }
+  });
+
+  test("If-None-Match with another ETag gets the full envelope", async () => {
+    const { get, source } = setup();
+    for (const header of ['"stable-1"', "", etagOf("other"), `W/"x"`]) {
+      const result = await get(manifest("stable"), { headers: { "If-None-Match": header } });
+      assert.equal(result.status, 200, header);
+      assert.equal(result.text, source.store.get("stable.json"));
+    }
+  });
+
+  test("a republished envelope gets a new ETag and the old one stops matching", async () => {
+    const { get, source } = setup();
+    const before = (await get(manifest("stable"))).headers.get("ETag");
+    source.store.set("stable.json", envelopeFor(channelPayload("stable", { build: 43, rollout_percent: 50 })));
+    const after = await get(manifest("stable"), { headers: { "If-None-Match": before } });
+    assert.equal(after.status, 200);
+    assert.notEqual(after.headers.get("ETag"), before);
+    assert.equal(after.headers.get("ETag"), etagOf(source.store.get("stable.json")));
+  });
+
+  test("HEAD returns the manifest headers without a body", async () => {
+    const { get, source } = setup();
+    const etag = etagOf(source.store.get("stable.json"));
+    const ok = await get(manifest("stable"), { method: "HEAD" });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.text, "");
+    assertManifestHeaders(ok.headers, etag);
+    const cached = await get(manifest("stable"), { method: "HEAD", headers: { "If-None-Match": etag } });
+    assert.equal(cached.status, 304);
+    assert.equal(cached.text, "");
+    const missing = await setup({}).get(manifest("stable"), { method: "HEAD" });
+    assert.equal(missing.status, 503);
+    assert.equal(missing.text, "");
+    assertJsonHeaders(missing.headers, "no-store");
+  });
+
+  test("a channel with nothing published is JSON no_release, not the HTML 404 page", async () => {
     const { get } = setup({ stable: channelPayload("stable") });
-    const result = await get("/api/v1/update/manifest/nightly.json");
-    assertError(result, 503, "no_release", "channel");
-    assert.equal(result.headers.get("Retry-After"), "3600");
+    for (const channel of ["beta", "nightly"]) {
+      const result = await get(manifest(channel));
+      assertError(result, 503, "no_release", "channel");
+      assert.equal(result.headers.get("Retry-After"), "3600");
+      assert.equal(result.headers.get("ETag"), null);
+    }
+  });
+
+  test("an envelope that does not verify against the embedded keys is never served", async () => {
+    const unsigned = JSON.parse(envelopeFor(channelPayload("stable")));
+    unsigned.signatures = [];
+    const cases = [
+      [envelopeFor(channelPayload("stable"), [testKey("2026a")])],
+      [envelopeFor(channelPayload("stable"), [{ ...KEY_A, keyId: "2030a" }])],
+      [JSON.stringify(unsigned)],
+      [envelopeFor(channelPayload("beta"))],
+      [envelopeFor(channelPayload("stable", { schema: 2 }))],
+      ["not json"],
+      ["<html>rate limited</html>"],
+      [envelopeFor(channelPayload("stable")), {}],
+    ];
+    for (const [body, keys] of cases) {
+      const result = await setup({ stable: body }, { keys }).get(manifest("stable"));
+      assertError(result, 503, "manifest_invalid", null);
+      assert.equal(result.headers.get("Retry-After"), "300");
+      assert.equal(result.headers.get("ETag"), null);
+      assert.doesNotMatch(result.text, /signatures/);
+    }
+  });
+
+  test("an oversize or non-UTF-8 envelope is manifest_invalid", async () => {
+    const big = `${envelopeFor(channelPayload("stable"))}${" ".repeat(65536)}`;
+    assertError(await setup({ stable: big }).get(manifest("stable")), 503, "manifest_invalid", null);
+    const text = envelopeFor(channelPayload("stable"));
+    const bytes = new Uint8Array([...new TextEncoder().encode(text.slice(0, -1)), 0xff, 0x7d]);
+    const result = await setup({ stable: bytes }).get(manifest("stable"));
+    assertError(result, 503, "manifest_invalid", null);
+    assert.match(result.body.error.message, /UTF-8/);
+  });
+
+  test("an expired but verified envelope is still served for the browser to judge", async () => {
+    const result = await setup(undefined, { now: Date.parse("2027-02-01T00:00:00Z") }).get(manifest("stable"));
+    assert.equal(result.status, 200);
+  });
+
+  test("source failures other than 404 are manifest_unavailable", async () => {
+    for (const failure of [{ status: 500 }, { status: 502 }, { status: 403 }, { status: 429 }, { status: 301 }, new Error("dns")]) {
+      const ctx = setup({ stable: failure });
+      for (const path of [manifest("stable"), check({ channel: "stable", target: "linux-x64", build: "41" })]) {
+        const result = await ctx.get(path);
+        assertError(result, 503, "manifest_unavailable", null);
+        assert.equal(result.headers.get("Retry-After"), "60");
+      }
+    }
+  });
+
+  test("the default handler fetches GitHub through the global fetch and trusts only the embedded keys", async () => {
+    const original = globalThis.fetch;
+    const seen = [];
+    try {
+      globalThis.fetch = async (url, init) => {
+        seen.push({ url, init });
+        return new Response(envelopeFor(channelPayload("stable")), { status: 200 });
+      };
+      const result = await call(worker, {}, manifest("stable"));
+      assertError(result, 503, "manifest_invalid", null);
+    } finally {
+      globalThis.fetch = original;
+    }
+    assert.deepEqual(seen, [{ url: `${SOURCE}stable.json`, init: { cf: { cacheTtl: 300, cacheEverything: true } } }]);
+    assert.notDeepEqual(EMBEDDED_KEYS, KEYS);
   });
 });
 
@@ -152,7 +303,7 @@ describe("check results", () => {
   for (const channel of ["stable", "beta", "nightly"]) {
     for (const [target, kind] of Object.entries(defaults)) {
       test(`update available on ${channel} for ${target}`, async () => {
-        const { get, assets } = setup();
+        const { get, source } = setup();
         const result = await get(check({ channel, target, build: "41", version: "0.4.1" }));
         assert.equal(result.status, 200);
         assertJsonHeaders(result.headers, "public, max-age=60");
@@ -179,7 +330,7 @@ describe("check results", () => {
         assert.equal(body.artifact.sha256, "a".repeat(64));
         assert.equal(body.artifact.signer, target.startsWith("linux") ? null : target.startsWith("macos") ? "ABCDE12345" : "Orbweave");
         assert.deepEqual(Object.keys(body.artifact), ["kind", "url", "size", "sha256", "signer"]);
-        assert.deepEqual(body.envelope, JSON.parse(assets.store.get(`/api/v1/update/manifest/${channel}.json`).body));
+        assert.deepEqual(body.envelope, JSON.parse(source.store.get(`${channel}.json`)));
       });
 
       test(`up to date on ${channel} for ${target}`, async () => {
@@ -304,13 +455,14 @@ describe("methods and limits", () => {
     const path = check({ channel: "stable", target: "linux-x64", build: "41" });
     const headers = { "CF-Connecting-IP": "203.0.113.7" };
     assert.equal((await get(path, { headers })).status, 200);
-    assert.equal((await get("/api/x", { headers })).status, 404);
+    assert.equal((await get("/api/v1/update/manifest/stable.json", { headers })).status, 200);
     const refused = await get(path, { headers });
     assertError(refused, 429, "rate_limited", null);
     assert.equal(refused.headers.get("Retry-After"), "60");
-    assert.deepEqual(limiter.keys, ["203.0.113.7", "203.0.113.7", "203.0.113.7"]);
+    assertError(await get("/api/v1/update/manifest/stable.json", { headers }), 429, "rate_limited", null);
+    assert.deepEqual(limiter.keys, ["203.0.113.7", "203.0.113.7", "203.0.113.7", "203.0.113.7"]);
     assert.equal((await get("/index.html", { headers })).status, 200);
-    assert.equal(limiter.keys.length, 3);
+    assert.equal(limiter.keys.length, 4);
   });
 
   test("no limiter binding means no limit, and a failing limiter does not block", async () => {
@@ -367,38 +519,34 @@ describe("manifest problems", () => {
     assert.equal(result.status, 200);
   });
 
-  test("parsed manifests are memoised by ETag and expiry is still checked", async () => {
-    const ctx = setup();
-    const key = "/api/v1/update/manifest/stable.json";
+  test("verified manifests are memoised by content and expiry is still checked", async () => {
+    let reads = 0;
+    const counting = new Proxy(KEYS, {
+      get(target, property) {
+        reads += 1;
+        return target[property];
+      },
+    });
+    const ctx = setup(undefined, { keys: counting });
     assert.equal((await ctx.get(path)).body.latest.build, 42);
-    ctx.assets.store.set(key, { body: "garbage", etag: '"stable-1"' });
+    assert.equal(reads, 1);
     assert.equal((await ctx.get(path)).body.latest.build, 42);
-    ctx.assets.store.set(key, { body: envelopeFor(channelPayload("stable", { build: 43 })), etag: '"stable-2"' });
+    assert.equal((await ctx.get("/api/v1/update/manifest/stable.json")).status, 200);
+    assert.equal(reads, 1);
+    ctx.source.store.set("stable.json", envelopeFor(channelPayload("stable", { build: 43 })));
     assert.equal((await ctx.get(path)).body.latest.build, 43);
+    assert.equal(reads, 2);
+    ctx.source.store.set("stable.json", "garbage");
+    assertError(await ctx.get(path), 503, "manifest_invalid", null);
+    ctx.source.store.set("stable.json", envelopeFor(channelPayload("stable", { build: 43 })));
     ctx.setNow(Date.parse("2027-02-01T00:00:00Z"));
     assertError(await ctx.get(path), 503, "manifest_invalid", null);
   });
 
-  test("a manifest without an ETag is verified on every request", async () => {
+  test("a manifest removed from the source is no_release again", async () => {
     const ctx = setup();
-    const key = "/api/v1/update/manifest/stable.json";
-    ctx.assets.store.set(key, { body: envelopeFor(channelPayload("stable")), etag: null });
     assert.equal((await ctx.get(path)).status, 200);
-    ctx.assets.store.set(key, { body: "garbage", etag: null });
-    assertError(await ctx.get(path), 503, "manifest_invalid", null);
-  });
-
-  test("asset failures are internal errors", async () => {
-    const throwing = createHandler({ keys: KEYS, now: () => NOW });
-    const env = {
-      ASSETS: {
-        fetch() {
-          throw new Error("boom");
-        },
-      },
-    };
-    assertError(await call(throwing, env, path), 500, "internal", null);
-    const failing = { ASSETS: { fetch: async () => new Response("x", { status: 500 }) } };
-    assertError(await call(throwing, failing, path), 500, "internal", null);
+    ctx.source.store.delete("stable.json");
+    assertError(await ctx.get(path), 503, "no_release", "channel");
   });
 });

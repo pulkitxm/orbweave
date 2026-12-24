@@ -6,16 +6,11 @@ import { KEYS } from "../keys.mjs";
 
 const wrangler = JSON.parse(readFileSync(new URL("../../wrangler.json", import.meta.url), "utf8"));
 
-test("the site Worker runs first for API paths except the three channel manifests", () => {
+test("the site Worker runs first for every API path, manifests included", () => {
   assert.equal(wrangler.name, "orbweave-site");
   assert.equal(wrangler.main, "worker/index.mjs");
   assert.equal(wrangler.assets.binding, "ASSETS");
-  assert.deepEqual(wrangler.assets.run_worker_first, [
-    "/api/*",
-    "!/api/v1/update/manifest/stable.json",
-    "!/api/v1/update/manifest/beta.json",
-    "!/api/v1/update/manifest/nightly.json",
-  ]);
+  assert.deepEqual(wrangler.assets.run_worker_first, ["/api/*"]);
   assert.equal(wrangler.assets.not_found_handling, "404-page");
 });
 
@@ -79,10 +74,14 @@ test("resign and rollout rebuild only on a verified manifest of the same channel
   assert.match(text, /stable \| beta \| nightly\) ;;/);
 });
 
-test("a site deploy never drops the manifests because the branch could not be fetched", () => {
+test("the site deploy no longer carries manifests", () => {
   const text = workflow("site.yml");
-  assert.match(text, /git ls-remote --exit-code --heads origin update-manifests/);
-  assert.match(text, /elif \[ "\$status" -eq 2 \]; then/);
-  assert.match(text, /refusing to deploy without manifests" >&2\n\s+exit 1/);
-  assert.doesNotMatch(text, /if git fetch[^\n]*update-manifests; then/);
+  assert.doesNotMatch(text, /update-manifests/);
+  assert.doesNotMatch(text, /api\/v1\/update\/manifest/);
+});
+
+test("publishing a manifest only pushes to the update-manifests branch", () => {
+  const text = workflow("update-manifest.yml");
+  assert.match(text, /git -C manifests push origin update-manifests/);
+  assert.doesNotMatch(text, /site\.yml|wrangler|CLOUDFLARE|actions: write/);
 });
