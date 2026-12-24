@@ -1,0 +1,39 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Orbweave" Manufacturer="Pulkit" Version="$(var.Version)" ProductCode="$(var.ProductCode)" UpgradeCode="B74C1249-D4B4-4101-902C-647DEE908CAA" Scope="perUser" Language="1033" Compressed="yes" InstallerVersion="500">
+    <SummaryInformation Description="Orbweave $(var.FullVersion)" />
+    <MajorUpgrade AllowDowngrades="yes" />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="orbweave.ico" SourceFile="$(var.IconFile)" />
+    <Property Id="ARPPRODUCTICON" Value="orbweave.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://orbweave.pulkit.page" />
+    <Property Id="ARPHELPLINK" Value="https://orbweave.pulkit.page/docs/install/" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="ARPNOREPAIR" Value="1" />
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsFolder" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="Orbweave" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <Feature Id="Main" Title="Orbweave" Level="1">
+      <Component Id="Program" Directory="INSTALLFOLDER" Guid="5E0C2B0B-7B8B-4C59-9E44-3B1E5D1B6A10">
+        <File Id="OrbweaveExe" Source="$(var.ExeFile)" Name="orbweave.exe" KeyPath="no" Checksum="yes" />
+        <File Id="Receipt" Source="$(var.ReceiptFile)" Name="install.json" KeyPath="no" />
+        <File Id="License" Source="$(var.LicenseFile)" Name="LICENSE.txt" KeyPath="no" />
+        <RegistryValue Root="HKCU" Key="Software\Orbweave\Install" Name="Program" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+        <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
+        <RemoveFolder Id="RemoveProgramsFolder" Directory="ProgramsFolder" On="uninstall" />
+      </Component>
+      <Component Id="UserPath" Directory="INSTALLFOLDER" Guid="0F7D1C2A-58E4-4E37-A2F5-0C6B0E1C9D21">
+        <Environment Id="PathEntry" Name="PATH" Value="[INSTALLFOLDER]" Permanent="no" Part="last" Action="set" System="no" />
+        <RegistryValue Root="HKCU" Key="Software\Orbweave\Install" Name="Path" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+      <Component Id="StartMenu" Directory="ProgramMenuFolder" Guid="9A3E6F4D-2C1B-4B8E-8F0A-6D5C4B3A2E19">
+        <Shortcut Id="StartMenuShortcut" Name="Orbweave" Description="Agent-first browser with Spaces" Target="[INSTALLFOLDER]orbweave.exe" WorkingDirectory="INSTALLFOLDER" Icon="orbweave.ico">
+          <ShortcutProperty Key="System.AppUserModel.ID" Value="page.pulkit.orbweave" />
+        </Shortcut>
+        <RegistryValue Root="HKCU" Key="Software\Orbweave\Install" Name="StartMenu" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </Feature>
+  </Package>
+</Wix>
