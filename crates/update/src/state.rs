@@ -486,21 +486,18 @@ pub struct Lock {
 
 impl Lock {
     pub fn acquire(dir: &Path) -> Result<Lock, LockError> {
-        use std::io::Write;
         std::fs::create_dir_all(dir).map_err(LockError::Io)?;
         let path = dir.join("lock");
-        let mut file =
-            std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path).map_err(LockError::Io)?;
+        let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path).map_err(LockError::Io)?;
         match file.try_lock() {
             Ok(()) => {}
             Err(std::fs::TryLockError::WouldBlock) => {
-                let holder = std::fs::read_to_string(&path).ok().and_then(|t| t.trim().parse::<u32>().ok()).unwrap_or(0);
+                let holder = std::fs::read_to_string(dir.join("lock.pid")).ok().and_then(|t| t.trim().parse::<u32>().ok()).unwrap_or(0);
                 return Err(LockError::Held(holder));
             }
             Err(std::fs::TryLockError::Error(e)) => return Err(LockError::Io(e)),
         }
-        file.set_len(0).map_err(LockError::Io)?;
-        file.write_all(orbweave_sys::process::current_pid().to_string().as_bytes()).map_err(LockError::Io)?;
+        std::fs::write(dir.join("lock.pid"), orbweave_sys::process::current_pid().to_string()).map_err(LockError::Io)?;
         Ok(Lock { _file: file })
     }
 }
@@ -676,11 +673,13 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ow-lock-{}", orbweave_sys::random_u64()));
         let store = Store::new(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("lock"), "999999999").unwrap();
+        std::fs::write(dir.join("lock"), "").unwrap();
+        std::fs::write(dir.join("lock.pid"), "999999999").unwrap();
         let lock = store.lock().unwrap();
-        assert_eq!(std::fs::read_to_string(dir.join("lock")).unwrap(), orbweave_sys::process::current_pid().to_string());
+        let pid = orbweave_sys::process::current_pid();
+        assert_eq!(std::fs::read_to_string(dir.join("lock.pid")).unwrap(), pid.to_string());
         for _ in 0..3 {
-            assert!(matches!(store.lock(), Err(LockError::Held(_))));
+            assert!(matches!(store.lock(), Err(LockError::Held(holder)) if holder == pid));
         }
         drop(lock);
         let again = store.lock().unwrap();

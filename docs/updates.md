@@ -265,7 +265,7 @@ Pure function `policy::decide(&Payload, &Local) -> Decision`, in this order:
 
 ### 5.3 Persisted state
 
-`<data_dir>/update/state.json`, written with `orbweave_sys::paths::write_atomic`, guarded by `<data_dir>/update/lock`: an OS advisory lock (`File::try_lock`) on that file, which also holds the pid of the owner. The OS drops the lock when the owner exits, so a stale lock never needs cleaning up and two processes can never both take it:
+`<data_dir>/update/state.json`, written with `orbweave_sys::paths::write_atomic`, guarded by `<data_dir>/update/lock`: an OS lock (`File::try_lock`) on that file. The owner writes its pid to `<data_dir>/update/lock.pid`, a separate file because Windows locks are mandatory and block reading the locked file. The OS drops the lock when the owner exits, so a stale lock never needs cleaning up and two processes can never both take it:
 
 ```json
 {
