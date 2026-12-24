@@ -144,11 +144,28 @@ impl ToolProvider for Tools {
             return Err(CallError::NotFound);
         }
         match self.0.call(session.caller(), spec.id, arguments, &context.cancel) {
-            Ok(value) => Ok(ToolResult::json(value)),
+            Ok(value) => Ok(tool_result(value)),
             Err(Failure::Command(error)) => Ok(ToolResult { content: vec![Content::Text(error.line())], structured: None, is_error: true }),
             Err(Failure::Usage(message)) => Ok(ToolResult::error(message)),
             Err(Failure::Internal(message)) if message == "cancelled" => Err(CallError::Cancelled),
             Err(Failure::Internal(message)) => Err(CallError::Rpc(RpcError::internal(message))),
+        }
+    }
+}
+
+pub fn tool_result(mut value: Value) -> ToolResult {
+    let image = value.as_object_mut().and_then(|map| map.remove("image"));
+    let decoded = image.as_ref().and_then(|image| {
+        let data = orbweave_sys::base64::decode(image.get("data")?.as_str()?).ok()?;
+        Some((data, image.get("mimeType")?.as_str()?.to_owned()))
+    });
+    match decoded {
+        Some((data, mime)) => ToolResult::json(value).with_image(data, &mime),
+        None => {
+            if let (Some(image), Some(map)) = (image, value.as_object_mut()) {
+                map.insert("image".into(), image);
+            }
+            ToolResult::json(value)
         }
     }
 }
