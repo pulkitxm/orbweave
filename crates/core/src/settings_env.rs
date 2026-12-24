@@ -47,7 +47,8 @@ mod tests {
 
     #[test]
     fn partial_json_keeps_defaults() {
-        let settings: EnvSettings = serde_json::from_str(r#"{"cookie_value_spaces":["s1"],"watch_commands":{"say":["say","fired"]}}"#).unwrap();
+        let settings: EnvSettings =
+            serde_json::from_str(r#"{"cookie_value_spaces":["s1"],"watch_commands":{"say":["say","fired"]}}"#).unwrap();
         assert!(settings.block_agent_ads);
         assert!(settings.cookie_values_allowed("s1", false));
         assert_eq!(settings.watch_commands["say"], vec!["say".to_string(), "fired".to_string()]);

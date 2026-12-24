@@ -86,21 +86,16 @@ fn make_writer(path: &Path, width: usize, height: usize) -> Result<Writer, Strin
     let writer = writer.ok_or("the video writer could not be created")?;
     let (w, h) = (number(width), number(height));
     let keys = unsafe { [AVVideoCodecKey, AVVideoWidthKey, AVVideoHeightKey] };
-    let settings = NSDictionary::from_slices(
-        &keys,
-        &[unsafe { AVVideoCodecTypeH264 } as &AnyObject, &*w as &AnyObject, &*h as &AnyObject],
-    );
+    let settings = NSDictionary::from_slices(&keys, &[unsafe { AVVideoCodecTypeH264 } as &AnyObject, &*w as &AnyObject, &*h as &AnyObject]);
     let input: Retained<AnyObject> =
         unsafe { msg_send![input_class, assetWriterInputWithMediaType: AVMediaTypeVideo, outputSettings: &*settings] };
     unsafe {
         let _: () = msg_send![&*input, setExpectsMediaDataInRealTime: true];
     }
     let format = NSNumber::new_u32(PIXEL_FORMAT_BGRA);
-    let pixel_keys = unsafe { [ns_key(&kCVPixelBufferPixelFormatTypeKey), ns_key(&kCVPixelBufferWidthKey), ns_key(&kCVPixelBufferHeightKey)] };
-    let attributes = NSDictionary::from_slices(
-        &pixel_keys,
-        &[&*format as &AnyObject, &*w as &AnyObject, &*h as &AnyObject],
-    );
+    let pixel_keys =
+        unsafe { [ns_key(&kCVPixelBufferPixelFormatTypeKey), ns_key(&kCVPixelBufferWidthKey), ns_key(&kCVPixelBufferHeightKey)] };
+    let attributes = NSDictionary::from_slices(&pixel_keys, &[&*format as &AnyObject, &*w as &AnyObject, &*h as &AnyObject]);
     let adaptor: Retained<AnyObject> = unsafe {
         msg_send![adaptor_class, assetWriterInputPixelBufferAdaptorWithAssetWriterInput: &*input, sourcePixelBufferAttributes: &*attributes]
     };
@@ -178,7 +173,14 @@ fn hash(data: *const u8, bytes_per_row: usize, height: usize) -> u64 {
     hash
 }
 
-fn draw_into(data: *mut c_void, bytes_per_row: usize, width: usize, height: usize, page: CGImageRef, overlay: &Overlay) -> Option<CGContextRef> {
+fn draw_into(
+    data: *mut c_void,
+    bytes_per_row: usize,
+    width: usize,
+    height: usize,
+    page: CGImageRef,
+    overlay: &Overlay,
+) -> Option<CGContextRef> {
     unsafe {
         let space = CGColorSpaceCreateDeviceRGB();
         let context = CGBitmapContextCreate(data, width, height, 8, bytes_per_row, space, BITMAP_PREMULTIPLIED_FIRST_LITTLE);
@@ -203,7 +205,7 @@ fn write_image(image: CGImageRef, path: &Path, uti: &str, quality: Option<f64>) 
             let value = NSNumber::new_f64(quality);
             NSDictionary::from_slices(&[ns_key(&kCGImageDestinationLossyCompressionQuality)], &[&*value as &AnyObject])
         });
-        let props = properties.as_deref().map_or(std::ptr::null(), |props| as_cf(props));
+        let props = properties.as_deref().map_or(std::ptr::null(), as_cf);
         CGImageDestinationAddImage(destination, image, props);
         let ok = CGImageDestinationFinalize(destination);
         CFRelease(destination.cast_const());

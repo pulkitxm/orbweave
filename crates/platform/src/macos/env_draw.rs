@@ -17,8 +17,11 @@ const ACCENT: Rgba = Rgba(91.0 / 255.0, 84.0 / 255.0, 232.0 / 255.0, 1.0);
 const RING: Rgba = Rgba(129.0 / 255.0, 140.0 / 255.0, 248.0 / 255.0, 1.0);
 const WHITE: Rgba = Rgba(1.0, 1.0, 1.0, 1.0);
 const BLACK: Rgba = Rgba(0.0, 0.0, 0.0, 1.0);
-const LIGHTS: [Rgba; 3] =
-    [Rgba(1.0, 95.0 / 255.0, 87.0 / 255.0, 1.0), Rgba(1.0, 189.0 / 255.0, 46.0 / 255.0, 1.0), Rgba(40.0 / 255.0, 200.0 / 255.0, 64.0 / 255.0, 1.0)];
+const LIGHTS: [Rgba; 3] = [
+    Rgba(1.0, 95.0 / 255.0, 87.0 / 255.0, 1.0),
+    Rgba(1.0, 189.0 / 255.0, 46.0 / 255.0, 1.0),
+    Rgba(40.0 / 255.0, 200.0 / 255.0, 64.0 / 255.0, 1.0),
+];
 
 pub const BAR_HEIGHT: f64 = 40.0;
 
@@ -109,7 +112,8 @@ fn truncate(text: &str, max: usize) -> String {
     out
 }
 
-fn pill_text(context: CGContextRef, text: &str, size: f64, center_x: f64, bottom: f64, pad: (f64, f64), max_width: f64, background: Rgba) {
+fn pill_text(context: CGContextRef, text: &str, size: f64, anchor: (f64, f64), pad: (f64, f64), max_width: f64, background: Rgba) {
+    let (center_x, bottom) = anchor;
     let mut text = truncate(text, 120);
     let mut line = Line::new(&text, size, false);
     while let Some(current) = &line {
@@ -222,7 +226,15 @@ pub fn compose(context: CGContextRef, width: f64, height: f64, page: CGImageRef,
         stroke(context, RING);
         unsafe { CGContextStrokeRectWithWidth(context, rect, 3.0 * scale) };
         if let Some(label) = &highlight.label {
-            pill_text(context, label, 13.0 * scale, rect.origin.x + rect.size.width / 2.0, y + 6.0 * scale, (10.0 * scale, 5.0 * scale), width, ACCENT);
+            pill_text(
+                context,
+                label,
+                13.0 * scale,
+                (rect.origin.x + rect.size.width / 2.0, y + 6.0 * scale),
+                (10.0 * scale, 5.0 * scale),
+                width,
+                ACCENT,
+            );
         }
     }
     for ripple_at in &overlay.ripples {
@@ -248,6 +260,6 @@ pub fn compose(context: CGContextRef, width: f64, height: f64, page: CGImageRef,
         let size = 20.0 * scale;
         let pad = (18.0 * scale, 10.0 * scale);
         let bottom = if overlay.caption_top { page_height - 32.0 * scale - (size * 1.3 + pad.1 * 2.0) } else { 32.0 * scale };
-        pill_text(context, caption, size, width / 2.0, bottom, pad, width - 48.0 * scale, CAPTION);
+        pill_text(context, caption, size, (width / 2.0, bottom), pad, width - 48.0 * scale, CAPTION);
     }
 }

@@ -86,7 +86,10 @@ fn redact(args: &Value) -> Value {
 }
 
 fn paced(spec: &CommandSpec) -> bool {
-    matches!(spec.permission, Permission::Interact | Permission::Navigate) && !spec.id.starts_with("macro.") && spec.id != "caption" && spec.id != "marker"
+    matches!(spec.permission, Permission::Interact | Permission::Navigate)
+        && !spec.id.starts_with("macro.")
+        && spec.id != "caption"
+        && spec.id != "marker"
 }
 
 pub fn observe(browser: &mut Browser, caller: &Caller, spec: &CommandSpec, args: &Value, responder: Responder) -> Responder {
@@ -101,7 +104,14 @@ pub fn observe(browser: &mut Browser, caller: &Caller, spec: &CommandSpec, args:
     if traced {
         let tab = text(args, "tab").map(str::to_owned).or_else(|| util::caller_tab(browser, caller));
         if let Some(trace) = browser.env.trace.active.get_mut(&key) {
-            trace.steps.push(Step { seq, command: spec.id.to_owned(), args: redact(args), tab, started_ms: orbweave_sys::now_ms(), ..Step::default() });
+            trace.steps.push(Step {
+                seq,
+                command: spec.id.to_owned(),
+                args: redact(args),
+                tab,
+                started_ms: orbweave_sys::now_ms(),
+                ..Step::default()
+            });
         }
     }
     let proxy = browser.proxy();
@@ -117,7 +127,9 @@ pub fn observe(browser: &mut Browser, caller: &Caller, spec: &CommandSpec, args:
                     browser.timers.after(
                         Duration::from_millis(delay),
                         Box::new(move |_browser: &mut Browser, _app: &mut App| {
-                            let found = DELAYED.with_borrow_mut(|delayed| delayed.iter().position(|(id, _, _)| *id == seq).map(|index| delayed.remove(index)));
+                            let found = DELAYED.with_borrow_mut(|delayed| {
+                                delayed.iter().position(|(id, _, _)| *id == seq).map(|index| delayed.remove(index))
+                            });
                             if let Some((_, responder, outcome)) = found {
                                 responder.send(outcome);
                             }
@@ -160,7 +172,11 @@ pub fn settle(browser: &mut Browser, app: &mut App) {
             step.result = Some(clip(&serde_json::to_string(&summary["ok"]).unwrap_or_default(), RESULT_CHARS));
         } else {
             let error = summary.get("error").cloned().unwrap_or(summary.clone());
-            let message = error.get("message").and_then(Value::as_str).map(str::to_owned).unwrap_or_else(|| serde_json::to_string(&error).unwrap_or_default());
+            let message = error
+                .get("message")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .unwrap_or_else(|| serde_json::to_string(&error).unwrap_or_default());
             let code = error.get("code").and_then(Value::as_str).unwrap_or("error");
             step.error = Some(format!("{code}: {message}"));
         }
@@ -252,10 +268,20 @@ fn trace_start() -> Command {
         Effects::WRITE,
         &[
             Example { summary: "Trace with a screenshot per step", args: "{}", cli: "trace start" },
-            Example { summary: "Screenshots only on errors, with page text", args: r#"{"screenshots":"on_error","snapshots":true}"#, cli: "trace start --screenshots on_error --snapshots" },
+            Example {
+                summary: "Screenshots only on errors, with page text",
+                args: r#"{"screenshots":"on_error","snapshots":true}"#,
+                cli: "trace start --screenshots on_error --snapshots",
+            },
         ],
     );
-    Command::new(spec, start_handler).with_text(|value| format!("tracing {} on {}", value["trace"].as_str().unwrap_or_default(), value["tabs"].as_array().map(|items| items.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default()))
+    Command::new(spec, start_handler).with_text(|value| {
+        format!(
+            "tracing {} on {}",
+            value["trace"].as_str().unwrap_or_default(),
+            value["tabs"].as_array().map(|items| items.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default()
+        )
+    })
 }
 
 fn start_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
@@ -314,7 +340,13 @@ fn trace_stop() -> Command {
         &[Example { summary: "Write the trace", args: "{}", cli: "trace stop" }],
     );
     Command::new(spec, stop_handler).with_text(|value| {
-        format!("{} steps, {} errors, {}\n{}", value["steps"], value["errors"], util::clock(value["durationMs"].as_u64().unwrap_or(0)), value["path"].as_str().unwrap_or_default())
+        format!(
+            "{} steps, {} errors, {}\n{}",
+            value["steps"],
+            value["errors"],
+            util::clock(value["durationMs"].as_u64().unwrap_or(0)),
+            value["path"].as_str().unwrap_or_default()
+        )
     })
 }
 
@@ -332,7 +364,10 @@ fn stop_handler(ctx: &mut Ctx<'_>, _args: Value, responder: Responder) {
 fn finish(browser: &mut Browser, key: String, output: std::path::PathBuf, responder: Responder, waited: u32) {
     let pending = browser.env.trace.active.get(&key).map_or(0, |trace| trace.pending);
     if pending > 0 && waited < 100 {
-        browser.timers.after(Duration::from_millis(30), Box::new(move |browser: &mut Browser, _app: &mut App| finish(browser, key, output, responder, waited + 1)));
+        browser.timers.after(
+            Duration::from_millis(30),
+            Box::new(move |browser: &mut Browser, _app: &mut App| finish(browser, key, output, responder, waited + 1)),
+        );
         return;
     }
     let Some(trace) = browser.env.trace.active.remove(&key) else {
@@ -360,7 +395,8 @@ fn finish(browser: &mut Browser, key: String, output: std::path::PathBuf, respon
             }
         }
     }
-    let result = write_private(&json_path, &serde_json::to_vec_pretty(&plain).unwrap_or_default()).and_then(|()| write_private(&output, html.as_bytes()));
+    let result = write_private(&json_path, &serde_json::to_vec_pretty(&plain).unwrap_or_default())
+        .and_then(|()| write_private(&output, html.as_bytes()));
     let errors = trace.steps.iter().filter(|step| step.ok == Some(false)).count();
     responder.result(result.map(|()| {
         json!({
@@ -440,7 +476,11 @@ pub fn render(document: &Value) -> String {
     if !markers.is_empty() {
         body.push_str("<h2>Markers</h2><ul>");
         for marker in &markers {
-            body.push_str(&format!("<li><span class=\"marker\">{}</span> <span class=\"time\">+{} ms</span></li>", escape(marker["label"].as_str().unwrap_or_default()), marker["offsetMs"]));
+            body.push_str(&format!(
+                "<li><span class=\"marker\">{}</span> <span class=\"time\">+{} ms</span></li>",
+                escape(marker["label"].as_str().unwrap_or_default()),
+                marker["offsetMs"]
+            ));
         }
         body.push_str("</ul>");
     }
@@ -472,7 +512,11 @@ pub fn render(document: &Value) -> String {
         }
         body.push_str("</div>");
         if let Some(thumb) = step["thumb"].as_str() {
-            body.push_str(&format!("<img alt=\"Page after {}\" src=\"data:image/jpeg;base64,{}\">", escape(step["command"].as_str().unwrap_or_default()), thumb));
+            body.push_str(&format!(
+                "<img alt=\"Page after {}\" src=\"data:image/jpeg;base64,{}\">",
+                escape(step["command"].as_str().unwrap_or_default()),
+                thumb
+            ));
         }
         body.push_str("</li>");
     }
@@ -514,8 +558,27 @@ mod tests {
             started_ms: 1000,
             net_since: 0,
             steps: vec![
-                Step { seq: 1, command: "click".into(), args: json!({ "target": "text:Save" }), started_ms: 1100, ended_ms: Some(1150), ok: Some(true), result: Some("{}".into()), thumb: Some("AAAA".into()), ..Step::default() },
-                Step { seq: 2, command: "fill".into(), args: json!({ "password": "[redacted]" }), started_ms: 1200, ended_ms: Some(1210), ok: Some(false), error: Some("not_found: <missing>".into()), ..Step::default() },
+                Step {
+                    seq: 1,
+                    command: "click".into(),
+                    args: json!({ "target": "text:Save" }),
+                    started_ms: 1100,
+                    ended_ms: Some(1150),
+                    ok: Some(true),
+                    result: Some("{}".into()),
+                    thumb: Some("AAAA".into()),
+                    ..Step::default()
+                },
+                Step {
+                    seq: 2,
+                    command: "fill".into(),
+                    args: json!({ "password": "[redacted]" }),
+                    started_ms: 1200,
+                    ended_ms: Some(1210),
+                    ok: Some(false),
+                    error: Some("not_found: <missing>".into()),
+                    ..Step::default()
+                },
             ],
             markers: vec![("Checkout".into(), 1180)],
             pending: 0,
@@ -541,7 +604,11 @@ mod tests {
 
     #[test]
     fn the_viewer_is_self_contained_and_escaped() {
-        let html = render(&trace_json(&sample(), &[json!({ "id": "r1", "method": "GET", "status": 200, "type": "fetch", "url": "https://a.test/?q=<x>", "ms": 3 })], 2000));
+        let html = render(&trace_json(
+            &sample(),
+            &[json!({ "id": "r1", "method": "GET", "status": 200, "type": "fetch", "url": "https://a.test/?q=<x>", "ms": 3 })],
+            2000,
+        ));
         assert!(html.starts_with("<!DOCTYPE html>"));
         assert!(html.contains("data:image/jpeg;base64,AAAA"));
         assert!(html.contains("not_found: &lt;missing&gt;"));

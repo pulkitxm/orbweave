@@ -50,19 +50,29 @@ fn emulate() -> Command {
         Shape::object(vec![
             Field::required("applied", "Settings now in effect", Shape::array(Shape::string())),
             Field::required("unsupported", "Settings this engine cannot apply", Shape::array(Shape::string())),
-            Field::required("pageLevel", "Settings applied by page overrides, which scripts that cache values early may miss", Shape::array(Shape::string())),
+            Field::required(
+                "pageLevel",
+                "Settings applied by page overrides, which scripts that cache values early may miss",
+                Shape::array(Shape::string()),
+            ),
         ]),
         Permission::Manage,
         Effects { idempotent: true, ..Effects::WRITE },
         &[
             Example { summary: "Dark mode", args: r#"{"colorScheme":"dark"}"#, cli: "emulate --color-scheme dark" },
-            Example { summary: "German locale in Berlin", args: r#"{"locale":"de-DE","timezone":"Europe/Berlin"}"#, cli: "emulate --locale de-DE --timezone Europe/Berlin" },
+            Example {
+                summary: "German locale in Berlin",
+                args: r#"{"locale":"de-DE","timezone":"Europe/Berlin"}"#,
+                cli: "emulate --locale de-DE --timezone Europe/Berlin",
+            },
             Example { summary: "Print styles", args: r#"{"media":"print"}"#, cli: "emulate --media print" },
             Example { summary: "Back to normal", args: r#"{"reset":true}"#, cli: "emulate --reset" },
         ],
     );
     Command::new(spec, emulate_handler).with_text(|value| {
-        let list = |key: &str| value[key].as_array().map(|items| items.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default();
+        let list = |key: &str| {
+            value[key].as_array().map(|items| items.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default()
+        };
         let mut line = if list("applied").is_empty() { "no emulation".to_string() } else { format!("applied {}", list("applied")) };
         if !list("pageLevel").is_empty() {
             line.push_str(&format!("; page-level: {}", list("pageLevel")));
@@ -111,7 +121,8 @@ fn emulate_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         applied.push("media");
     }
     let mut page = config.emulation.clone().and_then(|value| value.as_object().cloned()).unwrap_or_default();
-    for (key, name) in [("reducedMotion", "reducedMotion"), ("locale", "locale"), ("timezone", "timezone"), ("geolocation", "geolocation")] {
+    for (key, name) in [("reducedMotion", "reducedMotion"), ("locale", "locale"), ("timezone", "timezone"), ("geolocation", "geolocation")]
+    {
         if let Some(value) = args.get(key).filter(|value| !value.is_null()) {
             page.insert(name.into(), value.clone());
             page_level.push(name);
@@ -171,7 +182,11 @@ fn viewport_set() -> Command {
         Effects { idempotent: true, ..Effects::WRITE },
         &[
             Example { summary: "Laptop size", args: r#"{"width":1280,"height":800}"#, cli: "viewport set --width 1280 --height 800" },
-            Example { summary: "Phone size at 3x", args: r#"{"width":390,"height":844,"dpr":3}"#, cli: "viewport set --width 390 --height 844 --dpr 3" },
+            Example {
+                summary: "Phone size at 3x",
+                args: r#"{"width":390,"height":844,"dpr":3}"#,
+                cli: "viewport set --width 390 --height 844 --dpr 3",
+            },
         ],
     );
     Command::new(spec, viewport_handler).with_text(|value| {
@@ -210,8 +225,12 @@ fn measure(app: &mut App, webview: orbweave_platform::WebViewId, unsupported: Ve
         World::Agent,
         "await new Promise((resolve) => requestAnimationFrame(() => resolve())); return { width: innerWidth, height: innerHeight, dpr: devicePixelRatio };",
         Box::new(move |_: &mut Browser, _: &mut App, result| match result {
-            Ok(value) => responder.ok(json!({ "ok": true, "width": value["width"], "height": value["height"], "dpr": value["dpr"], "unsupported": unsupported })),
-            Err(error) => responder.fail(CommandError::new(ErrorCode::NotActionable, format!("the page did not report its viewport: {error}"))),
+            Ok(value) => responder.ok(
+                json!({ "ok": true, "width": value["width"], "height": value["height"], "dpr": value["dpr"], "unsupported": unsupported }),
+            ),
+            Err(error) => {
+                responder.fail(CommandError::new(ErrorCode::NotActionable, format!("the page did not report its viewport: {error}")))
+            }
         }),
     );
 }

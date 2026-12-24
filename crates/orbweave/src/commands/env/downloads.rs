@@ -17,8 +17,8 @@ pub const STATES: &[&str] = &["in_progress", "complete", "held", "failed", "canc
 pub const READ_AS: &[&str] = &["text", "markdown", "meta"];
 const MIB: u64 = 1024 * 1024;
 const RISKY: &[&str] = &[
-    "exe", "msi", "bat", "cmd", "com", "scr", "ps1", "vbs", "dmg", "pkg", "app", "command", "sh", "jar", "apk", "deb", "rpm", "appimage", "zip", "tar", "gz", "tgz", "bz2",
-    "xz", "7z", "rar", "iso",
+    "exe", "msi", "bat", "cmd", "com", "scr", "ps1", "vbs", "dmg", "pkg", "app", "command", "sh", "jar", "apk", "deb", "rpm", "appimage",
+    "zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar", "iso",
 ];
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -123,7 +123,11 @@ pub fn risky(name: &str, size: u64, max_mb: u64) -> Option<&'static str> {
     let lower = name.to_ascii_lowercase();
     let ext = lower.rsplit('.').next().unwrap_or_default();
     if lower.contains('.') && RISKY.contains(&ext) {
-        return Some(if matches!(ext, "zip" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "7z" | "rar" | "iso") { "archive" } else { "executable" });
+        return Some(if matches!(ext, "zip" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "7z" | "rar" | "iso") {
+            "archive"
+        } else {
+            "executable"
+        });
     }
     if size > max_mb.saturating_mul(MIB) {
         return Some("large");
@@ -172,7 +176,11 @@ fn downloads_list() -> Command {
         Effects::READ,
         &[
             Example { summary: "Every download", args: "{}", cli: "downloads list" },
-            Example { summary: "Finished downloads after d3", args: r#"{"since":"d3","state":"complete"}"#, cli: "downloads list --since d3 --state complete" },
+            Example {
+                summary: "Finished downloads after d3",
+                args: r#"{"since":"d3","state":"complete"}"#,
+                cli: "downloads list --since d3 --state complete",
+            },
         ],
     );
     Command::new(spec, list_handler).with_text(list_text)
@@ -201,7 +209,13 @@ fn list_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
 
 fn item_line(item: &Value) -> String {
     let size = item["total"].as_u64().or_else(|| item["received"].as_u64()).map(util::human_size).unwrap_or_else(|| "-".into());
-    let mut line = format!("{} {} {} {}", item["id"].as_str().unwrap_or_default(), item["state"].as_str().unwrap_or_default(), item["name"].as_str().unwrap_or_default(), size);
+    let mut line = format!(
+        "{} {} {} {}",
+        item["id"].as_str().unwrap_or_default(),
+        item["state"].as_str().unwrap_or_default(),
+        item["name"].as_str().unwrap_or_default(),
+        size
+    );
     if let Some(path) = item["path"].as_str() {
         line.push_str(&format!(" {path}"));
     }
@@ -258,7 +272,11 @@ fn download_wait() -> Command {
             value["sha256"].as_str().unwrap_or_default()
         );
         if value["held"] == true {
-            line.push_str(&format!("\nheld ({}); approve with downloads_keep {}", value["reason"].as_str().unwrap_or("risky"), value["id"].as_str().unwrap_or_default()));
+            line.push_str(&format!(
+                "\nheld ({}); approve with downloads_keep {}",
+                value["reason"].as_str().unwrap_or("risky"),
+                value["id"].as_str().unwrap_or_default()
+            ));
         }
         line
     })
@@ -277,7 +295,11 @@ fn finished(item: &Download) -> bool {
 
 fn wait_result(item: &Download) -> Result<Value, CommandError> {
     if item.state == "failed" || item.state == "cancelled" {
-        return Err(CommandError::new(ErrorCode::NotActionable, format!("{} {}: {}", item.id, item.state, item.error.clone().unwrap_or_default())).with_hint("downloads_list"));
+        return Err(CommandError::new(
+            ErrorCode::NotActionable,
+            format!("{} {}: {}", item.id, item.state, item.error.clone().unwrap_or_default()),
+        )
+        .with_hint("downloads_list"));
     }
     let path = item.path.clone().unwrap_or_default();
     let digest = orbweave_sys::hash::sha256_file(Path::new(&path)).map(|digest| orbweave_sys::hash::hex(&digest)).unwrap_or_default();
@@ -299,11 +321,9 @@ fn wait_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let owner = ctx.caller.agent_id().map(str::to_owned);
     let pattern = text(&args, "match").map(str::to_owned);
     let downloads = &mut ctx.browser.env.downloads;
-    if let Some(item) = downloads
-        .items
-        .iter_mut()
-        .find(|item| !item.claimed && visible(item, owner.as_deref()) && matches(item, pattern.as_deref()) && (finished(item) || item.state == "failed"))
-    {
+    if let Some(item) = downloads.items.iter_mut().find(|item| {
+        !item.claimed && visible(item, owner.as_deref()) && matches(item, pattern.as_deref()) && (finished(item) || item.state == "failed")
+    }) {
         item.claimed = true;
         let item = item.clone();
         return responder.result(wait_result(&item));
@@ -318,7 +338,9 @@ fn wait_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
             let waiters = &mut browser.env.downloads.waiters;
             if let Some(index) = waiters.iter().position(|waiter| waiter.id == id) {
                 let waiter = waiters.remove(index);
-                waiter.responder.fail(CommandError::timeout(format!("no download matching {label} finished in {timeout} ms")).with_hint("downloads_list"));
+                waiter.responder.fail(
+                    CommandError::timeout(format!("no download matching {label} finished in {timeout} ms")).with_hint("downloads_list"),
+                );
             }
         }),
     );
@@ -359,7 +381,8 @@ fn cancel_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         Err(error) => return responder.fail(error),
     };
     if item.state != "in_progress" {
-        return responder.fail(CommandError::new(ErrorCode::NotActionable, format!("{id} is already {}", item.state)).with_hint("downloads_list"));
+        return responder
+            .fail(CommandError::new(ErrorCode::NotActionable, format!("{id} is already {}", item.state)).with_hint("downloads_list"));
     }
     if !ctx.app.env_cancel_download(item.platform) {
         return responder.fail(CommandError::new(ErrorCode::NotActionable, format!("{id} could not be cancelled")));
@@ -395,7 +418,8 @@ fn downloads_keep() -> Command {
             Example { summary: "Throw it away", args: r#"{"id":"d4","discard":true}"#, cli: "downloads keep d4 --discard" },
         ],
     );
-    Command::new(spec, keep_handler).with_text(|value| format!("{} {}", value["id"].as_str().unwrap_or_default(), value["state"].as_str().unwrap_or_default()))
+    Command::new(spec, keep_handler)
+        .with_text(|value| format!("{} {}", value["id"].as_str().unwrap_or_default(), value["state"].as_str().unwrap_or_default()))
 }
 
 fn keep_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
@@ -405,7 +429,8 @@ fn keep_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         Err(error) => return responder.fail(error),
     };
     if item.state != "held" {
-        return responder.fail(CommandError::new(ErrorCode::NotActionable, format!("{id} is {}, not held", item.state)).with_hint("downloads_list"));
+        return responder
+            .fail(CommandError::new(ErrorCode::NotActionable, format!("{id} is {}, not held", item.state)).with_hint("downloads_list"));
     }
     let discard = util::flag(&args, "discard") == Some(true);
     if discard && let Some(path) = &item.path {
@@ -449,7 +474,11 @@ fn file_read() -> Command {
         Effects::READ,
         &[
             Example { summary: "Read a CSV download", args: r#"{"path":"d3"}"#, cli: "file read d3" },
-            Example { summary: "Read a PDF as markdown", args: r#"{"path":"report.pdf","as":"markdown"}"#, cli: "file read report.pdf --as markdown" },
+            Example {
+                summary: "Read a PDF as markdown",
+                args: r#"{"path":"report.pdf","as":"markdown"}"#,
+                cli: "file read report.pdf --as markdown",
+            },
         ],
     );
     Command::new(spec, read_handler).with_text(|value| match value["content"].as_str() {
@@ -477,12 +506,21 @@ pub fn resolve_file(browser: &Browser, caller: &Caller, raw: &str) -> Result<Pat
     }
     let root = if caller.is_agent() { util::caller_folder(browser, caller) } else { util::downloads_root(browser).join("orbweave") };
     let candidate = if Path::new(raw).is_absolute() { PathBuf::from(raw) } else { root.join(raw) };
-    let resolved = candidate.canonicalize().map_err(|_| CommandError::not_found(format!("no file {raw} in {}", root.display())).with_hint("downloads_list"))?;
+    let resolved = candidate
+        .canonicalize()
+        .map_err(|_| CommandError::not_found(format!("no file {raw} in {}", root.display())).with_hint("downloads_list"))?;
     let root = root.canonicalize().unwrap_or(root);
     if !resolved.starts_with(&root) {
-        return Err(CommandError::denied(format!("{raw} is outside the download folder {}", root.display())).with_hint("file_read reads only downloads"));
+        return Err(CommandError::denied(format!("{raw} is outside the download folder {}", root.display()))
+            .with_hint("file_read reads only downloads"));
     }
-    if browser.env.downloads.items.iter().any(|item| item.state == "held" && item.path.as_deref().map(Path::new) == Some(resolved.as_path())) {
+    if browser
+        .env
+        .downloads
+        .items
+        .iter()
+        .any(|item| item.state == "held" && item.path.as_deref().map(Path::new) == Some(resolved.as_path()))
+    {
         return Err(CommandError::denied(format!("{raw} is held for approval")).with_hint("downloads_keep"));
     }
     Ok(resolved)
@@ -503,7 +541,14 @@ pub fn strip_html(html: &str) -> String {
                 skip = true;
             } else if rest.starts_with("</script") || rest.starts_with("</style") {
                 skip = false;
-            } else if rest.starts_with("<br") || rest.starts_with("<p") || rest.starts_with("</p") || rest.starts_with("<li") || rest.starts_with("<h") || rest.starts_with("<tr") || rest.starts_with("<div") {
+            } else if rest.starts_with("<br")
+                || rest.starts_with("<p")
+                || rest.starts_with("</p")
+                || rest.starts_with("<li")
+                || rest.starts_with("<h")
+                || rest.starts_with("<tr")
+                || rest.starts_with("<div")
+            {
                 out.push('\n');
             }
         } else if in_tag && bytes[index] == b'>' {
@@ -516,7 +561,13 @@ pub fn strip_html(html: &str) -> String {
         }
         index += 1;
     }
-    let decoded = out.replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'");
+    let decoded = out
+        .replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'");
     decoded.lines().map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n")
 }
 
@@ -540,12 +591,18 @@ fn read_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         let content = if mime == "application/pdf" {
             match ctx.app.env_pdf_text(&path) {
                 Some(text) => text,
-                None => return responder.fail(CommandError::unsupported("this PDF has no extractable text on this platform").with_hint("file_read --as meta")),
+                None => {
+                    return responder.fail(
+                        CommandError::unsupported("this PDF has no extractable text on this platform").with_hint("file_read --as meta"),
+                    );
+                }
             }
         } else {
             let bytes = match std::fs::read(&path) {
                 Ok(bytes) => bytes,
-                Err(error) => return responder.fail(CommandError::new(ErrorCode::NotActionable, format!("cannot read {}: {error}", path.display()))),
+                Err(error) => {
+                    return responder.fail(CommandError::new(ErrorCode::NotActionable, format!("cannot read {}: {error}", path.display())));
+                }
             };
             if bytes.iter().take(4096).any(|byte| *byte == 0) {
                 return responder.fail(CommandError::unsupported(format!("{name} is binary")).with_hint("file_read --as meta"));

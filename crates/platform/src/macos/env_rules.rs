@@ -53,7 +53,8 @@ fn install(controller: &WKUserContentController, ids: &[String]) {
 pub(crate) fn apply(mtm: MainThreadMarker, controller: Retained<WKUserContentController>, lists: Vec<(String, String)>, reply: Reply<()>) {
     let pending = Pending::new(mtm, reply, COMPILE_TIMEOUT);
     let ids: Vec<String> = lists.iter().map(|(id, _)| id.clone()).collect();
-    let missing: Vec<(String, String)> = COMPILED.with_borrow(|compiled| lists.into_iter().filter(|(id, _)| !compiled.contains_key(id)).collect());
+    let missing: Vec<(String, String)> =
+        COMPILED.with_borrow(|compiled| lists.into_iter().filter(|(id, _)| !compiled.contains_key(id)).collect());
     if missing.is_empty() {
         install(&controller, &ids);
         pending.settle(Ok(()));

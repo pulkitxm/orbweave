@@ -30,7 +30,12 @@ fn run_macro(env: &Env, name: &str, tab: &str) -> Value {
 
 fn space_of(env: &Env, tab: &str) -> String {
     let listed = env.json(&["tabs", "list"]);
-    entries(&listed, "tabs").iter().find(|entry| entry["tab"] == json!(tab)).and_then(|entry| entry["space"].as_str()).map(str::to_owned).unwrap_or_else(|| panic!("no {tab} in {listed}"))
+    entries(&listed, "tabs")
+        .iter()
+        .find(|entry| entry["tab"] == json!(tab))
+        .and_then(|entry| entry["space"].as_str())
+        .map(str::to_owned)
+        .unwrap_or_else(|| panic!("no {tab} in {listed}"))
 }
 
 #[test]
@@ -52,7 +57,10 @@ fn the_network_log_discovers_apis_fetches_mocks_and_exports() {
         (entries(&log, "entries").iter().filter(|entry| entry["status"] == 200).count() >= 3).then_some(log)
     });
     let calls = entries(&log, "entries");
-    assert!(calls.iter().any(|entry| entry["type"] == "xhr" && entry["url"].as_str().is_some_and(|url| url.contains("/api/users/42"))), "{log}");
+    assert!(
+        calls.iter().any(|entry| entry["type"] == "xhr" && entry["url"].as_str().is_some_and(|url| url.contains("/api/users/42"))),
+        "{log}"
+    );
     assert!(calls.iter().all(|entry| entry["source"] == "page"), "{log}");
     let documents = env.json(&["network", "log", "--type", "document", "--tab", &tab]);
     assert!(entries(&documents, "entries").iter().any(|entry| entry["status"] == 200 && entry["source"] == "document"), "{documents}");
@@ -61,16 +69,27 @@ fn the_network_log_discovers_apis_fetches_mocks_and_exports() {
 
     let discovered = env.json(&["api", "discover", "--tab", &tab]);
     let endpoints = entries(&discovered, "endpoints");
-    let items = endpoints.iter().find(|endpoint| endpoint["template"].as_str().is_some_and(|t| t.ends_with("/api/items/{id}"))).unwrap_or_else(|| panic!("{discovered}"));
+    let items = endpoints
+        .iter()
+        .find(|endpoint| endpoint["template"].as_str().is_some_and(|t| t.ends_with("/api/items/{id}")))
+        .unwrap_or_else(|| panic!("{discovered}"));
     assert_eq!(items["count"], 2);
     assert_eq!(items["shape"]["name"], "string");
-    let users = endpoints.iter().find(|endpoint| endpoint["template"].as_str().is_some_and(|t| t.ends_with("/api/users/{id}"))).unwrap_or_else(|| panic!("{discovered}"));
+    let users = endpoints
+        .iter()
+        .find(|endpoint| endpoint["template"].as_str().is_some_and(|t| t.ends_with("/api/users/{id}")))
+        .unwrap_or_else(|| panic!("{discovered}"));
     assert_eq!(users["queryKeys"], json!(["expand"]));
 
     let first = calls.iter().find(|entry| entry["url"].as_str().is_some_and(|url| url.ends_with("/api/items/1"))).expect("items/1");
     let detail = env.json(&["network", "get", first["id"].as_str().unwrap_or_default()]);
     assert_eq!(detail["request"]["status"], 200);
-    assert!(entries(&detail["request"], "responseHeaders").iter().any(|header| header["name"].as_str().is_some_and(|name| name.eq_ignore_ascii_case("content-type"))), "{detail}");
+    assert!(
+        entries(&detail["request"], "responseHeaders")
+            .iter()
+            .any(|header| header["name"].as_str().is_some_and(|name| name.eq_ignore_ascii_case("content-type"))),
+        "{detail}"
+    );
 
     env.json(&["network", "capture", "--bodies", "--tab", &tab]);
     save_macro(&env, "flags", json!([{ "tool": "click", "target": "css:#load" }]));
@@ -136,11 +155,25 @@ fn blocking_rules_and_emulation_change_what_the_page_sees() {
     assert_eq!(fixture.blocked_hits.load(std::sync::atomic::Ordering::SeqCst), 0, "the blocked script was fetched");
     env.json(&["block", "--clear", "--scope", "space", "--tab", &blocked]);
     env.open(&fixture.url("/blocked"));
-    env.until("the unblocked script", Duration::from_secs(15), || (fixture.blocked_hits.load(std::sync::atomic::Ordering::SeqCst) >= 1).then_some(json!(true)));
+    env.until("the unblocked script", Duration::from_secs(15), || {
+        (fixture.blocked_hits.load(std::sync::atomic::Ordering::SeqCst) >= 1).then_some(json!(true))
+    });
 
     let baseline = env.page_text_until(&tab, "#probe", "online");
     let scheme = if baseline.contains("| dark |") { "light" } else { "dark" };
-    let emulated = env.json(&["emulate", "--color-scheme", scheme, "--locale", "de-DE", "--timezone", "Europe/Berlin", "--reduced-motion", "reduce", "--tab", &tab]);
+    let emulated = env.json(&[
+        "emulate",
+        "--color-scheme",
+        scheme,
+        "--locale",
+        "de-DE",
+        "--timezone",
+        "Europe/Berlin",
+        "--reduced-motion",
+        "reduce",
+        "--tab",
+        &tab,
+    ]);
     assert!(entries(&emulated, "applied").contains(&json!("colorScheme")), "{emulated}");
     assert!(entries(&emulated, "pageLevel").contains(&json!("locale")), "{emulated}");
     env.page_text_until(&tab, "#probe", &format!("de-DE | Europe/Berlin | reduce | {scheme}"));
@@ -188,7 +221,10 @@ fn downloads_land_in_the_agent_folder_and_risky_files_are_held() {
     assert_eq!(tool["held"], true, "{tool}");
     assert_eq!(tool["reason"], "archive");
     let held = tool["id"].as_str().unwrap_or_default().to_owned();
-    let quarantine = std::process::Command::new("xattr").args(["-p", "com.apple.quarantine", tool["path"].as_str().unwrap_or_default()]).output().expect("xattr");
+    let quarantine = std::process::Command::new("xattr")
+        .args(["-p", "com.apple.quarantine", tool["path"].as_str().unwrap_or_default()])
+        .output()
+        .expect("xattr");
     assert!(quarantine.status.success(), "the held file has no quarantine mark");
     let denied = env.fails(&["file", "read", &held]);
     assert!(denied.stderr.starts_with("denied_by_policy: "), "{}", denied.stderr);
@@ -230,7 +266,10 @@ fn cookies_storage_sessions_and_indexeddb_round_trip() {
     let path = exported["path"].as_str().unwrap_or_default().to_owned();
     let state: Value = serde_json::from_slice(&std::fs::read(&path).expect("state file")).expect("state json");
     assert!(entries(&state, "cookies").iter().any(|cookie| cookie["name"] == "sid" && cookie["value"] == "abc123"), "{state}");
-    assert!(entries(&state, "origins").iter().any(|origin| entries(origin, "localStorage").iter().any(|item| item["name"] == "seed")), "{state}");
+    assert!(
+        entries(&state, "origins").iter().any(|origin| entries(origin, "localStorage").iter().any(|item| item["name"] == "seed")),
+        "{state}"
+    );
     use std::os::unix::fs::PermissionsExt;
     assert_eq!(std::fs::metadata(&path).expect("state meta").permissions().mode() & 0o777, 0o600);
 
@@ -241,7 +280,10 @@ fn cookies_storage_sessions_and_indexeddb_round_trip() {
     assert!(forked["cookies"].as_u64().unwrap_or(0) >= 2, "{forked}");
     assert_eq!(forked["origins"], 1, "{forked}");
     let fork_cookies = env.json(&["cookies", "get", "--url", &site, "--values", "--space", &fork]);
-    assert!(entries(&fork_cookies, "cookies").iter().any(|cookie| cookie["name"] == "sid" && cookie["value"] == "abc123"), "{fork_cookies}");
+    assert!(
+        entries(&fork_cookies, "cookies").iter().any(|cookie| cookie["name"] == "sid" && cookie["value"] == "abc123"),
+        "{fork_cookies}"
+    );
     let fork_storage = env.json(&["storage", "get", "local", "--origin", &site, "--space", &fork]);
     assert_eq!(fork_storage["entries"]["seed"], "1", "{fork_storage}");
 
@@ -282,7 +324,15 @@ fn recordings_write_video_gif_and_traces() {
     let env = Env::launch();
     let tab = env.open(&fixture.url("/app"));
     env.json(&["viewport", "set", "--width", "800", "--height", "600", "--tab", &tab]);
-    let saved = env.json(&["macro", "save", "signup", "--steps", &signup_steps().to_string(), "--params", r#"{"name":"email","default":"a@b.test"}"#]);
+    let saved = env.json(&[
+        "macro",
+        "save",
+        "signup",
+        "--steps",
+        &signup_steps().to_string(),
+        "--params",
+        r#"{"name":"email","default":"a@b.test"}"#,
+    ]);
     assert_eq!(saved["steps"], 5);
 
     let started = env.json(&["record", "start", "--tab", &tab, "--chrome", "minimal", "--keys"]);
@@ -328,8 +378,12 @@ fn recordings_write_video_gif_and_traces() {
     assert!(traced["steps"].as_u64().unwrap_or(0) >= 4, "{traced}");
     assert_eq!(traced["errors"], 1, "{traced}");
     let html = std::fs::read_to_string(traced["path"].as_str().unwrap_or_default()).expect("trace html");
-    assert!(html.contains("Trace tr1") && html.contains("network.log") && html.contains("data:image/jpeg;base64,"), "trace viewer is incomplete");
-    let json_trace: Value = serde_json::from_slice(&std::fs::read(traced["json"].as_str().unwrap_or_default()).expect("trace json")).expect("trace json parses");
+    assert!(
+        html.contains("Trace tr1") && html.contains("network.log") && html.contains("data:image/jpeg;base64,"),
+        "trace viewer is incomplete"
+    );
+    let json_trace: Value = serde_json::from_slice(&std::fs::read(traced["json"].as_str().unwrap_or_default()).expect("trace json"))
+        .expect("trace json parses");
     assert_eq!(json_trace["markers"][0]["label"], "Mid");
     assert!(json_trace["steps"][0].get("thumb").is_none());
 
@@ -351,7 +405,10 @@ fn macros_recorded_from_actions_replay_with_new_parameters() {
     assert_eq!(started["tab"], json!(tab));
     let ran = env.json(&["macro", "run", "signup", "--tab", &tab, "--params", r#"{"email":"a@b.test"}"#]);
     assert_eq!(ran["ok"], true, "{ran}");
-    let matched: Vec<&str> = ran["runs"][0]["steps"].as_array().map(|steps| steps.iter().filter_map(|step| step["matched"].as_str()).collect()).unwrap_or_default();
+    let matched: Vec<&str> = ran["runs"][0]["steps"]
+        .as_array()
+        .map(|steps| steps.iter().filter_map(|step| step["matched"].as_str()).collect())
+        .unwrap_or_default();
     assert!(matched.contains(&"label:Email"), "{ran}");
     env.page_text_until(&tab, "#out", "signed up a@b.test pro true");
     std::thread::sleep(Duration::from_millis(500));
@@ -385,7 +442,19 @@ fn macros_recorded_from_actions_replay_with_new_parameters() {
 fn watchers_poll_pages_fire_and_persist() {
     let fixture = Fixture::start();
     let env = Env::launch();
-    let created = env.json(&["watch", "create", &fixture.url("/status"), "--text", "Deployed", "--condition", "appears", "--every", "5s", "--name", "deploy"]);
+    let created = env.json(&[
+        "watch",
+        "create",
+        &fixture.url("/status"),
+        "--text",
+        "Deployed",
+        "--condition",
+        "appears",
+        "--every",
+        "5s",
+        "--name",
+        "deploy",
+    ]);
     let id = created["watcher"].as_str().unwrap_or_default().to_owned();
     assert_eq!(created["everyMs"], 5000);
     let fired = env.until("the watcher to fire", Duration::from_secs(40), || {
@@ -444,8 +513,19 @@ fn env_tools_answer_over_mcp() {
             json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": { "name": "watch_list", "arguments": {} } }),
         ],
     );
-    let names: Vec<&str> = replies[1]["result"]["tools"].as_array().expect("tools").iter().filter_map(|tool| tool["name"].as_str()).collect();
-    for name in ["network_log", "api_discover", "record_start", "macro_run", "watch_create", "storage_state_export", "session_fork", "har_export", "emulate"] {
+    let names: Vec<&str> =
+        replies[1]["result"]["tools"].as_array().expect("tools").iter().filter_map(|tool| tool["name"].as_str()).collect();
+    for name in [
+        "network_log",
+        "api_discover",
+        "record_start",
+        "macro_run",
+        "watch_create",
+        "storage_state_export",
+        "session_fork",
+        "har_export",
+        "emulate",
+    ] {
         assert!(names.contains(&name), "{name} is not listed: {names:?}");
     }
     assert!(replies[2]["result"]["structuredContent"]["macros"].is_array(), "{}", replies[2]);

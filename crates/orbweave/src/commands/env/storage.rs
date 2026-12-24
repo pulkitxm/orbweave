@@ -6,7 +6,7 @@ use orbweave_registry::{Effects, Example, Field, Permission, Shape};
 use serde_json::{Map, Value, json};
 
 use super::network::write_private;
-use super::util::{self, flag, int, strings, text};
+use super::util::{self, OpDone, flag, int, strings, text};
 use super::{spec, tab_param};
 use crate::browser::Browser;
 use crate::command::{Command, Ctx, Responder};
@@ -39,7 +39,9 @@ fn space_and_store(browser: &Browser, args: &Value) -> Result<(String, Store), C
 }
 
 fn domain_of(args: &Value) -> Option<String> {
-    text(args, "domain").map(|domain| domain.trim_start_matches('.').to_ascii_lowercase()).or_else(|| text(args, "url").and_then(util::host_of))
+    text(args, "domain")
+        .map(|domain| domain.trim_start_matches('.').to_ascii_lowercase())
+        .or_else(|| text(args, "url").and_then(util::host_of))
 }
 
 pub fn domain_matches(cookie_domain: &str, wanted: &str) -> bool {
@@ -122,7 +124,8 @@ fn cookies_get() -> Command {
             Field::optional("url", "Site URL", Shape::formatted("uri")),
             Field::optional("domain", "Site domain such as example.com", Shape::string()),
             Field::optional("names", "Only these cookie names", Shape::array(Shape::string())),
-            Field::optional("values", "Include values; allowed in ephemeral Spaces and Spaces granted in settings", Shape::Bool).with_default(json!(false)),
+            Field::optional("values", "Include values; allowed in ephemeral Spaces and Spaces granted in settings", Shape::Bool)
+                .with_default(json!(false)),
             space_param(),
         ],
         Shape::object(vec![Field::required("cookies", "Matching cookies", Shape::array(cookie_shape()))]),
@@ -130,7 +133,11 @@ fn cookies_get() -> Command {
         Effects::READ,
         &[
             Example { summary: "Cookies of a domain", args: r#"{"domain":"example.com"}"#, cli: "cookies get --domain example.com" },
-            Example { summary: "One cookie's value in a Space", args: r#"{"domain":"example.com","names":["sid"],"values":true,"space":"scratch"}"#, cli: "cookies get --domain example.com --names sid --values --space scratch" },
+            Example {
+                summary: "One cookie's value in a Space",
+                args: r#"{"domain":"example.com","names":["sid"],"values":true,"space":"scratch"}"#,
+                cli: "cookies get --domain example.com --names sid --values --space scratch",
+            },
         ],
     );
     Command::new(spec, cookies_get_handler).with_text(cookies_text)
@@ -151,8 +158,19 @@ fn cookies_text(value: &Value) -> String {
             if cookie["httpOnly"] == true {
                 flags.push("httpOnly");
             }
-            let expires = cookie["expires"].as_f64().filter(|expires| *expires > 0.0).map(|expires| util::iso_time((expires * 1000.0) as i64)).unwrap_or_else(|| "session".into());
-            let mut line = format!("{} {}{} {} {}", cookie["name"].as_str().unwrap_or_default(), cookie["domain"].as_str().unwrap_or_default(), cookie["path"].as_str().unwrap_or_default(), expires, flags.join(","));
+            let expires = cookie["expires"]
+                .as_f64()
+                .filter(|expires| *expires > 0.0)
+                .map(|expires| util::iso_time((expires * 1000.0) as i64))
+                .unwrap_or_else(|| "session".into());
+            let mut line = format!(
+                "{} {}{} {} {}",
+                cookie["name"].as_str().unwrap_or_default(),
+                cookie["domain"].as_str().unwrap_or_default(),
+                cookie["path"].as_str().unwrap_or_default(),
+                expires,
+                flags.join(",")
+            );
             if let Some(value) = cookie["value"].as_str() {
                 line.push_str(&format!(" = {value}"));
             }
@@ -188,7 +206,8 @@ fn cookies_get_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         store,
         Box::new(move |_app, result| match result {
             Ok(cookies) => {
-                let cookies: Vec<Value> = select(cookies, domain.as_deref(), &names).iter().map(|cookie| cookie_json(cookie, with_values)).collect();
+                let cookies: Vec<Value> =
+                    select(cookies, domain.as_deref(), &names).iter().map(|cookie| cookie_json(cookie, with_values)).collect();
                 responder.ok(json!({ "cookies": cookies }));
             }
             Err(error) => responder.fail(CommandError::new(ErrorCode::NotActionable, format!("cookies could not be read: {error}"))),
@@ -279,8 +298,16 @@ fn cookies_delete() -> Command {
         Permission::Sensitive,
         Effects { destructive: true, ..Effects::WRITE },
         &[
-            Example { summary: "Delete a domain's cookies", args: r#"{"domain":"example.com"}"#, cli: "cookies delete --domain example.com" },
-            Example { summary: "Delete one cookie", args: r#"{"domain":"example.com","names":["sid"]}"#, cli: "cookies delete --domain example.com --names sid" },
+            Example {
+                summary: "Delete a domain's cookies",
+                args: r#"{"domain":"example.com"}"#,
+                cli: "cookies delete --domain example.com",
+            },
+            Example {
+                summary: "Delete one cookie",
+                args: r#"{"domain":"example.com","names":["sid"]}"#,
+                cli: "cookies delete --domain example.com --names sid",
+            },
         ],
     );
     Command::new(spec, cookies_delete_handler).with_text(|value| format!("deleted {} cookies", value["count"]))
@@ -292,7 +319,8 @@ fn cookies_delete_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) 
         Err(error) => return responder.fail(error),
     };
     let Some(domain) = domain_of(&args) else {
-        return responder.fail(CommandError::new(ErrorCode::NotActionable, "say which site's cookies to delete").with_hint("pass --domain or --url"));
+        return responder
+            .fail(CommandError::new(ErrorCode::NotActionable, "say which site's cookies to delete").with_hint("pass --domain or --url"));
     };
     let names = strings(&args, "names");
     ctx.app.cookies(
@@ -300,10 +328,14 @@ fn cookies_delete_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) 
         Box::new(move |app, result| {
             let cookies = match result {
                 Ok(cookies) => cookies,
-                Err(error) => return responder.fail(CommandError::new(ErrorCode::NotActionable, format!("cookies could not be read: {error}"))),
+                Err(error) => {
+                    return responder.fail(CommandError::new(ErrorCode::NotActionable, format!("cookies could not be read: {error}")));
+                }
             };
-            let keys: Vec<CookieKey> =
-                select(cookies, Some(&domain), &names).into_iter().map(|cookie| CookieKey { name: cookie.name, domain: cookie.domain, path: cookie.path }).collect();
+            let keys: Vec<CookieKey> = select(cookies, Some(&domain), &names)
+                .into_iter()
+                .map(|cookie| CookieKey { name: cookie.name, domain: cookie.domain, path: cookie.path })
+                .collect();
             if keys.is_empty() {
                 return responder.ok(json!({ "count": 0 }));
             }
@@ -312,7 +344,9 @@ fn cookies_delete_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) 
                 keys,
                 Box::new(move |_app, result| match result {
                     Ok(count) => responder.ok(json!({ "count": count })),
-                    Err(error) => responder.fail(CommandError::new(ErrorCode::NotActionable, format!("cookies could not be deleted: {error}"))),
+                    Err(error) => {
+                        responder.fail(CommandError::new(ErrorCode::NotActionable, format!("cookies could not be deleted: {error}")))
+                    }
                 }),
             );
         }),
@@ -350,7 +384,11 @@ fn storage_get() -> Command {
         Effects::READ,
         &[
             Example { summary: "Read the current page's localStorage", args: r#"{"type":"local"}"#, cli: "storage get local" },
-            Example { summary: "Read one key of a site", args: r#"{"type":"local","keys":["cart"],"origin":"https://example.com"}"#, cli: "storage get local --keys cart --origin https://example.com" },
+            Example {
+                summary: "Read one key of a site",
+                args: r#"{"type":"local","keys":["cart"],"origin":"https://example.com"}"#,
+                cli: "storage get local --keys cart --origin https://example.com",
+            },
         ],
     );
     Command::new(spec, storage_get_handler).with_text(|value| {
@@ -361,8 +399,6 @@ fn storage_get() -> Command {
         entries.iter().map(|(key, value)| format!("{key} = {}", value.as_str().unwrap_or_default())).collect::<Vec<_>>().join("\n")
     })
 }
-
-type OpDone = Box<dyn FnOnce(&mut Browser, &mut App, Result<Value, CommandError>)>;
 
 fn in_origin(ctx: &mut Ctx<'_>, args: &Value, op: &'static str, payload: Value, done: OpDone) {
     let owner = ctx.caller.agent_id().map(str::to_owned);
@@ -431,11 +467,20 @@ fn storage_set() -> Command {
         Permission::Sensitive,
         Effects::WRITE,
         &[
-            Example { summary: "Dismiss a banner", args: r#"{"type":"local","entries":{"banner":"dismissed"}}"#, cli: r#"storage set local --entries '{"banner":"dismissed"}'"# },
-            Example { summary: "Remove a key", args: r#"{"type":"session","entries":{"draft":null}}"#, cli: r#"storage set session --entries '{"draft":null}'"# },
+            Example {
+                summary: "Dismiss a banner",
+                args: r#"{"type":"local","entries":{"banner":"dismissed"}}"#,
+                cli: r#"storage set local --entries '{"banner":"dismissed"}'"#,
+            },
+            Example {
+                summary: "Remove a key",
+                args: r#"{"type":"session","entries":{"draft":null}}"#,
+                cli: r#"storage set session --entries '{"draft":null}'"#,
+            },
         ],
     );
-    Command::new(spec, storage_set_handler).with_text(|value| format!("wrote {} entries on {}", value["count"], value["origin"].as_str().unwrap_or_default()))
+    Command::new(spec, storage_set_handler)
+        .with_text(|value| format!("wrote {} entries on {}", value["count"], value["origin"].as_str().unwrap_or_default()))
 }
 
 fn storage_set_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
@@ -445,7 +490,15 @@ fn storage_set_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
 
 type CollectDone = Box<dyn FnOnce(&mut Browser, &mut App, Vec<Value>)>;
 
-fn collect_local(browser: &mut Browser, app: &mut App, space: String, mut origins: VecDeque<String>, mut acc: Vec<Value>, owner: Option<String>, done: CollectDone) {
+fn collect_local(
+    browser: &mut Browser,
+    app: &mut App,
+    space: String,
+    mut origins: VecDeque<String>,
+    mut acc: Vec<Value>,
+    owner: Option<String>,
+    done: CollectDone,
+) {
     let Some(origin) = origins.pop_front() else {
         return done(browser, app, acc);
     };
@@ -485,7 +538,15 @@ fn collect_local(browser: &mut Browser, app: &mut App, space: String, mut origin
 
 type WriteDone = Box<dyn FnOnce(&mut Browser, &mut App, usize)>;
 
-fn write_local(browser: &mut Browser, app: &mut App, space: String, mut items: VecDeque<(String, Map<String, Value>)>, count: usize, owner: Option<String>, done: WriteDone) {
+fn write_local(
+    browser: &mut Browser,
+    app: &mut App,
+    space: String,
+    mut items: VecDeque<(String, Map<String, Value>)>,
+    count: usize,
+    owner: Option<String>,
+    done: WriteDone,
+) {
     let Some((origin, entries)) = items.pop_front() else {
         return done(browser, app, count);
     };
@@ -525,12 +586,23 @@ fn open_origins(browser: &Browser, space: &str) -> Vec<String> {
     browser
         .state
         .space(space)
-        .map(|space| space.tabs().iter().filter(|tab| browser.tabs.webview(&tab.id).is_some()).filter_map(|tab| util::origin_of(&tab.url)).filter(|origin| seen.insert(origin.clone())).collect())
+        .map(|space| {
+            space
+                .tabs()
+                .iter()
+                .filter(|tab| browser.tabs.webview(&tab.id).is_some())
+                .filter_map(|tab| util::origin_of(&tab.url))
+                .filter(|origin| seen.insert(origin.clone()))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
 fn wanted_origins(browser: &Browser, space: &str, args: &Value) -> Vec<String> {
-    let given: Vec<String> = strings(args, "origins").into_iter().filter_map(|origin| util::origin_of(&if origin.contains("://") { origin.clone() } else { format!("https://{origin}") })).collect();
+    let given: Vec<String> = strings(args, "origins")
+        .into_iter()
+        .filter_map(|origin| util::origin_of(&if origin.contains("://") { origin.clone() } else { format!("https://{origin}") }))
+        .collect();
     if given.is_empty() { open_origins(browser, space) } else { given }
 }
 
@@ -539,7 +611,11 @@ fn hosts_of(origins: &[String]) -> Vec<String> {
 }
 
 fn state_cookies(cookies: Vec<Cookie>, hosts: &[String], filter: bool) -> Vec<Value> {
-    cookies.iter().filter(|cookie| !filter || hosts.iter().any(|host| domain_matches(&cookie.domain, host))).map(|cookie| cookie_json(cookie, true)).collect()
+    cookies
+        .iter()
+        .filter(|cookie| !filter || hosts.iter().any(|host| domain_matches(&cookie.domain, host)))
+        .map(|cookie| cookie_json(cookie, true))
+        .collect()
 }
 
 fn storage_state_export() -> Command {
@@ -553,7 +629,11 @@ fn storage_state_export() -> Command {
         &[],
         vec![
             space_param(),
-            Field::optional("origins", "Only these origins; defaults to the origins of the Space's open tabs", Shape::array(Shape::string())),
+            Field::optional(
+                "origins",
+                "Only these origins; defaults to the origins of the Space's open tabs",
+                Shape::array(Shape::string()),
+            ),
             Field::optional("path", "File to write; relative paths go in the agent folder", Shape::string()),
         ],
         Shape::object(vec![
@@ -564,11 +644,21 @@ fn storage_state_export() -> Command {
         Permission::Sensitive,
         Effects::WRITE,
         &[
-            Example { summary: "Export the work Space", args: r#"{"space":"work","path":"state.json"}"#, cli: "storage state export --space work --path state.json" },
-            Example { summary: "Export one site", args: r#"{"origins":["https://example.com"]}"#, cli: "storage state export --origins https://example.com" },
+            Example {
+                summary: "Export the work Space",
+                args: r#"{"space":"work","path":"state.json"}"#,
+                cli: "storage state export --space work --path state.json",
+            },
+            Example {
+                summary: "Export one site",
+                args: r#"{"origins":["https://example.com"]}"#,
+                cli: "storage state export --origins https://example.com",
+            },
         ],
     );
-    Command::new(spec, export_handler).with_text(|value| format!("wrote {} cookies and {} origins to {}", value["cookies"], value["origins"], value["path"].as_str().unwrap_or_default()))
+    Command::new(spec, export_handler).with_text(|value| {
+        format!("wrote {} cookies and {} origins to {}", value["cookies"], value["origins"], value["path"].as_str().unwrap_or_default())
+    })
 }
 
 fn export_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
@@ -637,11 +727,21 @@ fn storage_state_import() -> Command {
         Permission::Sensitive,
         Effects::WRITE,
         &[
-            Example { summary: "Load into a new ephemeral Space", args: r#"{"path":"state.json"}"#, cli: "storage state import --path state.json" },
-            Example { summary: "Load into an existing Space", args: r#"{"path":"state.json","space":"work"}"#, cli: "storage state import --path state.json --space work" },
+            Example {
+                summary: "Load into a new ephemeral Space",
+                args: r#"{"path":"state.json"}"#,
+                cli: "storage state import --path state.json",
+            },
+            Example {
+                summary: "Load into an existing Space",
+                args: r#"{"path":"state.json","space":"work"}"#,
+                cli: "storage state import --path state.json --space work",
+            },
         ],
     );
-    Command::new(spec, import_handler).with_text(|value| format!("loaded {} cookies and {} origins into {}", value["cookies"], value["origins"], value["space"].as_str().unwrap_or_default()))
+    Command::new(spec, import_handler).with_text(|value| {
+        format!("loaded {} cookies and {} origins into {}", value["cookies"], value["origins"], value["space"].as_str().unwrap_or_default())
+    })
 }
 
 fn new_space(browser: &mut Browser, name: &str) -> String {
@@ -657,7 +757,8 @@ fn load_state(browser: &mut Browser, app: &mut App, space: String, state: Value,
     let Some(store) = browser.space_store(&space) else {
         return responder.fail(CommandError::not_found(format!("no Space {space}")));
     };
-    let cookies: Vec<Cookie> = state["cookies"].as_array().map(|items| items.iter().filter_map(|item| cookie_from(item).ok()).collect()).unwrap_or_default();
+    let cookies: Vec<Cookie> =
+        state["cookies"].as_array().map(|items| items.iter().filter_map(|item| cookie_from(item).ok()).collect()).unwrap_or_default();
     let count = cookies.len();
     let locals: VecDeque<(String, Map<String, Value>)> = state["origins"]
         .as_array()
@@ -684,7 +785,15 @@ fn load_state(browser: &mut Browser, app: &mut App, space: String, state: Value,
             }
             crate::browser::with(app, move |browser, app| {
                 let target = space.clone();
-                write_local(browser, app, space, locals, 0, owner, Box::new(move |_, _, origins| responder.ok(json!({ "space": target, "cookies": count, "origins": origins }))));
+                write_local(
+                    browser,
+                    app,
+                    space,
+                    locals,
+                    0,
+                    owner,
+                    Box::new(move |_, _, origins| responder.ok(json!({ "space": target, "cookies": count, "origins": origins }))),
+                );
             });
         }),
     );
@@ -692,10 +801,22 @@ fn load_state(browser: &mut Browser, app: &mut App, space: String, state: Value,
 
 fn import_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let raw = text(&args, "path").unwrap_or_default();
-    let path = if std::path::Path::new(raw).is_absolute() { std::path::PathBuf::from(raw) } else { util::caller_folder(ctx.browser, ctx.caller).join(raw) };
-    let state: Value = match std::fs::read(&path).map_err(|error| error.to_string()).and_then(|bytes| serde_json::from_slice(&bytes).map_err(|error| error.to_string())) {
+    let path = if std::path::Path::new(raw).is_absolute() {
+        std::path::PathBuf::from(raw)
+    } else {
+        util::caller_folder(ctx.browser, ctx.caller).join(raw)
+    };
+    let state: Value = match std::fs::read(&path)
+        .map_err(|error| error.to_string())
+        .and_then(|bytes| serde_json::from_slice(&bytes).map_err(|error| error.to_string()))
+    {
         Ok(state) => state,
-        Err(error) => return responder.fail(CommandError::not_found(format!("cannot read {}: {error}", path.display())).with_hint("export one with storage_state_export")),
+        Err(error) => {
+            return responder.fail(
+                CommandError::not_found(format!("cannot read {}: {error}", path.display()))
+                    .with_hint("export one with storage_state_export"),
+            );
+        }
     };
     if !state["cookies"].is_array() && !state["origins"].is_array() {
         return responder.fail(CommandError::not_found(format!("{} is not a storage state file", path.display())));
@@ -735,10 +856,21 @@ fn session_fork() -> Command {
         Effects::WRITE,
         &[
             Example { summary: "Fork the work Space", args: r#"{"space":"work"}"#, cli: "session fork work" },
-            Example { summary: "Fork one site's session", args: r#"{"space":"work","origins":["https://example.com"],"name":"Scratch"}"#, cli: "session fork work --origins https://example.com --name Scratch" },
+            Example {
+                summary: "Fork one site's session",
+                args: r#"{"space":"work","origins":["https://example.com"],"name":"Scratch"}"#,
+                cli: "session fork work --origins https://example.com --name Scratch",
+            },
         ],
     );
-    Command::new(spec, fork_handler).with_text(|value| format!("forked into {} with {} cookies and {} origins", value["space"].as_str().unwrap_or_default(), value["cookies"], value["origins"]))
+    Command::new(spec, fork_handler).with_text(|value| {
+        format!(
+            "forked into {} with {} cookies and {} origins",
+            value["space"].as_str().unwrap_or_default(),
+            value["cookies"],
+            value["origins"]
+        )
+    })
 }
 
 fn fork_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
@@ -762,7 +894,9 @@ fn fork_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         Box::new(move |app, result| {
             let cookies = match result {
                 Ok(cookies) => cookies,
-                Err(error) => return responder.fail(CommandError::new(ErrorCode::NotActionable, format!("cookies could not be read: {error}"))),
+                Err(error) => {
+                    return responder.fail(CommandError::new(ErrorCode::NotActionable, format!("cookies could not be read: {error}")));
+                }
             };
             let cookies = state_cookies(cookies, &hosts_of(&origins), explicit);
             crate::browser::with(app, move |browser, app| {
@@ -802,10 +936,14 @@ fn indexeddb_dump() -> Command {
         ],
         Shape::object(vec![
             Field::required("origin", "Origin read", Shape::string()),
-            Field::required("rows", "Rows with key and value", Shape::array(Shape::object(vec![
-                Field::required("key", "Row key", Shape::Any),
-                Field::required("value", "Row value", Shape::Any),
-            ]))),
+            Field::required(
+                "rows",
+                "Rows with key and value",
+                Shape::array(Shape::object(vec![
+                    Field::required("key", "Row key", Shape::Any),
+                    Field::required("value", "Row value", Shape::Any),
+                ])),
+            ),
             Field::required("count", "Rows in the store", Shape::integer()),
         ]),
         Permission::Sensitive,
@@ -834,7 +972,16 @@ mod tests {
     use super::*;
 
     fn cookie(name: &str, domain: &str) -> Cookie {
-        Cookie { name: name.into(), value: "v".into(), domain: domain.into(), path: "/".into(), expires: None, secure: true, http_only: true, same_site: None }
+        Cookie {
+            name: name.into(),
+            value: "v".into(),
+            domain: domain.into(),
+            path: "/".into(),
+            expires: None,
+            secure: true,
+            http_only: true,
+            same_site: None,
+        }
     }
 
     #[test]
@@ -863,7 +1010,8 @@ mod tests {
 
     #[test]
     fn cookies_parse_from_playwright_entries() {
-        let parsed = cookie_from(&json!({ "name": "sid", "value": "1", "url": "https://a.test/x", "sameSite": "lax", "expires": -1 })).unwrap();
+        let parsed =
+            cookie_from(&json!({ "name": "sid", "value": "1", "url": "https://a.test/x", "sameSite": "lax", "expires": -1 })).unwrap();
         assert_eq!(parsed.domain, "a.test");
         assert_eq!(parsed.same_site.as_deref(), Some("Lax"));
         assert_eq!(parsed.expires, None);

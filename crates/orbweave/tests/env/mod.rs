@@ -208,9 +208,18 @@ impl Env {
     }
 
     pub fn cli(&self, args: &[&str]) -> Run {
-        let output = command(self.data.path()).env("ORBWEAVE_DOWNLOADS_DIR", self.downloads.path()).args(args).arg("--no-launch").stdin(Stdio::null()).output();
+        let output = command(self.data.path())
+            .env("ORBWEAVE_DOWNLOADS_DIR", self.downloads.path())
+            .args(args)
+            .arg("--no-launch")
+            .stdin(Stdio::null())
+            .output();
         match output {
-            Ok(output) => Run { status: output.status.code(), stdout: String::from_utf8_lossy(&output.stdout).into_owned(), stderr: String::from_utf8_lossy(&output.stderr).into_owned() },
+            Ok(output) => Run {
+                status: output.status.code(),
+                stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+                stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            },
             Err(error) => panic!("cannot run the cli: {error}"),
         }
     }

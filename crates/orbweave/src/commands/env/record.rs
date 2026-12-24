@@ -207,9 +207,15 @@ fn record_start() -> Command {
             Field::optional("cursor", "Draw the agent cursor", Shape::Bool).with_default(json!(true)),
             Field::optional("ripples", "Draw click ripples", Shape::Bool).with_default(json!(true)),
             Field::optional("keys", "Draw key presses", Shape::Bool).with_default(json!(false)),
-            Field::optional("captions", "auto captions each action, manual only shows caption calls, off hides them", Shape::one_of(CAPTIONS)).with_default(json!("auto")),
+            Field::optional(
+                "captions",
+                "auto captions each action, manual only shows caption calls, off hides them",
+                Shape::one_of(CAPTIONS),
+            )
+            .with_default(json!("auto")),
             Field::optional("compressIdle", "Trim pauses to about 400 ms", Shape::Bool).with_default(json!(true)),
-            Field::optional("chrome", "Frame around the page: none, minimal URL bar or a window", Shape::one_of(CHROME)).with_default(json!("none")),
+            Field::optional("chrome", "Frame around the page: none, minimal URL bar or a window", Shape::one_of(CHROME))
+                .with_default(json!("none")),
             Field::optional("path", "Output file; relative paths go in the agent folder", Shape::string()),
         ],
         Shape::object(vec![
@@ -221,10 +227,16 @@ fn record_start() -> Command {
         Effects::WRITE,
         &[
             Example { summary: "Record the current tab", args: "{}", cli: "record start" },
-            Example { summary: "A GIF with key presses in a window frame", args: r#"{"format":"gif","keys":true,"chrome":"window"}"#, cli: "record start --format gif --keys --chrome window" },
+            Example {
+                summary: "A GIF with key presses in a window frame",
+                args: r#"{"format":"gif","keys":true,"chrome":"window"}"#,
+                cli: "record start --format gif --keys --chrome window",
+            },
         ],
     );
-    Command::new(spec, start_handler).with_text(|value| format!("recording {} to {}", value["recording"].as_str().unwrap_or_default(), value["path"].as_str().unwrap_or_default()))
+    Command::new(spec, start_handler).with_text(|value| {
+        format!("recording {} to {}", value["recording"].as_str().unwrap_or_default(), value["path"].as_str().unwrap_or_default())
+    })
 }
 
 struct StartPlan {
@@ -241,7 +253,10 @@ struct StartPlan {
 fn start_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let format = match text(&args, "format").unwrap_or("mp4") {
         "gif" => VideoFormat::Gif,
-        "webm" => return responder.fail(CommandError::unsupported("WebM is not encoded on this platform").with_hint("record start --format mp4")),
+        "webm" => {
+            return responder
+                .fail(CommandError::unsupported("WebM is not encoded on this platform").with_hint("record start --format mp4"));
+        }
         _ => VideoFormat::Mp4,
     };
     let mut tabs: Vec<String> = util::strings(&args, "tabs");
@@ -262,12 +277,25 @@ fn start_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
             Err(error) => return responder.fail(error),
         };
         if ctx.browser.env.recordings.items.values().any(|recording| &recording.tab == tab && !recording.stopping) {
-            return responder.fail(CommandError::new(ErrorCode::NotActionable, format!("{tab} is already being recorded")).with_hint("record_stop"));
+            return responder
+                .fail(CommandError::new(ErrorCode::NotActionable, format!("{tab} is already being recorded")).with_hint("record_stop"));
         }
         let requested = text(&args, "path").map(|path| if index == 0 { path.to_owned() } else { suffixed(path, tab) });
-        let path = util::output_path(ctx.browser, ctx.caller, requested.as_deref(), &format!("recording-{}-{tab}.{extension}", util::stamp()));
-        let size = args.get("size").and_then(|size| Some((size.get("width")?.as_u64()? as u32, size.get("height").and_then(Value::as_u64).map(|h| h as u32))));
-        plans.push(StartPlan { tab: tab.clone(), webview, owner: ctx.caller.agent_id().map(str::to_owned), path, format, fps: int(&args, "fps").unwrap_or(15).clamp(1, 60) as u32, size, args: args.clone() });
+        let path =
+            util::output_path(ctx.browser, ctx.caller, requested.as_deref(), &format!("recording-{}-{tab}.{extension}", util::stamp()));
+        let size = args
+            .get("size")
+            .and_then(|size| Some((size.get("width")?.as_u64()? as u32, size.get("height").and_then(Value::as_u64).map(|h| h as u32))));
+        plans.push(StartPlan {
+            tab: tab.clone(),
+            webview,
+            owner: ctx.caller.agent_id().map(str::to_owned),
+            path,
+            format,
+            fps: int(&args, "fps").unwrap_or(15).clamp(1, 60) as u32,
+            size,
+            args: args.clone(),
+        });
     }
     start_next(ctx.browser, ctx.app, plans, Vec::new(), responder);
 }
@@ -282,7 +310,9 @@ fn suffixed(path: &str, tab: &str) -> String {
 fn start_next(_browser: &mut Browser, app: &mut App, mut plans: Vec<StartPlan>, mut started: Vec<(String, String)>, responder: Responder) {
     if plans.is_empty() {
         let first = started.first().cloned().unwrap_or_default();
-        return responder.ok(json!({ "recording": first.0, "recordings": started.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>(), "path": first.1 }));
+        return responder.ok(
+            json!({ "recording": first.0, "recordings": started.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>(), "path": first.1 }),
+        );
     }
     let plan = plans.remove(0);
     let webview = plan.webview;
@@ -294,7 +324,10 @@ fn start_next(_browser: &mut Browser, app: &mut App, mut plans: Vec<StartPlan>, 
         Box::new(move |browser: &mut Browser, app: &mut App, result| {
             let page = match result {
                 Ok(page) => page,
-                Err(error) => return responder.fail(CommandError::new(ErrorCode::NotActionable, format!("{} did not report its size: {error}", plan.tab))),
+                Err(error) => {
+                    return responder
+                        .fail(CommandError::new(ErrorCode::NotActionable, format!("{} did not report its size: {error}", plan.tab)));
+                }
             };
             match begin(browser, app, plan, &page) {
                 Ok(entry) => {
@@ -321,8 +354,15 @@ fn begin(browser: &mut Browser, app: &mut App, plan: StartPlan, page: &Value) ->
     let scale = width / viewport.0;
     let bar_px = if bar == BarStyle::None { 0.0 } else { 40.0 * scale };
     let height = explicit_height.unwrap_or(viewport.1 * scale + bar_px);
-    let options = RecorderOptions { path: plan.path.clone(), format: plan.format, width: width.round() as u32, height: height.round() as u32, fps: plan.fps };
-    let platform = app.env_record_start(options).map_err(|error| CommandError::unsupported(format!("recording could not start: {error}")))?;
+    let options = RecorderOptions {
+        path: plan.path.clone(),
+        format: plan.format,
+        width: width.round() as u32,
+        height: height.round() as u32,
+        fps: plan.fps,
+    };
+    let platform =
+        app.env_record_start(options).map_err(|error| CommandError::unsupported(format!("recording could not start: {error}")))?;
     let id = {
         let recordings = &mut browser.env.recordings;
         recordings.next += 1;
@@ -429,10 +469,14 @@ fn record_stop() -> Command {
             Field::required("size", "File size in bytes", Shape::integer()),
             Field::required("frames", "Frames written", Shape::integer()),
             Field::optional("poster", "Poster frame JPEG", Shape::string()),
-            Field::required("chapters", "Markers with their time", Shape::array(Shape::object(vec![
-                Field::required("label", "Marker label", Shape::string()),
-                Field::required("atMs", "Time in the video", Shape::integer()),
-            ]))),
+            Field::required(
+                "chapters",
+                "Markers with their time",
+                Shape::array(Shape::object(vec![
+                    Field::required("label", "Marker label", Shape::string()),
+                    Field::required("atMs", "Time in the video", Shape::integer()),
+                ])),
+            ),
         ]),
         Permission::Read,
         Effects::WRITE,
@@ -442,15 +486,17 @@ fn record_stop() -> Command {
         ],
     );
     Command::new(spec, stop_handler).with_text(|value| {
-        let mut lines = vec![format!(
-            "{} {} {} {}",
-            value["path"].as_str().unwrap_or_default(),
-            util::clock(value["durationMs"].as_u64().unwrap_or(0)),
-            util::human_size(value["size"].as_u64().unwrap_or(0)),
-            value["poster"].as_str().map(|poster| format!("poster {poster}")).unwrap_or_default()
-        )
-        .trim_end()
-        .to_owned()];
+        let mut lines = vec![
+            format!(
+                "{} {} {} {}",
+                value["path"].as_str().unwrap_or_default(),
+                util::clock(value["durationMs"].as_u64().unwrap_or(0)),
+                util::human_size(value["size"].as_u64().unwrap_or(0)),
+                value["poster"].as_str().map(|poster| format!("poster {poster}")).unwrap_or_default()
+            )
+            .trim_end()
+            .to_owned(),
+        ];
         for chapter in value["chapters"].as_array().cloned().unwrap_or_default() {
             lines.push(format!("{} {}", util::clock(chapter["atMs"].as_u64().unwrap_or(0)), chapter["label"].as_str().unwrap_or_default()));
         }
@@ -489,7 +535,10 @@ fn finish_when_idle(browser: &mut Browser, app: &mut App, id: String, responder:
     };
     recording.stopping = true;
     if recording.inflight && waited < 100 {
-        browser.timers.after(Duration::from_millis(30), Box::new(move |browser: &mut Browser, app: &mut App| finish_when_idle(browser, app, id, responder, waited + 1)));
+        browser.timers.after(
+            Duration::from_millis(30),
+            Box::new(move |browser: &mut Browser, app: &mut App| finish_when_idle(browser, app, id, responder, waited + 1)),
+        );
         return;
     }
     let Some(recording) = browser.env.recordings.items.remove(&id) else {
@@ -518,7 +567,9 @@ fn finish_when_idle(browser: &mut Browser, app: &mut App, id: String, responder:
                         "chapters": chapters,
                     }));
                 }
-                Err(error) => responder.fail(CommandError::new(ErrorCode::NotActionable, format!("the recording could not be finished: {error}"))),
+                Err(error) => {
+                    responder.fail(CommandError::new(ErrorCode::NotActionable, format!("the recording could not be finished: {error}")))
+                }
             });
         }),
     );
@@ -535,7 +586,8 @@ fn caption() -> Command {
         &["text"],
         vec![
             Field::required("text", "Caption text", Shape::text(1, 200)),
-            Field::optional("duration", "Milliseconds to show it; 0 keeps it until the next caption", Shape::int_range(0, 600_000)).with_default(json!(2500)),
+            Field::optional("duration", "Milliseconds to show it; 0 keeps it until the next caption", Shape::int_range(0, 600_000))
+                .with_default(json!(2500)),
             Field::optional("position", "bottom or top", Shape::one_of(POSITIONS)).with_default(json!("bottom")),
             tab_param(),
         ],
@@ -546,11 +598,27 @@ fn caption() -> Command {
         Permission::Interact,
         Effects::WRITE,
         &[
-            Example { summary: "Caption the next step", args: r#"{"text":"Creating the project"}"#, cli: r#"caption "Creating the project""# },
-            Example { summary: "A title at the top", args: r#"{"text":"Checkout","position":"top","duration":0}"#, cli: "caption Checkout --position top --duration 0" },
+            Example {
+                summary: "Caption the next step",
+                args: r#"{"text":"Creating the project"}"#,
+                cli: r#"caption "Creating the project""#,
+            },
+            Example {
+                summary: "A title at the top",
+                args: r#"{"text":"Checkout","position":"top","duration":0}"#,
+                cli: "caption Checkout --position top --duration 0",
+            },
         ],
     );
-    Command::new(spec, caption_handler).with_text(|value| format!("caption on {}", value["recordings"].as_array().map(|items| items.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default()))
+    Command::new(spec, caption_handler).with_text(|value| {
+        format!(
+            "caption on {}",
+            value["recordings"]
+                .as_array()
+                .map(|items| items.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "))
+                .unwrap_or_default()
+        )
+    })
 }
 
 fn tab_recordings(ctx: &mut Ctx<'_>, args: &Value) -> Result<Vec<String>, CommandError> {
@@ -652,7 +720,8 @@ fn demo_mode() -> Command {
         vec![
             Field::optional("pace", "human waits between actions, fast does not", Shape::one_of(PACES)).with_default(json!("human")),
             Field::optional("cursorPath", "eased glides the cursor, direct jumps", Shape::one_of(PATHS)).with_default(json!("eased")),
-            Field::optional("typingSpeed", "Milliseconds per typed character in macro replay", Shape::int_range(0, 1000)).with_default(json!(60)),
+            Field::optional("typingSpeed", "Milliseconds per typed character in macro replay", Shape::int_range(0, 1000))
+                .with_default(json!(60)),
         ],
         Shape::object(vec![
             Field::required("ok", "Demo pacing changed", Shape::Bool),
@@ -667,7 +736,14 @@ fn demo_mode() -> Command {
             Example { summary: "Back to full speed", args: r#"{"pace":"fast"}"#, cli: "demo mode --pace fast" },
         ],
     );
-    Command::new(spec, demo_handler).with_text(|value| format!("demo pace {}, cursor {}, {} ms per key", value["pace"].as_str().unwrap_or_default(), value["cursorPath"].as_str().unwrap_or_default(), value["typingSpeed"]))
+    Command::new(spec, demo_handler).with_text(|value| {
+        format!(
+            "demo pace {}, cursor {}, {} ms per key",
+            value["pace"].as_str().unwrap_or_default(),
+            value["cursorPath"].as_str().unwrap_or_default(),
+            value["typingSpeed"]
+        )
+    })
 }
 
 fn demo_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
@@ -721,14 +797,28 @@ pub fn on_input(browser: &mut Browser, _app: &mut App, tab: &str, record: &Value
                     recording.highlight = Some((rect, None, now));
                 }
                 let field = record["field"].as_str().unwrap_or("field").replace('_', " ");
-                let caption = if kind == "select" { format!("Choose {}", record["labels"].as_array().map(|items| items.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default()) } else { format!("Fill {field}") };
+                let caption = if kind == "select" {
+                    format!(
+                        "Choose {}",
+                        record["labels"]
+                            .as_array()
+                            .map(|items| items.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "))
+                            .unwrap_or_default()
+                    )
+                } else {
+                    format!("Fill {field}")
+                };
                 recording.auto_caption(caption, now);
             }
             "key" => {
                 let key = record["key"].as_str().unwrap_or_default();
                 let named = record["named"] == true;
                 let text = match (&recording.keys, named) {
-                    (Some((previous, at)), false) if elapsed(*at, now) < KEYS_MS && !previous.contains(' ') && previous.chars().count() < 24 => format!("{previous}{key}"),
+                    (Some((previous, at)), false)
+                        if elapsed(*at, now) < KEYS_MS && !previous.contains(' ') && previous.chars().count() < 24 =>
+                    {
+                        format!("{previous}{key}")
+                    }
                     _ => key.to_owned(),
                 };
                 recording.keys = Some((text, now));

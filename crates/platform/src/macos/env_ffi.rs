@@ -150,7 +150,14 @@ unsafe extern "C" {
     pub static kCVPixelBufferWidthKey: CFTypeRef;
     pub static kCVPixelBufferHeightKey: CFTypeRef;
     pub fn CVPixelBufferPoolCreatePixelBuffer(alloc: CFTypeRef, pool: CVPixelBufferPoolRef, out: *mut CVPixelBufferRef) -> i32;
-    pub fn CVPixelBufferCreate(alloc: CFTypeRef, width: usize, height: usize, format: u32, attributes: CFTypeRef, out: *mut CVPixelBufferRef) -> i32;
+    pub fn CVPixelBufferCreate(
+        alloc: CFTypeRef,
+        width: usize,
+        height: usize,
+        format: u32,
+        attributes: CFTypeRef,
+        out: *mut CVPixelBufferRef,
+    ) -> i32;
     pub fn CVPixelBufferLockBaseAddress(buffer: CVPixelBufferRef, flags: u64) -> i32;
     pub fn CVPixelBufferUnlockBaseAddress(buffer: CVPixelBufferRef, flags: u64) -> i32;
     pub fn CVPixelBufferGetBaseAddress(buffer: CVPixelBufferRef) -> *mut c_void;
@@ -200,7 +207,8 @@ pub unsafe fn append_pixels(adaptor: &AnyObject, buffer: CVPixelBufferRef, time:
 }
 
 pub unsafe fn pixel_pool(adaptor: &AnyObject) -> CVPixelBufferPoolRef {
-    let function: unsafe extern "C" fn(*const AnyObject, Sel) -> CVPixelBufferPoolRef = unsafe { std::mem::transmute(objc_msgSend as *const ()) };
+    let function: unsafe extern "C" fn(*const AnyObject, Sel) -> CVPixelBufferPoolRef =
+        unsafe { std::mem::transmute(objc_msgSend as *const ()) };
     unsafe { function(adaptor, sel!(pixelBufferPool)) }
 }
 

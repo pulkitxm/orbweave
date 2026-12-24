@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::netlog::Filter;
-use super::util::{self, text};
 use super::spec;
+use super::util::{self, text};
 use crate::browser::Browser;
 use crate::browser::tabs::OpenTab;
 use crate::command::{Command, Ctx, Responder};
@@ -195,9 +195,11 @@ fn watch_create() -> Command {
             ),
             Field::optional("js", "Expression whose value to read", Shape::string()),
             Field::optional("request", "URL pattern of a request the page makes", Shape::string()),
-            Field::optional("condition", "changed, appears, disappears, matches, number_below or number_above", Shape::one_of(CONDITIONS)).with_default(json!("changed")),
+            Field::optional("condition", "changed, appears, disappears, matches, number_below or number_above", Shape::one_of(CONDITIONS))
+                .with_default(json!("changed")),
             Field::optional("value", "Pattern for matches, or the threshold for number conditions", Shape::string()),
-            Field::optional("mode", "poll opens the page on schedule, live keeps watching an open tab", Shape::one_of(MODES)).with_default(json!("poll")),
+            Field::optional("mode", "poll opens the page on schedule, live keeps watching an open tab", Shape::one_of(MODES))
+                .with_default(json!("poll")),
             Field::optional("every", "Time between polls such as 30s, 5m or 1h", Shape::string()).with_default(json!("5m")),
             Field::optional("space", "Space whose logins the watcher uses", Shape::string()),
             Field::optional("notify", "event, os, webhook or command", Shape::array(Shape::one_of(NOTIFY))),
@@ -225,7 +227,9 @@ fn watch_create() -> Command {
             },
         ],
     );
-    Command::new(spec, create_handler).with_text(|value| format!("{} checks every {}", value["watcher"].as_str().unwrap_or_default(), util::clock(value["everyMs"].as_u64().unwrap_or(0))))
+    Command::new(spec, create_handler).with_text(|value| {
+        format!("{} checks every {}", value["watcher"].as_str().unwrap_or_default(), util::clock(value["everyMs"].as_u64().unwrap_or(0)))
+    })
 }
 
 fn what_of(args: &Value) -> Result<Value, CommandError> {
@@ -237,8 +241,10 @@ fn what_of(args: &Value) -> Result<Value, CommandError> {
     }
     match what.len() {
         1 => Ok(Value::Object(what)),
-        0 => Err(CommandError::new(ErrorCode::NotActionable, "say what to watch").with_hint("pass one of --text, --target, --selector, --region, --js or --request")),
-        _ => Err(CommandError::new(ErrorCode::Ambiguous, "watch one thing at a time").with_hint("pass only one of --text, --target, --selector, --region, --js or --request")),
+        0 => Err(CommandError::new(ErrorCode::NotActionable, "say what to watch")
+            .with_hint("pass one of --text, --target, --selector, --region, --js or --request")),
+        _ => Err(CommandError::new(ErrorCode::Ambiguous, "watch one thing at a time")
+            .with_hint("pass only one of --text, --target, --selector, --region, --js or --request")),
     }
 }
 
@@ -259,7 +265,9 @@ fn create_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     }
     let mode = text(&args, "mode").unwrap_or("poll").to_owned();
     if mode == "live" && tab.is_none() {
-        return responder.fail(CommandError::new(ErrorCode::NotActionable, "live watchers watch an open tab").with_hint("pass --tab, or use --mode poll"));
+        return responder.fail(
+            CommandError::new(ErrorCode::NotActionable, "live watchers watch an open tab").with_hint("pass --tab, or use --mode poll"),
+        );
     }
     let every = text(&args, "every").unwrap_or("5m");
     let Some(every_ms) = util::parse_duration(every) else {
@@ -278,18 +286,30 @@ fn create_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     }
     let webhook = text(&args, "webhook").map(str::to_owned);
     if notify.iter().any(|kind| kind == "webhook") && webhook.is_none() {
-        return responder.fail(CommandError::new(ErrorCode::NotActionable, "notify webhook needs a URL").with_hint("pass --webhook https://..."));
+        return responder
+            .fail(CommandError::new(ErrorCode::NotActionable, "notify webhook needs a URL").with_hint("pass --webhook https://..."));
     }
     let command = text(&args, "command").map(str::to_owned);
     if notify.iter().any(|kind| kind == "command") {
         match &command {
             Some(name) if ctx.browser.settings.env.watch_commands.contains_key(name) => {}
-            Some(name) => return responder.fail(CommandError::denied(format!("{name} is not a command the person configured")).with_hint("commands come from env.watch_commands in settings")),
-            None => return responder.fail(CommandError::new(ErrorCode::NotActionable, "notify command needs --command").with_hint("name one from env.watch_commands")),
+            Some(name) => {
+                return responder.fail(
+                    CommandError::denied(format!("{name} is not a command the person configured"))
+                        .with_hint("commands come from env.watch_commands in settings"),
+                );
+            }
+            None => {
+                return responder.fail(
+                    CommandError::new(ErrorCode::NotActionable, "notify command needs --command")
+                        .with_hint("name one from env.watch_commands"),
+                );
+            }
         }
     }
     if matches!(text(&args, "condition"), Some("matches" | "number_below" | "number_above")) && text(&args, "value").is_none() {
-        return responder.fail(CommandError::new(ErrorCode::NotActionable, "this condition needs --value").with_hint("pass a pattern or a threshold"));
+        return responder
+            .fail(CommandError::new(ErrorCode::NotActionable, "this condition needs --value").with_hint("pass a pattern or a threshold"));
     }
     let space = match text(&args, "space") {
         Some(space) => match ctx.browser.resolve_space(Some(space)) {
@@ -390,7 +410,8 @@ fn watch_list() -> Command {
 
 fn list_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let id = text(&args, "id");
-    let items: Vec<Value> = ctx.browser.env.watchers.items.iter().filter(|watcher| id.is_none_or(|id| watcher.id == id)).map(listing).collect();
+    let items: Vec<Value> =
+        ctx.browser.env.watchers.items.iter().filter(|watcher| id.is_none_or(|id| watcher.id == id)).map(listing).collect();
     if let Some(id) = id
         && items.is_empty()
     {
@@ -442,8 +463,14 @@ fn check(browser: &mut Browser, app: &mut App, id: String) {
         return schedule(browser, id.clone(), Duration::from_millis(interval(&watcher)));
     }
     if let Some(pattern) = watcher.what["request"].as_str() {
-        let entries = browser.env.netlog.query(&Filter { tab: watcher.tab.clone(), since: Some(watcher.net_since), pattern: Some(pattern.to_owned()), ..Filter::default() });
-        let last = entries.last().map(|entry| format!("{} {}", entry.status.map(|s| s.to_string()).unwrap_or_else(|| "ERR".into()), entry.url));
+        let entries = browser.env.netlog.query(&Filter {
+            tab: watcher.tab.clone(),
+            since: Some(watcher.net_since),
+            pattern: Some(pattern.to_owned()),
+            ..Filter::default()
+        });
+        let last =
+            entries.last().map(|entry| format!("{} {}", entry.status.map(|s| s.to_string()).unwrap_or_else(|| "ERR".into()), entry.url));
         let seq = browser.env.netlog.last_seq();
         let present = !entries.is_empty();
         if let Some(item) = browser.env.watchers.items.iter_mut().find(|item| item.id == id) {
@@ -476,7 +503,8 @@ fn check(browser: &mut Browser, app: &mut App, id: String) {
     }
     let url = watcher.url.clone().unwrap_or_default();
     let space = watcher.space.clone().unwrap_or_else(|| browser.state.active().id.clone());
-    let request = OpenTab { url, space: Some(space), background: true, owner: Some(format!("watcher-{id}")), section: Some(Section::Today) };
+    let request =
+        OpenTab { url, space: Some(space), background: true, owner: Some(format!("watcher-{id}")), section: Some(Section::Today) };
     let every = interval(&watcher);
     let tab = match browser.open_tab(app, request) {
         Ok(tab) => tab,
@@ -504,7 +532,13 @@ fn check(browser: &mut Browser, app: &mut App, id: String) {
                     browser.timers.after(
                         wait,
                         Box::new(move |_browser: &mut Browser, app: &mut App| {
-                            util::run_op(app, webview, "watch", &payload, Box::new(move |browser, app, result| finish(browser, app, read(result))));
+                            util::run_op(
+                                app,
+                                webview,
+                                "watch",
+                                &payload,
+                                Box::new(move |browser, app, result| finish(browser, app, read(result))),
+                            );
                         }),
                     );
                 }
@@ -537,7 +571,13 @@ fn read(result: Result<Value, CommandError>) -> Result<(bool, Option<String>), S
     Ok((present, text.map(|text| text.chars().take(500).collect())))
 }
 
-fn observed(browser: &mut Browser, app: &mut App, id: &str, result: Result<(bool, Option<String>), String>, webview: Option<orbweave_platform::WebViewId>) {
+fn observed(
+    browser: &mut Browser,
+    app: &mut App,
+    id: &str,
+    result: Result<(bool, Option<String>), String>,
+    webview: Option<orbweave_platform::WebViewId>,
+) {
     let now = orbweave_sys::now_ms();
     let Some(watcher) = browser.env.watchers.items.iter_mut().find(|watcher| watcher.id == id) else {
         return;
@@ -596,7 +636,9 @@ fn deliver(browser: &mut Browser, app: &mut App, watcher: &Watcher, payload: &Va
                 }
             }
             "command" => {
-                if let Some(argv) = watcher.command.as_ref().and_then(|name| browser.settings.env.watch_commands.get(name)).filter(|argv| !argv.is_empty()) {
+                if let Some(argv) =
+                    watcher.command.as_ref().and_then(|name| browser.settings.env.watch_commands.get(name)).filter(|argv| !argv.is_empty())
+                {
                     let mut command = std::process::Command::new(&argv[0]);
                     command
                         .args(&argv[1..])
@@ -624,7 +666,14 @@ mod tests {
     use super::*;
 
     fn watcher(condition: &str, value: Option<&str>) -> Watcher {
-        Watcher { id: "w1".into(), condition: condition.into(), value: value.map(str::to_owned), mode: "poll".into(), every_ms: 60_000, ..Watcher::default() }
+        Watcher {
+            id: "w1".into(),
+            condition: condition.into(),
+            value: value.map(str::to_owned),
+            mode: "poll".into(),
+            every_ms: 60_000,
+            ..Watcher::default()
+        }
     }
 
     #[test]

@@ -71,6 +71,7 @@ pub fn js_literal(value: &Value) -> String {
 }
 
 pub type EvalDone = Box<dyn FnOnce(&mut Browser, &mut App, Result<Value, String>)>;
+pub type OpDone = Box<dyn FnOnce(&mut Browser, &mut App, Result<Value, CommandError>)>;
 
 pub fn eval(app: &mut App, webview: WebViewId, world: World, js: &str, done: EvalDone) {
     app.eval(
@@ -104,7 +105,7 @@ pub fn op_result(result: Result<Value, String>) -> Result<Value, CommandError> {
     Err(CommandError::new(code, message))
 }
 
-pub fn run_op(app: &mut App, webview: WebViewId, op: &str, args: &Value, done: Box<dyn FnOnce(&mut Browser, &mut App, Result<Value, CommandError>)>) {
+pub fn run_op(app: &mut App, webview: WebViewId, op: &str, args: &Value, done: OpDone) {
     eval(app, webview, World::Agent, &op_script(op, args), Box::new(move |browser, app, result| done(browser, app, op_result(result))));
 }
 
@@ -147,7 +148,11 @@ pub fn origin_of(url: &str) -> Option<String> {
 pub fn host_of(url: &str) -> Option<String> {
     let origin = origin_of(url)?;
     let host = origin.split_once("://")?.1;
-    let host = if host.starts_with('[') { host.split(']').next().map(|h| format!("{h}]")).unwrap_or_default() } else { host.split(':').next().unwrap_or_default().to_owned() };
+    let host = if host.starts_with('[') {
+        host.split(']').next().map(|h| format!("{h}]")).unwrap_or_default()
+    } else {
+        host.split(':').next().unwrap_or_default().to_owned()
+    };
     Some(host)
 }
 
@@ -298,14 +303,24 @@ pub fn origin_tab(browser: &mut Browser, app: &mut App, space: &str, url: &str, 
     let existing = browser
         .state
         .space(space)
-        .map(|entry| entry.tabs().into_iter().filter(|tab| origin_of(&tab.url).as_deref() == Some(origin.as_str())).map(|tab| tab.id.clone()).collect::<Vec<_>>())
+        .map(|entry| {
+            entry
+                .tabs()
+                .into_iter()
+                .filter(|tab| origin_of(&tab.url).as_deref() == Some(origin.as_str()))
+                .map(|tab| tab.id.clone())
+                .collect::<Vec<_>>()
+        })
         .unwrap_or_default()
         .into_iter()
-        .find_map(|tab| browser.tabs.webview(&tab).filter(|_| !browser.tabs.live(&tab).is_some_and(|live| live.loading)).map(|webview| (tab, webview)));
+        .find_map(|tab| {
+            browser.tabs.webview(&tab).filter(|_| !browser.tabs.live(&tab).is_some_and(|live| live.loading)).map(|webview| (tab, webview))
+        });
     if let Some((tab, webview)) = existing {
         return done(browser, app, Ok(Borrowed { tab, webview, temporary: false }));
     }
-    let request = OpenTab { url: format!("{origin}/"), space: Some(space.to_owned()), background: true, owner, section: Some(Section::Today) };
+    let request =
+        OpenTab { url: format!("{origin}/"), space: Some(space.to_owned()), background: true, owner, section: Some(Section::Today) };
     let tab = match browser.open_tab(app, request) {
         Ok(tab) => tab,
         Err(error) => return done(browser, app, Err(error)),

@@ -7,7 +7,8 @@ use super::util::{iso_time, matches_text};
 
 pub const LIMIT: usize = 3000;
 const REDACTED: &str = "[redacted]";
-const SECRET_HEADERS: &[&str] = &["authorization", "proxy-authorization", "cookie", "set-cookie", "x-api-key", "x-auth-token", "x-csrf-token"];
+const SECRET_HEADERS: &[&str] =
+    &["authorization", "proxy-authorization", "cookie", "set-cookie", "x-api-key", "x-auth-token", "x-csrf-token"];
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Entry {
@@ -439,7 +440,8 @@ pub fn template(url: &str) -> String {
         Some(at) => (&without_query[..at], &without_query[at..]),
         None => (without_query, "/"),
     };
-    let segments: Vec<String> = path.split('/').map(|segment| if looks_like_id(segment) { "{id}".to_owned() } else { segment.to_owned() }).collect();
+    let segments: Vec<String> =
+        path.split('/').map(|segment| if looks_like_id(segment) { "{id}".to_owned() } else { segment.to_owned() }).collect();
     let scheme = url.split_once("://").map_or("https", |(scheme, _)| scheme);
     format!("{scheme}://{host}{}", segments.join("/"))
 }
@@ -460,8 +462,10 @@ fn is_json(entry: &Entry) -> bool {
     entry.mime.as_deref().is_some_and(|mime| mime.to_ascii_lowercase().contains("json")) || entry.shape.is_some()
 }
 
+type Group = (usize, BTreeSet<String>, BTreeSet<u16>, Option<Value>, String);
+
 pub fn discover(entries: &[&Entry], pattern: Option<&str>) -> Vec<Endpoint> {
-    let mut groups: BTreeMap<(String, String), (usize, BTreeSet<String>, BTreeSet<u16>, Option<Value>, String)> = BTreeMap::new();
+    let mut groups: BTreeMap<(String, String), Group> = BTreeMap::new();
     for entry in entries {
         if !is_json(entry) || entry.kind == "document" {
             continue;
@@ -507,7 +511,10 @@ mod tests {
         log.record("t1", &json!({ "k": "req", "id": 1, "doc": "d", "type": "fetch", "method": "GET", "url": "https://a.test/api/items/42?page=2", "t": 1000 }));
         log.record("t1", &json!({ "k": "res", "id": 1, "doc": "d", "status": 200, "mime": "application/json", "headers": [["Set-Cookie", "s=1"]], "size": 120, "t": 1034 }));
         log.record("t1", &json!({ "k": "body", "id": 1, "doc": "d", "shape": { "items": [{ "id": "number" }] }, "t": 1040 }));
-        log.record("t1", &json!({ "k": "req", "id": 2, "doc": "d", "type": "xhr", "method": "POST", "url": "https://a.test/api/items/43", "t": 1100 }));
+        log.record(
+            "t1",
+            &json!({ "k": "req", "id": 2, "doc": "d", "type": "xhr", "method": "POST", "url": "https://a.test/api/items/43", "t": 1100 }),
+        );
         log.record("t1", &json!({ "k": "fail", "id": 2, "doc": "d", "error": "offline", "t": 1110 }));
         log.document("t2", "https://b.test/", 200, "text/html", Vec::new(), Some(512));
         log

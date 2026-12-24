@@ -47,7 +47,11 @@ fn parse(path: &str) -> Result<Vec<Step>, String> {
                 let inner = inner.trim();
                 if inner == "*" {
                     steps.push(Step::Wild);
-                } else if let Some(quoted) = inner.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')).or_else(|| inner.strip_prefix('"').and_then(|s| s.strip_suffix('"'))) {
+                } else if let Some(quoted) = inner
+                    .strip_prefix('\'')
+                    .and_then(|s| s.strip_suffix('\''))
+                    .or_else(|| inner.strip_prefix('"').and_then(|s| s.strip_suffix('"')))
+                {
                     steps.push(Step::Key(quoted.to_owned()));
                 } else {
                     steps.push(Step::Index(inner.parse().map_err(|_| format!("JSONPath index {inner:?} is not a number"))?));

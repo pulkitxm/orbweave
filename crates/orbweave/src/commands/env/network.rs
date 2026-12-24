@@ -16,17 +16,7 @@ pub const BLOCK_SCOPES: &[&str] = &["tab", "space", "agent"];
 const METHODS: &[&str] = &["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
 
 pub fn commands() -> Vec<Command> {
-    vec![
-        network_log(),
-        network_get(),
-        network_capture(),
-        fetch(),
-        api_discover(),
-        route(),
-        har_export(),
-        throttle(),
-        block(),
-    ]
+    vec![network_log(), network_get(), network_capture(), fetch(), api_discover(), route(), har_export(), throttle(), block()]
 }
 
 fn entry_shape() -> Shape {
@@ -72,7 +62,11 @@ fn network_log() -> Command {
         Effects::READ,
         &[
             Example { summary: "API calls of the current tab", args: r#"{"filter":"/api/"}"#, cli: "network log --filter /api/" },
-            Example { summary: "Failed requests in every tab", args: r#"{"all":true,"status":"4xx"}"#, cli: "network log --all --status 4xx" },
+            Example {
+                summary: "Failed requests in every tab",
+                args: r#"{"all":true,"status":"4xx"}"#,
+                cli: "network log --all --status 4xx",
+            },
         ],
     );
     Command::new(spec, log_handler).with_text(log_text)
@@ -87,7 +81,10 @@ fn log_filter(ctx: &Ctx<'_>, args: &Value) -> Result<Filter, CommandError> {
         None => None,
     };
     let since = match text(args, "since") {
-        Some(raw) => Some(netlog::seq_of(raw).ok_or_else(|| CommandError::not_found(format!("{raw} is not a request id")).with_hint("use an id such as r40"))?),
+        Some(raw) => Some(
+            netlog::seq_of(raw)
+                .ok_or_else(|| CommandError::not_found(format!("{raw} is not a request id")).with_hint("use an id such as r40"))?,
+        ),
         None => None,
     };
     Ok(Filter {
@@ -113,7 +110,11 @@ fn log_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
 
 fn summary_line(value: &Value) -> String {
     let get = |key: &str| value.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
-    let status = value.get("status").and_then(Value::as_u64).map(|s| s.to_string()).unwrap_or_else(|| if value["error"].is_string() { "ERR".into() } else { "...".into() });
+    let status = value
+        .get("status")
+        .and_then(Value::as_u64)
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| if value["error"].is_string() { "ERR".into() } else { "...".into() });
     let size = value.get("size").and_then(Value::as_u64).map(util::human_size).unwrap_or_else(|| "-".into());
     let ms = value.get("ms").and_then(Value::as_i64).map(|ms| format!("{ms}ms")).unwrap_or_else(|| "-".into());
     let mut line = format!("{} {} {} {} {} {} {}", get("id"), get("method"), status, get("type"), netlog::short_url(&get("url")), size, ms);
@@ -161,7 +162,11 @@ fn network_get() -> Command {
         Effects::READ,
         &[
             Example { summary: "Headers and timing", args: r#"{"id":"r41"}"#, cli: "network get r41" },
-            Example { summary: "Pick ids out of a captured body", args: r#"{"id":"r41","jsonPath":"$.items[*].id"}"#, cli: "network get r41 --json-path $.items[*].id" },
+            Example {
+                summary: "Pick ids out of a captured body",
+                args: r#"{"id":"r41","jsonPath":"$.items[*].id"}"#,
+                cli: "network get r41 --json-path $.items[*].id",
+            },
         ],
     );
     Command::new(spec, get_handler).with_text(get_text)
@@ -181,7 +186,9 @@ fn cap(text: &str, max: usize) -> (String, bool) {
 fn get_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let id = text(&args, "id").unwrap_or_default();
     let Some(entry) = ctx.browser.env.netlog.get(id) else {
-        return responder.fail(CommandError::not_found(format!("no request {id}; old entries roll off after {}", netlog::LIMIT)).with_hint("network_log"));
+        return responder.fail(
+            CommandError::not_found(format!("no request {id}; old entries roll off after {}", netlog::LIMIT)).with_hint("network_log"),
+        );
     };
     let max = int(&args, "maxBytes").unwrap_or(8192).max(1) as usize;
     let mut out = json!({ "request": netlog::detail(entry), "truncated": entry.truncated });
@@ -265,7 +272,11 @@ fn network_capture() -> Command {
         Effects { idempotent: true, ..Effects::WRITE },
         &[
             Example { summary: "Capture bodies in the current tab", args: r#"{"bodies":true}"#, cli: "network capture --bodies" },
-            Example { summary: "Only fetch and XHR in a Space", args: r#"{"space":"work","types":["fetch","xhr"]}"#, cli: "network capture --space work --types fetch --types xhr" },
+            Example {
+                summary: "Only fetch and XHR in a Space",
+                args: r#"{"space":"work","types":["fetch","xhr"]}"#,
+                cli: "network capture --space work --types fetch --types xhr",
+            },
         ],
     );
     Command::new(spec, capture_handler).with_text(|value| format!("capture set for {}", tabs_text(value)))
@@ -279,7 +290,8 @@ fn tabs_text(value: &Value) -> String {
 pub fn scoped_tabs(ctx: &Ctx<'_>, args: &Value) -> Result<Vec<String>, CommandError> {
     if let Some(space) = text(args, "space").filter(|_| text(args, "tab").is_none()) {
         let id = ctx.browser.resolve_space(Some(space))?;
-        let tabs: Vec<String> = ctx.browser.state.space(&id).map(|space| space.tabs().iter().map(|tab| tab.id.clone()).collect()).unwrap_or_default();
+        let tabs: Vec<String> =
+            ctx.browser.state.space(&id).map(|space| space.tabs().iter().map(|tab| tab.id.clone()).collect()).unwrap_or_default();
         return Ok(tabs);
     }
     Ok(vec![util::resolve_tab(ctx.browser, ctx.caller, args)?])
@@ -314,7 +326,8 @@ fn fetch() -> Command {
             Field::optional("method", "HTTP method", Shape::one_of(METHODS)).with_default(json!("GET")),
             Field::optional("headers", "Extra request headers", Shape::map(Shape::string())),
             Field::optional("body", "Request body; objects are sent as JSON", Shape::Any),
-            Field::optional("as", "json parses the body, text returns it, file saves it", Shape::one_of(FETCH_AS)).with_default(json!("json")),
+            Field::optional("as", "json parses the body, text returns it, file saves it", Shape::one_of(FETCH_AS))
+                .with_default(json!("json")),
             Field::optional("jsonPath", "JSONPath into a JSON response, such as $.items[*].id", Shape::string()),
             Field::optional("maxBytes", "Cap on the returned body", Shape::int_range(1, 4_194_304)).with_default(json!(8192)),
             Field::optional("path", "Where to save the body when as is file", Shape::string()),
@@ -335,7 +348,11 @@ fn fetch() -> Command {
         Permission::Sensitive,
         Effects { open_world: true, ..Effects::WRITE },
         &[
-            Example { summary: "Read ids from a JSON API", args: r#"{"url":"https://example.com/api/items","jsonPath":"$.items[*].id"}"#, cli: "fetch https://example.com/api/items --json-path $.items[*].id" },
+            Example {
+                summary: "Read ids from a JSON API",
+                args: r#"{"url":"https://example.com/api/items","jsonPath":"$.items[*].id"}"#,
+                cli: "fetch https://example.com/api/items --json-path $.items[*].id",
+            },
             Example {
                 summary: "Post JSON",
                 args: r#"{"url":"https://example.com/api/items","method":"POST","body":{"name":"New"}}"#,
@@ -362,7 +379,8 @@ fn header_map(value: &Value) -> Value {
     let Some(map) = value.as_object() else {
         return json!({});
     };
-    let pairs: Vec<(String, String)> = map.iter().map(|(name, value)| (name.clone(), value.as_str().unwrap_or_default().to_owned())).collect();
+    let pairs: Vec<(String, String)> =
+        map.iter().map(|(name, value)| (name.clone(), value.as_str().unwrap_or_default().to_owned())).collect();
     let mut out = serde_json::Map::new();
     for (name, value) in netlog::redact(&pairs) {
         out.insert(name, json!(value));
@@ -379,7 +397,8 @@ fn fetch_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let owner = ctx.caller.agent_id().map(str::to_owned);
     let path = text(&args, "path").map(str::to_owned);
     let mode = text(&args, "as").unwrap_or("json").to_owned();
-    let output = (mode == "file").then(|| util::output_path(ctx.browser, ctx.caller, path.as_deref(), &format!("fetch-{}.bin", util::stamp())));
+    let output =
+        (mode == "file").then(|| util::output_path(ctx.browser, ctx.caller, path.as_deref(), &format!("fetch-{}.bin", util::stamp())));
     let request = json!({
         "url": url,
         "method": text(&args, "method").unwrap_or("GET"),
@@ -417,7 +436,13 @@ fn fetch_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     );
 }
 
-fn shape_fetch(value: Value, mode: &str, json_path: Option<&str>, max: usize, output: Option<std::path::PathBuf>) -> Result<Value, CommandError> {
+fn shape_fetch(
+    value: Value,
+    mode: &str,
+    json_path: Option<&str>,
+    max: usize,
+    output: Option<std::path::PathBuf>,
+) -> Result<Value, CommandError> {
     let body = value["body"].as_str().unwrap_or_default().to_owned();
     let mut out = json!({
         "status": value["status"],
@@ -431,16 +456,19 @@ fn shape_fetch(value: Value, mode: &str, json_path: Option<&str>, max: usize, ou
         "file" => {
             let path = output.ok_or_else(|| CommandError::new(ErrorCode::NotActionable, "no output path"))?;
             if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent).map_err(|error| CommandError::new(ErrorCode::NotActionable, format!("cannot create {}: {error}", parent.display())))?;
+                std::fs::create_dir_all(parent)
+                    .map_err(|error| CommandError::new(ErrorCode::NotActionable, format!("cannot create {}: {error}", parent.display())))?;
             }
-            std::fs::write(&path, body.as_bytes()).map_err(|error| CommandError::new(ErrorCode::NotActionable, format!("cannot write {}: {error}", path.display())))?;
+            std::fs::write(&path, body.as_bytes())
+                .map_err(|error| CommandError::new(ErrorCode::NotActionable, format!("cannot write {}: {error}", path.display())))?;
             out["path"] = json!(path.display().to_string());
             out["truncated"] = json!(false);
         }
         "json" => match serde_json::from_str::<Value>(&body) {
             Ok(document) => {
                 let pruned = match json_path {
-                    Some(path) => super::jsonpath::prune(&document, path).map_err(|error| CommandError::not_found(error).with_hint("use a path such as $.items[*].id"))?,
+                    Some(path) => super::jsonpath::prune(&document, path)
+                        .map_err(|error| CommandError::not_found(error).with_hint("use a path such as $.items[*].id"))?,
                     None => document,
                 };
                 let text = serde_json::to_string(&pruned).unwrap_or_default();
@@ -540,8 +568,14 @@ fn discover_text(value: &Value) -> String {
     endpoints
         .iter()
         .map(|endpoint| {
-            let keys: Vec<&str> = endpoint["queryKeys"].as_array().map(|keys| keys.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
-            let mut line = format!("{} {} x{}", endpoint["method"].as_str().unwrap_or_default(), endpoint["template"].as_str().unwrap_or_default(), endpoint["count"]);
+            let keys: Vec<&str> =
+                endpoint["queryKeys"].as_array().map(|keys| keys.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+            let mut line = format!(
+                "{} {} x{}",
+                endpoint["method"].as_str().unwrap_or_default(),
+                endpoint["template"].as_str().unwrap_or_default(),
+                endpoint["count"]
+            );
             if !keys.is_empty() {
                 line.push_str(&format!(" ?{}", keys.join("&")));
             }
@@ -638,7 +672,13 @@ fn route_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let config = ctx.browser.env.configs.entry(tab.clone()).or_default();
     config.routes.insert(
         0,
-        Route { id: id.clone(), pattern, method: text(&args, "method").map(str::to_owned), response, abort: flag(&args, "abort") == Some(true) },
+        Route {
+            id: id.clone(),
+            pattern,
+            method: text(&args, "method").map(str::to_owned),
+            response,
+            abort: flag(&args, "abort") == Some(true),
+        },
     );
     let count = config.routes.len();
     push_config(ctx.browser, ctx.app, &tab);
@@ -668,17 +708,24 @@ fn har_export() -> Command {
         Effects { read_only: false, ..Effects::WRITE },
         &[
             Example { summary: "Export the current tab", args: r#"{"path":"run.har"}"#, cli: "har export --path run.har" },
-            Example { summary: "Export API calls of every tab", args: r#"{"all":true,"filter":"/api/"}"#, cli: "har export --all --filter /api/" },
+            Example {
+                summary: "Export API calls of every tab",
+                args: r#"{"all":true,"filter":"/api/"}"#,
+                cli: "har export --all --filter /api/",
+            },
         ],
     );
-    Command::new(spec, har_handler).with_text(|value| format!("wrote {} entries to {}", value["entries"], value["path"].as_str().unwrap_or_default()))
+    Command::new(spec, har_handler)
+        .with_text(|value| format!("wrote {} entries to {}", value["entries"], value["path"].as_str().unwrap_or_default()))
 }
 
 pub fn write_private(path: &std::path::Path, bytes: &[u8]) -> Result<(), CommandError> {
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|error| CommandError::new(ErrorCode::NotActionable, format!("cannot create {}: {error}", parent.display())))?;
+        std::fs::create_dir_all(parent)
+            .map_err(|error| CommandError::new(ErrorCode::NotActionable, format!("cannot create {}: {error}", parent.display())))?;
     }
-    orbweave_sys::paths::write_atomic(path, bytes).map_err(|error| CommandError::new(ErrorCode::NotActionable, format!("cannot write {}: {error}", path.display())))?;
+    orbweave_sys::paths::write_atomic(path, bytes)
+        .map_err(|error| CommandError::new(ErrorCode::NotActionable, format!("cannot write {}: {error}", path.display())))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -731,8 +778,10 @@ fn throttle() -> Command {
     );
     Command::new(spec, throttle_handler).with_text(|value| {
         let profile = value["profile"].as_str().unwrap_or_default();
-        let mut line = if profile == "offline" { "tab is offline".to_string() } else { format!("{profile}: +{}ms per request", value["latencyMs"]) };
-        let unsupported: Vec<&str> = value["unsupported"].as_array().map(|items| items.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+        let mut line =
+            if profile == "offline" { "tab is offline".to_string() } else { format!("{profile}: +{}ms per request", value["latencyMs"]) };
+        let unsupported: Vec<&str> =
+            value["unsupported"].as_array().map(|items| items.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
         if !unsupported.is_empty() {
             line.push_str(&format!("; not applied here: {}", unsupported.join(", ")));
         }
@@ -779,10 +828,18 @@ fn block() -> Command {
         &[],
         vec![
             Field::optional("patterns", "URL globs to block, such as */tracker.js", Shape::array(Shape::string())),
-            Field::optional("types", "Resource types to block: image, font, media, script, style-sheet, raw", Shape::array(Shape::string())),
+            Field::optional(
+                "types",
+                "Resource types to block: image, font, media, script, style-sheet, raw",
+                Shape::array(Shape::string()),
+            ),
             Field::optional("lists", "Built-in lists: ads, trackers, fonts, media", Shape::array(Shape::one_of(rules::LISTS))),
-            Field::optional("scope", "Where the rule applies: this tab, its Space, or every tab of the calling agent", Shape::one_of(BLOCK_SCOPES))
-                .with_default(json!("tab")),
+            Field::optional(
+                "scope",
+                "Where the rule applies: this tab, its Space, or every tab of the calling agent",
+                Shape::one_of(BLOCK_SCOPES),
+            )
+            .with_default(json!("tab")),
             Field::optional("clear", "Remove the rules in this scope instead", Shape::Bool).with_default(json!(false)),
             tab_param(),
         ],
@@ -794,7 +851,11 @@ fn block() -> Command {
         Effects::WRITE,
         &[
             Example { summary: "Block fonts and media", args: r#"{"lists":["fonts","media"]}"#, cli: "block --lists fonts --lists media" },
-            Example { summary: "Block a script for the whole Space", args: r#"{"patterns":["*/chat-widget.js"],"scope":"space"}"#, cli: "block --patterns */chat-widget.js --scope space" },
+            Example {
+                summary: "Block a script for the whole Space",
+                args: r#"{"patterns":["*/chat-widget.js"],"scope":"space"}"#,
+                cli: "block --patterns */chat-widget.js --scope space",
+            },
             Example { summary: "Remove this tab's rules", args: r#"{"clear":true}"#, cli: "block --clear" },
         ],
     );
@@ -809,10 +870,16 @@ fn block() -> Command {
 
 fn block_scope(ctx: &Ctx<'_>, args: &Value, tab: &str) -> Result<Scope, CommandError> {
     match text(args, "scope").unwrap_or("tab") {
-        "space" => ctx.browser.state.find_tab(tab).map(|(space, _)| Scope::Space(space.id.clone())).ok_or_else(|| CommandError::not_found(format!("no tab {tab}"))),
+        "space" => ctx
+            .browser
+            .state
+            .find_tab(tab)
+            .map(|(space, _)| Scope::Space(space.id.clone()))
+            .ok_or_else(|| CommandError::not_found(format!("no tab {tab}"))),
         "agent" => match ctx.caller.agent_id() {
             Some(agent) => Ok(Scope::Agent(agent.to_owned())),
-            None => Err(CommandError::new(ErrorCode::NotActionable, "scope agent needs an agent caller").with_hint("use --scope tab or --scope space")),
+            None => Err(CommandError::new(ErrorCode::NotActionable, "scope agent needs an agent caller")
+                .with_hint("use --scope tab or --scope space")),
         },
         _ => Ok(Scope::Tab(tab.to_owned())),
     }
@@ -837,9 +904,12 @@ fn block_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         let types = strings(&args, "types");
         let lists = strings(&args, "lists");
         if patterns.is_empty() && types.is_empty() && lists.is_empty() {
-            return responder.fail(CommandError::new(ErrorCode::NotActionable, "nothing to block").with_hint("pass --patterns, --types or --lists"));
+            return responder
+                .fail(CommandError::new(ErrorCode::NotActionable, "nothing to block").with_hint("pass --patterns, --types or --lists"));
         }
-        if let Some(bad) = types.iter().find(|kind| !rules::TYPES.contains(&kind.as_str()) && kind.as_str() != "xhr" && kind.as_str() != "stylesheet") {
+        if let Some(bad) =
+            types.iter().find(|kind| !rules::TYPES.contains(&kind.as_str()) && kind.as_str() != "xhr" && kind.as_str() != "stylesheet")
+        {
             return responder.fail(CommandError::not_found(format!("{bad} is not a resource type")).with_hint(rules::TYPES.join(", ")));
         }
         let id = ctx.browser.env.next("b");
@@ -879,7 +949,8 @@ fn block_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
                 if let Err(error) = result
                     && let Some((responder, _)) = shared.borrow_mut().take()
                 {
-                    return responder.fail(CommandError::new(ErrorCode::NotActionable, format!("the blocking rules did not compile: {error}")));
+                    return responder
+                        .fail(CommandError::new(ErrorCode::NotActionable, format!("the blocking rules did not compile: {error}")));
                 }
                 if last && let Some((responder, value)) = shared.borrow_mut().take() {
                     responder.ok(value);
@@ -961,7 +1032,9 @@ mod tests {
 
     #[test]
     fn summaries_read_as_one_line() {
-        let line = summary_line(&json!({ "id": "r3", "method": "GET", "status": 200, "type": "fetch", "url": "https://a.test/api/x", "size": 2048, "ms": 12, "mocked": true }));
+        let line = summary_line(
+            &json!({ "id": "r3", "method": "GET", "status": 200, "type": "fetch", "url": "https://a.test/api/x", "size": 2048, "ms": 12, "mocked": true }),
+        );
         assert_eq!(line, "r3 GET 200 fetch /api/x 2.0 KB 12ms mocked");
     }
 }

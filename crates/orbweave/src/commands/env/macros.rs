@@ -53,15 +53,20 @@ pub fn load(name: &str) -> Result<Value, CommandError> {
     }
     let path = macro_path(name);
     let source = std::fs::read_to_string(&path).map_err(|_| CommandError::not_found(format!("no macro {name}")).with_hint("macro_list"))?;
-    yaml::parse(&source).map_err(|error| CommandError::new(ErrorCode::NotFound, format!("{} is not a valid macro: {error}", path.display())).with_hint("fix the YAML or record it again"))
+    yaml::parse(&source).map_err(|error| {
+        CommandError::new(ErrorCode::NotFound, format!("{} is not a valid macro: {error}", path.display()))
+            .with_hint("fix the YAML or record it again")
+    })
 }
 
 fn store(name: &str, document: &Value) -> Result<PathBuf, CommandError> {
     let path = macro_path(name);
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|error| CommandError::new(ErrorCode::NotActionable, format!("cannot create {}: {error}", parent.display())))?;
+        std::fs::create_dir_all(parent)
+            .map_err(|error| CommandError::new(ErrorCode::NotActionable, format!("cannot create {}: {error}", parent.display())))?;
     }
-    orbweave_sys::paths::write_atomic(&path, yaml::to_string(document).as_bytes()).map_err(|error| CommandError::new(ErrorCode::NotActionable, format!("cannot write {}: {error}", path.display())))?;
+    orbweave_sys::paths::write_atomic(&path, yaml::to_string(document).as_bytes())
+        .map_err(|error| CommandError::new(ErrorCode::NotActionable, format!("cannot write {}: {error}", path.display())))?;
     Ok(path)
 }
 
@@ -124,7 +129,11 @@ pub fn record_input(session: &mut Session, record: &Value, now: i64) {
                 && last["locators"] == locators
             {
                 if record["secret"] != true
-                    && let Some(name) = last["value"].as_str().and_then(|value| value.strip_prefix("{{")).and_then(|value| value.strip_suffix("}}")).map(str::to_owned)
+                    && let Some(name) = last["value"]
+                        .as_str()
+                        .and_then(|value| value.strip_prefix("{{"))
+                        .and_then(|value| value.strip_suffix("}}"))
+                        .map(str::to_owned)
                     && let Some(param) = session.params.iter_mut().find(|param| param["name"] == json!(name))
                 {
                     param["default"] = record["value"].clone();
@@ -199,7 +208,8 @@ fn macro_record_start() -> Command {
         Effects::WRITE,
         &[Example { summary: "Record an expense flow", args: r#"{"name":"expense"}"#, cli: "macro record start expense" }],
     );
-    Command::new(spec, record_start_handler).with_text(|value| format!("recording {}; perform the flow, then run macro record stop", value["tab"].as_str().unwrap_or_default()))
+    Command::new(spec, record_start_handler)
+        .with_text(|value| format!("recording {}; perform the flow, then run macro record stop", value["tab"].as_str().unwrap_or_default()))
 }
 
 fn record_start_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
@@ -208,7 +218,10 @@ fn record_start_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         return responder.fail(name_error(&name));
     }
     if let Some(session) = &ctx.browser.env.macros.session {
-        return responder.fail(CommandError::new(ErrorCode::NotActionable, format!("macro {} is already recording", session.name)).with_hint("macro_record_stop"));
+        return responder.fail(
+            CommandError::new(ErrorCode::NotActionable, format!("macro {} is already recording", session.name))
+                .with_hint("macro_record_stop"),
+        );
     }
     let tab = match util::resolve_tab(ctx.browser, ctx.caller, &args) {
         Ok(tab) => tab,
@@ -244,8 +257,15 @@ fn macro_record_stop() -> Command {
         ],
     );
     Command::new(spec, record_stop_handler).with_text(|value| {
-        let params: Vec<&str> = value["params"].as_array().map(|items| items.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
-        format!("{} steps{}{}\n{}", value["steps"], value["path"].as_str().map(|path| format!(" saved to {path}")).unwrap_or_default(), if params.is_empty() { String::new() } else { format!("; params {}", params.join(", ")) }, value["yaml"].as_str().unwrap_or_default())
+        let params: Vec<&str> =
+            value["params"].as_array().map(|items| items.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+        format!(
+            "{} steps{}{}\n{}",
+            value["steps"],
+            value["path"].as_str().map(|path| format!(" saved to {path}")).unwrap_or_default(),
+            if params.is_empty() { String::new() } else { format!("; params {}", params.join(", ")) },
+            value["yaml"].as_str().unwrap_or_default()
+        )
     })
 }
 
@@ -271,7 +291,10 @@ fn record_stop_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     if flag(&args, "discard") == Some(true) {
         return responder.ok(json!({ "yaml": source, "params": names, "steps": count }));
     }
-    responder.result(store(&session.name, &document).map(|path| json!({ "path": path.display().to_string(), "yaml": source, "params": names, "steps": count })));
+    responder.result(
+        store(&session.name, &document)
+            .map(|path| json!({ "path": path.display().to_string(), "yaml": source, "params": names, "steps": count })),
+    );
 }
 
 fn macro_list() -> Command {
@@ -316,8 +339,14 @@ fn macro_list() -> Command {
         macros
             .iter()
             .map(|item| {
-                let params: Vec<&str> = item["params"].as_array().map(|items| items.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
-                format!("{} {} steps{}", item["name"].as_str().unwrap_or_default(), item["steps"], if params.is_empty() { String::new() } else { format!(" ({})", params.join(", ")) })
+                let params: Vec<&str> =
+                    item["params"].as_array().map(|items| items.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+                format!(
+                    "{} {} steps{}",
+                    item["name"].as_str().unwrap_or_default(),
+                    item["steps"],
+                    if params.is_empty() { String::new() } else { format!(" ({})", params.join(", ")) }
+                )
             })
             .collect::<Vec<_>>()
             .join("\n")
@@ -325,7 +354,10 @@ fn macro_list() -> Command {
 }
 
 fn summary(name: &str, path: &Path, document: &Value) -> Value {
-    let params: Vec<String> = document["params"].as_array().map(|items| items.iter().filter_map(|param| param["name"].as_str().or(param.as_str()).map(str::to_owned)).collect()).unwrap_or_default();
+    let params: Vec<String> = document["params"]
+        .as_array()
+        .map(|items| items.iter().filter_map(|param| param["name"].as_str().or(param.as_str()).map(str::to_owned)).collect())
+        .unwrap_or_default();
     json!({
         "name": name,
         "path": path.display().to_string(),
@@ -347,7 +379,11 @@ fn list_handler(_ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     }
     let mut items = Vec::new();
     if let Ok(entries) = std::fs::read_dir(macros_dir()) {
-        let mut paths: Vec<PathBuf> = entries.filter_map(Result::ok).map(|entry| entry.path()).filter(|path| path.extension().is_some_and(|ext| ext == "yaml" || ext == "yml")).collect();
+        let mut paths: Vec<PathBuf> = entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "yaml" || ext == "yml"))
+            .collect();
         paths.sort();
         for path in paths {
             let Some(name) = path.file_stem().and_then(|stem| stem.to_str()).map(str::to_owned) else {
@@ -378,26 +414,44 @@ fn macro_run() -> Command {
         ],
         Shape::object(vec![
             Field::required("ok", "Every step passed", Shape::Bool),
-            Field::required("runs", "One result per tab", Shape::array(Shape::object(vec![
-                Field::required("tab", "Tab", Shape::string()),
-                Field::required("ok", "Every step passed", Shape::Bool),
-                Field::required("steps", "Per-step status", Shape::array(Shape::Any)),
-                Field::required("url", "URL at the end", Shape::string()),
-            ]))),
+            Field::required(
+                "runs",
+                "One result per tab",
+                Shape::array(Shape::object(vec![
+                    Field::required("tab", "Tab", Shape::string()),
+                    Field::required("ok", "Every step passed", Shape::Bool),
+                    Field::required("steps", "Per-step status", Shape::array(Shape::Any)),
+                    Field::required("url", "URL at the end", Shape::string()),
+                ])),
+            ),
         ]),
         Permission::Interact,
         Effects { open_world: true, ..Effects::WRITE },
         &[
-            Example { summary: "Replay an expense with a new amount", args: r#"{"name":"expense","params":{"amount":"42.50"}}"#, cli: r#"macro run expense --params '{"amount":"42.50"}'"# },
+            Example {
+                summary: "Replay an expense with a new amount",
+                args: r#"{"name":"expense","params":{"amount":"42.50"}}"#,
+                cli: r#"macro run expense --params '{"amount":"42.50"}'"#,
+            },
             Example { summary: "Replay at demo pace", args: r#"{"name":"signup","demo":true}"#, cli: "macro run signup --demo" },
         ],
     );
     Command::new(spec, run_handler).with_text(|value| {
         let mut lines = Vec::new();
         for run in value["runs"].as_array().cloned().unwrap_or_default() {
-            lines.push(format!("{} {} {}", run["tab"].as_str().unwrap_or_default(), if run["ok"] == true { "ok" } else { "failed" }, run["url"].as_str().unwrap_or_default()));
+            lines.push(format!(
+                "{} {} {}",
+                run["tab"].as_str().unwrap_or_default(),
+                if run["ok"] == true { "ok" } else { "failed" },
+                run["url"].as_str().unwrap_or_default()
+            ));
             for step in run["steps"].as_array().cloned().unwrap_or_default() {
-                let mut line = format!("  {} {} {}", step["index"], step["tool"].as_str().unwrap_or_default(), if step["ok"] == true { "ok" } else { "failed" });
+                let mut line = format!(
+                    "  {} {} {}",
+                    step["index"],
+                    step["tool"].as_str().unwrap_or_default(),
+                    if step["ok"] == true { "ok" } else { "failed" }
+                );
                 if let Some(matched) = step["matched"].as_str() {
                     line.push_str(&format!(" via {matched}"));
                 }
@@ -431,7 +485,8 @@ fn defaults(document: &Value, given: &Map<String, Value>) -> Result<Map<String, 
         if let Some(default) = param.get("default").filter(|value| !value.is_null()) {
             params.insert(name.to_owned(), default.clone());
         } else if let Some(vault) = param["vault"].as_str() {
-            return Err(CommandError::new(ErrorCode::NeedsHuman, format!("{name} is a vault secret ({vault})")).with_hint(format!("pass params.{name}, or sign in first with auth_login")));
+            return Err(CommandError::new(ErrorCode::NeedsHuman, format!("{name} is a vault secret ({vault})"))
+                .with_hint(format!("pass params.{name}, or sign in first with auth_login")));
         }
     }
     Ok(params)
@@ -456,12 +511,20 @@ fn run_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         }
     }
     if let Some(missing) = tabs.iter().find(|tab| ctx.browser.tabs.webview(tab).is_none()) {
-        return responder.fail(CommandError::new(ErrorCode::NotActionable, format!("{missing} has no live page")).with_hint(format!("tab_wake {missing}")));
+        return responder.fail(
+            CommandError::new(ErrorCode::NotActionable, format!("{missing} has no live page")).with_hint(format!("tab_wake {missing}")),
+        );
     }
     let demo = flag(&args, "demo") == Some(true);
     let settings = &ctx.browser.env.demo;
     let pace = if demo { 650 } else { settings.step_delay() };
-    let typing = if demo { settings.typing_speed.max(60) } else if settings.human() { settings.typing_speed } else { 0 };
+    let typing = if demo {
+        settings.typing_speed.max(60)
+    } else if settings.human() {
+        settings.typing_speed
+    } else {
+        0
+    };
     let plan = Plan { steps: document["steps"].as_array().cloned().unwrap_or_default(), params, pace, typing };
     run_tabs(ctx.browser, ctx.app, plan, tabs, Vec::new(), responder);
 }
@@ -514,7 +577,8 @@ fn after_step(browser: &mut Browser, plan: Plan, tab: String, index: usize, resu
         Duration::from_millis(delay),
         Box::new(move |browser: &mut Browser, app: &mut App| {
             let waited_tab = tab.clone();
-            let then: crate::browser::tabs::LoadWaiter = Box::new(move |browser: &mut Browser, app: &mut App, _| run_step(browser, app, plan, tab, index + 1, results, done));
+            let then: crate::browser::tabs::LoadWaiter =
+                Box::new(move |browser: &mut Browser, app: &mut App, _| run_step(browser, app, plan, tab, index + 1, results, done));
             util::when_loaded_within(browser, app, &waited_tab, SETTLE_LIMIT, then);
         }),
     );
@@ -611,7 +675,11 @@ fn macro_save() -> Command {
         Permission::Manage,
         Effects { idempotent: true, ..Effects::WRITE },
         &[
-            Example { summary: "Save steps from a YAML file", args: r#"{"name":"signup","steps":"steps.yaml"}"#, cli: "macro save signup --steps steps.yaml" },
+            Example {
+                summary: "Save steps from a YAML file",
+                args: r#"{"name":"signup","steps":"steps.yaml"}"#,
+                cli: "macro save signup --steps steps.yaml",
+            },
             Example {
                 summary: "Save steps given inline",
                 args: r#"{"name":"go","steps":[{"tool":"click","target":"text:Go"}]}"#,
@@ -619,7 +687,8 @@ fn macro_save() -> Command {
             },
         ],
     );
-    Command::new(spec, save_handler).with_text(|value| format!("saved {} steps to {}", value["steps"], value["path"].as_str().unwrap_or_default()))
+    Command::new(spec, save_handler)
+        .with_text(|value| format!("saved {} steps to {}", value["steps"], value["path"].as_str().unwrap_or_default()))
 }
 
 pub fn parse_steps(raw: &Value) -> Result<Vec<Value>, String> {
@@ -656,7 +725,12 @@ fn save_handler(_ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     }
     let steps = match parse_steps(args.get("steps").unwrap_or(&Value::Null)) {
         Ok(steps) => steps,
-        Err(error) => return responder.fail(CommandError::new(ErrorCode::NotFound, error).with_hint("give steps such as [{\"tool\":\"click\",\"target\":\"text:Save\"}]")),
+        Err(error) => {
+            return responder.fail(
+                CommandError::new(ErrorCode::NotFound, error)
+                    .with_hint("give steps such as [{\"tool\":\"click\",\"target\":\"text:Save\"}]"),
+            );
+        }
     };
     let params: Vec<Value> = args
         .get("params")
@@ -706,15 +780,34 @@ mod tests {
     use super::*;
 
     fn session() -> Session {
-        Session { name: "demo".into(), tab: "t1".into(), steps: Vec::new(), params: Vec::new(), last_action_ms: 0, last_url: "https://a.test/login".into() }
+        Session {
+            name: "demo".into(),
+            tab: "t1".into(),
+            steps: Vec::new(),
+            params: Vec::new(),
+            last_action_ms: 0,
+            last_url: "https://a.test/login".into(),
+        }
     }
 
     #[test]
     fn typing_becomes_parameters_and_passwords_become_vault_refs() {
         let mut session = session();
-        record_input(&mut session, &json!({ "kind": "fill", "field": "email", "value": "a@b.test", "secret": false, "locators": ["label:Email"] }), 10);
-        record_input(&mut session, &json!({ "kind": "fill", "field": "email", "value": "c@d.test", "secret": false, "locators": ["label:Email"] }), 11);
-        record_input(&mut session, &json!({ "kind": "fill", "field": "password", "value": null, "secret": true, "locators": ["label:Password"] }), 12);
+        record_input(
+            &mut session,
+            &json!({ "kind": "fill", "field": "email", "value": "a@b.test", "secret": false, "locators": ["label:Email"] }),
+            10,
+        );
+        record_input(
+            &mut session,
+            &json!({ "kind": "fill", "field": "email", "value": "c@d.test", "secret": false, "locators": ["label:Email"] }),
+            11,
+        );
+        record_input(
+            &mut session,
+            &json!({ "kind": "fill", "field": "password", "value": null, "secret": true, "locators": ["label:Password"] }),
+            12,
+        );
         record_input(&mut session, &json!({ "kind": "click", "locators": ["role:button \"Sign in\""] }), 13);
         assert_eq!(session.steps.len(), 3);
         assert_eq!(session.steps[0]["value"], "{{email}}");
@@ -747,7 +840,8 @@ mod tests {
 
     #[test]
     fn vault_params_need_a_value() {
-        let document = json!({ "params": [{ "name": "email", "default": "a@b.test" }, { "name": "password", "vault": "a.test/password" }] });
+        let document =
+            json!({ "params": [{ "name": "email", "default": "a@b.test" }, { "name": "password", "vault": "a.test/password" }] });
         assert!(defaults(&document, &Map::new()).is_err());
         let mut given = Map::new();
         given.insert("password".into(), json!("x"));

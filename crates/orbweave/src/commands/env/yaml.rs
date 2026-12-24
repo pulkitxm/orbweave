@@ -59,7 +59,12 @@ pub fn scalar(raw: &str) -> Result<Value, String> {
         _ => {
             if let Ok(number) = text.parse::<i64>() {
                 Value::Number(number.into())
-            } else if let Some(number) = text.parse::<f64>().ok().filter(|_| text.chars().all(|c| c.is_ascii_digit() || c == '.' || c == '-' || c == 'e' || c == 'E' || c == '+')).and_then(Number::from_f64) {
+            } else if let Some(number) = text
+                .parse::<f64>()
+                .ok()
+                .filter(|_| text.chars().all(|c| c.is_ascii_digit() || c == '.' || c == '-' || c == 'e' || c == 'E' || c == '+'))
+                .and_then(Number::from_f64)
+            {
                 Value::Number(number)
             } else {
                 Value::String(text.to_owned())
@@ -106,11 +111,7 @@ impl Parser {
             return Ok(Value::Null);
         }
         let indent = first.indent;
-        if first.text == "-" || first.text.starts_with("- ") {
-            self.sequence(indent)
-        } else {
-            self.mapping(indent)
-        }
+        if first.text == "-" || first.text.starts_with("- ") { self.sequence(indent) } else { self.mapping(indent) }
     }
 
     fn sequence(&mut self, indent: usize) -> Result<Value, String> {
@@ -155,7 +156,9 @@ impl Parser {
             self.at += 1;
             let value = if rest.is_empty() {
                 match self.lines.get(self.at) {
-                    Some(next) if next.indent > indent || (next.indent == indent && (next.text == "-" || next.text.starts_with("- "))) => self.block(next.indent)?,
+                    Some(next) if next.indent > indent || (next.indent == indent && (next.text == "-" || next.text.starts_with("- "))) => {
+                        self.block(next.indent)?
+                    }
                     _ => Value::Null,
                 }
             } else if rest == "|" || rest == ">" {
@@ -207,7 +210,11 @@ fn scalar_text(value: &Value) -> String {
 }
 
 fn key_text(key: &str) -> String {
-    if key.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-') && !key.is_empty() { key.to_owned() } else { serde_json::to_string(key).unwrap_or_default() }
+    if key.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-') && !key.is_empty() {
+        key.to_owned()
+    } else {
+        serde_json::to_string(key).unwrap_or_default()
+    }
 }
 
 fn write(value: &Value, indent: usize, out: &mut String) {

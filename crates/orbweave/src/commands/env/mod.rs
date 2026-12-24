@@ -52,8 +52,11 @@ pub struct TabConfig {
 
 impl TabConfig {
     pub fn page_value(&self) -> Value {
-        let routes: Vec<Value> =
-            self.routes.iter().map(|route| json!({ "pattern": route.pattern, "method": route.method, "response": route.response, "abort": route.abort })).collect();
+        let routes: Vec<Value> = self
+            .routes
+            .iter()
+            .map(|route| json!({ "pattern": route.pattern, "method": route.method, "response": route.response, "abort": route.abort }))
+            .collect();
         json!({
             "bodies": self.bodies,
             "maxBody": if self.max_body == 0 { 65_536 } else { self.max_body },
@@ -255,7 +258,9 @@ fn on_message(browser: &mut Browser, app: &mut App, webview: WebViewId, json: &s
 pub fn on_event(browser: &mut Browser, app: &mut App, event: &Event) {
     match event {
         Event::AgentMessage { webview, json } => on_message(browser, app, *webview, json),
-        Event::DownloadStarted { .. } | Event::DownloadProgress { .. } | Event::DownloadFinished { .. } => downloads::on_event(browser, app, event),
+        Event::DownloadStarted { .. } | Event::DownloadProgress { .. } | Event::DownloadFinished { .. } => {
+            downloads::on_event(browser, app, event)
+        }
         Event::LoadFinished { webview, url } => {
             if let Some(tab) = browser.tabs.tab_of(*webview).map(str::to_owned) {
                 record::on_navigation(browser, &tab, url);

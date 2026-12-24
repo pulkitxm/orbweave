@@ -30,16 +30,22 @@ use super::dispatch::{Pending, fail_later};
 use super::download;
 use super::runtime;
 use super::strings::{error_message, ns, url_string};
-use crate::slices::env::{CookieKey, DocumentResponse, NativeEmulation, Overlay, RecorderOptions, RecordingSummary};
 use crate::slices::EnvEvent;
+use crate::slices::env::{CookieKey, DocumentResponse, NativeEmulation, Overlay, RecorderOptions, RecordingSummary};
 use crate::types::{Event, Reply, Store, WebViewId, World};
 
 const NATIVE_TIMEOUT: Duration = Duration::from_secs(30);
 const QUARANTINE: &str = "com.apple.quarantine";
 
 unsafe extern "C" {
-    fn setxattr(path: *const std::ffi::c_char, name: *const std::ffi::c_char, value: *const std::ffi::c_void, size: usize, position: u32, options: i32)
-    -> i32;
+    fn setxattr(
+        path: *const std::ffi::c_char,
+        name: *const std::ffi::c_char,
+        value: *const std::ffi::c_void,
+        size: usize,
+        position: u32,
+        options: i32,
+    ) -> i32;
 }
 
 pub(crate) fn document_response(webview: WebViewId, response: &WKNavigationResponse) {
@@ -177,7 +183,9 @@ impl super::App {
                 .iter()
                 .filter(|cookie| {
                     keys.iter().any(|key| {
-                        key.name == cookie.name().to_string() && key.domain == cookie.domain().to_string() && key.path == cookie.path().to_string()
+                        key.name == cookie.name().to_string()
+                            && key.domain == cookie.domain().to_string()
+                            && key.path == cookie.path().to_string()
                     })
                 })
                 .collect();

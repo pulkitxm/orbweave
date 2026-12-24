@@ -2,7 +2,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub const LISTS: &[&str] = &["ads", "trackers", "fonts", "media"];
-pub const TYPES: &[&str] = &["document", "image", "style-sheet", "script", "font", "raw", "svg-document", "media", "popup", "ping", "fetch", "websocket", "other"];
+pub const TYPES: &[&str] =
+    &["document", "image", "style-sheet", "script", "font", "raw", "svg-document", "media", "popup", "ping", "fetch", "websocket", "other"];
 
 const ADS: &[&str] = &[
     "doubleclick.net",

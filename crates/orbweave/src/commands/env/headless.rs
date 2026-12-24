@@ -45,7 +45,12 @@ fn display(mode: &str) -> Display {
 fn start_xvfb() -> Display {
     use std::io::{BufRead, BufReader};
     use std::process::{Command, Stdio};
-    let child = Command::new("Xvfb").args(["-displayfd", "1", "-screen", "0", "1920x1080x24", "-nolisten", "tcp", "-terminate"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
+    let child = Command::new("Xvfb")
+        .args(["-displayfd", "1", "-screen", "0", "1920x1080x24", "-nolisten", "tcp", "-terminate"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn();
     let mut child = match child {
         Ok(child) => child,
         Err(error) => return Display::Missing(format!("Xvfb could not start: {error}; install xvfb or run under xvfb-run")),
