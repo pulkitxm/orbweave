@@ -107,7 +107,7 @@ impl<R: Runner> GitHub<R> {
         if !(lower.contains("could not resolve") || lower.contains("not found")) {
             return Err(Error::Gh(format!("could not look up {}: {}", self.repo, view.stderr.trim())));
         }
-        self.gh(&["repo", "create", &self.repo, "--private", "--description", REPO_DESCRIPTION])?;
+        self.gh(&["repo", "create", &self.repo, "--private", "--add-readme", "--description", REPO_DESCRIPTION])?;
         Ok(true)
     }
 }
@@ -216,7 +216,7 @@ mod tests {
         let path = std::env::temp_dir().join(&name);
         assert_eq!(gh.upload(&path).unwrap(), name);
         let calls = fake.calls.borrow();
-        assert_eq!(calls[1], ["repo", "create", "me/b", "--private", "--description", REPO_DESCRIPTION]);
+        assert_eq!(calls[1], ["repo", "create", "me/b", "--private", "--add-readme", "--description", REPO_DESCRIPTION]);
         let tag = "orbweave-20261224T131530.042Z";
         assert_eq!(calls[2][..3], ["release", "create", tag]);
         assert_eq!(calls[2][3], path.to_string_lossy());
