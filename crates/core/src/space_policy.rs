@@ -124,7 +124,8 @@ mod tests {
     fn empty_policies_serialize_compactly() {
         let json = serde_json::to_value(SpacePolicy::default()).unwrap();
         assert_eq!(json, serde_json::json!({ "agent_access": null }));
-        let policy: SpacePolicy = serde_json::from_value(serde_json::json!({ "agent_access": "read_only", "created_by": "codex" })).unwrap();
+        let policy: SpacePolicy =
+            serde_json::from_value(serde_json::json!({ "agent_access": "read_only", "created_by": "codex" })).unwrap();
         assert_eq!(policy.agent_access, Some(AgentAccess::ReadOnly));
         assert_eq!(policy.created_by.as_deref(), Some("codex"));
     }

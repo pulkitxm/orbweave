@@ -38,10 +38,7 @@ pub fn locate(program: &str) -> Option<PathBuf> {
     dirs.extend(EXTRA_DIRS.iter().map(PathBuf::from));
     if cfg!(windows) {
         dirs.extend(
-            ["ProgramFiles", "LOCALAPPDATA"]
-                .iter()
-                .filter_map(|key| std::env::var_os(key))
-                .map(|base| PathBuf::from(base).join("GitHub CLI")),
+            ["ProgramFiles", "LOCALAPPDATA"].iter().filter_map(std::env::var_os).map(|base| PathBuf::from(base).join("GitHub CLI")),
         );
     }
     locate_in(program, &dirs)
@@ -146,7 +143,11 @@ impl<R: Runner> GitHub<R> {
         }
         match view.stdout.trim().to_ascii_lowercase().as_str() {
             "private" => Ok(()),
-            other => Err(Error::Target(format!("refusing to upload: repository {} is {}", self.repo, if other.is_empty() { "not private" } else { other }))),
+            other => Err(Error::Target(format!(
+                "refusing to upload: repository {} is {}",
+                self.repo,
+                if other.is_empty() { "not private" } else { other }
+            ))),
         }
     }
 

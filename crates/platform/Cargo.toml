@@ -41,6 +41,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSProcessInfo",
     "NSProgress",
     "NSRange",
+    "NSSet",
     "NSString",
     "NSURL",
     "NSURLError",
