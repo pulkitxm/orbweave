@@ -13,6 +13,7 @@ pub const WIDTH: usize = 100;
 pub fn root(registry: &Registry) -> String {
     let program = registry.program();
     let mut out = format!("Usage: {program} <command> [arguments] [flags]\n");
+    let width = path_width(registry.cli_commands());
     for section in registry.sections() {
         let commands: Vec<&CommandSpec> =
             section.commands.iter().copied().filter(|spec| spec.surfaces.cli && !spec.cli.is_empty()).collect();
@@ -21,7 +22,7 @@ pub fn root(registry: &Registry) -> String {
         }
         out.push('\n');
         out.push_str(&heading(section.title, section.summary));
-        out.push_str(&command_table(&commands));
+        out.push_str(&command_table(&commands, width));
     }
     out.push('\n');
     out.push_str(&format!("Run '{program} <command> --help' for the arguments of a command.\n"));
@@ -36,11 +37,12 @@ pub fn group(registry: &Registry, name: &str) -> Option<String> {
         return None;
     }
     let program = registry.program();
+    let shared = shared_path(&commands);
     let mut out = heading(group.title, group.summary);
     out.push('\n');
-    out.push_str(&format!("Usage: {program} <command> [arguments] [flags]\n\nCommands:\n"));
-    out.push_str(&command_table(&commands));
-    out.push_str(&format!("\nRun '{program} <command> --help' for the arguments of a command.\n"));
+    out.push_str(&format!("Usage: {program} {shared}<command> [arguments] [flags]\n\nCommands:\n"));
+    out.push_str(&command_table(&commands, path_width(commands.iter().copied())));
+    out.push_str(&format!("\nRun '{program} {shared}<command> --help' for the arguments of a command.\n"));
     Some(out)
 }
 
@@ -56,7 +58,7 @@ pub fn prefix<S: AsRef<str>>(registry: &Registry, words: &[S]) -> Option<String>
     let path: Vec<&str> = words.iter().map(AsRef::as_ref).collect();
     let path = path.join(" ");
     let mut out = format!("Usage: {program} {path} <command> [arguments] [flags]\n\nCommands:\n");
-    out.push_str(&command_table(&commands));
+    out.push_str(&command_table(&commands, path_width(commands.iter().copied())));
     out.push_str(&format!("\nRun '{program} {path} <command> --help' for the arguments of a command.\n"));
     Some(out)
 }
@@ -132,8 +134,23 @@ fn heading(title: &str, summary: &str) -> String {
     if summary.is_empty() { format!("{title}:\n") } else { format!("{title}: {summary}\n") }
 }
 
-fn command_table(commands: &[&CommandSpec]) -> String {
-    let width = commands.iter().map(|spec| spec.cli_path().chars().count()).max().unwrap_or(0);
+fn path_width<'a>(commands: impl Iterator<Item = &'a CommandSpec>) -> usize {
+    commands.map(|spec| spec.cli_path().chars().count()).max().unwrap_or(0)
+}
+
+fn shared_path(commands: &[&CommandSpec]) -> String {
+    let Some((first, rest)) = commands.split_first() else {
+        return String::new();
+    };
+    let mut length = first.cli.len().saturating_sub(1);
+    for spec in rest {
+        length = length.min(first.cli.iter().zip(spec.cli).take_while(|(a, b)| a == b).count());
+        length = length.min(spec.cli.len().saturating_sub(1));
+    }
+    first.cli[..length].iter().map(|word| format!("{word} ")).collect()
+}
+
+fn command_table(commands: &[&CommandSpec], width: usize) -> String {
     let mut out = String::new();
     for spec in commands {
         let indent = 2 + width + 2;
@@ -207,6 +224,8 @@ mod tests {
             assert!(text.contains(&spec.cli_path()), "{}", spec.id);
         }
         assert!(text.contains("orbweave completions <bash|zsh|fish|powershell>"));
+        assert!(text.contains("\n  space list      List Spaces"));
+        assert!(text.contains("\n  tab screenshot  Capture a tab"));
     }
 
     #[test]
@@ -214,6 +233,7 @@ mod tests {
         let registry = sample();
         let text = group(&registry, "space").unwrap();
         assert!(text.starts_with("Spaces: Switch between and inspect Spaces\n"));
+        assert!(text.contains("Usage: orbweave space <command> [arguments] [flags]\n"));
         assert!(text.contains("  space list    List Spaces with their ids and names.\n"));
         assert!(text.contains("space switch"));
         assert!(!text.contains("tab open"));
