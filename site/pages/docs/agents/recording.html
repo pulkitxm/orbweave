@@ -1,28 +1,32 @@
 title: Demo recording for agents
 description: Record agent tabs to MP4 or GIF with OS encoders, a smooth cursor, click ripples, captions, highlights, chapters and traces, with passwords masked, plus a demo recipe.
-status: planned
+status: building
 ---
 <p>orbweave can record any tab, including hidden agent tabs, to a polished video: an animated cursor that glides to each target, a ripple on every click, captions that explain each step, and the dead time while the agent thinks cut out. It is built for product demos and for PR evidence that shows a finished feature working.</p>
 
-<div class="callout"><p>orbweave is in development. Recording is planned for phase 4 (see <a href="/docs/status/">project status</a>); this page documents the design.</p></div>
+<div class="callout"><p>orbweave is in development. Recording, captions, markers, demo pace and traces work on macOS today. Windows and Linux report <code>unsupported_on_platform</code> until their encoders land (see <a href="/docs/status/">project status</a>).</p></div>
 
 <h2>Start and stop</h2>
 <pre data-lang="sh" data-title="Terminal"><code>$ orbweave record start --tab t7 --format mp4 --captions auto
-rec r2 recording t7 1280x800 15fps
+recording v1 to ~/Downloads/orbweave/codex/recording-2026-12-24-101500-t7.mp4
 # ... the agent works ...
 $ orbweave record stop
-r2 demo-2026-12-24.mp4 0:35 4.1 MB poster demo-2026-12-24.jpg chapters 5</code></pre>
+~/Downloads/orbweave/codex/recording-2026-12-24-101500-t7.mp4 0:35 4.1 MB poster ~/Downloads/orbweave/codex/recording-2026-12-24-101500-t7.poster.jpg
+0:12 Signed up</code></pre>
+<p>Files land in the agent's own folder under the downloads directory unless you pass <code>--path</code>. A relative path is resolved inside that folder.</p>
 <table>
   <thead><tr><th>Parameter</th><th>Default</th><th>Meaning</th></tr></thead>
   <tbody>
     <tr><td><code>tab</code> or <code>tabs</code></td><td>current tab</td><td>What to record. Hidden agent tabs record fine.</td></tr>
-    <tr><td><code>format</code></td><td><code>mp4</code></td><td><code>mp4</code>, <code>gif</code>, or <code>webm</code> where the OS encoder supports it. <code>--gif</code> is a shortcut.</td></tr>
+    <tr><td><code>format</code></td><td><code>mp4</code></td><td><code>mp4</code> or <code>gif</code>. <code>webm</code> returns <code>unsupported_on_platform</code> on macOS.</td></tr>
     <tr><td><code>fps</code></td><td>15</td><td>Frame rate.</td></tr>
     <tr><td><code>cursor</code>, <code>ripples</code></td><td>on</td><td>Animated cursor and click ripples.</td></tr>
     <tr><td><code>keys</code></td><td>off</td><td>Show keystroke chips.</td></tr>
     <tr><td><code>captions</code></td><td><code>auto</code></td><td><code>auto</code> from the action log, <code>manual</code> from <code>caption</code> calls, or <code>off</code>.</td></tr>
     <tr><td><code>compressIdle</code></td><td>on</td><td>Cut pauses between actions.</td></tr>
     <tr><td><code>chrome</code></td><td><code>none</code></td><td><code>none</code>, <code>minimal</code> (a URL bar frame) or <code>window</code>.</td></tr>
+    <tr><td><code>size</code></td><td>the tab's viewport</td><td>Output size as <code>{"width":1280,"height":800}</code>.</td></tr>
+    <tr><td><code>path</code></td><td>agent folder</td><td>Where to write the file. A second tab gets its own file with the tab id in the name.</td></tr>
   </tbody>
 </table>
 <p><code>record_stop</code> returns the file path, duration, size, a poster frame and the chapter list. Over MCP, recordings come back as a resource link, never as inline data.</p>
@@ -36,9 +40,9 @@ r2 demo-2026-12-24.mp4 0:35 4.1 MB poster demo-2026-12-24.jpg chapters 5</code><
 <table>
   <thead><tr><th>OS</th><th>Encoder</th><th>Output</th></tr></thead>
   <tbody>
-    <tr><td>macOS</td><td>AVAssetWriter (AVFoundation)</td><td>H.264 MP4 by default, HEVC optional</td></tr>
-    <tr><td>Windows</td><td>Media Foundation</td><td>H.264 MP4</td></tr>
-    <tr><td>Linux</td><td>GStreamer, already a WebKitGTK dependency</td><td>H.264 MP4 where an encoder is installed, WebM otherwise</td></tr>
+    <tr><td>macOS</td><td>AVAssetWriter (AVFoundation)</td><td>H.264 MP4; GIF through ImageIO</td></tr>
+    <tr><td>Windows</td><td>Media Foundation (planned)</td><td>H.264 MP4</td></tr>
+    <tr><td>Linux</td><td>GStreamer, already a WebKitGTK dependency (planned)</td><td>H.264 MP4 where an encoder is installed, WebM otherwise</td></tr>
   </tbody>
 </table>
 <p>GIF output is meant for short clips such as PR evidence, where an inline animation in a pull request beats a video link. Snapshot frames carry no audio, so recordings are silent.</p>
@@ -56,31 +60,33 @@ r2 demo-2026-12-24.mp4 0:35 4.1 MB poster demo-2026-12-24.jpg chapters 5</code><
 <p>Agents pause to think, and those pauses make raw recordings unwatchable. With <code>compressIdle</code>, orbweave cuts the gaps between actions to about 400 ms, while keeping the page's own animations after each action until the page settles. Idle compression is designed to turn a session of several minutes into a demo of under a minute, with no editing.</p>
 
 <h2>Privacy: passwords never appear</h2>
-<p>Frames are not captured while a vault-filled secret field is focused, password inputs always render masked, and any vault value is redacted from captions and traces. Record only synthetic or test data when a video will be shared; the <code>orbweave-demo</code> skill reminds agents of that.</p>
+<p>Password inputs always render masked, keystroke chips show dots while a password or one-time-code field has focus, captions name the field rather than its value, and traces redact password, token and secret parameters. Record only synthetic or test data when a video will be shared; the <code>orbweave-demo</code> skill reminds agents of that.</p>
 
 <h2>Traces: a debuggable record of every step</h2>
 <p><code>trace_start</code> and <code>trace_stop</code> record every tool call with its parameters (secrets redacted), duration and result, before and after thumbnails, the snapshot text, and the console and network slices around it. The output is one self-contained HTML file that opens offline, plus a JSON trace in a documented format. Use traces to debug flaky runs, and as evidence of exactly what an agent did.</p>
 <pre data-lang="sh" data-title="Terminal"><code>$ orbweave trace start --tabs t7 --screenshots each_action --network
-$ orbweave run checkout.yaml --tab t7
+$ orbweave macro run checkout --tab t7
 $ orbweave trace stop
-trace-2026-12-24.html (42 steps)</code></pre>
+42 steps, 0 errors, 1:10
+~/Downloads/orbweave/codex/trace-2026-12-24-101500.html</code></pre>
+<p>The JSON trace sits next to the viewer as <code>trace-...html.json</code>, without the thumbnails. A failed call is recorded with its error code and marked in the viewer.</p>
 
 <h2>A demo recipe: rehearse, then record</h2>
 <p>The clean-take workflow the <code>orbweave-demo</code> skill teaches:</p>
 <ol class="steps">
   <li><p><strong>Explore without recording.</strong> Let the agent find its way through the flow in a background tab, on a test account or a local build with synthetic data.</p></li>
-  <li><p><strong>Save the working steps.</strong> Turn the successful sequence into a macro.</p><pre data-lang="sh" data-title="Terminal"><code>$ orbweave macro save create-project --steps @working-steps.yaml
-~/.config/orbweave/macros/create-project.yaml</code></pre></li>
+  <li><p><strong>Save the working steps.</strong> Turn the successful sequence into a macro.</p><pre data-lang="sh" data-title="Terminal"><code>$ orbweave macro save create-project --steps working-steps.yaml
+saved 6 steps to ~/.config/orbweave/macros/create-project.yaml</code></pre></li>
   <li><p><strong>Record a fresh take at human pace.</strong></p><pre data-lang="sh" data-title="Terminal"><code>$ orbweave open http://localhost:3000 --space demo --bg
 t11 "Acme Projects"
-$ orbweave record start --tab t11 --captions manual --chrome minimal
-rec r3 recording t11 1280x800 15fps
+$ orbweave record start --tab t11 --captions manual --chrome minimal --path create-project.mp4
+recording v3 to ~/Downloads/orbweave/codex/create-project.mp4
 $ orbweave caption "Create a project in under a minute" --duration 2500
-$ orbweave macro run create-project --tab t11 --demo --params name="Launch plan"
+$ orbweave macro run create-project --tab t11 --demo --params '{"name":"Launch plan"}'
 $ orbweave caption "The project is ready to share"
 $ orbweave record stop
-r3 create-project.mp4 0:28 3.2 MB poster create-project.jpg chapters 4</code></pre></li>
-  <li><p><strong>Make a GIF for the pull request</strong>, if the change needs inline evidence: repeat the take with <code>--gif</code> and a smaller size.</p></li>
+~/Downloads/orbweave/codex/create-project.mp4 0:28 3.2 MB poster ~/Downloads/orbweave/codex/create-project.poster.jpg</code></pre></li>
+  <li><p><strong>Make a GIF for the pull request</strong>, if the change needs inline evidence: repeat the take with <code>--format gif</code> and a smaller <code>--size</code>.</p></li>
 </ol>
 <p>Over MCP, the <code>demo-recording</code> prompt expands into the same plan.</p>
 
