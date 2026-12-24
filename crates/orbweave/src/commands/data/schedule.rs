@@ -13,11 +13,13 @@ use super::{Spec, field, invalid, text};
 use crate::browser::Browser;
 use crate::browser::timers::TimerId;
 use crate::command::{Command, Ctx, Responder};
-use crate::error::{CommandError, Failure};
+use crate::error::{CommandError, ErrorCode, Failure};
 
 pub const SCHEDULER_ENV: &str = "ORBWEAVE_SCHEDULER";
 pub const MAX_TICK: Duration = Duration::from_secs(3600);
 const HOUR_MS: i64 = 3_600_000;
+pub const MIN_GAP_MS: i64 = 60_000;
+pub const QUIT_GRACE: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
 pub struct Timers {
@@ -292,26 +294,94 @@ fn fire(browser: &mut Browser, app: &mut App) {
     reschedule(browser);
 }
 
+pub fn find_schedule(policy: &BackupPolicy, wanted: &str) -> Option<String> {
+    policy.schedules.iter().find(|schedule| schedule.id == wanted || job_name(&schedule.id) == wanted).map(|schedule| schedule.id.clone())
+}
+
+pub fn is_scheduled_run(browser: &Browser, command: &str, args: &Value) -> bool {
+    command == "backup.run" && text(args, "schedule").is_some_and(|wanted| find_schedule(&browser.settings.backup, wanted).is_some())
+}
+
+pub fn too_soon(last_run_ms: Option<i64>, now_ms: i64) -> Option<i64> {
+    last_run_ms.map(|last| now_ms - last).filter(|since| (0..MIN_GAP_MS).contains(since))
+}
+
+pub fn run_on_request(browser: &mut Browser, app: &mut App, wanted: &str, responder: Responder) {
+    let Some(id) = find_schedule(&browser.settings.backup, wanted) else {
+        return responder.fail(CommandError::not_found(format!("no backup schedule {wanted}")).with_hint("backup_schedule_list"));
+    };
+    if browser.data.schedules.running.contains(&id) {
+        return responder
+            .fail(CommandError::new(ErrorCode::LeaseConflict, format!("schedule {id} is running now")).with_hint("backup_schedule_list"));
+    }
+    let last = browser.settings.backup.schedules.iter().find(|schedule| schedule.id == id).and_then(|schedule| schedule.last_run_ms);
+    if let Some(since) = too_soon(last, orbweave_sys::now_ms()) {
+        return responder.fail(
+            CommandError::new(ErrorCode::ResourceLimit, format!("schedule {id} ran {}s ago", since / 1000))
+                .with_hint("backup_schedule_list"),
+        );
+    }
+    start_scheduled(
+        browser,
+        app,
+        id,
+        Box::new(move |browser, _app, outcome| {
+            responder.send(outcome);
+            quit_when_idle(browser);
+        }),
+    );
+}
+
+pub fn idle(browser: &Browser) -> bool {
+    browser.options.agents_only
+        && browser.windows.list.is_empty()
+        && !browser.state.all_tabs().iter().any(|(_, tab)| browser.tabs.is_live(&tab.id))
+        && browser.data.schedules.running.is_empty()
+        && browser.data.jobs.pending() == 0
+}
+
+fn quit_when_idle(browser: &mut Browser) {
+    if !idle(browser) {
+        return;
+    }
+    browser.timers.after(
+        QUIT_GRACE,
+        Box::new(|browser, app| {
+            if idle(browser) {
+                browser.quit(app);
+            }
+        }),
+    );
+}
+
 fn run_scheduled(browser: &mut Browser, app: &mut App, id: String) {
     if browser.data.schedules.running.contains(&id) {
         return;
     }
+    start_scheduled(browser, app, id, Box::new(|_browser, _app, _outcome| {}));
+}
+
+fn start_scheduled(browser: &mut Browser, app: &mut App, id: String, then: backup::Finished) {
     let policy = &browser.settings.backup;
     let target_name = policy.schedules.iter().find(|schedule| schedule.id == id).map(|schedule| schedule.target.clone());
     let target = match backup::resolve_target(policy, target_name.as_deref()) {
         Ok(target) => target,
-        Err(failure) => return record(browser, &id, Err(failure)),
+        Err(failure) => {
+            record(browser, &id, Err(failure.clone()));
+            return then(browser, app, Err(failure));
+        }
     };
     let parts = Parts { sessions: policy.include_sessions, history: policy.include_history, site_data: false };
     browser.data.schedules.running.push(id.clone());
-    let request = Request { target, space: None, parts, password: None };
+    let request = Request { target, space: None, parts, password: None, may_create_key: true };
     backup::start_backup(
         browser,
         app,
         request,
-        Box::new(move |browser, _app, outcome| {
+        Box::new(move |browser, app, outcome| {
             browser.data.schedules.running.retain(|running| *running != id);
-            record(browser, &id, outcome);
+            record(browser, &id, outcome.clone());
+            then(browser, app, outcome);
         }),
     );
 }
@@ -381,6 +451,24 @@ mod tests {
         assert_eq!(next_wake(&policy, now), Some(now + 23 * HOUR_MS));
         policy.auto = false;
         assert_eq!(next_wake(&policy, now), None);
+    }
+
+    #[test]
+    fn os_jobs_name_their_schedule_by_id_or_job_name() {
+        let mut policy = BackupPolicy::default();
+        policy.schedules.push(entry("3", "0 3 * * *", Some("schedule-3")));
+        assert_eq!(find_schedule(&policy, "3").as_deref(), Some("3"));
+        assert_eq!(find_schedule(&policy, "schedule-3").as_deref(), Some("3"));
+        assert_eq!(find_schedule(&policy, "4"), None);
+    }
+
+    #[test]
+    fn a_schedule_is_not_run_again_within_a_minute() {
+        let now = 1_798_081_200_000;
+        assert_eq!(too_soon(Some(now - 5_000), now), Some(5_000));
+        assert_eq!(too_soon(Some(now - MIN_GAP_MS), now), None);
+        assert_eq!(too_soon(None, now), None);
+        assert_eq!(too_soon(Some(now + 5_000), now), None);
     }
 
     #[test]

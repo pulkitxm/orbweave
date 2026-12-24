@@ -218,7 +218,7 @@ mod tests {
     fn xml_is_utf16_and_escaped() {
         let xml = task_xml(&job("0 3 * * *")).unwrap();
         assert!(xml.contains("<Command>/Applications/Orb Weave/orbweave</Command>"));
-        assert!(xml.contains("<Arguments>backup run --target &quot;folder:/backups/50% off&quot;</Arguments>"));
+        assert!(xml.contains("<Arguments>backup run --target &quot;folder:/backups/50% off&quot; --schedule nightly</Arguments>"));
         let bytes = utf16_with_bom(&xml);
         assert_eq!(&bytes[..4], &[0xFF, 0xFE, b'<', 0]);
         let plan = install_plan(&job("0 3 * * *"), &env()).unwrap();

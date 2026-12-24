@@ -36,13 +36,24 @@ pub fn decide(permission: Permission, access: AgentAccess, confirm_sensitive: bo
     }
 }
 
+pub fn hidden(state: &State, policy: &AgentPolicy, args: &Value) -> Option<CommandError> {
+    let name = args.get("space").and_then(Value::as_str)?;
+    let space = state.space(name)?;
+    (policy.enabled && access(state, policy, Some(&space.id)) == AgentAccess::Off)
+        .then(|| CommandError::not_found(format!("no Space named {name}")).with_hint("spaces_list"))
+}
+
 pub fn check(browser: &Browser, spec: &CommandSpec, args: &Value, caller: &Caller) -> Result<(), CommandError> {
-    if !caller.is_agent() {
+    if !caller.is_agent() || crate::commands::data::schedule::is_scheduled_run(browser, spec.id, args) {
         return Ok(());
+    }
+    if let Some(error) = hidden(&browser.state, &browser.settings.agents, args) {
+        return Err(error);
     }
     let space = target_space(&browser.state, args);
     let access = access(&browser.state, &browser.settings.agents, space.as_deref());
-    decide(spec.permission, access, browser.settings.agents.confirm_sensitive)
+    let permission = crate::commands::data::site::effective_permission(spec, &browser.state, space.as_deref());
+    decide(permission, access, browser.settings.agents.confirm_sensitive)
 }
 
 #[cfg(test)]
@@ -80,5 +91,20 @@ mod tests {
         assert_eq!(access(&state, &policy, active.as_deref()), AgentAccess::Full);
         let disabled = AgentPolicy { enabled: false, ..AgentPolicy::default() };
         assert_eq!(access(&state, &disabled, active.as_deref()), AgentAccess::Off);
+    }
+
+    #[test]
+    fn spaces_with_access_off_look_missing_to_agents() {
+        let mut state = State::default();
+        let bank = state.add_space("Bank", "b");
+        state.space_mut(&bank).unwrap().policy.agent_access = Some(AgentAccess::Off);
+        let policy = AgentPolicy::default();
+        let error = hidden(&state, &policy, &serde_json::json!({ "space": "bank" })).expect("hidden");
+        assert_eq!(error.code, ErrorCode::NotFound);
+        assert_eq!(error.message, "no Space named bank");
+        assert!(hidden(&state, &policy, &serde_json::json!({ "space": state.spaces[0].id.clone() })).is_none());
+        assert!(hidden(&state, &policy, &serde_json::json!({ "space": "nowhere" })).is_none());
+        let disabled = AgentPolicy { enabled: false, ..AgentPolicy::default() };
+        assert!(hidden(&state, &disabled, &serde_json::json!({ "space": "bank" })).is_none());
     }
 }

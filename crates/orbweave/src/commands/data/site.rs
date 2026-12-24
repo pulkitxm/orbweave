@@ -1,6 +1,6 @@
-use orbweave_core::site_key;
+use orbweave_core::{State, site_key};
 use orbweave_platform::slices::data::SiteData;
-use orbweave_registry::{Effects, Example, Field, Permission, Shape};
+use orbweave_registry::{CommandSpec, Effects, Example, Field, Permission, Shape};
 use serde_json::{Map, Value, json};
 
 use super::{Spec, field, invalid, list, text};
@@ -137,6 +137,14 @@ fn clear_shape() -> Shape {
         Field::required("sites", "Sites whose data was removed", Shape::array(Shape::string())),
         Field::required("permissions", "Number of permission decisions forgotten", Shape::int_min(0)),
     ])
+}
+
+pub fn effective_permission(spec: &CommandSpec, state: &State, space: Option<&str>) -> Permission {
+    let ephemeral = space.and_then(|id| state.space(id)).is_some_and(|space| space.ephemeral);
+    match spec.id {
+        "site.data.clear" | "data.clear" if ephemeral => Permission::Manage,
+        _ => spec.permission,
+    }
 }
 
 pub fn parse_types(names: &[String]) -> Result<(Vec<SiteData>, bool), Failure> {
@@ -303,6 +311,20 @@ mod tests {
         assert_eq!(listed["midi"], "block");
         let text = permission_lines(&json!({ "permissions": listed }));
         assert!(text.contains("camera      allow"), "{text}");
+    }
+
+    #[test]
+    fn clearing_an_ephemeral_space_needs_no_approval() {
+        let mut state = State::default();
+        let scratch = state.add_space("scratch", "");
+        state.space_mut(&scratch).unwrap().ephemeral = true;
+        let home = state.spaces[0].id.clone();
+        for command in commands().into_iter().filter(|command| command.spec.id.ends_with("data.clear")) {
+            assert_eq!(effective_permission(&command.spec, &state, Some(&scratch)), Permission::Manage);
+            assert_eq!(effective_permission(&command.spec, &state, Some(&home)), Permission::Sensitive);
+        }
+        let reset = commands().into_iter().find(|command| command.spec.id == "site.permissions.reset").unwrap();
+        assert_eq!(effective_permission(&reset.spec, &state, Some(&scratch)), Permission::Admin);
     }
 
     #[test]

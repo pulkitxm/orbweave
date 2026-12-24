@@ -32,7 +32,7 @@ impl Job {
     }
 
     pub fn arguments(&self) -> Vec<String> {
-        vec!["backup".into(), "run".into(), "--target".into(), self.target.to_string()]
+        vec!["backup".into(), "run".into(), "--target".into(), self.target.to_string(), "--schedule".into(), self.name.clone()]
     }
 
     pub fn command_line(&self) -> Vec<String> {
@@ -298,7 +298,7 @@ pub(crate) mod tests {
         assert!(Job::new("Nightly", "/bin/x", Target::Local, schedule.clone()).is_err());
         assert!(Job::new("a b", "/bin/x", Target::Local, schedule.clone()).is_err());
         assert!(Job::new("ok-1", "relative/x", Target::Local, schedule.clone()).is_err());
-        assert_eq!(job("@daily").arguments(), vec!["backup", "run", "--target", "folder:/backups/50% off"]);
+        assert_eq!(job("@daily").arguments(), vec!["backup", "run", "--target", "folder:/backups/50% off", "--schedule", "nightly"]);
     }
 
     #[test]

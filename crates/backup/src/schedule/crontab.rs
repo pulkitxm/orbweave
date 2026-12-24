@@ -78,7 +78,9 @@ mod tests {
     #[test]
     fn job_line_escapes_percent_and_quotes_paths() {
         let line = job_line(&job("30 2 * * *"), &env());
-        assert!(line.starts_with("30 2 * * * '/Applications/Orb Weave/orbweave' backup run --target 'folder:/backups/50\\% off' >> "));
+        assert!(line.starts_with(
+            "30 2 * * * '/Applications/Orb Weave/orbweave' backup run --target 'folder:/backups/50\\% off' --schedule nightly >> "
+        ));
         assert!(line.ends_with(" 2>&1"));
     }
 
