@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Building a Tiny Browser Engine</title>
+<meta property="og:title" content="Building a Tiny Browser Engine">
+<link rel="canonical" href="https://blog.example/tiny-engine">
+<script type="application/ld+json">{"@type": "Article", "headline": "Building a Tiny Browser Engine"}</script>
+</head>
+<body>
+<nav class="site-nav"><a href="/">Home</a> <a href="/archive">Archive</a> <a href="/about">About</a></nav>
+<div class="layout">
+<aside class="sidebar"><p>Sidebar promo: subscribe to our newsletter for weekly tips and tricks.</p></aside>
+<article class="post">
+<h1>Building a Tiny Browser Engine</h1>
+<p class="byline">By Sam Writer, published in March</p>
+<p>A browser engine turns markup into pixels, and the first step is parsing. In this post we walk through a tokenizer, a tree builder, and a layout pass, keeping each stage small enough to read in one sitting.</p>
+<h2>Tokenizing</h2>
+<p>The tokenizer reads characters and emits tokens. It tracks state, handles <strong>attributes</strong>, and knows when a <em>raw text</em> element starts, so script bodies are left alone.</p>
+<ul>
+<li>Start tags and end tags</li>
+<li>Text runs, with <a href="/notes/whitespace">whitespace notes</a></li>
+<li>Comments and doctypes</li>
+</ul>
+<pre><code class="language-js">function next(state) {
+  return state.input[state.position++];
+}</code></pre>
+<h2>Layout</h2>
+<p>Layout assigns every box a position. Block boxes stack vertically, while inline boxes flow into lines, which is where most of the complexity hides in practice.</p>
+<blockquote><p>Make it work, then make it right, then make it fast.</p></blockquote>
+<table>
+<thead><tr><th>Stage</th><th>Lines of code</th></tr></thead>
+<tbody>
+<tr><td>Tokenizer</td><td>420</td></tr>
+<tr><td>Layout</td><td>910</td></tr>
+</tbody>
+</table>
+<ol>
+<li>Parse the document</li>
+<li>Compute styles</li>
+<li>Paint the boxes</li>
+</ol>
+<p>Read the <a href="https://specs.example/html">full specification</a> for every corner case, and keep the test suite close at hand while you build.</p>
+</article>
+</div>
+<section class="comments"><h3>Comments</h3><p>Great post, thanks for writing it up so clearly, I learned a lot from this one.</p></section>
+<footer><p>Copyright Example Blog</p></footer>
+</body>
+</html>
