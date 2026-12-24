@@ -85,7 +85,7 @@ jobs:
           node-version: 24
       - uses: astral-sh/setup-uv@v6
       - name: node tests
-        run: node --test packaging/test/ packages/npm/test/
+        run: node --test "packaging/test/*.test.mjs" "packages/npm/test/*.test.mjs"
       - name: python tests
         run: uv run --no-project --python 3.12 python -m unittest discover -s packages/pypi/tests -v
       - name: shellcheck and desktop files
@@ -205,7 +205,7 @@ jobs:
           $receipt = Get-Content -Raw (Join-Path $dir "install.json") | ConvertFrom-Json
           if ($receipt.layout -ne "msi" -or $receipt.channel -ne $env:ORBWEAVE_CHANNEL) { throw "bad receipt" }
           $path = [Environment]::GetEnvironmentVariable("Path", "User")
-          if (-not ($path.Split(";") -contains $dir)) { throw "the MSI did not add $dir to the user PATH" }
+          if (-not ($path.Split(";") | ForEach-Object { $_.TrimEnd("\") } | Where-Object { $_ -ieq $dir })) { throw "the MSI did not add $dir to the user PATH: $path" }
           if (-not (Test-Path (Join-Path ([Environment]::GetFolderPath("Programs")) "Orbweave.lnk"))) { throw "no Start menu shortcut" }
           $p = Start-Process msiexec.exe -ArgumentList "/x `"$msi`" /qn /norestart" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "msiexec uninstall exited $($p.ExitCode)" }

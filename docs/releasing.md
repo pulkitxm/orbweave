@@ -122,7 +122,7 @@ On Linux arm64 use `linux-arm64.tar.gz`; on Windows use `windows-x64.zip` or `wi
 Run the local ones with:
 
 ```sh
-node --test packaging/test/ packages/npm/test/
+node --test "packaging/test/*.test.mjs" "packages/npm/test/*.test.mjs"
 python3 -m unittest discover -s packages/pypi/tests
 shellcheck -s sh site/static/install.sh packaging/scripts/*.sh
 actionlint
