@@ -258,7 +258,7 @@ Pure function `policy::decide(&Payload, &Local) -> Decision`, in this order:
 - `interval` is 5 hours, each wait multiplied by a random factor in `[0.9, 1.1]`. Timers use wall-clock deadlines and are re-evaluated on wake from sleep.
 - Failure backoff: `min(15 min * 2^(failures - 1), 5 h)`, same jitter, reset on success.
 - `Retry-After` on 429 or 503: background checks wait `max(backoff, min(retry_after, 86400 s))`.
-- Metered or constrained network, as reported by the OS: background checks and downloads are skipped and retried at the next interval. `orbweave_sys::netcost::metered() -> Option<bool>`: macOS `nw_path_monitor` (`nw_path_is_expensive` or `nw_path_is_constrained`), Windows `NetworkInformation::GetInternetConnectionProfile().GetConnectionCost()` (not `Unrestricted`, or roaming, or over the data limit), Linux `g_network_monitor_get_network_metered`. `None` means unknown and counts as not metered.
+- Metered or constrained network, as reported by the OS: background checks and downloads are skipped and retried at the next interval. `orbweave_sys::netcost::metered() -> Option<bool>`: macOS `nw_path_monitor` (`nw_path_is_expensive` or `nw_path_is_constrained`), Windows `INetworkCostManager::GetCost` (not `NLM_CONNECTION_COST_UNRESTRICTED`, or roaming, or over the data limit), Linux `g_network_monitor_get_network_metered`. `None` means unknown and counts as not metered.
 - Automatic updates off: no background checks or downloads at all.
 - Manual checks (UI, CLI, MCP, menu) run any time: they ignore the schedule, metered state, `Retry-After` (a 429 is reported to the caller) and the rollout bucket. They still obey `rollout_percent == 0`.
 - With automatic updates on, an `available` result starts the download at once, unless metered.
@@ -398,10 +398,10 @@ All are registry commands with CLI, MCP and UI surfaces, `when_to_use` lines and
 | `update.status` | `orbweave update status` | `update_status` | Read | none | Status |
 | `update.check` | `orbweave update check` | `update_check` | Read | none (always manual) | Status after the check |
 | `update.download` | `orbweave update download` | `update_download` | Manage | `wait: bool = false` | Status (`downloading`, or `ready` when `wait`) |
-| `update.apply` | `orbweave update apply [--force] [--no-relaunch]` | `update_apply` | Admin | `force: bool = false`, `relaunch: bool = true` | `{ "applying": true, "to_version": "..." }` |
+| `update.apply` | `orbweave update apply [--force] [--no-relaunch]` | `update_apply` | Admin | `force: bool = false`, `relaunch: bool = true` | `{ "applying": true, "to_version": "...", "relaunched": true }` |
 | `update.rollback` | `orbweave update rollback` | `update_rollback` | Admin | none | `{ "rolling_back": true, "to_version": "..." }` |
-| `update.settings.get` | `orbweave update settings` | `update_settings_get` | Manage | none | `{ "channel": "stable", "automatic": true }` |
-| `update.settings.set` | `orbweave update settings set [--channel <c>] [--automatic <bool>]` | `update_settings_set` | Manage | `channel?: enum`, `automatic?: bool` | the new settings |
+| `update.settings.get` | `orbweave update settings get` | `update_settings_get` | Manage | none | `{ "channel": "stable", "automatic": true }` |
+| `update.settings.set` | `orbweave update settings set [--channel <c>] [--automatic \| --no-automatic]` | `update_settings_set` | Manage | `channel?: enum`, `automatic?: bool` | the new settings |
 
 Status shape:
 
@@ -418,7 +418,8 @@ Status shape:
   "progress": null,
   "ready_since": "2026-12-24T11:02:00Z",
   "blocked_reason": null,
-  "error": null
+  "error": null,
+  "outdated": false
 }
 ```
 
@@ -456,7 +457,7 @@ Same style as today: raw `#[link]` blocks and Linux `dlopen` through `dylib.rs`.
 |---|---|---|
 | `https` | `get(&Request, max_body) -> Result<Response, HttpsError>`; `download(&Request, dest, &mut progress, &AtomicBool cancel) -> Result<Downloaded, HttpsError>`; `Request { url, headers, timeout, if_none_match, range_from, if_range }`; `Response { status, headers, body, final_url }` | macOS `NSURLSession` with `ephemeralSessionConfiguration`, completion handlers bridged to a std channel, redirect delegate refusing non-https; Windows WinHTTP sync mode, `WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY`, TLS 1.2 and 1.3, HTTP/2, default redirect policy; Linux `libsoup-3.0.so.0` dlopened, `soup_session_send` plus `g_input_stream_read`, content decoder disabled for downloads, a `GCancellable` for the deadline |
 | `sign` | `verify_p256` of section 3.5 | `apple.rs`, `cng.rs`, `gcrypt.rs`, `openssl.rs` |
-| `hash` | `Sha256` streaming hasher (`new`, `update`, `finish`) beside the existing `sha256` | `CC_SHA256_Init/Update/Final`, `BCryptCreateHash/HashData/FinishHash`, `gcry_md_open/write/read` |
+| `hash` | `Sha256` streaming hasher (`new`, `update`, `finish`) beside the existing `sha256` | `CC_SHA256_Init/Update/Final`, `BCryptCreateHash/HashData/FinishHash`, GLib `g_checksum_new/update/get_digest` |
 | `codesign` | `verify_same_signer(path, expected: Option<&str>) -> Result<Signer, CodeSignError>`; `own_signer() -> Option<Signer>` | macOS SecStaticCode and SecCode; Windows WinTrust and Crypt32; Linux returns `Unsupported` |
 | `netcost` | `metered() -> Option<bool>` | section 5.2 |
 | `fsx` | `swap(a, b)` (`renamex_np` `RENAME_SWAP`), `replace(src, dst)`, `strip_quarantine(path)`, `is_read_only(path)` | per OS |
