@@ -174,8 +174,9 @@ pub fn detect(probe: &dyn Probe) -> Install {
     let exe_path = probe.exe();
     let exe = norm(&exe_path, os);
     let home = probe.home();
-    if let Some(source) = probe.build_source().filter(|s| !s.is_empty() && s != "direct") {
-        return managed(&source, probe);
+    let built_as = probe.build_source().filter(|s| !s.is_empty() && s != "direct");
+    if let Some(source) = built_as.as_deref().filter(|s| *s != "source") {
+        return managed(source, probe);
     }
     if os == Os::Linux
         && (probe.exists(Path::new("/.dockerenv")) || probe.exists(Path::new("/run/.containerenv")) || probe.env("container").is_some())
@@ -194,6 +195,9 @@ pub fn detect(probe: &dyn Probe) -> Install {
     if exe.contains("/Cellar/orbweave/") {
         return managed("brew", probe);
     }
+    if exe.contains("/Caskroom/orbweave/") {
+        return managed("brew-cask", probe);
+    }
     if os == Os::Macos
         && let Some(bundle) = app_bundle(&exe_path)
         && bundle.parent() == Some(Path::new("/Applications"))
@@ -205,12 +209,12 @@ pub fn detect(probe: &dyn Probe) -> Install {
     if under(&exe, &mise.join("installs").join("orbweave"), os) {
         return managed("mise", probe);
     }
-    if exe.contains("/node_modules/") {
+    if exe.contains("/node_modules/") || exe.contains("/orbweave/npm/") {
         return managed("npm", probe);
     }
     let dir = exe_path.parent().map(Path::to_path_buf).unwrap_or_default();
     let above = dir.parent().map(Path::to_path_buf).unwrap_or_default();
-    if probe.exists(&above.join("pyvenv.cfg")) || exe.contains("/uv/tools/") {
+    if probe.exists(&above.join("pyvenv.cfg")) || exe.contains("/uv/tools/") || exe.contains("/orbweave/pypi/") {
         return managed("pypi", probe);
     }
     if dir.file_name().is_some_and(|n| n == "bin") && probe.exists(&above.join(".crates2.json")) {
@@ -247,7 +251,7 @@ pub fn detect(probe: &dyn Probe) -> Install {
     {
         return self_updating("direct", layout, exe_path, channel, probe);
     }
-    managed("unknown", probe)
+    managed(if built_as.is_some() { "source" } else { "unknown" }, probe)
 }
 
 pub struct SystemProbe {
@@ -417,6 +421,23 @@ mod tests {
     }
 
     #[test]
+    fn source_builds_installed_by_a_package_manager_name_that_manager() {
+        let cargo = Fake::new(Os::Linux, "/home/me/.cargo/bin/orbweave").file("/home/me/.cargo/.crates2.json").built_as("source");
+        check(cargo, "cargo", false, Some("cargo install orbweave --locked"));
+        let nix = Fake::new(Os::Macos, "/nix/store/abc-orbweave-0.4.2/bin/orbweave").built_as("source");
+        check(nix, "nix", false, Some("nix profile upgrade orbweave"));
+        let apt =
+            Fake::new(Os::Linux, "/usr/bin/orbweave").content("/var/lib/dpkg/info/orbweave.list", "/usr/bin/orbweave\n").built_as("source");
+        check(apt, "apt", false, Some("sudo apt install --only-upgrade orbweave"));
+        check(
+            Fake::new(Os::Linux, "/srv/orbweave/target/release/orbweave").built_as("source"),
+            "source",
+            false,
+            Some("git pull && cargo build --release"),
+        );
+    }
+
+    #[test]
     fn row_2_containers() {
         let docker = Some("docker pull ghcr.io/pulkitxm/orbweave:latest");
         check(Fake::new(Os::Linux, "/usr/local/bin/orbweave").file("/.dockerenv"), "docker", false, docker);
@@ -479,6 +500,16 @@ mod tests {
     }
 
     #[test]
+    fn a_linux_cask_binary_updates_through_brew() {
+        check(
+            Fake::new(Os::Linux, "/home/linuxbrew/.linuxbrew/Caskroom/orbweave/0.4.2/orbweave-0.4.2-linux-x64/bin/orbweave"),
+            "brew-cask",
+            false,
+            Some("brew upgrade --cask orbweave"),
+        );
+    }
+
+    #[test]
     fn row_8_mise() {
         check(
             Fake::new(Os::Linux, "/home/me/.local/share/mise/installs/orbweave/0.4.2/bin/orbweave"),
@@ -504,6 +535,8 @@ mod tests {
             false,
             npm,
         );
+        check(Fake::new(Os::Macos, "/Users/me/Library/Caches/orbweave/npm/0.4.2/orbweave"), "npm", false, npm);
+        check(Fake::new(Os::Windows, "C:\\Users\\me\\AppData\\Local\\orbweave\\npm\\0.4.2\\orbweave.exe"), "npm", false, npm);
     }
 
     #[test]
@@ -520,6 +553,7 @@ mod tests {
             false,
             Some("uv tool upgrade orbweave"),
         );
+        check(Fake::new(Os::Linux, "/home/me/.cache/orbweave/pypi/orbweave-0.4.2"), "pypi", false, Some("uv tool upgrade orbweave"));
     }
 
     #[test]
