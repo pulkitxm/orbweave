@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::manifest::{Artifact, Kind};
-use crate::state::{ErrorInfo, Store};
+use crate::state::{ErrorInfo, Staged, Store};
 use crate::time::Timestamp;
 
 pub mod linux;
@@ -97,6 +97,7 @@ pub fn stage(
     store: &Store,
     build: u64,
 ) -> Result<PathBuf, ErrorInfo> {
+    crate::download::verify_file(downloaded, artifact)?;
     let staging = staging_path(kind, installed, store, build);
     remove_path(&staging).map_err(|e| apply_failed("could not clear the staging slot", e))?;
     if let Some(parent) = staging.parent() {
@@ -126,8 +127,35 @@ pub fn stage(
             linux::make_executable(&staging).map_err(|e| apply_failed("could not mark the new build executable", e))?;
         }
     }
-    let _ = artifact;
     Ok(staging)
+}
+
+pub fn reverify(staged: &Staged) -> Result<(), ErrorInfo> {
+    if std::fs::symlink_metadata(&staged.path).is_err() {
+        return Err(apply_failed("the staged build", "it is no longer on disk"));
+    }
+    match staged.kind {
+        Kind::AppZip => {
+            #[cfg(target_os = "macos")]
+            {
+                orbweave_sys::codesign::verify_same_signer(&staged.path, staged.signer.as_deref())
+                    .map(|_| ())
+                    .map_err(|e| ErrorInfo::new("code_signature", e.to_string()))
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                Err(apply_failed("app bundles", "only macOS installs app bundles"))
+            }
+        }
+        Kind::Exe | Kind::Msi | Kind::Bin => {
+            let digest = orbweave_sys::hash::sha256_file(&staged.path)
+                .map_err(|e| ErrorInfo::new("hash_mismatch", format!("could not hash the staged build: {e}")))?;
+            if orbweave_sys::hash::hex(&digest) != staged.sha256 {
+                return Err(ErrorInfo::new("hash_mismatch", "the staged build changed after it was verified"));
+            }
+            Ok(())
+        }
+    }
 }
 
 pub fn move_or_copy(from: &Path, to: &Path) -> Result<(), ErrorInfo> {
@@ -371,6 +399,45 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_changed_download_is_refused_before_the_ready_slot_is_touched() {
+        let dir = temp("restage");
+        let store = Store::new(dir.join("state"));
+        let installed = dir.join("orbweave");
+        std::fs::write(&installed, b"old build").unwrap();
+        let ready = dir.join(".orbweave.new");
+        std::fs::write(&ready, b"ready build").unwrap();
+        let download = dir.join("43.bin");
+        std::fs::write(&download, b"other build").unwrap();
+        let error = stage(Kind::Bin, &download, &artifact(Kind::Bin, b"newer build"), &installed, &store, 43).unwrap_err();
+        assert_eq!(error.code, "hash_mismatch");
+        assert_eq!(std::fs::read(&ready).unwrap(), b"ready build");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn reverify_catches_a_staged_build_that_changed_or_vanished() {
+        let dir = temp("reverify");
+        let path = dir.join(".orbweave.new");
+        std::fs::write(&path, b"verified build").unwrap();
+        let mut staged = crate::state::Staged {
+            build: 42,
+            version: "0.4.2".into(),
+            kind: Kind::Bin,
+            path: path.clone(),
+            ready_since: Timestamp(0),
+            sha256: orbweave_sys::hash::hex(&orbweave_sys::sha256(b"verified build")),
+            signer: None,
+        };
+        assert_eq!(reverify(&staged), Ok(()));
+        std::fs::write(&path, b"replaced build").unwrap();
+        assert_eq!(reverify(&staged).unwrap_err().code, "hash_mismatch");
+        staged.path = dir.join("gone");
+        assert_eq!(reverify(&staged).unwrap_err().code, "apply_failed");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn an_exe_is_swapped_by_renaming_the_running_file_aside() {
         let dir = temp("exe");
@@ -480,6 +547,8 @@ mod tests {
             kind: Kind::Bin,
             path: dir.join(".orbweave.new"),
             ready_since: Timestamp(0),
+            sha256: String::new(),
+            signer: None,
         });
         store.save(&state).unwrap();
         write_transaction(&store, &t).unwrap();
@@ -551,6 +620,21 @@ mod tests {
         restore(Kind::AppZip, &installed, &previous).unwrap();
         assert!(plist(&installed).contains("0.4.1"));
         assert!(!previous.exists());
+
+        let staging = stage(Kind::AppZip, &zip, &artifact(Kind::AppZip, &bytes), &installed, &store, 42).unwrap();
+        let staged = crate::state::Staged {
+            build: 42,
+            version: "0.4.2".into(),
+            kind: Kind::AppZip,
+            path: staging.clone(),
+            ready_since: Timestamp(0),
+            sha256: String::new(),
+            signer: None,
+        };
+        assert_eq!(reverify(&staged), Ok(()));
+        std::fs::write(staging.join("Contents").join("MacOS").join("orbweave"), b"#!/bin/sh\n").unwrap();
+        assert_eq!(reverify(&staged).unwrap_err().code, "code_signature");
+        remove_path(&staging).unwrap();
 
         let tampered_root = dir.join("tampered");
         std::fs::create_dir_all(&tampered_root).unwrap();

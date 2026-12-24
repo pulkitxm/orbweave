@@ -355,6 +355,7 @@ impl Core {
         let path = match result {
             Ok(path) => path,
             Err(error) => {
+                self.drop_missing_staged();
                 let _ = self.machine.apply(Event::Failed(error));
                 return self.status();
             }
@@ -380,16 +381,33 @@ impl Core {
                 {
                     let _ = apply::remove_path(&old.path);
                 }
-                let staged = Staged { build: offer.build, version: offer.version.clone(), kind, path: staging, ready_since: self.now() };
+                let staged = Staged {
+                    build: offer.build,
+                    version: offer.version.clone(),
+                    kind,
+                    path: staging,
+                    ready_since: self.now(),
+                    sha256: artifact.sha256.clone(),
+                    signer: artifact.signer.clone(),
+                };
                 self.persisted.staged = Some(staged.clone());
                 let _ = self.machine.apply(Event::Staged(staged));
                 let _ = self.save();
             }
             Err(error) => {
+                self.drop_missing_staged();
                 let _ = self.machine.apply(Event::Failed(error));
             }
         }
         self.status()
+    }
+
+    fn drop_missing_staged(&mut self) {
+        if self.persisted.staged.as_ref().is_some_and(|s| std::fs::symlink_metadata(&s.path).is_err()) {
+            self.persisted.staged = None;
+            self.machine.staged = None;
+            let _ = self.save();
+        }
     }
 
     pub fn apply(&mut self, force: bool, busy: bool, relaunch: bool) -> Result<Applied, ErrorInfo> {
@@ -405,6 +423,14 @@ impl Core {
         let staged = self.machine.staged.clone().ok_or_else(|| ErrorInfo::new("apply_failed", "no verified build is staged"))?;
         let installed =
             self.config.install.installed_path.clone().ok_or_else(|| ErrorInfo::new("managed", "the install location is unknown"))?;
+        if let Err(error) = apply::reverify(&staged) {
+            let _ = apply::remove_path(&staged.path);
+            self.persisted.staged = None;
+            self.machine.staged = None;
+            let _ = self.machine.apply(Event::Failed(error.clone()));
+            let _ = self.save();
+            return Err(error);
+        }
         self.machine.apply(Event::ApplyStarted).map_err(|e| ErrorInfo::new("busy", e.to_string()))?;
         let previous = apply::previous_path(staged.kind, &installed, &self.config.store);
         let transaction = Transaction {

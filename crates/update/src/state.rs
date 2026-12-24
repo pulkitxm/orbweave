@@ -159,6 +159,10 @@ pub struct Staged {
     pub kind: Kind,
     pub path: PathBuf,
     pub ready_since: Timestamp,
+    #[serde(default)]
+    pub sha256: String,
+    #[serde(default)]
+    pub signer: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -533,7 +537,15 @@ mod tests {
     }
 
     fn staged(build: u64) -> Staged {
-        Staged { build, version: format!("0.4.{build}"), kind: Kind::Bin, path: PathBuf::from("/tmp/x"), ready_since: Timestamp(5) }
+        Staged {
+            build,
+            version: format!("0.4.{build}"),
+            kind: Kind::Bin,
+            path: PathBuf::from("/tmp/x"),
+            ready_since: Timestamp(5),
+            sha256: String::new(),
+            signer: None,
+        }
     }
 
     fn available(build: u64) -> Event {

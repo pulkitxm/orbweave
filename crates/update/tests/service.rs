@@ -384,3 +384,42 @@ fn a_required_build_is_flagged() {
     let offer = core.check(CheckKind::Background).available.unwrap();
     assert!(offer.required && !offer.critical);
 }
+
+#[test]
+fn a_staged_build_changed_after_verification_is_never_applied() {
+    let world = World::new("tamper");
+    let mut core = world.core();
+    core.check(CheckKind::Manual);
+    assert_eq!(world.download(&mut core).state, Phase::Ready);
+    let previous = world.installed.with_file_name(".orbweave.previous");
+    std::fs::write(&previous, b"rollback copy").unwrap();
+    std::fs::write(world.installed.with_file_name(".orbweave.new"), b"swapped in later").unwrap();
+    let error = core.apply(false, false, false).unwrap_err();
+    assert_eq!(error.code, "hash_mismatch");
+    assert_eq!(read(&world.installed), b"build 41");
+    assert_eq!(read(&previous), b"rollback copy");
+    assert!(orbweave_update::apply::read_transaction(&world.store()).is_none());
+    assert_eq!(core.persisted.staged, None);
+    assert_eq!(core.status().state, Phase::Error);
+    assert_eq!(world.store().load().staged, None);
+}
+
+#[test]
+fn a_ready_build_whose_slot_vanished_is_dropped_when_the_next_download_fails() {
+    let world = World::new("vanished");
+    let mut core = world.core();
+    core.check(CheckKind::Manual);
+    world.download(&mut core);
+    std::fs::remove_file(world.installed.with_file_name(".orbweave.new")).unwrap();
+    world.manifest(Channel::Stable, "newer.json", "\"s2\"");
+    world.transport.serve(
+        "https://github.com/pulkitxm/orbweave/releases/download/v0.4.4/orbweave-0.4.4-linux-x64.bin",
+        Served::ok(b"not the signed bytes".to_vec()),
+    );
+    assert_eq!(core.check(CheckKind::Manual).available.unwrap().build, 44);
+    let status = world.download(&mut core);
+    assert_eq!(status.error.unwrap().code, "size_mismatch");
+    assert_eq!(status.ready_since, None);
+    assert_eq!(core.persisted.staged, None);
+    assert_eq!(core.apply(true, false, false).unwrap_err().code, "apply_failed");
+}
