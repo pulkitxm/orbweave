@@ -1,6 +1,8 @@
 pub mod cli;
 pub mod command;
+pub mod docs;
 pub mod mcp;
+pub mod parity;
 pub mod registry;
 pub mod shape;
 pub mod text;
