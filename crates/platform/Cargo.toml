@@ -117,6 +117,16 @@ name = "macos_webview"
 path = "tests/macos_webview.rs"
 harness = false
 
+[[test]]
+name = "linux_webview"
+path = "tests/linux_webview.rs"
+harness = false
+
+[[test]]
+name = "linux_hidden_host"
+path = "tests/linux_hidden_host.rs"
+harness = false
+
 [[example]]
 name = "shell"
 path = "examples/shell.rs"
