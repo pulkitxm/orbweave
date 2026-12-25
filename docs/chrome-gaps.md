@@ -26,7 +26,7 @@ This list compares orbweave with the features people use in Chrome. Every gap is
 | Session restore | Built | `general.restore_session`, `tabs.lazy_restore` |
 | Right-click menu | Built | Drawn by orbweave from registry commands; `general.system_context_menu` brings back the system menu |
 | Themes | Built | Light and dark, Space colors and accents (`space.set`) |
-| New tab page | Partial | `general.new_tab_url` sets it; a built-in start page is planned |
+| New tab page | Built | `orbweave://start`: search, favorites, unread reading list and recently closed tabs of the Space; `general.new_tab_url` replaces it |
 
 ## Bookmarks, history and downloads
 
@@ -50,7 +50,7 @@ This list compares orbweave with the features people use in Chrome. Every gap is
 | Copy link, copy as Markdown | Built | `tab.copy.url`, `tab.copy.markdown` |
 | PDF viewer | Engine | WebKit shows PDFs in the tab |
 | Picture in picture | Engine, unverified | WebKit video picture in picture |
-| Spell check | Engine, unverified | WebKit checks editable fields; a setting is planned |
+| Spell check | Built | `general.spell_check`, on by default. Linux uses the dictionary of your locale and is tested; macOS uses the system spell checker and is unverified. Windows planned |
 | Translate | Planned | On-device translation through the OS translation framework |
 | Reader mode | Built | `tab.reader`, Cmd+Opt+R or the right-click menu: the article alone in a clean column |
 | Extensions | Out of scope | OS engines cannot run Chrome extensions. Boosts (`boost.*`) cover per-site CSS and JavaScript, Shields cover blockers, and agents cover automation |
@@ -70,13 +70,15 @@ This list compares orbweave with the features people use in Chrome. Every gap is
 | Clear browsing data | Built | `data.clear`, `site.data.clear`, `privacy.clear_history_on_exit`. Website data on macOS and Linux; Windows planned |
 | Site settings and permissions | Built | `site.permissions`, `site.permissions.reset`, `permission.respond` |
 | HTTPS upgrades | Built | `privacy.https_upgrade` |
-| Ad and tracker blocking | Built | Shields with EasyList and EasyPrivacy, per-site control (`shields.*`), which Chrome does not offer. macOS and Linux; Windows planned |
+| Ad and tracker blocking | Built | Shields with EasyList and EasyPrivacy, per-site control (`shields.*`), which Chrome does not offer. macOS and Linux; Windows planned. There is no count of blocked requests per tab: neither WKWebView nor WebKitGTK reports what a content rule list blocked through public API, and orbweave does not estimate it |
 | Link tracking removal, Global Privacy Control, fingerprinting protection | Built | `privacy.clean_links`, `privacy.global_privacy_control`, `privacy.fingerprint_protection`. macOS and Linux; Windows planned. On Linux, link cleaning covers opened addresses and clicked links, not redirects or addresses set by a page's script |
-| Third-party cookie blocking | Engine, unverified | WebKit Intelligent Tracking Prevention, turned on by orbweave on Linux; a setting is planned |
-| Safe Browsing warnings | Engine, unverified | WebKit fraudulent website warnings; Windows and Linux planned |
+| Bounce tracking | Built | Part of `privacy.clean_links`: an address of a known tracking redirector that carries its destination opens the destination directly. A short in-house list, http and https destinations only, with the same Linux limits as link cleaning |
+| Referrer trimming | Built | `privacy.trim_referrer`: other sites see only the origin, even when a page asks for more. macOS and Linux; Windows planned |
+| Third-party cookie blocking | Built | WebKit Intelligent Tracking Prevention. `privacy.block_third_party_cookies` switches it on Linux. On macOS it is always on: WebKit has no public switch, so the setting has no effect there and `shields.status` reports `fixed_on` |
+| Safe Browsing warnings | Engine, unverified | `privacy.safe_browsing` controls WebKit fraudulent website warnings on macOS. WebKitGTK has no such service, so `shields.status` reports `unsupported` on Linux; Windows planned |
 | Password manager | Built | Passwords live in the OS keychain; save offers, filling on sign-in forms, a Passwords section in settings, CSV import and export (`vault.*`) |
 | Passkeys | Partial | `passkey.agent` for agents; signing in to sites with passkeys needs Apple's browser passkey entitlement, which is planned |
-| Address and card autofill | Planned | Agent fill profiles (`profile.set`, `form.fill`) exist; autofill for people is planned |
+| Address and card autofill | Built | Fill profiles and saved cards are offered on address and payment forms; card numbers live in the OS keychain, and an Addresses and cards section in settings manages both (`profile.*`, `card.*`). Payment fields inside frames from another site are not filled |
 
 ## Sync and accounts
 
@@ -92,6 +94,6 @@ This list compares orbweave with the features people use in Chrome. Every gap is
 | Chrome feature | Status | orbweave |
 |---|---|---|
 | DevTools | Built | The engine's Web Inspector (`devtools.open`, `devtools.console`). macOS and Linux; Windows planned. On Linux the console command opens the inspector without switching to its Console tab |
-| Task manager | Partial | `perf.metrics` per tab; a task manager page is planned |
+| Task manager | Built | `orbweave://tasks` (`tasks.show`): every open tab with its Space, state, Sleep and Close. Memory and CPU come from each page's process on macOS; Windows and Linux do not report them yet, so the columns stay hidden there |
 | Accessibility checks | Built | `a11y.audit` |
 | Automatic updates | Built | `update.*`, signed packages from the update service |

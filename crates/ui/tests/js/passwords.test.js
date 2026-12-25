@@ -1,10 +1,10 @@
 (function () {
   'use strict';
-  load('tests/js/dom.js');
+  load('tests/js/settings-page.js');
 
   const S = globalThis.OrbSettingsModel;
   const SECRET = 'orb-weaver-7';
-  const NAMES = ['document', 'orbweave', 'OrbIcons', 'location', 'addEventListener', 'setTimeout', 'clearTimeout'];
+  const withPage = globalThis.settingsPage('section-passwords', SECRET, { 'vault.reveal': () => ({ password: SECRET }) });
 
   function entry(id, origin, username, used) {
     return { id, origin, username, totp: false, last_used_ms: used == null ? null : used };
@@ -14,91 +14,11 @@
     return Array.from({ length: count }, (_, n) => entry('c' + n, 'https://site' + n + '.test', 'ada'));
   }
 
-  function withPage(pageSettings, body) {
-    const before = NAMES.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
-    const calls = [];
-    const timers = new Map();
-    const replies = {
-      'shortcuts.list': () => ({ shortcuts: [] }),
-      'vault.reveal': () => ({ password: SECRET }),
-      'clipboard.copy': (args) => ({ text: args.text }),
-    };
-    const windowEvents = {};
-    let onState = null;
-    let nextTimer = 1;
-    const doc = globalThis.FakeDom.createDocument();
-    const fakes = {
-      document: doc,
-      OrbIcons: { install() {} },
-      location: { hash: '' },
-      addEventListener: (type, handler) => (windowEvents[type] = handler),
-      setTimeout: (run, ms) => {
-        timers.set(nextTimer, { run, ms });
-        return nextTimer++;
-      },
-      clearTimeout: (id) => timers.delete(id),
-      orbweave: {
-        invoke: (command, args) => {
-          calls.push({ command, args });
-          return new Promise((resolve, reject) => {
-            const reply = (replies[command] || (() => ({})))(args);
-            if (reply && reply.wait) reply.wait(resolve, reject);
-            else if (reply && reply.error) reject({ message: reply.error });
-            else resolve(reply);
-          });
-        },
-        on: (type, handler) => (onState = handler),
-        send() {},
-      },
-    };
-    for (const name of NAMES) Object.defineProperty(globalThis, name, { value: fakes[name], configurable: true, writable: true });
-    const page = {
-      doc,
-      calls,
-      timers,
-      replies,
-      windowEvents,
-      settings: (next) => {
-        onState({ state: { settings: { page: next } } });
-        drainMicrotasks();
-      },
-      section: () => doc.getElementById('section-passwords'),
-      find: (label) => page.section().all((node) => node.attributes['aria-label'] === label)[0],
-      by: (name) => page.section().all((node) => node.className.split(' ').includes(name)),
-      click: (label) => {
-        const node = page.find(label);
-        ok(node, 'no control named ' + label);
-        node.focus();
-        node.fire('click');
-        drainMicrotasks();
-      },
-      press: (text) => {
-        const node = page.section().all((n) => n.tagName === 'button' && n.textContent === text)[0];
-        ok(node, 'no button ' + text);
-        node.fire('click');
-        drainMicrotasks();
-      },
-      add: (site, username, password) => {
-        page.find('Site').value = site;
-        page.find('User name').value = username;
-        page.find('Password').value = password;
-        page.find('Add login').fire('submit');
-        drainMicrotasks();
-      },
-      sent: (command) => calls.filter((call) => call.command === command).map((call) => call.args),
-      leaks: () => (doc.dump() + doc.body.dump() + JSON.stringify(globalThis.OrbSettingsPage.view.settings)).includes(SECRET),
-    };
-    try {
-      load('assets/settings.js');
-      page.settings(pageSettings);
-      body(page);
-    } finally {
-      for (const [name, descriptor] of before) {
-        if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-        else delete globalThis[name];
-      }
-      delete globalThis.OrbSettingsPage;
-    }
+  function addLogin(page, site, username, password) {
+    page.find('Site').value = site;
+    page.find('User name').value = username;
+    page.find('Password').value = password;
+    page.submit('Add login');
   }
 
   const ADA = entry('c1', 'https://example.com', 'ada');
@@ -189,7 +109,7 @@
       page.click(SHOW);
       const focused = page.doc.activeElement;
       page.settings({ vault: [entry('c2', 'https://a.test', 'grace'), ADA] });
-      eq(page.by('login').length, 2);
+      eq(page.by('saved-login').length, 2);
       ok(page.leaks());
       ok(page.doc.activeElement === focused);
       page.settings({ vault: [entry('c2', 'https://a.test', 'grace')] });
@@ -232,7 +152,7 @@
       page.click('Show for ada on site3.test');
       search.value = 'site4';
       search.fire('input');
-      eq(page.by('login').length, 1);
+      eq(page.by('saved-login').length, 1);
       eq(page.leaks(), false);
       search.value = 'nowhere';
       search.fire('input');
@@ -243,12 +163,12 @@
   test('a login is added once it has a site and a password', () => {
     withPage({ vault: [] }, (page) => {
       page.replies['vault.save'] = () => ({ status: 'added' });
-      page.add('', 'ada', SECRET);
+      addLogin(page, '', 'ada', SECRET);
       eq(page.find('Site').attributes['aria-invalid'], 'true');
-      page.add('example.com', 'ada', '');
+      addLogin(page, 'example.com', 'ada', '');
       eq(page.find('Password').attributes['aria-invalid'], 'true');
       eq(page.sent('vault.save'), []);
-      page.add(' example.com ', ' ada ', SECRET);
+      addLogin(page, ' example.com ', ' ada ', SECRET);
       eq(page.sent('vault.save'), [{ origin: 'example.com', username: 'ada', password: SECRET }]);
       eq([page.find('Password').value, page.leaks()], ['', false]);
       ok(page.section().textContent.includes('Login added'));

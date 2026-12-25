@@ -9,8 +9,8 @@ use super::ffi_env::{
     g_variant_new_array, g_variant_new_int32, g_variant_new_uint32, webkit_settings_set_enable_javascript_markup,
     webkit_web_view_get_settings,
 };
-use super::{UNSUPPORTED, cookies, download, filters, webview};
-use crate::slices::env::{CookieKey, NativeEmulation, Overlay, RecorderOptions, RecordingSummary};
+use super::{cookies, download, filters, webview};
+use crate::slices::env::{CookieKey, NativeEmulation};
 use crate::types::{Reply, Store, UserScript, WebViewId};
 
 const SESSION_BUS: c_int = 2;
@@ -80,6 +80,12 @@ impl super::App {
         filters::apply(webview, lists, reply);
     }
 
+    pub fn env_protect(&mut self, webview: WebViewId) {
+        if let Some(session) = filters::session(webview) {
+            webview::protect(session);
+        }
+    }
+
     pub fn env_emulate(&mut self, webview: WebViewId, emulation: &NativeEmulation) -> Vec<&'static str> {
         let Some(view) = self.view(webview) else {
             return vec!["tab"];
@@ -128,33 +134,6 @@ impl super::App {
     pub fn env_delete_cookies(&mut self, store: Store, keys: Vec<CookieKey>, reply: Reply<usize>) {
         let session = self.session(store);
         cookies::delete(unsafe { webkit_network_session_get_cookie_manager(session) }, keys, reply);
-    }
-
-    pub fn env_jpeg(&mut self, _webview: WebViewId, _max_width: u32, _quality: f64, reply: Reply<Vec<u8>>) {
-        reply(self, Err(UNSUPPORTED.to_string()));
-    }
-
-    pub fn env_record_start(&mut self, options: RecorderOptions) -> Result<u32, String> {
-        drop(options);
-        Err(UNSUPPORTED.to_string())
-    }
-
-    pub fn env_record_frame(
-        &mut self,
-        _id: u32,
-        _webview: WebViewId,
-        overlay: Overlay,
-        _pts_ms: u64,
-        _skip_unchanged: bool,
-        reply: Reply<bool>,
-    ) {
-        drop(overlay);
-        reply(self, Err(UNSUPPORTED.to_string()));
-    }
-
-    pub fn env_record_finish(&mut self, _id: u32, poster: Option<PathBuf>, reply: Reply<RecordingSummary>) {
-        drop(poster);
-        reply(self, Err(UNSUPPORTED.to_string()));
     }
 }
 

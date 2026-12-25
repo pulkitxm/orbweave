@@ -1,3 +1,8 @@
+mod canvas;
+mod frame;
+mod probe;
+mod sixel;
+
 use std::io::{self, Write};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -5,10 +10,11 @@ use std::time::{Duration, Instant};
 use orbweave_sys::tty;
 use serde_json::{Value, json};
 
+use canvas::{Canvas, Surface};
+
 use super::{Connection, RUN, ensure_running, hello, outcome_from_value};
 use crate::role::CliOptions;
 
-const CHUNK: usize = 4096;
 const FAST: Duration = Duration::from_millis(60);
 const STEADY: Duration = Duration::from_millis(250);
 const IDLE: Duration = Duration::from_millis(1000);
@@ -16,12 +22,14 @@ const BUSY_WINDOW: Duration = Duration::from_millis(1500);
 const IDLE_AFTER: Duration = Duration::from_secs(5);
 const MIN_VIEWPORT: f64 = 200.0;
 const WHEEL_STEP: f64 = 80.0;
-const HELP: &str = "Usage: orbweave term [url] [--mode kitty|iterm|text]\n\nBrowse in this terminal with a hidden tab. Ctrl+L opens an address, Ctrl+R reloads, Alt+Left and Alt+Right go back and forward, Ctrl+Q quits.\n";
+const GUESSED_CELL: (u16, u16) = (8, 16);
+const HELP: &str = "Usage: orbweave term [url] [--mode kitty|iterm|sixel|text]\n\nBrowse in this terminal with a hidden tab. Ctrl+L opens an address, Ctrl+R reloads, Alt+Left and Alt+Right go back and forward, Ctrl+Q quits.\n";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Kitty,
     Iterm,
+    Sixel,
     Text,
 }
 
@@ -38,7 +46,7 @@ pub enum Input {
     Forward,
 }
 
-pub fn detect(env: &dyn Fn(&str) -> Option<String>) -> Mode {
+pub fn detect(env: &dyn Fn(&str) -> Option<String>) -> Option<Mode> {
     let term = env("TERM").unwrap_or_default();
     let program = env("TERM_PROGRAM").unwrap_or_default().to_ascii_lowercase();
     if term.contains("kitty")
@@ -47,12 +55,35 @@ pub fn detect(env: &dyn Fn(&str) -> Option<String>) -> Mode {
         || program == "wezterm"
         || term.contains("ghostty")
     {
-        return Mode::Kitty;
+        return Some(Mode::Kitty);
     }
-    if program == "iterm.app" {
-        return Mode::Iterm;
+    (program == "iterm.app").then_some(Mode::Iterm)
+}
+
+pub fn choose(forced: Option<Mode>, detected: Option<Mode>, sixel: bool) -> Mode {
+    forced.or(detected).unwrap_or(if sixel { Mode::Sixel } else { Mode::Text })
+}
+
+pub fn measured(size: tty::Size, cell: Option<(u16, u16)>) -> tty::Size {
+    let (cols, rows) = (size.cols.max(1), size.rows.max(1));
+    let (width, height) = match (size.width / cols, size.height / rows) {
+        (0, _) | (_, 0) => cell.unwrap_or_default(),
+        known => known,
+    };
+    tty::Size { width: width.saturating_mul(cols), height: height.saturating_mul(rows), ..size }
+}
+
+pub fn surface_for(size: tty::Size) -> Surface {
+    let measured = size.width > 0 && size.height > 0;
+    let (width, height) = if measured { (size.width / size.cols, size.height / size.rows) } else { GUESSED_CELL };
+    let rows = size.rows.saturating_sub(1).max(1);
+    Surface {
+        cols: size.cols,
+        rows,
+        width: usize::from(width) * usize::from(size.cols),
+        height: usize::from(height) * usize::from(rows),
+        measured,
     }
-    Mode::Text
 }
 
 fn sgr_mouse(body: &str, pressed: bool) -> Option<Input> {
@@ -168,25 +199,6 @@ pub fn parse_input(bytes: &[u8]) -> Vec<Input> {
     inputs
 }
 
-pub fn kitty_frame(png_base64: &str, cols: u16, rows: u16) -> String {
-    let mut out = String::from("\x1b[H");
-    let chunks: Vec<&[u8]> = png_base64.as_bytes().chunks(CHUNK).collect();
-    for (index, chunk) in chunks.iter().enumerate() {
-        let more = u8::from(index + 1 < chunks.len());
-        let chunk = std::str::from_utf8(chunk).unwrap_or_default();
-        if index == 0 {
-            out.push_str(&format!("\x1b_Ga=T,f=100,i=1,p=1,q=2,C=1,c={cols},r={rows},m={more};{chunk}\x1b\\"));
-        } else {
-            out.push_str(&format!("\x1b_Gm={more};{chunk}\x1b\\"));
-        }
-    }
-    out
-}
-
-pub fn iterm_frame(png_base64: &str, cols: u16, rows: u16) -> String {
-    format!("\x1b[H\x1b]1337;File=inline=1;width={cols};height={rows};preserveAspectRatio=0:{png_base64}\x07")
-}
-
 pub fn point(col: u16, row: u16, cols: u16, rows: u16, viewport: (f64, f64)) -> (f64, f64) {
     let x = (f64::from(col.max(1)) - 0.5) / f64::from(cols.max(1)) * viewport.0;
     let y = (f64::from(row.max(1)) - 0.5) / f64::from(rows.max(1)) * viewport.1;
@@ -199,7 +211,7 @@ pub fn viewport_for(size: tty::Size) -> (f64, f64) {
         let cell_height = f64::from(size.height) / f64::from(size.rows);
         (f64::from(size.width), cell_height * rows)
     } else {
-        (f64::from(size.cols) * 8.0, rows * 16.0)
+        (f64::from(size.cols) * f64::from(GUESSED_CELL.0), rows * f64::from(GUESSED_CELL.1))
     };
     let cell_width = width / f64::from(size.cols.max(1));
     let density = if cell_width >= 14.0 { 2.0 } else { 1.0 };
@@ -217,12 +229,15 @@ struct Session {
     connection: Connection,
     tab: String,
     mode: Mode,
+    cell: Option<(u16, u16)>,
     size: tty::Size,
     viewport: (f64, f64),
-    last_frame: Option<[u8; 32]>,
+    canvas: Canvas,
+    last_text: Option<[u8; 32]>,
     text_lines: Vec<String>,
     text_offset: usize,
     status: String,
+    shown_status: String,
 }
 
 impl Session {
@@ -240,7 +255,9 @@ impl Session {
         if self.mode != Mode::Text {
             let _ = self.run("viewport.set", json!({ "width": self.viewport.0 as u64, "height": self.viewport.1 as u64 }));
         }
-        self.last_frame = None;
+        self.canvas = Canvas::new(self.mode);
+        self.last_text = None;
+        self.shown_status.clear();
         let _ = write(&format!("\x1b[2J{}", if self.mode == Mode::Kitty { "\x1b_Ga=d,d=A,q=2\x1b\\" } else { "" }));
     }
 
@@ -250,6 +267,10 @@ impl Session {
         let url = info["url"].as_str().unwrap_or_default();
         self.status = format!(" {title}  {url}  ^L address ^R reload ^Q quit");
         let line = fit(&self.status, usize::from(self.size.cols));
+        if line == self.shown_status {
+            return Ok(());
+        }
+        self.shown_status.clone_from(&line);
         write(&format!("\x1b[{};1H\x1b[7m{line}\x1b[0m", self.size.rows))
     }
 
@@ -258,18 +279,12 @@ impl Session {
         if self.mode == Mode::Text {
             return self.paint_text(rows);
         }
-        let shot = self.run("screenshot", json!({ "format": "png", "maxWidth": self.viewport.0 as u64 })).map_err(io::Error::other)?;
+        let surface = surface_for(self.size);
+        let (scale, width) = if self.mode == Mode::Sixel { ("device", surface.width) } else { ("css", self.viewport.0 as usize) };
+        let shot = self.run("screenshot", json!({ "format": "png", "scale": scale, "maxWidth": width })).map_err(io::Error::other)?;
         let data = shot["image"]["data"].as_str().unwrap_or_default();
-        let digest = orbweave_sys::sha256(data.as_bytes());
-        if self.last_frame == Some(digest) {
-            return Ok(false);
-        }
-        self.last_frame = Some(digest);
-        let frame = match self.mode {
-            Mode::Kitty => kitty_frame(data, self.size.cols, rows),
-            _ => iterm_frame(data, self.size.cols, rows),
-        };
-        write(&frame)?;
+        let Some(out) = self.canvas.draw(data, &surface).map_err(io::Error::other)? else { return Ok(false) };
+        write(&out)?;
         self.draw_status()?;
         Ok(true)
     }
@@ -278,10 +293,10 @@ impl Session {
         let page = self.run("markdown", json!({ "maxChars": 200_000 })).unwrap_or(Value::Null);
         let body = page["markdown"].as_str().or_else(|| page["text"].as_str()).unwrap_or_default();
         let digest = orbweave_sys::sha256(format!("{}:{body}", self.text_offset).as_bytes());
-        if self.last_frame == Some(digest) {
+        if self.last_text == Some(digest) {
             return Ok(false);
         }
-        self.last_frame = Some(digest);
+        self.last_text = Some(digest);
         let cols = usize::from(self.size.cols);
         self.text_lines = wrap(body, cols);
         let mut out = String::from("\x1b[H");
@@ -346,6 +361,7 @@ impl Session {
     }
 
     fn prompt(&mut self, label: &str) -> io::Result<Option<String>> {
+        self.shown_status.clear();
         let mut typed = String::new();
         let mut buffer = [0u8; 256];
         loop {
@@ -417,9 +433,10 @@ pub fn run(options: &CliOptions, words: &[String]) -> ExitCode {
                 forced = match rest.next().map(String::as_str) {
                     Some("kitty") => Some(Mode::Kitty),
                     Some("iterm") => Some(Mode::Iterm),
+                    Some("sixel") => Some(Mode::Sixel),
                     Some("text") => Some(Mode::Text),
                     _ => {
-                        eprintln!("orbweave: --mode takes kitty, iterm or text");
+                        eprintln!("orbweave: --mode takes kitty, iterm, sixel or text");
                         return ExitCode::from(2);
                     }
                 };
@@ -431,7 +448,7 @@ pub fn run(options: &CliOptions, words: &[String]) -> ExitCode {
         eprintln!("orbweave: term needs an interactive terminal");
         return ExitCode::from(2);
     }
-    match browse(options, &url, forced.unwrap_or_else(|| detect(&|key| std::env::var(key).ok()))) {
+    match browse(options, &url, forced) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("orbweave: {message}");
@@ -440,44 +457,73 @@ pub fn run(options: &CliOptions, words: &[String]) -> ExitCode {
     }
 }
 
-fn browse(options: &CliOptions, url: &str, mode: Mode) -> Result<(), String> {
+fn browse(options: &CliOptions, url: &str, forced: Option<Mode>) -> Result<(), String> {
     let endpoint = ensure_running(options.client.no_launch).map_err(|error| error.message())?;
     let connection = Connection::open(&endpoint, &hello("cli", &options.client)).map_err(|error| error.to_string())?;
-    let size = tty::size().ok_or("cannot read the terminal size")?;
+    let size = measured(tty::size().ok_or("cannot read the terminal size")?, None);
+    let detected = detect(&|key| std::env::var(key).ok());
+    let mode = choose(forced, detected, false);
     let mut session = Session {
         connection,
         tab: String::new(),
         mode,
+        cell: None,
         size,
         viewport: viewport_for(size),
-        last_frame: None,
+        canvas: Canvas::new(mode),
+        last_text: None,
         text_lines: Vec::new(),
         text_offset: 0,
         status: String::new(),
+        shown_status: String::new(),
     };
     let opened = session.run("tab.open", json!({ "url": url, "background": true }))?;
     session.tab = opened["tab"].as_str().ok_or("the browser did not open a tab")?.to_owned();
     let result = (|| {
         let _raw = tty::Raw::enter().map_err(|error| error.to_string())?;
+        let undecided = forced.or(detected).is_none();
+        let mut typed = Vec::new();
+        if undecided || (mode == Mode::Sixel && size.width == 0) {
+            let replies = probe::ask().map_err(|error| error.to_string())?;
+            session.mode = choose(forced, detected, replies.sixel);
+            session.cell = replies.cell;
+            typed = replies.typed;
+        }
         let _screen = Screen::enter().map_err(|error| error.to_string())?;
-        session.resize(size);
-        event_loop(&mut session)
+        session.resize(measured(size, session.cell));
+        event_loop(&mut session, &typed)
     })();
     let tab = session.tab.clone();
     let _ = session.run("tab.close", json!({ "tab": tab }));
     result
 }
 
-fn event_loop(session: &mut Session) -> Result<(), String> {
+fn act_on(session: &mut Session, bytes: &[u8]) -> bool {
+    for input in parse_input(bytes) {
+        match session.act(input) {
+            Ok(true) => {}
+            Ok(false) => return false,
+            Err(message) => session.status = message,
+        }
+    }
+    true
+}
+
+fn event_loop(session: &mut Session, typed: &[u8]) -> Result<(), String> {
+    if !act_on(session, typed) {
+        return Ok(());
+    }
     let mut buffer = [0u8; 4096];
     let mut last_input = Instant::now();
     let mut last_change = Instant::now();
     loop {
-        if let Some(size) = tty::size().filter(|size| *size != session.size) {
+        if let Some(size) = tty::size().map(|size| measured(size, session.cell)).filter(|size| *size != session.size) {
             session.resize(size);
         }
         if session.paint().map_err(|error| error.to_string())? {
             last_change = Instant::now();
+        } else if last_input.elapsed() < BUSY_WINDOW {
+            session.draw_status().map_err(|error| error.to_string())?;
         }
         let wait = if last_input.elapsed() < BUSY_WINDOW {
             FAST
@@ -491,12 +537,8 @@ fn event_loop(session: &mut Session) -> Result<(), String> {
             continue;
         }
         last_input = Instant::now();
-        for input in parse_input(&buffer[..count]) {
-            match session.act(input) {
-                Ok(true) => {}
-                Ok(false) => return Ok(()),
-                Err(message) => session.status = message,
-            }
+        if !act_on(session, &buffer[..count]) {
+            return Ok(());
         }
     }
 }
@@ -510,11 +552,37 @@ mod tests {
         let env = |pairs: &'static [(&'static str, &'static str)]| {
             move |key: &str| pairs.iter().find(|(name, _)| *name == key).map(|(_, value)| (*value).to_owned())
         };
-        assert_eq!(detect(&env(&[("TERM", "xterm-kitty")])), Mode::Kitty);
-        assert_eq!(detect(&env(&[("TERM_PROGRAM", "ghostty")])), Mode::Kitty);
-        assert_eq!(detect(&env(&[("TERM_PROGRAM", "WezTerm")])), Mode::Kitty);
-        assert_eq!(detect(&env(&[("TERM_PROGRAM", "iTerm.app")])), Mode::Iterm);
-        assert_eq!(detect(&env(&[("TERM", "xterm-256color")])), Mode::Text);
+        assert_eq!(detect(&env(&[("TERM", "xterm-kitty")])), Some(Mode::Kitty));
+        assert_eq!(detect(&env(&[("TERM_PROGRAM", "ghostty")])), Some(Mode::Kitty));
+        assert_eq!(detect(&env(&[("TERM_PROGRAM", "WezTerm")])), Some(Mode::Kitty));
+        assert_eq!(detect(&env(&[("TERM_PROGRAM", "iTerm.app")])), Some(Mode::Iterm));
+        assert_eq!(detect(&env(&[("TERM", "xterm-256color")])), None);
+    }
+
+    #[test]
+    fn modes_are_chosen_in_order_and_the_flag_wins() {
+        assert_eq!(choose(None, Some(Mode::Kitty), true), Mode::Kitty);
+        assert_eq!(choose(None, Some(Mode::Iterm), true), Mode::Iterm);
+        assert_eq!(choose(None, None, true), Mode::Sixel);
+        assert_eq!(choose(None, None, false), Mode::Text);
+        for forced in [Mode::Kitty, Mode::Iterm, Mode::Sixel, Mode::Text] {
+            assert_eq!(choose(Some(forced), Some(Mode::Kitty), true), forced);
+            assert_eq!(choose(Some(forced), None, false), forced);
+        }
+    }
+
+    #[test]
+    fn cells_are_measured_in_whole_pixels() {
+        let bordered = tty::Size { cols: 100, rows: 30, width: 604, height: 394 };
+        let size = measured(bordered, Some((9, 9)));
+        assert_eq!((size.width, size.height), (600, 390));
+        assert_eq!(surface_for(size), Surface { cols: 100, rows: 29, width: 600, height: 377, measured: true });
+        let unknown = tty::Size { cols: 100, rows: 30, width: 0, height: 0 };
+        assert_eq!(measured(unknown, None), unknown);
+        assert_eq!(surface_for(unknown), Surface { cols: 100, rows: 29, width: 800, height: 464, measured: false });
+        let asked = measured(unknown, Some((10, 20)));
+        assert_eq!((asked.width, asked.height), (1000, 600));
+        assert!(surface_for(asked).measured);
     }
 
     #[test]
@@ -529,15 +597,6 @@ mod tests {
         assert_eq!(parse_input(b"\x11"), vec![Input::Quit]);
         assert_eq!(parse_input(b"\x0c\x12\x7f"), vec![Input::Address, Input::Reload, Input::Key("Backspace")]);
         assert_eq!(parse_input(b"\x1b"), vec![Input::Key("Escape")]);
-    }
-
-    #[test]
-    fn frames_are_chunked_for_kitty_and_inline_for_iterm() {
-        let data = "A".repeat(CHUNK + 10);
-        let frame = kitty_frame(&data, 80, 23);
-        assert!(frame.starts_with("\x1b[H\x1b_Ga=T,f=100,i=1,p=1,q=2,C=1,c=80,r=23,m=1;"));
-        assert!(frame.ends_with(&format!("\x1b_Gm=0;{}\x1b\\", "A".repeat(10))));
-        assert!(iterm_frame("QUJD", 80, 23).contains("File=inline=1;width=80;height=23;preserveAspectRatio=0:QUJD\x07"));
     }
 
     #[test]

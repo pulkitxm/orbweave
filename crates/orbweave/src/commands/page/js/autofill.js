@@ -1,4 +1,4 @@
-(function (config) {
+(function (config, rules) {
   "use strict";
   const channel = String((config && config.channel) || "");
   if (!channel || typeof document === "undefined" || window !== window.top) return;
@@ -16,15 +16,21 @@
 :host { color-scheme: light dark; }
 .panel { box-sizing: border-box; width: 100%; max-height: 280px; overflow-y: auto; padding: 4px; border: 1px solid #e4e4e7; border-radius: 8px; background: #ffffff; color: #18181b; font: 13px/18px system-ui, sans-serif; text-align: start; box-shadow: 0 8px 24px rgb(0 0 0 / 0.16); cursor: default; user-select: none; -webkit-user-select: none; }
 .site { padding: 4px 8px; color: #52525b; font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
-.row { padding: 6px 8px; border-radius: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; unicode-bidi: isolate; }
+.row { padding: 6px 8px; border-radius: 6px; }
+.name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; unicode-bidi: isolate; }
+.detail { color: #52525b; font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
 .row[aria-selected="true"] { background: rgb(0 0 0 / 0.1); outline: 2px solid #4f46e5; outline-offset: -2px; }
 .status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (prefers-color-scheme: dark) {
   .panel { border-color: #2a2a2e; background: #232327; color: #ededef; }
-  .site { color: #a1a1aa; }
+  .site, .detail { color: #a1a1aa; }
   .row[aria-selected="true"] { background: rgb(255 255 255 / 0.13); outline-color: #818cf8; }
 }
 `;
+
+  const TITLES = { code: "One-time code for ", login: "Saved logins for ", address: "Saved addresses for ", card: "Saved cards for " };
+  const COUNTED = { address: ["address", "addresses"], card: ["card", "cards"] };
+  const changed = new WeakSet();
 
   let gesture = -Infinity;
   let pending = null;
@@ -62,6 +68,7 @@
   }
 
   function codeTarget(field, fields) {
+    if (rules.security(field)) return null;
     const auto = autoOf(field);
     const named = ["text", "tel", "number"].includes(kindOf(field)) && !auto.some((token) => /^(cc-|username|email)/.test(token)) && CODE.test(hintOf(field));
     if (!auto.includes("one-time-code") && !named) return null;
@@ -70,7 +77,7 @@
   }
 
   function loginTarget(field, fields) {
-    const secrets = fields.filter((el) => kindOf(el) === "password");
+    const secrets = fields.filter((el) => kindOf(el) === "password" && !rules.security(el));
     const known = secrets.filter((el) => !autoOf(el).includes("new-password"));
     const password = known.find((el) => autoOf(el).includes("current-password")) || (secrets.length === 1 ? known[0] : null) || null;
     const before = password ? fields.slice(0, fields.indexOf(password)) : fields;
@@ -82,10 +89,25 @@
     return { username, password };
   }
 
+  function textual(el) {
+    return !!el && el.nodeType === 1 && (el.localName === "input" || el.localName === "textarea");
+  }
+
+  function unfilled(el) {
+    return !changed.has(el) && rules.free(el);
+  }
+
+  function formTarget(field) {
+    const found = rules.formOf(field);
+    if (!found || !unfilled(field)) return null;
+    const kind = found.items.find((item) => item.el === field).kind;
+    return { form: found.form, kind, items: found.items.filter((item) => unfilled(item.el)) };
+  }
+
   function targetOf(field) {
-    if (!field || field.nodeType !== 1 || field.localName !== "input" || !usable(field)) return null;
+    if (!textual(field) || !usable(field)) return null;
     const fields = Array.from(field.getRootNode().querySelectorAll("input")).filter((el) => el.form === field.form && usable(el));
-    return codeTarget(field, fields) || loginTarget(field, fields);
+    return (field.localName === "input" && (codeTarget(field, fields) || loginTarget(field, fields))) || formTarget(field);
   }
 
   function focused(field) {
@@ -98,7 +120,7 @@
     const target = targetOf(field);
     if (!target) return;
     pending = { field, target };
-    send({ ask: "list", code: !!target.code });
+    send(target.form ? { ask: "list", form: target.form } : { ask: "list", code: !!target.code });
   }
 
   function close() {
@@ -143,7 +165,17 @@
     host.style.setProperty(name, value, "important");
   }
 
-  function show(field, target, logins) {
+  function choicesOf(target, answer) {
+    if (!target.form) return answer.logins.map((login) => ({ id: login.id, name: String(login.username || "") || "No user name", detail: "" }));
+    return answer.entries
+      .filter((entry) => entry.kinds.includes(target.kind))
+      .map((entry) => {
+        const items = target.items.filter((item) => entry.kinds.includes(item.kind));
+        return { id: entry.id, name: entry.label, detail: "Fills " + rules.wordsFor(items.map((item) => item.kind)).join(", "), items };
+      });
+  }
+
+  function show(field, target, choices) {
     const anchor = field.getBoundingClientRect();
     if (anchor.bottom < 0 || anchor.top > innerHeight || anchor.right < 0 || anchor.left > innerWidth) return;
     if (otherLayers(field, null).length) return;
@@ -152,13 +184,15 @@
     const sheet = new CSSStyleSheet();
     sheet.replaceSync(CSS);
     shadow.adoptedStyleSheets = [sheet];
-    const title = (target.code ? "One-time code for " : "Saved logins for ") + location.host;
+    const title = TITLES[target.form || (target.code ? "code" : "login")] + location.host;
     const panel = element("div", "panel");
     const list = element("div");
     list.setAttribute("role", "listbox");
     list.setAttribute("aria-label", title);
-    const rows = logins.map((login) => {
-      const row = element("div", "row", String(login.username || "") || "No user name");
+    const rows = choices.map((choice) => {
+      const row = element("div", "row");
+      row.append(element("div", "name", choice.name));
+      if (choice.detail) row.append(element("div", "detail", choice.detail));
       row.setAttribute("role", "option");
       row.setAttribute("aria-selected", "false");
       list.append(row);
@@ -183,8 +217,9 @@
     const top = below + height > innerHeight - EDGE && above >= EDGE ? above : below;
     place(host, "top", Math.max(EDGE, Math.min(top, innerHeight - height - EDGE)) + "px");
     const rect = panel.getBoundingClientRect();
-    open = { field, target, logins, host, shadow, panel, rows, status, rect, active: -1, shown: performance.now() };
-    const count = logins.length === 1 ? "1 login" : logins.length + " logins";
+    open = { field, target, choices, host, shadow, panel, rows, status, rect, active: -1, shown: performance.now() };
+    const [one, many] = COUNTED[target.form] || ["login", "logins"];
+    const count = choices.length + " " + (choices.length === 1 ? one : many);
     setTimeout(() => announce(title + ". " + count + ". Press the down arrow to choose."), 100);
   }
 
@@ -198,20 +233,8 @@
     open.rows.forEach((row, at) => row.setAttribute("aria-selected", String(at === index)));
     if (!spoken) return;
     open.rows[index].scrollIntoView({ block: "nearest" });
-    announce(open.rows[index].textContent + ", " + (index + 1) + " of " + open.rows.length);
-  }
-
-  function clearStyle(el) {
-    const style = getComputedStyle(el);
-    const none = (value) => !value || value === "none";
-    return (
-      Number(style.opacity) === 1 &&
-      style.visibility === "visible" &&
-      none(style.filter) &&
-      none(style.clipPath) &&
-      none(style.maskImage || style.webkitMaskImage) &&
-      (!style.mixBlendMode || style.mixBlendMode === "normal")
-    );
+    const { name, detail } = open.choices[index];
+    announce(name + (detail ? ". " + detail : "") + ", " + (index + 1) + " of " + open.rows.length);
   }
 
   function exposed() {
@@ -224,7 +247,7 @@
       if (!["none", "normal", ""].includes(getComputedStyle(host, pseudo).content)) return false;
     }
     for (let node = host; node; node = node.parentNode || node.host) {
-      if (node.nodeType === 1 && !clearStyle(node)) return false;
+      if (node.nodeType === 1 && !rules.clearStyle(getComputedStyle(node))) return false;
     }
     const root = host.getRootNode();
     for (let across = 0; across <= 4; across++) {
@@ -237,19 +260,27 @@
     return true;
   }
 
+  async function refsOf(elements) {
+    const found = await __orbweave.run({ op: "eval", args: {} }, async () => elements);
+    return found.value.map((value) => (Array.isArray(value) ? value.map((item) => item.ref) : value.ref));
+  }
+
   async function choose(index) {
-    if (!open || !open.logins[index] || !exposed()) return;
-    const { target, logins } = open;
+    if (!open || !open.choices[index] || !exposed()) return;
+    const { target, choices } = open;
+    const { id, items } = choices[index];
     gesture = -Infinity;
     close();
+    const loaded = String(performance.timeOrigin);
+    if (target.form) {
+      const left = items.filter((item) => rules.visible(item.el) && unfilled(item.el));
+      const refs = await refsOf(left.map((item) => item.el));
+      send({ ask: "fill", form: target.form, id, fields: left.map((item, at) => [refs[at], item.kind]), loaded });
+      return;
+    }
     const names = Object.keys(target).filter((name) => target[name]);
-    const found = await __orbweave.run({ op: "eval", args: {} }, async () => names.map((name) => target[name]));
-    const fields = {};
-    names.forEach((name, at) => {
-      const value = found.value[at];
-      fields[name] = Array.isArray(value) ? value.map((item) => item.ref) : value.ref;
-    });
-    send({ ask: "fill", id: logins[index].id, fields, loaded: String(performance.timeOrigin) });
+    const refs = await refsOf(names.map((name) => target[name]));
+    send({ ask: "fill", id, fields: Object.fromEntries(names.map((name, at) => [name, refs[at]])), loaded });
   }
 
   function swallow(event) {
@@ -265,7 +296,7 @@
     swallow(event);
     if (!event.isTrusted) return;
     const hit = open.shadow.elementFromPoint(event.clientX, event.clientY);
-    const index = open.rows.indexOf(hit);
+    const index = open.rows.findIndex((row) => row.contains(hit));
     if (index < 0) return;
     if (event.type === "pointermove") activate(index, false);
     if (event.type === "click" && event.button === 0) choose(index);
@@ -309,7 +340,7 @@
     "click",
     (event) => {
       const field = event.composedPath()[0];
-      if (event.isTrusted && field && field.nodeType === 1 && field.localName === "input" && focused(field)) ask(field);
+      if (event.isTrusted && textual(field) && focused(field)) ask(field);
     },
     true,
   );
@@ -321,15 +352,26 @@
     true,
   );
   window.addEventListener("input", (event) => event.isTrusted && close(), true);
+  window.addEventListener(
+    "change",
+    (event) => {
+      const field = event.composedPath()[0];
+      if (event.isTrusted && field && field.localName === "select") changed.add(field);
+    },
+    true,
+  );
   for (const type of ["focusout", "scroll", "resize", "pagehide"]) window.addEventListener(type, close, true);
   window.addEventListener("beforetoggle", (event) => open && event.composedPath()[0] !== open.host && close(), true);
 
   Object.defineProperty(window, channel + ":autofill", {
     value: (answer) => {
-      if (!pending || !answer || !Array.isArray(answer.logins) || !answer.logins.length) return;
-      const { field, target } = pending;
+      const wanted = pending && pending.target;
+      if (!wanted || !answer || (answer.form || "") !== (wanted.form || "") || !Array.isArray(wanted.form ? answer.entries : answer.logins)) return;
+      if (!wanted.form && !answer.logins.length) return;
+      const { field } = pending;
       pending = null;
-      if (!!answer.code === !!target.code && focused(field)) show(field, target, answer.logins);
+      const choices = !!answer.code === !!wanted.code && focused(field) ? choicesOf(wanted, answer) : [];
+      if (choices.length) show(field, wanted, choices);
     },
     enumerable: false,
     configurable: false,

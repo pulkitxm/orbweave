@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::net::Ipv4Addr;
 
 use serde::{Deserialize, Serialize};
 
@@ -12,12 +13,26 @@ pub struct VaultEntry {
     pub last_used_ms: Option<i64>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(default)]
+pub struct CardEntry {
+    pub id: String,
+    pub name: String,
+    pub last4: String,
+    pub exp_month: u8,
+    pub exp_year: u16,
+    pub last_used_ms: Option<i64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct PageSettings {
     pub vault: Vec<VaultEntry>,
     pub save_passwords: bool,
     pub autofill_passwords: bool,
+    pub autofill_addresses: bool,
+    pub autofill_cards: bool,
+    pub cards: Vec<CardEntry>,
     pub never_save: Vec<String>,
     pub profiles: BTreeMap<String, BTreeMap<String, String>>,
     pub page_world_eval: bool,
@@ -31,6 +46,9 @@ impl Default for PageSettings {
             vault: Vec::new(),
             save_passwords: true,
             autofill_passwords: true,
+            autofill_addresses: true,
+            autofill_cards: true,
+            cards: Vec::new(),
             never_save: Vec::new(),
             profiles: BTreeMap::new(),
             page_world_eval: false,
@@ -45,6 +63,10 @@ impl PageSettings {
         self.vault.iter().find(|entry| entry.id == id)
     }
 
+    pub fn card(&self, id: &str) -> Option<&CardEntry> {
+        self.cards.iter().find(|card| card.id == id)
+    }
+
     pub fn credentials_for(&self, host: &str) -> Vec<&VaultEntry> {
         self.vault.iter().filter(|entry| origin_matches(&entry.origin, host)).collect()
     }
@@ -55,7 +77,7 @@ pub fn origin_host(origin: &str) -> &str {
     let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
     let host = host.rsplit_once('@').map_or(host, |(_, host)| host);
     match host.rsplit_once(':') {
-        Some((name, port)) if port.bytes().all(|b| b.is_ascii_digit()) && !name.ends_with(']') => name,
+        Some((name, port)) if port.bytes().all(|b| b.is_ascii_digit()) => name,
         _ => host,
     }
 }
@@ -90,7 +112,18 @@ fn default_port(scheme: &str) -> Option<u16> {
 
 fn is_loopback(host: &str) -> bool {
     let host = host.trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase();
-    host == "localhost" || host.ends_with(".localhost") || host == "::1" || host.starts_with("127.")
+    host == "localhost"
+        || host.ends_with(".localhost")
+        || host == "::1"
+        || host.parse::<Ipv4Addr>().is_ok_and(|address| address.is_loopback())
+}
+
+pub fn secure_page(page: &str) -> bool {
+    match scheme_of(page).as_deref() {
+        Some("https") => !origin_host(page).is_empty(),
+        Some("http") => is_loopback(origin_host(page)),
+        _ => false,
+    }
 }
 
 pub fn origin_allows(credential: &str, page: &str) -> bool {
@@ -143,9 +176,25 @@ mod tests {
     }
 
     #[test]
+    fn secure_pages_use_https_or_stay_on_this_machine() {
+        for page in
+            ["https://shop.test/pay", "http://127.0.0.1:4000/", "http://localhost:3000", "http://app.localhost/", "http://[::1]:80/"]
+        {
+            assert!(secure_page(page), "{page}");
+        }
+        for page in
+            ["http://shop.test/", "http://127.evil.test/", "http://127.0.0.1.evil.test/", "file:///etc", "https://", "about:blank", ""]
+        {
+            assert!(!secure_page(page), "{page}");
+        }
+        assert!(!origin_allows("127.evil.test", "http://127.evil.test/"));
+    }
+
+    #[test]
     fn settings_round_trip_with_defaults() {
         let settings: PageSettings = serde_json::from_str(r#"{"vault":[{"id":"c1","origin":"example.com","username":"ada"}]}"#).unwrap();
         assert_eq!(settings.max_parallel, 16);
+        assert!(settings.autofill_addresses && settings.autofill_cards && settings.card("c1").is_none());
         assert_eq!(settings.credential("c1").map(|entry| entry.username.as_str()), Some("ada"));
         assert_eq!(settings.credentials_for("https://example.com/").len(), 1);
         assert!(settings.credential("c2").is_none());

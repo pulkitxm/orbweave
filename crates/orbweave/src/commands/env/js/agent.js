@@ -172,7 +172,8 @@
   function secret(el) {
     const type = (el.getAttribute("type") || "").toLowerCase();
     const auto = (el.getAttribute("autocomplete") || "").toLowerCase();
-    return type === "password" || /one-time-code|cc-number|cc-csc|new-password|current-password/.test(auto);
+    const cardLike = /^\d{13,19}$/.test(String(el.value || "").replace(/[\s-]/g, ""));
+    return type === "password" || cardLike || /one-time-code|cc-number|cc-csc|new-password|current-password/.test(auto);
   }
 
   function fieldName(el) {

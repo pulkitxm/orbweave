@@ -51,6 +51,22 @@ const SIGNUP: &str = "<h1>Create account</h1><form action=\"/signup/done\" metho
 <label><input type=\"checkbox\" name=\"terms\" required> Accept the terms</label>\
 <button type=\"submit\">Create account</button></form>";
 
+const CHECKOUT: &str = "<h1>Checkout</h1><form id=\"ship\" action=\"/done\" method=\"get\">\
+<label>Full name <input name=\"name\" autocomplete=\"name\"></label>\
+<label>Email <input name=\"email\" autocomplete=\"email\"></label>\
+<label>Street <textarea name=\"street\" autocomplete=\"street-address\"></textarea></label>\
+<label>City <input name=\"city\" autocomplete=\"address-level2\"></label>\
+<label>Country <select name=\"country\" autocomplete=\"country\"><option value=\"\">Choose</option><option value=\"FR\">France</option><option value=\"GB\">United Kingdom</option></select></label>\
+<input name=\"tel\" autocomplete=\"tel\" style=\"position:absolute;left:-9999px\">\
+<button type=\"submit\">Continue</button></form>\
+<form id=\"pay\" action=\"/done\" method=\"post\">\
+<label>Name on card <input name=\"owner\" autocomplete=\"cc-name\"></label>\
+<label>Card number <input name=\"number\" autocomplete=\"cc-number\"></label>\
+<label>Month <select name=\"month\" autocomplete=\"cc-exp-month\"><option value=\"\">MM</option><option>07</option><option>08</option></select></label>\
+<label>Expiry <input name=\"expiry\" autocomplete=\"cc-exp\" placeholder=\"MM/YY\"></label>\
+<label>Security code <input name=\"code\" autocomplete=\"cc-csc\"></label>\
+<button type=\"submit\">Pay</button></form>";
+
 const DYNAMIC: &str = "<h1>Dynamic</h1>\
 <button id=\"more\" onclick=\"setTimeout(function () { var li = document.createElement('li'); li.textContent = 'Loaded item ' + (document.querySelectorAll('#items li').length + 1); document.getElementById('items').appendChild(li); }, 400)\">Load more</button>\
 <ul id=\"items\"><li>Loaded item 1</li><li>Loaded item 2</li></ul>\
@@ -138,6 +154,7 @@ impl Pages {
                     &format!("<h1>Thanks {}</h1><p>Country {} terms {}</p>", get("name"), get("country"), get("terms")),
                 ))
             })
+            .get("/checkout", |_req: Request, ex: &mut Exchange<'_>| ex.respond(html("Checkout", CHECKOUT)))
             .get("/dynamic", |_req: Request, ex: &mut Exchange<'_>| ex.respond(html("Dynamic", DYNAMIC)))
             .get("/dialogs", |_req: Request, ex: &mut Exchange<'_>| ex.respond(html("Dialogs", DIALOGS)))
             .get("/upload", |_req: Request, ex: &mut Exchange<'_>| ex.respond(html("Upload", UPLOAD)))

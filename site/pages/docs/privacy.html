@@ -28,6 +28,10 @@ status: planned
 <tr><td>Shields per site</td><td>Put Shields down on a site that breaks, and back up later</td><td><code>privacy.shields_off</code>, <code>orbweave shields site</code></td></tr>
 <tr><td>HTTPS upgrade</td><td>Requests to hosts known to support HTTPS are upgraded by the engine. An HTTPS-only mode that tries every site over HTTPS first is planned. Changes apply to tabs opened or woken after the change. macOS only for now.</td><td><code>privacy.https_upgrade</code></td></tr>
 <tr><td>Link cleaning</td><td>Click IDs such as <code>utm_</code>, <code>fbclid</code> and <code>gclid</code> are removed from a page's address before it opens. On Linux this covers addresses you open and links you click, not redirects or addresses a page's script sets.</td><td><code>privacy.clean_links</code></td></tr>
+<tr><td>Bounce tracking</td><td>Some sites send outgoing links through a redirector that records the click. When its address carries the real destination, orbweave opens the destination directly. It keeps a short list of known redirectors and only follows <code>http</code> and <code>https</code> destinations. On Linux the same limits as link cleaning apply.</td><td><code>privacy.clean_links</code></td></tr>
+<tr><td>Third-party cookies</td><td>WebKit's Intelligent Tracking Prevention stops sites embedded in a page from using cookies. On macOS it is always on, because WebKit has no public switch for it, so the setting only has an effect on Linux.</td><td><code>privacy.block_third_party_cookies</code></td></tr>
+<tr><td>Referrer trimming</td><td>Other sites see only the origin of the page you came from, such as <code>https://example.com/</code>, even when that page asks for its full address to be sent. A page's stricter policy is kept. On Linux, images and frames that a page loads from other sites rely on third-party cookie blocking being on as well.</td><td><code>privacy.trim_referrer</code></td></tr>
+<tr><td>Fraudulent website warnings</td><td>WebKit warns before a page reported as phishing or malware opens. macOS only: WebKitGTK has no such service, so the setting has no effect on Linux.</td><td><code>privacy.safe_browsing</code></td></tr>
 <tr><td>Fingerprinting protection</td><td>Canvas, WebGL and audio readouts get tiny noise that differs per site and per launch, and the CPU core count varies, so a fingerprint taken on one site does not match another</td><td><code>privacy.fingerprint_protection</code></td></tr>
 <tr><td>Global Privacy Control</td><td>Pages see <code>navigator.globalPrivacyControl</code>, which asks sites not to sell or share your data where the law backs it</td><td><code>privacy.global_privacy_control</code></td></tr>
 </tbody>
@@ -37,7 +41,13 @@ shields on (lists applied)
 example.com: shields up
 easylist 82406 of 85212 rules
 easyprivacy 57107 of 57205 rules
+privacy.block_third_party_cookies: always on
+privacy.safe_browsing: on
+privacy.trim_referrer: on
+general.spell_check: on
 $ orbweave shields site example.com --state down</code></pre>
+<p>The last lines show what your platform does with each setting: <code>on</code> or <code>off</code> as you set it, <code>always on</code> when the engine cannot turn it off, and <code>unsupported</code> when the engine does not have it. The example is from macOS. Changes apply to open pages at their next load.</p>
+<p>Spell checking in text fields is a setting too, <code>general.spell_check</code>, on by default. On Linux it uses the installed dictionary for your locale.</p>
 <p>orbweave does not try to make every user look identical the way Tor Browser does. That needs changes inside the engine that a system web engine does not allow. If you need that level of anonymity, use Tor Browser.</p>
 
 <h2>Site permissions</h2>

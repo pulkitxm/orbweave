@@ -1,18 +1,23 @@
 use std::ffi::{CString, c_char, c_int};
+use std::sync::Once;
 
 use super::capture;
 use super::ffi::{
-    GValue, GdkRgba, Ptr, TRUE, cstring, disconnect_data, g_object_new_with_properties, g_object_ref, g_object_ref_sink, g_object_unref,
-    g_value_init, g_value_set_object, g_value_unset, gbool, gtk_widget_set_parent, gtk_widget_unparent, webkit_network_session_get_type,
-    webkit_settings_get_type, webkit_settings_new, webkit_settings_set_enable_back_forward_navigation_gestures,
-    webkit_settings_set_enable_developer_extras, webkit_settings_set_user_agent, webkit_user_content_manager_add_script,
-    webkit_user_content_manager_get_type, webkit_user_content_manager_new, webkit_user_content_manager_register_script_message_handler,
+    GValue, GdkRgba, Ptr, borrowed, cstring, disconnect_data, g_object_new_with_properties, g_object_ref, g_object_ref_sink,
+    g_object_unref, g_value_init, g_value_set_object, g_value_unset, gbool, gtk_widget_set_parent, gtk_widget_unparent,
+    webkit_network_session_get_cookie_manager, webkit_network_session_get_type, webkit_settings_get_type, webkit_settings_new,
+    webkit_settings_set_enable_back_forward_navigation_gestures, webkit_settings_set_enable_developer_extras,
+    webkit_settings_set_user_agent, webkit_user_content_manager_add_script, webkit_user_content_manager_get_type,
+    webkit_user_content_manager_new, webkit_user_content_manager_register_script_message_handler,
     webkit_user_content_manager_register_script_message_handler_with_reply, webkit_user_content_manager_remove_all_scripts,
     webkit_user_content_manager_unregister_script_message_handler, webkit_user_script_new, webkit_user_script_new_for_world,
-    webkit_user_script_unref, webkit_web_view_get_find_controller, webkit_web_view_get_type, webkit_web_view_load_uri,
-    webkit_web_view_set_background_color, webkit_web_view_stop_loading,
+    webkit_user_script_unref, webkit_web_context_get_default, webkit_web_view_get_find_controller, webkit_web_view_get_type,
+    webkit_web_view_load_uri, webkit_web_view_set_background_color, webkit_web_view_stop_loading,
 };
-use super::ffi_filters::webkit_network_session_set_itp_enabled;
+use super::ffi_filters::{
+    g_get_language_names, webkit_cookie_manager_set_accept_policy, webkit_network_session_set_itp_enabled,
+    webkit_web_context_set_spell_checking_enabled, webkit_web_context_set_spell_checking_languages,
+};
 use super::filters;
 use super::fullscreen;
 use super::layout;
@@ -29,6 +34,9 @@ use crate::types::{Content, Parent, UserScript, WebViewId, WebViewOptions, World
 const INJECT_ALL_FRAMES: c_int = 0;
 const INJECT_TOP_FRAME: c_int = 1;
 const AT_DOCUMENT_START: c_int = 0;
+const ACCEPT_ALWAYS: c_int = 0;
+const ACCEPT_NO_THIRD_PARTY: c_int = 2;
+const FALLBACK_LANGUAGE: &str = "en_US";
 
 pub(crate) struct WebViewEntry {
     pub view: Ptr,
@@ -49,7 +57,7 @@ pub(crate) fn world_ptr(name: &Option<CString>) -> *const c_char {
     name.as_ref().map_or(std::ptr::null(), |name| name.as_ptr())
 }
 
-pub(crate) fn add_user_script(manager: Ptr, script: &UserScript) {
+pub(crate) fn add_user_script(manager: Ptr, script: &UserScript) -> Ptr {
     let source = cstring(&script.source);
     let frames = if script.all_frames { INJECT_ALL_FRAMES } else { INJECT_TOP_FRAME };
     let null = std::ptr::null_mut();
@@ -57,17 +65,67 @@ pub(crate) fn add_user_script(manager: Ptr, script: &UserScript) {
         Some(world) => unsafe { webkit_user_script_new_for_world(source.as_ptr(), frames, AT_DOCUMENT_START, world.as_ptr(), null, null) },
         None => unsafe { webkit_user_script_new(source.as_ptr(), frames, AT_DOCUMENT_START, null, null) },
     };
-    unsafe {
-        webkit_user_content_manager_add_script(manager, native);
-        webkit_user_script_unref(native);
+    unsafe { webkit_user_content_manager_add_script(manager, native) };
+    native
+}
+
+pub(crate) fn add_user_scripts(manager: Ptr, scripts: &[UserScript]) {
+    for script in scripts {
+        let native = add_user_script(manager, script);
+        unsafe { webkit_user_script_unref(native) };
     }
 }
 
 pub(crate) fn replace_scripts(manager: Ptr, scripts: &[UserScript]) {
     unsafe { webkit_user_content_manager_remove_all_scripts(manager) };
-    for script in scripts {
-        add_user_script(manager, script);
+    add_user_scripts(manager, scripts);
+}
+
+fn spelling_language(names: impl IntoIterator<Item = String>) -> String {
+    let mut names = names.into_iter().filter(|name| name != "C" && name != "POSIX");
+    let plain = |name: &String| !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_alphabetic() || byte == b'_');
+    names.find(plain).unwrap_or_else(|| FALLBACK_LANGUAGE.to_owned())
+}
+
+fn locale_names() -> Vec<String> {
+    let names = unsafe { g_get_language_names() };
+    (0..).map(|index| unsafe { *names.add(index) }).take_while(|name| !name.is_null()).map(borrowed).collect()
+}
+
+fn choose_spelling_language(context: Ptr) {
+    let language = cstring(&spelling_language(locale_names()));
+    let languages = [language.as_ptr(), std::ptr::null()];
+    unsafe { webkit_web_context_set_spell_checking_languages(context, languages.as_ptr()) };
+}
+
+fn check_spelling(enabled: bool) {
+    static CHOSEN: Once = Once::new();
+    let context = unsafe { webkit_web_context_get_default() };
+    CHOSEN.call_once(|| choose_spelling_language(context));
+    unsafe { webkit_web_context_set_spell_checking_enabled(context, gbool(enabled)) };
+}
+
+pub(crate) fn protect(session: Ptr) {
+    let protections = crate::protections();
+    let block = protections.block_third_party_cookies;
+    unsafe {
+        webkit_network_session_set_itp_enabled(session, gbool(block));
+        let cookies = webkit_network_session_get_cookie_manager(session);
+        webkit_cookie_manager_set_accept_policy(cookies, if block { ACCEPT_NO_THIRD_PARTY } else { ACCEPT_ALWAYS });
     }
+    check_spelling(protections.spell_check);
+}
+
+pub(crate) fn trim_document_referrer(webview: WebViewId, policy: &str) {
+    if !crate::protections().trim_referrer || !crate::protections::lax_referrer_policy(policy) {
+        filters::set_referrer_script(webview, None);
+        return;
+    }
+    let source = format!(
+        "(() => {{ const meta = document.createElement(\"meta\"); meta.name = \"referrer\"; meta.content = \"{}\"; document.documentElement?.append(meta); meta.remove(); }})();",
+        crate::TRIMMED_POLICY
+    );
+    filters::set_referrer_script(webview, Some(&UserScript { source, world: World::Agent, all_frames: false }));
 }
 
 fn register_handlers(manager: Ptr, chrome: bool, data: Ptr) {
@@ -128,12 +186,10 @@ pub(crate) fn build(build: Build<'_>) -> (WebViewEntry, bool) {
     let chrome = matches!(options.content, Content::Chrome { .. });
     let data = registry::data(build.id);
     let manager = unsafe { webkit_user_content_manager_new() };
-    for script in &options.user_scripts {
-        add_user_script(manager, script);
-    }
+    add_user_scripts(manager, &options.user_scripts);
     register_handlers(manager, chrome, data);
-    filters::attach(build.id, manager);
-    unsafe { webkit_network_session_set_itp_enabled(build.session, TRUE) };
+    filters::attach(build.id, manager, build.session);
+    protect(build.session);
     let settings = settings(options, chrome);
     let view = new_view(build.session, manager, settings);
     unsafe { g_object_unref(settings) };
@@ -212,5 +268,20 @@ impl WebViewEntry {
             g_object_unref(self.view);
             g_object_unref(self.manager);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spelling_follows_the_first_plain_locale_name() {
+        let pick = |names: &[&str]| spelling_language(names.iter().map(|name| (*name).to_owned()));
+        assert_eq!(pick(&["de_AT.UTF-8", "de_AT", "de.UTF-8", "de", "C"]), "de_AT");
+        assert_eq!(pick(&["ca_ES@valencia", "ca_ES", "ca", "C"]), "ca_ES");
+        assert_eq!(pick(&["fr", "C"]), "fr");
+        assert_eq!(pick(&["C.UTF-8", "C"]), "en_US");
+        assert_eq!(pick(&["POSIX", ""]), "en_US");
     }
 }

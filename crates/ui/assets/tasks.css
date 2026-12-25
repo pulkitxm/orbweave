@@ -1,0 +1,92 @@
+.table {
+  position: relative;
+  overflow-x: auto;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-raised);
+}
+
+table {
+  width: 100%;
+  min-width: 42rem;
+  border-collapse: collapse;
+}
+
+th,
+td {
+  height: var(--control-h-lg);
+  padding: var(--space-1) var(--space-3);
+  text-align: start;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+thead th {
+  background: var(--surface);
+  font-weight: 600;
+}
+
+tbody tr {
+  border-top: 1px solid var(--border-subtle);
+}
+
+th:first-child {
+  position: sticky;
+  inset-inline-start: 0;
+  width: 100%;
+  max-width: 0;
+  min-width: 14rem;
+}
+
+tbody th {
+  background: var(--surface-raised);
+}
+
+.number {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.missing,
+tr[data-state="asleep"] .item-title {
+  color: var(--text-secondary);
+}
+
+.sort {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--control-h-sm);
+  border-radius: var(--radius-xs);
+  font-weight: inherit;
+}
+
+.number .sort {
+  flex-direction: row-reverse;
+}
+
+.sort .icon {
+  visibility: hidden;
+}
+
+[aria-sort="ascending"] .icon,
+[aria-sort="descending"] .icon {
+  visibility: visible;
+}
+
+.row-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.summary {
+  margin: 0 0 var(--space-2);
+  color: var(--text-secondary);
+}
+
+@media (pointer: coarse) {
+  .sort {
+    min-height: 44px;
+  }
+}

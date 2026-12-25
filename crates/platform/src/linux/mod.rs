@@ -21,13 +21,12 @@ mod messages;
 mod navigation;
 mod page;
 mod private;
+mod record;
 mod registry;
 mod runtime;
 mod sandbox;
 mod scheme;
 mod settle;
-#[path = "../unsupported/surfaces.rs"]
-mod slice_surfaces;
 mod theme;
 mod ui;
 mod webview;
@@ -38,7 +37,6 @@ use std::io::Write;
 
 pub use app::App;
 
-const UNSUPPORTED: &str = "unsupported_on_platform: this feature is not built for this platform yet";
 pub use dispatch::Proxy;
 pub use scheme::set_chrome_resolver;
 

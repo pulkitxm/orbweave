@@ -165,7 +165,12 @@ fn writer_error(writer: &AnyObject) -> Option<String> {
     error.map(|error| error_message(&error))
 }
 
+pub(crate) fn resolve(wanted: VideoFormat) -> Result<VideoFormat, String> {
+    if wanted == VideoFormat::Webm { Err("WebM is not encoded on this platform".to_string()) } else { Ok(wanted) }
+}
+
 pub(crate) fn start(options: RecorderOptions) -> Result<u32, String> {
+    resolve(options.format)?;
     let width = even(options.width);
     let height = even(options.height);
     if let Some(parent) = options.path.parent() {
@@ -175,7 +180,7 @@ pub(crate) fn start(options: RecorderOptions) -> Result<u32, String> {
         std::fs::remove_file(&options.path).map_err(|error| format!("cannot replace {}: {error}", options.path.display()))?;
     }
     let (writer, frames_dir) = match options.format {
-        VideoFormat::Mp4 => (Some(make_writer(&options.path, width, height)?), None),
+        VideoFormat::Mp4 | VideoFormat::Webm => (Some(make_writer(&options.path, width, height)?), None),
         VideoFormat::Gif => {
             let dir = options.path.with_extension("frames");
             let _ = std::fs::remove_dir_all(&dir);
@@ -275,7 +280,7 @@ fn capture(id: u32, page: CGImageRef, overlay: &Overlay, pts_ms: u64, skip_uncha
         };
         let (width, height) = (recorder.width, recorder.height);
         match recorder.format {
-            VideoFormat::Mp4 => {
+            VideoFormat::Mp4 | VideoFormat::Webm => {
                 let writer = recorder.writer.as_ref().ok_or("the video writer is gone")?;
                 let ready: bool = unsafe { msg_send![&*writer.input, isReadyForMoreMediaData] };
                 if !ready {
@@ -487,7 +492,7 @@ pub(crate) fn finish(mtm: MainThreadMarker, id: u32, poster: Option<PathBuf>, re
             }
             pending.settle(result);
         }
-        VideoFormat::Mp4 => {
+        VideoFormat::Mp4 | VideoFormat::Webm => {
             let Some(writer) = recorder.writer.as_ref() else {
                 pending.settle(Err("the video writer is gone".to_string()));
                 return;

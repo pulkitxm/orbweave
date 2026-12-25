@@ -1,0 +1,331 @@
+#[path = "record_draw.rs"]
+mod draw;
+#[path = "ffi_record.rs"]
+mod ffi;
+#[path = "record_gif.rs"]
+mod gif;
+#[path = "record_video.rs"]
+mod video;
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::BufWriter;
+use std::mem::ManuallyDrop;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::Duration;
+
+use super::capture::snapshot_texture;
+use super::dispatch::{Pending, Proxy, after, fail_later};
+use super::ffi::{Ptr, g_object_unref, gdk_texture_download, gdk_texture_get_height, gdk_texture_get_width};
+use super::runtime::schedule;
+use crate::slices::env::{Overlay, RecorderOptions, RecordingSummary, VideoFormat};
+use crate::types::{Reply, WebViewId};
+use draw::Bitmap;
+use gif::Gif;
+use video::Encoder;
+
+const FRAME_TIMEOUT: Duration = Duration::from_secs(10);
+const RESOLVE_TIMEOUT: Duration = Duration::from_secs(60);
+const FINISH_TIMEOUT: Duration = Duration::from_secs(120);
+const POSTER_QUALITY: f64 = 0.8;
+const UNKNOWN_VIEW: &str = "unknown web view";
+const NOT_RUNNING: &str = "the recording is not running";
+
+struct Texture(Ptr);
+
+unsafe impl Send for Texture {}
+
+impl Drop for Texture {
+    fn drop(&mut self) {
+        unsafe { g_object_unref(self.0) };
+    }
+}
+
+impl Texture {
+    fn read_into(self, bitmap: &mut Bitmap) {
+        let (width, height) = unsafe { (gdk_texture_get_width(self.0), gdk_texture_get_height(self.0)) };
+        bitmap.resize(usize::try_from(width).unwrap_or(0), usize::try_from(height).unwrap_or(0));
+        let stride = bitmap.stride();
+        unsafe { gdk_texture_download(self.0, bitmap.data(), stride) };
+    }
+}
+
+type Answer<T> = Box<dyn FnOnce(Result<T, String>) + Send>;
+
+struct MainOnly<T>(ManuallyDrop<T>);
+
+unsafe impl<T> Send for MainOnly<T> {}
+
+impl<T> MainOnly<T> {
+    fn open(self) -> T {
+        ManuallyDrop::into_inner(self.0)
+    }
+}
+
+fn on_main<T: Send + 'static>(job: impl FnOnce(Result<T, String>) + 'static) -> Answer<T> {
+    let job = MainOnly(ManuallyDrop::new(job));
+    Box::new(move |result| Proxy::new().send(Box::new(move |_| job.open()(result))))
+}
+
+struct Shot {
+    page: Texture,
+    overlay: Overlay,
+    pts_ms: u64,
+    skip_unchanged: bool,
+}
+
+enum Work {
+    Frame(Shot, Answer<bool>),
+    Finish(Option<PathBuf>, Answer<RecordingSummary>),
+}
+
+struct Recorder {
+    work: Sender<Work>,
+    shots: u64,
+    busy: Option<u64>,
+}
+
+impl Recorder {
+    fn claim(&mut self) -> u64 {
+        self.shots += 1;
+        self.busy = Some(self.shots);
+        self.shots
+    }
+}
+
+thread_local! {
+    static RECORDERS: RefCell<HashMap<u32, Recorder>> = RefCell::new(HashMap::new());
+    static NEXT: Cell<u32> = const { Cell::new(0) };
+}
+
+enum Sink {
+    Video(Encoder),
+    Gif(Gif<BufWriter<File>>),
+}
+
+struct Studio {
+    path: PathBuf,
+    sink: Sink,
+    page: Bitmap,
+    canvas: Bitmap,
+    last: Bitmap,
+    frames: u64,
+    last_pts: Option<u64>,
+}
+
+fn even(value: u32) -> usize {
+    let value = usize::try_from(value.max(16)).unwrap_or(16);
+    value - value % 2
+}
+
+impl Studio {
+    fn open(options: &RecorderOptions) -> Result<Self, String> {
+        ffi::canvas::load()?;
+        let (width, height) = (even(options.width), even(options.height));
+        let sink = if options.format == VideoFormat::Gif {
+            let side = |value| u16::try_from(value).map_err(|_| "the GIF is too large".to_string());
+            let file = File::create(&options.path).map_err(|error| format!("cannot create {}: {error}", options.path.display()))?;
+            Sink::Gif(Gif::new(BufWriter::new(file), side(width)?, side(height)?).map_err(|error| error.to_string())?)
+        } else {
+            let codec = video::codec(options.format)?.ok_or("no encoder is installed for this video format")?;
+            Sink::Video(Encoder::open(codec, width, height, options.fps, &options.path)?)
+        };
+        let mut canvas = Bitmap::default();
+        canvas.resize(width, height);
+        Ok(Self { path: options.path.clone(), sink, page: Bitmap::default(), canvas, last: Bitmap::default(), frames: 0, last_pts: None })
+    }
+
+    fn frame(&mut self, shot: Shot) -> Result<bool, String> {
+        if let Sink::Video(encoder) = &self.sink
+            && !encoder.ready()?
+        {
+            return Ok(false);
+        }
+        shot.page.read_into(&mut self.page);
+        draw::compose(&mut self.canvas, &mut self.page, &shot.overlay)?;
+        if shot.skip_unchanged && self.canvas.pixels == self.last.pixels {
+            return Ok(false);
+        }
+        let pts = self.last_pts.map_or(shot.pts_ms, |last| shot.pts_ms.max(last + 1));
+        match &mut self.sink {
+            Sink::Video(encoder) => encoder.push(&self.canvas, pts)?,
+            Sink::Gif(gif) => gif.push(&self.canvas.pixels, pts).map_err(|error| format!("the GIF frame could not be written: {error}"))?,
+        }
+        std::mem::swap(&mut self.canvas, &mut self.last);
+        self.canvas.resize(self.last.width, self.last.height);
+        self.last_pts = Some(pts);
+        self.frames += 1;
+        Ok(true)
+    }
+
+    fn finish(self, poster: Option<PathBuf>) -> Result<RecordingSummary, String> {
+        if self.frames == 0 {
+            let _ = std::fs::remove_file(&self.path);
+            return Err("no frames were recorded".to_string());
+        }
+        match self.sink {
+            Sink::Video(encoder) => encoder.finish(FINISH_TIMEOUT)?,
+            Sink::Gif(gif) => gif.finish().map_err(|error| format!("the GIF could not be finalized: {error}"))?,
+        }
+        let last = &self.last;
+        let poster = poster.filter(|path| draw::jpeg(last, POSTER_QUALITY).is_ok_and(|bytes| std::fs::write(path, bytes).is_ok()));
+        let bytes = std::fs::metadata(&self.path).map(|meta| meta.len()).unwrap_or(0);
+        Ok(RecordingSummary { frames: self.frames, bytes, poster })
+    }
+}
+
+fn prepare_path(path: &Path) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
+    }
+    if path.exists() {
+        std::fs::remove_file(path).map_err(|error| format!("cannot replace {}: {error}", path.display()))?;
+    }
+    File::create(path).map(|_| ()).map_err(|error| format!("cannot create {}: {error}", path.display()))
+}
+
+fn work_loop(options: &RecorderOptions, work: &Receiver<Work>) {
+    let mut studio = Studio::open(options);
+    if studio.is_err() {
+        let _ = std::fs::remove_file(&options.path);
+    }
+    while let Ok(item) = work.recv() {
+        match item {
+            Work::Frame(shot, answer) => answer(studio.as_mut().map_err(|error| error.clone()).and_then(|studio| studio.frame(shot))),
+            Work::Finish(poster, answer) => return answer(studio.and_then(|studio| studio.finish(poster))),
+        }
+    }
+}
+
+fn start(options: RecorderOptions) -> Result<u32, String> {
+    prepare_path(&options.path)?;
+    let (work, inbox) = channel();
+    std::thread::Builder::new()
+        .name("recorder".to_string())
+        .spawn(move || work_loop(&options, &inbox))
+        .map_err(|error| format!("the recorder could not start: {error}"))?;
+    let id = NEXT.get() + 1;
+    NEXT.set(id);
+    RECORDERS.with_borrow_mut(|recorders| recorders.insert(id, Recorder { work, shots: 0, busy: None }));
+    Ok(id)
+}
+
+fn release(id: u32, shot: u64) {
+    RECORDERS.with_borrow_mut(|recorders| {
+        if let Some(recorder) = recorders.get_mut(&id)
+            && recorder.busy == Some(shot)
+        {
+            recorder.busy = None;
+        }
+    });
+}
+
+fn submit(id: u32, capture: u64, shot: Shot, pending: &Pending<bool>) -> Result<(), String> {
+    RECORDERS.with_borrow_mut(|recorders| {
+        let recorder = recorders.get_mut(&id).filter(|recorder| recorder.busy == Some(capture)).ok_or(NOT_RUNNING)?;
+        let encoding = recorder.claim();
+        let pending = pending.clone();
+        let answer = on_main(move |result| {
+            release(id, encoding);
+            pending.settle(result);
+        });
+        recorder.work.send(Work::Frame(shot, answer)).map_err(|_| NOT_RUNNING.to_string())
+    })
+}
+
+fn frame(id: u32, view: Ptr, overlay: Overlay, pts_ms: u64, skip_unchanged: bool, reply: Reply<bool>) {
+    let capture = RECORDERS.with_borrow_mut(|recorders| {
+        let recorder = recorders.get_mut(&id)?;
+        Some(if recorder.busy.is_some() { None } else { Some(recorder.claim()) })
+    });
+    let capture = match capture {
+        None => return fail_later(reply, NOT_RUNNING),
+        Some(None) => return schedule(move |app| reply(app, Ok(false))),
+        Some(Some(capture)) => capture,
+    };
+    let pending = Pending::new(reply, FRAME_TIMEOUT);
+    after(FRAME_TIMEOUT, move || release(id, capture));
+    snapshot_texture(view, move |page| {
+        let sent = page.and_then(|page| submit(id, capture, Shot { page: Texture(page), overlay, pts_ms, skip_unchanged }, &pending));
+        if let Err(error) = sent {
+            release(id, capture);
+            pending.settle(Err(error));
+        }
+    });
+}
+
+fn finish(id: u32, poster: Option<PathBuf>, reply: Reply<RecordingSummary>) {
+    let Some(recorder) = RECORDERS.with_borrow_mut(|recorders| recorders.remove(&id)) else {
+        return fail_later(reply, NOT_RUNNING);
+    };
+    let pending = Pending::new(reply, FINISH_TIMEOUT + FRAME_TIMEOUT);
+    let answer = on_main({
+        let pending = pending.clone();
+        move |result| pending.settle(result)
+    });
+    if recorder.work.send(Work::Finish(poster, answer)).is_err() {
+        pending.settle(Err(NOT_RUNNING.to_string()));
+    }
+}
+
+fn scaled_jpeg(page: Texture, max_width: u32, quality: f64) -> Result<Vec<u8>, String> {
+    ffi::canvas::load()?;
+    let mut full = Bitmap::default();
+    page.read_into(&mut full);
+    let width = full.width.min(usize::try_from(max_width).unwrap_or(usize::MAX).max(1));
+    if width == full.width {
+        return draw::jpeg(&full, quality);
+    }
+    let mut small = Bitmap::default();
+    small.resize(width, (full.height * width).div_ceil(full.width));
+    draw::compose(&mut small, &mut full, &Overlay::default())?;
+    draw::jpeg(&small, quality)
+}
+
+impl super::App {
+    pub fn env_jpeg(&mut self, webview: WebViewId, max_width: u32, quality: f64, reply: Reply<Vec<u8>>) {
+        let Some(view) = self.view(webview) else {
+            return fail_later(reply, UNKNOWN_VIEW);
+        };
+        let pending = Pending::new(reply, FRAME_TIMEOUT);
+        snapshot_texture(view, move |page| match page {
+            Ok(page) => {
+                let page = Texture(page);
+                let answer = on_main(move |result| pending.settle(result));
+                std::thread::spawn(move || answer(scaled_jpeg(page, max_width, quality)));
+            }
+            Err(error) => pending.settle(Err(error)),
+        });
+    }
+
+    pub fn env_video_format(&mut self, wanted: VideoFormat, reply: Reply<VideoFormat>) {
+        let pending = Pending::new(reply, RESOLVE_TIMEOUT);
+        let answer = on_main(move |result| pending.settle(result));
+        std::thread::spawn(move || answer(video::resolve(wanted)));
+    }
+
+    pub fn env_record_start(&mut self, options: RecorderOptions) -> Result<u32, String> {
+        start(options)
+    }
+
+    pub fn env_record_frame(
+        &mut self,
+        id: u32,
+        webview: WebViewId,
+        overlay: Overlay,
+        pts_ms: u64,
+        skip_unchanged: bool,
+        reply: Reply<bool>,
+    ) {
+        match self.view(webview) {
+            Some(view) => frame(id, view, overlay, pts_ms, skip_unchanged, reply),
+            None => fail_later(reply, UNKNOWN_VIEW),
+        }
+    }
+
+    pub fn env_record_finish(&mut self, id: u32, poster: Option<PathBuf>, reply: Reply<RecordingSummary>) {
+        finish(id, poster, reply);
+    }
+}

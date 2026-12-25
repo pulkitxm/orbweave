@@ -300,6 +300,8 @@ pub fn perf_metrics() -> Command {
         params: read_params(Vec::new()),
         output: Shape::object(vec![
             Field::required("supported", "The page exposes timing", Shape::Bool),
+            Field::optional("memory_bytes", "Memory of the page's process, where the system reports it", Shape::Any),
+            Field::optional("cpu_ms", "CPU time the page's process has used since it started", Shape::Any),
             Field::optional("tab", "Tab id", Shape::string()),
         ]),
         examples: &[Example { summary: "Page timing", args: r#"{}"#, cli: "perf metrics" }],
@@ -312,7 +314,11 @@ pub fn perf_metrics() -> Command {
         )
     };
     Command::new(spec, |ctx, args, responder| {
-        engine_read(ctx, &args, responder, "perf", json!({}), |_, live, mut value| {
+        let tab = pick_tab(ctx.browser, ctx.caller, &args, Access::Read).ok();
+        let usage = tab.and_then(|tab| ctx.browser.tabs.webview(&tab)).and_then(|webview| ctx.app.page_usage(webview));
+        engine_read(ctx, &args, responder, "perf", json!({}), move |_, live, mut value| {
+            value["memory_bytes"] = json!(usage.map(|usage| usage.memory_bytes));
+            value["cpu_ms"] = json!(usage.map(|usage| usage.cpu_ms));
             value["tab"] = json!(live.tab);
             Ok(value)
         });

@@ -22,7 +22,21 @@ pub const CORE: &[&str] = &[
 ];
 
 pub const PACKS: &[(&str, &[&str])] = &[
-    ("forms", &["form_describe", "form_submit", "form_errors", "profiles_list", "profile_set", "fill", "select", "set_checked", "upload"]),
+    (
+        "forms",
+        &[
+            "form_describe",
+            "form_submit",
+            "form_errors",
+            "profiles_list",
+            "profile_set",
+            "profile_remove",
+            "fill",
+            "select",
+            "set_checked",
+            "upload",
+        ],
+    ),
     ("network", &["network_log", "network_get", "network_capture", "fetch", "api_discover", "route", "har_export", "throttle", "block"]),
     ("recording", &["record_start", "record_stop", "caption", "demo_mode", "marker"]),
     ("macros", &["macro_record_start", "macro_record_stop", "macro_run", "macro_save"]),
@@ -47,7 +61,20 @@ pub const PACKS: &[(&str, &[&str])] = &[
         &["console_read", "errors_read", "devtools_open", "init_script", "perf_metrics", "a11y_audit", "html", "ax_native", "frames_list"],
     ),
     ("multiagent", &["tab_claim", "tab_release", "tab_transfer", "agents_list"]),
-    ("vault", &["vault_list", "vault_fill", "vault_request", "vault_save", "auth_status", "http_auth", "passkey_agent"]),
+    (
+        "vault",
+        &[
+            "vault_list",
+            "vault_fill",
+            "vault_request",
+            "vault_save",
+            "cards_list",
+            "card_fill",
+            "auth_status",
+            "http_auth",
+            "passkey_agent",
+        ],
+    ),
 ];
 
 pub const PACK_NAMES: &[&str] = &["forms", "network", "recording", "macros", "watchers", "storage", "dev", "multiagent", "vault"];

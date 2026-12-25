@@ -18,7 +18,7 @@ use objc2_web_kit::{WKUserScript, WKUserScriptInjectionTime};
 use super::dispatch::{self, Pending};
 use super::strings::{error_message, ns, parse_url};
 use crate::slices::PageEvent;
-use crate::slices::page::{AuthAnswer, AuthChallenge, ImageFormat, PrintOptions, Rgba};
+use crate::slices::page::{AuthAnswer, AuthChallenge, ImageFormat, PageUsage, PrintOptions, Rgba};
 use crate::types::{Event, Reply, UserScript, WebViewId};
 
 const ARCHIVE_TIMEOUT: Duration = Duration::from_secs(60);
@@ -347,6 +347,15 @@ impl super::App {
             ];
             dispatch::after(mtm, PRINT_TIMEOUT, move || drop(delegate));
         }
+    }
+
+    pub fn page_usage(&self, id: WebViewId) -> Option<PageUsage> {
+        let view = self.web_view(id)?;
+        if !view.respondsToSelector(sel!(_webProcessIdentifier)) {
+            return None;
+        }
+        let pid: i32 = unsafe { msg_send![&*view, _webProcessIdentifier] };
+        super::usage::of_process(pid)
     }
 
     pub fn show_inspector(&mut self, id: WebViewId, console: bool) -> Result<(), String> {

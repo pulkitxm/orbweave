@@ -6,8 +6,20 @@ const JSC_CANDIDATES: [&str; 2] = [
     "/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc",
 ];
 
-const LOGIC_MODULES: [&str; 10] =
-    ["bridge.js", "format.js", "theme.js", "layout.js", "diff.js", "tree.js", "palette.js", "gesture.js", "agents.js", "settings-model.js"];
+const LOGIC_MODULES: [&str; 12] = [
+    "bridge.js",
+    "format.js",
+    "theme.js",
+    "layout.js",
+    "diff.js",
+    "tree.js",
+    "palette.js",
+    "gesture.js",
+    "agents.js",
+    "settings-model.js",
+    "start.js",
+    "tasks.js",
+];
 
 fn jsc() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("ORBWEAVE_JSC") {

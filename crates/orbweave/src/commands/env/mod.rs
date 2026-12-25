@@ -266,7 +266,7 @@ fn on_message(browser: &mut Browser, app: &mut App, webview: WebViewId, json: &s
     if !json.contains("\"ow\":\"env\"") {
         return;
     }
-    let Ok(record) = serde_json::from_str::<Value>(json) else {
+    let Ok(mut record) = serde_json::from_str::<Value>(json) else {
         return;
     };
     if record.get("ow").and_then(Value::as_str) != Some("env") {
@@ -275,6 +275,11 @@ fn on_message(browser: &mut Browser, app: &mut App, webview: WebViewId, json: &s
     let Some(tab) = browser.tabs.tab_of(webview).map(str::to_owned) else {
         return;
     };
+    if !matches!(record.get("k").and_then(Value::as_str), Some("login" | "autofill"))
+        && let Some(state) = browser.page.tabs.get(&tab)
+    {
+        crate::commands::page::engine::redact(&mut record, &state.secrets);
+    }
     match record.get("k").and_then(Value::as_str) {
         Some("input") => {
             record::on_input(browser, app, &tab, &record);

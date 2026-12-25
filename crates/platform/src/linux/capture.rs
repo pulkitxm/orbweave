@@ -32,11 +32,7 @@ thread_local! {
     static PRINTER: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
-struct SnapshotJob {
-    pending: Pending<Image>,
-    rect: Option<Rect>,
-    view_width: c_int,
-}
+type TextureJob = Box<dyn FnOnce(Result<Ptr, String>)>;
 
 pub(crate) fn crop_area(rect: Rect, scale: f64, width: c_int, height: c_int) -> Option<(usize, usize, usize, usize)> {
     let left = (rect.x * scale).round().max(0.0);
@@ -88,27 +84,32 @@ fn cropped(texture: Ptr, rect: Rect, view_width: c_int) -> Result<Image, String>
 }
 
 unsafe extern "C" fn on_snapshot(source: Ptr, result: Ptr, data: Ptr) {
-    let job = unsafe { Box::from_raw(data.cast::<SnapshotJob>()) };
+    let job = unsafe { Box::from_raw(data.cast::<TextureJob>()) };
     let mut error: *mut GError = std::ptr::null_mut();
     let texture = unsafe { webkit_web_view_get_snapshot_finish(source, result, &mut error) };
-    if texture.is_null() {
-        job.pending.settle(Err(take_error(error)));
-        return;
-    }
-    let image = match job.rect {
-        Some(rect) => cropped(texture, rect, job.view_width),
-        None => png_from_texture(texture),
-    };
-    unsafe { g_object_unref(texture) };
-    job.pending.settle(image);
+    job(if texture.is_null() { Err(take_error(error)) } else { Ok(texture) });
+}
+
+pub(crate) fn snapshot_texture(view: Ptr, job: impl FnOnce(Result<Ptr, String>) + 'static) {
+    let job: TextureJob = Box::new(job);
+    let data = Box::into_raw(Box::new(job)).cast();
+    let null = std::ptr::null_mut();
+    unsafe { webkit_web_view_get_snapshot(view, REGION_VISIBLE, OPTIONS_NONE, null, Some(on_snapshot), data) };
 }
 
 pub(crate) fn snapshot(view: Ptr, rect: Option<Rect>, reply: Reply<Image>) {
     let view_width = unsafe { gtk_widget_get_width(view) };
-    let job = Box::new(SnapshotJob { pending: Pending::new(reply, CAPTURE_TIMEOUT), rect, view_width });
-    let data = Box::into_raw(job).cast();
-    let null = std::ptr::null_mut();
-    unsafe { webkit_web_view_get_snapshot(view, REGION_VISIBLE, OPTIONS_NONE, null, Some(on_snapshot), data) };
+    let pending = Pending::new(reply, CAPTURE_TIMEOUT);
+    snapshot_texture(view, move |texture| {
+        pending.settle(texture.and_then(|texture| {
+            let image = match rect {
+                Some(rect) => cropped(texture, rect, view_width),
+                None => png_from_texture(texture),
+            };
+            unsafe { g_object_unref(texture) };
+            image
+        }));
+    });
 }
 
 struct PrintJob {

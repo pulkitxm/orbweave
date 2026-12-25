@@ -7,7 +7,8 @@ use super::Browser;
 use crate::commands::{browse, env};
 use crate::error::{CommandError, ErrorCode};
 
-pub const CHROME_PAGES: &[(&str, &str)] = &[("settings", "settings.html"), ("library", "library.html")];
+pub const CHROME_PAGES: &[(&str, &str)] =
+    &[("settings", "settings.html"), ("library", "library.html"), ("start", "start.html"), ("tasks", "tasks.html")];
 
 pub fn chrome_page(url: &str) -> Option<&'static str> {
     let rest = url.strip_prefix("orbweave://")?;
@@ -273,6 +274,7 @@ impl Browser {
         if (zoom - 1.0).abs() > f64::EPSILON {
             app.set_zoom(webview, zoom);
         }
+        crate::bench::mark_with("tab_created", || serde_json::json!({ "tab": tab }));
         browse::lifecycle::woke(self, tab);
         self.tabs.insert(
             tab.to_owned(),
@@ -338,7 +340,7 @@ impl Browser {
         browse::prompts::forget_tab(self, tab);
         self.browse.find.forget_tab(tab);
         if let Some(mut live) = self.tabs.remove(tab) {
-            self.windows.pages.retain(|(webview, _)| *webview != live.webview);
+            self.windows.pages.retain(|webview| *webview != live.webview);
             app.destroy_webview(live.webview);
             for waiter in std::mem::take(&mut live.waiters) {
                 waiter(self, app, Err(reason.into()));
@@ -410,8 +412,13 @@ impl Browser {
                 true
             }
             Some(_) => {
+                let shown = self.windows.showing(tab).is_some();
                 self.release_webview(app, tab);
-                super::windows::show_tab(self, app, tab);
+                if shown {
+                    super::windows::show_tab(self, app, tab);
+                } else {
+                    browse::lifecycle::wake_hidden(self, app, tab);
+                }
                 true
             }
             None => false,

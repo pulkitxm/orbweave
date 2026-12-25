@@ -80,10 +80,10 @@ jobs:
         run: cargo test --package orbweave-platform --test windows_webview
       - name: test
         if: runner.os != 'Linux'
-        run: cargo test --workspace
+        run: cargo test --workspace --no-fail-fast
       - name: test under xvfb
         if: runner.os == 'Linux'
-        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1920x1080x24" cargo test --workspace
+        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1920x1080x24" cargo test --workspace --no-fail-fast
       - name: platform and app tests under wayland
         if: runner.os == 'Linux'
         timeout-minutes: 30

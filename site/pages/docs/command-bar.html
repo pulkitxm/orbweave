@@ -19,6 +19,9 @@ status: building
 </table>
 <p>History and bookmarks are scoped to the current Space, because Spaces keep their data apart. Open tabs and commands span all Spaces. Press <kbd>Tab</kbd> on an empty query to cycle the source filter (All, Tabs, History, Bookmarks, Commands).</p>
 
+<h2>The start page</h2>
+<p>The first tab of a new window, and an empty split pane, open <code>orbweave://start</code>. Its search field works like the command bar: it opens an address or searches the default engine. Below it are your favorites, the unread pages of the Space's reading list, and the tabs you closed recently in that Space. A section with nothing in it is not shown. Set <code>general.new_tab_url</code> to open your own page instead.</p>
+
 <h2>Search engines and keywords</h2>
 <p>Every search engine has a short keyword. Type the keyword, then a space or <kbd>Tab</kbd>, and the bar switches to that engine, shown as a chip. The <code>!</code> prefix works too, so habits from DuckDuckGo bangs carry over, and it all resolves locally with no round trip.</p>
 <pre data-title="Command bar"><code>gh tokio runtime      GitHub search

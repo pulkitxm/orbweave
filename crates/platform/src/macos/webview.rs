@@ -57,6 +57,17 @@ pub(crate) fn set_occlusion_detection(view: &WKWebView, enabled: bool) {
     }
 }
 
+pub(crate) fn protect(view: &WKWebView) {
+    let protections = crate::protections();
+    unsafe { view.configuration().preferences().setFraudulentWebsiteWarningEnabled(protections.safe_browsing) };
+    let selector = sel!(setContinuousSpellCheckingEnabled:);
+    if view.respondsToSelector(selector) {
+        unsafe {
+            let _: () = msg_send![view, setContinuousSpellCheckingEnabled: protections.spell_check];
+        }
+    }
+}
+
 pub(crate) struct Build<'a> {
     pub mtm: MainThreadMarker,
     pub id: WebViewId,
@@ -122,6 +133,7 @@ pub(crate) fn build(build: Build<'_>) -> (WebViewEntry, bool) {
         }
     }
     let view = unsafe { WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), view_rect(options.frame), &config) };
+    protect(&view);
     let navigation = NavigationDelegate::new(mtm, build.id, chrome);
     let ui = UiDelegate::new(mtm, build.id);
     unsafe {

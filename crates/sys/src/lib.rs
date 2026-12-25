@@ -1,4 +1,5 @@
 pub mod base64;
+pub mod clock;
 pub mod codesign;
 pub mod compress;
 pub mod crypto;

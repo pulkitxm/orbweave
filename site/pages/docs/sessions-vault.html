@@ -95,6 +95,36 @@ $ orbweave vault remove c4
 removed c4 https://example.com ada</code></pre>
 <p>A command that runs without a terminal, such as one in a script, counts as an agent, so it cannot reveal or remove a login. A password typed as an argument can stay in your shell history; the settings page avoids that.</p>
 
+<h2 id="addresses-cards">Addresses and payment cards</h2>
+<p>Click into an address or payment form, or press the down arrow in it, and the same list offers your saved addresses or cards. Each entry says what it fills, such as "Fills name, email, street address". That list names every kind of data the page will receive.</p>
+<ul>
+<li>Only fields you can see are filled. Fields you already filled in stay as they are, and orbweave never submits the form.</li>
+<li>Cards are offered only on <code>https</code> pages and on this machine's own addresses, such as <code>localhost</code>.</li>
+<li>The card number is kept in the OS keychain. Settings holds only the name, the expiry date and the last four digits.</li>
+<li>The security code is never saved or filled. You type it each time.</li>
+<li>Payment fields that a shop embeds in a frame from another site are not filled.</li>
+</ul>
+<p>Open <strong>Settings</strong> and choose <strong>Addresses and cards</strong> to add, edit and remove them. Addresses are the same fill profiles agents use in <code>form_fill</code>, so there is one place to change them.</p>
+<table>
+<thead><tr><th>Setting</th><th>Name</th><th>Default</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td>Fill saved addresses</td><td><code>page.autofill_addresses</code></td><td>On</td><td>Offers your addresses in forms that ask for one.</td></tr>
+<tr><td>Fill saved cards</td><td><code>page.autofill_cards</code></td><td>On</td><td>Offers your cards on secure payment pages.</td></tr>
+</tbody>
+</table>
+<table>
+<thead><tr><th>Command</th><th>What it does</th><th>Agents</th></tr></thead>
+<tbody>
+<tr><td><code>orbweave cards list</code></td><td>Lists cards by name, last four digits and expiry date.</td><td class="yes">Allowed</td></tr>
+<tr><td><code>orbweave card fill &lt;target&gt;</code></td><td>Fills one field from the card given with <code>--id</code>. Never returns the number.</td><td class="part">With your approval</td></tr>
+<tr><td><code>orbweave card save</code></td><td>Adds or changes a card from <code>--card-number</code>, <code>--name</code> and <code>--expiry</code>.</td><td class="no">Refused</td></tr>
+<tr><td><code>orbweave card reveal &lt;id&gt;</code></td><td>Prints the card number to you.</td><td class="no">Refused</td></tr>
+<tr><td><code>orbweave card remove &lt;id&gt;</code></td><td>Deletes a card and its number.</td><td class="no">Refused</td></tr>
+<tr><td><code>orbweave profile set &lt;name&gt;</code></td><td>Adds or replaces an address.</td><td class="yes">Allowed</td></tr>
+<tr><td><code>orbweave profile remove &lt;name&gt;</code></td><td>Deletes an address.</td><td class="yes">Allowed</td></tr>
+</tbody>
+</table>
+
 <h2>How agents sign in with auth_login</h2>
 <p>Agents never type passwords. They ask the browser to sign in, and the browser does the work inside the page's isolated agent world. The <code>auth_login</code> tool (in the default <code>core</code> MCP profile) handles the whole flow:</p>
 <ol class="steps">

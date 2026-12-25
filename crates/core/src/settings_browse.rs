@@ -13,6 +13,7 @@ pub struct General {
     pub ask_where_to_save: bool,
     pub auto_peek: bool,
     pub system_context_menu: bool,
+    pub spell_check: bool,
     pub shortcuts: BTreeMap<String, Option<String>>,
 }
 
@@ -27,6 +28,7 @@ impl Default for General {
             ask_where_to_save: false,
             auto_peek: true,
             system_context_menu: false,
+            spell_check: true,
             shortcuts: BTreeMap::new(),
         }
     }
@@ -129,6 +131,9 @@ pub struct Privacy {
     pub cosmetic_filtering: bool,
     pub filter_update_hours: u32,
     pub shields_off: Vec<String>,
+    pub block_third_party_cookies: bool,
+    pub safe_browsing: bool,
+    pub trim_referrer: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -164,6 +169,9 @@ impl Default for Privacy {
             cosmetic_filtering: true,
             filter_update_hours: 24,
             shields_off: Vec::new(),
+            block_third_party_cookies: true,
+            safe_browsing: true,
+            trim_referrer: true,
         }
     }
 }
@@ -293,6 +301,13 @@ mod tests {
         assert_eq!(s.shortcut_for("mute", Some("Mod+Shift+M")), None);
         s.general.shortcuts.insert("tab.reset".into(), Some("Mod+Shift+H".into()));
         assert_eq!(s.shortcut_for("tab.reset", None), Some("Mod+Shift+H"));
+    }
+
+    #[test]
+    fn page_protections_are_on_unless_turned_off() {
+        let s: Settings = serde_json::from_str(r#"{"privacy":{"trim_referrer":false},"general":{}}"#).unwrap();
+        assert!(!s.privacy.trim_referrer);
+        assert!(s.privacy.block_third_party_cookies && s.privacy.safe_browsing && s.general.spell_check);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use super::UNSUPPORTED;
-use crate::slices::env::{CookieKey, NativeEmulation, Overlay, RecorderOptions, RecordingSummary};
+use crate::slices::env::{CookieKey, NativeEmulation, Overlay, RecorderOptions, RecordingSummary, VideoFormat};
 use crate::types::{Reply, Store, UserScript, WebViewId};
 
 impl super::App {
@@ -18,6 +18,8 @@ impl super::App {
         drop(lists);
         reply(self, Err(UNSUPPORTED.to_string()));
     }
+
+    pub fn env_protect(&mut self, _webview: WebViewId) {}
 
     pub fn env_emulate(&mut self, _webview: WebViewId, emulation: &NativeEmulation) -> Vec<&'static str> {
         let mut unsupported = Vec::new();
@@ -65,6 +67,10 @@ impl super::App {
     }
 
     pub fn env_jpeg(&mut self, _webview: WebViewId, _max_width: u32, _quality: f64, reply: Reply<Vec<u8>>) {
+        reply(self, Err(UNSUPPORTED.to_string()));
+    }
+
+    pub fn env_video_format(&mut self, _wanted: VideoFormat, reply: Reply<VideoFormat>) {
         reply(self, Err(UNSUPPORTED.to_string()));
     }
 

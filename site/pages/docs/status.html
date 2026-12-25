@@ -17,7 +17,7 @@ description: Where orbweave is today: what works in the current release on each 
 <tr><td>Parallel agent work across tabs</td><td>5 tabs at once took 1.06 times as long as one</td></tr>
 <tr><td>Form filling by labels</td><td>Works</td></tr>
 <tr><td>Vault sign-in with passwords and one-time codes</td><td>Passkeys for people are not built yet</td></tr>
-<tr><td>Demo recording</td><td>H.264 MP4 with the cursor</td></tr>
+<tr><td>Demo recording</td><td>H.264 MP4 with the cursor on macOS; on Linux H.264 MP4, or WebM when no H.264 encoder is installed; not on Windows yet</td></tr>
 <tr><td>Tab sleeping and auto-archive</td><td>Works</td></tr>
 <tr><td>Reader view for articles</td><td>Works</td></tr>
 <tr><td>Reading list, per Space</td><td>Works</td></tr>
@@ -25,11 +25,12 @@ description: Where orbweave is today: what works in the current release on each 
 <tr><td>Right-click menu drawn by orbweave from registry commands</td><td>macOS, Windows and Linux; the system menu is one setting away</td></tr>
 <tr><td>Animation levels: match system, full, reduced or off</td><td>Works</td></tr>
 <tr><td>Agents changing settings after you approve, never their own permissions</td><td>Works</td></tr>
-<tr><td><code>orbweave term</code>: the browser inside a terminal</td><td>Kitty, iTerm2 and text modes; sixel and Windows console are still to come</td></tr>
+<tr><td><code>orbweave term</code>: the browser inside a terminal</td><td>Kitty, iTerm2, sixel and text modes; Windows console is still to come</td></tr>
 <tr><td>Backups to a folder, iCloud Drive and GitHub, restore, scheduled backups</td><td>Works</td></tr>
 <tr><td>Automatic updates with signed manifests</td><td>Checked from 0.1.1 to 0.1.2: the app downloaded, applied and relaunched into the new version</td></tr>
 <tr><td>CLI, MCP (stdio and HTTP), HTTP API, events stream, skills, <code>orbweave setup</code></td><td>Works</td></tr>
 <tr><td>Headless mode and <code>orbweave serve</code> for VMs and containers</td><td>Works</td></tr>
+<tr><td>Start page and task manager</td><td>Implemented with tests, not part of the end-to-end walkthrough</td></tr>
 <tr><td>Device emulation, user scripts, notifications, web inspector</td><td>Implemented with tests, not part of the end-to-end walkthrough</td></tr>
 </tbody>
 </table>
@@ -37,9 +38,9 @@ description: Where orbweave is today: what works in the current release on each 
 
 <h2>Known gaps</h2>
 <ul>
-<li><strong>Windows and Linux:</strong> recording and text from PDF files return <code>unsupported</code>. The full end-to-end test suites run on macOS and Linux.</li>
+<li><strong>Windows and Linux:</strong> reading text from PDF files returns <code>unsupported</code>. The full end-to-end test suites run on macOS and Linux.</li>
 <li><strong>Linux:</strong> <code>emulate</code> sets the user agent and turns page scripts off, but reports the color scheme, print media and device pixel ratio as unsupported, because WebKitGTK has no setting for them on a single tab. Page archives are MHTML, and the console command opens the inspector without switching to its Console tab.</li>
-<li><strong>Windows:</strong> Shields, user scripts, device emulation, notifications, the print dialog, PDF paper options, JPEG screenshots, page archives, download retry, request headers, HTTP sign-in, the inspector, agent download folders, cancelling a download, deleting single cookies and clearing site data do not work yet.</li>
+<li><strong>Windows:</strong> recording, Shields, user scripts, device emulation, notifications, the print dialog, PDF paper options, JPEG screenshots, page archives, download retry, request headers, HTTP sign-in, the inspector, agent download folders, cancelling a download, deleting single cookies and clearing site data do not work yet.</li>
 <li><strong>Camera and location prompts</strong> need the bundled app; the bare binary denies them.</li>
 <li><strong>Benchmarks:</strong> the harness exists, but no measured results are published yet. Numbers on the <a href="/benchmarks/">benchmarks</a> page are targets.</li>
 <li><strong>Signing:</strong> the macOS app is signed ad hoc and not notarized, so the first launch needs a click in System Settings. See <a href="/docs/install/#first-launch">first launch</a>.</li>

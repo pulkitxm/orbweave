@@ -1,0 +1,20 @@
+[package]
+name = "orbweave-bench"
+description = "Benchmark harness for orbweave: size, startup, idle, memory, tab sleeping and agent latency"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "bench"
+path = "src/main.rs"
+
+[dependencies]
+serde_json.workspace = true
+orbweave-sys.workspace = true
+
+[lints]
+workspace = true

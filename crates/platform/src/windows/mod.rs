@@ -1,27 +1,23 @@
 mod app;
+mod browse;
 mod capture;
 mod cdp;
 mod cookies;
+mod data;
 mod dispatch;
 mod download;
+mod env;
 mod environment;
 mod events;
 mod input;
 mod menu;
+mod page;
+mod record;
 mod runtime;
 mod scheme;
 mod scripting;
 mod settle;
-#[path = "../unsupported/browse.rs"]
-mod slice_browse;
-#[path = "../unsupported/data.rs"]
-mod slice_data;
-#[path = "../unsupported/env.rs"]
-mod slice_env;
-#[path = "../unsupported/page.rs"]
-mod slice_page;
-#[path = "../unsupported/surfaces.rs"]
-mod slice_surfaces;
+mod shields;
 mod strings;
 mod system;
 mod webview;

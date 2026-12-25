@@ -19,6 +19,7 @@
         toggle('general.system_context_menu', 'Use the system right-click menu', 'Show the web engine menu instead of the orbweave menu. Shift and right-click always shows it.'),
         text('general.new_tab_url', 'New tab page', 'Command bar'),
         toggle('general.ask_where_to_save', 'Ask where to save downloads'),
+        toggle('general.spell_check', 'Check spelling as you type'),
         text('general.downloads_dir', 'Downloads folder', 'System Downloads folder'),
       ],
     },
@@ -58,9 +59,12 @@
         toggle('privacy.https_upgrade', 'Upgrade to HTTPS'),
         toggle('privacy.block_trackers', 'Block trackers and ads', 'Shields: EasyList and EasyPrivacy filter lists on every tab.'),
         toggle('privacy.cosmetic_filtering', 'Hide ad placeholders', 'Hide the empty boxes left where ads were blocked.'),
-        toggle('privacy.clean_links', 'Remove tracking from links', 'Strip click IDs such as utm_ and fbclid before a page opens.'),
+        toggle('privacy.clean_links', 'Remove tracking from links', 'Strip click IDs such as utm_ and fbclid, and skip known tracking redirects.'),
         toggle('privacy.fingerprint_protection', 'Block fingerprinting', 'Give each site slightly different canvas, WebGL and audio readouts so they cannot track you across sites.'),
         toggle('privacy.global_privacy_control', 'Send Global Privacy Control', 'Tell sites not to sell or share your data.'),
+        toggle('privacy.trim_referrer', 'Trim the referrer', 'Tell other sites which site you came from, never the full address.'),
+        toggle('privacy.block_third_party_cookies', 'Block third-party cookies', 'Stop sites embedded in a page from tracking you with cookies. Always on in macOS.'),
+        toggle('privacy.safe_browsing', 'Warn about dangerous sites', 'Show a warning before a reported phishing or malware site opens. macOS only.'),
         toggle('privacy.record_history', 'Record history'),
         toggle('privacy.clear_history_on_exit', 'Clear history on quit'),
       ],
@@ -72,6 +76,15 @@
       fields: [
         toggle('page.save_passwords', 'Offer to save passwords', 'Ask after you sign in to a site with a login that is not saved.'),
         toggle('page.autofill_passwords', 'Fill saved passwords', 'Offer your saved logins on sign-in pages.'),
+      ],
+    },
+    {
+      id: 'autofill',
+      title: 'Addresses and cards',
+      icon: 'location',
+      fields: [
+        toggle('page.autofill_addresses', 'Fill saved addresses', 'Offer your addresses in forms that ask for one.'),
+        toggle('page.autofill_cards', 'Fill saved cards', 'Offer your cards on secure payment pages. You always type the security code.'),
       ],
     },
     {
@@ -118,6 +131,20 @@
   const CHANNELS = [option('stable', 'Stable'), option('beta', 'Beta'), option('nightly', 'Nightly')];
 
   const SEARCH_ABOVE = 8;
+
+  const ADDRESS_FIELDS = [
+    { key: 'name', label: 'Full name', parts: ['given-name', 'family-name'], mark: ' ' },
+    { key: 'organization', label: 'Company' },
+    { key: 'street-address', label: 'Street address', parts: ['address-line1', 'address-line2', 'address-line3'], mark: '\n', lines: true },
+    { key: 'address-level2', label: 'City' },
+    { key: 'address-level1', label: 'State or region' },
+    { key: 'postal-code', label: 'Postal code' },
+    { key: 'country', label: 'Country', parts: ['country-name'], mark: ' ' },
+    { key: 'tel', label: 'Phone' },
+    { key: 'email', label: 'Email' },
+  ];
+
+  const NAME_DIGITS = 8;
 
   function get(object, key) {
     return key.split('.').reduce((value, part) => (value == null ? undefined : value[part]), object);
@@ -218,6 +245,70 @@
     return { ok: true, args: { origin, username: username.trim(), password } };
   }
 
+  function addressValues(fields) {
+    const values = {};
+    for (const spec of ADDRESS_FIELDS) {
+      const parts = (spec.parts || []).map((part) => fields[part]).filter(Boolean);
+      values[spec.key] = fields[spec.key] || parts.join(spec.mark);
+    }
+    return values;
+  }
+
+  function savedAddresses(settings) {
+    const profiles = get(settings, 'page.profiles') || {};
+    return Object.keys(profiles)
+      .sort(compare)
+      .map((name) => {
+        const values = addressValues(profiles[name]);
+        const detail = ['name', 'street-address', 'address-level2', 'email'].map((key) => values[key].replace(/\s*\n\s*/g, ', ')).filter(Boolean);
+        return { name, values, detail: detail.join(', ') || 'No address yet' };
+      });
+  }
+
+  function newAddress(settings, title, values, editing) {
+    const profiles = get(settings, 'page.profiles') || {};
+    const name = title.trim();
+    if (!name) return { ok: false, field: 'title', error: 'Give the address a name, such as Home' };
+    if (name !== editing && Object.keys(profiles).includes(name)) return { ok: false, field: 'title', error: 'An address with this name is already saved' };
+    const fields = Object.assign({}, editing == null ? {} : profiles[editing]);
+    const before = addressValues(fields);
+    for (const spec of ADDRESS_FIELDS) {
+      const value = values[spec.key].trim();
+      if (value === before[spec.key].trim()) continue;
+      for (const part of spec.parts || []) delete fields[part];
+      if (value) fields[spec.key] = value;
+      else delete fields[spec.key];
+    }
+    if (!Object.keys(fields).length) return { ok: false, field: 'name', error: 'Fill in at least one field' };
+    return { ok: true, args: { name, fields }, replaces: editing != null && editing !== name ? editing : null };
+  }
+
+  function savedCards(settings) {
+    return (get(settings, 'page.cards') || []).map((card) => ({
+      id: card.id,
+      title: 'Card ending in ' + card.last4,
+      name: card.name || '',
+      expiry: String(card.exp_month).padStart(2, '0') + '/' + card.exp_year,
+      used: card.last_used_ms,
+    }));
+  }
+
+  function newCard(number, name, expiry, editing) {
+    const refuse = (field, error) => ({ ok: false, field, error });
+    if (!number.trim() && editing == null) return refuse('number', 'Enter the card number');
+    if (number.trim() && !/^\d{12,19}$/.test(number.replace(/[\s-]/g, ''))) return refuse('number', 'Enter the card number with digits only');
+    if (name.replace(/\D/g, '').length >= NAME_DIGITS) return refuse('name', 'The name cannot hold a number');
+    if (!/^\s*(0?[1-9]|1[0-2])\s*\/\s*(\d{2}|\d{4})\s*$/.test(expiry)) return refuse('expiry', 'Enter the expiry date as MM/YYYY');
+    const args = { name: name.trim(), expiry: expiry.trim() };
+    if (number.trim()) args.cardNumber = number.trim();
+    if (editing != null) args.id = editing;
+    return { ok: true, args };
+  }
+
+  function cardNote(status) {
+    return { added: 'Card added', updated: 'Card updated', unchanged: 'This card is already saved' }[status] || '';
+  }
+
   function savedNote(status) {
     return { added: 'Login added', updated: 'Login updated', unchanged: 'This login is already saved' }[status] || '';
   }
@@ -244,6 +335,12 @@
     lastUsed,
     savedLogins,
     newLogin,
+    ADDRESS_FIELDS,
+    savedAddresses,
+    newAddress,
+    savedCards,
+    newCard,
+    cardNote,
     savedNote,
     importNote,
     exportNote,

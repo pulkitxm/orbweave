@@ -89,7 +89,9 @@ fn local_references(html: &str) -> Vec<String> {
 
 #[test]
 fn pages_only_reference_served_assets() {
-    for page in [orbweave_ui::CHROME_PAGE, orbweave_ui::SETTINGS_PAGE, orbweave_ui::LIBRARY_PAGE] {
+    for page in
+        [orbweave_ui::CHROME_PAGE, orbweave_ui::SETTINGS_PAGE, orbweave_ui::LIBRARY_PAGE, orbweave_ui::START_PAGE, orbweave_ui::TASKS_PAGE]
+    {
         let (_, body) = orbweave_ui::asset(page).expect("page served");
         let html = std::str::from_utf8(body).expect("utf-8");
         let refs = local_references(html);

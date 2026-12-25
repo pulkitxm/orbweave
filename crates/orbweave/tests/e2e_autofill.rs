@@ -23,6 +23,8 @@ fn launch(pages: &Pages, autofill: bool) -> App {
         "agents": { "confirm_sensitive": false },
         "page": {
             "autofill_passwords": autofill,
+            "autofill_addresses": autofill,
+            "autofill_cards": autofill,
             "vault": [
                 { "id": "acme", "origin": pages.origin(), "username": EMAIL, "totp": true },
                 { "id": "secure", "origin": pages.origin().replace("http://", "https://"), "username": "secure@example.com" },

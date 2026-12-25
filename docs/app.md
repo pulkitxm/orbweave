@@ -229,14 +229,14 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 
 | Slice | Commands |
 |---|---|
-| browse | 89 |
+| browse | 90 |
 | data | 41 |
 | surfaces | 30 |
-| page | 79 |
+| page | 85 |
 | env | 44 |
-| total | 283 |
+| total | 290 |
 
-### browse (89 commands)
+### browse (90 commands)
 
 | Registry id | Permission | CLI | MCP tool | Profile | Source |
 |---|---|---|---|---|---|
@@ -321,6 +321,7 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `tab.view.source` | Read | `orbweave tab view source` | `tab_view_source` | full | shortcuts |
 | `tab.wake` | Manage | `orbweave tab wake` | `tab_wake` | full | tab-lifecycle |
 | `tabs.sleep.others` | Manage | `orbweave tabs sleep others` | `tabs_sleep_others` | full | command-bar |
+| `tasks.show` | Manage | `orbweave tasks show` | `tasks_show` | full | tab-lifecycle |
 | `today.clear` | Manage | `orbweave today clear` | `today_clear` | full | shortcuts |
 | `window.close` | Manage | `orbweave window close` | `window_close` | full | shortcuts |
 | `window.fullscreen` | Manage | `orbweave window fullscreen` | `window_fullscreen` | full | shortcuts |
@@ -411,7 +412,7 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `tools.enable` | Read | `orbweave tools enable` | `tools_enable` | core | tools X P1 |
 | `wait.resume` | Read | `orbweave wait resume` | `wait_resume` | full | tools T P1 |
 
-### page (79 commands)
+### page (85 commands)
 
 | Registry id | Permission | CLI | MCP tool | Profile | Source |
 |---|---|---|---|---|---|
@@ -421,6 +422,11 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `auth.login` | Sensitive | `orbweave auth login` | `auth_login` | core | tools G P0 |
 | `auth.status` | Read | `orbweave auth status` | `auth_status` | vault | tools G P1 |
 | `ax.native` | Read | `orbweave ax native` | `ax_native` | dev | tools C P2 |
+| `card.fill` | Sensitive | `orbweave card fill` | `card_fill` | vault | sessions-vault |
+| `card.remove` | Admin | `orbweave card remove` | `card_remove` | full | sessions-vault |
+| `card.reveal` | Admin | `orbweave card reveal` | `card_reveal` | full | sessions-vault |
+| `card.save` | Admin | `orbweave card save` | `card_save` | full | sessions-vault |
+| `cards.list` | Read | `orbweave cards list` | `cards_list` | vault | sessions-vault |
 | `click` | Interact | `orbweave click` | `click` | full | tools E P0 |
 | `console.read` | Read | `orbweave console read` | `console_read` | dev | tools J P0 |
 | `describe` | Read | `orbweave describe` | `describe` | full | tools C P1 |
@@ -461,6 +467,7 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `perf.metrics` | Read | `orbweave perf metrics` | `perf_metrics` | dev | tools W P2 |
 | `permission.set` | Sensitive | `orbweave permission set` | `permission_set` | full | tools J P1 |
 | `press` | Interact | `orbweave press` | `press` | full | tools E P0 |
+| `profile.remove` | Manage | `orbweave profile remove` | `profile_remove` | forms | sessions-vault |
 | `profile.set` | Manage | `orbweave profile set` | `profile_set` | forms | tools F P1 |
 | `profiles.list` | Read | `orbweave profiles list` | `profiles_list` | forms | tools F P1 |
 | `read` | Navigate | `orbweave read` | `read` | core | tools A P0 |

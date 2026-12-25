@@ -1,0 +1,147 @@
+# Benchmarks
+
+`crates/bench` measures orbweave next to the other browsers on the same machine: startup, opening a tab, page loads, CPU and memory. It runs on macOS and Linux. It reports only what it measured on the machine it ran on.
+
+## Run it
+
+```sh
+cargo build --release -p orbweave
+cargo run --release -p orbweave-bench -- preflight
+cargo run --release -p orbweave-bench -- all --cold 5
+```
+
+`all` with the default counts takes a long time. Run one suite at a time by naming it, or make a quick check with small counts:
+
+```sh
+cargo run --release -p orbweave-bench -- load --runs 1 --pages 2 --browsers orbweave,firefox
+```
+
+`cargo run --release -p orbweave-bench -- --help` lists every suite and option. The ones that change what is measured:
+
+| Option | Meaning |
+|---|---|
+| `--runs N` | Repetitions per scenario and browser. |
+| `--cold N` | Cold starts per browser. Drops the file cache of the whole machine before each one, so it needs root or passwordless `sudo`. Off by default. |
+| `--tabs LIST` | Open tabs in the memory suite, such as `1,10,30`. The sleep suite uses the largest. |
+| `--pages N` | How many corpus pages the load and idle suites use, up to 10. |
+| `--browsers LIST` | Only these browsers. |
+| `--browser-path B=PATH` | Use browser `B` at `PATH`, for one that is not in `PATH` or `/Applications`. |
+| `--strict` | Stop unless the preflight passes. |
+
+On Linux the harness needs a desktop session. `dbus-run-session -- xvfb-run -a -s "-screen 0 1920x1080x24"` in front of the command is enough to try it, but Xvfb draws in software, so do not publish those numbers.
+
+For numbers worth keeping: use a real machine on mains power, close everything else, use a release build, keep the default counts or raise them, and pass `--strict`.
+
+## Browsers
+
+The harness looks for orbweave, Chromium, Google Chrome, Firefox, Brave and Epiphany (Linux only). A browser that is missing is skipped, and named with the reason in the output and in the results. So is a run that failed.
+
+Every launch gets a new temporary profile that is deleted afterwards. On Linux the home and XDG directories point into that profile too, so a browser cannot reach a real one. Safari is never started, because it cannot run without the real profile. Snap packages are skipped, because their confinement does not accept a temporary profile.
+
+Browsers take turns in a random order that `--seed` repeats. On Linux they open normal windows on the current display. On macOS the windows are offscreen and orbweave runs in hidden mode.
+
+## Results
+
+Each run writes `<suite>.json` and a table in `<suite>.md` to `target/bench-results/<time>-<machine>/`, or below `--out DIR`. `bench report DIR` prints the tables again.
+
+The JSON holds every raw sample, the machine (model, CPU, cores, memory, OS, kernel, display), the version of each browser and of WebKit, the commit, the settings, the preflight, and the load of the machine at each sample. The summary of a metric has:
+
+| Field | Meaning |
+|---|---|
+| `n` | Number of samples. |
+| `median`, `min`, `max`, `mean` | Of the samples. |
+| `mad` | Median absolute deviation, the spread around the median. Needs 2 samples. |
+| `ci95` | 95% interval of the median, from 2000 bootstrap resamples. Needs 2 samples. |
+| `p95` | 95th percentile. Needs 20 samples. |
+
+A value that could not be measured is `null` or absent, never zero or a guess, and `not_measured` says why.
+
+## What each number means
+
+### startup
+
+A launch with one small page from the local server. `warm` runs follow discarded launches, so the browser is in the file cache. `cold` runs drop that cache first. Both use a new profile.
+
+| Metric | From spawning the browser until |
+|---|---|
+| `start.loaded_frame_ns` | two animation frames after the load event of the page. |
+| `start.first_paint_ns` | the harness hears that the page painted. |
+| `start.content_paint_ns` | first-contentful-paint, as the page reports it. |
+| `start.window_created_ns` and similar | a step in the bench log. orbweave only. |
+
+`start.cli_version_ns` is the whole of `orbweave --version`.
+
+### tabs
+
+The browser command is started a second time with a URL, as when another app opens a link, and the running browser shows it in a new tab. The time includes that second process. Epiphany is not measured, because a second launch with its own profile is a second browser. Neither is Firefox on macOS.
+
+| Metric | From spawning the second command until |
+|---|---|
+| `tab.open_to_request_ns` | the page is requested from the local server. |
+| `tab.open_to_load_ns` | the harness hears that the page loaded. |
+
+### load
+
+One tab visits the corpus pages in order.
+
+| Metric | Meaning |
+|---|---|
+| `load.load_event_ns` | Navigation start to the end of the load event, from the page. |
+| `load.content_paint_ns` | Navigation start to first-contentful-paint, from the page. |
+| `load.request_to_load_ns` | Page request to load message, on the clock of the harness. The same clock for every browser. |
+| `load.load_event_total_ns` | Sum of the load events of one run. |
+
+Browsers round their own page timings, some to a full millisecond.
+
+### idle
+
+| Metric | Meaning |
+|---|---|
+| `idle.tree.cpu_pct` | CPU time of all processes of the browser while nobody touches it, as a percentage of one core. |
+| `idle.main.cpu_pct` | The same for the main process. |
+| `cpu.tree.start_and_load_ns` | CPU time used from launch until the idle window starts, by the processes still alive then. |
+| `idle.tree.wakeups_per_s` | Times per second the processes woke the CPU. macOS only. |
+
+Linux counts CPU time in steps of 10 ms per process, so keep the window long.
+
+### memory
+
+| Metric | Meaning |
+|---|---|
+| `mem.tree.memory_bytes` | Memory of all processes of the browser, with the given number of tabs. The number to compare. |
+| `mem.main.memory_bytes` | The same for the main process. |
+| `mem.tree.rss_bytes` | Resident size summed over the processes. Counts shared memory several times, so never compare with it. |
+
+On Linux memory is PSS from `/proc/<pid>/smaps_rollup`, which splits shared pages between the processes that use them, including other apps. On macOS it is the physical footprint that Activity Monitor shows. The two are not comparable. If one process of a browser cannot be read, there is no number for that run.
+
+orbweave runs with tab sleep off here. The others keep their default settings.
+
+### sleep
+
+orbweave only, because the sleep timers of the others cannot be set or observed from outside.
+
+| Metric | Meaning |
+|---|---|
+| `sleep.awake_bytes`, `sleep.asleep_bytes` | Memory with every tab awake, and with every hidden tab asleep. |
+| `sleep.one_tab_bytes` | Memory of a separate launch with the visible tab alone. |
+| `sleep.reclaim_ratio` | Share of the cost of the hidden tabs that came back. 1 means all of it. |
+| `sleep.left_per_tab_bytes` | What a sleeping tab still costs. |
+| `sleep.time_to_reclaim_ns` | First tab asleep to 90% of the drop, sampled about twice a second. |
+
+### agent and size
+
+`agent` times orbweave commands as an agent sends them: one CLI process per command, one MCP session, and five flows at once against one after another. `agent.internal.*` is the time inside the browser alone. `size` is the size of the orbweave binary, plus the app bundles on macOS.
+
+## Which processes count
+
+A process belongs to a browser if it descends from the one the harness started. On Linux it also counts if it carries the marker variable that the harness sets, which finds helpers that detach, such as crash handlers. On macOS it also counts if the system holds the browser responsible for it, which finds the WebKit helpers. Services shared by the desktop, such as the portal and D-Bus daemons, are not counted.
+
+## Corpus
+
+`bench/corpus` holds ten generated pages and a small start page, about 400 KB in all, served from `127.0.0.1` by the harness. They load nothing from other hosts. `beacon.js` reports the load and the paints of each page to the harness.
+
+## Bench mode in the browser
+
+`--bench-log <path>` or `ORBWEAVE_BENCH_LOG=<path>` makes the browser append JSON Lines to a file, each with an event `ev` and a time `t_ns` on the monotonic clock of the system: `process_start`, `main_entered`, `bench_config`, `event_loop_ready`, `window_created`, `chrome_ready`, `tab_created`, `nav_committed`, `nav_finished`, `nav_failed`, `tab_slept`, `tab_woken`, and `command_received` and `command_replied` with a `seq` for each command.
+
+In bench mode the updater and the backup schedules stay off. `ORBWEAVE_BENCH_TAB_SLEEP_AFTER_S=<seconds>` replaces the tab sleep timeout. `--bench-exit-after <event>` or `ORBWEAVE_BENCH_EXIT_AFTER` exits right after that event. The code is in `crates/orbweave/src/bench.rs`.
