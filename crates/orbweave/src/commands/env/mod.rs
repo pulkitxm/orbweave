@@ -222,6 +222,8 @@ pub fn tab_scripts(browser: &Browser, tab: &str) -> Vec<UserScript> {
     scripts.extend(user_scripts(browser, tab));
     scripts.extend(crate::commands::browse::engines::boost_scripts(&browser.settings));
     scripts.extend(shields::page_scripts(&browser.settings));
+    scripts.extend(crate::commands::page::vault_prompt::scripts(browser, tab));
+    scripts.extend(crate::commands::page::vault_autofill::scripts(browser, tab));
     scripts
 }
 
@@ -278,6 +280,8 @@ fn on_message(browser: &mut Browser, app: &mut App, webview: WebViewId, json: &s
             record::on_input(browser, app, &tab, &record);
             macros::on_input(browser, &tab, &record);
         }
+        Some("login") => crate::commands::page::vault_prompt::on_record(browser, app, &tab, webview, &record),
+        Some("autofill") => crate::commands::page::vault_autofill::on_record(browser, app, &tab, webview, &record),
         Some("menu") => crate::commands::browse::context::open(browser, app, &tab, webview, &record),
         Some("req" | "res" | "fail" | "body" | "ws" | "timing") => {
             let space = util::space_of_tab(browser, &tab).unwrap_or_default();

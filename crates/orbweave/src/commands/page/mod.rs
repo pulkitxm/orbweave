@@ -14,6 +14,11 @@ pub mod session;
 pub mod tabs;
 pub mod totp;
 pub mod vault;
+pub mod vault_autofill;
+pub mod vault_csv;
+pub mod vault_manage;
+pub mod vault_prompt;
+pub mod vault_store;
 pub mod waits;
 
 use std::collections::HashMap;
@@ -201,6 +206,8 @@ pub fn commands() -> Vec<Command> {
     all.extend(mouse::commands());
     all.extend(forms::commands());
     all.extend(vault::commands());
+    all.extend(vault_manage::commands());
+    all.extend(vault_csv::commands());
     all.extend(waits::commands());
     all.extend(console::commands());
     all.extend(batch::commands());
@@ -502,7 +509,7 @@ mod tests {
     fn every_page_command_belongs_to_a_page_group() {
         let names: Vec<&str> = groups().iter().map(|group| group.name).collect();
         let commands = commands();
-        assert_eq!(commands.len(), 74);
+        assert_eq!(commands.len(), 79);
         for command in &commands {
             assert!(names.contains(&command.spec.group), "{} uses group {}", command.spec.id, command.spec.group);
         }
