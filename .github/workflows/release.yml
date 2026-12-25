@@ -772,6 +772,7 @@ jobs:
     runs-on: windows-2025
     env:
       CHOCOLATEY_API_KEY: ${{ secrets.CHOCOLATEY_API_KEY }}
+      PUBLISH: ${{ needs.meta.outputs.publish }}
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -782,6 +783,10 @@ jobs:
         run: |
           choco pack release/channels/chocolatey/orbweave.nuspec --outputdirectory choco
           if ($LASTEXITCODE -ne 0) { throw "choco pack failed" }
+          if ($env:PUBLISH -ne 'true') {
+            Write-Host "the package points at the published release, so the install check runs on release builds only"
+            exit 0
+          }
           choco install orbweave --source "$PWD\choco" --yes --no-progress
           if ($LASTEXITCODE -ne 0) { throw "choco install failed" }
           orbweave --version
@@ -800,6 +805,7 @@ jobs:
     container: archlinux:base-devel
     env:
       AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+      PUBLISH: ${{ needs.meta.outputs.publish }}
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -811,7 +817,10 @@ jobs:
           useradd -m builder
           cp -r release/channels/aur /home/builder/aur
           chown -R builder /home/builder/aur
-          su builder -c 'cd /home/builder/aur && makepkg --printsrcinfo > .SRCINFO.makepkg && diff -u .SRCINFO.makepkg .SRCINFO && makepkg --verifysource'
+          su builder -c 'cd /home/builder/aur && makepkg --printsrcinfo > .SRCINFO.makepkg && diff -u .SRCINFO.makepkg .SRCINFO'
+          if [ "$PUBLISH" = true ]; then
+            su builder -c 'cd /home/builder/aur && makepkg --verifysource'
+          fi
       - name: push to the AUR
         if: needs.meta.outputs.publish == 'true' && env.AUR_SSH_PRIVATE_KEY != ''
         env:
