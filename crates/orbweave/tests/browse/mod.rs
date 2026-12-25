@@ -40,6 +40,9 @@ impl Pages {
             .get("/alert", |_req: Request, ex: &mut Exchange<'_>| {
                 ex.respond(html("alert", "<p>alert</p><script>setTimeout(function () { alert('hello from the fixture'); document.title = 'answered'; }, 100);</script>"))
             })
+            .get("/confirm", |_req: Request, ex: &mut Exchange<'_>| {
+                ex.respond(html("confirm", "<button onclick=\"document.title = String(confirm('sure?'))\">Ask</button>"))
+            })
             .get("/popup", |_req: Request, ex: &mut Exchange<'_>| {
                 ex.respond(html("popup", "<p>popup</p><script>setTimeout(function () { window.open('/page/popped'); }, 50);</script>"))
             })

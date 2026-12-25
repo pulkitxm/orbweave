@@ -335,11 +335,43 @@ pub fn on_platform(browser: &mut Browser, app: &mut App, event: PageEvent) {
 }
 
 pub fn dialog_blocks(browser: &Browser, tab: &str) -> Option<CommandError> {
-    let dialog = browser.page.tabs.get(tab)?.dialog.as_ref()?;
+    if let Some(dialog) = browser.page.tabs.get(tab).and_then(|state| state.dialog.as_ref()) {
+        return Some(
+            CommandError::new(ErrorCode::DialogOpen, format!("{} {:?}", kind_name(dialog.kind), dialog.message))
+                .with_hint(format!("dialog_handle --tab {tab} accept or dismiss")),
+        );
+    }
+    let prompt = user_dialog(browser, tab)?;
     Some(
-        CommandError::new(ErrorCode::DialogOpen, format!("{} {:?}", kind_name(dialog.kind), dialog.message))
-            .with_hint(format!("dialog_handle --tab {tab} accept or dismiss")),
+        CommandError::new(ErrorCode::DialogOpen, format!("{} {:?}", prompt.kind, prompt.message))
+            .with_hint(format!("permission_respond {} --allow or --no-allow", prompt.id)),
     )
+}
+
+fn user_dialog<'a>(browser: &'a Browser, tab: &str) -> Option<&'a crate::commands::browse::prompts::Prompt> {
+    browser.browse.prompts.open.iter().find(|prompt| prompt.tab == tab && prompt.kind != "permission")
+}
+
+pub fn on_user_dialog(browser: &mut Browser, app: &mut App, tab: &str) {
+    let Some(error) = dialog_blocks(browser, tab) else {
+        return;
+    };
+    let Some(prompt) = user_dialog(browser, tab) else {
+        return;
+    };
+    let entry = json!({
+        "kind": prompt.kind,
+        "message": prompt.message,
+        "policy": "ask",
+        "result": "open",
+        "prompt": prompt.id,
+        "at": orbweave_sys::now_ms(),
+    });
+    let state = browser.page.tab(tab);
+    state.dialog_count += 1;
+    state.dialogs.push(entry);
+    trim(&mut state.dialogs);
+    engine::fail_calls(browser, app, tab, &error);
 }
 
 pub fn on_permission(browser: &mut Browser, _app: &mut App, webview: WebViewId, origin: &str, kind: &str, reply: Box<dyn FnOnce(bool)>) {

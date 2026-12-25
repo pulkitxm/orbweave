@@ -355,6 +355,27 @@ fn sleep_dialogs_downloads_windows_and_pages() {
     assert_eq!(library["tab"], history["tab"], "the library opens once");
 }
 
+#[test]
+fn a_dialog_in_a_users_tab_answers_page_tools_at_once() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let tab = session.open(&pages.url("/confirm"));
+    let started = std::time::Instant::now();
+    let clicked = session.ok("click", json!({ "tab": tab, "target": "text:Ask" }));
+    assert!(started.elapsed() < Duration::from_secs(10), "the click waited for the dialog: {clicked}");
+    let events = clicked["events"].as_array().cloned().unwrap_or_default();
+    assert!(events.iter().any(|line| line.as_str().is_some_and(|line| line.starts_with("dialog confirm"))), "{clicked}");
+    let blocked = session.fails("evaluate", json!({ "tab": tab, "js": "document.title" }));
+    assert_eq!(blocked["code"], json!("dialog_open"), "{blocked}");
+    assert!(blocked["hint"].as_str().is_some_and(|hint| hint.starts_with("permission_respond")), "{blocked}");
+    let answered = session.ok("permission.respond", json!({ "allow": true }));
+    assert_eq!(answered["kind"], json!("confirm"), "{answered}");
+    let title = eventually("the page to see the answer", || {
+        session.call("evaluate", json!({ "tab": tab, "js": "document.title" })).ok().filter(|value| value["value"] == json!("true"))
+    });
+    assert_eq!(title["value"], json!("true"));
+}
+
 fn seed_vault(data: &std::path::Path, secret_url: &str) {
     let mut state = State::default();
     let vault = state.add_space("Vault", "v");

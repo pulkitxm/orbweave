@@ -115,7 +115,7 @@ pub fn permission(browser: &mut Browser, _app: &mut App, webview: WebViewId, ori
 
 pub fn dialog(
     browser: &mut Browser,
-    _app: &mut App,
+    app: &mut App,
     webview: WebViewId,
     kind: DialogKind,
     message: &str,
@@ -129,8 +129,17 @@ pub fn dialog(
     let id = browser.browse.prompts.next_id();
     push(
         browser,
-        Prompt { id, tab, kind: dialog_kind(kind).into(), origin, message: message.to_owned(), default, answer: Answer::Dialog(reply) },
+        Prompt {
+            id,
+            tab: tab.clone(),
+            kind: dialog_kind(kind).into(),
+            origin,
+            message: message.to_owned(),
+            default,
+            answer: Answer::Dialog(reply),
+        },
     );
+    crate::commands::page::on_user_dialog(browser, app, &tab);
 }
 
 pub fn file_chooser(browser: &mut Browser, app: &mut App, webview: WebViewId, multiple: bool, reply: Box<dyn FnOnce(Vec<PathBuf>)>) {
