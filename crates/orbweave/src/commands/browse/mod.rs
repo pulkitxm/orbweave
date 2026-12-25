@@ -14,6 +14,7 @@ pub mod lifecycle;
 pub mod navigation;
 pub mod palette;
 pub mod prompts;
+pub mod reader;
 pub mod shortcuts;
 pub mod split;
 pub mod tabs;
@@ -47,7 +48,7 @@ pub fn groups() -> Vec<Group> {
         Group { name: "library", title: "History and downloads", summary: "Search history and manage downloads" },
         Group { name: "bookmarks", title: "Favorites and folders", summary: "Favorites, sidebar folders and agent task groups" },
         Group { name: "engines", title: "Search engines and Boosts", summary: "Search keywords and per-site tweaks" },
-        Group { name: "view", title: "Find and zoom", summary: "Find in page and page zoom" },
+        Group { name: "view", title: "Find, zoom and reader", summary: "Find in page, page zoom and the reader view" },
         Group { name: "shortcuts", title: "Keyboard shortcuts", summary: "List and change keyboard shortcuts" },
     ]
 }
@@ -59,6 +60,7 @@ pub fn commands() -> Vec<Command> {
     all.extend(navigation::commands());
     all.extend(zoom::commands());
     all.extend(find::commands());
+    all.extend(reader::commands());
     all.extend(history::commands());
     all.extend(bookmarks::commands());
     all.extend(engines::commands());

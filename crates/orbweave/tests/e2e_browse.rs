@@ -18,7 +18,7 @@ fn url_of(session: &Session, tab: &str) -> String {
 fn every_browse_command_is_in_the_catalogue_and_the_registry() {
     let catalogue = Catalogue::load();
     let browse: Vec<&str> = catalogue.owners.iter().filter(|(_, slice)| **slice == Slice::Browse).map(|(id, _)| *id).collect();
-    assert_eq!(browse.len(), 83);
+    assert_eq!(browse.len(), 84);
     for id in browse {
         assert!(catalogue.registry.get(id).is_some(), "{id} has no handler");
     }
@@ -599,4 +599,29 @@ fn right_clicks_build_the_orbweave_menu_instead_of_following_links() {
     std::thread::sleep(Duration::from_millis(800));
     let count = session.ok("events.read", json!({ "types": ["context_menu"] }))["events"].as_array().map_or(0, Vec::len);
     assert_eq!(count, 1, "the system menu setting leaves right clicks to the engine");
+}
+
+#[test]
+fn reader_view_shows_only_the_article_and_goes_back_to_the_page() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let tab = session.open(&pages.url("/article"));
+    let shown = session.ok("tab.reader", json!({ "tab": tab }));
+    assert_eq!(shown["reader"], json!(true), "{shown}");
+    assert_eq!(shown["title"], json!("How orb webs work"), "{shown}");
+    assert_eq!(shown["words"], json!(264), "only the article's words count, not the nav, ads, share box or footer: {shown}");
+    let probe = |js: &str| session.ok("evaluate", json!({ "tab": tab, "js": js }))["value"].clone();
+    assert_eq!(probe("!!document.getElementById('__orbweave_reader')"), json!(true));
+    assert_eq!(probe("document.documentElement.style.overflow"), json!("hidden"), "the page behind does not scroll");
+    assert_eq!(session.ok("tab.reader", json!({ "tab": tab, "state": "on" }))["reader"], json!(true), "on is idempotent");
+
+    let hidden = session.ok("tab.reader", json!({ "tab": tab }));
+    assert_eq!(hidden["reader"], json!(false), "{hidden}");
+    assert_eq!(probe("!!document.getElementById('__orbweave_reader')"), json!(false));
+    assert_eq!(probe("document.documentElement.style.overflow"), json!(""), "the page scrolls again");
+    assert_eq!(session.ok("tab.reader", json!({ "tab": tab, "state": "off" }))["reader"], json!(false), "off is idempotent");
+
+    let thin = session.open(&pages.url("/page/short"));
+    let error = session.fails("tab.reader", json!({ "tab": thin }));
+    assert_eq!(error["code"], json!("not_actionable"), "{error}");
 }

@@ -34,6 +34,17 @@ impl Pages {
                 let name = req.param("name").unwrap_or("page").to_owned();
                 ex.respond(html(&name, &format!("<h1>{name}</h1><p>An orb weaver spins an orb web. The orb holds.</p>")))
             })
+            .get("/article", |_req: Request, ex: &mut Exchange<'_>| {
+                let sentence = "Orb weavers spin a fresh spiral every evening and recycle the old silk. ";
+                let paragraph = format!("<p>{}</p>", sentence.repeat(5));
+                let nav: String = (1..=20).map(|n| format!("<a href=\"/page/s{n}\">Section {n}</a> ")).collect();
+                let body = format!(
+                    "<nav>{nav}</nav><aside>{}</aside><article><h1>How orb webs work</h1>{p}{p}<h2>How the web holds</h2>{p}<aside><button>Share</button> Share this story with friends today</aside>{p}</article><footer>Copyright notice and many footer links for the whole site</footer>",
+                    "Sponsored deal buy now. ".repeat(10),
+                    p = paragraph
+                );
+                ex.respond(html("Spider journal", &body))
+            })
             .get("/hop", |_req: Request, ex: &mut Exchange<'_>| {
                 ex.respond(html("hop", "<p>hop</p><script>if (performance.getEntriesByType('navigation')[0].type === 'navigate') { setTimeout(function () { location.href = '/page/landed'; }, 1500); }</script>"))
             })
