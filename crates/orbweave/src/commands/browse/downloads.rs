@@ -66,6 +66,23 @@ pub fn download_json(download: &Download) -> Value {
     })
 }
 
+pub fn active_in(browser: &Browser, tab: &str) -> bool {
+    browser.browse.downloads.list.iter().any(|download| download.state == "in_progress" && download.tab.as_deref() == Some(tab))
+}
+
+pub fn visible_to(browser: &Browser, caller: &crate::command::Caller) -> Vec<Value> {
+    let readable = super::util::readable_spaces(browser, caller);
+    browser
+        .browse
+        .downloads
+        .list
+        .iter()
+        .rev()
+        .filter(|download| !caller.is_agent() || download.space.as_ref().is_some_and(|space| readable.contains(space)))
+        .map(download_json)
+        .collect()
+}
+
 pub fn json(browser: &Browser) -> Value {
     Value::Array(browser.browse.downloads.list.iter().rev().map(download_json).collect())
 }
@@ -164,7 +181,7 @@ fn show() -> Command {
     Command::new(spec, |ctx, _args, responder| {
         let window = super::util::main_window(ctx.browser, ctx.caller);
         super::window::post(ctx.browser, ctx.app, window, &json!({ "type": "downloads" }));
-        responder.ok(json!({ "downloads": json(ctx.browser) }));
+        responder.ok(json!({ "downloads": visible_to(ctx.browser, ctx.caller) }));
     })
     .with_text(|value| {
         value
@@ -199,7 +216,29 @@ fn clear() -> Command {
 
 fn target<'a>(ctx: &'a Ctx<'_>, args: &Value) -> Result<&'a Download, CommandError> {
     let id = text(args, "download").unwrap_or_default();
-    ctx.browser.browse.downloads.get(id).ok_or_else(|| CommandError::not_found(format!("no download {id}")).with_hint("downloads_show"))
+    let download = ctx
+        .browser
+        .browse
+        .downloads
+        .get(id)
+        .ok_or_else(|| CommandError::not_found(format!("no download {id}")).with_hint("downloads_show"))?;
+    if ctx.caller.is_agent() {
+        let space =
+            download.space.as_deref().ok_or_else(|| CommandError::not_found(format!("no download {id}")).with_hint("downloads_show"))?;
+        super::util::guard_space(ctx.browser, ctx.caller, space, Permission::Manage)?;
+    }
+    Ok(download)
+}
+
+pub fn retry_webview(browser: &Browser, download: &Download) -> Option<WebViewId> {
+    let space = download.space.as_deref()?;
+    let in_space = |tab: &str| super::util::space_of(browser, tab).as_deref() == Some(space);
+    download
+        .tab
+        .as_deref()
+        .filter(|tab| in_space(tab))
+        .and_then(|tab| browser.tabs.webview(tab))
+        .or_else(|| browser.state.space(space)?.tabs().iter().find_map(|tab| browser.tabs.webview(&tab.id)))
 }
 
 fn finished_path(download: &Download) -> Result<PathBuf, CommandError> {
@@ -244,10 +283,8 @@ fn open() -> Command {
             Err(error) => return responder.fail(error),
         };
         match finished_path(&download) {
-            Ok(path) => {
-                ctx.app.open_external(&format!("file://{}", path.display()));
-                responder.ok(download_json(&download));
-            }
+            Ok(path) if ctx.app.open_path(&path) => responder.ok(download_json(&download)),
+            Ok(path) => responder.fail(CommandError::unsupported(format!("no app opened {}", path.display())).with_hint("download_reveal")),
             Err(error) => responder.fail(error),
         }
     })
@@ -298,15 +335,11 @@ fn retry() -> Command {
         if download.state == "in_progress" {
             return responder.fail(CommandError::new(ErrorCode::NotActionable, format!("{} is still downloading", download.id)));
         }
-        let webview = download
-            .tab
-            .as_deref()
-            .and_then(|tab| ctx.browser.tabs.webview(tab))
-            .or_else(|| super::util::current_tab(ctx.browser, ctx.caller).and_then(|tab| ctx.browser.tabs.webview(&tab)))
-            .or_else(|| ctx.browser.state.all_tabs().iter().find_map(|(_, tab)| ctx.browser.tabs.webview(&tab.id)));
-        let Some(webview) = webview else {
-            return responder
-                .fail(CommandError::new(ErrorCode::NotActionable, "open a tab first; downloads start from a page").with_hint("tab_open"));
+        let Some(webview) = retry_webview(ctx.browser, &download) else {
+            return responder.fail(
+                CommandError::new(ErrorCode::NotActionable, "open a tab in the download's Space first; downloads start from a page")
+                    .with_hint("tab_open"),
+            );
         };
         if !ctx.app.start_download(webview, &download.url) {
             return responder.fail(CommandError::unsupported("this platform cannot start downloads yet"));

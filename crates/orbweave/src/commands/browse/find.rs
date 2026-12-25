@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use super::util::{int, spec, tab_field, target_tab};
 use crate::browser::Browser;
-use crate::command::{Command, Ctx, Responder};
+use crate::command::{Caller, Command, Ctx, Responder};
 use crate::error::{CommandError, ErrorCode};
 
 pub const SNIPPET_LIMIT: usize = 20;
@@ -20,16 +20,41 @@ pub struct Search {
 
 #[derive(Debug, Default)]
 pub struct Finds {
-    pub by_tab: BTreeMap<String, Search>,
+    by_key: BTreeMap<(String, String), Search>,
+}
+
+impl Finds {
+    fn key(caller: &Caller, tab: &str) -> (String, String) {
+        (caller.agent_id().unwrap_or_default().to_owned(), tab.to_owned())
+    }
+
+    pub fn get_mut(&mut self, caller: &Caller, tab: &str) -> Option<&mut Search> {
+        self.by_key.get_mut(&Self::key(caller, tab))
+    }
+
+    pub fn insert(&mut self, caller: &Caller, tab: &str, search: Search) {
+        self.by_key.insert(Self::key(caller, tab), search);
+    }
+
+    pub fn remove(&mut self, caller: &Caller, tab: &str) -> Option<Search> {
+        self.by_key.remove(&Self::key(caller, tab))
+    }
+
+    pub fn forget_tab(&mut self, tab: &str) {
+        self.by_key.retain(|(_, id), _| id != tab);
+    }
+
+    pub fn shown(&self) -> impl Iterator<Item = (&str, &Search)> {
+        self.by_key.iter().filter(|((owner, _), _)| owner.is_empty()).map(|((_, tab), search)| (tab.as_str(), search))
+    }
 }
 
 pub fn json(browser: &Browser) -> Value {
     let entries: serde_json::Map<String, Value> = browser
         .browse
         .find
-        .by_tab
-        .iter()
-        .map(|(tab, search)| (tab.clone(), json!({ "text": search.text, "current": search.current, "total": search.total })))
+        .shown()
+        .map(|(tab, search)| (tab.to_owned(), json!({ "text": search.text, "current": search.current, "total": search.total })))
         .collect();
     Value::Object(entries)
 }
@@ -122,7 +147,7 @@ fn find_in_page() -> Command {
 }
 
 fn run_find(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
-    let tab = match target_tab(ctx, &args) {
+    let tab = match target_tab(ctx, &args, Permission::Read) {
         Ok(tab) => tab,
         Err(error) => return responder.fail(error),
     };
@@ -132,7 +157,7 @@ fn run_find(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         return responder
             .fail(CommandError::new(ErrorCode::NotActionable, format!("{tab} is asleep")).with_hint(format!("tab wake {tab}")));
     };
-    let human = !ctx.caller.is_agent();
+    let caller = ctx.caller.clone();
     ctx.app.eval(
         webview,
         World::Agent,
@@ -143,10 +168,8 @@ fn run_find(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
             let found: Vec<Value> = parsed.get("snippets").and_then(Value::as_array).cloned().unwrap_or_default();
             let current = usize::from(total > 0);
             crate::browser::with(app, move |browser, app| {
-                if human {
-                    browser.browse.find.by_tab.insert(tab.clone(), Search { text: text.clone(), current, total });
-                    browser.windows.mark_dirty();
-                }
+                browser.browse.find.insert(&caller, &tab, Search { text: text.clone(), current, total });
+                browser.windows.mark_dirty();
                 if total > 0
                     && let Some(webview) = browser.tabs.webview(&tab)
                 {
@@ -203,11 +226,11 @@ fn find_previous() -> Command {
 }
 
 fn step(ctx: &mut Ctx<'_>, args: &Value, responder: Responder, backwards: bool) {
-    let tab = match target_tab(ctx, args) {
+    let tab = match target_tab(ctx, args, Permission::Read) {
         Ok(tab) => tab,
         Err(error) => return responder.fail(error),
     };
-    let Some(search) = ctx.browser.browse.find.by_tab.get_mut(&tab) else {
+    let Some(search) = ctx.browser.browse.find.get_mut(ctx.caller, &tab) else {
         return responder.fail(CommandError::not_found(format!("no search is open in {tab}")).with_hint("find_in_page"));
     };
     search.current = advance(search.current, search.total, backwards);
@@ -241,11 +264,11 @@ fn find_close() -> Command {
         )
     };
     Command::new(spec, |ctx, args, responder| {
-        let tab = match target_tab(ctx, &args) {
+        let tab = match target_tab(ctx, &args, Permission::Read) {
             Ok(tab) => tab,
             Err(error) => return responder.fail(error),
         };
-        let closed = ctx.browser.browse.find.by_tab.remove(&tab).is_some();
+        let closed = ctx.browser.browse.find.remove(ctx.caller, &tab).is_some();
         if let Some(webview) = ctx.browser.tabs.webview(&tab) {
             ctx.app.eval(
                 webview,
@@ -281,6 +304,21 @@ mod tests {
         assert_eq!(advance(0, 3, false), 1);
         assert_eq!(advance(0, 3, true), 3);
         assert_eq!(advance(2, 0, false), 0);
+    }
+
+    #[test]
+    fn agent_searches_are_kept_apart_from_the_find_bar() {
+        let agent = Caller::Agent(crate::command::Agent { id: "helper".into(), client: "cli".into(), connection: 1 });
+        let human = Caller::Human(crate::command::Surface::Menu);
+        let mut finds = Finds::default();
+        finds.insert(&agent, "t1", Search { text: "a".into(), current: 1, total: 2 });
+        assert!(finds.get_mut(&human, "t1").is_none());
+        assert_eq!(finds.shown().count(), 0);
+        finds.insert(&human, "t1", Search { text: "b".into(), current: 1, total: 1 });
+        assert_eq!(finds.shown().map(|(tab, _)| tab).collect::<Vec<_>>(), vec!["t1"]);
+        assert_eq!(finds.get_mut(&agent, "t1").map(|search| search.text.clone()).as_deref(), Some("a"));
+        finds.forget_tab("t1");
+        assert!(finds.remove(&agent, "t1").is_none());
     }
 
     #[test]

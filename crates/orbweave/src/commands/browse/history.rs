@@ -180,6 +180,13 @@ fn run_clear(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
             Ok(space) => vec![space],
             Err(error) => return responder.fail(error),
         },
+        None if ctx.caller.is_agent() => {
+            let spaces = super::util::writable_spaces(ctx.browser, ctx.caller);
+            if spaces.is_empty() {
+                return responder.ok(json!({ "removed": 0 }));
+            }
+            spaces
+        }
         None => Vec::new(),
     };
     let urls = strings(&args, "url");

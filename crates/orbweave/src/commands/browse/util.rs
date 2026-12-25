@@ -102,19 +102,58 @@ pub fn current_tab(browser: &Browser, caller: &Caller) -> Option<String> {
     browser.state.active().active_tab.clone()
 }
 
-pub fn target_tab(ctx: &Ctx<'_>, args: &Value) -> Result<String, CommandError> {
-    match text(args, "tab") {
-        Some(tab) => {
-            if ctx.browser.state.find_tab(tab).is_some() {
-                Ok(tab.to_owned())
-            } else {
-                Err(no_tab(tab))
-            }
-        }
+pub fn target_tab(ctx: &Ctx<'_>, args: &Value, permission: Permission) -> Result<String, CommandError> {
+    let tab = match text(args, "tab") {
+        Some(tab) if ctx.browser.state.find_tab(tab).is_some() => tab.to_owned(),
+        Some(tab) => return Err(no_tab(tab)),
         None => current_tab(ctx.browser, ctx.caller)
             .filter(|tab| ctx.browser.state.find_tab(tab).is_some())
-            .ok_or_else(|| CommandError::not_found("there is no current tab").with_hint("tabs_list")),
+            .ok_or_else(|| CommandError::not_found("there is no current tab").with_hint("tabs_list"))?,
+    };
+    guard_tab(ctx.browser, ctx.caller, &tab, permission)?;
+    Ok(tab)
+}
+
+pub fn guard_space(browser: &Browser, caller: &Caller, space: &str, permission: Permission) -> Result<(), CommandError> {
+    space_allows(&browser.state, &browser.settings.agents, caller, space, permission)
+}
+
+pub fn space_allows(
+    state: &orbweave_core::State,
+    agents: &orbweave_core::AgentPolicy,
+    caller: &Caller,
+    space: &str,
+    permission: Permission,
+) -> Result<(), CommandError> {
+    if !caller.is_agent() {
+        return Ok(());
     }
+    let access = crate::commands::surfaces::policy::access(state, agents, Some(space));
+    crate::commands::surfaces::policy::decide(permission, access, false)
+}
+
+pub fn guard_tab(browser: &Browser, caller: &Caller, tab: &str, permission: Permission) -> Result<(), CommandError> {
+    match space_of(browser, tab) {
+        Some(space) => guard_space(browser, caller, &space, permission),
+        None => Ok(()),
+    }
+}
+
+pub fn guard_node(browser: &Browser, caller: &Caller, node: &str, permission: Permission) -> Result<(), CommandError> {
+    match browser.state.space_of(node) {
+        Some(space) => guard_space(browser, caller, &space.id, permission),
+        None => Ok(()),
+    }
+}
+
+pub fn writable_spaces(browser: &Browser, caller: &Caller) -> Vec<String> {
+    browser
+        .state
+        .spaces
+        .iter()
+        .filter(|space| guard_space(browser, caller, &space.id, Permission::Manage).is_ok())
+        .map(|space| space.id.clone())
+        .collect()
 }
 
 pub fn describe(browser: &Browser, tab: &str) -> Value {
@@ -130,11 +169,7 @@ pub fn readable_spaces(browser: &Browser, caller: &Caller) -> Vec<String> {
         .state
         .spaces
         .iter()
-        .filter(|space| {
-            !caller.is_agent()
-                || crate::commands::surfaces::policy::access(&browser.state, &browser.settings.agents, Some(&space.id))
-                    != orbweave_core::AgentAccess::Off
-        })
+        .filter(|space| guard_space(browser, caller, &space.id, Permission::Read).is_ok())
         .map(|space| space.id.clone())
         .collect()
 }
@@ -172,14 +207,14 @@ pub fn parse_duration_ms(text: &str) -> Option<i64> {
         "w" => 7 * 86_400_000,
         _ => return None,
     };
-    Some(number * unit_ms)
+    number.checked_mul(unit_ms)
 }
 
 pub fn since_ms(args: &Value, now_ms: i64) -> Result<Option<i64>, CommandError> {
     match text(args, "since") {
         None => Ok(None),
         Some(raw) => parse_duration_ms(raw)
-            .map(|span| Some(now_ms - span))
+            .map(|span| Some(now_ms.saturating_sub(span)))
             .ok_or_else(|| CommandError::not_found(format!("cannot read the duration {raw:?}")).with_hint("use 30m, 12h, 7d or 4w")),
     }
 }
@@ -197,6 +232,27 @@ mod tests {
         assert_eq!(parse_duration_ms("7"), None);
         assert_eq!(parse_duration_ms("d"), None);
         assert_eq!(parse_duration_ms("5y"), None);
+        assert_eq!(parse_duration_ms("99999999999999999w"), None);
+    }
+
+    #[test]
+    fn agents_are_held_to_the_access_of_the_space_they_touch() {
+        use orbweave_core::{AgentAccess, AgentPolicy, State};
+        let mut state = State::default();
+        let bank = state.add_space("Bank", "b");
+        let notes = state.add_space("Notes", "n");
+        state.space_mut(&bank).unwrap().policy.agent_access = Some(AgentAccess::Off);
+        state.space_mut(&notes).unwrap().policy.agent_access = Some(AgentAccess::ReadOnly);
+        let policy = AgentPolicy::default();
+        let agent = Caller::Agent(crate::command::Agent { id: "helper".into(), client: "cli".into(), connection: 1 });
+        let human = Caller::Human(Surface::Menu);
+        let code = |result: Result<(), CommandError>| result.err().map(|error| error.code);
+        assert_eq!(code(space_allows(&state, &policy, &agent, &bank, Permission::Read)), Some(crate::error::ErrorCode::DeniedByPolicy));
+        assert_eq!(code(space_allows(&state, &policy, &agent, &notes, Permission::Manage)), Some(crate::error::ErrorCode::DeniedByPolicy));
+        assert!(space_allows(&state, &policy, &agent, &notes, Permission::Read).is_ok());
+        assert!(space_allows(&state, &policy, &human, &bank, Permission::Manage).is_ok());
+        let active = state.active().id.clone();
+        assert!(space_allows(&state, &policy, &agent, &active, Permission::Sensitive).is_ok());
     }
 
     #[test]

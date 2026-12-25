@@ -1,8 +1,12 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::types::{Reply, WebViewId, WindowId};
 
 impl super::App {
+    pub fn open_path(&mut self, _path: &Path) -> bool {
+        false
+    }
+
     pub fn hard_reload(&mut self, _id: WebViewId) {}
 
     pub fn print(&mut self, _id: WebViewId, _window: Option<WindowId>, reply: Reply<()>) {

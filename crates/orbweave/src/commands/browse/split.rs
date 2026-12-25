@@ -56,11 +56,36 @@ fn show_split(ctx: &mut Ctx<'_>, id: &str, responder: Responder) {
     responder.ok(value);
 }
 
+fn split_id_of(browser: &Browser, tab: &str) -> Option<String> {
+    browser.state.find_tab(tab).and_then(|(space, _)| space.split_of(tab)).map(|split| split.id.clone())
+}
+
+fn new_pane_tab(ctx: &mut Ctx<'_>, split: Option<&str>, current: Option<&str>) -> Result<String, CommandError> {
+    let space = match split.and_then(|id| ctx.browser.state.split(id)) {
+        Some((_, record)) if record.tabs.len() >= SPLIT_MAX => {
+            return Err(CommandError::new(ErrorCode::ResourceLimit, format!("a split holds at most {SPLIT_MAX} tabs")));
+        }
+        Some((space, _)) => Some(space.id.clone()),
+        None => current.and_then(|tab| super::util::space_of(ctx.browser, tab)),
+    };
+    let url = windows::initial_url(ctx.browser);
+    let request = crate::browser::tabs::OpenTab { url, space, background: false, owner: None, section: Some(Section::Today) };
+    ctx.browser.open_tab_hidden(ctx.app, request)
+}
+
 fn no_split(id: &str) -> CommandError {
     CommandError::not_found(format!("no split {id}")).with_hint("tabs_list")
 }
 
+fn guard_split(ctx: &Ctx<'_>, id: &str) -> Result<(), CommandError> {
+    match ctx.browser.state.split(id).map(|(space, _)| space.id.clone()) {
+        Some(space) => super::util::guard_space(ctx.browser, ctx.caller, &space, Permission::Manage),
+        None => Ok(()),
+    }
+}
+
 fn user_tab(ctx: &Ctx<'_>, tab: &str) -> Result<(), CommandError> {
+    super::util::guard_tab(ctx.browser, ctx.caller, tab, Permission::Manage)?;
     match ctx.browser.state.find_tab(tab) {
         None => Err(super::util::no_tab(tab)),
         Some((_, entry)) if entry.transient => {
@@ -116,11 +141,18 @@ fn add() -> Command {
     let spec = orbweave_registry::CommandSpec {
         positionals: &["split", "tab"],
         params: vec![
-            Field::required("split", "Split id such as v2", Shape::string()),
-            Field::required("tab", "Tab to add as a new pane", Shape::string()),
+            Field::optional(
+                "split",
+                "Split id such as v2; defaults to the current tab's split, or a new split with the current tab",
+                Shape::string(),
+            ),
+            Field::optional("tab", "Tab to add as a new pane; defaults to a new tab", Shape::string()),
         ],
         output: split_shape(),
-        examples: &[ex!("Add a pane", r#"{"split":"v2","tab":"t15"}"#, "split add v2 t15")],
+        examples: &[
+            ex!("Add a pane", r#"{"split":"v2","tab":"t15"}"#, "split add v2 t15"),
+            ex!("Add a new tab next to the current one", "{}", "split add"),
+        ],
         ..spec(
             "split.add",
             &["split", "add"],
@@ -132,11 +164,35 @@ fn add() -> Command {
         )
     };
     Command::new(spec, |ctx, args, responder| {
-        let id = text(&args, "split").unwrap_or_default().to_owned();
-        let tab = text(&args, "tab").unwrap_or_default().to_owned();
+        let current = super::util::current_tab(ctx.browser, ctx.caller).filter(|tab| ctx.browser.state.find_tab(tab).is_some());
+        let id = text(&args, "split").map(str::to_owned).or_else(|| current.as_deref().and_then(|tab| split_id_of(ctx.browser, tab)));
+        if let Some(id) = &id
+            && let Err(error) = guard_split(ctx, id)
+        {
+            return responder.fail(error);
+        }
+        let tab = match text(&args, "tab") {
+            Some(tab) => tab.to_owned(),
+            None => match new_pane_tab(ctx, id.as_deref(), current.as_deref()) {
+                Ok(tab) => tab,
+                Err(error) => return responder.fail(error),
+            },
+        };
         if let Err(error) = user_tab(ctx, &tab) {
             return responder.fail(error);
         }
+        let Some(id) = id else {
+            let Some(current) = current else {
+                return responder.fail(CommandError::not_found("there is no current tab to split").with_hint("split_create"));
+            };
+            if let Err(error) = user_tab(ctx, &current) {
+                return responder.fail(error);
+            }
+            return match ctx.browser.state.create_split(&[current, tab], SplitLayout::Columns) {
+                Ok(id) => show_split(ctx, &id, responder),
+                Err(message) => responder.fail(CommandError::new(ErrorCode::NotActionable, message)),
+            };
+        };
         let Some((space, split)) = ctx.browser.state.split(&id).map(|(space, split)| (space.id.clone(), split.clone())) else {
             return responder.fail(no_split(&id));
         };
@@ -176,8 +232,8 @@ fn remove() -> Command {
     let spec = orbweave_registry::CommandSpec {
         positionals: &["split", "tab"],
         params: vec![
-            Field::required("split", "Split id such as v2", Shape::string()),
-            Field::required("tab", "Tab whose pane to remove", Shape::string()),
+            Field::optional("split", "Split id such as v2; defaults to the current tab's split", Shape::string()),
+            Field::optional("tab", "Tab whose pane to remove; defaults to the focused pane", Shape::string()),
         ],
         output: Shape::object(vec![
             Field::required("split", "Split id", Shape::string()),
@@ -195,8 +251,21 @@ fn remove() -> Command {
         )
     };
     Command::new(spec, |ctx, args, responder| {
-        let id = text(&args, "split").unwrap_or_default().to_owned();
-        let tab = text(&args, "tab").unwrap_or_default().to_owned();
+        let current = super::util::current_tab(ctx.browser, ctx.caller);
+        let Some(id) = text(&args, "split").map(str::to_owned).or_else(|| current.as_deref().and_then(|tab| split_id_of(ctx.browser, tab)))
+        else {
+            return responder
+                .fail(CommandError::new(ErrorCode::NotActionable, "the current tab is not in a split").with_hint("split_create"));
+        };
+        if let Err(error) = guard_split(ctx, &id) {
+            return responder.fail(error);
+        }
+        let focused = ctx.browser.state.split(&id).and_then(|(_, split)| split.tabs.get(split.focused).cloned());
+        let tab = text(&args, "tab")
+            .map(str::to_owned)
+            .or_else(|| current.filter(|tab| split_id_of(ctx.browser, tab).as_deref() == Some(id.as_str())))
+            .or(focused)
+            .unwrap_or_default();
         let Some(split) = ctx.browser.state.split(&id).map(|(_, split)| split.clone()) else {
             return responder.fail(no_split(&id));
         };
@@ -245,6 +314,9 @@ fn close() -> Command {
     };
     Command::new(spec, |ctx, args, responder| {
         let id = text(&args, "split").unwrap_or_default().to_owned();
+        if let Err(error) = guard_split(ctx, &id) {
+            return responder.fail(error);
+        }
         let Some(split) = ctx.browser.state.remove_split(&id) else {
             return responder.fail(no_split(&id));
         };
@@ -385,6 +457,9 @@ fn run_peek(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
             if ctx.browser.state.find_tab(tab).is_none() {
                 return responder.fail(super::util::no_tab(tab));
             }
+            if let Err(error) = super::util::guard_tab(ctx.browser, ctx.caller, tab, Permission::Manage) {
+                return responder.fail(error);
+            }
             tab.to_owned()
         }
         (None, Some(url)) => match ctx.browser.open_transient(ctx.app, url) {
@@ -479,7 +554,7 @@ fn run_peek_expand(ctx: &mut Ctx<'_>, _args: Value, responder: Responder) {
     if let Some(entry) = ctx.browser.state.find_tab_mut(&tab) {
         entry.transient = false;
     }
-    let space = ctx.browser.state.active().id.clone();
+    let space = super::util::space_of(ctx.browser, &tab).unwrap_or_else(|| ctx.browser.state.active().id.clone());
     ctx.browser.state.move_node(&tab, &space, Section::Today, None, Some(0));
     if let Some(entry) = ctx.browser.windows.by_id_mut(source) {
         entry.peek = None;

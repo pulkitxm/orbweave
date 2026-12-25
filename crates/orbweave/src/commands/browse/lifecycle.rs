@@ -73,7 +73,7 @@ pub fn facts(browser: &Browser, tab: &str) -> Option<TabFacts> {
         awake: live.is_some(),
         visible,
         pinned: space.is_pinned(tab),
-        loading: live.is_some_and(|live| live.loading),
+        loading: live.is_some_and(|live| live.loading) || super::downloads::active_in(browser, tab),
         agent: entry.owner.is_some() || entry.background,
         keep_awake: entry.keep_awake,
         ephemeral: space.ephemeral,
@@ -112,10 +112,7 @@ pub fn tick(browser: &mut Browser, app: &mut orbweave_platform::App, now: i64) {
         let keep = browser.windows.visible_tabs();
         let archived = browser.state.archive_stale(policy.archive_after_hours, now, &keep);
         for tab in &archived {
-            if let Some(webview) = browser.tabs.webview(tab) {
-                app.destroy_webview(webview);
-            }
-            forget(browser, tab);
+            browser.forget_archived(app, tab);
         }
         if !archived.is_empty() {
             browser.changed();
@@ -181,7 +178,7 @@ fn sleep() -> Command {
 }
 
 fn run_sleep(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
-    let tab = match target_tab(ctx, &args) {
+    let tab = match target_tab(ctx, &args, Permission::Manage) {
         Ok(tab) => tab,
         Err(error) => return responder.fail(error),
     };
@@ -248,7 +245,7 @@ pub fn wake_hidden(browser: &mut Browser, app: &mut orbweave_platform::App, tab:
 }
 
 fn run_wake(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
-    let tab = match target_tab(ctx, &args) {
+    let tab = match target_tab(ctx, &args, Permission::Manage) {
         Ok(tab) => tab,
         Err(error) => return responder.fail(error),
     };
@@ -286,7 +283,7 @@ fn keep_awake() -> Command {
         )
     };
     Command::new(spec, |ctx, args, responder| {
-        let tab = match target_tab(ctx, &args) {
+        let tab = match target_tab(ctx, &args, Permission::Manage) {
             Ok(tab) => tab,
             Err(error) => return responder.fail(error),
         };
@@ -333,7 +330,7 @@ fn archive() -> Command {
 }
 
 fn run_archive(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
-    let tab = match target_tab(ctx, &args) {
+    let tab = match target_tab(ctx, &args, Permission::Manage) {
         Ok(tab) => tab,
         Err(error) => return responder.fail(error),
     };
@@ -415,6 +412,12 @@ fn restore() -> Command {
     };
     Command::new(spec, |ctx, args, responder| {
         let entry = text(&args, "entry").unwrap_or_default().to_owned();
+        let Some(space) = ctx.browser.state.archive.iter().find(|item| item.id == entry).map(|item| item.space_id.clone()) else {
+            return responder.fail(CommandError::not_found(format!("no archive entry {entry}")).with_hint("archive_search"));
+        };
+        if let Err(error) = super::util::guard_space(ctx.browser, ctx.caller, &space, Permission::Manage) {
+            return responder.fail(error);
+        }
         let id = ctx.browser.tabs.next_id();
         let Some(tab) = ctx.browser.state.restore_archived(&entry, id) else {
             return responder.fail(CommandError::not_found(format!("no archive entry {entry}")).with_hint("archive_search"));
@@ -469,11 +472,15 @@ fn search() -> Command {
             Err(error) => return responder.fail(error),
         };
         let limit = int(&args, "limit").unwrap_or(20).max(1) as usize;
+        let readable = super::util::readable_spaces(ctx.browser, ctx.caller);
         let entries: Vec<Value> = ctx
             .browser
             .state
             .search_archive(text(&args, "query").unwrap_or_default(), since)
             .into_iter()
+            .filter(|entry| {
+                readable.contains(&entry.space_id) || ctx.browser.state.space(&entry.space_id).is_none() && !ctx.caller.is_agent()
+            })
             .take(limit)
             .map(entry_json)
             .collect();

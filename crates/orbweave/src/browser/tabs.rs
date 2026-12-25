@@ -204,11 +204,13 @@ impl Browser {
         let url = entry.url.clone();
         let (muted, zoom) = (entry.muted, browse::zoom::effective(self, &space_id, &url));
         let store = self.space_store(&space_id)?;
-        let mut user_scripts = page::user_scripts(self, tab);
-        user_scripts.extend(browse::engines::boost_scripts(&self.settings));
-        let content = match chrome_page(&url) {
-            Some(path) => Content::Chrome { path: format!("{path}{}", url.find('#').map_or("", |at| &url[at..])) },
-            None => Content::Url(url),
+        let (content, user_scripts) = match chrome_page(&url) {
+            Some(path) => (Content::Chrome { path: format!("{path}{}", url.find('#').map_or("", |at| &url[at..])) }, Vec::new()),
+            None => {
+                let mut scripts = page::user_scripts(self, tab);
+                scripts.extend(browse::engines::boost_scripts(&self.settings));
+                (Content::Url(url), scripts)
+            }
         };
         let webview = app.create_webview(WebViewOptions {
             parent,
@@ -278,9 +280,16 @@ impl Browser {
         Ok(())
     }
 
+    pub fn forget_archived(&mut self, app: &mut App, tab: &str) {
+        self.free_webview(app, tab, "the tab was archived");
+        self.agents.forget_tab(tab);
+        self.events.emit("tab.closed", serde_json::json!({ "tab": tab }));
+        self.after_removal(app, tab);
+    }
+
     fn free_webview(&mut self, app: &mut App, tab: &str, reason: &str) {
         browse::prompts::forget_tab(self, tab);
-        self.browse.find.by_tab.remove(tab);
+        self.browse.find.forget_tab(tab);
         if let Some(mut live) = self.tabs.remove(tab) {
             self.windows.pages.retain(|(webview, _)| *webview != live.webview);
             app.destroy_webview(live.webview);

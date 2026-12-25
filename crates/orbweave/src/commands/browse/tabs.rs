@@ -86,7 +86,7 @@ fn pinned_text(value: &Value) -> String {
 }
 
 fn set_pinned(ctx: &mut Ctx<'_>, args: &Value, responder: Responder, pinned: Option<bool>) {
-    let tab = match target_tab(ctx, args) {
+    let tab = match target_tab(ctx, args, Permission::Manage) {
         Ok(tab) => tab,
         Err(error) => return responder.fail(error),
     };
@@ -119,7 +119,7 @@ fn duplicate() -> Command {
 }
 
 fn run_duplicate(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
-    let tab = match target_tab(ctx, &args) {
+    let tab = match target_tab(ctx, &args, Permission::Manage) {
         Ok(tab) => tab,
         Err(error) => return responder.fail(error),
     };
@@ -128,11 +128,20 @@ fn run_duplicate(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         return responder.fail(CommandError::new(ErrorCode::NotActionable, format!("{tab} cannot be duplicated")));
     };
     let source = ctx.browser.state.find_tab(&tab).map(|(_, entry)| (entry.owner.clone(), entry.background));
+    let agent = ctx.caller.agent_id().map(str::to_owned);
     if let Some((owner, background)) = source
         && let Some(entry) = ctx.browser.state.find_tab_mut(&copy)
     {
-        entry.owner = owner;
-        entry.background = background;
+        match agent {
+            Some(agent) => {
+                entry.owner = Some(agent);
+                entry.background = true;
+            }
+            None => {
+                entry.owner = owner;
+                entry.background = background;
+            }
+        }
     }
     show_or_host(ctx, &copy);
     ctx.browser.changed();
@@ -173,6 +182,11 @@ fn reopen() -> Command {
 }
 
 fn run_reopen(ctx: &mut Ctx<'_>, _args: Value, responder: Responder) {
+    if let Some(space) = ctx.browser.state.closed.last().map(|closed| closed.space_id.clone())
+        && let Err(error) = super::util::guard_space(ctx.browser, ctx.caller, &space, Permission::Manage)
+    {
+        return responder.fail(error);
+    }
     let Some(tab) = ctx.browser.state.reopen_closed() else {
         return responder.fail(CommandError::not_found("no closed tab to reopen").with_hint("archive_search"));
     };
@@ -205,7 +219,7 @@ fn reset() -> Command {
 }
 
 fn run_reset(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
-    let tab = match target_tab(ctx, &args) {
+    let tab = match target_tab(ctx, &args, Permission::Manage) {
         Ok(tab) => tab,
         Err(error) => return responder.fail(error),
     };
@@ -394,7 +408,7 @@ fn list_position(browser: &Browser, tab: &str) -> Option<(String, Section, Optio
 }
 
 fn run_move(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
-    let tab = match target_tab(ctx, &args) {
+    let tab = match target_tab(ctx, &args, Permission::Manage) {
         Ok(tab) => tab,
         Err(error) => return responder.fail(error),
     };
@@ -408,6 +422,9 @@ fn run_move(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         },
         None => space_now.clone(),
     };
+    if let Err(error) = super::util::guard_space(ctx.browser, ctx.caller, &space, Permission::Manage) {
+        return responder.fail(error);
+    }
     let folder = text(&args, "folder").or(text(&args, "group")).map(str::to_owned);
     if let Some(id) = &folder
         && ctx.browser.state.space(&space).and_then(|s| s.folder(id)).is_none()
@@ -469,7 +486,7 @@ fn stop() -> Command {
         )
     };
     Command::new(spec, |ctx, args, responder| {
-        let tab = match target_tab(ctx, &args) {
+        let tab = match target_tab(ctx, &args, Permission::Interact) {
             Ok(tab) => tab,
             Err(error) => return responder.fail(error),
         };
@@ -514,7 +531,7 @@ fn mute() -> Command {
 }
 
 fn run_mute(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
-    let tab = match target_tab(ctx, &args) {
+    let tab = match target_tab(ctx, &args, Permission::Manage) {
         Ok(tab) => tab,
         Err(error) => return responder.fail(error),
     };
@@ -587,7 +604,7 @@ fn copied_text(value: &Value) -> String {
 }
 
 fn copy(ctx: &mut Ctx<'_>, args: &Value, responder: Responder, markdown: bool) {
-    let tab = match target_tab(ctx, args) {
+    let tab = match target_tab(ctx, args, Permission::Manage) {
         Ok(tab) => tab,
         Err(error) => return responder.fail(error),
     };
@@ -605,7 +622,7 @@ fn view_source() -> Command {
             tab_field(),
             Field::optional("maxChars", "Most characters of source to return", Shape::int_range(1, SOURCE_LIMIT as i64))
                 .with_default(json!(20000)),
-            Field::optional("open", "Also open the source in a new tab", Shape::Bool),
+            Field::optional("open", "Also open the source in a new tab; only for people, agents always get it in the result", Shape::Bool),
         ],
         output: Shape::object(vec![
             Field::required("tab", "Short tab id", Shape::string()),
@@ -641,7 +658,7 @@ pub fn source_data_url(source: &str) -> String {
 }
 
 fn run_view_source(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
-    let tab = match target_tab(ctx, &args) {
+    let tab = match target_tab(ctx, &args, Permission::Read) {
         Ok(tab) => tab,
         Err(error) => return responder.fail(error),
     };
@@ -650,7 +667,7 @@ fn run_view_source(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
             .fail(CommandError::new(ErrorCode::NotActionable, format!("{tab} is asleep")).with_hint(format!("tab wake {tab}")));
     };
     let max = int(&args, "maxChars").unwrap_or(20000).max(1) as usize;
-    let open = flag(&args, "open").unwrap_or(!ctx.caller.is_agent());
+    let open = !ctx.caller.is_agent() && flag(&args, "open").unwrap_or(true);
     let url = ctx.browser.tab_url(&tab);
     let window = super::util::main_window(ctx.browser, ctx.caller);
     ctx.app.eval(

@@ -124,7 +124,7 @@ fn zoom_reset() -> Command {
 }
 
 fn run(ctx: &mut Ctx<'_>, args: &Value, responder: Responder, direction: i32) {
-    let tab = match target_tab(ctx, args) {
+    let tab = match target_tab(ctx, args, Permission::Manage) {
         Ok(tab) => tab,
         Err(error) => return responder.fail(error),
     };

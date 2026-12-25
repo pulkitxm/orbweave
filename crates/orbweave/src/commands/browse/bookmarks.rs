@@ -69,6 +69,12 @@ fn favorite_add() -> Command {
 
 fn run_favorite_add(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let tab = text(&args, "tab").map(str::to_owned).or_else(|| current_tab(ctx.browser, ctx.caller));
+    if text(&args, "url").is_none()
+        && let Some(tab) = tab.as_deref()
+        && let Err(error) = super::util::guard_tab(ctx.browser, ctx.caller, tab, Permission::Read)
+    {
+        return responder.fail(error);
+    }
     let from_tab = tab
         .as_deref()
         .and_then(|tab| ctx.browser.state.find_tab(tab))
@@ -273,6 +279,9 @@ fn folder_rename() -> Command {
     };
     Command::new(spec, |ctx, args, responder| {
         let id = text(&args, "folder").unwrap_or_default().to_owned();
+        if let Err(error) = super::util::guard_node(ctx.browser, ctx.caller, &id, Permission::Manage) {
+            return responder.fail(error);
+        }
         let name = text(&args, "name").unwrap_or_default().to_owned();
         let Some(folder) = ctx
             .browser
@@ -317,6 +326,9 @@ fn folder_delete() -> Command {
     };
     Command::new(spec, |ctx, args, responder| {
         let id = text(&args, "folder").unwrap_or_default().to_owned();
+        if let Err(error) = super::util::guard_node(ctx.browser, ctx.caller, &id, Permission::Manage) {
+            return responder.fail(error);
+        }
         let Some(tabs) = folder_json(ctx, &id).map(|value| value["tabs"].as_array().cloned().unwrap_or_default()) else {
             return responder.fail(no_folder(&id));
         };
@@ -360,6 +372,9 @@ fn folder_collapse() -> Command {
     };
     Command::new(spec, |ctx, args, responder| {
         let id = text(&args, "folder").unwrap_or_default().to_owned();
+        if let Err(error) = super::util::guard_node(ctx.browser, ctx.caller, &id, Permission::Manage) {
+            return responder.fail(error);
+        }
         let wanted = flag(&args, "collapsed");
         let Some(folder) = ctx
             .browser
@@ -398,6 +413,9 @@ fn folder_color() -> Command {
     };
     Command::new(spec, |ctx, args, responder| {
         let id = text(&args, "folder").unwrap_or_default().to_owned();
+        if let Err(error) = super::util::guard_node(ctx.browser, ctx.caller, &id, Permission::Manage) {
+            return responder.fail(error);
+        }
         let color = match checked_color(&args) {
             Ok(color) => color,
             Err(error) => return responder.fail(error),
@@ -478,9 +496,18 @@ fn group_close() -> Command {
     };
     Command::new(spec, |ctx, args, responder| {
         let id = text(&args, "group").unwrap_or_default().to_owned();
+        if let Err(error) = super::util::guard_node(ctx.browser, ctx.caller, &id, Permission::Manage) {
+            return responder.fail(error);
+        }
         let Some(tabs) = folder_json(ctx, &id).map(|value| value["tabs"].as_array().cloned().unwrap_or_default()) else {
             return responder.fail(no_folder(&id));
         };
+        let is_group = ctx.browser.state.space_of(&id).and_then(|space| space.folder(&id)).is_some_and(|folder| folder.owner.is_some());
+        if !is_group {
+            return responder.fail(
+                CommandError::new(ErrorCode::NotActionable, format!("{id} is a folder, not a task group")).with_hint("folder_delete"),
+            );
+        }
         let archive = flag(&args, "archive").unwrap_or(true);
         let mut closed = Vec::new();
         for tab in tabs.iter().filter_map(Value::as_str) {

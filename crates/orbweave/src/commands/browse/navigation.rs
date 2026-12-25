@@ -104,7 +104,7 @@ fn history_nav() -> Command {
 }
 
 fn run_history_nav(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
-    let tab = match target_tab(ctx, &args) {
+    let tab = match target_tab(ctx, &args, Permission::Navigate) {
         Ok(tab) => tab,
         Err(error) => return responder.fail(error),
     };
@@ -162,7 +162,7 @@ fn print() -> Command {
         )
     };
     Command::new(spec, |ctx, args, responder| {
-        let tab = match target_tab(ctx, &args) {
+        let tab = match target_tab(ctx, &args, Permission::Sensitive) {
             Ok(tab) => tab,
             Err(error) => return responder.fail(error),
         };
@@ -185,8 +185,8 @@ fn print() -> Command {
 
 pub fn pdf_name(title: &str, url: &str) -> String {
     let base: String = if title.trim().is_empty() { url.split("://").nth(1).unwrap_or(url).to_owned() } else { title.trim().to_owned() };
-    let mut clean: String = base.chars().map(|c| if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.') { c } else { '-' }).collect();
-    clean.truncate(80);
+    let clean: String =
+        base.chars().map(|c| if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.') { c } else { '-' }).take(80).collect();
     let clean = clean.trim_matches(|c: char| c == '-' || c == ' ' || c == '.');
     format!("{}.pdf", if clean.is_empty() { "page" } else { clean })
 }
@@ -245,7 +245,7 @@ fn save() -> Command {
 }
 
 fn run_save(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
-    let tab = match target_tab(ctx, &args) {
+    let tab = match target_tab(ctx, &args, Permission::Sensitive) {
         Ok(tab) => tab,
         Err(error) => return responder.fail(error),
     };
@@ -256,7 +256,8 @@ fn run_save(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let path = match text(&args, "output") {
         Some(output) => {
             let path = expand_home(output);
-            if path.is_relative() { std::env::current_dir().map(|dir| dir.join(&path)).unwrap_or(path) } else { path }
+            let path = if path.is_relative() { std::env::current_dir().map(|dir| dir.join(&path)).unwrap_or(path) } else { path };
+            if ctx.caller.is_agent() { unique_path(path) } else { path }
         }
         None => unique_path(downloads_dir(ctx.browser).join(pdf_name(&ctx.browser.tab_title(&tab), &ctx.browser.tab_url(&tab)))),
     };
@@ -293,6 +294,8 @@ mod tests {
         assert_eq!(pdf_name("Receipt: #42 / June", "https://x.test/"), "Receipt- -42 - June.pdf");
         assert_eq!(pdf_name("", "https://shop.test/order"), "shop.test-order.pdf");
         assert_eq!(pdf_name("///", "x"), "page.pdf");
+        let long = "\u{65e5}".repeat(100);
+        assert_eq!(pdf_name(&long, "x"), format!("{}.pdf", "\u{65e5}".repeat(80)));
     }
 
     #[test]

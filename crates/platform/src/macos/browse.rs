@@ -1,19 +1,25 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::ptr::{self, NonNull};
 
 use block2::RcBlock;
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool};
+use objc2_app_kit::NSWorkspace;
 use objc2_foundation::{NSArray, NSURL, NSURLRequest};
 use objc2_web_kit::WKDownload;
 
 use super::dispatch;
 use super::download;
-use super::strings::parse_url;
+use super::strings::{ns, parse_url};
 use crate::types::{Reply, WebViewId, WindowId};
 
 impl super::App {
+    pub fn open_path(&mut self, path: &Path) -> bool {
+        let url = NSURL::fileURLWithPath(&ns(&path.to_string_lossy()));
+        NSWorkspace::sharedWorkspace().openURL(&url)
+    }
+
     pub fn hard_reload(&mut self, id: WebViewId) {
         if let Some(view) = self.web_view(id) {
             unsafe { view.reloadFromOrigin() };
