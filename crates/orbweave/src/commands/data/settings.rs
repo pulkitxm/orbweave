@@ -222,9 +222,8 @@ fn applied(ctx: &mut Ctx<'_>, settings: Settings) {
     let signal_changed =
         old.global_privacy_control != new.global_privacy_control || old.fingerprint_protection != new.fingerprint_protection;
     let (old, new) = (&ctx.browser.settings.page, &settings.page);
-    let passwords_changed = old.save_passwords != new.save_passwords
-        || old.autofill_passwords != new.autofill_passwords
-        || old.never_save != new.never_save;
+    let passwords_changed =
+        old.save_passwords != new.save_passwords || old.autofill_passwords != new.autofill_passwords || old.never_save != new.never_save;
     ctx.browser.settings = settings;
     crate::commands::env::shields::apply_privacy(ctx.browser);
     if backup_changed {
