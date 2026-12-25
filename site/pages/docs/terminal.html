@@ -1,0 +1,41 @@
+title: Terminal mode
+description: orbweave term browses the web inside your terminal with a hidden tab, drawing the page with the kitty or iTerm2 image protocols, or as text over plain SSH.
+status: building
+---
+<p><code>orbweave term</code> opens a page in a hidden tab and draws it inside the terminal you are already in. There is no window, so it works in a VM or over SSH, and the page keeps your Space's logins like any other orbweave tab.</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave term https://example.com
+$ orbweave term https://example.com --mode text</code></pre>
+
+<h2>How it draws</h2>
+<table>
+<thead><tr><th>Terminal</th><th>Mode</th></tr></thead>
+<tbody>
+<tr><td>Kitty, Ghostty, WezTerm</td><td>Pixel view through the kitty graphics protocol</td></tr>
+<tr><td>iTerm2</td><td>Pixel view through inline images</td></tr>
+<tr><td>Anything else, or plain SSH</td><td>Text view of the page, wrapped to the terminal width</td></tr>
+</tbody>
+</table>
+<p>orbweave picks the mode from the terminal; <code>--mode kitty</code>, <code>--mode iterm</code> or <code>--mode text</code> picks it yourself. The page is sized to the terminal and resized with it.</p>
+<p>A frame is sent only when the page changes, so an idle page sends nothing. After input it checks for changes every 60 ms, then every 250 ms, then once a second once the page has been still for five seconds, which keeps the terminal responsive and light on CPU.</p>
+
+<h2>Keys and mouse</h2>
+<table>
+<thead><tr><th>Input</th><th>Does</th></tr></thead>
+<tbody>
+<tr><td>Click, right click, wheel</td><td>Sent to the page at that point</td></tr>
+<tr><td>Typing, arrows, Tab, Enter, Backspace</td><td>Sent to the focused element</td></tr>
+<tr><td><kbd>Ctrl+L</kbd></td><td>Open an address</td></tr>
+<tr><td><kbd>Ctrl+R</kbd></td><td>Reload</td></tr>
+<tr><td><kbd>Alt+Left</kbd>, <kbd>Alt+Right</kbd></td><td>Back and forward</td></tr>
+<tr><td><kbd>Ctrl+Q</kbd></td><td>Quit and close the tab</td></tr>
+</tbody>
+</table>
+<p>In text mode the wheel, arrows and Page Up and Page Down scroll the text.</p>
+
+<h2>Agents</h2>
+<p>The clicks and typing go through <code>mouse.click</code>, <code>mouse.wheel</code> and <code>keyboard.type</code>, which agents can call too when they work from screenshot coordinates.</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave mouse click --x 120 --y 48 --tab t3
+$ orbweave keyboard type "hello" --tab t3</code></pre>
+
+<h2>Status</h2>
+<p>Terminal mode is a preview on macOS and Linux. Windows consoles and sixel terminals are not supported yet.</p>

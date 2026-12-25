@@ -1,5 +1,6 @@
 pub mod bridge;
 pub mod remote;
+pub mod term;
 
 use std::io::{self, BufRead, BufReader, Write};
 use std::process::{Child, Command as Process, ExitCode, Stdio};
@@ -307,6 +308,9 @@ fn follow(catalogue: &Catalogue, options: &CliOptions, words: &[String]) -> Exit
 pub fn run(options: CliOptions) -> ExitCode {
     let catalogue = Catalogue::load();
     let words = expand_setup(&options.words);
+    if words.first().map(String::as_str) == Some("term") {
+        return term::run(&options, &words[1..]);
+    }
     if let Some(words) = follow_words(&words) {
         return follow(&catalogue, &options, &words);
     }
