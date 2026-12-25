@@ -1,0 +1,93 @@
+.start {
+  padding-top: 16vh;
+}
+
+.start-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin-bottom: var(--space-2);
+}
+
+.start-search .icon {
+  position: absolute;
+  inset-inline-start: var(--space-4);
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+
+.start-search input[type="search"] {
+  flex: 1;
+  height: 48px;
+  padding-inline: var(--space-10) var(--space-4);
+  border-radius: var(--radius-lg);
+  font-size: var(--type-md);
+}
+
+.section {
+  margin-top: var(--space-6);
+}
+
+h2 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--type-md);
+  line-height: var(--type-md-lh);
+  font-weight: 600;
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(10rem, 100%), 1fr));
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tile {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-h-lg);
+  padding-inline: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--control);
+  color: var(--text);
+  text-decoration: none;
+  transition: background-color var(--dur-hover) ease;
+}
+
+.start .list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.favicon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  border-radius: var(--radius-xs);
+}
+
+.favicon.letter {
+  display: inline-grid;
+  place-items: center;
+  background: var(--control-hover);
+  color: var(--text-secondary);
+  font-size: var(--type-xs);
+  line-height: 1;
+  font-weight: 600;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tile:hover {
+    background: var(--control-hover);
+  }
+}
+
+@media (pointer: coarse) {
+  .tile {
+    min-height: 44px;
+  }
+}

@@ -18,7 +18,7 @@ fn url_of(session: &Session, tab: &str) -> String {
 fn every_browse_command_is_in_the_catalogue_and_the_registry() {
     let catalogue = Catalogue::load();
     let browse: Vec<&str> = catalogue.owners.iter().filter(|(_, slice)| **slice == Slice::Browse).map(|(id, _)| *id).collect();
-    assert_eq!(browse.len(), 89);
+    assert_eq!(browse.len(), 90);
     for id in browse {
         assert!(catalogue.registry.get(id).is_some(), "{id} has no handler");
     }
@@ -725,4 +725,154 @@ fn reader_view_shows_only_the_article_and_goes_back_to_the_page() {
     let thin = session.open(&pages.url("/page/short"));
     let error = session.fails("tab.reader", json!({ "tab": thin }));
     assert_eq!(error["code"], json!("not_actionable"), "{error}");
+}
+
+fn in_page(session: &Session, tab: &str, js: &str) -> Value {
+    session.ok("evaluate", json!({ "tab": tab, "js": js, "world": "page" }))["value"].clone()
+}
+
+fn click_in_page(session: &Session, tab: &str, selector: &str) {
+    in_page(session, tab, &format!("setTimeout(() => document.querySelector({}).click(), 0); return true;", json!(selector)));
+}
+
+fn shown_sections(session: &Session, tab: &str) -> Value {
+    in_page(session, tab, "Array.from(document.querySelectorAll('section'), (node) => [node.id, node.querySelectorAll('a').length])")
+}
+
+fn search_from_start(session: &Session, tab: &str, query: &str) {
+    let js = format!(
+        "document.querySelector('input').value = {}; setTimeout(() => document.querySelector('form').requestSubmit(), 0); return true;",
+        json!(query)
+    );
+    in_page(session, tab, &js);
+}
+
+fn new_window_tab(session: &Session) -> String {
+    session.ok("window.new", json!({}))["tab"].as_str().expect("new tab").to_owned()
+}
+
+#[test]
+fn a_new_tab_shows_the_start_page_for_its_space() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let first = eventually("the first tab", || user_tabs(&session).first().and_then(|t| t["tab"].as_str().map(str::to_owned)));
+    eventually("the start page to load", || (in_page(&session, &first, "document.title") == json!("New tab")).then_some(()));
+    eventually("the page to be built", || (in_page(&session, &first, "!!document.querySelector('input')") == json!(true)).then_some(()));
+    assert_eq!(shown_sections(&session, &first), json!([]), "empty sections stay out of the page");
+
+    let home = user_tabs(&session)[0]["space"].clone();
+    session.ok("space.create", json!({ "name": "Elsewhere" }));
+    session.ok("favorite.add", json!({ "url": pages.url("/page/favorite"), "title": "Favorite" }));
+    session.ok("reading.add", json!({ "url": pages.url("/page/later"), "title": "Later", "space": home }));
+    let read = session.ok("reading.add", json!({ "url": pages.url("/page/done"), "title": "Done", "space": home }));
+    session.ok("reading.mark", json!({ "item": read["item"] }));
+    session.ok("reading.add", json!({ "url": pages.url("/page/elsewhere"), "title": "Elsewhere", "space": "Elsewhere" }));
+    let closed = session.open(&pages.url("/page/closed"));
+    session.ok("tab.close", json!({ "tab": closed }));
+
+    let start = new_window_tab(&session);
+    eventually("every section to fill", || {
+        (shown_sections(&session, &start) == json!([["favorites", 1], ["reading", 1], ["recent", 1]])).then_some(())
+    });
+    assert_eq!(in_page(&session, &start, "document.querySelector('#reading a').title"), json!("Later"));
+
+    let before = user_tabs(&session).len();
+    click_in_page(&session, &start, "#reading a");
+    eventually("the saved page to open in the same tab", || url_of(&session, &start).ends_with("/page/later").then_some(()));
+    assert_eq!(user_tabs(&session).len(), before);
+    eventually("the page to be marked read", || {
+        ids(&session.ok("reading.list", json!({ "unread": true, "space": home })), "entries", "item").is_empty().then_some(())
+    });
+
+    let other = new_window_tab(&session);
+    eventually("the closed tab to be listed", || {
+        (in_page(&session, &other, "!!document.querySelector('#recent a')") == json!(true)).then_some(())
+    });
+    click_in_page(&session, &other, "#recent a");
+    eventually("the closed tab to come back", || {
+        user_tabs(&session).iter().any(|t| t["url"].as_str().is_some_and(|url| url.ends_with("/page/closed"))).then_some(())
+    });
+}
+
+#[test]
+fn the_start_page_searches_and_opens_addresses_in_its_own_tab() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    session.ok("engine.add", json!({ "keyword": "fx", "name": "Fixture", "url": pages.url("/page/found?q=%s") }));
+    session.ok("engine.set", json!({ "keyword": "fx", "default": true }));
+
+    let tab = new_window_tab(&session);
+    let count = user_tabs(&session).len();
+    eventually("the search field", || (in_page(&session, &tab, "!!document.querySelector('input')") == json!(true)).then_some(()));
+    search_from_start(&session, &tab, "orb webs");
+    eventually("the search to open", || url_of(&session, &tab).ends_with("/page/found?q=orb%20webs").then_some(()));
+
+    let tab = new_window_tab(&session);
+    eventually("the search field", || (in_page(&session, &tab, "!!document.querySelector('input')") == json!(true)).then_some(()));
+    search_from_start(&session, &tab, &pages.url("/page/typed"));
+    eventually("the address to open", || url_of(&session, &tab).ends_with("/page/typed").then_some(()));
+
+    let tab = new_window_tab(&session);
+    let moved = session.ok("navigate", json!({ "tab": tab, "url": pages.url("/page/direct"), "snapshot": false }));
+    assert_eq!((&moved["tab"], &moved["title"]), (&json!(tab), &json!("direct")), "{moved}");
+    assert_eq!(user_tabs(&session).len(), count + 2, "leaving the start page opens no extra tab");
+
+    session.ok("settings.set", json!({ "key": "general.new_tab_url", "value": pages.url("/page/chosen") }));
+    let chosen = new_window_tab(&session);
+    assert!(url_of(&session, &chosen).ends_with("/page/chosen"), "a set address replaces the start page");
+}
+
+#[test]
+fn the_task_manager_lists_sleeps_and_closes_tabs_only_while_visible() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let alpha = session.open(&pages.url("/page/alpha"));
+    let beta = session.open(&pages.url("/page/beta"));
+    let tasks = session.cli(&["tasks", "show"])["tab"].as_str().expect("tasks tab").to_owned();
+    assert_eq!(session.ok("tasks.show", json!({}))["tab"], json!(tasks), "the task manager opens once");
+
+    let row = |tab: &str| {
+        let js = format!(
+            "const row = document.querySelector('tr[data-tab=\"{tab}\"]'); return row && Array.from(row.querySelectorAll('.item-title, td:not(:last-child)'), (cell) => cell.textContent);"
+        );
+        in_page(&session, &tasks, &js)
+    };
+    let listed = eventually("the open tabs", || Some(row(&beta)).filter(Value::is_array));
+    assert_eq!((&listed[0], &listed[2]), (&json!("beta"), &json!("Awake")), "{listed}");
+    assert_eq!(listed[4], json!("Not available"), "{listed}");
+    assert!(listed[1].as_str().is_some_and(|space| !space.is_empty()), "{listed}");
+
+    let order = "Array.from(document.querySelectorAll('tbody .item-title'), (node) => node.textContent).filter((title) => ['alpha', 'beta'].includes(title))";
+    assert_eq!(in_page(&session, &tasks, order), json!(["alpha", "beta"]));
+    click_in_page(&session, &tasks, "thead button");
+    eventually("the order to flip", || (in_page(&session, &tasks, order) == json!(["beta", "alpha"])).then_some(()));
+    assert_eq!(in_page(&session, &tasks, "document.querySelector('thead th').getAttribute('aria-sort')"), json!("descending"));
+
+    let button = |tab: &str, name: &str| format!("tr[data-tab=\"{tab}\"] button[aria-label^=\"{name}\"]");
+    click_in_page(&session, &tasks, &button(&alpha, "Sleep"));
+    eventually("alpha to sleep", || (row(&alpha)[2] == json!("Asleep")).then_some(()));
+    let asleep = |tab: &str| user_tabs(&session).iter().any(|t| t["tab"] == json!(tab) && t["sleeping"] == json!(true));
+    assert!(asleep(&alpha));
+    std::thread::sleep(Duration::from_secs(5));
+    assert!(asleep(&alpha), "refreshing never wakes a tab");
+    click_in_page(&session, &tasks, &button(&beta, "Close"));
+    eventually("beta to close", || row(&beta).is_null().then_some(()));
+    assert!(!user_tabs(&session).iter().any(|t| t["tab"] == json!(beta)));
+
+    in_page(
+        &session,
+        &tasks,
+        "const invoke = orbweave.invoke; window.lists = []; orbweave.invoke = (id, args) => { if (id === 'tabs.list') window.lists.push(performance.now()); return invoke(id, args); }; return true;",
+    );
+    let lists = || in_page(&session, &tasks, "window.lists").as_array().cloned().unwrap_or_default();
+    let seen = eventually("three refreshes", || Some(lists()).filter(|seen| seen.len() >= 3));
+    let times: Vec<f64> = seen.iter().filter_map(Value::as_f64).collect();
+    assert!(times.windows(2).all(|pair| pair[1] - pair[0] >= 1990.0), "{times:?}");
+    session.open(&pages.url("/page/front"));
+    eventually("the page to be hidden", || (in_page(&session, &tasks, "document.visibilityState") == json!("hidden")).then_some(()));
+    let paused = lists().len();
+    std::thread::sleep(Duration::from_secs(5));
+    assert_eq!(lists().len(), paused, "a hidden task manager stops refreshing");
+    session.ok("tab.show", json!({ "tab": tasks }));
+    eventually("the refresh to resume", || (lists().len() > paused).then_some(()));
 }

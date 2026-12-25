@@ -64,6 +64,10 @@ status: planned
 <h2>Lazy restore at launch</h2>
 <p>When orbweave starts, every tab begins lazy. Only the selected tab of each visible Space is loaded. A few nearby tabs are then warmed in the background, at most three loading at once and never while you are navigating, so startup is designed to stay fast with hundreds of tabs (v1 target: at most 30 ms extra for 500 restored tabs).</p>
 
+<h2>Task manager</h2>
+<p>The task manager at <code>orbweave://tasks</code> lists the open tabs of every Space with their state, memory and CPU. Click a column heading to sort by it, and use <strong>Sleep</strong> or <strong>Close</strong> on any row. It refreshes every 2 seconds while you can see it and stops when you cannot.</p>
+<p>Memory is what the page's JavaScript uses, and only WebView2 on Windows reports it. No system engine reports CPU per tab. Where there is no number, the table says "Not available".</p>
+
 <h2>Archive and restore</h2>
 <p>The archive holds tabs that left the sidebar: Today tabs that timed out, tabs you closed, and agent task groups that finished. Each entry keeps the URL, title, favicon, Space and time. Find archived tabs in the command bar (they appear with an archive mark) or in the Library, and press Enter to restore one to the Space it came from. <kbd>Cmd+Shift+T</kbd> (<kbd>Ctrl+Shift+T</kbd>) restores the most recently closed tab.</p>
 <p>Entries are kept for 30 days by default, then removed. Archiving never touches pinned tabs. Clear Today (<kbd>Cmd+Shift+K</kbd>, <kbd>Ctrl+Shift+K</kbd>) archives every Today tab in the current Space in one step.</p>
@@ -100,6 +104,7 @@ $ orbweave archive restore a31</code></pre>
 <thead><tr><th>Action</th><th>CLI</th><th>MCP tool</th></tr></thead>
 <tbody>
 <tr><td>Sleep or wake a tab</td><td><code>orbweave tab sleep t9</code>, <code>orbweave tab wake t9</code></td><td><code>tab_sleep</code>, <code>tab_wake</code></td></tr>
+<tr><td>Open the task manager</td><td><code>orbweave tasks show</code></td><td><code>tasks_show</code></td></tr>
 <tr><td>Archive a tab</td><td><code>orbweave tab archive t9</code></td><td><code>tab_archive</code></td></tr>
 <tr><td>Search the archive</td><td><code>orbweave archive search invoice</code></td><td><code>archive_search</code></td></tr>
 <tr><td>Restore from the archive</td><td><code>orbweave archive restore a31</code></td><td><code>archive_restore</code></td></tr>

@@ -3,13 +3,12 @@ use orbweave_platform::{App, Content, Parent, Rect, Store, WebViewId, WebViewOpt
 use serde_json::{Map, Value, json};
 
 use super::Browser;
-use super::tabs::OpenTab;
+use super::tabs::{OpenTab, page_url};
 use crate::command::{Caller, Responder, Surface};
 use crate::commands::browse;
 use crate::dispatch::dispatch;
 use crate::error::outcome_to_value;
 
-pub const BLANK: &str = "about:blank";
 pub const CHROME_STORE: Store = Store::Ephemeral(0);
 const MIN_SIZE: (f64, f64) = (640.0, 420.0);
 const QUICK_MIN_SIZE: (f64, f64) = (420.0, 320.0);
@@ -246,7 +245,7 @@ pub fn open_urls(browser: &mut Browser, app: &mut App, urls: Vec<String>, surfac
 
 pub fn initial_url(browser: &Browser) -> String {
     let configured = browser.settings.general.new_tab_url.trim();
-    if configured.is_empty() { BLANK.to_owned() } else { configured.to_owned() }
+    if configured.is_empty() { page_url("start") } else { configured.to_owned() }
 }
 
 pub fn show_tab(browser: &mut Browser, app: &mut App, tab: &str) {
@@ -621,10 +620,10 @@ pub fn flush(browser: &mut Browser, app: &mut App) {
         app.post_to_chrome(chrome, &message);
     }
     state["window"] = Value::Null;
-    let message = json!({ "type": "state", "state": state }).to_string();
     let pages: Vec<WebViewId> = browser.windows.pages.iter().filter(|(_, ready)| *ready).map(|(webview, _)| *webview).collect();
     for page in pages {
-        app.post_to_chrome(page, &message);
+        state["page_tab"] = json!(browser.tabs.tab_of(page));
+        app.post_to_chrome(page, &json!({ "type": "state", "state": state }).to_string());
     }
 }
 

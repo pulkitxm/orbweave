@@ -1,0 +1,53 @@
+(function () {
+  'use strict';
+  const Start = globalThis.OrbStartPage;
+
+  function state(extra) {
+    return Object.assign(Fixtures.state(), extra);
+  }
+
+  test('the start page searches with the default engine like the command bar', () => {
+    eq(Start.target(state(), 'orb webs').url, 'https://duckduckgo.com/?q=orb%20webs');
+    eq(Start.target(state(), 'cr serde').url, 'https://crates.io/search?q=serde');
+    for (const query of ['orb webs', 'cr serde', 'example.com', '']) eq(Start.target(state(), query), OrbPalette.resolve(state(), query));
+  });
+
+  test('the start page opens addresses as typed', () => {
+    eq(Start.target(state(), ' docs.example.com/a ').url, 'https://docs.example.com/a');
+    eq(Start.target(state(), '127.0.0.1:8080').url, 'http://127.0.0.1:8080');
+    eq(Start.target(state(), '   '), null);
+    eq(Start.target(null, 'orb'), null);
+  });
+
+  test('the start page belongs to the Space its tab is in', () => {
+    eq(Start.spaceOf(state()).id, 's_home');
+    const other = state({ page_tab: 't_new' });
+    other.spaces[1].today.push({ type: 'folder', id: 'f_x', children: [{ type: 'tab', id: 't_new' }] });
+    eq(Start.spaceOf(other).id, 's_work');
+    eq(Start.target(other, 'orb').url, 'https://wiki.example.com/?s=orb');
+    eq(Start.spaceOf(state({ page_tab: 't_quick' })).id, 's_home');
+    eq(Start.spaceOf(null), null);
+  });
+
+  test('recently closed tabs come from this Space and skip built-in pages', () => {
+    const entry = (n, space, url) => ({ entry: 'a' + n, title: n === 1 ? '' : 'Page ' + n, url, space, archived_ms: n, favicon: null });
+    const archive = [entry(1, 's_home', 'https://a.test/'), entry(2, 's_work', 'https://b.test/'), entry(3, 's_home', 'orbweave://start'), entry(4, 's_home', 'about:blank')];
+    const recent = Start.recent(state({ archive }));
+    eq(recent.map((r) => r.entry), ['a1']);
+    eq(recent[0].title, 'https://a.test/');
+    const many = Array.from({ length: 20 }, (_, i) => entry(i + 5, 's_home', 'https://c.test/' + i));
+    eq(Start.recent(state({ archive: many })).length, 8);
+  });
+
+  test('empty sections have no items', () => {
+    eq(Start.favorites(state({ favorites: [] })), []);
+    eq(Start.favorites(null), []);
+    eq(Start.recent(state()), []);
+    eq(Start.unread([]), []);
+  });
+
+  test('favorites and saved pages without a title show their address', () => {
+    eq(Start.favorites(state({ favorites: [{ id: 'f1', url: 'https://www.example.com/', title: '' }] }))[0].title, 'example.com');
+    eq(Start.unread([{ item: 'r1', url: 'https://a.test/x', title: '', added_ms: 3 }])[0], { key: 'reading:r1', item: 'r1', url: 'https://a.test/x', title: 'https://a.test/x', at: 3 });
+  });
+})();

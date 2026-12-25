@@ -10,7 +10,7 @@ use super::common::{
 use super::regex::Regex;
 use super::{DialogRule, engine};
 use crate::browser::Browser;
-use crate::browser::tabs::OpenTab;
+use crate::browser::tabs::{OpenTab, chrome_page};
 use crate::command::{Caller, Command, Ctx, Responder};
 use crate::error::{CommandError, ErrorCode, Failure};
 
@@ -535,14 +535,21 @@ fn navigate_tab(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         Err(error) => return responder.send(Err(error)),
     };
     with_live(ctx, &args, Access::Write, responder, move |browser, app, live, responder| {
-        if headers.is_empty() {
-            app.load_url(live.webview, &url);
-        } else if !app.load_with_headers(live.webview, &url, &headers) {
-            warnings.push("this engine cannot send a referrer or extra headers; the page loaded without them".to_owned());
-            app.load_url(live.webview, &url);
-        }
-        if let Some(entry) = browser.tabs.live_mut(&live.tab) {
-            entry.begin_load();
+        if chrome_page(&browser.tab_url(&live.tab)).is_some() {
+            if !headers.is_empty() {
+                warnings.push("a built-in page cannot send a referrer or extra headers; the page loaded without them".to_owned());
+            }
+            browser.navigate_tab(app, &live.tab, &url);
+        } else {
+            if headers.is_empty() {
+                app.load_url(live.webview, &url);
+            } else if !app.load_with_headers(live.webview, &url, &headers) {
+                warnings.push("this engine cannot send a referrer or extra headers; the page loaded without them".to_owned());
+                app.load_url(live.webview, &url);
+            }
+            if let Some(entry) = browser.tabs.live_mut(&live.tab) {
+                entry.begin_load();
+            }
         }
         let tab = live.tab.clone();
         let target = live.tab.clone();
