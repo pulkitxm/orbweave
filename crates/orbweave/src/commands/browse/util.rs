@@ -150,7 +150,7 @@ pub fn space_allows(
         return Ok(());
     }
     let access = crate::commands::surfaces::policy::access(state, agents, Some(space));
-    crate::commands::surfaces::policy::decide(permission, access, false)
+    crate::commands::surfaces::policy::decide(permission, access)
 }
 
 pub fn guard_tab(browser: &Browser, caller: &Caller, tab: &str, permission: Permission) -> Result<(), CommandError> {

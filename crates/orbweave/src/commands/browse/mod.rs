@@ -23,7 +23,6 @@ pub mod zoom;
 use orbweave_platform::slices::BrowseEvent;
 use orbweave_platform::{App, DialogKind, Event, WebViewId, World};
 use orbweave_registry::Group;
-use serde_json::{Value, json};
 
 use crate::browser::Browser;
 use crate::command::Command;
@@ -135,20 +134,6 @@ pub fn loaded(browser: &mut Browser, app: &mut App, tab: &str) {
             }),
         );
     }
-}
-
-pub fn agents_json(browser: &Browser) -> Value {
-    let mut agents: Vec<Value> = browser
-        .agents
-        .ids()
-        .filter_map(|id| {
-            let session = browser.agents.get(id)?;
-            let tabs: Vec<&String> = session.tabs.iter().filter(|tab| browser.state.find_tab(tab).is_some()).collect();
-            Some(json!({ "id": id, "name": id, "tabs": tabs, "current": session.current_tab }))
-        })
-        .collect();
-    agents.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
-    Value::Array(agents)
 }
 
 pub fn on_permission(browser: &mut Browser, app: &mut App, webview: WebViewId, origin: &str, kind: &str, reply: Box<dyn FnOnce(bool)>) {

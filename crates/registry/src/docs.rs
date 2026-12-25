@@ -14,25 +14,54 @@ pub struct SkillDoc<'a> {
     pub tips: &'a str,
 }
 
-pub fn skill(registry: &Registry, doc: &SkillDoc<'_>) -> String {
-    let mut out = String::new();
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Frontmatter<'a> {
+    pub name: &'a str,
+    pub description: &'a str,
+    pub license: &'a str,
+    pub compatibility: &'a str,
+    pub version: &'a str,
+}
+
+pub fn frontmatter(meta: &Frontmatter<'_>) -> String {
+    let mut out = String::from("---\n");
+    out.push_str(&format!("name: {}\n", meta.name));
+    out.push_str(&format!("description: {}\n", yaml_string(meta.description)));
+    if !meta.license.is_empty() {
+        out.push_str(&format!("license: {}\n", meta.license));
+    }
+    if !meta.compatibility.is_empty() {
+        out.push_str(&format!("compatibility: {}\n", yaml_string(meta.compatibility)));
+    }
+    if !meta.version.is_empty() {
+        out.push_str(&format!("metadata:\n  version: {}\n", yaml_string(meta.version)));
+    }
     out.push_str("---\n");
-    out.push_str(&format!("name: {}\n", doc.name));
-    out.push_str(&format!("description: {}\n", yaml_string(doc.description)));
-    out.push_str("---\n\n");
+    out
+}
+
+pub fn decision_guide(registry: &Registry, level: &str) -> String {
+    let mut out = String::new();
+    for section in agent_sections(registry) {
+        out.push_str(&format!("{level} {}\n\n", section.title));
+        for spec in &section.commands {
+            out.push_str(&format!("- {}: `{}` or `{}`\n", clause(spec.when_to_use), handle(spec), usage(registry, spec)));
+        }
+        out.push('\n');
+    }
+    out
+}
+
+pub fn skill(registry: &Registry, doc: &SkillDoc<'_>) -> String {
+    let mut out = frontmatter(&Frontmatter { name: doc.name, description: doc.description, ..Frontmatter::default() });
+    out.push('\n');
     out.push_str(&format!("# {}\n\n", doc.name));
     if !doc.overview.trim().is_empty() {
         out.push_str(doc.overview.trim());
         out.push_str("\n\n");
     }
     out.push_str("## Decision guide\n\n");
-    for section in agent_sections(registry) {
-        out.push_str(&format!("### {}\n\n", section.title));
-        for spec in &section.commands {
-            out.push_str(&format!("- {}: `{}` or `{}`\n", clause(spec.when_to_use), handle(spec), usage(registry, spec)));
-        }
-        out.push('\n');
-    }
+    out.push_str(&decision_guide(registry, "###"));
     if !doc.tips.trim().is_empty() {
         out.push_str("## Fast and token-efficient use\n\n");
         out.push_str(doc.tips.trim());
@@ -256,6 +285,21 @@ mod tests {
     fn write_commands_say_they_change_state() {
         let text = reference(&sample());
         assert!(text.contains("- Permission: interact; effects: changes state\n"));
+    }
+
+    #[test]
+    fn frontmatter_carries_the_portable_fields() {
+        let text = frontmatter(&Frontmatter {
+            name: "orbweave",
+            description: "Drive the browser",
+            license: "MIT",
+            compatibility: "Requires orbweave",
+            version: "0.1.0",
+        });
+        assert_eq!(
+            text,
+            "---\nname: orbweave\ndescription: \"Drive the browser\"\nlicense: MIT\ncompatibility: \"Requires orbweave\"\nmetadata:\n  version: \"0.1.0\"\n---\n"
+        );
     }
 
     #[test]

@@ -14,7 +14,7 @@ use role::{ProcessEnvironment, Role};
 
 pub fn main() -> ExitCode {
     let args = commands::data::update::take_launch_flags(std::env::args().skip(1).collect());
-    match role::parse(&args, &ProcessEnvironment) {
+    match role::parse(&args, &ProcessEnvironment).and_then(role::prepare) {
         Ok(Role::Browser(options)) => commands::data::update::early_guard().unwrap_or_else(|| browser::launch(options)),
         Ok(Role::Cli(options)) => client::run(options),
         Ok(Role::Mcp(options)) => client::bridge::run(options),

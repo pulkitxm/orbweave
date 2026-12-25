@@ -50,6 +50,8 @@ pub const PACKS: &[(&str, &[&str])] = &[
     ("vault", &["vault_list", "vault_fill", "vault_request", "auth_status", "http_auth", "passkey_agent"]),
 ];
 
+pub const PACK_NAMES: &[&str] = &["forms", "network", "recording", "macros", "watchers", "storage", "dev", "multiagent", "vault"];
+
 pub fn pack_names() -> impl Iterator<Item = &'static str> {
     PACKS.iter().map(|(name, _)| *name)
 }
@@ -76,6 +78,6 @@ mod tests {
         assert!(!enabled("core", &[], "network_log"));
         assert!(enabled("core", &["network".into()], "network_log"));
         assert!(enabled("full", &[], "network_log"));
-        assert_eq!(pack_names().count(), 9);
+        assert_eq!(pack_names().collect::<Vec<_>>(), PACK_NAMES.to_vec());
     }
 }

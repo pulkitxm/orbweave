@@ -1,4 +1,5 @@
 pub mod bridge;
+pub mod remote;
 
 use std::io::{self, BufRead, BufReader, Write};
 use std::process::{Child, Command as Process, ExitCode, Stdio};
@@ -10,7 +11,8 @@ use orbweave_registry::cli::{self, Invocation};
 use serde_json::{Value, json};
 
 use crate::catalogue::Catalogue;
-use crate::error::{Outcome, outcome_from_value};
+use crate::commands::surfaces::skills;
+use crate::error::{CommandError, Outcome, outcome_from_value};
 use crate::role::{CliOptions, ClientOptions};
 use crate::server::{HELLO, OPEN, RUN};
 
@@ -97,6 +99,9 @@ pub fn run_dir() -> RunDir {
 fn spawn_browser() -> io::Result<Child> {
     let exe = std::env::current_exe()?;
     let mut process = Process::new(exe);
+    if let Some(name) = orbweave_sys::paths::instance() {
+        process.args(["--instance", name]);
+    }
     process.args(["serve", "--agents-only"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     #[cfg(unix)]
     {
@@ -146,6 +151,9 @@ pub fn hello(client: &str, options: &ClientOptions) -> Value {
 }
 
 pub fn call(options: &ClientOptions, id: &str, args: Value) -> Result<Outcome, ConnectError> {
+    if let Some(url) = &options.remote {
+        return remote::call(options, url, id, args);
+    }
     let endpoint = ensure_running(options.no_launch)?;
     let mut connection = Connection::open(&endpoint, &hello("cli", options)).map_err(|e| ConnectError::Failed(e.to_string()))?;
     let result = connection.request(RUN, json!({ "id": id, "args": args })).map_err(|e| ConnectError::Failed(e.to_string()))?;
@@ -162,9 +170,97 @@ pub fn render(catalogue: &Catalogue, id: &str, value: &Value, json_output: bool)
     }
 }
 
+pub const SETUP: &str = "setup";
+pub const FOLLOW_FLAG: &str = "--follow";
+pub const LOCAL_COMMANDS: &[&str] = &["skills.install", "skills.uninstall"];
+
+pub fn expand_setup(words: &[String]) -> Vec<String> {
+    if words.first().map(String::as_str) != Some(SETUP) {
+        return words.to_vec();
+    }
+    let mut expanded: Vec<String> = ["skills", "install", "--agent", "all", "--mcp"].iter().map(|word| (*word).to_owned()).collect();
+    expanded.extend(words[1..].iter().cloned());
+    expanded
+}
+
+pub fn follow_words(words: &[String]) -> Option<Vec<String>> {
+    if words.first().map(String::as_str) != Some("events") || !words.iter().any(|word| word == FOLLOW_FLAG) {
+        return None;
+    }
+    let rest: Vec<String> = words[1..].iter().filter(|word| *word != FOLLOW_FLAG && *word != "read" && *word != "wait").cloned().collect();
+    let mut expanded = vec!["events".to_owned(), "wait".to_owned()];
+    expanded.extend(rest);
+    Some(expanded)
+}
+
+fn run_local(catalogue: &Catalogue, options: &CliOptions, id: &str, args: &Value) -> ExitCode {
+    if !options.client.human {
+        let error = CommandError::denied("skills install and uninstall change files for the user and run only from their terminal")
+            .with_hint("ask the user to run orbweave skills install");
+        eprintln!("{}", error.line());
+        return ExitCode::from(error.code.exit_code());
+    }
+    let places = skills::Places::current();
+    let opts = skills::options_from(args);
+    let actions =
+        if id == "skills.install" { skills::install(&catalogue.registry, &opts, &places) } else { skills::uninstall(&opts, &places) };
+    let value = json!({ "actions": actions });
+    println!("{}", render(catalogue, id, &value, options.client.json));
+    ExitCode::SUCCESS
+}
+
+fn follow(catalogue: &Catalogue, options: &CliOptions, words: &[String]) -> ExitCode {
+    let (id, mut args) = match cli::parse(&catalogue.registry, words) {
+        Ok(Invocation::Run { id, args }) => (id, args),
+        Ok(Invocation::Print(text)) => {
+            print!("{text}");
+            return ExitCode::SUCCESS;
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::from(2);
+        }
+    };
+    args["timeout"] = json!(crate::commands::surfaces::stream::WAIT_LIMIT_MS);
+    let mut stdout = io::stdout();
+    loop {
+        let outcome = match call(&options.client, id, args.clone()) {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                eprintln!("{}", error.message());
+                return ExitCode::from(error.exit_code());
+            }
+        };
+        let value = match outcome {
+            Ok(value) => value,
+            Err(failure) => {
+                eprintln!("{}", failure.line());
+                return ExitCode::from(failure.exit_code());
+            }
+        };
+        for event in value["events"].as_array().into_iter().flatten() {
+            let line = if options.client.json {
+                event.to_string()
+            } else {
+                render(catalogue, "events.read", &json!({ "events": [event], "cursor": "" }), false)
+            };
+            if writeln!(stdout, "{line}").and_then(|()| stdout.flush()).is_err() {
+                return ExitCode::SUCCESS;
+            }
+        }
+        if let Some(cursor) = value["cursor"].as_str() {
+            args["since"] = json!(cursor);
+        }
+    }
+}
+
 pub fn run(options: CliOptions) -> ExitCode {
     let catalogue = Catalogue::load();
-    let invocation = match cli::parse(&catalogue.registry, &options.words) {
+    let words = expand_setup(&options.words);
+    if let Some(words) = follow_words(&words) {
+        return follow(&catalogue, &options, &words);
+    }
+    let invocation = match cli::parse(&catalogue.registry, &words) {
         Ok(invocation) => invocation,
         Err(error) => {
             eprintln!("{error}");
@@ -178,6 +274,9 @@ pub fn run(options: CliOptions) -> ExitCode {
         }
         Invocation::Run { id, args } => (id, args),
     };
+    if LOCAL_COMMANDS.contains(&id) && options.client.remote.is_none() {
+        return run_local(&catalogue, &options, id, &args);
+    }
     match call(&options.client, id, args) {
         Err(error) => {
             eprintln!("{}", error.message());
@@ -212,6 +311,36 @@ pub fn handoff(dir: &RunDir, urls: &[String]) -> ExitCode {
         Err(error) => {
             eprintln!("orbweave: handing the URLs to the running browser failed: {error}");
             ExitCode::from(1)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(text: &str) -> Vec<String> {
+        text.split_whitespace().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn setup_installs_everything() {
+        assert_eq!(expand_setup(&words("setup --dry-run")), words("skills install --agent all --mcp --dry-run"));
+        assert_eq!(expand_setup(&words("tabs list")), words("tabs list"));
+    }
+
+    #[test]
+    fn follow_turns_events_into_a_wait_loop() {
+        assert_eq!(follow_words(&words("events --follow --types load")), Some(words("events wait --types load")));
+        assert_eq!(follow_words(&words("events read --follow")), Some(words("events wait")));
+        assert_eq!(follow_words(&words("events read")), None);
+    }
+
+    #[test]
+    fn local_commands_are_registry_commands() {
+        let catalogue = Catalogue::load();
+        for id in LOCAL_COMMANDS {
+            assert!(catalogue.registry.get(id).is_some(), "{id}");
         }
     }
 }

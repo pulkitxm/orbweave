@@ -1,6 +1,35 @@
 use std::path::PathBuf;
 
 pub const APP_DIR: &str = "orbweave";
+pub const RUN_DIR: &str = "run";
+pub const INSTANCES_DIR: &str = "instances";
+
+static INSTANCE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+pub fn valid_instance(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 40 && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+}
+
+pub fn select_instance(name: &str) -> Result<(), String> {
+    if !valid_instance(name) {
+        return Err(format!("instance name {name} must be 1 to 40 lowercase letters, digits, - or _"));
+    }
+    match INSTANCE.get() {
+        Some(current) if current != name => Err(format!("instance {current} is already selected")),
+        _ => {
+            let _ = INSTANCE.set(name.to_owned());
+            Ok(())
+        }
+    }
+}
+
+pub fn instance() -> Option<&'static str> {
+    INSTANCE.get().map(String::as_str)
+}
+
+pub fn instance_dir(base: &std::path::Path, name: &str) -> PathBuf {
+    base.join(INSTANCES_DIR).join(name)
+}
 
 fn env_path(key: &str) -> Option<PathBuf> {
     std::env::var_os(key).filter(|v| !v.is_empty()).map(PathBuf::from)
@@ -15,10 +44,11 @@ pub fn home_dir() -> PathBuf {
 }
 
 pub fn data_dir() -> PathBuf {
-    if let Some(dir) = env_path("ORBWEAVE_DATA_DIR") {
-        return dir;
+    let base = env_path("ORBWEAVE_DATA_DIR").unwrap_or_else(|| platform_data_dir().join(APP_DIR));
+    match instance() {
+        Some(name) => instance_dir(&base, name),
+        None => base,
     }
-    platform_data_dir().join(APP_DIR)
 }
 
 #[cfg(target_os = "macos")]
@@ -28,7 +58,7 @@ fn platform_data_dir() -> PathBuf {
 
 #[cfg(target_os = "windows")]
 fn platform_data_dir() -> PathBuf {
-    env_path("LOCALAPPDATA").unwrap_or_else(|| home_dir().join("AppData").join("Local"))
+    env_path("APPDATA").unwrap_or_else(|| home_dir().join("AppData").join("Roaming"))
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -37,13 +67,11 @@ fn platform_data_dir() -> PathBuf {
 }
 
 pub fn run_dir() -> PathBuf {
-    #[cfg(all(unix, not(target_os = "macos")))]
-    if std::env::var_os("ORBWEAVE_DATA_DIR").is_none()
-        && let Some(dir) = env_path("XDG_RUNTIME_DIR")
-    {
-        return dir.join(APP_DIR);
-    }
-    data_dir().join("run")
+    data_dir().join(RUN_DIR)
+}
+
+pub fn audit_dir() -> PathBuf {
+    data_dir().join("audit")
 }
 
 pub fn spaces_dir() -> PathBuf {
@@ -83,6 +111,24 @@ mod tests {
         assert_eq!(std::fs::read(&file).unwrap(), b"two");
         assert_eq!(std::fs::read_dir(file.parent().unwrap()).unwrap().count(), 1);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_run_dir_is_inside_the_data_dir_on_every_os() {
+        assert_eq!(run_dir(), data_dir().join("run"));
+        assert_eq!(audit_dir(), data_dir().join("audit"));
+    }
+
+    #[test]
+    fn instances_get_their_own_folder_inside_the_data_dir() {
+        assert!(valid_instance("work"));
+        assert!(valid_instance("ci-2"));
+        assert!(!valid_instance(""));
+        assert!(!valid_instance("../x"));
+        assert!(!valid_instance("Work"));
+        let base = std::path::Path::new("/data/orbweave");
+        assert_eq!(instance_dir(base, "work"), base.join("instances").join("work"));
+        assert!(select_instance("../escape").is_err());
     }
 
     #[test]

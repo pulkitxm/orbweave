@@ -52,6 +52,7 @@
     find: { open: false, tab: null, timer: 0 },
     downloadsOpen: false,
     menu: null,
+    dismissed: new Set(),
     palette: { open: false, mode: 'new_tab', query: '', model: { groups: [], flat: [] }, selected: 0, history: [], seq: Palette.createSequencer(), timer: 0, opener: null },
     rows: [],
     drag: null,
@@ -377,11 +378,88 @@
 
   function renderPrompts() {
     const tab = activeId();
-    const list = ((ui.state && ui.state.prompts) || []).filter((p) => p.tab === tab);
+    const all = (ui.state && ui.state.prompts) || [];
+    const fromAgents = all.filter((p) => Agents.fromAgent(p) && !ui.dismissed.has(p.id));
+    const list = fromAgents.concat(all.filter((p) => !Agents.fromAgent(p) && p.tab === tab));
     const key = JSON.stringify(list);
     if (el.prompts.dataset.key === key) return;
     el.prompts.dataset.key = key;
-    fill(el.prompts, list.map(promptCard));
+    const hadFocus = el.prompts.contains(doc.activeElement);
+    fill(el.prompts, list.map((p) => (Agents.fromAgent(p) ? agentCard(p) : promptCard(p))));
+    const deny = el.prompts.querySelector('[data-focus]');
+    if (deny && (hadFocus || !el.prompts.dataset.focused)) {
+      el.prompts.dataset.focused = '1';
+      deny.focus();
+    }
+    if (!deny) delete el.prompts.dataset.focused;
+  }
+
+  function agentName(prompt) {
+    const agent = Agents.agentFor(ui.state, prompt.agent);
+    return (agent && agent.name) || prompt.agent_name || prompt.agent || 'An agent';
+  }
+
+  function agentActions(prompt) {
+    if (prompt.expired) {
+      return [
+        h('span', { class: 'prompt-text', text: 'Expired, nothing was allowed' }),
+        h('button', { class: 'btn small', type: 'button', text: 'Dismiss', onclick: () => dismissPrompt(prompt) }),
+      ];
+    }
+    if (prompt.kind === 'approval') {
+      return Agents.APPROVAL_CHOICES.map((c) =>
+        h('button', {
+          class: 'btn small' + (c.primary ? ' primary' : ''),
+          type: 'button',
+          text: c.label,
+          'data-focus': c.decision === 'deny',
+          onclick: () => fire('approval.respond', Agents.approvalArgs(prompt, c.decision)),
+        }),
+      );
+    }
+    if (prompt.kind === 'handoff') {
+      return [
+        h('button', { class: 'btn small', type: 'button', text: 'Decline', onclick: () => fire('handoff.done', { id: prompt.id, declined: true }) }),
+        h('button', { class: 'btn small primary', type: 'button', text: 'Done', onclick: () => fire('handoff.done', { id: prompt.id }) }),
+      ];
+    }
+    const respond = (answer) => fire('ask.respond', answer == null ? { id: prompt.id, declined: true } : { id: prompt.id, answer });
+    const dismiss = h('button', { class: 'btn small', type: 'button', text: 'Dismiss', onclick: () => respond(null) });
+    const options = Array.isArray(prompt.options) ? prompt.options.filter((o) => typeof o === 'string') : [];
+    if (options.length) return [dismiss].concat(options.map((o) => h('button', { class: 'btn small primary', type: 'button', text: o, onclick: () => respond(o) })));
+    const field = h('input', { type: 'text', class: 'prompt-field', 'aria-label': 'Answer' });
+    const send = () => respond(field.value.trim() || (prompt.style === 'confirm' ? 'yes' : ''));
+    field.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') send();
+    });
+    return [field, dismiss, h('button', { class: 'btn small primary', type: 'button', text: 'Send', onclick: send })];
+  }
+
+  function agentCard(prompt) {
+    const id = 'prompt-' + prompt.id;
+    const name = agentName(prompt);
+    const lead = prompt.kind === 'approval' ? ' wants to' : prompt.kind === 'handoff' ? ' needs your help' : ' asks';
+    const children = [
+      h('p', { id: id + '-title', class: 'prompt-title' }, [h('b', { text: name }), lead]),
+      h('p', { id: id + '-text', class: 'prompt-text', text: prompt.summary || 'perform a sensitive action' }),
+    ];
+    if (prompt.detail) children.push(h('details', { class: 'prompt-detail' }, [h('summary', { text: 'Show command' }), h('code', { class: 'mono', text: prompt.detail })]));
+    children.push(h('div', { class: 'prompt-actions' }, agentActions(prompt)));
+    const card = h('div', { class: 'prompt', role: 'alertdialog', 'aria-labelledby': id + '-title', 'aria-describedby': id + '-text', 'data-kind': prompt.kind }, children);
+    card.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      if (prompt.expired) dismissPrompt(prompt);
+      else if (prompt.kind === 'approval') fire('approval.respond', Agents.approvalArgs(prompt, 'deny'));
+      else if (prompt.kind === 'handoff') fire('handoff.done', { id: prompt.id, declined: true });
+      else fire('ask.respond', { id: prompt.id, declined: true });
+    });
+    return card;
+  }
+
+  function dismissPrompt(prompt) {
+    ui.dismissed.add(prompt.id);
+    renderPrompts();
   }
 
   function promptCard(prompt) {
@@ -641,6 +719,10 @@
       { label: live.keep_awake ? 'Let tab sleep' : 'Keep tab awake', icon: 'moon', run: () => fire('tab.keep.awake', { tab: row.id, state: live.keep_awake ? 'off' : 'on' }) },
       { label: 'Put tab to sleep', icon: 'moon', run: () => fire('tab.sleep', { tab: row.id }), disabled: live.state === 'asleep' },
     ];
+    if (live.owner) {
+      const takeover = Agents.takeoverItem(ui.state, row.id, live.owner);
+      items.push(null, { label: takeover.label, icon: takeover.icon, run: () => fire(takeover.command, takeover.args) });
+    }
     if (pinned) items.push({ label: 'Go back to pinned page', icon: 'reset', keys: shortcutFor('tab.reset'), run: () => fire('tab.reset', { tab: row.id }) });
     if (others.length) {
       items.push(null);
@@ -831,7 +913,10 @@
           h('span', { class: 'agent-icon', icon: 'agent', 'aria-hidden': 'true' }),
           h('span', { class: 'agent-text' }, [h('span', { class: 'title', text: agent.name }), h('span', { class: 'caption tabular', text: agent.working ? 'Working, ' + agent.caption : agent.caption })]),
           agent.tabs.length ? iconButton('expand', 'Peek at agent tab', () => fire('peek', { tab: agent.current || agent.tabs[agent.tabs.length - 1] }), { props: { class: 'icon-btn small' } }) : null,
-          iconButton('stop', 'Stop agent', () => fire('agents.stop', { agent: agent.id }), { props: { class: 'icon-btn small' } }),
+          agent.paused
+            ? iconButton('play', 'Resume agent', () => fire('agents.resume', { id: agent.id }), { props: { class: 'icon-btn small' } })
+            : iconButton('pause', 'Pause agent', () => fire('agents.pause', { id: agent.id }), { props: { class: 'icon-btn small' } }),
+          iconButton('stop', 'Stop agent', () => fire('agents.stop', { id: agent.id }), { props: { class: 'icon-btn small' } }),
         ]),
       ),
     );
@@ -975,7 +1060,7 @@
   function renderAgentBar() {
     const tab = activeId();
     const driver = Agents.visible(ui.state) ? Agents.driver(ui.state, tab) : null;
-    const key = driver ? driver.id + ':' + tab : '';
+    const key = driver ? driver.id + ':' + tab + ':' + driver.paused : '';
     if (el.agentBar.dataset.key === key) return;
     el.agentBar.dataset.key = key;
     el.agentBar.hidden = !driver;
@@ -985,7 +1070,10 @@
       h('span', { class: 'agent-bar-text', text: 'Agent is using this tab' }),
       h('span', { class: 'agent-bar-name', text: driver.name }),
       h('button', { class: 'btn small', type: 'button', text: 'View steps', onclick: () => fire('agents.show', {}) }),
-      h('button', { class: 'btn small danger', type: 'button', text: 'Stop', onclick: () => fire('agents.stop', { agent: driver.id }) }),
+      driver.paused
+        ? h('button', { class: 'btn small', type: 'button', text: 'Resume', onclick: () => fire('agents.resume', { id: driver.id }) })
+        : h('button', { class: 'btn small', type: 'button', text: 'Take over', onclick: () => fire('agents.take.over', { tab }) }),
+      h('button', { class: 'btn small danger', type: 'button', text: 'Stop', onclick: () => fire('agents.stop', { id: driver.id }) }),
     );
   }
 

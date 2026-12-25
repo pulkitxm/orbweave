@@ -182,8 +182,25 @@
       case 'peek.close':
         state.window.peek = null;
         return {};
+      case 'agents.pause':
+      case 'agents.resume': {
+        const agent = state.agents.find((a) => a.id === args.id);
+        if (agent) agent.paused = command === 'agents.pause';
+        return {};
+      }
+      case 'agents.take.over': {
+        const live = state.tabs[args.tab] || {};
+        const agent = state.agents.find((a) => a.id === live.owner);
+        if (agent) agent.paused = true;
+        return {};
+      }
       case 'agents.stop':
-        state.agents = args.all ? [] : state.agents.filter((a) => a.id !== args.agent);
+        state.agents = args.all ? [] : state.agents.filter((a) => a.id !== args.id);
+        return {};
+      case 'approval.respond':
+      case 'ask.respond':
+      case 'handoff.done':
+        state.prompts = state.prompts.filter((p) => p.id !== args.id);
         return {};
       case 'permission.respond':
         state.prompts = state.prompts.filter((p) => p.id !== args.prompt);

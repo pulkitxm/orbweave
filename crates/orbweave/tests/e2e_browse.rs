@@ -372,6 +372,10 @@ fn agents_stay_out_of_spaces_they_cannot_use() {
     denied(session.agent("split.create", json!({ "tabs": [user, "t1"] })));
     denied(session.agent("tab.view.source", json!({ "tab": user })));
     denied(session.agent("find.in.page", json!({ "tab": user, "text": "orb" })));
+    let held = session.agent("tab.duplicate", json!({ "tab": user })).expect_err("duplicating a user tab needs approval");
+    assert_eq!(held["code"], json!("approval_required"), "a user tab raises Manage to Sensitive: {held}");
+    let approval = held["hint"].as_str().and_then(|hint| hint.strip_prefix("approval_wait id=")).expect("approval id").to_owned();
+    session.ok("approval.respond", json!({ "id": approval, "decision": "allow_once" }));
     let copy = session.agent("tab.duplicate", json!({ "tab": user })).expect("duplicate a tab of a Space the agent may use");
     let copy_id = copy["tab"].as_str().expect("copy id").to_owned();
     assert!(!user_tabs(&session).iter().any(|t| t["tab"] == json!(copy_id)), "an agent copy stays out of the user's sidebar");

@@ -235,6 +235,45 @@ textarea {
   gap: var(--space-2);
 }
 
+.prompt-actions .prompt-field {
+  flex: 1 1 100%;
+  margin-bottom: 0;
+}
+
+.prompt-actions .prompt-text {
+  flex: 1;
+  margin: 0;
+  align-self: center;
+}
+
+.prompt-detail {
+  margin: 0 0 var(--space-2);
+  color: var(--text-secondary);
+}
+
+.prompt-detail summary {
+  width: fit-content;
+  border-radius: var(--radius-xs);
+}
+
+.prompt-detail summary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.prompt-detail code {
+  display: block;
+  margin-top: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--control);
+  font: var(--type-xs) / var(--type-xs-lh) var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
 .favorites {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(40px, 1fr));
