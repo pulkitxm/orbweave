@@ -16,8 +16,8 @@ mod scenario {
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
     use orbweave_platform::{
-        App, Content, Cookie, Event, HostId, Key, Modifiers, Parent, Rect, Store, UserScript, WebViewId, WebViewOptions, WindowId,
-        WindowOptions, World, run, set_chrome_resolver,
+        App, Content, Cookie, DialogKind, Event, HostId, Key, Modifiers, Parent, Rect, Store, UserScript, WebViewId, WebViewOptions,
+        WindowId, WindowOptions, World, run, set_chrome_resolver,
     };
 
     const HOST_SIZE: (f64, f64) = (800.0, 600.0);
@@ -25,6 +25,7 @@ mod scenario {
     const WAIT_LIMIT: Duration = Duration::from_secs(20);
     const POLL: Duration = Duration::from_millis(50);
     const COOKIE_STORE: Store = Store::Persistent(*b"orbweave-test-01");
+    const PROBE_STORE: Store = Store::Persistent(*b"orbweave-probe-1");
 
     const CHROME_HTML: &str = r#"<!doctype html><html><head><title>Chrome</title></head><body>
 <script>
@@ -50,6 +51,10 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
 
     const ATTACHMENT_BODY: &str = "orbweave attachment body";
 
+    const SERVED_PAGE: &str = "<!doctype html><html><head><title>Served</title></head><body>served page</body></html>";
+
+    const CLIPBOARD_TEXT: &str = "orbweave clipboard check \u{e9}";
+
     #[derive(Default)]
     struct State {
         window: Option<WindowId>,
@@ -67,6 +72,12 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
         agent_messages: Vec<String>,
         token: String,
         session: Vec<u8>,
+        probe: Option<WebViewId>,
+        probe_failures: Vec<String>,
+        closed_url: String,
+        dialogs: Vec<(DialogKind, String, Option<String>)>,
+        new_windows: Vec<(String, bool)>,
+        permissions: Vec<(String, String)>,
         passed: usize,
     }
 
@@ -243,7 +254,23 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
         match event {
             Event::Ready => setup(app),
             Event::LoadFinished { webview, .. } => with_state(|state| *state.loads.entry(webview).or_default() += 1),
+            Event::LoadFailed { webview, url, error } if STATE.with_borrow(|state| state.probe == Some(webview)) => {
+                with_state(|state| state.probe_failures.push(format!("{url}: {error}")));
+            }
             Event::LoadFailed { url, error, .. } => fail(&format!("load failed for {url}: {error}")),
+            Event::Dialog { kind, message, default, reply, .. } => {
+                with_state(|state| state.dialogs.push((kind, message, default)));
+                reply(match kind {
+                    DialogKind::Prompt => Some("Ada".to_string()),
+                    DialogKind::Confirm => Some(String::new()),
+                    DialogKind::Alert | DialogKind::BeforeUnload => None,
+                });
+            }
+            Event::NewWindowRequested { url, user_gesture, .. } => with_state(|state| state.new_windows.push((url, user_gesture))),
+            Event::PermissionRequested { origin, kind, reply, .. } => {
+                with_state(|state| state.permissions.push((origin, kind)));
+                reply(false);
+            }
             Event::ChromeMessage { json, .. } => with_state(|state| state.chrome_messages.push(json)),
             Event::AgentMessage { json, .. } => with_state(|state| state.agent_messages.push(json)),
             Event::DownloadStarted { id, suggested_name, .. } => with_state(|state| state.downloads_started.push((id, suggested_name))),
@@ -357,6 +384,58 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
                 }),
             );
         });
+        step("script dialogs are answered by the app", |app| {
+            let page = page();
+            app.eval(
+                page,
+                World::Page,
+                "alert(\"note\"); return [confirm(\"sure?\"), prompt(\"name?\", \"guest\")];",
+                Box::new(move |app, result| {
+                    check(result.as_deref() == Ok("[true,\"Ada\"]"), &format!("dialog answers {result:?}"));
+                    let dialogs = STATE.with_borrow(|state| state.dialogs.clone());
+                    let kinds: Vec<DialogKind> = dialogs.iter().map(|(kind, _, _)| *kind).collect();
+                    check(kinds == [DialogKind::Alert, DialogKind::Confirm, DialogKind::Prompt], &format!("dialog kinds {kinds:?}"));
+                    check(dialogs[2].1 == "name?" && dialogs[2].2.as_deref() == Some("guest"), &format!("prompt text {:?}", dialogs[2]));
+                    next(app);
+                }),
+            );
+        });
+        step("window.open asks the app for a new window", |app| {
+            let page = page();
+            app.eval(
+                page,
+                World::Page,
+                "return String(window.open(\"https://example.com/popup\"));",
+                Box::new(move |app, result| {
+                    check(result.as_deref() == Ok("null"), &format!("window.open result {result:?}"));
+                    wait_until(app, "new window request", |_| {
+                        STATE.with_borrow(|state| state.new_windows.iter().any(|(url, _)| url == "https://example.com/popup"))
+                    });
+                }),
+            );
+        });
+        step("page zoom changes the CSS viewport", |app| {
+            app.set_zoom(page(), 2.0);
+            eventually(app, page(), "return window.innerWidth;", "400", "zoomed viewport");
+        });
+        step("page zoom resets", |app| {
+            app.set_zoom(page(), 1.0);
+            eventually(app, page(), "return window.innerWidth;", "800", "reset viewport");
+        });
+        step("set_frame resizes the page", |app| {
+            app.set_frame(page(), Rect::new(0.0, 0.0, 640.0, 480.0));
+            eventually(app, page(), "return [window.innerWidth, window.innerHeight].join(\"x\");", "640x480", "resized viewport");
+        });
+        step("set_frame restores the size", |app| {
+            app.set_frame(page(), Rect::new(0.0, 0.0, HOST_SIZE.0, HOST_SIZE.1));
+            eventually(app, page(), "return [window.innerWidth, window.innerHeight].join(\"x\");", "800x600", "restored viewport");
+        });
+        step("the clipboard round-trips text", |app| {
+            app.clipboard_set(CLIPBOARD_TEXT);
+            let read = app.clipboard_get();
+            check(read.as_deref() == Some(CLIPBOARD_TEXT), &format!("clipboard {read:?}"));
+            next(app);
+        });
         step("native click is trusted", |app| {
             app.native_click(page(), 50.0, 50.0, 0, 1);
             eventually(app, page(), "return window.clicks;", "[true]", "trusted click");
@@ -453,6 +532,70 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
             if let Some(dir) = STATE.with_borrow(|state| state.file_dir.clone()) {
                 let _ = std::fs::remove_dir_all(dir);
             }
+            next(app);
+        });
+        step("a served page loads in a probe view", |app| {
+            let host = STATE.with_borrow(|state| state.host).unwrap_or_else(|| fail("host missing"));
+            let port = STATE.with_borrow(|state| state.server_port);
+            let mut options = page_options(Parent::Host(host), Content::Url(format!("http://127.0.0.1:{port}/page")));
+            options.user_scripts.clear();
+            options.store = PROBE_STORE;
+            let probe = app.create_webview(options);
+            with_state(|state| state.probe = Some(probe));
+            wait_until(app, "served page", move |_| loads(probe) > 0);
+        });
+        step("permission requests reach the app with the page origin", |app| {
+            let probe = id(|state| state.probe);
+            let port = STATE.with_borrow(|state| state.server_port);
+            app.eval(
+                probe,
+                World::Page,
+                "return await Notification.requestPermission();",
+                Box::new(move |app, result| {
+                    check(result.as_deref() == Ok("denied"), &format!("permission answer {result:?}"));
+                    let permissions = STATE.with_borrow(|state| state.permissions.clone());
+                    let origin = format!("http://127.0.0.1:{port}");
+                    check(
+                        permissions.iter().any(|(seen, kind)| *seen == origin && kind == "notifications"),
+                        &format!("permission request {permissions:?}"),
+                    );
+                    next(app);
+                }),
+            );
+        });
+        step("a link download without a navigation finishes", |app| {
+            let probe = id(|state| state.probe);
+            let before = STATE.with_borrow(|state| state.downloads_finished.len());
+            app.eval(
+                probe,
+                World::Page,
+                "const link = document.createElement(\"a\"); link.href = URL.createObjectURL(new Blob([\"blob body\"])); link.download = \"orbweave-blob-check.txt\"; document.body.append(link); link.click(); return \"clicked\";",
+                Box::new(move |app, result| {
+                    check(result.as_deref() == Ok("clicked"), &format!("blob link {result:?}"));
+                    wait_until(app, "blob download", move |_| STATE.with_borrow(|state| state.downloads_finished.len() > before));
+                }),
+            );
+        });
+        step("a later failed load is still reported", |app| {
+            let finished = STATE.with_borrow(|state| state.downloads_finished.last().cloned());
+            if let Some((_, Some(path), _)) = finished {
+                let _ = std::fs::remove_file(path);
+            }
+            let probe = id(|state| state.probe);
+            let closed = TcpListener::bind("127.0.0.1:0")
+                .and_then(|listener| listener.local_addr())
+                .map(|address| address.port())
+                .unwrap_or_else(|error| fail(&format!("closed port: {error}")));
+            let url = format!("http://127.0.0.1:{closed}/");
+            with_state(|state| state.closed_url = url.clone());
+            app.load_url(probe, &url);
+            wait_until(app, "load failure", |_| STATE.with_borrow(|state| !state.probe_failures.is_empty()));
+        });
+        step("probe view goes away", |app| {
+            let (failures, url) = STATE.with_borrow(|state| (state.probe_failures.clone(), state.closed_url.clone()));
+            check(failures.iter().any(|failure| failure.starts_with(&url)), &format!("failure {failures:?}"));
+            let probe = id(|state| state.probe);
+            app.destroy_webview(probe);
             next(app);
         });
         step("reparent into the window keeps JS state", |app| {
@@ -578,6 +721,16 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
             app.load_url(page, &data_url(PAGE_B));
             wait_until(app, "page B", move |app| loads(page) >= 2 && app.can_go_back(page));
         });
+        step("back returns to page A", |app| {
+            let page = page();
+            app.go_back(page);
+            wait_until(app, "page A again", move |app| app.title(page).as_deref() == Some("Page A") && app.can_go_forward(page));
+        });
+        step("forward returns to page B", |app| {
+            let page = page();
+            app.go_forward(page);
+            wait_until(app, "page B again", move |app| app.title(page).as_deref() == Some("Page B") && app.can_go_back(page));
+        });
         step("session state restores into a fresh web view", |app| {
             let state = app.session_state(page()).unwrap_or_else(|| fail("no session state"));
             check(!state.is_empty(), &format!("session state has {} bytes", state.len()));
@@ -628,10 +781,19 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
                         Ok(read) => request.extend_from_slice(&buffer[..read]),
                     }
                 }
-                let response = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=\"orbweave-download-check.txt\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{ATTACHMENT_BODY}",
-                    ATTACHMENT_BODY.len()
-                );
+                let response = if request.starts_with(b"GET /page ") {
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{SERVED_PAGE}",
+                        SERVED_PAGE.len()
+                    )
+                } else if !request.starts_with(b"GET /report.txt ") {
+                    "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
+                } else {
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=\"orbweave-download-check.txt\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{ATTACHMENT_BODY}",
+                        ATTACHMENT_BODY.len()
+                    )
+                };
                 let _ = stream.write_all(response.as_bytes());
             }
         });
