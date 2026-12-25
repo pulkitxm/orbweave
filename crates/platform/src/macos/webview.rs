@@ -107,6 +107,7 @@ pub(crate) fn build(build: Build<'_>) -> (WebViewEntry, bool) {
         }
         config.setUserContentController(&controller);
         config.setWebsiteDataStore(build.store);
+        config.setUpgradeKnownHostsToHTTPS(options.https_upgrade);
         let preferences = config.preferences();
         preferences.setElementFullscreenEnabled(true);
         preferences.setInactiveSchedulingPolicy(if options.agent {
