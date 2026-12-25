@@ -36,11 +36,12 @@ const USE_CREDENTIAL: isize = 0;
 const DEFAULT_HANDLING: isize = 1;
 const CANCEL_CHALLENGE: isize = 2;
 const NO_PERSISTENCE: usize = 0;
+const KEEP_FOR_SESSION: usize = 1;
 
 type ChallengeHandler = RcBlock<dyn Fn(isize, *mut AnyObject)>;
 
 thread_local! {
-    static CHALLENGES: RefCell<HashMap<u64, ChallengeHandler>> = RefCell::new(HashMap::new());
+    static CHALLENGES: RefCell<HashMap<u64, Challenge>> = RefCell::new(HashMap::new());
     static NEXT_CHALLENGE: Cell<u64> = const { Cell::new(0) };
 }
 
@@ -53,8 +54,27 @@ fn auth_method(name: &str) -> Option<&'static str> {
     }
 }
 
+struct Challenge {
+    webview: WebViewId,
+    host: String,
+    handler: ChallengeHandler,
+}
+
+fn take_challenge(id: u64) -> Option<ChallengeHandler> {
+    CHALLENGES.with_borrow_mut(|pending| pending.remove(&id)).map(|challenge| challenge.handler)
+}
+
+fn sign_in(handler: &ChallengeHandler, user: &str, password: &str, persistence: usize) {
+    let credential: Option<Retained<AnyObject>> = AnyClass::get(c"NSURLCredential")
+        .and_then(|class| unsafe { msg_send![class, credentialWithUser: &*ns(user), password: &*ns(password), persistence: persistence] });
+    match credential {
+        Some(credential) => handler.call((USE_CREDENTIAL, Retained::as_ptr(&credential).cast_mut())),
+        None => handler.call((DEFAULT_HANDLING, std::ptr::null_mut())),
+    }
+}
+
 fn settle_challenge(id: u64, disposition: isize, credential: *mut AnyObject) {
-    if let Some(handler) = CHALLENGES.with_borrow_mut(|pending| pending.remove(&id)) {
+    if let Some(handler) = take_challenge(id) {
         handler.call((disposition, credential));
     }
 }
@@ -116,7 +136,8 @@ pub(crate) fn http_challenge(
         next.set(next.get() + 1);
         next.get()
     });
-    CHALLENGES.with_borrow_mut(|pending| pending.insert(id, handler.copy()));
+    CHALLENGES
+        .with_borrow_mut(|pending| pending.insert(id, Challenge { webview, host: host.to_ascii_lowercase(), handler: handler.copy() }));
     dispatch::after(mtm, AUTH_TIMEOUT, move || settle_challenge(id, DEFAULT_HANDLING, std::ptr::null_mut()));
     super::runtime::emit(Event::Page(PageEvent::HttpAuth(AuthChallenge {
         id,
@@ -399,21 +420,38 @@ impl super::App {
         true
     }
 
+    fn page_host(&self, webview: WebViewId) -> Option<String> {
+        let address = unsafe { self.web_view(webview)?.URL() }?;
+        address.host().map(|host| host.to_string().trim_matches(['[', ']']).to_ascii_lowercase())
+    }
+
+    fn ask_for_sign_in(&mut self, id: u64, message: &str, detail: &str) {
+        let asked = CHALLENGES.with_borrow(|pending| pending.get(&id).map(|challenge| (challenge.webview, challenge.host.clone())));
+        let window = asked
+            .filter(|(webview, host)| !crate::hidden::is_hidden() && self.page_host(*webview).as_deref() == Some(host))
+            .and_then(|(webview, _)| self.window_showing(webview));
+        let (Some(window), Some(mtm)) = (window, MainThreadMarker::new()) else {
+            return settle_challenge(id, DEFAULT_HANDLING, std::ptr::null_mut());
+        };
+        let Some(handler) = take_challenge(id) else {
+            return;
+        };
+        super::sign_in::ask(mtm, &window, message, detail, move |typed| match typed {
+            Some((user, password)) => sign_in(&handler, &user, &password, KEEP_FOR_SESSION),
+            None => handler.call((DEFAULT_HANDLING, std::ptr::null_mut())),
+        });
+    }
+
     pub fn answer_http_auth(&mut self, id: u64, answer: AuthAnswer) {
         match answer {
             AuthAnswer::Default => settle_challenge(id, DEFAULT_HANDLING, std::ptr::null_mut()),
             AuthAnswer::Cancel => settle_challenge(id, CANCEL_CHALLENGE, std::ptr::null_mut()),
             AuthAnswer::Credential { user, password } => {
-                let Some(class) = AnyClass::get(c"NSURLCredential") else {
-                    return settle_challenge(id, DEFAULT_HANDLING, std::ptr::null_mut());
-                };
-                let credential: Option<Retained<AnyObject>> =
-                    unsafe { msg_send![class, credentialWithUser: &*ns(&user), password: &*ns(&password), persistence: NO_PERSISTENCE] };
-                match credential {
-                    Some(credential) => settle_challenge(id, USE_CREDENTIAL, Retained::as_ptr(&credential).cast_mut()),
-                    None => settle_challenge(id, DEFAULT_HANDLING, std::ptr::null_mut()),
+                if let Some(handler) = take_challenge(id) {
+                    sign_in(&handler, &user, &password, NO_PERSISTENCE);
                 }
             }
+            AuthAnswer::Ask { message, detail } => self.ask_for_sign_in(id, &message, &detail),
         }
     }
 

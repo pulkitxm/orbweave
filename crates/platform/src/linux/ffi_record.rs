@@ -157,7 +157,6 @@ library!(canvas, c"libgtk-4.so.1", {
     fn cairo_fill(context: Ptr);
     fn cairo_fill_preserve(context: Ptr);
     fn cairo_stroke(context: Ptr);
-    fn cairo_stroke_preserve(context: Ptr);
     fn pango_cairo_create_layout(context: Ptr) -> Ptr;
     fn pango_cairo_show_layout_line(context: Ptr, line: Ptr);
     fn pango_layout_set_text(layout: Ptr, text: *const c_char, length: c_int);

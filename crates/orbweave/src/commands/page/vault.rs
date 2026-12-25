@@ -771,9 +771,9 @@ pub fn http_auth() -> Command {
             Ok(tab) => tab,
             Err(error) => return responder.fail(error),
         };
-        if !cfg!(any(target_os = "macos", target_os = "linux")) {
+        if !cfg!(any(target_os = "macos", target_os = "linux", target_os = "windows")) {
             return responder.fail(
-                CommandError::unsupported("HTTP authentication is answered only on macOS and Linux so far")
+                CommandError::unsupported("HTTP authentication is answered only on macOS, Linux and Windows")
                     .with_hint("ask the user to sign in"),
             );
         }
@@ -793,6 +793,17 @@ pub fn http_auth() -> Command {
     })
 }
 
+fn ask_person(challenge: &AuthChallenge) -> AuthAnswer {
+    let mut detail = format!("{} asks for a user name and password.", challenge.origin());
+    if challenge.scheme != "https" {
+        detail.push_str(" The connection is not private, so others on the network could read them.");
+    }
+    if challenge.failures > 0 {
+        detail.insert_str(0, "The user name or password was wrong. ");
+    }
+    AuthAnswer::Ask { message: format!("Sign in to {}", challenge.host), detail }
+}
+
 pub fn answer_challenge(browser: &mut Browser, challenge: &AuthChallenge) -> (AuthAnswer, &'static str) {
     let Some(tab) = browser.tabs.tab_of(challenge.webview).map(str::to_owned) else {
         return (AuthAnswer::Default, "unknown");
@@ -801,7 +812,7 @@ pub fn answer_challenge(browser: &mut Browser, challenge: &AuthChallenge) -> (Au
     let armed = browser.page.tabs.get(&tab).and_then(|state| state.http_credential.clone());
     let entry = armed.and_then(|id| browser.settings.page.vault.iter().find(|entry| entry.id == id).cloned());
     let Some(entry) = entry.filter(|_| agent_tab) else {
-        return (AuthAnswer::Default, "not_armed");
+        return if agent_tab { (AuthAnswer::Default, "not_armed") } else { (ask_person(challenge), "asked") };
     };
     if !origin_allows(&entry.origin, &challenge.origin()) {
         return (AuthAnswer::Default, "other_origin");
@@ -852,6 +863,27 @@ mod tests {
 
     fn entry(id: &str, origin: &str, used: Option<i64>) -> VaultEntry {
         VaultEntry { id: id.into(), origin: origin.into(), username: "ada".into(), totp: false, last_used_ms: used }
+    }
+
+    #[test]
+    fn people_see_who_asks_for_a_sign_in() {
+        let mut challenge = AuthChallenge {
+            id: 1,
+            webview: orbweave_platform::WebViewId(1),
+            scheme: "http".into(),
+            host: "acme.test".into(),
+            port: 80,
+            realm: "Your bank needs your password".into(),
+            method: "basic".into(),
+            failures: 0,
+        };
+        let AuthAnswer::Ask { message, detail } = ask_person(&challenge) else { panic!("a person is asked") };
+        assert_eq!(message, "Sign in to acme.test");
+        assert!(detail.contains("not private") && !detail.contains("bank") && !detail.contains("wrong"));
+        challenge.scheme = "https".into();
+        challenge.failures = 1;
+        let AuthAnswer::Ask { detail, .. } = ask_person(&challenge) else { panic!("a person is asked") };
+        assert!(!detail.contains("not private") && detail.starts_with("The user name or password was wrong."));
     }
 
     #[test]

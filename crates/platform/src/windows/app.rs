@@ -48,7 +48,7 @@ enum Keeper {
     Ready(Live),
 }
 
-enum Access {
+pub(crate) enum Access {
     Live(Live),
     Pending,
     Gone(String),
@@ -58,13 +58,13 @@ pub struct App {
     next_id: u32,
     environment: Option<ICoreWebView2Environment>,
     environment_error: Option<String>,
-    windows: HashMap<WindowId, HWND>,
+    pub(crate) windows: HashMap<WindowId, HWND>,
     hosts: HashMap<HostId, HWND>,
-    webviews: HashMap<WebViewId, WebViewEntry>,
+    pub(crate) webviews: HashMap<WebViewId, WebViewEntry>,
     keepers: HashMap<Store, Keeper>,
     keeper_host: Option<HWND>,
     focused: HashMap<WindowId, WebViewId>,
-    world: String,
+    pub(crate) world: String,
     restarting: bool,
     waiting: Vec<(WebViewId, WebViewOptions)>,
 }
@@ -161,7 +161,7 @@ impl App {
         }
     }
 
-    fn access(&mut self, id: WebViewId) -> Access {
+    pub(crate) fn access(&mut self, id: WebViewId) -> Access {
         let Some(entry) = self.webviews.get_mut(&id) else {
             return Access::Gone("unknown web view".to_string());
         };
@@ -175,7 +175,7 @@ impl App {
         }
     }
 
-    fn queue(&mut self, id: WebViewId, job: Job) {
+    pub(crate) fn queue(&mut self, id: WebViewId, job: Job) {
         if let Some(entry) = self.webviews.get_mut(&id) {
             entry.queued.push(job);
         }
@@ -390,7 +390,11 @@ impl App {
         self.keeper_host
     }
 
-    fn with_store(&mut self, store: Store, job: StoreJob) {
+    pub(crate) fn store_pages(&self, store: Store) -> Vec<ICoreWebView2> {
+        self.webviews.values().filter(|entry| entry.store == store).filter_map(|entry| Some(entry.live.as_ref()?.webview.clone())).collect()
+    }
+
+    pub(crate) fn with_store(&mut self, store: Store, job: StoreJob) {
         let live = self.webviews.values().find(|entry| entry.store == store).and_then(|entry| entry.live.clone());
         if let Some(live) = live {
             job(self, Ok(live.webview));

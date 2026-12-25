@@ -130,6 +130,10 @@ fn emulate_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
             page_level.push(name);
         }
     }
+    if let Some(motion) = text(&args, "reducedMotion") {
+        native.reduced_motion = Some(motion == "reduce");
+        config.native.reduced_motion = native.reduced_motion;
+    }
     let javascript = flag(&args, "javascript");
     if let Some(enabled) = javascript {
         native.javascript = Some(enabled);

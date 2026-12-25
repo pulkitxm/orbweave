@@ -390,7 +390,7 @@ impl super::App {
 
     pub fn answer_http_auth(&mut self, id: u64, answer: AuthAnswer) {
         settle_challenge(id, |request| match answer {
-            AuthAnswer::Default | AuthAnswer::Cancel => continue_without_credential(request),
+            AuthAnswer::Default | AuthAnswer::Cancel | AuthAnswer::Ask { .. } => continue_without_credential(request),
             AuthAnswer::Credential { user, password } => {
                 let (user, password) = (cstring(&user), cstring(&password));
                 unsafe {
