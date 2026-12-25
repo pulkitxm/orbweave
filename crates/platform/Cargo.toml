@@ -143,6 +143,11 @@ path = "tests/macos_webview.rs"
 harness = false
 
 [[test]]
+name = "macos_hidden_window"
+path = "tests/macos_hidden_window.rs"
+harness = false
+
+[[test]]
 name = "linux_webview"
 path = "tests/linux_webview.rs"
 harness = false
