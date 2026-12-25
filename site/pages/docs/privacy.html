@@ -19,13 +19,13 @@ status: planned
 <p>Inside a Space, the engines add their own protections. WebKit (macOS and Linux) partitions third-party storage and applies Intelligent Tracking Prevention. WebView2 applies Edge's tracking prevention, which orbweave sets to strict.</p>
 
 <h2>Tracking protection</h2>
-<p>On top of what the engines already do, orbweave plans these protections, on by default:</p>
+<p>On top of what the engines already do, orbweave adds these protections. The first two are on by default in the current release on macOS; the rest are planned.</p>
 <table>
 <thead><tr><th>Protection</th><th>How</th><th>Setting</th></tr></thead>
 <tbody>
-<tr><td>Tracker blocking</td><td>Compiled content rule lists on macOS and Linux (the Safari content blocker format, evaluated by the engine with no per-request cost), and narrow request filters plus strict tracking prevention on Windows</td><td><code>privacy.block_trackers</code></td></tr>
-<tr><td>HTTPS upgrade</td><td>Navigations to <code>http://</code> are tried over HTTPS first</td><td><code>privacy.https_upgrade</code></td></tr>
-<tr><td>Tracking parameter stripping</td><td>Known click-tracking query parameters are removed from links before navigation</td><td>with tracker blocking</td></tr>
+<tr><td>Tracker and ad blocking</td><td>A compiled content rule list (the Safari content blocker format, evaluated by the engine with no per-request cost) applied to every tab. The built-in list is small today; full filter lists, cosmetic filtering and per-site shields are being built. Windows and Linux are planned.</td><td><code>privacy.block_trackers</code></td></tr>
+<tr><td>HTTPS upgrade</td><td>Requests to hosts known to support HTTPS are upgraded by the engine. An HTTPS-only mode that tries every site over HTTPS first is planned. Changes apply to tabs opened or woken after the change.</td><td><code>privacy.https_upgrade</code></td></tr>
+<tr><td>Tracking parameter stripping</td><td>Planned: known click-tracking query parameters removed from links before navigation</td><td>with tracker blocking</td></tr>
 <tr><td>Do Not Track and Global Privacy Control signals</td><td>Sent if you choose; off by default because support varies by site and region, and they add a fingerprinting bit</td><td><code>privacy.send_do_not_track</code></td></tr>
 </tbody>
 </table>

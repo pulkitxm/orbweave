@@ -155,6 +155,7 @@ fn chrome_webview(app: &mut App, window: WindowId, width: f64, height: f64, path
         agent: false,
         user_agent: None,
         session: None,
+        https_upgrade: false,
     })
 }
 
