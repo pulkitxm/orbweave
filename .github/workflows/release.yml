@@ -920,7 +920,7 @@ jobs:
       contents: read
       id-token: write
     env:
-      NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
       VERSION: ${{ needs.meta.outputs.version }}
       CHANNEL: ${{ needs.meta.outputs.channel }}
     steps:
@@ -930,8 +930,10 @@ jobs:
           node-version: 24
           registry-url: https://registry.npmjs.org
       - name: publish
-        if: env.NODE_AUTH_TOKEN != ''
+        if: env.NPM_TOKEN != ''
         working-directory: packages/npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           npm version "$VERSION" --no-git-tag-version --allow-same-version
           tag=latest
@@ -940,7 +942,7 @@ jobs:
           fi
           npm publish --access public --provenance --tag "$tag"
       - name: skipped
-        if: env.NODE_AUTH_TOKEN == ''
+        if: env.NPM_TOKEN == ''
         run: echo "NPM_TOKEN is not set, npm publish skipped" | tee -a "$GITHUB_STEP_SUMMARY"
 
   pypi:
