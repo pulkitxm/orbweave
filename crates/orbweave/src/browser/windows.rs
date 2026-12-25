@@ -47,6 +47,7 @@ pub struct ChromeWindow {
     pub peek_pip: bool,
     pub shown: Vec<String>,
     pub fullscreen: bool,
+    pub slide_ms: u32,
 }
 
 #[derive(Debug, Default)]
@@ -187,6 +188,7 @@ fn add_window(browser: &mut Browser, app: &mut App, kind: WindowKind) -> WindowI
         peek_pip: false,
         shown: Vec::new(),
         fullscreen: false,
+        slide_ms: 0,
     });
     browser.windows.mark_dirty();
     window
@@ -299,11 +301,12 @@ pub fn present(browser: &mut Browser, app: &mut App, window: WindowId) {
         }
     }
     let rects = pane_rects(entry.content, layout, panes.len());
+    let slide = f64::from(entry.slide_ms) / 1000.0;
     for (tab, rect) in panes.iter().zip(rects) {
         let webview = match browser.tabs.webview(tab) {
             Some(webview) => {
                 app.reparent(webview, Parent::Window(window));
-                app.set_frame(webview, rect);
+                app.slide_frame(webview, rect, slide);
                 if let Some(live) = browser.tabs.live_mut(tab) {
                     live.parent = Parent::Window(window);
                 }
@@ -400,6 +403,8 @@ pub fn close(browser: &mut Browser, app: &mut App, window: WindowId) {
     browser.changed();
 }
 
+const MAX_SLIDE_MS: u64 = 600;
+
 fn apply_layout(browser: &mut Browser, app: &mut App, chrome: WebViewId, message: &Value) {
     let Some(window) = browser.windows.by_chrome_mut(chrome) else {
         return;
@@ -413,8 +418,12 @@ fn apply_layout(browser: &mut Browser, app: &mut App, chrome: WebViewId, message
     }
     window.peek_frame = message.get("peek").filter(|peek| peek.is_object()).map(rect);
     window.overlay = message.get("overlay").and_then(Value::as_bool).unwrap_or(false);
+    window.slide_ms = message.get("slide").and_then(Value::as_u64).map_or(0, |ms| ms.min(MAX_SLIDE_MS) as u32);
     let id = window.id;
     present(browser, app, id);
+    if let Some(window) = browser.windows.by_chrome_mut(chrome) {
+        window.slide_ms = 0;
+    }
 }
 
 pub fn on_chrome_message(browser: &mut Browser, app: &mut App, chrome: WebViewId, json: &str) {
