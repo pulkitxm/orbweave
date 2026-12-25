@@ -192,6 +192,11 @@ pub fn captures_inputs(browser: &Browser, tab: &str) -> bool {
         || browser.env.recordings.items.values().any(|recording| recording.tab == tab && !recording.stopping)
 }
 
+fn page_menu(browser: &Browser, tab: &str) -> bool {
+    crate::commands::browse::context::enabled(browser)
+        && browser.state.find_tab(tab).is_some_and(|(_, entry)| entry.owner.is_none() && !entry.background)
+}
+
 fn page_settings(browser: &Browser, tab: &str) -> Value {
     browser.env.configs.get(tab).cloned().unwrap_or_default().page_value()
 }
@@ -201,7 +206,7 @@ pub fn user_scripts(browser: &Browser, tab: &str) -> Vec<UserScript> {
     vec![
         UserScript { source: js::page_script(channel, &page_settings(browser, tab)), world: World::Page, all_frames: true },
         UserScript {
-            source: js::agent_script(channel, AGENT_HANDLER, captures_inputs(browser, tab)),
+            source: js::agent_script(channel, AGENT_HANDLER, captures_inputs(browser, tab), page_menu(browser, tab)),
             world: World::Agent,
             all_frames: true,
         },
@@ -225,7 +230,7 @@ pub fn push_config(browser: &mut Browser, app: &mut App, tab: &str) {
         return;
     };
     app.env_replace_scripts(webview, tab_scripts(browser, tab));
-    let live = js::live_script(&browser.env.channel, captures_inputs(browser, tab), &page_settings(browser, tab));
+    let live = js::live_script(&browser.env.channel, captures_inputs(browser, tab), page_menu(browser, tab), &page_settings(browser, tab));
     util::eval(app, webview, World::Agent, &live, Box::new(|_, _, _| {}));
 }
 
@@ -273,6 +278,7 @@ fn on_message(browser: &mut Browser, app: &mut App, webview: WebViewId, json: &s
             record::on_input(browser, app, &tab, &record);
             macros::on_input(browser, &tab, &record);
         }
+        Some("menu") => crate::commands::browse::context::open(browser, app, &tab, webview, &record),
         Some("req" | "res" | "fail" | "body" | "ws" | "timing") => {
             let space = util::space_of_tab(browser, &tab).unwrap_or_default();
             browser.env.netlog.record(&tab, &space, &record);

@@ -225,6 +225,7 @@ impl Browser {
             agent: matches!(parent, Parent::Host(_)),
             user_agent: self.settings.general.user_agent.clone(),
             session,
+            https_upgrade: self.settings.privacy.https_upgrade,
         });
         if muted {
             app.set_muted(webview, true);

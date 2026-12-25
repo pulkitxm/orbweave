@@ -16,6 +16,7 @@
         { key: 'general.default_search', label: 'Search engine', hint: 'Used by the command bar for plain text.', type: 'engine' },
         toggle('general.restore_session', 'Restore tabs on launch'),
         toggle('general.auto_peek', 'Open links from pinned tabs in peek', 'Links to other sites open over the pinned tab.'),
+        toggle('general.system_context_menu', 'Use the system right-click menu', 'Show the web engine menu instead of the orbweave menu. Shift and right-click always shows it.'),
         text('general.new_tab_url', 'New tab page', 'Command bar'),
         toggle('general.ask_where_to_save', 'Ask where to save downloads'),
         text('general.downloads_dir', 'Downloads folder', 'System Downloads folder'),

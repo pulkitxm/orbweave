@@ -135,6 +135,16 @@ impl App {
         menu::install(self.mtm, &menus, &self.menu_target);
     }
 
+    pub fn popup_menu(&mut self, webview: WebViewId, menu: Menu) -> bool {
+        let Some(view) = self.webviews.get(&webview).map(|entry| entry.view.clone()) else {
+            return false;
+        };
+        let target = self.menu_target.clone();
+        let mtm = self.mtm;
+        dispatch::after(mtm, std::time::Duration::ZERO, move || menu::popup(mtm, &menu, &target, &view));
+        true
+    }
+
     pub fn create_window(&mut self, options: WindowOptions) -> WindowId {
         let id = WindowId(self.allocate());
         let parts = window::build_window(self.mtm, id, &options);

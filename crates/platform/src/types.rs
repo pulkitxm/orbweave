@@ -62,6 +62,7 @@ pub struct WebViewOptions {
     pub agent: bool,
     pub user_agent: Option<String>,
     pub session: Option<Vec<u8>>,
+    pub https_upgrade: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

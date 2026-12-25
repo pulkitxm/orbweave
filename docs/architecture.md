@@ -66,6 +66,8 @@ pub struct WebViewOptions {
     pub transparent: bool,
     pub agent: bool,
     pub user_agent: Option<String>,
+    pub session: Option<Vec<u8>>,
+    pub https_upgrade: bool,
 }
 
 pub struct UserScript { pub source: String, pub world: World, pub all_frames: bool }

@@ -1014,12 +1014,16 @@ fn block_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
 
 pub type RulesDone = Box<dyn FnOnce(&mut Browser, &mut App, Result<(), String>)>;
 
+fn blocks_ads(block_trackers: bool, agent_tab: bool, block_agent_ads: bool) -> bool {
+    block_trackers || (agent_tab && block_agent_ads)
+}
+
 pub fn tab_rules(browser: &Browser, tab: &str) -> Vec<Value> {
     let Some((space, entry)) = browser.state.find_tab(tab) else {
         return Vec::new();
     };
     let mut out = Vec::new();
-    if entry.owner.is_some() && browser.settings.env.block_agent_ads {
+    if blocks_ads(browser.settings.privacy.block_trackers, entry.owner.is_some(), browser.settings.env.block_agent_ads) {
         out.extend(rules::list_rules("ads"));
         out.extend(rules::list_rules("trackers"));
     }
@@ -1058,6 +1062,15 @@ pub fn refresh_rules(browser: &mut Browser, app: &mut App, tab: &str, done: Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tracker_blocking_covers_every_tab_and_agent_ads_only_agent_tabs() {
+        assert!(blocks_ads(true, false, false));
+        assert!(blocks_ads(true, true, false));
+        assert!(blocks_ads(false, true, true));
+        assert!(!blocks_ads(false, false, true));
+        assert!(!blocks_ads(false, true, false));
+    }
 
     #[test]
     fn log_entries_keep_only_the_chosen_fields() {

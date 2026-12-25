@@ -154,6 +154,7 @@ impl Shell {
             agent: false,
             user_agent: None,
             session: None,
+            https_upgrade: false,
         });
         let page = app.create_webview(WebViewOptions {
             parent: Parent::Window(window),
@@ -165,6 +166,7 @@ impl Shell {
             agent: false,
             user_agent: None,
             session: None,
+            https_upgrade: false,
         });
         Shell { window, chrome, page, progress: 0.0, loading: true }
     }
