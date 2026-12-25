@@ -230,7 +230,7 @@ idle --check--> checking --verified, newer, eligible--> available --download--> 
 
 - `idle`: no check this session yet.
 - `checking`: fetching and verifying the manifest. One check at a time; a manual check while a background check runs joins it.
-- `up_to_date`: verified manifest offers nothing newer (or the build is not eligible in the rollout, or the release is halted).
+- `up_to_date`: verified manifest offers nothing newer (or the build is not eligible in the rollout, or the release is halted, or the server answers `503` `no_release` because nothing is published on the channel yet; that counts as a successful check, not a failure).
 - `available`: a newer eligible build exists. `blocked_reason` says why it is not downloading.
 - `downloading`, `verifying`, `ready`, `applying`: section 8.
 - `error`: last operation failed. Keeps the last good offer and `ready` staging if any; `retry_at` is set for background retries.
@@ -260,7 +260,7 @@ Pure function `policy::decide(&Payload, &Local) -> Decision`, in this order:
 - First background check: `max(launch + 60 s + random(0..60 s), last_success + interval)`.
 - `interval` is 5 hours, each wait multiplied by a random factor in `[0.9, 1.1]`. Timers use wall-clock deadlines and are re-evaluated on wake from sleep.
 - Failure backoff: `min(15 min * 2^(failures - 1), 5 h)`, same jitter, reset on success.
-- `Retry-After` on 429 or 503: background checks wait `max(backoff, min(retry_after, 86400 s))`.
+- `Retry-After` on 429 or 503 other than `no_release`: background checks wait `max(backoff, min(retry_after, 86400 s))`.
 - Metered or constrained network, as reported by the OS: background checks and downloads are skipped and retried at the next interval. `orbweave_sys::netcost::metered() -> Option<bool>`: macOS `nw_path_monitor` (`nw_path_is_expensive` or `nw_path_is_constrained`), Windows `INetworkCostManager::GetCost` (not `NLM_CONNECTION_COST_UNRESTRICTED`, or roaming, or over the data limit), Linux `g_network_monitor_get_network_metered`. `None` means unknown and counts as not metered.
 - Automatic updates off: no background checks or downloads at all.
 - Manual checks (UI, CLI, MCP, menu) run any time: they ignore the schedule, metered state, `Retry-After` (a 429 is reported to the caller) and the rollout bucket. They still obey `rollout_percent == 0`.

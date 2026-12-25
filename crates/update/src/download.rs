@@ -43,6 +43,7 @@ impl Transport for SystemTransport {
 pub enum Fetched {
     Body { bytes: Vec<u8>, etag: Option<String> },
     NotModified,
+    NoRelease,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,9 +86,15 @@ pub fn fetch_manifest(
             Ok(Fetched::Body { bytes: response.body, etag })
         }
         304 => Ok(Fetched::NotModified),
+        503 if error_code(&response.body).as_deref() == Some("no_release") => Ok(Fetched::NoRelease),
         429 => Err(FetchError { error: ErrorInfo::new("rate_limited", "the update server asked to slow down"), retry_after }),
         status => Err(FetchError { error: ErrorInfo::new("http_status", format!("the update server answered {status}")), retry_after }),
     }
+}
+
+fn error_code(body: &[u8]) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_slice(body).ok()?;
+    value.get("error")?.get("code")?.as_str().map(str::to_string)
 }
 
 pub fn part_path(dir: &Path, build: u64, artifact: &Artifact) -> PathBuf {
