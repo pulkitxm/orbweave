@@ -85,6 +85,7 @@ pub fn handle(app: &mut App, event: Event) {
 pub fn launch(options: LaunchOptions) -> ExitCode {
     let options = env::headless::prepare(options);
     orbweave_platform::set_hidden(options.hidden);
+    orbweave_sys::keychain::allow_prompts(keychain_prompts(&options));
     let run_dir = RunDir::default_location();
     if let Err(error) = run_dir.ensure() {
         eprintln!("orbweave: cannot create {}: {error}", run_dir.path().display());
@@ -112,6 +113,10 @@ pub fn launch(options: LaunchOptions) -> ExitCode {
     install(Browser::new(options, boot));
     orbweave_platform::set_chrome_resolver(Box::new(|path| orbweave_ui::asset(path).map(|(mime, body)| (mime.to_owned(), body.to_vec()))));
     orbweave_platform::run(handle)
+}
+
+pub fn keychain_prompts(options: &LaunchOptions) -> bool {
+    !options.hidden
 }
 
 fn watch_parent(pid: u32) {
@@ -254,5 +259,18 @@ impl Browser {
                 env::on_event(self, app, &other);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hidden_and_headless_browsers_never_wait_on_a_keychain_prompt() {
+        assert!(keychain_prompts(&LaunchOptions::default()));
+        assert!(!keychain_prompts(&LaunchOptions { hidden: true, ..LaunchOptions::default() }));
+        let headless = env::headless::prepare(LaunchOptions { headless: Some("none".into()), ..LaunchOptions::default() });
+        assert!(!keychain_prompts(&headless));
     }
 }

@@ -45,6 +45,7 @@ unsafe extern "C" {
     fn SecItemUpdate(query: CFTypeRef, changes: CFTypeRef) -> i32;
     fn SecItemCopyMatching(query: CFTypeRef, result: *mut CFTypeRef) -> i32;
     fn SecItemDelete(query: CFTypeRef) -> i32;
+    fn SecKeychainSetUserInteractionAllowed(state: u8) -> i32;
 }
 
 struct Owned(CFTypeRef);
@@ -164,4 +165,8 @@ pub fn delete(service: &str, account: &str) -> Result<bool, KeychainError> {
         ERR_ITEM_NOT_FOUND => Ok(false),
         other => Err(status_error("SecItemDelete", other)),
     }
+}
+
+pub fn allow_prompts(allowed: bool) {
+    unsafe { SecKeychainSetUserInteractionAllowed(u8::from(allowed)) };
 }

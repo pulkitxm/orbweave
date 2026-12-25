@@ -100,3 +100,5 @@ pub fn delete(service: &str, account: &str) -> Result<bool, KeychainError> {
     }
     Ok(true)
 }
+
+pub fn allow_prompts(_allowed: bool) {}
