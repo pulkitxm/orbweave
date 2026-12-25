@@ -52,7 +52,7 @@ This list compares orbweave with the features people use in Chrome. Every gap is
 | Picture in picture | Engine, unverified | WebKit video picture in picture |
 | Spell check | Engine, unverified | WebKit checks editable fields; a setting is planned |
 | Translate | Planned | On-device translation through the OS translation framework |
-| Reader mode | Planned | The Markdown extraction agents use (`markdown`) is the starting point |
+| Reader mode | Built | `tab.reader`, Cmd+Opt+R or the right-click menu: the article alone in a clean column |
 | Extensions | Out of scope | OS engines cannot run Chrome extensions. Boosts (`boost.*`) cover per-site CSS and JavaScript, Shields cover blockers, and agents cover automation |
 
 ## Search and the address bar
