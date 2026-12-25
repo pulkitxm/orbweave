@@ -80,6 +80,11 @@ pub fn entries(target: &Target, back: bool, forward: bool, search: Option<&Searc
             copies.push(action("context.link.text", "Copy Link Text", "clipboard.copy", json!({ "text": text })));
         }
         group(copies, &mut out);
+        let title = target.link_text.as_deref().unwrap_or_default();
+        group(
+            vec![action("context.link.reading", "Add Link to Reading List", "reading.add", json!({ "url": link, "title": title }))],
+            &mut out,
+        );
     }
     if let Some(image) = &target.image {
         group(
@@ -136,6 +141,7 @@ pub fn entries(target: &Target, back: bool, forward: bool, search: Option<&Searc
                 action("context.print", "Print...", "tab.print", json!({})),
                 action("context.copy.url", "Copy Page Address", "tab.copy.url", json!({})),
                 action("context.reader", "Reader View", "tab.reader", json!({})),
+                action("context.reading", "Add to Reading List", "reading.add", json!({})),
             ],
             &mut out,
         );
@@ -241,6 +247,7 @@ mod tests {
                 "context.print",
                 "context.copy.url",
                 "context.reader",
+                "context.reading",
                 "-",
                 "context.source",
                 "-",
@@ -268,6 +275,8 @@ mod tests {
                 "-",
                 "context.link.copy",
                 "context.link.text",
+                "-",
+                "context.link.reading",
                 "-",
                 "context.image.tab",
                 "context.image.copy",
