@@ -4,7 +4,7 @@ status: building
 ---
 <p>orbweave can record any tab, including hidden agent tabs, to a polished video: an animated cursor that glides to each target, a ripple on every click, captions that explain each step, and the dead time while the agent thinks cut out. It is built for product demos and for PR evidence that shows a finished feature working.</p>
 
-<div class="callout"><p>orbweave is in development. Recording, captions, markers, demo pace and traces work on macOS and Linux today. Windows reports <code>unsupported_on_platform</code> until its encoder lands (see <a href="/docs/status/">project status</a>).</p></div>
+<div class="callout"><p>orbweave is in development. Recording, captions, markers, demo pace and traces work on macOS and Linux today. Recording is built on Windows too, but its checks on a real Windows machine are still pending (see <a href="/docs/status/">project status</a>).</p></div>
 
 <h2>Start and stop</h2>
 <pre data-lang="sh" data-title="Terminal"><code>$ orbweave record start --tab t7 --format mp4 --captions auto
@@ -18,7 +18,7 @@ $ orbweave record stop
   <thead><tr><th>Parameter</th><th>Default</th><th>Meaning</th></tr></thead>
   <tbody>
     <tr><td><code>tab</code> or <code>tabs</code></td><td>current tab</td><td>What to record. Hidden agent tabs record fine.</td></tr>
-    <tr><td><code>format</code></td><td><code>mp4</code></td><td><code>mp4</code>, <code>gif</code> or, on Linux, <code>webm</code>. <code>webm</code> returns <code>unsupported_on_platform</code> on macOS. On Linux without an H.264 encoder, <code>mp4</code> is written as WebM.</td></tr>
+    <tr><td><code>format</code></td><td><code>mp4</code></td><td><code>mp4</code>, <code>gif</code> or, on Linux, <code>webm</code>. <code>webm</code> returns <code>unsupported_on_platform</code> on macOS and Windows. On Linux without an H.264 encoder, <code>mp4</code> is written as WebM.</td></tr>
     <tr><td><code>fps</code></td><td>15</td><td>Frame rate.</td></tr>
     <tr><td><code>cursor</code>, <code>ripples</code></td><td>on</td><td>Animated cursor and click ripples.</td></tr>
     <tr><td><code>keys</code></td><td>off</td><td>Show keystroke chips.</td></tr>
@@ -41,11 +41,12 @@ $ orbweave record stop
   <thead><tr><th>OS</th><th>Encoder</th><th>Output</th></tr></thead>
   <tbody>
     <tr><td>macOS</td><td>AVAssetWriter (AVFoundation)</td><td>H.264 MP4; GIF through ImageIO</td></tr>
-    <tr><td>Windows</td><td>Media Foundation (planned)</td><td>H.264 MP4</td></tr>
+    <tr><td>Windows</td><td>Media Foundation (<code>IMFSinkWriter</code>)</td><td>H.264 MP4; GIF through a built-in writer</td></tr>
     <tr><td>Linux</td><td>GStreamer, already a WebKitGTK dependency</td><td>H.264 MP4 where an encoder is installed, VP9 or VP8 WebM otherwise; GIF through a built-in writer</td></tr>
   </tbody>
 </table>
 <p>On Linux, <code>gstreamer1.0-plugins-good</code> brings the WebM encoders, and <code>gstreamer1.0-plugins-ugly</code> (x264) or <code>gstreamer1.0-plugins-bad</code> (OpenH264) brings H.264. The first one that works is used. When there is none, <code>record_start</code> fails with the name of the package to install.</p>
+<p>Windows N editions ship without Media Foundation. Until the Media Feature Pack is installed, <code>record_start</code> fails for <code>mp4</code> and says so, and <code>gif</code> still works.</p>
 <p>GIF output is meant for short clips such as PR evidence, where an inline animation in a pull request beats a video link. Snapshot frames carry no audio, so recordings are silent.</p>
 
 <h2>Cursor, ripples and captions, composited outside the page</h2>

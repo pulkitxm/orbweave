@@ -76,6 +76,7 @@ pub struct RecordingSummary {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct NativeEmulation {
     pub dark: Option<bool>,
+    pub reduced_motion: Option<bool>,
     pub reset_appearance: bool,
     pub user_agent: Option<String>,
     pub print: Option<bool>,
