@@ -27,8 +27,6 @@ mod runtime;
 mod sandbox;
 mod scheme;
 mod settle;
-#[path = "../unsupported/surfaces.rs"]
-mod slice_surfaces;
 mod theme;
 mod ui;
 mod webview;
