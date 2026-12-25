@@ -21,7 +21,7 @@ pub const KEYCHAIN_SERVICE: &str = "orbweave.backup";
 pub const KEYCHAIN_SERVICE_ENV: &str = "ORBWEAVE_KEYCHAIN_SERVICE";
 pub const KEYCHAIN_ACCOUNT: &str = "bundle-key";
 pub const PRE_RESTORE_DIR: &str = "pre-restore";
-pub const PRE_RESTORE_KEEP: usize = 10;
+pub const PRE_RESTORE_DAYS: i64 = 30;
 pub const TARGET_KINDS: &[&str] = &["local", "folder", "icloud", "onedrive", "dropbox", "google-drive", "box", "github"];
 const INCLUDES: &[&str] = &["sessions", "history", "site-data"];
 
@@ -42,6 +42,7 @@ fn bundle_shape() -> Shape {
         Field::required("name", "Bundle file name", Shape::string()),
         Field::required("createdMs", "When the bundle was made, in ms since the epoch", Shape::integer()),
         Field::optional("size", "Size in bytes when known", Shape::int_min(0)),
+        Field::optional("device", "Machine that wrote the bundle, with --all-devices", Shape::string()),
     ])
 }
 
@@ -98,7 +99,11 @@ pub fn commands() -> Vec<Command> {
                 group: "backup",
                 cli: &["backup", "list"],
                 positionals: &[],
-                params: vec![target_flag("target")],
+                params: vec![
+                    target_flag("target"),
+                    Field::optional("allDevices", "Also list bundles that other machines wrote to the same folder", Shape::Bool)
+                        .with_default(json!(false)),
+                ],
                 output: Shape::object(vec![
                     Field::required("target", "Target spec", Shape::string()),
                     Field::required("bundles", "Bundles, newest first", Shape::array(bundle_shape())),
@@ -667,7 +672,7 @@ pub fn start_backup(browser: &mut Browser, app: &mut App, request: Request, fini
                     move || {
                         let key = writing_key(password, sealed, may_create)
                             .map_err(|e| Failure::Command(CommandError::new(ErrorCode::NeedsHuman, e).with_hint("ask_human")))?;
-                        let destination = targets::resolve(&target, &Env::current()).map_err(|e| backup_failure(&e))?;
+                        let destination = destination_for(&target)?;
                         let cookies: usize = input.cookies.iter().map(|space| space.cookies.len()).sum();
                         let spaces = input.state.as_ref().map_or(0, |state| state.spaces.len());
                         let print = fingerprint(&input, &target, key.password.is_some());
@@ -760,14 +765,31 @@ fn list_bundles(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     if let Err(error) = guard_agent(ctx.caller, &ctx.browser.settings.backup, &target, &args) {
         return responder.fail(error);
     }
+    let all_devices = flag(&args, "allDevices").unwrap_or(false);
     background(
         ctx.browser,
         "backup-list",
         move || {
             let destination = targets::resolve(&target, &Env::current()).map_err(|e| backup_failure(&e))?;
-            let bundles = destination.list().map_err(|e| backup_failure(&e))?;
-            let bundles: Vec<Value> =
-                bundles.iter().map(|b| json!({ "name": b.name, "createdMs": b.created_ms, "size": b.size })).collect();
+            let bundles: Vec<Value> = if all_devices {
+                let this = orbweave_backup::targets::devices::this_device().map(|device| device.id).unwrap_or_default();
+                destination
+                    .list_all()
+                    .map_err(|e| backup_failure(&e))?
+                    .iter()
+                    .map(|(device, b)| {
+                        let device = if device.is_empty() || *device == this { "this device" } else { device.as_str() };
+                        json!({ "name": b.name, "createdMs": b.created_ms, "size": b.size, "device": device })
+                    })
+                    .collect()
+            } else {
+                destination
+                    .list()
+                    .map_err(|e| backup_failure(&e))?
+                    .iter()
+                    .map(|b| json!({ "name": b.name, "createdMs": b.created_ms, "size": b.size }))
+                    .collect()
+            };
             Ok(json!({ "target": target.to_string(), "bundles": bundles }))
         },
         move |_browser, _app, outcome: Result<Value, Failure>| responder.send(outcome),
@@ -1223,8 +1245,26 @@ fn apply_whole(browser: &mut Browser, app: &mut App, restored: &Restored, replac
     Applied { spaces, cookies, settings }
 }
 
+pub fn destination_for(target: &Target) -> Result<Box<dyn Destination>, Failure> {
+    if *target == Target::Folder(pre_restore_dir()) {
+        return Ok(Box::new(FolderDestination::new(pre_restore_dir())));
+    }
+    targets::resolve(target, &Env::current()).map_err(|e| backup_failure(&e))
+}
+
 pub fn pre_restore_dir() -> PathBuf {
     orbweave_sys::paths::backups_dir().join(PRE_RESTORE_DIR)
+}
+
+pub fn prune_pre_restore(destination: &dyn Destination, now_ms: i64) -> Result<Vec<String>, BackupError> {
+    let bundles = destination.list()?;
+    let limit = now_ms - PRE_RESTORE_DAYS * orbweave_backup::retention::DAY_MS;
+    let expired: Vec<String> =
+        bundles.iter().skip(1).filter(|bundle| bundle.created_ms < limit).map(|bundle| bundle.name.clone()).collect();
+    for name in &expired {
+        destination.remove(name)?;
+    }
+    Ok(expired)
 }
 
 pub fn is_pre_restore(bundle: &str) -> bool {
@@ -1247,7 +1287,7 @@ fn pre_restore(browser: &mut Browser, app: &mut App, password: Option<String>, m
         Box::new(move |browser, app, outcome| {
             let name = outcome.map(|answer| field(&answer, "name").to_owned());
             if let Ok(name) = &name {
-                let _ = FolderDestination::new(pre_restore_dir()).prune(PRE_RESTORE_KEEP);
+                let _ = prune_pre_restore(&FolderDestination::new(pre_restore_dir()), orbweave_sys::now_ms());
                 browser.events.emit("backup.pre_restore", json!({ "name": name }));
             }
             then(browser, app, name);
@@ -1454,7 +1494,7 @@ pub fn list_lines(value: &Value) -> String {
         .map(|bundle| {
             let size = bundle.get("size").and_then(Value::as_u64).map(human_size).unwrap_or_default();
             let when = bundle.get("createdMs").and_then(Value::as_i64).map(format_ms).unwrap_or_default();
-            format!("{}  {}  {}", field(bundle, "name"), when, size).trim_end().to_owned()
+            format!("{}  {}  {}  {}", field(bundle, "name"), when, size, field(bundle, "device")).trim_end().to_owned()
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -1628,6 +1668,26 @@ mod tests {
         assert_eq!(unchanged(&runs, "local", "abc", &destination).as_deref(), Some(name));
         assert_eq!(unchanged(&runs, "local", "abd", &destination), None);
         assert_eq!(unchanged(&runs, "icloud", "abc", &destination), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn pre_restore_bundles_stay_for_thirty_days() {
+        let dir = std::env::temp_dir().join(format!("ow-pre-{}", orbweave_sys::random_u64()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = 1_798_118_130_042;
+        let day = orbweave_backup::retention::DAY_MS;
+        let name = |ago: i64| orbweave_backup::retention::bundle_file_name(now - ago * day);
+        for ago in [1, 29, 31, 90] {
+            std::fs::write(dir.join(name(ago)), b"bundle").unwrap();
+        }
+        let destination = FolderDestination::new(dir.clone());
+        let removed = prune_pre_restore(&destination, now).unwrap();
+        assert_eq!(removed, vec![name(31), name(90)]);
+        std::fs::remove_file(dir.join(name(1))).unwrap();
+        std::fs::remove_file(dir.join(name(29))).unwrap();
+        std::fs::write(dir.join(name(60)), b"bundle").unwrap();
+        assert!(prune_pre_restore(&destination, now).unwrap().is_empty(), "the newest pre-restore bundle always stays");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

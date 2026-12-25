@@ -196,6 +196,13 @@ impl Drop for App {
     }
 }
 
+fn bundle_in(folder: &Path, name: &str) -> bool {
+    let Ok(devices) = std::fs::read_dir(folder.join("devices")) else {
+        return false;
+    };
+    devices.filter_map(Result::ok).any(|device| device.path().join("backups").join(name).is_file())
+}
+
 fn names(listed: &Value) -> Vec<String> {
     listed["spaces"].as_array().expect("spaces").iter().filter_map(|s| s["name"].as_str().map(str::to_owned)).collect()
 }
@@ -386,7 +393,9 @@ fn backups_run_verify_restore_and_schedule_with_sessions_sealed() {
     assert_eq!(run["key"], json!("password"));
     assert!(run["cookies"].as_u64().unwrap_or(0) >= 1, "the login cookie was not backed up: {run}");
     let name = run["name"].as_str().expect("bundle name").to_owned();
-    assert!(folder.join(&name).is_file(), "{name} is not in the folder");
+    assert!(bundle_in(&folder, &name), "{name} is not in this device's folder");
+    let everywhere = app.agent_json(&["backup", "list", "--target", "nas", "--all-devices"]);
+    assert_eq!(everywhere["bundles"][0]["device"], json!("this device"), "{everywhere}");
 
     let listed = app.agent_json(&["backup", "list", "--target", "nas"]);
     assert_eq!(listed["bundles"][0]["name"], json!(name), "{listed}");
@@ -503,7 +512,7 @@ fn a_scheduled_job_backs_up_while_the_browser_is_closed_and_then_quits() {
     assert!(output.status.success(), "the scheduled job failed: {stderr}");
     let answer = first_json(&stdout);
     let name = answer["name"].as_str().expect("bundle name").to_owned();
-    assert!(folder.join(&name).is_file(), "{name} was not written to the schedule's target");
+    assert!(bundle_in(&folder, &name), "{name} was not written to the schedule's target");
     assert_eq!(answer["sealed"], json!(false), "{answer}");
 
     let started = Instant::now();
