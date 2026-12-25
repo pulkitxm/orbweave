@@ -135,7 +135,7 @@ fn run_history_nav(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         _ => ctx.app.reload(webview),
     }
     if let Some(live) = ctx.browser.tabs.live_mut(&tab) {
-        live.loading = true;
+        live.begin_load();
     }
     ctx.browser.changed();
     if wait {
