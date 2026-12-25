@@ -1,4 +1,4 @@
-#![cfg(target_os = "macos")]
+#![cfg(any(target_os = "macos", target_os = "linux"))]
 
 mod support;
 
@@ -26,17 +26,36 @@ fn drive(browser: &Browser, url: &str, mode: &str) -> Value {
     report
 }
 
-#[test]
-fn the_terminal_view_paints_frames_and_forwards_clicks_and_typing() {
+fn browse_in_images(mode: &str) {
     let fixture = Fixture::start();
     let browser = Browser::launch();
-    let report = drive(&browser, &fixture.url("/term"), "kitty");
+    let report = drive(&browser, &fixture.url("/term"), mode);
     for step in report["steps"].as_array().into_iter().flatten() {
         assert_eq!(step["ok"], json!(true), "{report}");
     }
     assert_eq!(report["exit"], json!(0), "{report}");
     let tabs = browser.json(&["tabs", "list"]);
     assert!(!tabs.to_string().contains("/term"), "the terminal tab is closed: {tabs}");
+}
+
+#[test]
+fn the_terminal_view_paints_frames_and_forwards_clicks_and_typing() {
+    browse_in_images("kitty");
+}
+
+#[test]
+fn iterm_images_repaint_only_what_changed() {
+    browse_in_images("iterm");
+}
+
+#[test]
+fn sixel_images_repaint_only_what_changed() {
+    browse_in_images("sixel");
+}
+
+#[test]
+fn sixel_is_picked_from_the_device_attributes() {
+    browse_in_images("detect-sixel");
 }
 
 #[test]

@@ -25,7 +25,7 @@ description: Where orbweave is today: what works in the current release on each 
 <tr><td>Right-click menu drawn by orbweave from registry commands</td><td>macOS; the system menu is one setting away</td></tr>
 <tr><td>Animation levels: match system, full, reduced or off</td><td>Works</td></tr>
 <tr><td>Agents changing settings after you approve, never their own permissions</td><td>Works</td></tr>
-<tr><td><code>orbweave term</code>: the browser inside a terminal</td><td>Kitty, iTerm2 and text modes; sixel and Windows console are still to come</td></tr>
+<tr><td><code>orbweave term</code>: the browser inside a terminal</td><td>Kitty, iTerm2, sixel and text modes; Windows console is still to come</td></tr>
 <tr><td>Backups to a folder, iCloud Drive and GitHub, restore, scheduled backups</td><td>Works</td></tr>
 <tr><td>Automatic updates with signed manifests</td><td>Checked from 0.1.1 to 0.1.2: the app downloaded, applied and relaunched into the new version</td></tr>
 <tr><td>CLI, MCP (stdio and HTTP), HTTP API, events stream, skills, <code>orbweave setup</code></td><td>Works</td></tr>
@@ -39,7 +39,7 @@ description: Where orbweave is today: what works in the current release on each 
 <h2>Known gaps</h2>
 <ul>
 <li><strong>Vault entries:</strong> you cannot add, import or save vault entries yet, so vault sign-in only works with entries created outside orbweave.</li>
-<li><strong>Windows and Linux:</strong> Shields, recording, print and PDF, device emulation, user scripts, notifications and the inspector return <code>unsupported</code>. The end-to-end test suites run on macOS only.</li>
+<li><strong>Windows and Linux:</strong> Shields, recording, print and PDF, device emulation, user scripts, notifications and the inspector return <code>unsupported</code>. The end-to-end test suites run on macOS only, except terminal mode, which is also tested on Linux.</li>
 <li><strong>Camera and location prompts</strong> need the bundled app; the bare binary denies them.</li>
 <li><strong>Benchmarks:</strong> the harness exists, but no measured results are published yet. Numbers on the <a href="/benchmarks/">benchmarks</a> page are targets.</li>
 <li><strong>Signing:</strong> the macOS app is signed ad hoc and not notarized, so the first launch needs a click in System Settings. See <a href="/docs/install/#first-launch">first launch</a>.</li>
