@@ -4,7 +4,7 @@ status: building
 ---
 <p>orbweave can back up to a private GitHub repository on a cron schedule. It uses the GitHub CLI, <code>gh</code>, which you have already signed in to, so the browser never stores a GitHub token. Each backup is an encrypted <a href="/docs/backups/">bundle</a> uploaded as a release asset. Optionally, your plain settings and Space layout are also committed, so you get a readable history of how your setup changed.</p>
 
-<div class="callout"><p>Backups are designed, and their settings exist in the core model; the bundle and target code is not written yet. Nothing is released. Commands and names on this page are the planned interface.</p></div>
+<div class="callout"><p>GitHub backups ship in the current early release and were checked end to end against a private repository, including the SHA-256 check on restore and scheduled backups.</p></div>
 
 <h2>Prerequisites</h2>
 <ol class="steps">

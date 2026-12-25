@@ -50,6 +50,10 @@ impl App {
         std::process::exit(0)
     }
 
+    pub fn popup_menu(&mut self, _webview: WebViewId, _menu: Menu) -> bool {
+        false
+    }
+
     pub fn set_menu(&mut self, menus: Vec<Menu>) {
         drop(menus);
     }
@@ -85,6 +89,8 @@ impl App {
     pub fn destroy_webview(&mut self, _id: WebViewId) {}
 
     pub fn set_frame(&mut self, _id: WebViewId, _frame: Rect) {}
+
+    pub fn slide_frame(&mut self, _id: WebViewId, _frame: Rect, _seconds: f64) {}
 
     pub fn set_visible(&mut self, _id: WebViewId, _visible: bool) {}
 

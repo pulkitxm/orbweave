@@ -34,14 +34,40 @@ impl Pages {
                 let name = req.param("name").unwrap_or("page").to_owned();
                 ex.respond(html(&name, &format!("<h1>{name}</h1><p>An orb weaver spins an orb web. The orb holds.</p>")))
             })
+            .get("/article", |_req: Request, ex: &mut Exchange<'_>| {
+                let sentence = "Orb weavers spin a fresh spiral every evening and recycle the old silk. ";
+                let paragraph = format!("<p>{}</p>", sentence.repeat(5));
+                let nav: String = (1..=20).map(|n| format!("<a href=\"/page/s{n}\">Section {n}</a> ")).collect();
+                let body = format!(
+                    "<nav>{nav}</nav><aside>{}</aside><article><h1>How orb webs work</h1>{p}{p}<h2>How the web holds</h2>{p}<aside><button>Share</button> Share this story with friends today</aside>{p}</article><footer>Copyright notice and many footer links for the whole site</footer>",
+                    "Sponsored deal buy now. ".repeat(10),
+                    p = paragraph
+                );
+                ex.respond(html("Spider journal", &body))
+            })
             .get("/hop", |_req: Request, ex: &mut Exchange<'_>| {
                 ex.respond(html("hop", "<p>hop</p><script>if (performance.getEntriesByType('navigation')[0].type === 'navigate') { setTimeout(function () { location.href = '/page/landed'; }, 1500); }</script>"))
             })
             .get("/alert", |_req: Request, ex: &mut Exchange<'_>| {
                 ex.respond(html("alert", "<p>alert</p><script>setTimeout(function () { alert('hello from the fixture'); document.title = 'answered'; }, 100);</script>"))
             })
+            .get("/early-alert", |_req: Request, ex: &mut Exchange<'_>| {
+                ex.respond(html("early", "<p>before</p><script>alert('hold on'); document.title = 'answered';</script><p>after</p>"))
+            })
             .get("/confirm", |_req: Request, ex: &mut Exchange<'_>| {
                 ex.respond(html("confirm", "<button onclick=\"document.title = String(confirm('sure?'))\">Ask</button>"))
+            })
+            .get("/canvas", |_req: Request, ex: &mut Exchange<'_>| {
+                ex.respond(html("canvas", "<canvas id=\"c\" width=\"64\" height=\"32\"></canvas><script>const x = document.getElementById('c').getContext('2d'); x.fillStyle = '#3366cc'; x.fillRect(0, 0, 64, 32); x.fillStyle = '#ffcc00'; x.font = '16px sans-serif'; x.fillText('orb', 4, 20);</script>"))
+            })
+            .get("/shielded", |_req: Request, ex: &mut Exchange<'_>| {
+                ex.respond(html("shielded", "<div class=\"sponsor-box\">sponsored</div><script src=\"/ad-asset.js\"></script>"))
+            })
+            .get("/ad-asset.js", |_req: Request, ex: &mut Exchange<'_>| {
+                ex.respond(Response::new(200).header("Content-Type", "text/javascript").body(b"document.documentElement.dataset.ad = 'loaded';".to_vec()))
+            })
+            .get("/menu", |_req: Request, ex: &mut Exchange<'_>| {
+                ex.respond(html("menu", "<p style=\"font-size:24px\"><a href=\"/page/linked\">Read the docs</a></p>"))
             })
             .get("/popup", |_req: Request, ex: &mut Exchange<'_>| {
                 ex.respond(html("popup", "<p>popup</p><script>setTimeout(function () { window.open('/page/popped'); }, 50);</script>"))

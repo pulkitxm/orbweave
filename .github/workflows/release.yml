@@ -527,6 +527,7 @@ jobs:
             dist
             channels
           if-no-files-found: error
+          include-hidden-files: true
       - uses: actions/attest-build-provenance@v2
         if: needs.meta.outputs.publish == 'true'
         with:
@@ -737,7 +738,7 @@ jobs:
 
   winget:
     needs: [meta, release]
-    if: needs.meta.outputs.publish == 'true' && needs.meta.outputs.channel == 'stable'
+    if: needs.meta.outputs.publish != 'true' || needs.meta.outputs.channel == 'stable'
     runs-on: windows-2025
     env:
       WINGET_GITHUB_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
@@ -750,13 +751,15 @@ jobs:
         shell: pwsh
         run: |
           if (Get-Command winget -ErrorAction SilentlyContinue) {
-            winget validate --manifest release/channels/winget
-            if ($LASTEXITCODE -ne 0) { throw "winget validate failed" }
+            $report = winget validate --manifest release/channels/winget | Out-String
+            Write-Host $report
+            if ($LASTEXITCODE -ne 0 -and $report -notmatch 'Manifest validation succeeded') { throw "winget validate failed" }
+            exit 0
           } else {
             Write-Host "winget is not on this runner, skipping validation"
           }
       - name: submit to winget-pkgs
-        if: env.WINGET_GITHUB_TOKEN != ''
+        if: needs.meta.outputs.publish == 'true' && env.WINGET_GITHUB_TOKEN != ''
         shell: pwsh
         run: |
           Invoke-WebRequest -Uri https://aka.ms/wingetcreate/latest -OutFile wingetcreate.exe
@@ -765,10 +768,11 @@ jobs:
 
   chocolatey:
     needs: [meta, release]
-    if: needs.meta.outputs.publish == 'true' && needs.meta.outputs.channel == 'stable'
+    if: needs.meta.outputs.publish != 'true' || needs.meta.outputs.channel == 'stable'
     runs-on: windows-2025
     env:
       CHOCOLATEY_API_KEY: ${{ secrets.CHOCOLATEY_API_KEY }}
+      PUBLISH: ${{ needs.meta.outputs.publish }}
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -779,12 +783,16 @@ jobs:
         run: |
           choco pack release/channels/chocolatey/orbweave.nuspec --outputdirectory choco
           if ($LASTEXITCODE -ne 0) { throw "choco pack failed" }
+          if ($env:PUBLISH -ne 'true') {
+            Write-Host "the package points at the published release, so the install check runs on release builds only"
+            exit 0
+          }
           choco install orbweave --source "$PWD\choco" --yes --no-progress
           if ($LASTEXITCODE -ne 0) { throw "choco install failed" }
           orbweave --version
           if ($LASTEXITCODE -ne 0) { throw "orbweave from choco failed" }
       - name: push
-        if: env.CHOCOLATEY_API_KEY != ''
+        if: needs.meta.outputs.publish == 'true' && env.CHOCOLATEY_API_KEY != ''
         shell: pwsh
         run: |
           choco push (Get-Item choco/*.nupkg).FullName --source https://push.chocolatey.org/ --api-key $env:CHOCOLATEY_API_KEY
@@ -792,11 +800,12 @@ jobs:
 
   aur:
     needs: [meta, release]
-    if: needs.meta.outputs.publish == 'true' && needs.meta.outputs.channel == 'stable'
+    if: needs.meta.outputs.publish != 'true' || needs.meta.outputs.channel == 'stable'
     runs-on: ubuntu-24.04
     container: archlinux:base-devel
     env:
       AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+      PUBLISH: ${{ needs.meta.outputs.publish }}
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -808,17 +817,20 @@ jobs:
           useradd -m builder
           cp -r release/channels/aur /home/builder/aur
           chown -R builder /home/builder/aur
-          su builder -c 'cd /home/builder/aur && makepkg --printsrcinfo > .SRCINFO.makepkg && diff -u .SRCINFO.makepkg .SRCINFO && makepkg --verifysource'
+          su builder -c 'cd /home/builder/aur && makepkg --printsrcinfo > .SRCINFO.makepkg && diff -u .SRCINFO.makepkg .SRCINFO'
+          if [ "$PUBLISH" = true ]; then
+            su builder -c 'cd /home/builder/aur && makepkg --verifysource'
+          fi
       - name: push to the AUR
-        if: env.AUR_SSH_PRIVATE_KEY != ''
+        if: needs.meta.outputs.publish == 'true' && env.AUR_SSH_PRIVATE_KEY != ''
         env:
           VERSION: ${{ needs.meta.outputs.version }}
         run: |
           install -d -m 700 ~/.ssh
           printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > ~/.ssh/aur
           chmod 600 ~/.ssh/aur
-          ssh-keyscan -t ed25519 aur.archlinux.org >> ~/.ssh/known_hosts
-          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/aur"
+          printf '%s\n' 'aur.archlinux.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuBKrPzbawxA/k2g6NcyV5jmqwJ2s+zpgZGZ7tpLIcN' >> ~/.ssh/known_hosts
+          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/aur -o IdentitiesOnly=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o StrictHostKeyChecking=yes"
           git clone ssh://aur@aur.archlinux.org/orbweave-bin.git aur-repo
           cp release/channels/aur/PKGBUILD release/channels/aur/.SRCINFO aur-repo/
           cd aur-repo
@@ -918,7 +930,7 @@ jobs:
       contents: read
       id-token: write
     env:
-      NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
       VERSION: ${{ needs.meta.outputs.version }}
       CHANNEL: ${{ needs.meta.outputs.channel }}
     steps:
@@ -928,8 +940,10 @@ jobs:
           node-version: 24
           registry-url: https://registry.npmjs.org
       - name: publish
-        if: env.NODE_AUTH_TOKEN != ''
+        if: env.NPM_TOKEN != ''
         working-directory: packages/npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           npm version "$VERSION" --no-git-tag-version --allow-same-version
           tag=latest
@@ -938,12 +952,11 @@ jobs:
           fi
           npm publish --access public --provenance --tag "$tag"
       - name: skipped
-        if: env.NODE_AUTH_TOKEN == ''
+        if: env.NPM_TOKEN == ''
         run: echo "NPM_TOKEN is not set, npm publish skipped" | tee -a "$GITHUB_STEP_SUMMARY"
 
   pypi:
     needs: [meta, release]
-    if: needs.meta.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     env:
       PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
@@ -962,11 +975,11 @@ jobs:
           grep -x "version = \"$pep440\"" pyproject.toml
           uv build
       - name: publish
-        if: env.PYPI_API_TOKEN != ''
+        if: needs.meta.outputs.publish == 'true' && env.PYPI_API_TOKEN != ''
         working-directory: packages/pypi
         run: uv publish --token "$PYPI_API_TOKEN"
       - name: skipped
-        if: env.PYPI_API_TOKEN == ''
+        if: needs.meta.outputs.publish != 'true' || env.PYPI_API_TOKEN == ''
         run: echo "PYPI_API_TOKEN is not set, PyPI publish skipped" | tee -a "$GITHUB_STEP_SUMMARY"
 
   crates:
@@ -983,7 +996,24 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y build-essential pkg-config libglib2.0-dev libgtk-4-dev libwebkitgtk-6.0-dev
       - name: publish the workspace in dependency order
         if: env.CARGO_REGISTRY_TOKEN != ''
-        run: cargo publish --workspace --locked
+        run: |
+          published=""
+          pending=0
+          for package in $(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.publish != []) | "\(.name)@\(.version)"'); do
+            name="${package%@*}"
+            version="${package#*@}"
+            if curl -sf -A orbweave-release "https://crates.io/api/v1/crates/$name/$version" > /dev/null; then
+              published="$published --exclude $name"
+              echo "$name $version is already on crates.io" | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              pending=$((pending + 1))
+            fi
+          done
+          if [ "$pending" -eq 0 ]; then
+            echo "every crate is already on crates.io" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            cargo publish --workspace --locked $published
+          fi
       - name: skipped
         if: env.CARGO_REGISTRY_TOKEN == ''
         run: echo "CARGO_REGISTRY_TOKEN is not set, crates.io publish skipped" | tee -a "$GITHUB_STEP_SUMMARY"

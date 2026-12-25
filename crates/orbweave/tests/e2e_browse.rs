@@ -8,7 +8,7 @@ use std::time::Duration;
 use browse::{Pages, Session, eventually, ids, user_tabs};
 use orbweave::catalogue::{Catalogue, Slice};
 use orbweave_core::{AgentAccess, ArchivedTab, Section, State, Tab};
-use serde_json::json;
+use serde_json::{Value, json};
 
 fn url_of(session: &Session, tab: &str) -> String {
     user_tabs(session).iter().find(|t| t["tab"] == json!(tab)).and_then(|t| t["url"].as_str()).unwrap_or_default().to_owned()
@@ -18,7 +18,7 @@ fn url_of(session: &Session, tab: &str) -> String {
 fn every_browse_command_is_in_the_catalogue_and_the_registry() {
     let catalogue = Catalogue::load();
     let browse: Vec<&str> = catalogue.owners.iter().filter(|(_, slice)| **slice == Slice::Browse).map(|(id, _)| *id).collect();
-    assert_eq!(browse.len(), 82);
+    assert_eq!(browse.len(), 89);
     for id in browse {
         assert!(catalogue.registry.get(id).is_some(), "{id} has no handler");
     }
@@ -377,6 +377,52 @@ fn a_dialog_in_a_users_tab_answers_page_tools_at_once() {
 }
 
 #[test]
+fn a_dialog_that_holds_up_a_load_ends_the_wait() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let url = pages.url("/early-alert");
+    let answered = |tab: &str| {
+        session.ok("permission.respond", json!({ "allow": true }));
+        eventually("the page to finish after the answer", || {
+            session.call("evaluate", json!({ "tab": tab, "js": "document.title" })).ok().filter(|value| value["value"] == json!("answered"))
+        });
+    };
+
+    let opened = session.ok("tab.open", json!({ "url": url, "background": false, "timeout": 60000 }));
+    assert_eq!(opened["dialog"], json!("alert \"hold on\""), "{opened}");
+    let tab = opened["tab"].as_str().expect("tab id").to_owned();
+    answered(&tab);
+
+    let moved = session.ok("navigate", json!({ "tab": tab, "url": url, "timeout": 60000 }));
+    assert_eq!(moved["dialog"], json!("alert \"hold on\""), "{moved}");
+    answered(&tab);
+
+    session.open(&pages.url("/page/front"));
+    assert_eq!(session.ok("tab.sleep", json!({ "tab": tab }))["state"], json!("asleep"));
+    let woken = session.fails("evaluate", json!({ "tab": tab, "js": "document.title" }));
+    assert_eq!(woken["code"], json!("dialog_open"), "{woken}");
+    answered(&tab);
+
+    let plain = session.ok("navigate", json!({ "tab": tab, "url": pages.url("/page/plain") }));
+    assert!(plain.get("dialog").is_none(), "{plain}");
+}
+
+#[test]
+fn navigate_never_reports_the_page_it_is_leaving() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let tab = session.open(&pages.url("/page/start"));
+    for round in 0..40u64 {
+        session.ok("navigate", json!({ "tab": tab, "url": pages.url(&format!("/page/left{round}")), "waitUntil": "none" }));
+        std::thread::sleep(Duration::from_millis(round * 2));
+        let target = pages.url(&format!("/page/kept{round}"));
+        let moved = session.ok("navigate", json!({ "tab": tab, "url": target, "snapshot": false }));
+        let seen = session.ok("evaluate", json!({ "tab": tab, "js": "location.href + ' ' + document.readyState" }));
+        assert_eq!(seen["value"], json!(format!("{target} complete")), "round {round}: {moved}");
+    }
+}
+
+#[test]
 fn boosts_follow_their_switch_across_reloads() {
     let pages = Pages::start();
     let session = Session::launch();
@@ -436,6 +482,18 @@ fn agents_stay_out_of_spaces_they_cannot_use() {
     let hidden = session.agent("archive.search", json!({ "query": "secret" })).expect("archive search");
     assert!(ids(&hidden, "entries", "entry").is_empty(), "the agent read the Vault archive: {hidden}");
     denied(session.agent("archive.restore", json!({ "entry": "a1" })));
+    let vault = listed.iter().find(|t| t["tab"] == json!("t1")).and_then(|t| t["space"].as_str()).expect("the Vault").to_owned();
+    let saved = session.ok("reading.add", json!({ "tab": "t1" }));
+    assert_eq!(saved["space"], json!(vault), "a page is saved in its tab's Space: {saved}");
+    let hidden = session.agent("reading.list", json!({})).expect("reading list");
+    assert!(ids(&hidden, "entries", "item").is_empty(), "the agent read the Vault reading list: {hidden}");
+    denied(session.agent("reading.add", json!({ "tab": "t1" })));
+    for (id, args) in [("reading.list", json!({ "space": vault })), ("reading.add", json!({ "url": secret, "space": vault }))] {
+        let error = session.agent(id, args).expect_err("the Vault is hidden from agents");
+        assert_eq!(error["code"], json!("not_found"), "{id}: {error}");
+    }
+    denied(session.agent("reading.mark", json!({ "item": saved["item"] })));
+    denied(session.agent("reading.remove", json!({ "item": saved["item"] })));
     denied(session.agent("tab.move", json!({ "tab": "t1", "space": home })));
     denied(session.agent("tab.duplicate", json!({ "tab": "t1" })));
     denied(session.agent("folder.rename", json!({ "folder": "f1", "name": "Open" })));
@@ -492,4 +550,167 @@ fn read_only_spaces_let_agents_open_read_clone_and_close_but_not_act() {
             .as_array()
             .is_some_and(|tabs| !tabs.iter().any(|t| t["tab"] == json!(tab)))
     );
+}
+
+#[test]
+fn shields_block_filter_list_matches_until_the_site_is_allowed() {
+    let pages = Pages::start();
+    let session = Session::launch_seeded(|data| {
+        let filters = data.join("filters");
+        std::fs::create_dir_all(&filters).expect("filters folder");
+        std::fs::write(filters.join("easylist.txt"), "! synthetic list\n/ad-asset.js\n##.sponsor-box\n").expect("list");
+        std::fs::write(filters.join("easyprivacy.txt"), "||tracker.invalid^\n").expect("list");
+    });
+    let ready = eventually("the filter lists to be applied", || {
+        let status = session.ok("shields.status", json!({}));
+        (status["ready"] == json!(true)).then_some(status)
+    });
+    let easylist = ready["lists"]
+        .as_array()
+        .and_then(|lists| lists.iter().find(|list| list["name"] == json!("easylist")).cloned())
+        .unwrap_or_default();
+    assert_eq!((easylist["rules"].clone(), easylist["converted"].clone()), (json!(2), json!(2)), "{ready}");
+
+    let tab = session.open(&pages.url("/shielded"));
+    let probe = |js: &str| session.ok("evaluate", json!({ "tab": tab, "js": js }))["value"].clone();
+    assert_eq!(probe("document.documentElement.dataset.ad === 'loaded'"), json!(false), "the matching script is blocked");
+    assert_eq!(probe("getComputedStyle(document.querySelector('.sponsor-box')).display"), json!("none"), "the element is hidden");
+
+    let site = session.ok("shields.site", json!({ "tab": tab, "state": "down" }));
+    assert_eq!(site["siteEnabled"], json!(false), "{site}");
+    session.ok("history.nav", json!({ "tab": tab, "action": "reload" }));
+    eventually("the script to load with Shields down", || {
+        (probe("document.documentElement.dataset.ad === 'loaded'") == json!(true)).then_some(true)
+    });
+    assert_eq!(probe("getComputedStyle(document.querySelector('.sponsor-box')).display"), json!("block"));
+    assert_eq!(session.ok("shields.status", json!({ "tab": tab }))["sitesOff"], json!([site["site"].clone()]));
+}
+
+#[test]
+fn links_lose_tracking_parameters_and_pages_see_global_privacy_control() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let tab = session.open(&pages.url("/shielded?id=7&utm_source=mail&fbclid=abc#top"));
+    let probe = |js: &str| session.ok("evaluate", json!({ "tab": tab, "js": js }))["value"].clone();
+    let clean = pages.url("/shielded?id=7#top");
+    eventually("the cleaned address", || (probe("location.href") == json!(clean)).then_some(true));
+    let page = |js: &str| session.ok("evaluate", json!({ "tab": tab, "js": js, "world": "page" }))["value"].clone();
+    assert_eq!(page("navigator.globalPrivacyControl === true"), json!(true));
+
+    session.ok("settings.set", json!({ "key": "privacy.clean_links", "value": false }));
+    session.ok("settings.set", json!({ "key": "privacy.global_privacy_control", "value": false }));
+    let tracked = pages.url("/shielded?utm_campaign=spring");
+    session.ok("navigate", json!({ "tab": tab, "url": tracked }));
+    eventually("the untouched address", || (probe("location.href") == json!(tracked)).then_some(true));
+    assert_eq!(page("navigator.globalPrivacyControl === true"), json!(false));
+}
+
+#[test]
+fn fingerprinting_readouts_differ_per_site_but_stay_stable_within_one() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let read = "const c = document.getElementById('c'); const d = c.getContext('2d').getImageData(0, 0, 64, 32).data; let sum = 0; for (let i = 0; i < d.length; i++) sum = (sum * 31 + d[i]) >>> 0; return [c.toDataURL().length > 0, sum, navigator.hardwareConcurrency <= 1024, Function.prototype.toString.call(HTMLCanvasElement.prototype.toDataURL).includes('[native code]')];";
+    let page = |tab: &str| session.ok("evaluate", json!({ "tab": tab, "js": read, "world": "page" }))["value"].clone();
+    let first = session.open(&pages.url("/canvas"));
+    let again = session.open(&pages.url("/canvas"));
+    let other = session.open(&pages.url("/canvas").replace("127.0.0.1", "localhost"));
+    let (a, b, c) = (page(&first), page(&again), page(&other));
+    assert_eq!(a[0], json!(true));
+    assert_eq!(a[2], json!(true));
+    assert_eq!(a[3], json!(true), "wrappers look native");
+    assert_eq!(a[1], b[1], "one site reads the same pixels every time");
+    assert_ne!(a[1], c[1], "another site reads different pixels");
+
+    session.ok("settings.set", json!({ "key": "privacy.fingerprint_protection", "value": false }));
+    let plain = session.open(&pages.url("/canvas"));
+    let unfarbled = page(&plain);
+    let other_plain = session.open(&pages.url("/canvas").replace("127.0.0.1", "localhost"));
+    assert_eq!(unfarbled[1], page(&other_plain)[1], "without protection every site reads the real pixels");
+    assert_ne!(unfarbled[1], a[1]);
+}
+
+#[test]
+fn right_clicks_build_the_orbweave_menu_instead_of_following_links() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let tab = session.open(&pages.url("/menu"));
+    session.ok("snapshot", json!({ "tab": tab }));
+    let right_click = || session.ok("click", json!({ "tab": tab, "target": "text:Read the docs", "button": "right", "input": "native" }));
+    right_click();
+    let menu = eventually("the context menu event", || {
+        session.ok("events.read", json!({ "types": ["context_menu"] }))["events"].as_array().and_then(|list| list.last().cloned())
+    });
+    let items: Vec<&str> = menu["data"]["items"].as_array().map(|list| list.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    assert_eq!(items, ["Open Link in New Tab", "Copy Link Address", "Copy Link Text", "Add Link to Reading List", "Inspect"], "{menu}");
+    assert_eq!(menu["data"]["shown"], json!(false), "hidden runs never draw a menu: {menu}");
+    std::thread::sleep(Duration::from_millis(500));
+    let url = session.ok("tabs.list", json!({}))["tabs"]
+        .as_array()
+        .and_then(|list| list.iter().find(|entry| entry["tab"] == json!(tab)).map(|entry| entry["url"].clone()))
+        .unwrap_or_default();
+    assert_eq!(url, json!(pages.url("/menu")), "a right click never follows the link");
+
+    session.ok("settings.set", json!({ "key": "general.system_context_menu", "value": true }));
+    std::thread::sleep(Duration::from_millis(300));
+    session.ok("snapshot", json!({ "tab": tab }));
+    right_click();
+    std::thread::sleep(Duration::from_millis(800));
+    let count = session.ok("events.read", json!({ "types": ["context_menu"] }))["events"].as_array().map_or(0, Vec::len);
+    assert_eq!(count, 1, "the system menu setting leaves right clicks to the engine");
+}
+
+#[test]
+fn the_reading_list_keeps_pages_until_they_are_read_and_across_a_restart() {
+    let pages = Pages::start();
+    let mut session = Session::launch();
+    let tab = session.open(&pages.url("/article"));
+    let saved = session.ok("reading.add", json!({ "tab": tab }));
+    assert_eq!(saved["url"], json!(pages.url("/article")), "{saved}");
+    assert!(saved["title"].as_str().is_some_and(|title| !title.is_empty()), "{saved}");
+    assert_eq!(saved["read"], json!(false), "{saved}");
+    let other = session.ok("reading.add", json!({ "url": pages.url("/page/later"), "title": "Later" }));
+    let items = |session: &Session, args: Value| ids(&session.ok("reading.list", args), "entries", "item");
+    let (first, second) = (saved["item"].as_str().expect("id").to_owned(), other["item"].as_str().expect("id").to_owned());
+    assert_eq!(items(&session, json!({})), [second.clone(), first.clone()], "the newest unread page leads");
+
+    assert_eq!(session.ok("reading.mark", json!({ "item": second }))["read"], json!(true));
+    assert_eq!(items(&session, json!({})), [first.clone(), second.clone()], "read pages sink");
+    assert_eq!(items(&session, json!({ "unread": true })), std::slice::from_ref(&first));
+    assert_eq!(items(&session, json!({ "query": "later" })), std::slice::from_ref(&second));
+    let again = session.ok("reading.add", json!({ "url": pages.url("/page/later") }));
+    assert_eq!((again["item"].as_str(), again["title"].as_str(), &again["read"]), (Some(second.as_str()), Some("Later"), &json!(false)));
+
+    session.relaunch();
+    assert_eq!(items(&session, json!({})), [second.clone(), first.clone()], "the list survives a restart");
+    session.ok("reading.remove", json!({ "item": second }));
+    assert_eq!(items(&session, json!({})), [first]);
+    assert_eq!(session.fails("reading.remove", json!({ "item": second }))["code"], json!("not_found"));
+    assert_eq!(session.fails("reading.add", json!({ "url": "javascript:alert(1)" }))["code"], json!("not_actionable"));
+    let shown = session.ok("reading.show", json!({}));
+    assert!(shown["url"].as_str().is_some_and(|url| url.ends_with("#reading")), "{shown}");
+}
+
+#[test]
+fn reader_view_shows_only_the_article_and_goes_back_to_the_page() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let tab = session.open(&pages.url("/article"));
+    let shown = session.ok("tab.reader", json!({ "tab": tab }));
+    assert_eq!(shown["reader"], json!(true), "{shown}");
+    assert_eq!(shown["title"], json!("How orb webs work"), "{shown}");
+    assert_eq!(shown["words"], json!(264), "only the article's words count, not the nav, ads, share box or footer: {shown}");
+    let probe = |js: &str| session.ok("evaluate", json!({ "tab": tab, "js": js }))["value"].clone();
+    assert_eq!(probe("!!document.getElementById('__orbweave_reader')"), json!(true));
+    assert_eq!(probe("document.documentElement.style.overflow"), json!("hidden"), "the page behind does not scroll");
+    assert_eq!(session.ok("tab.reader", json!({ "tab": tab, "state": "on" }))["reader"], json!(true), "on is idempotent");
+
+    let hidden = session.ok("tab.reader", json!({ "tab": tab }));
+    assert_eq!(hidden["reader"], json!(false), "{hidden}");
+    assert_eq!(probe("!!document.getElementById('__orbweave_reader')"), json!(false));
+    assert_eq!(probe("document.documentElement.style.overflow"), json!(""), "the page scrolls again");
+    assert_eq!(session.ok("tab.reader", json!({ "tab": tab, "state": "off" }))["reader"], json!(false), "off is idempotent");
+
+    let thin = session.open(&pages.url("/page/short"));
+    let error = session.fails("tab.reader", json!({ "tab": thin }));
+    assert_eq!(error["code"], json!("not_actionable"), "{error}");
 }

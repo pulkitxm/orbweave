@@ -128,9 +128,9 @@
           sidebar_width: 240,
           sidebar_hidden: !!opts.hidden,
           show_url_bar: true,
-          reduce_motion: false,
+          motion: 'system',
         },
-        privacy: { https_upgrade: true, block_trackers: true, send_do_not_track: false, record_history: true, clear_history_on_exit: false },
+        privacy: { https_upgrade: true, block_trackers: true, global_privacy_control: true, clean_links: true, fingerprint_protection: true, record_history: true, clear_history_on_exit: false, cosmetic_filtering: true, filter_update_hours: 24, shields_off: [], filter_lists: [{ name: "easylist", url: "https://easylist.to/easylist/easylist.txt", enabled: true }, { name: "easyprivacy", url: "https://easylist.to/easylist/easyprivacy.txt", enabled: true }] },
         agents: { enabled: true, port: 0, default_access: 'full', confirm_sensitive: true, show_activity: true, background_tabs: true },
         backup: { auto: true, interval_hours: 24, target: { kind: 'icloud' }, keep: 10, include_sessions: true, include_history: true, encrypt: true, sync_settings: false, last_backup_ms: Date.now() - 3 * 3600 * 1000 },
         search_engines: [

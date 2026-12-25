@@ -12,6 +12,7 @@ pub struct General {
     pub user_agent: Option<String>,
     pub ask_where_to_save: bool,
     pub auto_peek: bool,
+    pub system_context_menu: bool,
     pub shortcuts: BTreeMap<String, Option<String>>,
 }
 
@@ -25,6 +26,7 @@ impl Default for General {
             user_agent: None,
             ask_where_to_save: false,
             auto_peek: true,
+            system_context_menu: false,
             shortcuts: BTreeMap::new(),
         }
     }
@@ -71,6 +73,16 @@ pub enum ThemeMode {
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
+pub enum Motion {
+    #[default]
+    System,
+    Full,
+    Reduced,
+    Off,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
 pub enum SidebarSide {
     #[default]
     Left,
@@ -86,7 +98,7 @@ pub struct Appearance {
     pub sidebar_hidden: bool,
     pub show_url_bar: bool,
     pub page_inset: u32,
-    pub reduce_motion: bool,
+    pub motion: Motion,
 }
 
 impl Default for Appearance {
@@ -98,7 +110,7 @@ impl Default for Appearance {
             sidebar_hidden: false,
             show_url_bar: true,
             page_inset: 8,
-            reduce_motion: false,
+            motion: Motion::System,
         }
     }
 }
@@ -108,14 +120,51 @@ impl Default for Appearance {
 pub struct Privacy {
     pub https_upgrade: bool,
     pub block_trackers: bool,
-    pub send_do_not_track: bool,
+    pub global_privacy_control: bool,
+    pub clean_links: bool,
+    pub fingerprint_protection: bool,
     pub record_history: bool,
     pub clear_history_on_exit: bool,
+    pub filter_lists: Vec<FilterList>,
+    pub cosmetic_filtering: bool,
+    pub filter_update_hours: u32,
+    pub shields_off: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FilterList {
+    pub name: String,
+    pub url: String,
+    #[serde(default = "enabled")]
+    pub enabled: bool,
+}
+
+fn enabled() -> bool {
+    true
+}
+
+pub fn default_filter_lists() -> Vec<FilterList> {
+    [("easylist", "https://easylist.to/easylist/easylist.txt"), ("easyprivacy", "https://easylist.to/easylist/easyprivacy.txt")]
+        .into_iter()
+        .map(|(name, url)| FilterList { name: name.into(), url: url.into(), enabled: true })
+        .collect()
 }
 
 impl Default for Privacy {
     fn default() -> Self {
-        Self { https_upgrade: true, block_trackers: true, send_do_not_track: false, record_history: true, clear_history_on_exit: false }
+        Self {
+            https_upgrade: true,
+            block_trackers: true,
+            global_privacy_control: true,
+            clean_links: true,
+            fingerprint_protection: true,
+            record_history: true,
+            clear_history_on_exit: false,
+            filter_lists: default_filter_lists(),
+            cosmetic_filtering: true,
+            filter_update_hours: 24,
+            shields_off: Vec::new(),
+        }
     }
 }
 

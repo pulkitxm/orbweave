@@ -4,7 +4,7 @@ status: planned
 ---
 <p>An agent that can use your logged-in sessions can do real damage: send an email, merge a pull request, buy something, log you out. orbweave's answer is a permission layer inside the browser, enforced on every call before any handler runs, that no agent can talk its way around. This page describes what agents may do, what needs your approval, and what they can never do.</p>
 
-<div class="callout"><p>orbweave is in development. This is the designed safety model; defaults marked as proposed are still open decisions.</p></div>
+<div class="callout"><p>The safety model ships in the current early release: access levels per Space, permission classes and approvals for sensitive actions were checked end to end on macOS. Defaults marked as proposed are still open decisions.</p></div>
 
 <h2>Principles</h2>
 <ul>
@@ -38,8 +38,8 @@ status: planned
     <tr><td>Interact</td><td>Input inside agent tabs</td><td><code>click</code>, <code>fill</code>, <code>type</code>, <code>press</code>, <code>select</code>, <code>form_fill</code></td></tr>
     <tr><td>Navigate</td><td>Opening tabs and loading URLs</td><td><code>tab_open</code>, <code>navigate</code>, <code>history_nav</code>, <code>parallel</code> with URLs</td></tr>
     <tr><td>Manage</td><td>Changing what you see and keep</td><td><code>tab_show</code>, tab groups, <code>space_create</code>, watchers, macros</td></tr>
-    <tr><td>Sensitive</td><td>Secrets, files, cookies and your own tabs</td><td><code>auth_login</code>, <code>vault_fill</code>, cookie values, uploads outside the allowlist, <code>evaluate</code> in the page world, <code>fetch</code>, recording, backup restore, backup schedule and target changes, turning on session backups</td></tr>
-    <tr><td>Admin</td><td>Changing the browser itself; never granted to agents</td><td>Settings, agent policy, token rotation, quitting the app</td></tr>
+    <tr><td>Sensitive</td><td>Secrets, files, cookies and your own tabs</td><td><code>auth_login</code>, <code>vault_fill</code>, cookie values, uploads outside the allowlist, <code>evaluate</code> in the page world, <code>fetch</code>, recording, backup restore, backup schedule and target changes, turning on session backups, <code>settings_set</code> and <code>settings_reset</code> for the general, tabs, appearance, privacy and search sections</td></tr>
+    <tr><td>Admin</td><td>Changing the browser itself; never granted to agents</td><td>The agents, backup, page and env settings, resetting every setting, agent policy, token rotation, quitting the app</td></tr>
   </tbody>
 </table>
 <p><strong>Your tabs count for more.</strong> When a command targets one of your tabs rather than an agent tab, its effective class rises one level, capped at Sensitive. Reading your banking tab is not the same as reading the agent's own hidden tab. In practice agents work on copies made with <code>tab_clone</code>, or tabs you hand over.</p>

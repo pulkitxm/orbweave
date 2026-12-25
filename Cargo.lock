@@ -131,7 +131,7 @@ dependencies = [
 
 [[package]]
 name = "orbweave"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "orbweave-backup",
  "orbweave-core",
@@ -148,7 +148,7 @@ dependencies = [
 
 [[package]]
 name = "orbweave-backup"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "orbweave-core",
  "orbweave-sys",
@@ -158,7 +158,7 @@ dependencies = [
 
 [[package]]
 name = "orbweave-core"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "orbweave-sys",
  "serde",
@@ -167,7 +167,7 @@ dependencies = [
 
 [[package]]
 name = "orbweave-engine"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -175,7 +175,7 @@ dependencies = [
 
 [[package]]
 name = "orbweave-net"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "orbweave-sys",
  "serde",
@@ -184,7 +184,7 @@ dependencies = [
 
 [[package]]
 name = "orbweave-platform"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "block2",
  "objc2",
@@ -202,14 +202,14 @@ dependencies = [
 
 [[package]]
 name = "orbweave-registry"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "orbweave-sys"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "block2",
  "objc2",
@@ -218,11 +218,11 @@ dependencies = [
 
 [[package]]
 name = "orbweave-ui"
-version = "0.1.0"
+version = "0.1.2"
 
 [[package]]
 name = "orbweave-update"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "orbweave-registry",
  "orbweave-sys",
@@ -485,7 +485,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "orbweave-sys",
  "serde_json",

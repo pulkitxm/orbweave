@@ -39,6 +39,12 @@ impl Fixture {
                 let name = req.param("name").unwrap_or("page").to_owned();
                 ex.respond(page(&name, &format!("<h1>{name}</h1>")))
             })
+            .get("/term", |_req: Request, ex: &mut Exchange<'_>| {
+                ex.respond(page(
+                    "Term fixture",
+                    "<button id=\"b\" style=\"position:fixed;inset:0;width:100%;height:100%\" onclick=\"document.title='clicked';document.getElementById('i').focus()\">press</button><input id=\"i\" style=\"position:fixed;top:0;left:0;width:40px\" oninput=\"document.title='typed '+this.value\">",
+                ))
+            })
             .get("/form", |_req: Request, ex: &mut Exchange<'_>| {
                 ex.respond(page(
                     "Sign in",
@@ -116,7 +122,11 @@ pub struct Browser {
 
 pub fn command(data_dir: &Path) -> Command {
     let mut command = Command::new(BINARY);
-    command.env("ORBWEAVE_DATA_DIR", data_dir).env("ORBWEAVE_HIDDEN", "1").env("ORBWEAVE_WATCH_PID", std::process::id().to_string());
+    command
+        .env("ORBWEAVE_DATA_DIR", data_dir)
+        .env("ORBWEAVE_HIDDEN", "1")
+        .env("ORBWEAVE_FILTER_DOWNLOADS", "off")
+        .env("ORBWEAVE_WATCH_PID", std::process::id().to_string());
     for key in AGENT_MARKERS {
         command.env_remove(key);
     }

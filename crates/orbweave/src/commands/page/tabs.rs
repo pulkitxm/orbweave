@@ -25,6 +25,7 @@ fn tab_summary() -> Shape {
         Field::required("url", "Current URL", Shape::string()),
         Field::required("title", "Document title", Shape::string()),
         Field::optional("snapshot", "First snapshot when snapshot is true", Shape::string()),
+        Field::optional("dialog", "A dialog that is holding the page until it is answered", Shape::string()),
         Field::optional("woke", "The tab was asleep and reloaded first", Shape::Bool),
     ])
 }
@@ -224,6 +225,7 @@ pub fn navigate() -> Command {
             Field::required("url", "Final URL", Shape::string()),
             Field::required("title", "Document title", Shape::string()),
             Field::optional("snapshot", "Interactive snapshot of the new page", Shape::string()),
+            Field::optional("dialog", "A dialog that is holding the page until it is answered", Shape::string()),
             Field::optional("warnings", "Options that could not be applied", Shape::array(Shape::string())),
             Field::optional("woke", "The tab was asleep and reloaded first", Shape::Bool),
         ]),
@@ -294,18 +296,25 @@ pub fn first_snapshot(browser: &mut Browser, app: &mut App, tab: &str, mut value
 pub type Loaded = Box<dyn FnOnce(&mut Browser, &mut App, Result<(), CommandError>)>;
 
 pub fn wait_loaded(browser: &mut Browser, app: &mut App, tab: &str, limit: u64, then: Loaded) {
-    let done = std::rc::Rc::new(std::cell::RefCell::new(Some(then)));
-    let timer = std::rc::Rc::clone(&done);
+    let wait = engine::hold(
+        browser,
+        tab,
+        Box::new(move |browser, app, result| match result {
+            Ok(_) => then(browser, app, Ok(())),
+            Err(Failure::Command(error)) if error.code == ErrorCode::DialogOpen => then(browser, app, Ok(())),
+            Err(Failure::Command(error)) => then(browser, app, Err(error)),
+            Err(Failure::Usage(message) | Failure::Internal(message)) => {
+                then(browser, app, Err(CommandError::new(ErrorCode::NavigationFailed, message)));
+            }
+        }),
+    );
     let id = tab.to_owned();
     browser.timers.after(
         std::time::Duration::from_millis(limit),
         Box::new(move |browser, app| {
-            let then = timer.borrow_mut().take();
-            if let Some(then) = then {
-                let error = CommandError::timeout(format!("{id} did not finish loading in {limit} ms"))
-                    .with_hint(format!("wait_for --tab {id} --load load"));
-                then(browser, app, Err(error));
-            }
+            let error = CommandError::timeout(format!("{id} did not finish loading in {limit} ms"))
+                .with_hint(format!("wait_for --tab {id} --load load"));
+            engine::release(browser, app, wait, Err(Failure::Command(error)));
         }),
     );
     let id = tab.to_owned();
@@ -313,16 +322,23 @@ pub fn wait_loaded(browser: &mut Browser, app: &mut App, tab: &str, limit: u64, 
         app,
         tab,
         Box::new(move |browser, app, loaded| {
-            let then = done.borrow_mut().take();
-            if let Some(then) = then {
-                let result = loaded.map(|_| ()).map_err(|error| {
+            let result = loaded.map(|_| Value::Null).map_err(|error| {
+                Failure::Command(
                     CommandError::new(ErrorCode::NavigationFailed, format!("{id} did not load: {error}"))
-                        .with_hint(format!("snapshot --tab {id}"))
-                });
-                then(browser, app, result);
-            }
+                        .with_hint(format!("snapshot --tab {id}")),
+                )
+            });
+            engine::release(browser, app, wait, result);
         }),
     );
+}
+
+fn describe_loaded(browser: &Browser, tab: &str) -> Value {
+    let mut value = describe(browser, tab);
+    if let Some(error) = super::dialog_blocks(browser, tab) {
+        value["dialog"] = json!(error.message);
+    }
+    value
 }
 
 fn open(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
@@ -375,10 +391,10 @@ fn open(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         Box::new(move |browser, app, loaded| match loaded {
             Err(error) => responder.fail(error),
             Ok(()) if want_snapshot => {
-                let value = describe(browser, &id);
+                let value = describe_loaded(browser, &id);
                 first_snapshot(browser, app, &id, value, responder);
             }
-            Ok(()) => responder.ok(describe(browser, &id)),
+            Ok(()) => responder.ok(describe_loaded(browser, &id)),
         }),
     );
 }
@@ -526,13 +542,13 @@ fn navigate_tab(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
             app.load_url(live.webview, &url);
         }
         if let Some(entry) = browser.tabs.live_mut(&live.tab) {
-            entry.loading = true;
+            entry.begin_load();
         }
         let tab = live.tab.clone();
         let target = live.tab.clone();
         let woke = live.woke;
         let finish = move |browser: &mut Browser, app: &mut App, responder: Responder| {
-            let mut value = describe(browser, &tab);
+            let mut value = describe_loaded(browser, &tab);
             if !warnings.is_empty() {
                 value["warnings"] = json!(warnings);
             }
@@ -605,6 +621,9 @@ pub fn summary_line(value: &Value) -> String {
     if let Some(snapshot) = value.get("snapshot").and_then(Value::as_str) {
         line.push('\n');
         line.push_str(snapshot);
+    }
+    if let Some(dialog) = value.get("dialog").and_then(Value::as_str) {
+        line.push_str(&format!("\ndialog {dialog}"));
     }
     line
 }

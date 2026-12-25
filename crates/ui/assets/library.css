@@ -80,6 +80,11 @@ h1 {
   color: var(--text-secondary);
 }
 
+.item[data-state="read"] .item-title {
+  color: var(--text-secondary);
+  font-weight: 400;
+}
+
 .item[data-state="failed"] .item-icon {
   color: var(--danger);
 }

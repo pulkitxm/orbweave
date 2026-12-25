@@ -25,6 +25,7 @@ pub fn commands() -> Vec<Command> {
         stop(),
         mute(),
         copy_url(),
+        clipboard_copy(),
         copy_markdown(),
         view_source(),
         today_clear(),
@@ -493,7 +494,7 @@ fn stop() -> Command {
         if let Some(webview) = ctx.browser.tabs.webview(&tab) {
             ctx.app.stop(webview);
             if let Some(live) = ctx.browser.tabs.live_mut(&tab) {
-                live.loading = false;
+                live.end_load();
             }
             ctx.browser.changed();
         }
@@ -578,6 +579,31 @@ fn copy_url() -> Command {
         )
     };
     Command::new(spec, |ctx, args, responder| copy(ctx, &args, responder, false)).with_text(copied_text)
+}
+
+fn clipboard_copy() -> Command {
+    let spec = orbweave_registry::CommandSpec {
+        positionals: &["text"],
+        params: vec![Field::required("text", "Text to put on the clipboard", Shape::string())],
+        output: Shape::object(vec![Field::required("text", "Text placed on the clipboard", Shape::string())]),
+        examples: &[ex!("Copy a link address", r#"{"text":"https://example.com/docs"}"#, "clipboard copy https://example.com/docs")],
+        ..spec(
+            "clipboard.copy",
+            &["clipboard", "copy"],
+            "tab",
+            "Copy text",
+            "Put text on the system clipboard",
+            "Use for the right-click menu copy items; agents read text from the page instead of the user's clipboard",
+            Permission::Admin,
+        )
+    };
+    Command::new(spec, |ctx, args, responder| {
+        let text = args.get("text").and_then(Value::as_str).unwrap_or_default().to_owned();
+        ctx.app.clipboard_set(&text);
+        super::window::toast(ctx.browser, ctx.app, "Copied");
+        responder.ok(json!({ "text": text }));
+    })
+    .with_text(|value| format!("copied {}", value.get("text").and_then(Value::as_str).unwrap_or_default()))
 }
 
 fn copy_markdown() -> Command {

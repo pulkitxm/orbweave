@@ -1,6 +1,6 @@
 {
   "name": "@pulkitxm/orbweave",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "description": "Agent-first browser with Spaces: the orbweave browser, CLI and MCP server",
   "keywords": ["browser", "agent", "mcp", "mcp-server", "webview", "cli"],
   "homepage": "https://orbweave.pulkit.page",

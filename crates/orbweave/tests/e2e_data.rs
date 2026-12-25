@@ -288,18 +288,37 @@ fn spaces_are_created_themed_switched_and_guarded() {
 }
 
 #[test]
-fn settings_are_read_by_agents_and_changed_only_by_people() {
+fn agents_change_settings_with_approval_and_never_their_own_powers() {
     let app = App::launch();
     let read = app.agent_json(&["settings", "get", "tabs.sleep_after_minutes"]);
     assert_eq!(read["value"], json!(15));
-    let denied = app.agent(&["settings", "set", "tabs.sleep_after_minutes", "30"]);
-    assert!(denied.stderr.starts_with("denied_by_policy"), "{}", denied.stderr);
+    let held = app.agent(&["settings", "set", "appearance.show_url_bar", "false"]);
+    assert!(held.stderr.starts_with("approval_required"), "{}", held.stderr);
+    let id = held.stderr.split("(approval ").nth(1).and_then(|rest| rest.split(')').next()).expect("approval id").to_owned();
+    app.human_json(&["approval", "respond", &id, "--decision", "allow_once"]);
+    let approved = app.agent_json(&["settings", "set", "appearance.show_url_bar", "false"]);
+    assert_eq!(approved["value"], json!(false), "{approved}");
+    let again = app.agent(&["settings", "set", "tabs.sleep_after_minutes", "30"]);
+    assert!(again.stderr.starts_with("approval_required"), "a different change needs its own approval: {}", again.stderr);
+    for user_only in [
+        &["settings", "set", "agents.default_access", "full"][..],
+        &["settings", "set", "env.watch_commands", "{}"],
+        &["settings", "reset"],
+    ] {
+        let denied = app.agent(user_only);
+        assert!(denied.stderr.starts_with("denied_by_policy"), "{user_only:?}: {}", denied.stderr);
+    }
 
     let set = app.human_json(&["settings", "set", "tabs.sleep_after_minutes", "30"]);
     assert_eq!(set["value"], json!(30));
     assert_eq!(set["previous"], json!(15));
     assert_eq!(app.agent_json(&["settings", "get", "tabs.sleep_after_minutes"])["value"], json!(30));
     let (ok, text) = app.human(&["settings", "set", "tabs.sleep_after_minutes", "soon"]);
+    assert!(!ok, "{text}");
+
+    assert_eq!(app.agent_json(&["settings", "get", "appearance.motion"])["value"], json!("system"));
+    assert_eq!(app.human_json(&["settings", "set", "appearance.motion", "off"])["value"], json!("off"));
+    let (ok, text) = app.human(&["settings", "set", "appearance.motion", "fast"]);
     assert!(!ok, "{text}");
 
     let started = Instant::now();

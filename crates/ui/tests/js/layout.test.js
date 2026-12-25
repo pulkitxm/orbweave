@@ -99,4 +99,22 @@
     eq(L.rowAt(tops, 5000), 4);
     eq(L.rowAt([0], 3), -1);
   });
+
+  test('only docking and hiding the sidebar slides the page', () => {
+    const docked = L.compute({ width: 1200, height: 800, appearance: {} });
+    const hidden = L.compute({ width: 1200, height: 800, appearance: { sidebar_hidden: true } });
+    const overlay = L.compute({ width: 1200, height: 800, appearance: { sidebar_hidden: true }, revealed: true });
+    ok(L.slides(docked, hidden));
+    ok(L.slides(hidden, docked));
+    ok(!L.slides(hidden, overlay));
+    ok(!L.slides(docked, docked));
+    ok(!L.slides(null, docked));
+  });
+
+  test('layout messages carry a whole slide duration or zero', () => {
+    const layout = L.compute({ width: 800, height: 600, appearance: {} });
+    eq(L.message(layout, false, null, 220.4).slide, 220);
+    eq(L.message(layout, false, null, 0).slide, 0);
+    eq(L.message(layout, false).slide, 0);
+  });
 })();

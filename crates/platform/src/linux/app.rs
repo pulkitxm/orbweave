@@ -141,6 +141,10 @@ impl App {
         unsafe { g_main_loop_quit(self.main_loop) };
     }
 
+    pub fn popup_menu(&mut self, _webview: WebViewId, _menu: Menu) -> bool {
+        false
+    }
+
     pub fn set_menu(&mut self, menus: Vec<Menu>) {
         self.menus = menus;
         for parts in self.windows.values_mut() {
@@ -274,6 +278,10 @@ impl App {
             entry.teardown(id);
             self.refresh(parent);
         }
+    }
+
+    pub fn slide_frame(&mut self, id: WebViewId, frame: Rect, _seconds: f64) {
+        self.set_frame(id, frame);
     }
 
     pub fn set_frame(&mut self, id: WebViewId, frame: Rect) {

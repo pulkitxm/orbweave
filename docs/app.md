@@ -229,14 +229,14 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 
 | Slice | Commands |
 |---|---|
-| browse | 82 |
+| browse | 89 |
 | data | 41 |
 | surfaces | 30 |
-| page | 71 |
-| env | 41 |
-| total | 265 |
+| page | 74 |
+| env | 44 |
+| total | 278 |
 
-### browse (82 commands)
+### browse (89 commands)
 
 | Registry id | Permission | CLI | MCP tool | Profile | Source |
 |---|---|---|---|---|---|
@@ -247,6 +247,7 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `boost.off` | Admin | `orbweave boost off` | `boost_off` | full | command-bar |
 | `boost.on` | Admin | `orbweave boost on` | `boost_on` | full | command-bar |
 | `boosts.list` | Read | `orbweave boosts list` | `boosts_list` | full | command-bar |
+| `clipboard.copy` | Admin | `orbweave clipboard copy` | `clipboard_copy` | full | shortcuts |
 | `download.open` | Admin | `orbweave download open` | `download_open` | full | downloads-history |
 | `download.retry` | Manage | `orbweave download retry` | `download_retry` | full | downloads-history |
 | `download.reveal` | Manage | `orbweave download reveal` | `download_reveal` | full | downloads-history |
@@ -281,6 +282,11 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `peek.close` | Manage | `orbweave peek close` | `peek_close` | full | split-view |
 | `peek.expand` | Manage | `orbweave peek expand` | `peek_expand` | full | split-view |
 | `permission.respond` | Admin | `orbweave permission respond` | `permission_respond` | full | privacy |
+| `reading.add` | Manage | `orbweave reading add` | `reading_add` | full | downloads-history |
+| `reading.list` | Read | `orbweave reading list` | `reading_list` | full | downloads-history |
+| `reading.mark` | Manage | `orbweave reading mark` | `reading_mark` | full | downloads-history |
+| `reading.remove` | Manage | `orbweave reading remove` | `reading_remove` | full | downloads-history |
+| `reading.show` | Manage | `orbweave reading show` | `reading_show` | full | downloads-history |
 | `settings.show` | Manage | `orbweave settings show` | `settings_show` | full | shortcuts |
 | `shortcuts.list` | Read | `orbweave shortcuts list` | `shortcuts_list` | full | shortcuts |
 | `shortcuts.reset` | Admin | `orbweave shortcuts reset` | `shortcuts_reset` | full | shortcuts |
@@ -305,6 +311,7 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `tab.pin` | Manage | `orbweave tab pin` | `tab_pin` | full | shortcuts |
 | `tab.previous` | Manage | `orbweave tab previous` | `tab_previous` | full | shortcuts |
 | `tab.print` | Sensitive | `orbweave tab print` | `tab_print` | full | shortcuts |
+| `tab.reader` | Interact | `orbweave tab reader` | `tab_reader` | full | shortcuts |
 | `tab.reopen` | Manage | `orbweave tab reopen` | `tab_reopen` | full | shortcuts |
 | `tab.reset` | Manage | `orbweave tab reset` | `tab_reset` | full | shortcuts |
 | `tab.save` | Sensitive | `orbweave tab save` | `tab_save` | full | shortcuts |
@@ -347,8 +354,8 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `import.list` | Read | `orbweave import list` | `import_list` | full | import |
 | `import.safari` | Admin | `orbweave import safari` | `import_safari` | full | import |
 | `settings.get` | Read | `orbweave settings get` | `settings_get` | full | tab-lifecycle |
-| `settings.reset` | Admin | `orbweave settings reset` | `settings_reset` | full | tab-lifecycle |
-| `settings.set` | Admin | `orbweave settings set` | `settings_set` | full | tab-lifecycle |
+| `settings.reset` | Sensitive | `orbweave settings reset` | `settings_reset` | full | tab-lifecycle |
+| `settings.set` | Sensitive | `orbweave settings set` | `settings_set` | full | tab-lifecycle |
 | `site.data.clear` | Sensitive | `orbweave site data clear` | `site_data_clear` | storage | tools L P2 |
 | `site.permissions` | Read | `orbweave site permissions` | `site_permissions` | full | privacy |
 | `site.permissions.reset` | Admin | `orbweave site permissions reset` | `site_permissions_reset` | full | privacy |
@@ -404,7 +411,7 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `tools.enable` | Read | `orbweave tools enable` | `tools_enable` | core | tools X P1 |
 | `wait.resume` | Read | `orbweave wait resume` | `wait_resume` | full | tools T P1 |
 
-### page (71 commands)
+### page (74 commands)
 
 | Registry id | Permission | CLI | MCP tool | Profile | Source |
 |---|---|---|---|---|---|
@@ -439,9 +446,12 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `html` | Read | `orbweave html` | `html` | dev | tools C P1 |
 | `http.auth` | Sensitive | `orbweave http auth` | `http_auth` | vault | tools G P1 |
 | `init.script` | Sensitive | `orbweave init script` | `init_script` | dev | tools W P2 |
+| `keyboard.type` | Interact | `orbweave keyboard type` | `keyboard_type` | full | terminal |
 | `links` | Read | `orbweave links` | `links` | full | tools C P1 |
 | `map` | Navigate | `orbweave map` | `map` | full | tools N P2 |
 | `markdown` | Read | `orbweave markdown` | `markdown` | full | tools C P0 |
+| `mouse.click` | Interact | `orbweave mouse click` | `mouse_click` | full | terminal |
+| `mouse.wheel` | Interact | `orbweave mouse wheel` | `mouse_wheel` | full | terminal |
 | `navigate` | Navigate | `orbweave navigate` | `navigate` | core | tools B P0 |
 | `page.info` | Read | `orbweave page info` | `page_info` | full | tools C P0 |
 | `parallel` | Navigate | `orbweave parallel` | `parallel` | core | tools N P0 |
@@ -480,7 +490,7 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `wait.any` | Read | `orbweave wait any` | `wait_any` | full | tools H P1 |
 | `wait.for` | Read | `orbweave wait for` | `wait_for` | core | tools H P0 |
 
-### env (41 commands)
+### env (44 commands)
 
 | Registry id | Permission | CLI | MCP tool | Profile | Source |
 |---|---|---|---|---|---|
@@ -514,6 +524,9 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `record.stop` | Read | `orbweave record stop` | `record_stop` | recording | tools O P1 |
 | `route` | Manage | `orbweave route` | `route` | network | tools I P2 |
 | `session.fork` | Sensitive | `orbweave session fork` | `session_fork` | storage | tools A P1 |
+| `shields.site` | Sensitive | `orbweave shields site` | `shields_site` | full | privacy |
+| `shields.status` | Read | `orbweave shields status` | `shields_status` | full | privacy |
+| `shields.update` | Manage | `orbweave shields update` | `shields_update` | full | privacy |
 | `storage.get` | Sensitive | `orbweave storage get` | `storage_get` | storage | tools L P1 |
 | `storage.set` | Sensitive | `orbweave storage set` | `storage_set` | storage | tools L P1 |
 | `storage.state.export` | Sensitive | `orbweave storage state export` | `storage_state_export` | storage | tools A P1 |

@@ -1,10 +1,10 @@
 title: Restore from a backup
 description: Restore the whole orbweave browser or a single Space from a folder, cloud drive or GitHub, with staging, validation, undo, and notes on new machines and other OSes.
-status: planned
+status: shipped
 ---
 <p>A restore takes a <a href="/docs/backups/">backup bundle</a> from any target and brings back either the whole browser or one Space. orbweave stages and validates the bundle before it changes anything, and takes a pre-restore backup first, so every restore can be undone.</p>
 
-<div class="callout"><p>Restore is planned for the first release and is not available yet. This page describes the intended behavior.</p></div>
+<div class="callout"><p>Restore ships in the current early release and was checked end to end on macOS, restoring into a fresh data directory.</p></div>
 
 <h2>Whole browser or one Space</h2>
 <table>
@@ -73,7 +73,7 @@ ok restore work from b_20261224T0300Z (undo: orbweave backup restore b_20261224T
 
 <h2>Moving to a new machine</h2>
 <ol class="steps">
-<li>Install orbweave on the new machine (packages ship with the first release; see <a href="/docs/install/">install</a>).</li>
+<li>Install orbweave on the new machine (see <a href="/docs/install/">install</a>).</li>
 <li>Make the target reachable: sign in to your cloud provider and let it sync the <code>orbweave</code> folder, run <code>gh auth login</code> for GitHub, or copy a bundle file over.</li>
 <li>Add the target: <code>orbweave backup target add icloud</code>, or <code>orbweave backup target add github --repo ada/orbweave-backup</code>.</li>
 <li>Run <code>orbweave backup list --all-devices</code> and choose the old machine's newest bundle.</li>

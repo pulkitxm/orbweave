@@ -37,5 +37,25 @@
     return { '--space-color': toHex(base) };
   }
 
-  root.OrbTheme = { parseHex, toHex, mix, luminance, safeColor, themeVars };
+  function motion(setting, osReduces) {
+    if (setting === 'full') return 'full';
+    if (setting === 'reduced') return 'reduce';
+    if (setting === 'off') return 'off';
+    return osReduces ? 'reduce' : 'full';
+  }
+
+  function watchMotion(doc, current) {
+    const query = root.matchMedia ? root.matchMedia('(prefers-reduced-motion: reduce)') : null;
+    const apply = () => {
+      doc.documentElement.dataset.motion = motion(current(), !!(query && query.matches));
+    };
+    if (query && query.addEventListener) query.addEventListener('change', apply);
+    return apply;
+  }
+
+  function animates(doc) {
+    return doc.documentElement.dataset.motion !== 'reduce' && doc.documentElement.dataset.motion !== 'off';
+  }
+
+  root.OrbTheme = { parseHex, toHex, mix, luminance, safeColor, themeVars, motion, watchMotion, animates };
 })(globalThis);

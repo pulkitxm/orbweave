@@ -8,15 +8,15 @@ A tiny, agent-first browser with Spaces, built in Rust on the OS web engine.
 
 | Platform | Command |
 |---|---|
-| macOS, Linux | `brew install pulkitxm/tap/orbweave` |
+| macOS | `brew install --cask pulkitxm/tap/orbweave` |
 | macOS, Linux | `curl -LsSf https://orbweave.pulkit.page/install.sh \| sh` |
-| Windows | `winget install Pulkitxm.Orbweave` |
+| Windows | `scoop bucket add pulkitxm https://github.com/pulkitxm/scoop-bucket; scoop install orbweave` |
 | Windows | `powershell -c "irm https://orbweave.pulkit.page/install.ps1 \| iex"` |
-| Node | `npm i -g @pulkitxm/orbweave` |
-| Python | `uvx orbweave` |
 | Rust | `cargo install orbweave --locked` |
+| Linux | `sudo snap install orbweave` |
+| Docker | `docker run --rm ghcr.io/pulkitxm/orbweave --headless` |
 
-Packages are published with the first release.
+More channels and the release files: [install docs](https://orbweave.pulkit.page/docs/install/) and [GitHub Releases](https://github.com/pulkitxm/orbweave/releases).
 
 ## Features
 
@@ -26,6 +26,7 @@ Packages are published with the first release.
 - **Agent-first:** every action is available through the CLI, MCP and skills.
 - **Background agents:** agents work in hidden tabs with your logged-in sessions, in parallel.
 - **Sign-in vault:** passwords and 2FA codes in the OS keychain, filled without exposing them.
+- **Terminal mode:** `orbweave term` browses inside the terminal, over SSH too.
 - **Demo recording:** record tabs to video with cursor, clicks and captions.
 - **Backups:** encrypted, scheduled backups to a folder, iCloud Drive, other cloud folders or GitHub.
 

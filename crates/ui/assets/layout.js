@@ -93,14 +93,21 @@
     return out;
   }
 
-  function message(layout, overlay, peek) {
+  function message(layout, overlay, peek, slide) {
     return {
       type: 'layout',
       content: Object.assign({}, layout.content),
       sidebar: layout.mode !== 'hidden',
       overlay: !!overlay || layout.mode === 'overlay',
       peek: peek ? Object.assign({}, peek) : null,
+      slide: slide > 0 ? Math.round(slide) : 0,
     };
+  }
+
+  function slides(before, after) {
+    if (!before || !after || before.mode === after.mode) return false;
+    const docking = (mode) => mode === 'docked' || mode === 'hidden';
+    return docking(before.mode) && docking(after.mode);
   }
 
   function sameRect(a, b) {
@@ -149,6 +156,7 @@
     panes,
     message,
     sameMessage,
+    slides,
     offsets,
     rowAt,
   };

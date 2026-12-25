@@ -5,6 +5,7 @@ macro_rules! ex {
 }
 
 pub mod bookmarks;
+pub mod context;
 pub mod downloads;
 pub mod engines;
 pub mod find;
@@ -13,6 +14,8 @@ pub mod lifecycle;
 pub mod navigation;
 pub mod palette;
 pub mod prompts;
+pub mod reader;
+pub mod reading;
 pub mod shortcuts;
 pub mod split;
 pub mod tabs;
@@ -35,6 +38,7 @@ pub struct State {
     pub find: find::Finds,
     pub lifecycle: lifecycle::Lifecycle,
     pub bindings: Vec<shortcuts::Binding>,
+    pub context: context::Open,
 }
 
 pub fn groups() -> Vec<Group> {
@@ -42,10 +46,14 @@ pub fn groups() -> Vec<Group> {
         Group { name: "window", title: "Windows and chrome", summary: "Windows, the sidebar, the command bar and settings" },
         Group { name: "split", title: "Split view and peek", summary: "Show tabs side by side or in a floating peek" },
         Group { name: "lifecycle", title: "Sleep and archive", summary: "Sleep, wake, archive and restore tabs" },
-        Group { name: "library", title: "History and downloads", summary: "Search history and manage downloads" },
+        Group {
+            name: "library",
+            title: "History, downloads and reading list",
+            summary: "Search history, manage downloads and save pages for later",
+        },
         Group { name: "bookmarks", title: "Favorites and folders", summary: "Favorites, sidebar folders and agent task groups" },
         Group { name: "engines", title: "Search engines and Boosts", summary: "Search keywords and per-site tweaks" },
-        Group { name: "view", title: "Find and zoom", summary: "Find in page and page zoom" },
+        Group { name: "view", title: "Find, zoom and reader", summary: "Find in page, page zoom and the reader view" },
         Group { name: "shortcuts", title: "Keyboard shortcuts", summary: "List and change keyboard shortcuts" },
     ]
 }
@@ -57,7 +65,9 @@ pub fn commands() -> Vec<Command> {
     all.extend(navigation::commands());
     all.extend(zoom::commands());
     all.extend(find::commands());
+    all.extend(reader::commands());
     all.extend(history::commands());
+    all.extend(reading::commands());
     all.extend(bookmarks::commands());
     all.extend(engines::commands());
     all.extend(window::commands());
@@ -82,7 +92,11 @@ pub fn on_start(browser: &mut Browser, app: &mut App) {
 
 pub fn on_event(browser: &mut Browser, app: &mut App, event: &Event) {
     match event {
-        Event::MenuCommand(id) => shortcuts::run_menu(browser, app, *id),
+        Event::MenuCommand(id) => {
+            if !context::run(browser, app, *id) {
+                shortcuts::run_menu(browser, app, *id);
+            }
+        }
         Event::WindowFocusChanged { window, focused } => {
             if *focused {
                 browser.windows.focused = Some(*window);

@@ -192,7 +192,8 @@
     el.urlInput = h('input', { class: 'url-input', type: 'text', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Address' });
     el.urlProgress = h('span', { class: 'url-progress', 'aria-hidden': 'true' });
     el.urlSecurity = h('span', { class: 'url-security' });
-    el.url = h('div', { class: 'url-pill' }, [el.urlIcon, el.urlSecurity, el.urlInput, el.urlProgress]);
+    el.shields = iconButton('shield', 'Shields', openShields, { props: { class: 'icon-btn url-shields' } });
+    el.url = h('div', { class: 'url-pill' }, [el.urlIcon, el.urlSecurity, el.urlInput, el.shields, el.urlProgress]);
     el.prompts = h('div', { class: 'prompts', 'aria-live': 'polite' });
     el.favorites = h('div', { class: 'favorites', role: 'list', 'aria-label': 'Favorites' });
     el.tree = h('div', { class: 'tree', role: 'tree', 'aria-label': 'Tabs' });
@@ -312,12 +313,14 @@
     relayout();
   }
 
+  const applyMotion = Theme.watchMotion(doc, () => appearance().motion);
+
   function applyTheme() {
     const s = space();
     const vars = Theme.themeVars(s && s.theme);
     for (const key of Object.keys(vars)) el.app.style.setProperty(key, vars[key]);
     el.app.dataset.platform = isMac() ? 'macos' : 'other';
-    el.app.dataset.motion = appearance().reduce_motion ? 'reduce' : 'full';
+    applyMotion();
   }
 
   function renderToolbar() {
@@ -348,11 +351,46 @@
     el.urlIcon.setAttribute('aria-label', insecure ? 'Not secure' : /^https:/i.test(url) ? 'Secure connection' : 'Page');
     el.urlSecurity.textContent = insecure ? 'Not secure' : '';
     el.urlSecurity.hidden = !insecure;
+    const site = Format.siteKey(url);
+    el.shields.hidden = !site;
+    el.shields.dataset.state = shieldsUp(site) ? 'up' : 'down';
+    el.shields.setAttribute('aria-label', (shieldsUp(site) ? 'Shields up on ' : 'Shields down on ') + site);
     if (!ui.urlEditing) el.urlInput.value = url ? Format.hostOf(url) : '';
     el.urlInput.placeholder = 'Search or enter address';
     const progress = tab && tab.loading ? Math.max(0.08, tab.progress || 0) : 0;
     el.urlProgress.style.transform = 'scaleX(' + progress + ')';
     el.urlProgress.dataset.active = tab && tab.loading ? 'true' : 'false';
+  }
+
+  function shieldsUp(site) {
+    const privacy = settings().privacy || {};
+    return privacy.block_trackers !== false && !(privacy.shields_off || []).includes(site);
+  }
+
+  function openShields(event) {
+    const tab = activeTab();
+    const site = Format.siteKey((tab && tab.url) || '');
+    if (!site) return;
+    const up = shieldsUp(site);
+    const blocking = (settings().privacy || {}).block_trackers !== false;
+    const rect = el.shields.getBoundingClientRect();
+    openMenu(
+      rect.left,
+      rect.bottom + 4,
+      [
+        {
+          label: up ? 'Shields up on ' + site : 'Shields down on ' + site,
+          icon: 'shield',
+          checked: up,
+          disabled: !blocking,
+          run: () => run('shields.site', { site, state: up ? 'down' : 'up' }).then(() => fire('history.nav', { tab: tab.id, action: 'reload' })).catch(() => {}),
+        },
+        blocking ? null : { label: 'Tracker blocking is off in settings', icon: 'warning', disabled: true, run: () => {} },
+        null,
+        { label: 'Privacy settings', icon: 'gear', run: () => fire('settings.show', { section: 'privacy' }) },
+      ],
+      event && event.currentTarget,
+    );
   }
 
   function beginUrlEdit() {
@@ -1306,6 +1344,13 @@
     );
   }
 
+  function slideMs() {
+    if (!Theme.animates(doc)) return 0;
+    const value = root.getComputedStyle(el.app).getPropertyValue('--dur-chrome-exit').trim();
+    const ms = value.endsWith('ms') ? parseFloat(value) : value.endsWith('s') ? parseFloat(value) * 1000 : 0;
+    return Number.isFinite(ms) ? ms : 0;
+  }
+
   function relayout() {
     if (!ui.state) return;
     const quick = ui.kind === 'quick';
@@ -1313,6 +1358,7 @@
     const foot = ui.toasts.length ? FOOT_LANE : 0;
     const look = quick ? Object.assign({}, appearance(), { sidebar_hidden: true }) : appearance();
     const layout = Layout.compute({ width: ui.viewport.width, height: ui.viewport.height, appearance: look, revealed: ui.revealed && !quick, sidebarWidth: ui.localWidth, lane, foot });
+    const slide = Layout.slides(ui.layout, layout) ? slideMs() : 0;
     ui.layout = layout;
     const style = el.app.style;
     const c = layout.content;
@@ -1336,7 +1382,7 @@
     }
     const overlay = ui.palette.open || !!(ui.menu && ui.menu.overlay);
     el.backdrop.hidden = !((info && info.mode === 'panel') || ui.palette.open || layout.mode === 'overlay');
-    const message = Layout.message(layout, overlay, peek);
+    const message = Layout.message(layout, overlay, peek, slide);
     if (!Layout.sameMessage(message, ui.sent)) {
       ui.sent = message;
       bridge.send(message);

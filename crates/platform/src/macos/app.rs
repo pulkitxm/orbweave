@@ -10,7 +10,7 @@ use objc2_app_kit::{
     NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSPasteboard, NSPasteboardTypeString, NSView, NSWindowOrderingMode,
     NSWindowStyleMask, NSWorkspace,
 };
-use objc2_foundation::{NSArray, NSError, NSProcessInfo, NSURL, NSUUID};
+use objc2_foundation::{NSArray, NSError, NSProcessInfo, NSRect, NSSize, NSURL, NSUUID};
 use objc2_web_kit::{WKContentWorld, WKMediaPlaybackState, WKWebsiteDataStore};
 
 use super::capture;
@@ -135,6 +135,16 @@ impl App {
         menu::install(self.mtm, &menus, &self.menu_target);
     }
 
+    pub fn popup_menu(&mut self, webview: WebViewId, menu: Menu) -> bool {
+        let Some(view) = self.webviews.get(&webview).map(|entry| entry.view.clone()) else {
+            return false;
+        };
+        let target = self.menu_target.clone();
+        let mtm = self.mtm;
+        dispatch::after(mtm, std::time::Duration::ZERO, move || menu::popup(mtm, &menu, &target, &view));
+        true
+    }
+
     pub fn create_window(&mut self, options: WindowOptions) -> WindowId {
         let id = WindowId(self.allocate());
         let parts = window::build_window(self.mtm, id, &options);
@@ -256,8 +266,61 @@ impl App {
     }
 
     pub fn set_frame(&mut self, id: WebViewId, frame: Rect) {
-        if let Some(entry) = self.webviews.get(&id) {
-            entry.view.setFrame(view_rect(frame));
+        if let Some(entry) = self.webviews.get_mut(&id) {
+            let target = view_rect(frame);
+            if entry.motion.get() & 1 == 1 && entry.slide_target.is_some_and(|slide| same_rect(slide, target)) {
+                return;
+            }
+            entry.motion.set((entry.motion.get() + 2) & !1);
+            entry.slide_target = None;
+            entry.view.setFrame(target);
+        }
+    }
+
+    pub fn slide_frame(&mut self, id: WebViewId, frame: Rect, seconds: f64) {
+        let target = view_rect(frame);
+        let Some(current) = self.webviews.get(&id).map(|entry| entry.view.frame()) else {
+            return;
+        };
+        if seconds <= 0.0 || (current.origin.x == target.origin.x && current.origin.y == target.origin.y) {
+            self.set_frame(id, frame);
+            return;
+        }
+        let Some(entry) = self.webviews.get_mut(&id) else {
+            return;
+        };
+        if entry.motion.get() & 1 == 1 && entry.slide_target.is_some_and(|slide| same_rect(slide, target)) {
+            return;
+        }
+        let generation = (entry.motion.get() + 2) | 1;
+        entry.motion.set(generation);
+        entry.slide_target = Some(target);
+        let grows = target.size.width >= current.size.width;
+        let width = if grows { target.size.width } else { current.size.width };
+        entry.view.setFrame(NSRect::new(current.origin, NSSize::new(width, target.size.height)));
+        let view = entry.view.clone();
+        let motion = entry.motion.clone();
+        let origin = target.origin;
+        let group = RcBlock::new(move |context: *mut AnyObject| unsafe {
+            let _: () = msg_send![context, setDuration: seconds];
+            let timing: *mut AnyObject = objc2::runtime::MessageReceiver::send_message(
+                objc2::class!(CAMediaTimingFunction),
+                sel!(functionWithControlPoints::::),
+                (SLIDE_CURVE[0], SLIDE_CURVE[1], SLIDE_CURVE[2], SLIDE_CURVE[3]),
+            );
+            let _: () = msg_send![context, setTimingFunction: timing];
+            let animator: *mut AnyObject = msg_send![&*view, animator];
+            let _: () = msg_send![animator, setFrameOrigin: origin];
+        });
+        let settle = entry.view.clone();
+        let done = RcBlock::new(move || {
+            if motion.get() == generation {
+                settle.setFrame(target);
+                motion.set(generation & !1);
+            }
+        });
+        unsafe {
+            let _: () = msg_send![objc2::class!(NSAnimationContext), runAnimationGroup: &*group, completionHandler: &*done];
         }
     }
 
@@ -544,4 +607,10 @@ fn schedule_audio_poll(mtm: MainThreadMarker) {
         runtime::schedule(App::poll_audio);
         schedule_audio_poll(mtm);
     });
+}
+
+const SLIDE_CURVE: [f32; 4] = [0.23, 1.0, 0.32, 1.0];
+
+fn same_rect(a: NSRect, b: NSRect) -> bool {
+    a.origin.x == b.origin.x && a.origin.y == b.origin.y && a.size.width == b.size.width && a.size.height == b.size.height
 }

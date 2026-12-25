@@ -40,7 +40,7 @@ pub fn commands() -> Vec<Command> {
                 id: "settings.set",
                 title: "Change setting",
                 summary: "Change one setting by its dotted name",
-                when_to_use: "Use from your own terminal or the settings page; settings are for the user only",
+                when_to_use: "Use to change how the browser behaves; agents need the user's approval, and the agents, backup, page and env sections are for the user only",
                 group: "settings",
                 cli: &["settings", "set"],
                 positionals: &["key", "value"],
@@ -53,7 +53,7 @@ pub fn commands() -> Vec<Command> {
                     Field::required("value", "Its new value", Shape::Any),
                     Field::required("previous", "Its value before", Shape::Any),
                 ]),
-                permission: Permission::Admin,
+                permission: Permission::Sensitive,
                 effects: Effects { idempotent: true, ..Effects::WRITE },
                 examples: &[
                     Example {
@@ -86,7 +86,7 @@ pub fn commands() -> Vec<Command> {
                     Field::required("key", "The setting reset, empty for all settings", Shape::string()),
                     Field::required("value", "The default value now in place", Shape::Any),
                 ]),
-                permission: Permission::Admin,
+                permission: Permission::Sensitive,
                 effects: Effects { idempotent: true, destructive: true, ..Effects::WRITE },
                 examples: &[
                     Example { summary: "Reset the tab settings", args: r#"{"key":"tabs"}"#, cli: "settings reset tabs" },
@@ -101,6 +101,21 @@ pub fn commands() -> Vec<Command> {
             if key.is_empty() { "ok settings reset".to_owned() } else { format!("ok {key} reset") }
         }),
     ]
+}
+
+const USER_ONLY: &[&str] = &["agents", "backup", "page", "env"];
+
+pub fn agent_refusal(id: &str, args: &Value) -> Option<CommandError> {
+    if id != "settings.set" && id != "settings.reset" {
+        return None;
+    }
+    let key = text(args, "key").unwrap_or_default();
+    let section = key.split('.').next().unwrap_or_default();
+    if key.is_empty() || USER_ONLY.contains(&section) {
+        let what = if key.is_empty() { "every setting".to_owned() } else { format!("the {section} settings") };
+        return Some(CommandError::denied(format!("{what} can only be changed by the user")).with_hint("ask_human"));
+    }
+    None
 }
 
 fn pointer(key: &str) -> String {
@@ -199,12 +214,35 @@ fn get(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
 }
 
 fn applied(ctx: &mut Ctx<'_>, settings: Settings) {
+    let menu_changed = ctx.browser.settings.general.system_context_menu != settings.general.system_context_menu;
     let backup_changed = ctx.browser.settings.backup != settings.backup;
+    let (old, new) = (&ctx.browser.settings.privacy, &settings.privacy);
+    let shields_changed = old.block_trackers != new.block_trackers || old.filter_lists != new.filter_lists;
+    let shields_scope = shields_changed || old.cosmetic_filtering != new.cosmetic_filtering || old.shields_off != new.shields_off;
+    let signal_changed =
+        old.global_privacy_control != new.global_privacy_control || old.fingerprint_protection != new.fingerprint_protection;
     ctx.browser.settings = settings;
+    crate::commands::env::shields::apply_privacy(ctx.browser);
     if backup_changed {
         super::schedule::reschedule(ctx.browser);
     }
+    if shields_changed {
+        crate::commands::env::shields::on_start(ctx.browser, ctx.app);
+    }
+    if shields_scope {
+        crate::commands::env::shields::refresh_all(ctx.browser, ctx.app);
+    }
+    if signal_changed {
+        for tab in ctx.browser.tabs.live_ids() {
+            crate::commands::env::push_config(ctx.browser, ctx.app, &tab);
+        }
+    }
     ctx.browser.changed();
+    if menu_changed {
+        for tab in ctx.browser.tabs.live_ids() {
+            crate::commands::env::push_config(ctx.browser, ctx.app, &tab);
+        }
+    }
 }
 
 fn set(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {

@@ -3,7 +3,7 @@ description: Every default orbweave keyboard shortcut for macOS, Windows and Lin
 ---
 <p>These are orbweave's planned default shortcuts. Each one is bound to a command in the registry, which means three things: every shortcut also works as a CLI command and an MCP tool, the command bar shows the shortcut next to each command, and you can rebind any of them.</p>
 <p>The defaults follow Arc where Arc had a convention, and the platform's own conventions everywhere else. On Windows and Linux, <kbd>Ctrl</kbd> generally takes the place of <kbd>Cmd</kbd> and <kbd>Alt</kbd> the place of <kbd>Opt</kbd>.</p>
-<div class="callout"><p>orbweave is in development and nothing is released; these bindings are the design and may change.</p></div>
+<div class="callout"><p>These bindings are in the current early release and may change between releases.</p></div>
 
 <h2>Tabs</h2>
 <table>
@@ -51,6 +51,7 @@ description: Every default orbweave keyboard shortcut for macOS, Windows and Lin
 <tr><td>Print</td><td><kbd>Cmd+P</kbd></td><td><kbd>Ctrl+P</kbd></td><td><code>tab.print</code></td></tr>
 <tr><td>Save page</td><td><kbd>Cmd+Shift+S</kbd></td><td><kbd>Ctrl+Shift+S</kbd></td><td><code>tab.save</code></td></tr>
 <tr><td>History</td><td><kbd>Cmd+Y</kbd></td><td><kbd>Ctrl+H</kbd></td><td><code>history.show</code></td></tr>
+<tr><td>Add to reading list</td><td><kbd>Cmd+Shift+D</kbd></td><td><kbd>Ctrl+Shift+D</kbd></td><td><code>reading.add</code></td></tr>
 <tr><td>Downloads</td><td><kbd>Cmd+Shift+J</kbd></td><td><kbd>Ctrl+J</kbd></td><td><code>downloads.show</code></td></tr>
 <tr><td>Fullscreen</td><td><kbd>Cmd+Ctrl+F</kbd></td><td><kbd>F11</kbd></td><td><code>window.fullscreen</code></td></tr>
 </tbody>
@@ -83,7 +84,7 @@ description: Every default orbweave keyboard shortcut for macOS, Windows and Lin
 </tbody>
 </table>
 
-<h2>Find and zoom</h2>
+<h2>Find, zoom and reader</h2>
 <table>
 <thead><tr><th>Action</th><th>macOS</th><th>Windows and Linux</th><th>Command</th></tr></thead>
 <tbody>
@@ -93,9 +94,10 @@ description: Every default orbweave keyboard shortcut for macOS, Windows and Lin
 <tr><td>Zoom in</td><td><kbd>Cmd+=</kbd></td><td><kbd>Ctrl+=</kbd></td><td><code>zoom.in</code></td></tr>
 <tr><td>Zoom out</td><td><kbd>Cmd+-</kbd></td><td><kbd>Ctrl+-</kbd></td><td><code>zoom.out</code></td></tr>
 <tr><td>Actual size</td><td><kbd>Cmd+0</kbd></td><td><kbd>Ctrl+0</kbd></td><td><code>zoom.reset</code></td></tr>
+<tr><td>Reader view</td><td><kbd>Cmd+Opt+R</kbd></td><td><kbd>Ctrl+Alt+R</kbd></td><td><code>tab.reader</code></td></tr>
 </tbody>
 </table>
-<p>Zoom is remembered per site, per Space.</p>
+<p>Zoom is remembered per site, per Space. Reader view shows the page's article alone in a clean column; press <kbd>Esc</kbd>, the shortcut again or Exit Reader to go back to the page. It is also in the right-click menu.</p>
 
 <h2>Sidebar and window</h2>
 <table>

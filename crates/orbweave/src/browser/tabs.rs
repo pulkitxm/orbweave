@@ -22,6 +22,33 @@ pub fn page_url(name: &str) -> String {
 
 pub type LoadWaiter = Box<dyn FnOnce(&mut Browser, &mut App, Result<String, String>)>;
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Loads {
+    current: u64,
+    awaiting_start: bool,
+}
+
+impl Loads {
+    fn requested(&mut self) {
+        self.current += 1;
+        self.awaiting_start = true;
+    }
+
+    fn started(&mut self) {
+        if !std::mem::take(&mut self.awaiting_start) {
+            self.current += 1;
+        }
+    }
+
+    fn finished(&self) -> Option<u64> {
+        (!self.awaiting_start).then_some(self.current)
+    }
+
+    fn ended(&mut self) {
+        self.awaiting_start = false;
+    }
+}
+
 pub struct LiveTab {
     pub webview: WebViewId,
     pub parent: Parent,
@@ -31,6 +58,19 @@ pub struct LiveTab {
     pub can_go_back: bool,
     pub can_go_forward: bool,
     waiters: Vec<LoadWaiter>,
+    loads: Loads,
+}
+
+impl LiveTab {
+    pub fn begin_load(&mut self) {
+        self.loading = true;
+        self.loads.requested();
+    }
+
+    pub fn end_load(&mut self) {
+        self.loading = false;
+        self.loads.ended();
+    }
 }
 
 #[derive(Default)]
@@ -107,6 +147,12 @@ impl Tabs {
 
     pub fn is_live(&self, tab: &str) -> bool {
         self.live.contains_key(tab)
+    }
+
+    pub fn live_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self.live.keys().cloned().collect();
+        ids.sort();
+        ids
     }
 
     fn insert(&mut self, tab: String, live: LiveTab) {
@@ -219,6 +265,7 @@ impl Browser {
             agent: matches!(parent, Parent::Host(_)),
             user_agent: self.settings.general.user_agent.clone(),
             session,
+            https_upgrade: self.settings.privacy.https_upgrade,
         });
         if muted {
             app.set_muted(webview, true);
@@ -238,6 +285,7 @@ impl Browser {
                 can_go_back: false,
                 can_go_forward: false,
                 waiters: Vec::new(),
+                loads: Loads::default(),
             },
         );
         env::on_webview(self, app, tab, webview);
@@ -356,7 +404,7 @@ impl Browser {
         match self.tabs.webview(tab) {
             Some(webview) if !rebuild => {
                 if let Some(live) = self.tabs.live_mut(tab) {
-                    live.loading = true;
+                    live.begin_load();
                 }
                 app.load_url(webview, url);
                 true
@@ -401,7 +449,7 @@ impl Browser {
 fn settle(browser: &mut Browser, app: &mut App, tab: &str, result: Result<String, String>) {
     let waiters = match browser.tabs.live_mut(tab) {
         Some(live) => {
-            live.loading = false;
+            live.end_load();
             std::mem::take(&mut live.waiters)
         }
         None => Vec::new(),
@@ -430,6 +478,7 @@ pub fn observe(browser: &mut Browser, app: &mut App, event: &Event) {
         Event::NavigationStarted { .. } => {
             if let Some(live) = browser.tabs.live_mut(&tab) {
                 live.loading = true;
+                live.loads.started();
                 live.progress = 0.0;
             }
         }
@@ -463,6 +512,7 @@ pub fn observe(browser: &mut Browser, app: &mut App, event: &Event) {
                 live.can_go_back = back;
                 live.can_go_forward = forward;
             }
+            let load = browser.tabs.live(&tab).and_then(|live| live.loads.finished());
             let url = url.clone();
             app.eval(
                 webview,
@@ -477,7 +527,9 @@ pub fn observe(browser: &mut Browser, app: &mut App, event: &Event) {
                         }
                         browse::loaded(browser, app, &tab);
                         browser.changed();
-                        settle(browser, app, &tab, Ok(url));
+                        if load.is_some() && load == browser.tabs.live(&tab).and_then(|live| live.loads.finished()) {
+                            settle(browser, app, &tab, Ok(url));
+                        }
                     });
                 }),
             );
@@ -493,6 +545,29 @@ pub fn observe(browser: &mut Browser, app: &mut App, event: &Event) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_finish_belongs_to_the_load_that_started_last() {
+        let mut loads = Loads::default();
+        loads.started();
+        let first = loads.finished();
+        assert!(first.is_some());
+        loads.requested();
+        assert_eq!(loads.finished(), None, "the old page finished before the new load started");
+        loads.started();
+        assert_ne!(loads.finished(), first, "an answer that was late for the old page does not match");
+        let second = loads.finished();
+        loads.started();
+        assert_ne!(loads.finished(), second, "the page moved on by itself");
+    }
+
+    #[test]
+    fn a_stopped_request_does_not_swallow_the_next_finish() {
+        let mut loads = Loads::default();
+        loads.requested();
+        loads.ended();
+        assert!(loads.finished().is_some());
+    }
 
     #[test]
     fn short_numbers_are_parsed_only_from_t_and_digits() {

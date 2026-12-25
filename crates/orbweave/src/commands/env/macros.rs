@@ -607,7 +607,7 @@ fn run_step(browser: &mut Browser, app: &mut App, plan: Plan, tab: String, index
         let url = step["url"].as_str().unwrap_or_default().to_owned();
         app.load_url(webview, &url);
         if let Some(live) = browser.tabs.live_mut(&tab) {
-            live.loading = true;
+            live.begin_load();
         }
         let waited = tab.clone();
         return util::when_loaded_within(

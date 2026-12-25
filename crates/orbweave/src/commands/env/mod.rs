@@ -8,6 +8,7 @@ pub mod netlog;
 pub mod network;
 pub mod record;
 pub mod rules;
+pub mod shields;
 pub mod storage;
 pub mod trace;
 pub mod util;
@@ -88,6 +89,7 @@ pub struct State {
     pub watchers: watch::Watchers,
     pub configured: HashSet<WebViewId>,
     pub forks: HashMap<String, String>,
+    pub shields: shields::Shields,
 }
 
 impl Default for State {
@@ -106,6 +108,7 @@ impl Default for State {
             watchers: watch::Watchers::default(),
             configured: HashSet::new(),
             forks: HashMap::new(),
+            shields: shields::Shields::default(),
         }
     }
 }
@@ -139,6 +142,7 @@ pub fn commands() -> Vec<Command> {
     all.extend(trace::commands());
     all.extend(macros::commands());
     all.extend(watch::commands());
+    all.extend(shields::commands());
     all
 }
 
@@ -188,6 +192,11 @@ pub fn captures_inputs(browser: &Browser, tab: &str) -> bool {
         || browser.env.recordings.items.values().any(|recording| recording.tab == tab && !recording.stopping)
 }
 
+fn page_menu(browser: &Browser, tab: &str) -> bool {
+    crate::commands::browse::context::enabled(browser)
+        && browser.state.find_tab(tab).is_some_and(|(_, entry)| entry.owner.is_none() && !entry.background)
+}
+
 fn page_settings(browser: &Browser, tab: &str) -> Value {
     browser.env.configs.get(tab).cloned().unwrap_or_default().page_value()
 }
@@ -197,7 +206,7 @@ pub fn user_scripts(browser: &Browser, tab: &str) -> Vec<UserScript> {
     vec![
         UserScript { source: js::page_script(channel, &page_settings(browser, tab)), world: World::Page, all_frames: true },
         UserScript {
-            source: js::agent_script(channel, AGENT_HANDLER, captures_inputs(browser, tab)),
+            source: js::agent_script(channel, AGENT_HANDLER, captures_inputs(browser, tab), page_menu(browser, tab)),
             world: World::Agent,
             all_frames: true,
         },
@@ -212,6 +221,7 @@ pub fn tab_scripts(browser: &Browser, tab: &str) -> Vec<UserScript> {
     let mut scripts = crate::commands::page::user_scripts(browser, tab);
     scripts.extend(user_scripts(browser, tab));
     scripts.extend(crate::commands::browse::engines::boost_scripts(&browser.settings));
+    scripts.extend(shields::page_scripts(&browser.settings));
     scripts
 }
 
@@ -220,7 +230,7 @@ pub fn push_config(browser: &mut Browser, app: &mut App, tab: &str) {
         return;
     };
     app.env_replace_scripts(webview, tab_scripts(browser, tab));
-    let live = js::live_script(&browser.env.channel, captures_inputs(browser, tab), &page_settings(browser, tab));
+    let live = js::live_script(&browser.env.channel, captures_inputs(browser, tab), page_menu(browser, tab), &page_settings(browser, tab));
     util::eval(app, webview, World::Agent, &live, Box::new(|_, _, _| {}));
 }
 
@@ -247,6 +257,7 @@ pub fn on_webview(browser: &mut Browser, app: &mut App, tab: &str, webview: WebV
 
 pub fn on_start(browser: &mut Browser, app: &mut App) {
     watch::on_start(browser, app);
+    shields::on_start(browser, app);
 }
 
 fn on_message(browser: &mut Browser, app: &mut App, webview: WebViewId, json: &str) {
@@ -267,6 +278,7 @@ fn on_message(browser: &mut Browser, app: &mut App, webview: WebViewId, json: &s
             record::on_input(browser, app, &tab, &record);
             macros::on_input(browser, &tab, &record);
         }
+        Some("menu") => crate::commands::browse::context::open(browser, app, &tab, webview, &record),
         Some("req" | "res" | "fail" | "body" | "ws" | "timing") => {
             let space = util::space_of_tab(browser, &tab).unwrap_or_default();
             browser.env.netlog.record(&tab, &space, &record);
@@ -288,6 +300,11 @@ pub fn on_event(browser: &mut Browser, app: &mut App, event: &Event) {
             if let Some(tab) = browser.tabs.tab_of(*webview).map(str::to_owned) {
                 record::on_navigation(browser, &tab, url);
                 macros::on_navigation(browser, &tab, url);
+            }
+        }
+        Event::NavigationCommitted { webview, url } => {
+            if let Some(tab) = browser.tabs.tab_of(*webview).map(str::to_owned) {
+                shields::on_navigation(browser, app, &tab, url);
             }
         }
         _ => {}
@@ -352,6 +369,9 @@ mod tests {
             ("route", Permission::Manage),
             ("session.fork", Permission::Sensitive),
             ("storage.get", Permission::Sensitive),
+            ("shields.site", Permission::Sensitive),
+            ("shields.status", Permission::Read),
+            ("shields.update", Permission::Manage),
             ("storage.set", Permission::Sensitive),
             ("storage.state.export", Permission::Sensitive),
             ("storage.state.import", Permission::Sensitive),
