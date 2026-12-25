@@ -30,7 +30,7 @@ status: building
 <li>a username and password,</li>
 <li>a TOTP seed for two-factor codes (the six-digit codes from an authenticator app),</li>
 <li>custom secret fields, such as an API token a site asks you to paste,</li>
-<li>later, an agent passkey you create on purpose (see <a href="#passkeys">passkeys</a>).</li>
+<li>agent passkeys, which an agent registers with your approval (see <a href="#passkeys">passkeys</a>).</li>
 </ul>
 <p>Metadata such as the origin, username and "has a 2FA seed" is kept so the sidebar and <code>vault_list</code> can show entries without unlocking anything. Secrets never leave the OS keystore except to be filled into a page.</p>
 
@@ -163,9 +163,9 @@ logged_in github.com as ada@example.com (totp filled)</code></pre>
 <ul>
 <li><strong>macOS.</strong> Platform passkeys in a third-party browser need a browser passkey entitlement from Apple. Where the engine and that entitlement allow it, the system sheet appears for you. Your passkeys stay in iCloud Keychain or Passwords, not in the orbweave vault.</li>
 <li><strong>Windows.</strong> Passkey requests go to the OS authenticator through the engine. They stay in Windows Hello or your security key.</li>
-<li><strong>Linux.</strong> WebKitGTK does not support WebAuthn yet, so neither passkeys nor hardware security keys work on Linux. Use a password plus TOTP.</li>
+<li><strong>Linux.</strong> WebKitGTK does not support WebAuthn yet, so neither your own passkeys nor hardware security keys work on Linux. Use a password plus TOTP.</li>
 </ul>
-<p>When an agent meets a passkey prompt, it gets <code>needs_human</code> and hands the tab to you. A later release may add <em>agent passkeys</em>: a software authenticator whose keys live in the vault, created by you for agent use on sites that accept software authenticators. It is not part of the first release.</p>
+<p>When an agent meets a passkey prompt, it gets <code>needs_human</code> and hands the tab to you. An agent can also register <em>agent passkeys</em> with your approval: software passkeys whose keys live in the vault, for sites that accept them. See <a href="/docs/agents/forms-sign-in/#agent-passkeys">agent passkeys</a>.</p>
 
 <h2>Importing passwords</h2>
 <p>orbweave does not read saved passwords or cookies out of other browsers' profiles. Those stores are encrypted with keys tied to the other browser (Chrome Safe Storage in the macOS Keychain, DPAPI and app-bound encryption on Windows), so reading them is fragile and would look alarming. Instead, export a CSV file from the other app and import it with <code>vault import</code>:</p>

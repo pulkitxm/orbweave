@@ -108,12 +108,27 @@ nav app.example.com/dashboard</code></pre>
 <p>The agent never sees the password or the code. Every secret filled into a tab is added to that tab's redaction set, and before any output leaves the browser (snapshots, page text, network bodies, console, traces, recordings) it is scanned for those values and their common encodings and replaced with a label such as <code>[vault:example.com/password]</code>. Secrets live in the OS keychain: Keychain on macOS, Credential Manager on Windows, Secret Service on Linux.</p>
 <p>The first time an agent uses a credential, orbweave asks you: "Claude Code wants to sign in to example.com as ada@example.com". You can allow it once, for this task, or always for this agent. See <a href="/docs/sessions-vault/">Sessions and vault</a> for how credentials get into the vault.</p>
 
+<h2 id="agent-passkeys">Agent passkeys</h2>
+<p>An agent can have a passkey of its own: a software passkey whose private key is kept in the vault. <code>passkey_agent</code> arms the agent's tab, and the next passkey request of the page is answered by the browser:</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave passkey agent register --rp example.com
+$ orbweave click "role:button \"Create a passkey\""
+$ orbweave passkey agent use --rp example.com
+$ orbweave click "role:button \"Sign in with a passkey\""</code></pre>
+<ul>
+  <li>Each call needs your approval, serves one registration or one sign-in, and expires after 60 seconds.</li>
+  <li>It works only in a tab the agent owns, never in yours and never in one that was handed to you.</li>
+  <li><code>rp</code> must be the site's own host or a registrable parent of it, on an <code>https</code> page or a page on this machine. The browser takes the address from its own record of the tab, not from the page.</li>
+  <li>The passkey reports that no user verification took place, because nobody touched a sensor or typed a PIN. A site that requires user verification refuses it, and the agent hands off to you.</li>
+  <li>If the page hides its passkey button because the engine has no passkeys, as on Linux, arm the tab and reload the page.</li>
+  <li><code>vault_list</code> shows agent passkeys next to saved logins, and only you can remove one, with <code>orbweave vault remove</code>.</li>
+</ul>
+
 <h2>2FA, passkeys and CAPTCHAs: hand over to a human</h2>
 <p>Some steps are for people by design. orbweave never solves CAPTCHAs and has no stealth features. Instead it detects them and routes them to you in one call:</p>
 <ul>
   <li><strong>CAPTCHA.</strong> Common challenge widgets turn into the error <code>captcha</code>, so the agent stops retrying. Because agent tabs run in a real system browser with your history and cookies, challenges should appear far less often than in a fresh headless browser.</li>
   <li><strong>SMS, email and push codes.</strong> <code>auth_login</code> returns <code>needs_human</code>. If policy allows mail access, an agent can read a code from your webmail in another background tab of the same Space.</li>
-  <li><strong>Platform passkeys</strong> need Touch ID or Windows Hello, so they are always a handoff.</li>
+  <li><strong>Platform passkeys</strong> need Touch ID or Windows Hello, so they are always a handoff. An <a href="#agent-passkeys">agent passkey</a> is a separate one that the agent registers for itself.</li>
   <li><strong>OAuth and SSO popups</strong> open as agent tabs with their opener intact; since your SSO provider is often already signed in, many complete on their own.</li>
 </ul>
 <pre data-lang="sh" data-title="Terminal"><code>$ orbweave handoff --reason 2fa --instructions "Approve the sign-in on your phone" --until-url "**/dashboard" --timeout 300000

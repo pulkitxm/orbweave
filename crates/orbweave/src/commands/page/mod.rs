@@ -10,6 +10,7 @@ pub mod form_autofill;
 pub mod forms;
 pub mod interact;
 pub mod mouse;
+pub mod passkeys;
 pub mod reading;
 pub mod regex;
 pub mod session;
@@ -136,6 +137,7 @@ pub struct TabState {
     pub secrets: Vec<(String, String)>,
     pub http_credential: Option<String>,
     pub handed_over: Option<WebViewId>,
+    pub passkey: Option<passkeys::Arm>,
 }
 
 pub struct InitScript {

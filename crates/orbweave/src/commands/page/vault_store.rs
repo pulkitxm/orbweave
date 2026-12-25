@@ -168,6 +168,9 @@ pub fn save_login(settings: &mut PageSettings, login: &Login) -> Result<(VaultEn
 }
 
 pub fn remove_login(settings: &mut PageSettings, id: &str) -> Result<VaultEntry, CommandError> {
+    if let Some(removed) = super::passkeys::remove(settings, id) {
+        return removed;
+    }
     let position = settings
         .vault
         .iter()

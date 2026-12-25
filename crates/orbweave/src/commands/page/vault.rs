@@ -200,8 +200,8 @@ pub fn fill_reference(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     });
 }
 
-fn entry_value(entry: &VaultEntry) -> Value {
-    json!({ "id": entry.id, "origin": entry.origin, "username": entry.username, "totp": entry.totp, "passkey": false, "lastUsedMs": entry.last_used_ms })
+fn entry_value(entry: &VaultEntry, passkey: bool) -> Value {
+    json!({ "id": entry.id, "origin": entry.origin, "username": entry.username, "totp": entry.totp, "passkey": passkey, "lastUsedMs": entry.last_used_ms })
 }
 
 pub fn vault_list() -> Command {
@@ -214,20 +214,19 @@ pub fn vault_list() -> Command {
             "vault.list",
             &["vault", "list"],
             "List vault",
-            "List saved credentials: id, origin, username, TOTP and last use, never secrets",
+            "List saved credentials and agent passkeys: id, origin, username, TOTP and last use, never secrets",
             "Use to pick a credential id for auth_login or vault_fill",
         )
     };
     Command::new(spec, |ctx, args, responder| {
         let origin = text(&args, "origin");
-        let entries: Vec<Value> = ctx
-            .browser
-            .settings
-            .page
-            .vault
-            .iter()
-            .filter(|entry| origin.is_none_or(|origin| origin_matches(&entry.origin, origin)))
-            .map(entry_value)
+        let settings = &ctx.browser.settings.page;
+        let passkeys = super::passkeys::listed(settings);
+        let logins = settings.vault.iter().map(|entry| (entry, false));
+        let entries: Vec<Value> = logins
+            .chain(passkeys.iter().map(|entry| (entry, true)))
+            .filter(|(entry, _)| origin.is_none_or(|origin| origin_matches(&entry.origin, origin)))
+            .map(|(entry, passkey)| entry_value(entry, passkey))
             .collect();
         responder.ok(json!({ "entries": entries }));
     })
@@ -239,8 +238,11 @@ pub fn vault_list() -> Command {
                 list.iter()
                     .map(|entry| {
                         let get = |key: &str| entry.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
-                        let totp = if entry.get("totp").and_then(Value::as_bool) == Some(true) { " totp" } else { "" };
-                        format!("{} {} {}{totp}", get("id"), origin_host(&get("origin")), get("username"))
+                        let mark = |key: &str| {
+                            if entry.get(key).and_then(Value::as_bool) == Some(true) { format!(" {key}") } else { String::new() }
+                        };
+                        let marks = mark("totp") + &mark("passkey");
+                        format!("{} {} {}{marks}", get("id"), origin_host(&get("origin")), get("username"))
                     })
                     .collect()
             })
@@ -836,24 +838,43 @@ pub fn passkey_agent() -> Command {
             Field::required("action", "register or use", Shape::one_of(&["register", "use"])),
             Field::required("rp", "Relying party, such as example.com", Shape::string()),
         ]),
-        output: Shape::object(vec![Field::required("ok", "Done", Shape::Bool)]),
+        output: Shape::object(vec![
+            Field::required("ok", "Armed", Shape::Bool),
+            Field::required("tab", "Tab id", Shape::string()),
+            Field::required("action", "register or use", Shape::string()),
+            Field::required("rp", "Relying party the tab is armed for", Shape::string()),
+            Field::required("expiresMs", "Milliseconds until the tab is no longer armed", Shape::integer()),
+        ]),
         permission: Permission::Sensitive,
         effects: Effects::WRITE,
-        examples: &[Example {
-            summary: "Use an agent passkey",
-            args: r#"{"action":"use","rp":"example.com"}"#,
-            cli: "passkey agent use --rp example.com",
-        }],
+        examples: &[
+            Example {
+                summary: "Register an agent passkey",
+                args: r#"{"action":"register","rp":"example.com"}"#,
+                cli: "passkey agent register --rp example.com",
+            },
+            Example {
+                summary: "Use an agent passkey",
+                args: r#"{"action":"use","rp":"example.com"}"#,
+                cli: "passkey agent use --rp example.com",
+            },
+        ],
         ..vault_spec(
             "passkey.agent",
             &["passkey", "agent"],
             "Agent passkey",
-            "Register or use a software passkey kept in the vault for agent use",
-            "Use on sites that offer passkeys to agents; platform passkeys always need the human",
+            "Arm the agent's own tab so the page's next passkey request is answered from the vault",
+            "Use right before pressing the site's passkey button; one call serves one registration or sign-in within 60 seconds, and platform passkeys always need the human",
         )
     };
-    Command::new(spec, |_ctx, _args, responder| {
-        responder.fail(CommandError::unsupported("software passkeys are not available on this engine").with_hint("auth_login"));
+    Command::new(spec, super::passkeys::arm).with_text(|value| {
+        let field = |key: &str| value.get(key).and_then(Value::as_str).unwrap_or_default();
+        format!(
+            "{} answers the next passkey {} for {} within 60 seconds; reload the page if it does not offer passkeys",
+            field("tab"),
+            if field("action") == "register" { "registration" } else { "sign-in" },
+            field("rp")
+        )
     })
 }
 

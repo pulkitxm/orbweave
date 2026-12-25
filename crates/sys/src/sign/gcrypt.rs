@@ -60,7 +60,7 @@ fn atom(out: &mut Vec<u8>, bytes: &[u8]) {
     out.extend_from_slice(bytes);
 }
 
-fn unsigned(bytes: &[u8]) -> Vec<u8> {
+pub fn unsigned(bytes: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(bytes.len() + 1);
     if bytes.first().is_some_and(|b| b & 0x80 != 0) {
         out.push(0);
@@ -78,14 +78,14 @@ fn list(parts: &[&[u8]]) -> Vec<u8> {
     out
 }
 
-fn tagged(name: &[u8], value: &[u8]) -> Vec<u8> {
+pub fn tagged(name: &[u8], value: &[u8]) -> Vec<u8> {
     let mut inner = Vec::new();
     atom(&mut inner, name);
     atom(&mut inner, value);
     list(&[&inner])
 }
 
-fn named(name: &[u8], children: &[&[u8]]) -> Vec<u8> {
+pub fn named(name: &[u8], children: &[&[u8]]) -> Vec<u8> {
     let mut head = Vec::new();
     atom(&mut head, name);
     let mut parts: Vec<&[u8]> = vec![&head];

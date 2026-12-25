@@ -222,7 +222,7 @@ description: Every orbweave agent tool grouped by area, with parameters, return 
 <tr><td><code>vault_request</code></td><td><code>origin</code>, <code>reason</code></td><td>Asks the user to add or pick a credential; returns the entry id</td><td><code>orbweave vault request example.com --reason "export invoices"</code></td><td>P1</td></tr>
 <tr><td><code>auth_status</code></td><td>none</td><td>Heuristic signed-in state for the current site</td><td><code>orbweave auth status</code></td><td>P1</td></tr>
 <tr><td><code>http_auth</code></td><td><code>credential</code></td><td>ok (answers Basic, Digest or NTLM challenges for the tab)</td><td><code>orbweave http auth --credential intranet</code></td><td>P1</td></tr>
-<tr><td><code>passkey_agent</code></td><td><code>action</code> (<code>register</code>, <code>use</code>), <code>rp</code></td><td>A software passkey for agent use, stored in the vault</td><td><code>orbweave passkey agent use --rp example.com</code></td><td>P2</td></tr>
+<tr><td><code>passkey_agent</code></td><td><code>action</code> (<code>register</code>, <code>use</code>), <code>rp</code></td><td>ok, tab, action, rp, expiresMs. Arms the agent's own tab for one registration or sign-in within 60 seconds, after your approval</td><td><code>orbweave passkey agent use --rp example.com</code></td><td>P2</td></tr>
 </tbody>
 </table>
 <ul>
@@ -231,6 +231,7 @@ description: Every orbweave agent tool grouped by area, with parameters, return 
 <li>Every filled secret is redacted from snapshots, text, network logs, console output, traces and recordings.</li>
 <li>One-time codes are generated inside the browser from a stored TOTP secret and typed straight into the field. The agent never sees the code.</li>
 <li>CAPTCHAs are never solved. Detection returns <code>captcha</code> and the agent hands off to the user. Platform passkeys always need the human.</li>
+<li>Agent passkeys work only in a tab the agent owns and on the site's own domain. The private key stays in the vault and never enters the page. See <a href="/docs/agents/forms-sign-in/#agent-passkeys">agent passkeys</a>.</li>
 </ul>
 
 <h2 id="waiting">H. Waiting and synchronization</h2>
