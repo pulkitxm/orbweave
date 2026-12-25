@@ -76,6 +76,8 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
         probe_failures: Vec<String>,
         closed_url: String,
         crash_expected: bool,
+        upload: Option<PathBuf>,
+        choosers: Vec<bool>,
         terminated: Vec<WebViewId>,
         survivor: Option<WebViewId>,
         dialogs: Vec<(DialogKind, String, Option<String>)>,
@@ -270,6 +272,13 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
                 });
             }
             Event::NewWindowRequested { url, user_gesture, .. } => with_state(|state| state.new_windows.push((url, user_gesture))),
+            Event::FileChooser { multiple, reply, .. } => {
+                let upload = with_state(|state| {
+                    state.choosers.push(multiple);
+                    state.upload.clone()
+                });
+                reply(upload.into_iter().collect());
+            }
             Event::PermissionRequested { origin, kind, reply, .. } => {
                 with_state(|state| state.permissions.push((origin, kind)));
                 reply(false);
@@ -569,6 +578,38 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
                 }),
             );
         });
+        step("file inputs ask the app for files", |app| {
+            let probe = id(|state| state.probe);
+            let upload = std::env::temp_dir().join(format!("orbweave-upload-check-{}.txt", std::process::id()));
+            std::fs::write(&upload, "upload body").unwrap_or_else(|error| fail(&format!("upload file: {error}")));
+            with_state(|state| state.upload = Some(upload));
+            app.eval(
+                probe,
+                World::Page,
+                "const input = document.createElement(\"input\"); input.type = \"file\"; input.id = \"upload\"; document.body.append(input); input.click(); return \"opened\";",
+                Box::new(move |app, result| {
+                    check(result.as_deref() == Ok("opened"), &format!("file input {result:?}"));
+                    eventually(app, probe, "return document.getElementById(\"upload\").files.length;", "1", "chosen file count");
+                }),
+            );
+        });
+        step("the chosen file reaches the page", |app| {
+            let probe = id(|state| state.probe);
+            let choosers = STATE.with_borrow(|state| state.choosers.clone());
+            check(choosers == [false], &format!("file chooser requests {choosers:?}"));
+            app.eval(
+                probe,
+                World::Page,
+                "return await document.getElementById(\"upload\").files[0].text();",
+                Box::new(|app, result| {
+                    check(result.as_deref() == Ok("upload body"), &format!("uploaded body {result:?}"));
+                    if let Some(upload) = with_state(|state| state.upload.take()) {
+                        let _ = std::fs::remove_file(upload);
+                    }
+                    next(app);
+                }),
+            );
+        });
         step("a link download without a navigation finishes", |app| {
             let probe = id(|state| state.probe);
             let before = STATE.with_borrow(|state| state.downloads_finished.len());
@@ -729,13 +770,19 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
         });
         step("back returns to page A", |app| {
             let page = page();
+            let before = loads(page);
             app.go_back(page);
-            wait_until(app, "page A again", move |app| app.title(page).as_deref() == Some("Page A") && app.can_go_forward(page));
+            wait_until(app, "page A again", move |app| {
+                loads(page) > before && app.title(page).as_deref() == Some("Page A") && app.can_go_forward(page)
+            });
         });
         step("forward returns to page B", |app| {
             let page = page();
+            let before = loads(page);
             app.go_forward(page);
-            wait_until(app, "page B again", move |app| app.title(page).as_deref() == Some("Page B") && app.can_go_back(page));
+            wait_until(app, "page B again", move |app| {
+                loads(page) > before && app.title(page).as_deref() == Some("Page B") && app.can_go_back(page)
+            });
         });
         step("session state restores into a fresh web view", |app| {
             let state = app.session_state(page()).unwrap_or_else(|| fail("no session state"));

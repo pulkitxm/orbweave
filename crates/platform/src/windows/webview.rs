@@ -219,6 +219,7 @@ fn install_scripts(setup: &Setup, webview: &ICoreWebView2, countdown: &std::rc::
     if !setup.chrome {
         add_devtools(webview, "Runtime.addBinding", binding_params(&setup.world), countdown);
         add_devtools(webview, "Page.addScriptToEvaluateOnNewDocument", new_document_script(&agent_shim(), Some(&setup.world)), countdown);
+        add_devtools(webview, "Page.setInterceptFileChooserDialog", serde_json::json!({ "enabled": true }), countdown);
     }
     for script in &setup.user_scripts {
         let source = frame_guard(&script.source, script.all_frames);

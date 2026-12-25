@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
     COREWEBVIEW2_PERMISSION_KIND, COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY, COREWEBVIEW2_PERMISSION_KIND_CAMERA,
@@ -34,7 +35,7 @@ use super::settle::Settle;
 use super::strings::{hstring, read};
 use super::webview::Setup;
 use crate::chrome_url::is_chrome_url;
-use crate::devtools::binding_payload;
+use crate::devtools::{FileChooserRequest, binding_payload, file_chooser_request, file_input_params};
 use crate::formats::origin_of;
 use crate::types::{DialogKind, Event, WebViewId};
 
@@ -390,7 +391,27 @@ fn attach_channels(setup: &Setup, webview: &ICoreWebView2, token: &mut i64) -> w
         if let Some(json) = binding_payload(&event) {
             runtime::emit(Event::AgentMessage { webview: id, json });
         }
+    })?;
+    let target = webview.clone();
+    cdp::subscribe(webview, "Page.fileChooserOpened", move |event| {
+        if let Some(request) = file_chooser_request(&event) {
+            file_chooser(id, &target, request);
+        }
     })
+}
+
+fn file_chooser(id: WebViewId, webview: &ICoreWebView2, request: FileChooserRequest) {
+    let webview = webview.clone();
+    let settle = Settle::new(
+        move |paths: Vec<PathBuf>| {
+            if !paths.is_empty() {
+                let paths: Vec<String> = paths.iter().map(|path| path.to_string_lossy().into_owned()).collect();
+                cdp::fire(&webview, "DOM.setFileInputFiles", &file_input_params(request.backend_node, &paths));
+            }
+        },
+        Vec::new(),
+    );
+    runtime::emit(Event::FileChooser { webview: id, multiple: request.multiple, reply: Box::new(move |paths| settle.finish(paths)) });
 }
 
 fn key_down(kind: COREWEBVIEW2_KEY_EVENT_KIND) -> bool {

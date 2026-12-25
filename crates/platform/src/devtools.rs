@@ -164,6 +164,21 @@ pub fn screenshot_data(response: &str) -> Option<String> {
     value["data"].as_str().map(str::to_string)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileChooserRequest {
+    pub backend_node: i64,
+    pub multiple: bool,
+}
+
+pub fn file_chooser_request(event: &str) -> Option<FileChooserRequest> {
+    let value: Value = serde_json::from_str(event).ok()?;
+    Some(FileChooserRequest { backend_node: value["backendNodeId"].as_i64()?, multiple: value["mode"].as_str() == Some("selectMultiple") })
+}
+
+pub fn file_input_params(backend_node: i64, paths: &[String]) -> Value {
+    json!({ "files": paths, "backendNodeId": backend_node })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Viewport {
     pub page_x: f64,
@@ -251,5 +266,17 @@ mod tests {
         let metrics = r#"{"cssVisualViewport":{"pageX":10,"pageY":20.5,"clientWidth":800,"clientHeight":600}}"#;
         assert_eq!(viewport(metrics), Some(Viewport { page_x: 10.0, page_y: 20.5, client_width: 800.0 }));
         assert_eq!(screenshot_data(r#"{"data":"iVBO"}"#).as_deref(), Some("iVBO"));
+    }
+
+    #[test]
+    fn file_chooser_events_name_the_input_and_mode() {
+        let single = r#"{"frameId":"F","mode":"selectSingle","backendNodeId":17}"#;
+        assert_eq!(file_chooser_request(single), Some(FileChooserRequest { backend_node: 17, multiple: false }));
+        let multiple = r#"{"frameId":"F","mode":"selectMultiple","backendNodeId":4}"#;
+        assert_eq!(file_chooser_request(multiple), Some(FileChooserRequest { backend_node: 4, multiple: true }));
+        assert_eq!(file_chooser_request(r#"{"mode":"selectSingle"}"#), None);
+        let params = file_input_params(17, &["C:\\a.txt".to_string()]);
+        assert_eq!(params["backendNodeId"], 17);
+        assert_eq!(params["files"][0], "C:\\a.txt");
     }
 }
