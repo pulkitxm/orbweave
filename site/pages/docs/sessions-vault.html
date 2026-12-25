@@ -104,7 +104,20 @@ logged_in github.com as ada@example.com (totp filled)</code></pre>
 <p>When an agent meets a passkey prompt, it gets <code>needs_human</code> and hands the tab to you. A later release may add <em>agent passkeys</em>: a software authenticator whose keys live in the vault, created by you for agent use on sites that accept software authenticators. It is not part of the first release.</p>
 
 <h2>Importing passwords</h2>
-<p>orbweave does not read saved passwords or cookies out of other browsers' profiles. Those stores are encrypted with keys tied to the other browser (Chrome Safe Storage in the macOS Keychain, DPAPI and app-bound encryption on Windows), so reading them is fragile and would look alarming. Instead, export a CSV from Chrome, Safari or Firefox, or from 1Password or Bitwarden, and import that file. Third-party apps cannot read Apple Passwords entries directly, so on macOS export a CSV from the Passwords app. Bookmarks, history and Arc Spaces have their own <a href="/docs/import/">importer</a>.</p>
+<p>orbweave does not read saved passwords or cookies out of other browsers' profiles. Those stores are encrypted with keys tied to the other browser (Chrome Safe Storage in the macOS Keychain, DPAPI and app-bound encryption on Windows), so reading them is fragile and would look alarming. Instead, export a CSV file from the other app and import it with <code>vault import</code>:</p>
+<pre data-lang="sh" data-title="Terminal"><code># count what would change without saving anything
+$ orbweave vault import ~/Downloads/passwords.csv --dry-run
+12 added, 0 updated, 0 unchanged, 1 skipped
+$ orbweave vault import ~/Downloads/passwords.csv
+12 added, 0 updated, 0 unchanged, 1 skipped</code></pre>
+<p>orbweave reads the files that Chrome, Edge, Brave, Safari, Apple Passwords, Firefox, Bitwarden and 1Password export. It finds the columns by the names in the first line and keeps the web address, user name, password and two-factor secret; notes and other columns are left out. The path must be absolute or start with <code>~/</code>, and the file must be UTF-8 text of at most 10 MB.</p>
+<ul>
+<li>A login is one user name on one site. Importing it again updates its password, or leaves it unchanged when nothing differs. If the file holds the same login twice, the last row wins.</li>
+<li>A Bitwarden item with several web addresses becomes one login for each site.</li>
+<li>Rows without a web address or a password are skipped.</li>
+<li>If the keychain refuses partway, the logins saved so far are kept and the error says how many there are.</li>
+</ul>
+<p>Only a person can import or export passwords; agents are always refused. The CSV file is not encrypted, so delete it after the import. Bookmarks, history and Arc Spaces have their own <a href="/docs/import/">importer</a>.</p>
 
 <h2>What is eligible for backup, and why</h2>
 <p>Sessions and the vault are treated differently by <a href="/docs/backups/">backups</a>:</p>
@@ -118,7 +131,7 @@ logged_in github.com as ada@example.com (totp filled)</code></pre>
 <tr><td>The backup encryption key</td><td class="no">Never</td><td>A backup cannot contain its own key.</td></tr>
 </tbody>
 </table>
-<p>To move your vault to a new machine, export it as a CSV from the vault settings and import it there, then delete the CSV. Restored cookies work "where sites allow it": some sites bind a session to an IP address, device or browser fingerprint and will ask you to log in again, which is when <code>auth_login</code> and the vault take over.</p>
+<p>To move your vault to a new machine, run <code>orbweave vault export ~/passwords.csv</code> on the old one, copy the file across, run <code>orbweave vault import ~/passwords.csv</code> on the new one, then delete both copies. The file holds the web address, user name, password and two-factor secret of every login in plain text, so orbweave makes it readable only by your user on macOS and Linux and never replaces an existing file. Custom secrets and card details are not exported. Restored cookies work "where sites allow it": some sites bind a session to an IP address, device or browser fingerprint and will ask you to log in again, which is when <code>auth_login</code> and the vault take over.</p>
 
 <h2>Related</h2>
 <div class="cards">

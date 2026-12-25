@@ -142,8 +142,13 @@ pub fn save_login(settings: &mut PageSettings, login: &Login) -> Result<(VaultEn
     if !same_password {
         store_secret(&id, "password", &login.password)?;
     }
-    if let Some(totp) = login.totp.as_ref().filter(|_| !same_totp) {
-        store_secret(&id, "totp", totp)?;
+    if let Some(totp) = login.totp.as_ref().filter(|_| !same_totp)
+        && let Err(error) = store_secret(&id, "totp", totp)
+    {
+        if known.is_none() {
+            let _ = delete_secret(&id, "password");
+        }
+        return Err(error);
     }
     let saved = match known {
         None => {
