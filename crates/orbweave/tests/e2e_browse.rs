@@ -414,3 +414,36 @@ fn agents_stay_out_of_spaces_they_cannot_use() {
     assert_eq!(session.fails("find.next", json!({ "tab": copy_id }))["code"], json!("not_found"), "the user has no search open there");
     assert_eq!(session.agent("find.close", json!({ "tab": copy_id })).expect("find close")["closed"], json!(true));
 }
+
+#[test]
+fn read_only_spaces_let_agents_open_read_clone_and_close_but_not_act() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let space =
+        session.ok("space.create", json!({ "name": "Research", "ephemeral": false }))["space"].as_str().expect("space id").to_owned();
+    session.ok("space.access", json!({ "space": space, "level": "read_only" }));
+    let user = session.ok("tab.open", json!({ "url": pages.url("/page/user"), "space": space, "background": false }))["tab"]
+        .as_str()
+        .expect("user tab")
+        .to_owned();
+
+    let opened = session.agent("tab.open", json!({ "url": pages.url("/page/agent"), "space": space })).expect("open a background tab");
+    let tab = opened["tab"].as_str().expect("agent tab").to_owned();
+    let text = eventually("the agent tab to load", || session.agent("text", json!({ "tab": tab })).ok());
+    assert!(text["text"].as_str().unwrap_or_default().contains("orb weaver"), "{text}");
+    let read = session.agent("read", json!({ "url": pages.url("/page/read"), "space": space })).expect("read a page");
+    assert!(read["content"].as_str().unwrap_or_default().contains("orb weaver"), "{read}");
+    let clone = session.agent("tab.clone", json!({ "tab": user })).expect("clone the user's tab to read it");
+    assert!(clone["tab"].as_str().is_some_and(|id| id != user), "{clone}");
+
+    let click = denied(session.agent("click", json!({ "tab": tab, "target": "text:agent" })));
+    assert!(click["message"].as_str().unwrap_or_default().contains("read only"), "{click}");
+    denied(session.agent("navigate", json!({ "tab": tab, "url": pages.url("/page/elsewhere") })));
+    denied(session.agent("tab.close", json!({ "tab": user })));
+    session.agent("tab.close", json!({ "tab": tab })).expect("close its own tab");
+    assert!(
+        session.ok("tabs.list", json!({ "scope": "all" }))["tabs"]
+            .as_array()
+            .is_some_and(|tabs| !tabs.iter().any(|t| t["tab"] == json!(tab)))
+    );
+}

@@ -141,6 +141,12 @@ pub fn decide(permission: Permission, access: AgentAccess) -> Result<(), Command
     }
 }
 
+pub const READ_ONLY_TAB_COMMANDS: &[&str] = &["tab.open", "read", "tab.close"];
+
+pub fn read_only_allows(id: &str, on_user_tab: bool) -> bool {
+    id == "tab.clone" || (!on_user_tab && READ_ONLY_TAB_COMMANDS.contains(&id))
+}
+
 pub fn remote_allows(permission: Permission, scope: Permission) -> bool {
     match scope {
         Permission::Read => permission == Permission::Read,
@@ -208,7 +214,10 @@ pub fn check(browser: &mut Browser, spec: &CommandSpec, args: &Value, caller: &C
         return Err(CommandError::denied(format!("the remote token does not allow {} commands", permission.as_str()))
             .with_hint("ask the user for a token with more access"));
     }
-    decide(permission, scope_access(&browser.state, &browser.settings.agents, &scope)).map_err(|error| {
+    let access = scope_access(&browser.state, &browser.settings.agents, &scope);
+    let opens_or_closes_own = read_only_allows(spec.id, permission != spec.permission);
+    let decided = if access == AgentAccess::ReadOnly && opens_or_closes_own { Ok(()) } else { decide(permission, access) };
+    decided.map_err(|error| {
         if permission == spec.permission {
             error
         } else {
@@ -268,6 +277,19 @@ mod tests {
         assert_eq!(decide(Permission::Navigate, AgentAccess::ReadOnly).unwrap_err().code, ErrorCode::DeniedByPolicy);
         assert_eq!(decide(Permission::Read, AgentAccess::Off).unwrap_err().code, ErrorCode::DeniedByPolicy);
         assert!(decide(Permission::Sensitive, AgentAccess::Full).is_ok());
+    }
+
+    #[test]
+    fn read_only_spaces_still_let_agents_open_read_clone_and_close_their_own_tabs() {
+        for id in ["tab.open", "read", "tab.close", "tab.clone"] {
+            assert!(read_only_allows(id, false), "{id}");
+        }
+        assert!(read_only_allows("tab.clone", true));
+        assert!(!read_only_allows("tab.close", true));
+        assert!(!read_only_allows("read", true));
+        for id in ["navigate", "click", "form.fill", "cookies.get"] {
+            assert!(!read_only_allows(id, false), "{id}");
+        }
     }
 
     #[test]

@@ -199,7 +199,7 @@ pub fn check_access(browser: &Browser, caller: &Caller, tab: &str, access: Acces
     };
     match space_access(browser, &space.id) {
         AgentAccess::Off => return Err(CommandError::not_found(format!("no tab {tab}")).with_hint("tabs_list")),
-        AgentAccess::ReadOnly if access == Access::Write => {
+        AgentAccess::ReadOnly if access == Access::Write && entry.owner.as_deref() != Some(agent) => {
             return Err(CommandError::denied("agent access is read only for this Space").with_hint("read"));
         }
         _ => {}
