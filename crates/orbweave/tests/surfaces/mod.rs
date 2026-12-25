@@ -141,7 +141,11 @@ impl Instance {
     pub fn human(&self, args: &[&str]) -> Run {
         let mut process = Command::new("script");
         process.arg("-q").arg("/dev/null").arg(BINARY).args(args).arg("--no-launch");
-        process.env("ORBWEAVE_DATA_DIR", self.data.path()).env("ORBWEAVE_HIDDEN", "1").env("HOME", self.home.path());
+        process
+            .env("ORBWEAVE_DATA_DIR", self.data.path())
+            .env("ORBWEAVE_HIDDEN", "1")
+            .env("ORBWEAVE_FILTER_DOWNLOADS", "off")
+            .env("HOME", self.home.path());
         for key in
             ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CODEX_SANDBOX", "CODEX_THREAD_ID", "CURSOR_AGENT", "GEMINI_CLI", "ORBWEAVE_AGENT"]
         {

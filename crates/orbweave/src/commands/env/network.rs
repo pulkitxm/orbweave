@@ -1044,7 +1044,10 @@ pub fn refresh_rules(browser: &mut Browser, app: &mut App, tab: &str, done: Opti
         return;
     };
     let rules = tab_rules(browser, tab);
-    let lists = if rules.is_empty() { Vec::new() } else { vec![rules::encode(&rules)] };
+    let mut lists = super::shields::tab_lists(browser, tab);
+    if !rules.is_empty() {
+        lists.push(rules::encode(&rules));
+    }
     app.env_apply_rules(
         webview,
         lists,

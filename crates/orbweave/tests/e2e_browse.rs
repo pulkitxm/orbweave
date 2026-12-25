@@ -495,6 +495,83 @@ fn read_only_spaces_let_agents_open_read_clone_and_close_but_not_act() {
 }
 
 #[test]
+fn shields_block_filter_list_matches_until_the_site_is_allowed() {
+    let pages = Pages::start();
+    let session = Session::launch_seeded(|data| {
+        let filters = data.join("filters");
+        std::fs::create_dir_all(&filters).expect("filters folder");
+        std::fs::write(filters.join("easylist.txt"), "! synthetic list\n/ad-asset.js\n##.sponsor-box\n").expect("list");
+        std::fs::write(filters.join("easyprivacy.txt"), "||tracker.invalid^\n").expect("list");
+    });
+    let ready = eventually("the filter lists to be applied", || {
+        let status = session.ok("shields.status", json!({}));
+        (status["ready"] == json!(true)).then_some(status)
+    });
+    let easylist = ready["lists"]
+        .as_array()
+        .and_then(|lists| lists.iter().find(|list| list["name"] == json!("easylist")).cloned())
+        .unwrap_or_default();
+    assert_eq!((easylist["rules"].clone(), easylist["converted"].clone()), (json!(2), json!(2)), "{ready}");
+
+    let tab = session.open(&pages.url("/shielded"));
+    let probe = |js: &str| session.ok("evaluate", json!({ "tab": tab, "js": js }))["value"].clone();
+    assert_eq!(probe("document.documentElement.dataset.ad === 'loaded'"), json!(false), "the matching script is blocked");
+    assert_eq!(probe("getComputedStyle(document.querySelector('.sponsor-box')).display"), json!("none"), "the element is hidden");
+
+    let site = session.ok("shields.site", json!({ "tab": tab, "state": "down" }));
+    assert_eq!(site["siteEnabled"], json!(false), "{site}");
+    session.ok("history.nav", json!({ "tab": tab, "action": "reload" }));
+    eventually("the script to load with Shields down", || {
+        (probe("document.documentElement.dataset.ad === 'loaded'") == json!(true)).then_some(true)
+    });
+    assert_eq!(probe("getComputedStyle(document.querySelector('.sponsor-box')).display"), json!("block"));
+    assert_eq!(session.ok("shields.status", json!({ "tab": tab }))["sitesOff"], json!([site["site"].clone()]));
+}
+
+#[test]
+fn links_lose_tracking_parameters_and_pages_see_global_privacy_control() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let tab = session.open(&pages.url("/shielded?id=7&utm_source=mail&fbclid=abc#top"));
+    let probe = |js: &str| session.ok("evaluate", json!({ "tab": tab, "js": js }))["value"].clone();
+    let clean = pages.url("/shielded?id=7#top");
+    eventually("the cleaned address", || (probe("location.href") == json!(clean)).then_some(true));
+    let page = |js: &str| session.ok("evaluate", json!({ "tab": tab, "js": js, "world": "page" }))["value"].clone();
+    assert_eq!(page("navigator.globalPrivacyControl === true"), json!(true));
+
+    session.ok("settings.set", json!({ "key": "privacy.clean_links", "value": false }));
+    session.ok("settings.set", json!({ "key": "privacy.global_privacy_control", "value": false }));
+    let tracked = pages.url("/shielded?utm_campaign=spring");
+    session.ok("navigate", json!({ "tab": tab, "url": tracked }));
+    eventually("the untouched address", || (probe("location.href") == json!(tracked)).then_some(true));
+    assert_eq!(page("navigator.globalPrivacyControl === true"), json!(false));
+}
+
+#[test]
+fn fingerprinting_readouts_differ_per_site_but_stay_stable_within_one() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let read = "const c = document.getElementById('c'); const d = c.getContext('2d').getImageData(0, 0, 64, 32).data; let sum = 0; for (let i = 0; i < d.length; i++) sum = (sum * 31 + d[i]) >>> 0; return [c.toDataURL().length > 0, sum, navigator.hardwareConcurrency <= 1024, Function.prototype.toString.call(HTMLCanvasElement.prototype.toDataURL).includes('[native code]')];";
+    let page = |tab: &str| session.ok("evaluate", json!({ "tab": tab, "js": read, "world": "page" }))["value"].clone();
+    let first = session.open(&pages.url("/canvas"));
+    let again = session.open(&pages.url("/canvas"));
+    let other = session.open(&pages.url("/canvas").replace("127.0.0.1", "localhost"));
+    let (a, b, c) = (page(&first), page(&again), page(&other));
+    assert_eq!(a[0], json!(true));
+    assert_eq!(a[2], json!(true));
+    assert_eq!(a[3], json!(true), "wrappers look native");
+    assert_eq!(a[1], b[1], "one site reads the same pixels every time");
+    assert_ne!(a[1], c[1], "another site reads different pixels");
+
+    session.ok("settings.set", json!({ "key": "privacy.fingerprint_protection", "value": false }));
+    let plain = session.open(&pages.url("/canvas"));
+    let unfarbled = page(&plain);
+    let other_plain = session.open(&pages.url("/canvas").replace("127.0.0.1", "localhost"));
+    assert_eq!(unfarbled[1], page(&other_plain)[1], "without protection every site reads the real pixels");
+    assert_ne!(unfarbled[1], a[1]);
+}
+
+#[test]
 fn right_clicks_build_the_orbweave_menu_instead_of_following_links() {
     let pages = Pages::start();
     let session = Session::launch();

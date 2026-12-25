@@ -17,11 +17,13 @@ use crate::macos::strings::{error_message, ns};
 use crate::types::Reply;
 
 const COMPILE_TIMEOUT: Duration = Duration::from_secs(30);
+const PREPARE_TIMEOUT: Duration = Duration::from_secs(180);
 
 thread_local! {
     static COMPILED: RefCell<HashMap<String, Retained<AnyObject>>> = RefCell::new(HashMap::new());
     static STORE: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
     static GENERATIONS: RefCell<HashMap<usize, u64>> = RefCell::new(HashMap::new());
+    static INSTALLED: RefCell<HashMap<usize, Vec<String>>> = RefCell::new(HashMap::new());
 }
 
 fn controller_key(controller: &WKUserContentController) -> usize {
@@ -55,9 +57,17 @@ fn rule_store() -> Option<Retained<AnyObject>> {
 }
 
 fn install(controller: &WKUserContentController, ids: &[String]) {
-    unsafe { controller.removeAllContentRuleLists() };
+    let key = controller_key(controller);
+    let previous = INSTALLED.with_borrow(|installed| installed.get(&key).cloned().unwrap_or_default());
     COMPILED.with_borrow(|compiled| {
-        for id in ids {
+        for id in previous.iter().filter(|id| !ids.contains(id)) {
+            if let Some(list) = compiled.get(id) {
+                unsafe {
+                    let _: () = msg_send![controller, removeContentRuleList: &**list];
+                }
+            }
+        }
+        for id in ids.iter().filter(|id| !previous.contains(id)) {
             if let Some(list) = compiled.get(id) {
                 unsafe {
                     let _: () = msg_send![controller, addContentRuleList: &**list];
@@ -65,6 +75,94 @@ fn install(controller: &WKUserContentController, ids: &[String]) {
             }
         }
     });
+    let kept: Vec<String> = ids.iter().filter(|id| COMPILED.with_borrow(|compiled| compiled.contains_key(*id))).cloned().collect();
+    INSTALLED.with_borrow_mut(|installed| installed.insert(key, kept));
+}
+
+fn load(store: &AnyObject, id: String, json: String, done: impl FnOnce(Result<(), String>) + 'static) {
+    let done = Rc::new(RefCell::new(Some(done)));
+    let key = id.clone();
+    let finish = {
+        let done = Rc::clone(&done);
+        move |result: Result<(), String>| {
+            if let Some(done) = done.borrow_mut().take() {
+                done(result);
+            }
+        }
+    };
+    let compile_json = json.clone();
+    let compile_key = key.clone();
+    let store_ref: Retained<AnyObject> = unsafe { Retained::retain(std::ptr::from_ref(store).cast_mut()) }.expect("the rule store");
+    let compiled = {
+        let finish = finish.clone();
+        RcBlock::new(move |list: *mut AnyObject, error: *mut NSError| match (unsafe { list.as_ref() }, unsafe { error.as_ref() }) {
+            (Some(list), _) => {
+                if let Some(retained) = unsafe { Retained::retain(std::ptr::from_ref(list).cast_mut()) } {
+                    COMPILED.with_borrow_mut(|compiled| compiled.insert(compile_key.clone(), retained));
+                }
+                finish(Ok(()));
+            }
+            (None, Some(error)) => finish(Err(error_message(error))),
+            (None, None) => finish(Err("the rule list did not compile".to_string())),
+        })
+    };
+    let looked_up = RcBlock::new(move |list: *mut AnyObject, _error: *mut NSError| {
+        if let Some(list) = unsafe { list.as_ref() }
+            && let Some(retained) = unsafe { Retained::retain(std::ptr::from_ref(list).cast_mut()) }
+        {
+            COMPILED.with_borrow_mut(|compiled| compiled.insert(key.clone(), retained));
+            finish(Ok(()));
+            return;
+        }
+        if compile_json.is_empty() {
+            finish(Err(format!("the rule list {key} is not prepared")));
+            return;
+        }
+        unsafe {
+            let _: () = msg_send![
+                &*store_ref,
+                compileContentRuleListForIdentifier: &*ns(&key),
+                encodedContentRuleList: &*ns(&compile_json),
+                completionHandler: &*compiled
+            ];
+        }
+    });
+    unsafe {
+        let _: () = msg_send![store, lookUpContentRuleListForIdentifier: &*ns(&id), completionHandler: &*looked_up];
+    }
+}
+
+pub(crate) fn prepare(mtm: MainThreadMarker, lists: Vec<(String, String)>, reply: Reply<()>) {
+    let pending = Pending::new(mtm, reply, PREPARE_TIMEOUT);
+    let missing: Vec<(String, String)> =
+        COMPILED.with_borrow(|compiled| lists.into_iter().filter(|(id, _)| !compiled.contains_key(id)).collect());
+    if missing.is_empty() {
+        pending.settle(Ok(()));
+        return;
+    }
+    let Some(store) = rule_store() else {
+        pending.settle(Err("content rule lists are not available".to_string()));
+        return;
+    };
+    let remaining = Rc::new(Cell::new(missing.len()));
+    let failure: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+    for (id, json) in missing {
+        let pending = pending.clone();
+        let remaining = Rc::clone(&remaining);
+        let failure = Rc::clone(&failure);
+        load(&store, id, json, move |result| {
+            if let Err(message) = result {
+                *failure.borrow_mut() = Some(message);
+            }
+            remaining.set(remaining.get().saturating_sub(1));
+            if remaining.get() == 0 {
+                match failure.borrow_mut().take() {
+                    Some(message) => pending.settle(Err(message)),
+                    None => pending.settle(Ok(())),
+                }
+            }
+        });
+    }
 }
 
 pub(crate) fn apply(mtm: MainThreadMarker, controller: Retained<WKUserContentController>, lists: Vec<(String, String)>, reply: Reply<()>) {
@@ -91,17 +189,9 @@ pub(crate) fn apply(mtm: MainThreadMarker, controller: Retained<WKUserContentCon
         let failure = Rc::clone(&failure);
         let controller = controller.clone();
         let ids = Rc::clone(&ids);
-        let key = id.clone();
-        let block = RcBlock::new(move |list: *mut AnyObject, error: *mut NSError| {
-            match (unsafe { list.as_ref() }, unsafe { error.as_ref() }) {
-                (Some(list), _) => {
-                    let retained = unsafe { Retained::retain(std::ptr::from_ref(list).cast_mut()) };
-                    if let Some(retained) = retained {
-                        COMPILED.with_borrow_mut(|compiled| compiled.insert(key.clone(), retained));
-                    }
-                }
-                (None, Some(error)) => *failure.borrow_mut() = Some(error_message(error)),
-                (None, None) => *failure.borrow_mut() = Some("the rule list did not compile".to_string()),
+        load(&store, id, json, move |result| {
+            if let Err(message) = result {
+                *failure.borrow_mut() = Some(message);
             }
             remaining.set(remaining.get().saturating_sub(1));
             if remaining.get() == 0 {
@@ -114,13 +204,5 @@ pub(crate) fn apply(mtm: MainThreadMarker, controller: Retained<WKUserContentCon
                 }
             }
         });
-        unsafe {
-            let _: () = msg_send![
-                &*store,
-                compileContentRuleListForIdentifier: &*ns(&id),
-                encodedContentRuleList: &*ns(&json),
-                completionHandler: &*block
-            ];
-        }
     }
 }
