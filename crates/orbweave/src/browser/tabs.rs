@@ -222,6 +222,9 @@ impl Browser {
             agent: matches!(parent, Parent::Host(_)),
             user_agent: self.settings.general.user_agent.clone(),
         });
+        if let Some(session) = browse::lifecycle::take_session(self, tab) {
+            app.restore_session_state(webview, &session);
+        }
         if muted {
             app.set_muted(webview, true);
         }

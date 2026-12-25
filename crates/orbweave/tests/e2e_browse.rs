@@ -77,6 +77,15 @@ fn navigation_history_find_zoom_source_and_pdf() {
     let mut session = Session::launch();
     let tab = session.open(&pages.url("/hop"));
     eventually("the hop page to forward", || url_of(&session, &tab).ends_with("/page/landed").then_some(()));
+    session.open(&pages.url("/page/cover"));
+    assert_eq!(session.ok("tab.sleep", json!({ "tab": tab }))["state"], json!("asleep"));
+    session.ok("tab.wake", json!({ "tab": tab }));
+    eventually("the woken tab to keep its back history", || {
+        let listed = session.ok("tabs.list", json!({ "scope": "user" }));
+        let live = listed["tabs"].as_array().and_then(|tabs| tabs.iter().find(|t| t["tab"] == json!(tab)).cloned());
+        live.filter(|t| t["sleeping"] == json!(false) && t["url"].as_str().unwrap_or_default().ends_with("/page/landed")).map(|_| ())
+    });
+    std::thread::sleep(Duration::from_millis(500));
 
     let back = session.ok("history.nav", json!({ "action": "back", "tab": tab }));
     assert!(back["url"].as_str().unwrap_or_default().ends_with("/hop"), "{back}");

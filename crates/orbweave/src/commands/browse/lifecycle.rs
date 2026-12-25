@@ -16,7 +16,23 @@ pub struct Lifecycle {
     hidden_since: HashMap<String, i64>,
     last_audible: HashMap<String, i64>,
     slept: HashSet<String>,
+    sessions: HashMap<String, (String, Vec<u8>)>,
     started: bool,
+}
+
+pub fn sleep_tab(browser: &mut Browser, app: &mut orbweave_platform::App, tab: &str) {
+    if let Some(webview) = browser.tabs.webview(tab)
+        && let Some(bytes) = app.session_state(webview)
+    {
+        let url = browser.tab_url(tab);
+        browser.browse.lifecycle.sessions.insert(tab.to_owned(), (url, bytes));
+    }
+    browser.release_webview(app, tab);
+}
+
+pub fn take_session(browser: &mut Browser, tab: &str) -> Option<Vec<u8>> {
+    let (url, bytes) = browser.browse.lifecycle.sessions.remove(tab)?;
+    (url == browser.tab_url(tab)).then_some(bytes)
 }
 
 pub fn hidden(browser: &mut Browser, tab: &str) {
@@ -42,6 +58,7 @@ pub fn forget(browser: &mut Browser, tab: &str) {
     lifecycle.hidden_since.remove(tab);
     lifecycle.last_audible.remove(tab);
     lifecycle.slept.remove(tab);
+    lifecycle.sessions.remove(tab);
 }
 
 pub fn audio(browser: &mut Browser, webview: WebViewId, playing: bool) {
@@ -105,7 +122,7 @@ pub fn tick(browser: &mut Browser, app: &mut orbweave_platform::App, now: i64) {
     let awake: Vec<TabFacts> =
         browser.state.all_tabs().iter().map(|(_, tab)| tab.id.clone()).filter_map(|tab| facts(browser, &tab)).filter(|f| f.awake).collect();
     for tab in policy::to_sleep(&browser.settings.tabs, &awake, now) {
-        browser.release_webview(app, &tab);
+        sleep_tab(browser, app, &tab);
     }
     let policy = browser.settings.tabs.clone();
     if policy.archive_enabled {
@@ -189,7 +206,7 @@ fn run_sleep(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         ctx.caller.agent_id().is_some_and(|agent| ctx.browser.state.find_tab(&tab).is_some_and(|(_, t)| t.owner.as_deref() == Some(agent)));
     let check = TabFacts { agent: facts.agent && !owned_by_caller, ..facts };
     match policy::blocker(&ctx.browser.settings.tabs, &check, orbweave_sys::now_ms(), true) {
-        None => ctx.browser.release_webview(ctx.app, &tab),
+        None => sleep_tab(ctx.browser, ctx.app, &tab),
         Some(policy::Blocker::Asleep) => {}
         Some(blocker) => {
             return responder.fail(CommandError::new(ErrorCode::NotActionable, format!("{tab} cannot sleep: {}", blocker.as_str())));
@@ -385,7 +402,7 @@ fn sleep_others() -> Command {
             if let Some(facts) = facts(ctx.browser, &tab)
                 && policy::blocker(&ctx.browser.settings.tabs, &facts, now, false).is_none()
             {
-                ctx.browser.release_webview(ctx.app, &tab);
+                sleep_tab(ctx.browser, ctx.app, &tab);
                 slept.push(tab);
             }
         }

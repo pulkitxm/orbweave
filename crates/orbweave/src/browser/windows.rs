@@ -391,7 +391,7 @@ pub fn close(browser: &mut Browser, app: &mut App, window: WindowId) {
         } else if browser.state.find_tab(&tab).is_some_and(|(_, entry)| !entry.is_user_tab()) {
             browser.park_in_host(app, &tab);
         } else {
-            browser.release_webview(app, &tab);
+            browse::lifecycle::sleep_tab(browser, app, &tab);
         }
     }
     app.close_window(entry.id);
