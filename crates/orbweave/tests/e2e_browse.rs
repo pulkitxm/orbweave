@@ -147,6 +147,32 @@ fn navigation_history_find_zoom_source_and_pdf() {
 }
 
 #[test]
+fn shown_tabs_become_current_and_back_history_survives_a_restart() {
+    let pages = Pages::start();
+    let mut session = Session::launch();
+    let first = session.open(&pages.url("/page/first"));
+    session.ok("navigate", json!({ "tab": first, "url": pages.url("/page/second") }));
+    let other = session.open(&pages.url("/page/other"));
+    assert_eq!(session.ok("session.info", json!({}))["tab"], json!(other));
+    session.ok("tab.show", json!({ "tab": first }));
+    assert_eq!(session.ok("session.info", json!({}))["tab"], json!(first));
+    session.ok("tab.show", json!({ "tab": other }));
+    assert_eq!(session.ok("session.info", json!({}))["tab"], json!(other));
+
+    session.relaunch();
+    session.ok("tab.show", json!({ "tab": first }));
+    eventually("the restored tab to wake", || {
+        let listed = user_tabs(&session);
+        let live = listed.iter().find(|t| t["tab"] == json!(first)).cloned();
+        live.filter(|t| t["sleeping"] == json!(false) && t["url"].as_str().unwrap_or_default().ends_with("/page/second")).map(|_| ())
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    let back = session.ok("history.nav", json!({ "action": "back", "tab": first }));
+    assert!(back["url"].as_str().unwrap_or_default().ends_with("/page/first"), "{back}");
+    assert!(session.data_file("tab-history.json").exists());
+}
+
+#[test]
 fn favorites_folders_groups_splits_and_peek() {
     let pages = Pages::start();
     let session = Session::launch();

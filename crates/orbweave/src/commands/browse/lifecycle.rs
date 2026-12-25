@@ -30,6 +30,66 @@ pub fn sleep_tab(browser: &mut Browser, app: &mut orbweave_platform::App, tab: &
     browser.release_webview(app, tab);
 }
 
+pub const HISTORY_FILE: &str = "tab-history.json";
+
+pub fn encode_sessions(sessions: &HashMap<String, (String, Vec<u8>)>) -> Value {
+    let entries: serde_json::Map<String, Value> = sessions
+        .iter()
+        .map(|(tab, (url, bytes))| (tab.clone(), json!({ "url": url, "state": orbweave_sys::base64::encode(bytes) })))
+        .collect();
+    Value::Object(entries)
+}
+
+pub fn decode_sessions(value: &Value) -> HashMap<String, (String, Vec<u8>)> {
+    let Some(entries) = value.as_object() else {
+        return HashMap::new();
+    };
+    entries
+        .iter()
+        .filter_map(|(tab, entry)| {
+            let url = entry.get("url")?.as_str()?.to_owned();
+            let bytes = orbweave_sys::base64::decode(entry.get("state")?.as_str()?).ok()?;
+            Some((tab.clone(), (url, bytes)))
+        })
+        .collect()
+}
+
+pub fn save_sessions(browser: &mut Browser, app: &mut orbweave_platform::App) {
+    let kept = crate::browser::persist::persistable(&browser.state);
+    let mut sessions: HashMap<String, (String, Vec<u8>)> = browser
+        .browse
+        .lifecycle
+        .sessions
+        .iter()
+        .filter(|(tab, _)| kept.find_tab(tab).is_some())
+        .map(|(tab, entry)| (tab.clone(), entry.clone()))
+        .collect();
+    for (_, tab) in kept.all_tabs() {
+        if let Some(webview) = browser.tabs.webview(&tab.id)
+            && let Some(bytes) = app.session_state(webview)
+        {
+            sessions.insert(tab.id.clone(), (browser.tab_url(&tab.id), bytes));
+        }
+    }
+    let path = browser.persist.dir().join(HISTORY_FILE);
+    if let Err(error) = orbweave_sys::paths::write_atomic(&path, encode_sessions(&sessions).to_string().as_bytes()) {
+        eprintln!("orbweave: saving tab history failed: {error}");
+    }
+}
+
+pub fn load_sessions(browser: &mut Browser) {
+    let path = browser.persist.dir().join(HISTORY_FILE);
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return;
+    };
+    let saved = decode_sessions(&serde_json::from_str(&text).unwrap_or(Value::Null));
+    for (tab, (url, bytes)) in saved {
+        if browser.state.find_tab(&tab).is_some_and(|(_, entry)| entry.url == url) {
+            browser.browse.lifecycle.sessions.insert(tab, (url, bytes));
+        }
+    }
+}
+
 pub fn take_session(browser: &mut Browser, tab: &str) -> Option<Vec<u8>> {
     let (url, bytes) = browser.browse.lifecycle.sessions.remove(tab)?;
     (url == browser.tab_url(tab)).then_some(bytes)
@@ -519,4 +579,32 @@ fn search() -> Command {
             })
             .unwrap_or_default()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_tab_history_round_trips_through_its_file_format() {
+        let mut sessions = HashMap::new();
+        sessions.insert("t3".to_owned(), ("https://example.com/b".to_owned(), vec![0u8, 1, 2, 250, 255]));
+        sessions.insert("t9".to_owned(), ("https://example.com/".to_owned(), Vec::new()));
+        let text = encode_sessions(&sessions).to_string();
+        assert_eq!(decode_sessions(&serde_json::from_str(&text).unwrap()), sessions);
+    }
+
+    #[test]
+    fn damaged_tab_history_entries_are_skipped() {
+        let value = json!({
+            "t1": { "url": "https://a.example/", "state": "AAEC" },
+            "t2": { "url": "https://b.example/", "state": "not base64 !!" },
+            "t3": { "state": "AAEC" },
+            "t4": "junk",
+        });
+        let decoded = decode_sessions(&value);
+        assert_eq!(decoded.len(), 1);
+        assert_eq!(decoded["t1"], ("https://a.example/".to_owned(), vec![0u8, 1, 2]));
+        assert!(decode_sessions(&json!([1, 2])).is_empty());
+    }
 }

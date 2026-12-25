@@ -199,6 +199,7 @@ impl Browser {
         }
         self.quitting = true;
         surfaces::on_quit(self, app);
+        browse::lifecycle::save_sessions(self, app);
         persist::flush(self);
         app.quit();
     }

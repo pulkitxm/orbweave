@@ -73,6 +73,7 @@ pub fn on_start(browser: &mut Browser, app: &mut App) {
     if !dropped.is_empty() {
         browser.changed();
     }
+    lifecycle::load_sessions(browser);
     let path = browser.persist.dir().join(orbweave_core::history::HISTORY_FILE);
     browser.browse.history = Some(orbweave_core::history::History::open(path));
     shortcuts::install_menus(browser, app);

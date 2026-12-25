@@ -92,6 +92,20 @@ impl Session {
         session
     }
 
+    pub fn relaunch(&mut self) {
+        self.ok("app.quit", json!({}));
+        assert!(self.exited(Duration::from_secs(20)), "app.quit did not end the process");
+        let child = support::command(self.data.path())
+            .env("HOME", self.home.path())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .unwrap_or_else(|error| panic!("cannot start {}: {error}", support::BINARY));
+        self.child = Some(child);
+        self.wait_ready();
+    }
+
     fn run_dir(&self) -> RunDir {
         RunDir::new(self.data.path().join("run"))
     }
@@ -111,6 +125,10 @@ impl Session {
             assert!(started.elapsed() < support::READY_WAIT, "the browser did not become ready");
             std::thread::sleep(Duration::from_millis(100));
         }
+    }
+
+    pub fn data_file(&self, name: &str) -> PathBuf {
+        self.data.path().join(name)
     }
 
     pub fn home(&self) -> &Path {

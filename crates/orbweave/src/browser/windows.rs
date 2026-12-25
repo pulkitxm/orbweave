@@ -263,6 +263,7 @@ pub fn show_in(browser: &mut Browser, app: &mut App, window: WindowId, tab: &str
     if let Some(entry) = browser.windows.by_id_mut(window) {
         entry.active_tab = Some(tab.to_owned());
     }
+    browser.page.human_tab = Some(tab.to_owned());
     activate(browser, tab);
     present(browser, app, window);
     browser.changed();
