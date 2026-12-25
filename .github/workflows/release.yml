@@ -738,7 +738,7 @@ jobs:
 
   winget:
     needs: [meta, release]
-    if: needs.meta.outputs.publish == 'true' && needs.meta.outputs.channel == 'stable'
+    if: needs.meta.outputs.publish != 'true' || needs.meta.outputs.channel == 'stable'
     runs-on: windows-2025
     env:
       WINGET_GITHUB_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
@@ -759,7 +759,7 @@ jobs:
             Write-Host "winget is not on this runner, skipping validation"
           }
       - name: submit to winget-pkgs
-        if: env.WINGET_GITHUB_TOKEN != ''
+        if: needs.meta.outputs.publish == 'true' && env.WINGET_GITHUB_TOKEN != ''
         shell: pwsh
         run: |
           Invoke-WebRequest -Uri https://aka.ms/wingetcreate/latest -OutFile wingetcreate.exe
@@ -768,7 +768,7 @@ jobs:
 
   chocolatey:
     needs: [meta, release]
-    if: needs.meta.outputs.publish == 'true' && needs.meta.outputs.channel == 'stable'
+    if: needs.meta.outputs.publish != 'true' || needs.meta.outputs.channel == 'stable'
     runs-on: windows-2025
     env:
       CHOCOLATEY_API_KEY: ${{ secrets.CHOCOLATEY_API_KEY }}
@@ -787,7 +787,7 @@ jobs:
           orbweave --version
           if ($LASTEXITCODE -ne 0) { throw "orbweave from choco failed" }
       - name: push
-        if: env.CHOCOLATEY_API_KEY != ''
+        if: needs.meta.outputs.publish == 'true' && env.CHOCOLATEY_API_KEY != ''
         shell: pwsh
         run: |
           choco push (Get-Item choco/*.nupkg).FullName --source https://push.chocolatey.org/ --api-key $env:CHOCOLATEY_API_KEY
@@ -795,7 +795,7 @@ jobs:
 
   aur:
     needs: [meta, release]
-    if: needs.meta.outputs.publish == 'true' && needs.meta.outputs.channel == 'stable'
+    if: needs.meta.outputs.publish != 'true' || needs.meta.outputs.channel == 'stable'
     runs-on: ubuntu-24.04
     container: archlinux:base-devel
     env:
@@ -813,7 +813,7 @@ jobs:
           chown -R builder /home/builder/aur
           su builder -c 'cd /home/builder/aur && makepkg --printsrcinfo > .SRCINFO.makepkg && diff -u .SRCINFO.makepkg .SRCINFO && makepkg --verifysource'
       - name: push to the AUR
-        if: env.AUR_SSH_PRIVATE_KEY != ''
+        if: needs.meta.outputs.publish == 'true' && env.AUR_SSH_PRIVATE_KEY != ''
         env:
           VERSION: ${{ needs.meta.outputs.version }}
         run: |
@@ -948,7 +948,6 @@ jobs:
 
   pypi:
     needs: [meta, release]
-    if: needs.meta.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     env:
       PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
@@ -967,11 +966,11 @@ jobs:
           grep -x "version = \"$pep440\"" pyproject.toml
           uv build
       - name: publish
-        if: env.PYPI_API_TOKEN != ''
+        if: needs.meta.outputs.publish == 'true' && env.PYPI_API_TOKEN != ''
         working-directory: packages/pypi
         run: uv publish --token "$PYPI_API_TOKEN"
       - name: skipped
-        if: env.PYPI_API_TOKEN == ''
+        if: needs.meta.outputs.publish != 'true' || env.PYPI_API_TOKEN == ''
         run: echo "PYPI_API_TOKEN is not set, PyPI publish skipped" | tee -a "$GITHUB_STEP_SUMMARY"
 
   crates:
