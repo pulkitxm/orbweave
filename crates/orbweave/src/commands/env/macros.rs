@@ -223,13 +223,14 @@ fn record_start_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
                 .with_hint("macro_record_stop"),
         );
     }
-    let tab = match util::resolve_tab(ctx.browser, ctx.caller, &args) {
+    let tab = match util::resolve_tab(ctx.browser, ctx.caller, &args, Permission::Manage) {
         Ok(tab) => tab,
         Err(error) => return responder.fail(error),
     };
     let url = ctx.browser.tab_url(&tab);
     let steps = if url.starts_with("http") { vec![json!({ "tool": "navigate", "url": url })] } else { Vec::new() };
     ctx.browser.env.macros.session = Some(Session { name, tab: tab.clone(), steps, params: Vec::new(), last_action_ms: 0, last_url: url });
+    super::push_config(ctx.browser, ctx.app, &tab);
     responder.ok(json!({ "ok": true, "tab": tab }));
 }
 
@@ -284,6 +285,7 @@ fn record_stop_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let Some(session) = ctx.browser.env.macros.session.take() else {
         return responder.fail(CommandError::not_found("no macro is recording").with_hint("macro_record_start"));
     };
+    super::push_config(ctx.browser, ctx.app, &session.tab);
     let names: Vec<String> = session.params.iter().filter_map(|param| param["name"].as_str().map(str::to_owned)).collect();
     let count = session.steps.len();
     let document = document(&session.name, session.steps, session.params, None);
@@ -503,13 +505,10 @@ fn run_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         Ok(params) => params,
         Err(error) => return responder.fail(error),
     };
-    let mut tabs = util::strings(&args, "tabs");
-    if tabs.is_empty() {
-        match util::resolve_tab(ctx.browser, ctx.caller, &args) {
-            Ok(tab) => tabs.push(tab),
-            Err(error) => return responder.fail(error),
-        }
-    }
+    let tabs = match util::resolve_tabs(ctx.browser, ctx.caller, &args, Permission::Interact) {
+        Ok(tabs) => tabs,
+        Err(error) => return responder.fail(error),
+    };
     if let Some(missing) = tabs.iter().find(|tab| ctx.browser.tabs.webview(tab).is_none()) {
         return responder.fail(
             CommandError::new(ErrorCode::NotActionable, format!("{missing} has no live page")).with_hint(format!("tab_wake {missing}")),
@@ -691,13 +690,14 @@ fn macro_save() -> Command {
         .with_text(|value| format!("saved {} steps to {}", value["steps"], value["path"].as_str().unwrap_or_default()))
 }
 
-pub fn parse_steps(raw: &Value) -> Result<Vec<Value>, String> {
+pub fn parse_steps(raw: &Value, root: &Path) -> Result<Vec<Value>, String> {
     let value = match raw {
         Value::Array(_) => raw.clone(),
         Value::String(text) => {
-            let path = Path::new(text.trim());
             let source = if !text.contains('\n') && (text.ends_with(".yaml") || text.ends_with(".yml") || text.ends_with(".json")) {
-                std::fs::read_to_string(path).map_err(|error| format!("cannot read {}: {error}", path.display()))?
+                let path = util::inside(root, text.trim()).map_err(|error| error.message)?;
+                std::fs::read_to_string(&path)
+                    .map_err(|error| format!("cannot read {}: {error}; pass an absolute path or the steps themselves", path.display()))?
             } else {
                 text.clone()
             };
@@ -718,12 +718,13 @@ pub fn parse_steps(raw: &Value) -> Result<Vec<Value>, String> {
     Ok(steps)
 }
 
-fn save_handler(_ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
+fn save_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let name = text(&args, "name").unwrap_or_default().to_owned();
     if !valid_name(&name) {
         return responder.fail(name_error(&name));
     }
-    let steps = match parse_steps(args.get("steps").unwrap_or(&Value::Null)) {
+    let root = util::caller_folder(ctx.browser, ctx.caller);
+    let steps = match parse_steps(args.get("steps").unwrap_or(&Value::Null), &root) {
         Ok(steps) => steps,
         Err(error) => {
             return responder.fail(
@@ -851,10 +852,11 @@ mod tests {
 
     #[test]
     fn steps_parse_from_lists_and_yaml() {
-        assert_eq!(parse_steps(&json!([{ "tool": "click", "target": "text:Go" }])).unwrap().len(), 1);
+        assert_eq!(parse_steps(&json!([{ "tool": "click", "target": "text:Go" }]), Path::new("/tmp")).unwrap().len(), 1);
         let yaml = "steps:\n  - tool: press\n    key: Enter\n";
-        assert_eq!(parse_steps(&json!(yaml)).unwrap()[0]["key"], "Enter");
-        assert!(parse_steps(&json!([{ "target": "x" }])).is_err());
+        assert_eq!(parse_steps(&json!(yaml), Path::new("/tmp")).unwrap()[0]["key"], "Enter");
+        assert!(parse_steps(&json!([{ "target": "x" }]), Path::new("/tmp")).is_err());
+        assert!(parse_steps(&json!("../../etc/steps.yaml"), Path::new("/tmp")).unwrap_err().contains("leaves the agent folder"));
     }
 
     #[test]

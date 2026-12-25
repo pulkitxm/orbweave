@@ -87,6 +87,7 @@ pub struct State {
     pub macros: macros::Recording,
     pub watchers: watch::Watchers,
     pub configured: HashSet<WebViewId>,
+    pub forks: HashMap<String, String>,
 }
 
 impl Default for State {
@@ -104,6 +105,7 @@ impl Default for State {
             macros: macros::Recording::default(),
             watchers: watch::Watchers::default(),
             configured: HashSet::new(),
+            forks: HashMap::new(),
         }
     }
 }
@@ -181,15 +183,30 @@ pub fn ok_output() -> Shape {
     Shape::object(vec![Field::required("ok", "The change was applied", Shape::Bool)])
 }
 
+pub fn captures_inputs(browser: &Browser, tab: &str) -> bool {
+    browser.env.macros.session.as_ref().is_some_and(|session| session.tab == tab)
+        || browser.env.recordings.items.values().any(|recording| recording.tab == tab && !recording.stopping)
+}
+
+fn page_settings(browser: &Browser, tab: &str) -> Value {
+    browser.env.configs.get(tab).cloned().unwrap_or_default().page_value()
+}
+
 pub fn user_scripts(browser: &Browser, tab: &str) -> Vec<UserScript> {
     let channel = &browser.env.channel;
-    let mut scripts = vec![
-        UserScript { source: js::page_script(channel), world: World::Page, all_frames: true },
-        UserScript { source: js::agent_script(channel, AGENT_HANDLER), world: World::Agent, all_frames: true },
-    ];
-    if let Some(config) = browser.env.configs.get(tab).filter(|config| !config.is_default()) {
-        scripts.push(UserScript { source: js::configure_script(channel, &config.page_value()), world: World::Page, all_frames: true });
-    }
+    vec![
+        UserScript { source: js::page_script(channel, &page_settings(browser, tab)), world: World::Page, all_frames: true },
+        UserScript {
+            source: js::agent_script(channel, AGENT_HANDLER, captures_inputs(browser, tab)),
+            world: World::Agent,
+            all_frames: true,
+        },
+    ]
+}
+
+pub fn tab_scripts(browser: &Browser, tab: &str) -> Vec<UserScript> {
+    let mut scripts = crate::commands::page::user_scripts(browser, tab);
+    scripts.extend(user_scripts(browser, tab));
     scripts
 }
 
@@ -197,9 +214,9 @@ pub fn push_config(browser: &mut Browser, app: &mut App, tab: &str) {
     let Some(webview) = browser.tabs.webview(tab) else {
         return;
     };
-    let config = browser.env.configs.get(tab).cloned().unwrap_or_default();
-    let script = js::configure_script(&browser.env.channel, &config.page_value());
-    app.env_add_script(webview, &script, World::Page, true);
+    app.env_replace_scripts(webview, tab_scripts(browser, tab));
+    let live = js::live_script(&browser.env.channel, captures_inputs(browser, tab), &page_settings(browser, tab));
+    util::eval(app, webview, World::Agent, &live, Box::new(|_, _, _| {}));
 }
 
 pub fn on_webview(browser: &mut Browser, app: &mut App, tab: &str, webview: WebViewId) {
@@ -246,7 +263,8 @@ fn on_message(browser: &mut Browser, app: &mut App, webview: WebViewId, json: &s
             macros::on_input(browser, &tab, &record);
         }
         Some("req" | "res" | "fail" | "body" | "ws" | "timing") => {
-            browser.env.netlog.record(&tab, &record);
+            let space = util::space_of_tab(browser, &tab).unwrap_or_default();
+            browser.env.netlog.record(&tab, &space, &record);
             if record.get("k").and_then(Value::as_str) == Some("fail") {
                 browser.events.emit("request_failed", json!({ "tab": tab, "error": record.get("error") }));
             }
@@ -275,7 +293,16 @@ pub fn on_platform(browser: &mut Browser, _app: &mut App, event: EnvEvent) {
     match event {
         EnvEvent::DocumentResponse { webview, response } => {
             if let Some(tab) = browser.tabs.tab_of(webview).map(str::to_owned) {
-                browser.env.netlog.document(&tab, &response.url, response.status, &response.mime, response.headers, response.length);
+                let space = util::space_of_tab(browser, &tab).unwrap_or_default();
+                browser.env.netlog.document(
+                    &tab,
+                    &space,
+                    &response.url,
+                    response.status,
+                    &response.mime,
+                    response.headers,
+                    response.length,
+                );
             }
         }
     }

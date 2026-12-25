@@ -6,6 +6,18 @@
   const handler = handlers && handlers[String(config.handler || "agent")];
   if (!handler) return;
   const top = window === window.top;
+  const FORWARDED = { req: true, res: true, fail: true, body: true, ws: true, timing: true };
+  const flags = { inputs: !!config.inputs };
+  Object.defineProperty(window, channel + ":agent", {
+    value: (next) => {
+      if (!next || typeof next !== "object") return;
+      flags.inputs = !!next.inputs;
+      if (next.settings) control({ type: "configure", config: next.settings });
+    },
+    enumerable: false,
+    configurable: false,
+    writable: false,
+  });
 
   function native(record) {
     record.ow = "env";
@@ -39,6 +51,7 @@
         control({ type: "hello" });
         return;
       }
+      if (!FORWARDED[record.k]) return;
       native(record);
     },
     true,
@@ -175,6 +188,7 @@
   document.addEventListener(
     "click",
     (event) => {
+      if (!flags.inputs) return;
       const target = event.target && event.target.nodeType === 1 ? interactive(event.target) : null;
       if (!target) return;
       const tag = target.localName;
@@ -189,6 +203,7 @@
   document.addEventListener(
     "change",
     (event) => {
+      if (!flags.inputs) return;
       const el = event.target;
       if (!el || el.nodeType !== 1) return;
       const tag = el.localName;
@@ -209,7 +224,7 @@
   document.addEventListener(
     "keydown",
     (event) => {
-      if (event.repeat) return;
+      if (!flags.inputs || event.repeat) return;
       const el = event.target && event.target.nodeType === 1 ? event.target : null;
       const masked = el && secret(el);
       const parts = [];

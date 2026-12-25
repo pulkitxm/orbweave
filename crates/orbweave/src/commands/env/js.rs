@@ -10,19 +10,19 @@ pub fn installer(source: &str, config: &Value) -> String {
     format!("{}({});\n", source.trim_end(), js_literal(config))
 }
 
-pub fn page_script(channel: &str) -> String {
-    installer(PAGE, &json!({ "channel": channel }))
+pub fn page_script(channel: &str, settings: &Value) -> String {
+    installer(PAGE, &json!({ "channel": channel, "settings": settings }))
 }
 
-pub fn agent_script(channel: &str, handler: &str) -> String {
-    installer(AGENT, &json!({ "channel": channel, "handler": handler }))
+pub fn agent_script(channel: &str, handler: &str, inputs: bool) -> String {
+    installer(AGENT, &json!({ "channel": channel, "handler": handler, "inputs": inputs }))
 }
 
-pub fn configure_script(channel: &str, config: &Value) -> String {
+pub fn live_script(channel: &str, inputs: bool, settings: &Value) -> String {
     format!(
-        "(function () {{ const configure = window[{}]; if (typeof configure === \"function\") configure({}); }})();\n",
-        js_literal(&json!(channel)),
-        js_literal(config)
+        "const apply = window[{}]; if (typeof apply === \"function\") apply({}); return true;",
+        js_literal(&json!(format!("{channel}:agent"))),
+        js_literal(&json!({ "inputs": inputs, "settings": settings }))
     )
 }
 
@@ -41,14 +41,22 @@ mod tests {
             assert!(!source.contains("/*"));
             assert!(!source.contains('\u{2014}'));
         }
-        let page = page_script("ow-env-1");
-        assert!(page.ends_with("})({\"channel\":\"ow-env-1\"});\n"));
+        let page = page_script("ow-env-1", &json!({ "bodies": false }));
+        assert!(page.ends_with("})({\"channel\":\"ow-env-1\",\"settings\":{\"bodies\":false}});\n"));
+        assert!(!PAGE.contains("define(win, channel"), "the page world never sees the channel as a global");
     }
 
     #[test]
-    fn configure_scripts_call_the_channel_function() {
-        let script = configure_script("ow-env-1", &json!({ "bodies": true }));
-        assert!(script.contains("window[\"ow-env-1\"]"));
-        assert!(script.contains("configure({\"bodies\":true})"));
+    fn the_agent_world_forwards_only_network_records_from_the_page() {
+        assert!(AGENT.contains("if (!FORWARDED[record.k]) return;"));
+        assert!(!AGENT.contains("input: true"));
+        assert!(agent_script("ow-env-1", "agent", false).contains("\"inputs\":false"));
+    }
+
+    #[test]
+    fn live_scripts_call_the_agent_world_hook() {
+        let script = live_script("ow-env-1", true, &json!({ "bodies": true }));
+        assert!(script.contains("window[\"ow-env-1:agent\"]"));
+        assert!(script.contains("apply({\"inputs\":true,\"settings\":{\"bodies\":true}})"));
     }
 }

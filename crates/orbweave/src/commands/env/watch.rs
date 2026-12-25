@@ -313,11 +313,23 @@ fn create_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     }
     let space = match text(&args, "space") {
         Some(space) => match ctx.browser.resolve_space(Some(space)) {
-            Ok(space) => Some(space),
+            Ok(space) => space,
             Err(error) => return responder.fail(error),
         },
-        None => tab.as_deref().and_then(|tab| ctx.browser.state.find_tab(tab)).map(|(space, _)| space.id.clone()),
+        None => match tab.as_deref().and_then(|tab| util::space_of_tab(ctx.browser, tab)) {
+            Some(space) => space,
+            None => ctx.browser.state.active().id.clone(),
+        },
     };
+    if let Err(error) = util::allow_space(ctx.browser, ctx.caller, &space, Permission::Manage) {
+        return responder.fail(error);
+    }
+    if let Some(tab) = &tab
+        && let Err(error) = util::allow_tab(ctx.browser, ctx.caller, tab, Permission::Manage)
+    {
+        return responder.fail(error);
+    }
+    let space = Some(space);
     ctx.browser.env.watchers.next += 1;
     let id = format!("w{}", ctx.browser.env.watchers.next);
     let watcher = Watcher {
@@ -462,9 +474,17 @@ fn check(browser: &mut Browser, app: &mut App, id: String) {
     if browser.env.watchers.running.contains(&id) {
         return schedule(browser, id.clone(), Duration::from_millis(interval(&watcher)));
     }
+    let watched_space =
+        watcher.tab.as_deref().and_then(|tab| util::space_of_tab(browser, tab)).or_else(|| watcher.space.clone()).unwrap_or_default();
+    if let Err(error) = util::allow_space_for(browser, watcher.owner.is_some(), &watched_space, Permission::Read) {
+        observed(browser, app, &id, Err(error.message));
+        return schedule(browser, id, Duration::from_millis(interval(&watcher)));
+    }
     if let Some(pattern) = watcher.what["request"].as_str() {
+        let spaces = watcher.owner.is_some().then(|| std::collections::BTreeSet::from([watched_space.clone()]));
         let entries = browser.env.netlog.query(&Filter {
             tab: watcher.tab.clone(),
+            spaces,
             since: Some(watcher.net_since),
             pattern: Some(pattern.to_owned()),
             ..Filter::default()
@@ -476,7 +496,7 @@ fn check(browser: &mut Browser, app: &mut App, id: String) {
         if let Some(item) = browser.env.watchers.items.iter_mut().find(|item| item.id == id) {
             item.net_since = seq;
         }
-        observed(browser, app, &id, Ok((present, last)), None);
+        observed(browser, app, &id, Ok((present, last)));
         return schedule(browser, id, Duration::from_millis(interval(&watcher)));
     }
     let payload = what_payload(&watcher.what);
@@ -485,7 +505,7 @@ fn check(browser: &mut Browser, app: &mut App, id: String) {
         let Some(webview) = browser.tabs.webview(tab) else {
             browser.env.watchers.running.retain(|running| running != &id);
             let error = if browser.state.find_tab(tab).is_some() { "the tab is asleep" } else { "the tab was closed" };
-            observed(browser, app, &id, Err(error.into()), None);
+            observed(browser, app, &id, Err(error.into()));
             return schedule(browser, id, Duration::from_millis(interval(&watcher)));
         };
         let every = interval(&watcher);
@@ -496,7 +516,9 @@ fn check(browser: &mut Browser, app: &mut App, id: String) {
             &payload,
             Box::new(move |browser, app, result| {
                 browser.env.watchers.running.retain(|running| running != &id);
-                observed(browser, app, &id, read(result), Some(webview));
+                if let Some(script) = observed(browser, app, &id, read(result)) {
+                    util::eval(app, webview, World::Agent, &script, Box::new(|_, _, _| {}));
+                }
                 schedule(browser, id, Duration::from_millis(every));
             }),
         );
@@ -510,7 +532,7 @@ fn check(browser: &mut Browser, app: &mut App, id: String) {
         Ok(tab) => tab,
         Err(error) => {
             browser.env.watchers.running.retain(|running| running != &id);
-            observed(browser, app, &id, Err(error.message), None);
+            observed(browser, app, &id, Err(error.message));
             return schedule(browser, id, Duration::from_millis(every));
         }
     };
@@ -522,9 +544,22 @@ fn check(browser: &mut Browser, app: &mut App, id: String) {
             let webview = browser.tabs.webview(&opened);
             let finish = move |browser: &mut Browser, app: &mut App, result: Result<(bool, Option<String>), String>| {
                 browser.env.watchers.running.retain(|running| running != &id);
-                observed(browser, app, &id, result, webview);
-                let _ = browser.close_tab(app, &opened);
+                let webhook = observed(browser, app, &id, result);
                 schedule(browser, id, Duration::from_millis(every));
+                match (webhook, webview) {
+                    (Some(script), Some(webview)) => util::eval(
+                        app,
+                        webview,
+                        World::Agent,
+                        &script,
+                        Box::new(move |browser: &mut Browser, app: &mut App, _| {
+                            let _ = browser.close_tab(app, &opened);
+                        }),
+                    ),
+                    _ => {
+                        let _ = browser.close_tab(app, &opened);
+                    }
+                }
             };
             match (loaded, webview) {
                 (Ok(_), Some(webview)) => {
@@ -571,24 +606,16 @@ fn read(result: Result<Value, CommandError>) -> Result<(bool, Option<String>), S
     Ok((present, text.map(|text| text.chars().take(500).collect())))
 }
 
-fn observed(
-    browser: &mut Browser,
-    app: &mut App,
-    id: &str,
-    result: Result<(bool, Option<String>), String>,
-    webview: Option<orbweave_platform::WebViewId>,
-) {
+fn observed(browser: &mut Browser, app: &mut App, id: &str, result: Result<(bool, Option<String>), String>) -> Option<String> {
     let now = orbweave_sys::now_ms();
-    let Some(watcher) = browser.env.watchers.items.iter_mut().find(|watcher| watcher.id == id) else {
-        return;
-    };
+    let watcher = browser.env.watchers.items.iter_mut().find(|watcher| watcher.id == id)?;
     let (present, value) = match result {
         Ok(found) => found,
         Err(error) => {
             watcher.last_error = Some(error);
             watcher.last_check_ms = Some(now);
             save(browser);
-            return;
+            return None;
         }
     };
     let fire = fires(watcher, present, value.as_deref());
@@ -599,7 +626,7 @@ fn observed(
     watcher.last_value.clone_from(&value);
     if !fire {
         save(browser);
-        return;
+        return None;
     }
     watcher.fired += 1;
     let payload = json!({ "watcher": watcher.id, "name": watcher.name, "url": watcher.url, "tab": watcher.tab, "condition": watcher.condition, "old": old, "new": value, "at": util::iso_time(now) });
@@ -609,10 +636,19 @@ fn observed(
     }
     let fired = watcher.clone();
     save(browser);
-    deliver(browser, app, &fired, &payload, webview);
+    deliver(browser, app, &fired, &payload)
 }
 
-fn deliver(browser: &mut Browser, app: &mut App, watcher: &Watcher, payload: &Value, webview: Option<orbweave_platform::WebViewId>) {
+pub fn webhook_script(url: &str, payload: &Value) -> String {
+    format!(
+        "await fetch({}, {{ method: \"POST\", mode: \"no-cors\", headers: {{ \"content-type\": \"text/plain\" }}, body: {} }}); return true;",
+        util::js_literal(&json!(url)),
+        util::js_literal(&json!(payload.to_string()))
+    )
+}
+
+fn deliver(browser: &mut Browser, app: &mut App, watcher: &Watcher, payload: &Value) -> Option<String> {
+    let mut webhook = None;
     browser.events.emit("watcher_fired", payload.clone());
     let label = watcher.name.clone().or_else(|| watcher.url.clone()).unwrap_or_else(|| watcher.id.clone());
     let body = match (&payload["old"], &payload["new"]) {
@@ -626,13 +662,8 @@ fn deliver(browser: &mut Browser, app: &mut App, watcher: &Watcher, payload: &Va
                 app.env_notify(&format!("Watcher {}: {label}", watcher.id), &body);
             }
             "webhook" => {
-                if let (Some(url), Some(webview)) = (&watcher.webhook, webview) {
-                    let script = format!(
-                        "await fetch({}, {{ method: \"POST\", mode: \"no-cors\", headers: {{ \"content-type\": \"text/plain\" }}, body: {} }}); return true;",
-                        util::js_literal(&json!(url)),
-                        util::js_literal(&json!(payload.to_string()))
-                    );
-                    util::eval(app, webview, World::Agent, &script, Box::new(|_, _, _| {}));
+                if let Some(url) = &watcher.webhook {
+                    webhook = Some(webhook_script(url, payload));
                 }
             }
             "command" => {
@@ -659,6 +690,7 @@ fn deliver(browser: &mut Browser, app: &mut App, watcher: &Watcher, payload: &Va
             _ => {}
         }
     }
+    webhook
 }
 
 #[cfg(test)]
@@ -674,6 +706,13 @@ mod tests {
             every_ms: 60_000,
             ..Watcher::default()
         }
+    }
+
+    #[test]
+    fn webhooks_post_the_payload_as_text() {
+        let script = webhook_script("https://hooks.test/x", &json!({ "watcher": "w1" }));
+        assert!(script.starts_with("await fetch(\"https://hooks.test/x\""));
+        assert!(script.contains("\"{\\\"watcher\\\":\\\"w1\\\"}\""));
     }
 
     #[test]

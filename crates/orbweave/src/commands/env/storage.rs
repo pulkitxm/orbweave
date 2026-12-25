@@ -180,12 +180,34 @@ fn cookies_text(value: &Value) -> String {
         .join("\n")
 }
 
-fn values_allowed(ctx: &Ctx<'_>, space: &str) -> bool {
-    if !ctx.caller.is_agent() {
-        return true;
+pub fn granted_through_forks(space: &str, forks: &std::collections::HashMap<String, String>, granted: impl Fn(&str) -> bool) -> bool {
+    let mut current = space.to_owned();
+    for _ in 0..16 {
+        if !granted(&current) {
+            return false;
+        }
+        match forks.get(&current) {
+            Some(source) => current.clone_from(source),
+            None => return true,
+        }
     }
-    let ephemeral = ctx.browser.state.space(space).is_some_and(|space| space.ephemeral);
-    ctx.browser.settings.env.cookie_values_allowed(space, ephemeral)
+    false
+}
+
+pub fn space_values_allowed(browser: &Browser, space: &str) -> bool {
+    granted_through_forks(space, &browser.env.forks, |id| {
+        let ephemeral = browser.state.space(id).is_some_and(|space| space.ephemeral);
+        browser.settings.env.cookie_values_allowed(id, ephemeral)
+    })
+}
+
+fn values_allowed(ctx: &Ctx<'_>, space: &str) -> bool {
+    !ctx.caller.is_agent() || space_values_allowed(ctx.browser, space)
+}
+
+fn values_denied() -> CommandError {
+    CommandError::denied("cookie values in this Space are session credentials and need the cookie read grant")
+        .with_hint("ask the person to add the Space to env.cookie_value_spaces; a fork of a Space without the grant has no grant either")
 }
 
 fn cookies_get_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
@@ -195,10 +217,7 @@ fn cookies_get_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     };
     let with_values = flag(&args, "values") == Some(true);
     if with_values && !values_allowed(ctx, &space) {
-        return responder.fail(
-            CommandError::denied("cookie values in this Space are session credentials and need the cookie read grant")
-                .with_hint("use an ephemeral Space from session_fork, or ask the person to add the Space to env.cookie_value_spaces"),
-        );
+        return responder.fail(values_denied());
     }
     let domain = domain_of(&args);
     let names = strings(&args, "names");
@@ -432,7 +451,7 @@ fn in_origin(ctx: &mut Ctx<'_>, args: &Value, op: &'static str, payload: Value, 
             }),
         );
     }
-    match util::target(ctx, args) {
+    match util::target(ctx, args, Permission::Sensitive) {
         Ok((_, webview)) => util::run_op(ctx.app, webview, op, &payload, done),
         Err(error) => done(ctx.browser, ctx.app, Err(error)),
     }
@@ -666,9 +685,15 @@ fn export_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         Ok(found) => found,
         Err(error) => return responder.fail(error),
     };
+    if !values_allowed(ctx, &space) {
+        return responder.fail(values_denied());
+    }
     let explicit = !strings(&args, "origins").is_empty();
     let origins = wanted_origins(ctx.browser, &space, &args);
-    let path = util::output_path(ctx.browser, ctx.caller, text(&args, "path"), &format!("storage-state-{}.json", util::stamp()));
+    let path = match util::output_path(ctx.browser, ctx.caller, text(&args, "path"), &format!("storage-state-{}.json", util::stamp())) {
+        Ok(path) => path,
+        Err(error) => return responder.fail(error),
+    };
     let owner = ctx.caller.agent_id().map(str::to_owned);
     ctx.app.cookies(
         store,
@@ -801,10 +826,9 @@ fn load_state(browser: &mut Browser, app: &mut App, space: String, state: Value,
 
 fn import_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let raw = text(&args, "path").unwrap_or_default();
-    let path = if std::path::Path::new(raw).is_absolute() {
-        std::path::PathBuf::from(raw)
-    } else {
-        util::caller_folder(ctx.browser, ctx.caller).join(raw)
+    let path = match util::inside(&util::caller_folder(ctx.browser, ctx.caller), raw) {
+        Ok(path) => path,
+        Err(error) => return responder.fail(error),
     };
     let state: Value = match std::fs::read(&path)
         .map_err(|error| error.to_string())
@@ -883,6 +907,7 @@ fn fork_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let source_name = ctx.browser.state.space(&source).map(|space| space.name.clone()).unwrap_or_default();
     let name = text(&args, "name").map(str::to_owned).unwrap_or_else(|| format!("{source_name} fork"));
     let target = new_space(ctx.browser, &name);
+    ctx.browser.env.forks.insert(target.clone(), source.clone());
     if flag(&args, "ephemeral") == Some(false)
         && let Some(space) = ctx.browser.state.space_mut(&target)
     {
@@ -982,6 +1007,19 @@ mod tests {
             http_only: true,
             same_site: None,
         }
+    }
+
+    #[test]
+    fn forks_keep_the_grant_of_their_source() {
+        let forks = std::collections::HashMap::from([("s9".to_string(), "s1".to_string()), ("s10".to_string(), "s9".to_string())]);
+        let ephemeral = |id: &str| id == "s9" || id == "s10" || id == "s5";
+        assert!(!granted_through_forks("s9", &forks, ephemeral));
+        assert!(!granted_through_forks("s10", &forks, ephemeral));
+        assert!(granted_through_forks("s5", &forks, ephemeral));
+        let with_grant = |id: &str| ephemeral(id) || id == "s1";
+        assert!(granted_through_forks("s10", &forks, with_grant));
+        let looped = std::collections::HashMap::from([("a".to_string(), "b".to_string()), ("b".to_string(), "a".to_string())]);
+        assert!(!granted_through_forks("a", &looped, |_| true));
     }
 
     #[test]

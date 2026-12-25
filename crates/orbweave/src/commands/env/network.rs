@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use orbweave_platform::App;
 use orbweave_registry::{Effects, Example, Field, Permission, Shape};
 use serde_json::{Value, json};
@@ -14,6 +16,17 @@ pub const THROTTLE: &[&str] = &["none", "offline", "slow-3g", "3g", "4g"];
 pub const FETCH_AS: &[&str] = &["json", "text", "file"];
 pub const BLOCK_SCOPES: &[&str] = &["tab", "space", "agent"];
 const METHODS: &[&str] = &["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
+pub const FIELDS: &[&str] = &["id", "tab", "method", "url", "status", "type", "size", "ms", "source", "mocked", "error"];
+
+pub fn pick_fields(entry: Value, fields: &[String]) -> Value {
+    if fields.is_empty() {
+        return entry;
+    }
+    match entry {
+        Value::Object(map) => Value::Object(map.into_iter().filter(|(key, _)| fields.iter().any(|field| field == key)).collect()),
+        other => other,
+    }
+}
 
 pub fn commands() -> Vec<Command> {
     vec![network_log(), network_get(), network_capture(), fetch(), api_discover(), route(), har_export(), throttle(), block()]
@@ -21,16 +34,16 @@ pub fn commands() -> Vec<Command> {
 
 fn entry_shape() -> Shape {
     Shape::object(vec![
-        Field::required("id", "Request id such as r41", Shape::string()),
-        Field::required("tab", "Tab that made the request", Shape::string()),
-        Field::required("method", "HTTP method", Shape::string()),
-        Field::required("url", "Full URL", Shape::string()),
+        Field::optional("id", "Request id such as r41", Shape::string()),
+        Field::optional("tab", "Tab that made the request", Shape::string()),
+        Field::optional("method", "HTTP method", Shape::string()),
+        Field::optional("url", "Full URL", Shape::string()),
         Field::optional("status", "HTTP status once known", Shape::integer()),
-        Field::required("type", "fetch, xhr, websocket, document or a resource type", Shape::string()),
+        Field::optional("type", "fetch, xhr, websocket, document or a resource type", Shape::string()),
         Field::optional("size", "Bytes when known", Shape::integer()),
         Field::optional("ms", "Duration in milliseconds", Shape::integer()),
-        Field::required("source", "page, timing, document or route: where the entry came from", Shape::string()),
-        Field::required("mocked", "A route rule answered the request", Shape::Bool),
+        Field::optional("source", "page, timing, document or route: where the entry came from", Shape::string()),
+        Field::optional("mocked", "A route rule answered the request", Shape::Bool),
         Field::optional("error", "Why the request failed", Shape::string()),
     ])
 }
@@ -53,6 +66,7 @@ fn network_log() -> Command {
             Field::optional("status", "Status or range such as 404, 4xx or 400-599", Shape::string()),
             Field::optional("type", "Only this type: fetch, xhr, websocket, document, script, img and so on", Shape::string()),
             Field::optional("limit", "Most recent entries to return", Shape::int_range(1, 1000)).with_default(json!(30)),
+            Field::optional("fields", "Only these fields of each entry, such as id, url and status", Shape::array(Shape::one_of(FIELDS))),
         ],
         Shape::object(vec![
             Field::required("entries", "Matching requests, oldest first", Shape::array(entry_shape())),
@@ -72,8 +86,30 @@ fn network_log() -> Command {
     Command::new(spec, log_handler).with_text(log_text)
 }
 
+pub fn readable_spaces(ctx: &Ctx<'_>) -> Option<BTreeSet<String>> {
+    if !ctx.caller.is_agent() {
+        return None;
+    }
+    Some(
+        ctx.browser
+            .state
+            .spaces
+            .iter()
+            .filter(|space| util::readable_space(ctx.browser, ctx.caller, &space.id))
+            .map(|space| space.id.clone())
+            .collect(),
+    )
+}
+
+fn log_tab(ctx: &Ctx<'_>, args: &Value) -> Result<Option<String>, CommandError> {
+    if flag(args, "all") == Some(true) {
+        return Ok(None);
+    }
+    util::resolve_tab(ctx.browser, ctx.caller, args, Permission::Read).map(Some)
+}
+
 fn log_filter(ctx: &Ctx<'_>, args: &Value) -> Result<Filter, CommandError> {
-    let tab = if flag(args, "all") == Some(true) { None } else { Some(util::resolve_tab(ctx.browser, ctx.caller, args)?) };
+    let tab = log_tab(ctx, args)?;
     let status = match text(args, "status") {
         Some(raw) => Some(netlog::parse_status(raw).ok_or_else(|| {
             CommandError::new(ErrorCode::NotFound, format!("status {raw:?} is not a status or range")).with_hint("use 404, 4xx or 400-599")
@@ -89,6 +125,7 @@ fn log_filter(ctx: &Ctx<'_>, args: &Value) -> Result<Filter, CommandError> {
     };
     Ok(Filter {
         tab,
+        spaces: readable_spaces(ctx),
         since,
         pattern: text(args, "filter").map(str::to_owned),
         method: text(args, "method").map(str::to_owned),
@@ -103,8 +140,9 @@ fn log_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         Ok(filter) => filter,
         Err(error) => return responder.fail(error),
     };
+    let fields = strings(&args, "fields");
     let log = &ctx.browser.env.netlog;
-    let entries: Vec<Value> = log.query(&filter).into_iter().map(netlog::summary).collect();
+    let entries: Vec<Value> = log.query(&filter).into_iter().map(|entry| pick_fields(netlog::summary(entry), &fields)).collect();
     responder.ok(json!({ "entries": entries, "last": format!("r{}", log.last_seq()) }));
 }
 
@@ -185,7 +223,9 @@ fn cap(text: &str, max: usize) -> (String, bool) {
 
 fn get_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let id = text(&args, "id").unwrap_or_default();
-    let Some(entry) = ctx.browser.env.netlog.get(id) else {
+    let allowed = readable_spaces(ctx);
+    let Some(entry) = ctx.browser.env.netlog.get(id).filter(|entry| allowed.as_ref().is_none_or(|spaces| spaces.contains(&entry.space)))
+    else {
         return responder.fail(
             CommandError::not_found(format!("no request {id}; old entries roll off after {}", netlog::LIMIT)).with_hint("network_log"),
         );
@@ -259,6 +299,7 @@ fn network_capture() -> Command {
         &[],
         vec![
             tab_param(),
+            Field::optional("tabs", "Apply to these tabs instead of one", Shape::array(Shape::string())),
             Field::optional("space", "Apply to every open tab in this Space instead of one tab", Shape::string()),
             Field::optional("bodies", "Record request and response bodies", Shape::Bool).with_default(json!(false)),
             Field::optional("types", "Only record these types, such as fetch, xhr, websocket, script", Shape::array(Shape::string())),
@@ -287,18 +328,26 @@ fn tabs_text(value: &Value) -> String {
     if tabs.is_empty() { "no tabs".into() } else { tabs.join(", ") }
 }
 
-pub fn scoped_tabs(ctx: &Ctx<'_>, args: &Value) -> Result<Vec<String>, CommandError> {
+pub fn scoped_tabs(ctx: &Ctx<'_>, args: &Value, permission: Permission) -> Result<Vec<String>, CommandError> {
+    if !strings(args, "tabs").is_empty() {
+        let tabs = strings(args, "tabs");
+        if let Some(missing) = tabs.iter().find(|tab| ctx.browser.state.find_tab(tab).is_none()) {
+            return Err(CommandError::not_found(format!("no tab {missing}")).with_hint("tabs_list"));
+        }
+        return util::resolve_tabs(ctx.browser, ctx.caller, args, permission);
+    }
     if let Some(space) = text(args, "space").filter(|_| text(args, "tab").is_none()) {
         let id = ctx.browser.resolve_space(Some(space))?;
+        util::allow_space(ctx.browser, ctx.caller, &id, permission)?;
         let tabs: Vec<String> =
             ctx.browser.state.space(&id).map(|space| space.tabs().iter().map(|tab| tab.id.clone()).collect()).unwrap_or_default();
         return Ok(tabs);
     }
-    Ok(vec![util::resolve_tab(ctx.browser, ctx.caller, args)?])
+    Ok(vec![util::resolve_tab(ctx.browser, ctx.caller, args, permission)?])
 }
 
 fn capture_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
-    let tabs = match scoped_tabs(ctx, &args) {
+    let tabs = match scoped_tabs(ctx, &args, Permission::Manage) {
         Ok(tabs) => tabs,
         Err(error) => return responder.fail(error),
     };
@@ -364,15 +413,17 @@ fn fetch() -> Command {
 }
 
 fn fetch_space(ctx: &Ctx<'_>, args: &Value) -> Result<String, CommandError> {
-    if let Some(space) = text(args, "space") {
-        return ctx.browser.resolve_space(Some(space));
-    }
-    if let Some(tab) = text(args, "tab").map(str::to_owned).or_else(|| util::caller_tab(ctx.browser, ctx.caller))
-        && let Some((space, _)) = ctx.browser.state.find_tab(&tab)
+    let space = if let Some(space) = text(args, "space") {
+        ctx.browser.resolve_space(Some(space))?
+    } else if let Some(tab) = text(args, "tab").map(str::to_owned).or_else(|| util::caller_tab(ctx.browser, ctx.caller))
+        && let Some(space) = util::space_of_tab(ctx.browser, &tab)
     {
-        return Ok(space.id.clone());
-    }
-    ctx.browser.resolve_space(None)
+        space
+    } else {
+        ctx.browser.resolve_space(None)?
+    };
+    util::allow_space(ctx.browser, ctx.caller, &space, Permission::Sensitive)?;
+    Ok(space)
 }
 
 fn header_map(value: &Value) -> Value {
@@ -397,8 +448,13 @@ fn fetch_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let owner = ctx.caller.agent_id().map(str::to_owned);
     let path = text(&args, "path").map(str::to_owned);
     let mode = text(&args, "as").unwrap_or("json").to_owned();
-    let output =
-        (mode == "file").then(|| util::output_path(ctx.browser, ctx.caller, path.as_deref(), &format!("fetch-{}.bin", util::stamp())));
+    let output = match (mode == "file")
+        .then(|| util::output_path(ctx.browser, ctx.caller, path.as_deref(), &format!("fetch-{}.bin", util::stamp())))
+        .transpose()
+    {
+        Ok(output) => output,
+        Err(error) => return responder.fail(error),
+    };
     let request = json!({
         "url": url,
         "method": text(&args, "method").unwrap_or("GET"),
@@ -547,15 +603,11 @@ fn api_discover() -> Command {
 }
 
 fn discover_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
-    let tab = if flag(&args, "all") == Some(true) {
-        None
-    } else {
-        match util::resolve_tab(ctx.browser, ctx.caller, &args) {
-            Ok(tab) => Some(tab),
-            Err(error) => return responder.fail(error),
-        }
+    let tab = match log_tab(ctx, &args) {
+        Ok(tab) => tab,
+        Err(error) => return responder.fail(error),
     };
-    let entries = ctx.browser.env.netlog.query(&Filter { tab, ..Filter::default() });
+    let entries = ctx.browser.env.netlog.query(&Filter { tab, spaces: readable_spaces(ctx), ..Filter::default() });
     let endpoints = netlog::discover(&entries, text(&args, "filter"));
     responder.ok(json!({ "endpoints": endpoints }));
 }
@@ -609,7 +661,7 @@ fn route() -> Command {
                     Field::optional("status", "HTTP status", Shape::int_range(100, 599)),
                     Field::optional("headers", "Response headers", Shape::map(Shape::string())),
                     Field::optional("body", "Body; objects are sent as JSON", Shape::Any),
-                    Field::optional("file", "Read the body from this file", Shape::string()),
+                    Field::optional("file", "Read the body from this file; relative paths are inside the agent folder", Shape::string()),
                 ]),
             ),
             Field::optional("abort", "Fail matching requests instead", Shape::Bool).with_default(json!(false)),
@@ -638,10 +690,11 @@ fn route() -> Command {
     })
 }
 
-fn route_response(args: &Value) -> Result<Value, CommandError> {
+fn route_response(args: &Value, root: &std::path::Path) -> Result<Value, CommandError> {
     let mut response = args.get("response").cloned().unwrap_or_else(|| json!({}));
     if let Some(file) = response.get("file").and_then(Value::as_str).map(str::to_owned) {
-        let body = std::fs::read_to_string(&file).map_err(|error| CommandError::not_found(format!("cannot read {file}: {error}")))?;
+        let path = util::inside(root, &file)?;
+        let body = std::fs::read_to_string(&path).map_err(|error| CommandError::not_found(format!("cannot read {file}: {error}")))?;
         let looks_json = file.ends_with(".json");
         response["body"] = if looks_json { serde_json::from_str(&body).unwrap_or(Value::String(body)) } else { Value::String(body) };
         if let Some(object) = response.as_object_mut() {
@@ -652,7 +705,7 @@ fn route_response(args: &Value) -> Result<Value, CommandError> {
 }
 
 fn route_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
-    let tab = match util::resolve_tab(ctx.browser, ctx.caller, &args) {
+    let tab = match util::resolve_tab(ctx.browser, ctx.caller, &args, Permission::Manage) {
         Ok(tab) => tab,
         Err(error) => return responder.fail(error),
     };
@@ -664,7 +717,7 @@ fn route_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         push_config(ctx.browser, ctx.app, &tab);
         return responder.ok(json!({ "routes": count }));
     }
-    let response = match route_response(&args) {
+    let response = match route_response(&args, &util::caller_folder(ctx.browser, ctx.caller)) {
         Ok(response) => response,
         Err(error) => return responder.fail(error),
     };
@@ -735,18 +788,17 @@ pub fn write_private(path: &std::path::Path, bytes: &[u8]) -> Result<(), Command
 }
 
 fn har_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
-    let tab = if flag(&args, "all") == Some(true) {
-        None
-    } else {
-        match util::resolve_tab(ctx.browser, ctx.caller, &args) {
-            Ok(tab) => Some(tab),
-            Err(error) => return responder.fail(error),
-        }
+    let tab = match log_tab(ctx, &args) {
+        Ok(tab) => tab,
+        Err(error) => return responder.fail(error),
     };
-    let filter = Filter { tab, pattern: text(&args, "filter").map(str::to_owned), ..Filter::default() };
+    let path = match util::output_path(ctx.browser, ctx.caller, text(&args, "path"), &format!("network-{}.har", util::stamp())) {
+        Ok(path) => path,
+        Err(error) => return responder.fail(error),
+    };
+    let filter = Filter { tab, spaces: readable_spaces(ctx), pattern: text(&args, "filter").map(str::to_owned), ..Filter::default() };
     let entries = ctx.browser.env.netlog.query(&filter);
     let har = netlog::har(&entries, env!("CARGO_PKG_VERSION"));
-    let path = util::output_path(ctx.browser, ctx.caller, text(&args, "path"), &format!("network-{}.har", util::stamp()));
     let bytes = serde_json::to_vec_pretty(&har).unwrap_or_default();
     let count = entries.len();
     responder.result(write_private(&path, &bytes).map(|()| json!({ "path": path.display().to_string(), "entries": count })));
@@ -799,7 +851,7 @@ pub fn latency(profile: &str) -> u64 {
 }
 
 fn throttle_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
-    let tab = match util::resolve_tab(ctx.browser, ctx.caller, &args) {
+    let tab = match util::resolve_tab(ctx.browser, ctx.caller, &args, Permission::Manage) {
         Ok(tab) => tab,
         Err(error) => return responder.fail(error),
     };
@@ -886,7 +938,7 @@ fn block_scope(ctx: &Ctx<'_>, args: &Value, tab: &str) -> Result<Scope, CommandE
 }
 
 fn block_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
-    let tab = match util::resolve_tab(ctx.browser, ctx.caller, &args) {
+    let tab = match util::resolve_tab(ctx.browser, ctx.caller, &args, Permission::Manage) {
         Ok(tab) => tab,
         Err(error) => return responder.fail(error),
     };
@@ -1003,6 +1055,13 @@ pub fn refresh_rules(browser: &mut Browser, app: &mut App, tab: &str, done: Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn log_entries_keep_only_the_chosen_fields() {
+        let entry = json!({ "id": "r1", "url": "https://a.test/", "status": 200, "tab": "t1" });
+        assert_eq!(pick_fields(entry.clone(), &["id".into(), "status".into()]), json!({ "id": "r1", "status": 200 }));
+        assert_eq!(pick_fields(entry.clone(), &[]), entry);
+    }
 
     #[test]
     fn throttle_profiles_map_to_latency() {

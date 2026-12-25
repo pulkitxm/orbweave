@@ -2,14 +2,17 @@ use std::path::{Path, PathBuf};
 
 use orbweave_core::Section;
 use orbweave_platform::{App, WebViewId, World};
+use orbweave_registry::Permission;
 use serde_json::Value;
 
 use crate::browser::Browser;
 use crate::browser::tabs::{LoadWaiter, OpenTab};
 use crate::command::{Caller, Ctx};
+use crate::commands::surfaces::policy;
 use crate::error::{CommandError, ErrorCode};
 
 pub const DOWNLOADS_ENV: &str = "ORBWEAVE_DOWNLOADS_DIR";
+const ORIGIN_LOAD_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 pub fn text<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
     args.get(key).and_then(Value::as_str).filter(|value| !value.is_empty())
@@ -42,16 +45,52 @@ pub fn caller_tab(browser: &Browser, caller: &Caller) -> Option<String> {
     }
 }
 
-pub fn resolve_tab(browser: &Browser, caller: &Caller, args: &Value) -> Result<String, CommandError> {
-    if let Some(tab) = text(args, "tab") {
-        return match browser.state.find_tab(tab) {
-            Some(_) => Ok(tab.to_owned()),
-            None => Err(CommandError::not_found(format!("no tab {tab}")).with_hint("tabs_list")),
-        };
+pub fn allow_space_for(browser: &Browser, agent: bool, space: &str, permission: Permission) -> Result<(), CommandError> {
+    if !agent {
+        return Ok(());
     }
-    caller_tab(browser, caller)
-        .filter(|tab| browser.state.find_tab(tab).is_some())
-        .ok_or_else(|| CommandError::not_found("there is no current tab").with_hint("tab_open <url>"))
+    let access = policy::access(&browser.state, &browser.settings.agents, Some(space));
+    policy::decide(permission, access, false)
+}
+
+pub fn allow_space(browser: &Browser, caller: &Caller, space: &str, permission: Permission) -> Result<(), CommandError> {
+    allow_space_for(browser, caller.is_agent(), space, permission)
+}
+
+pub fn space_of_tab(browser: &Browser, tab: &str) -> Option<String> {
+    browser.state.find_tab(tab).map(|(space, _)| space.id.clone())
+}
+
+pub fn allow_tab(browser: &Browser, caller: &Caller, tab: &str, permission: Permission) -> Result<(), CommandError> {
+    let space = space_of_tab(browser, tab).ok_or_else(|| CommandError::not_found(format!("no tab {tab}")).with_hint("tabs_list"))?;
+    allow_space(browser, caller, &space, permission)
+}
+
+pub fn readable_space(browser: &Browser, caller: &Caller, space: &str) -> bool {
+    allow_space(browser, caller, space, Permission::Read).is_ok()
+}
+
+pub fn resolve_tab(browser: &Browser, caller: &Caller, args: &Value, permission: Permission) -> Result<String, CommandError> {
+    let tab = match text(args, "tab") {
+        Some(tab) if browser.state.find_tab(tab).is_some() => tab.to_owned(),
+        Some(tab) => return Err(CommandError::not_found(format!("no tab {tab}")).with_hint("tabs_list")),
+        None => caller_tab(browser, caller)
+            .filter(|tab| browser.state.find_tab(tab).is_some())
+            .ok_or_else(|| CommandError::not_found("there is no current tab").with_hint("tab_open <url>"))?,
+    };
+    allow_tab(browser, caller, &tab, permission)?;
+    Ok(tab)
+}
+
+pub fn resolve_tabs(browser: &Browser, caller: &Caller, args: &Value, permission: Permission) -> Result<Vec<String>, CommandError> {
+    let listed = strings(args, "tabs");
+    if listed.is_empty() {
+        return Ok(vec![resolve_tab(browser, caller, args, permission)?]);
+    }
+    for tab in &listed {
+        allow_tab(browser, caller, tab, permission)?;
+    }
+    Ok(listed)
 }
 
 pub fn live_webview(browser: &Browser, tab: &str) -> Result<WebViewId, CommandError> {
@@ -60,8 +99,8 @@ pub fn live_webview(browser: &Browser, tab: &str) -> Result<WebViewId, CommandEr
     })
 }
 
-pub fn target(ctx: &Ctx<'_>, args: &Value) -> Result<(String, WebViewId), CommandError> {
-    let tab = resolve_tab(ctx.browser, ctx.caller, args)?;
+pub fn target(ctx: &Ctx<'_>, args: &Value, permission: Permission) -> Result<(String, WebViewId), CommandError> {
+    let tab = resolve_tab(ctx.browser, ctx.caller, args, permission)?;
     let webview = live_webview(ctx.browser, &tab)?;
     Ok((tab, webview))
 }
@@ -212,12 +251,21 @@ pub fn caller_folder(browser: &Browser, caller: &Caller) -> PathBuf {
     agent_folder(browser, caller.agent_id())
 }
 
-pub fn output_path(browser: &Browser, caller: &Caller, requested: Option<&str>, default_name: &str) -> PathBuf {
-    match requested {
-        Some(path) if Path::new(path).is_absolute() => PathBuf::from(path),
-        Some(path) => caller_folder(browser, caller).join(path),
-        None => caller_folder(browser, caller).join(default_name),
+pub fn inside(root: &Path, requested: &str) -> Result<PathBuf, CommandError> {
+    let path = Path::new(requested);
+    if path.is_absolute() {
+        return Ok(path.to_path_buf());
     }
+    if path.components().any(|part| !matches!(part, std::path::Component::Normal(_) | std::path::Component::CurDir)) {
+        return Err(CommandError::denied(format!("{requested} leaves the agent folder"))
+            .with_hint("use a name inside the agent folder or an absolute path"));
+    }
+    Ok(root.join(path))
+}
+
+pub fn output_path(browser: &Browser, caller: &Caller, requested: Option<&str>, default_name: &str) -> Result<PathBuf, CommandError> {
+    let root = caller_folder(browser, caller);
+    inside(&root, requested.unwrap_or(default_name))
 }
 
 pub fn stamp() -> String {
@@ -326,9 +374,11 @@ pub fn origin_tab(browser: &mut Browser, app: &mut App, space: &str, url: &str, 
         Err(error) => return done(browser, app, Err(error)),
     };
     let id = tab.clone();
-    browser.when_loaded(
+    when_loaded_within(
+        browser,
         app,
         &tab,
+        ORIGIN_LOAD_LIMIT,
         Box::new(move |browser: &mut Browser, app: &mut App, loaded| {
             let webview = browser.tabs.webview(&id);
             match (loaded, webview) {
@@ -383,6 +433,16 @@ mod tests {
         assert_eq!(civil(0), (1970, 1, 1));
         assert_eq!(civil(20_812), (2026, 12, 25));
         assert_eq!(iso_time(1_000), "1970-01-01T00:00:01.000Z");
+    }
+
+    #[test]
+    fn relative_outputs_stay_inside_the_agent_folder() {
+        let root = Path::new("/tmp/agent");
+        assert_eq!(inside(root, "run.har").unwrap(), root.join("run.har"));
+        assert_eq!(inside(root, "traces/./one.html").unwrap(), root.join("traces/./one.html"));
+        assert_eq!(inside(root, "/abs/run.har").unwrap(), PathBuf::from("/abs/run.har"));
+        assert_eq!(inside(root, "../escape.har").unwrap_err().code, ErrorCode::DeniedByPolicy);
+        assert_eq!(inside(root, "a/../../b").unwrap_err().code, ErrorCode::DeniedByPolicy);
     }
 
     #[test]

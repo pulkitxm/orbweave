@@ -57,6 +57,8 @@
       if (message && message.type === "hello" && !connected) {
         connected = true;
         for (const detail of queue.splice(0)) send(detail);
+      } else if (message && message.type === "configure") {
+        configure(message.config);
       }
     },
     true,
@@ -567,7 +569,7 @@
     }
   }
 
-  define(win, channel, { value: configure, enumerable: false, configurable: false, writable: false });
+  if (config.settings) configure(config.settings);
   post({ k: "hello", top, t: clock() });
   send(stringify({ k: "hello", doc: token, top, t: clock() }));
 })

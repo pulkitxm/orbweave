@@ -82,7 +82,7 @@ pub struct Recording {
     last_append: Option<Instant>,
     last_pts: u64,
     inflight: bool,
-    stopping: bool,
+    pub stopping: bool,
     pub markers: Vec<(String, u64)>,
     errors: u32,
 }
@@ -259,13 +259,10 @@ fn start_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         }
         _ => VideoFormat::Mp4,
     };
-    let mut tabs: Vec<String> = util::strings(&args, "tabs");
-    if tabs.is_empty() {
-        match util::resolve_tab(ctx.browser, ctx.caller, &args) {
-            Ok(tab) => tabs.push(tab),
-            Err(error) => return responder.fail(error),
-        }
-    }
+    let tabs = match util::resolve_tabs(ctx.browser, ctx.caller, &args, Permission::Sensitive) {
+        Ok(tabs) => tabs,
+        Err(error) => return responder.fail(error),
+    };
     let extension = if format == VideoFormat::Gif { "gif" } else { "mp4" };
     let mut plans = Vec::new();
     for (index, tab) in tabs.iter().enumerate() {
@@ -281,11 +278,18 @@ fn start_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
                 .fail(CommandError::new(ErrorCode::NotActionable, format!("{tab} is already being recorded")).with_hint("record_stop"));
         }
         let requested = text(&args, "path").map(|path| if index == 0 { path.to_owned() } else { suffixed(path, tab) });
-        let path =
-            util::output_path(ctx.browser, ctx.caller, requested.as_deref(), &format!("recording-{}-{tab}.{extension}", util::stamp()));
+        let path = match util::output_path(
+            ctx.browser,
+            ctx.caller,
+            requested.as_deref(),
+            &format!("recording-{}-{tab}.{extension}", util::stamp()),
+        ) {
+            Ok(path) => path,
+            Err(error) => return responder.fail(error),
+        };
         let size = args
             .get("size")
-            .and_then(|size| Some((size.get("width")?.as_u64()? as u32, size.get("height").and_then(Value::as_u64).map(|h| h as u32))));
+            .and_then(|size| Some((clamp_side(size.get("width")?.as_u64()?), size.get("height").and_then(Value::as_u64).map(clamp_side))));
         plans.push(StartPlan {
             tab: tab.clone(),
             webview,
@@ -298,6 +302,18 @@ fn start_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         });
     }
     start_next(ctx.browser, ctx.app, plans, Vec::new(), responder);
+}
+
+pub const MAX_SIDE: u32 = 3840;
+const MIN_SIDE: u32 = 16;
+
+pub fn clamp_side(value: u64) -> u32 {
+    u32::try_from(value).unwrap_or(MAX_SIDE).clamp(MIN_SIDE, MAX_SIDE)
+}
+
+fn frame_size(width: f64, height: f64) -> (u32, u32) {
+    let side = |value: f64| if value.is_finite() { clamp_side(value.round().max(0.0) as u64) } else { MIN_SIDE };
+    (side(width), side(height))
 }
 
 fn suffixed(path: &str, tab: &str) -> String {
@@ -325,6 +341,9 @@ fn start_next(_browser: &mut Browser, app: &mut App, mut plans: Vec<StartPlan>, 
             let page = match result {
                 Ok(page) => page,
                 Err(error) => {
+                    for (id, _) in started {
+                        finish_when_idle(browser, app, id, Responder::discard(), 0);
+                    }
                     return responder
                         .fail(CommandError::new(ErrorCode::NotActionable, format!("{} did not report its size: {error}", plan.tab)));
                 }
@@ -334,7 +353,12 @@ fn start_next(_browser: &mut Browser, app: &mut App, mut plans: Vec<StartPlan>, 
                     started.push(entry);
                     start_next(browser, app, plans, started, responder);
                 }
-                Err(error) => responder.fail(error),
+                Err(error) => {
+                    for (id, _) in started {
+                        finish_when_idle(browser, app, id, Responder::discard(), 0);
+                    }
+                    responder.fail(error);
+                }
             }
         }),
     );
@@ -354,13 +378,8 @@ fn begin(browser: &mut Browser, app: &mut App, plan: StartPlan, page: &Value) ->
     let scale = width / viewport.0;
     let bar_px = if bar == BarStyle::None { 0.0 } else { 40.0 * scale };
     let height = explicit_height.unwrap_or(viewport.1 * scale + bar_px);
-    let options = RecorderOptions {
-        path: plan.path.clone(),
-        format: plan.format,
-        width: width.round() as u32,
-        height: height.round() as u32,
-        fps: plan.fps,
-    };
+    let (frame_width, frame_height) = frame_size(width, height);
+    let options = RecorderOptions { path: plan.path.clone(), format: plan.format, width: frame_width, height: frame_height, fps: plan.fps };
     let platform =
         app.env_record_start(options).map_err(|error| CommandError::unsupported(format!("recording could not start: {error}")))?;
     let id = {
@@ -399,6 +418,7 @@ fn begin(browser: &mut Browser, app: &mut App, plan: StartPlan, page: &Value) ->
         errors: 0,
     };
     browser.env.recordings.items.insert(id.clone(), recording);
+    super::push_config(browser, app, &plan.tab);
     browser.events.emit("recording_started", json!({ "recording": id, "tab": plan.tab, "path": plan.path.display().to_string() }));
     tick(browser, app, id.clone());
     Ok((id, plan.path.display().to_string()))
@@ -549,6 +569,7 @@ fn finish_when_idle(browser: &mut Browser, app: &mut App, id: String, responder:
     let chapters: Vec<Value> = recording.markers.iter().map(|(label, at)| json!({ "label": label, "atMs": at })).collect();
     let path = recording.path.clone();
     let tab = recording.tab.clone();
+    super::push_config(browser, app, &tab);
     app.env_record_finish(
         recording.platform,
         Some(poster),
@@ -871,6 +892,15 @@ mod tests {
             markers: Vec::new(),
             errors: 0,
         }
+    }
+
+    #[test]
+    fn frame_sides_are_clamped_for_the_encoder() {
+        assert_eq!(clamp_side(100_000), MAX_SIDE);
+        assert_eq!(clamp_side(3), 16);
+        assert_eq!(clamp_side(1280), 1280);
+        assert_eq!(frame_size(f64::NAN, 1e12), (16, MAX_SIDE));
+        assert_eq!(frame_size(1279.6, 800.2), (1280, 800));
     }
 
     #[test]

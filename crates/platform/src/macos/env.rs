@@ -7,7 +7,8 @@ mod rules;
 #[path = "env_video.rs"]
 mod video;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::ffi::CString;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -24,7 +25,7 @@ use objc2_app_kit::{
     NSImage, NSImageCompressionFactor,
 };
 use objc2_foundation::{NSArray, NSDictionary, NSError, NSHTTPCookie, NSHTTPURLResponse, NSNumber, NSString, NSURL};
-use objc2_web_kit::{WKNavigationResponse, WKSnapshotConfiguration, WKUserScript, WKUserScriptInjectionTime};
+use objc2_web_kit::{WKNavigationResponse, WKSnapshotConfiguration, WKUserScript, WKUserScriptInjectionTime, WKWebpagePreferences};
 
 use super::dispatch::{Pending, fail_later};
 use super::download;
@@ -32,9 +33,19 @@ use super::runtime;
 use super::strings::{error_message, ns, url_string};
 use crate::slices::EnvEvent;
 use crate::slices::env::{CookieKey, DocumentResponse, NativeEmulation, Overlay, RecorderOptions, RecordingSummary};
-use crate::types::{Event, Reply, Store, WebViewId, World};
+use crate::types::{Event, Reply, Store, UserScript, WebViewId};
 
 const NATIVE_TIMEOUT: Duration = Duration::from_secs(30);
+
+thread_local! {
+    static SCRIPTS_OFF: RefCell<HashSet<WebViewId>> = RefCell::new(HashSet::new());
+}
+
+pub(crate) fn webpage_preferences(webview: WebViewId, preferences: &WKWebpagePreferences) {
+    if SCRIPTS_OFF.with_borrow(|off| off.contains(&webview)) {
+        unsafe { preferences.setAllowsContentJavaScript(false) };
+    }
+}
 const QUARANTINE: &str = "com.apple.quarantine";
 
 unsafe extern "C" {
@@ -80,24 +91,24 @@ fn header_pairs(fields: &NSDictionary) -> Vec<(String, String)> {
 }
 
 impl super::App {
-    pub fn env_add_script(&mut self, webview: WebViewId, source: &str, world: World, run_now: bool) {
-        let content_world = self.content_world(world);
+    pub fn env_replace_scripts(&mut self, webview: WebViewId, scripts: Vec<UserScript>) {
         let mtm = self.main_thread();
+        let worlds: Vec<_> = scripts.iter().map(|script| self.content_world(script.world)).collect();
         let Some(entry) = self.entry(webview) else {
             return;
         };
-        let script = unsafe {
-            WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
-                WKUserScript::alloc(mtm),
-                &ns(source),
-                WKUserScriptInjectionTime::AtDocumentStart,
-                false,
-                &content_world,
-            )
-        };
-        unsafe { entry.controller.addUserScript(&script) };
-        if run_now {
-            unsafe { entry.view.evaluateJavaScript_inFrame_inContentWorld_completionHandler(&ns(source), None, &content_world, None) };
+        unsafe { entry.controller.removeAllUserScripts() };
+        for (script, world) in scripts.iter().zip(worlds) {
+            let user_script = unsafe {
+                WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
+                    WKUserScript::alloc(mtm),
+                    &ns(&script.source),
+                    WKUserScriptInjectionTime::AtDocumentStart,
+                    !script.all_frames,
+                    &world,
+                )
+            };
+            unsafe { entry.controller.addUserScript(&user_script) };
         }
     }
 
@@ -129,6 +140,15 @@ impl super::App {
         if let Some(print) = emulation.print {
             let media = print.then(|| ns("print"));
             unsafe { view.setMediaType(media.as_deref()) };
+        }
+        if let Some(enabled) = emulation.javascript {
+            SCRIPTS_OFF.with_borrow_mut(|off| {
+                if enabled {
+                    off.remove(&webview);
+                } else {
+                    off.insert(webview);
+                }
+            });
         }
         if let Some(scale) = emulation.device_scale {
             if view.respondsToSelector(sel!(_setOverrideDeviceScaleFactor:)) {

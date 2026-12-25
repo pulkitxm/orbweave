@@ -85,11 +85,12 @@ fn emulate() -> Command {
 }
 
 fn emulate_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
-    let (tab, webview) = match util::target(ctx, &args) {
+    let (tab, webview) = match util::target(ctx, &args, Permission::Manage) {
         Ok(found) => found,
         Err(error) => return responder.fail(error),
     };
     let config = ctx.browser.env.configs.entry(tab.clone()).or_default();
+    let scripts_were_off = config.native.javascript == Some(false);
     let mut native = NativeEmulation::default();
     if flag(&args, "reset") == Some(true) {
         let had_zoom = config.zoom.take().is_some();
@@ -128,8 +129,13 @@ fn emulate_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
             page_level.push(name);
         }
     }
-    if flag(&args, "javascript").is_some() {
-        unsupported.push("javascript".into());
+    let javascript = flag(&args, "javascript");
+    if let Some(enabled) = javascript {
+        native.javascript = Some(enabled);
+        config.native.javascript = (!enabled).then_some(false);
+        applied.push("javascript");
+    } else if flag(&args, "reset") == Some(true) {
+        native.javascript = Some(true);
     }
     let zoom = num(&args, "zoom");
     if let Some(zoom) = zoom {
@@ -137,11 +143,15 @@ fn emulate_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         applied.push("zoom");
     }
     config.emulation = (!page.is_empty()).then(|| Value::Object(page.clone()));
+    let scripts_off = config.native.javascript == Some(false);
     unsupported.extend(ctx.app.env_emulate(webview, &native).into_iter().map(str::to_owned));
     if let Some(zoom) = zoom {
         ctx.app.set_zoom(webview, zoom);
     }
     push_config(ctx.browser, ctx.app, &tab);
+    if scripts_were_off != scripts_off && !unsupported.iter().any(|item| item == "javascript") {
+        ctx.app.reload(webview);
+    }
     let applied: Vec<&str> = applied.into_iter().filter(|name| !unsupported.iter().any(|item| item == name)).collect();
     responder.ok(json!({ "applied": applied, "unsupported": unsupported, "pageLevel": page_level_names(&page, &page_level) }));
 }
@@ -199,10 +209,16 @@ fn viewport_set() -> Command {
 }
 
 fn viewport_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
-    let (tab, webview) = match util::target(ctx, &args) {
+    let (tab, webview) = match util::target(ctx, &args, Permission::Interact) {
         Ok(found) => found,
         Err(error) => return responder.fail(error),
     };
+    if !ctx.browser.state.find_tab(&tab).is_some_and(|(_, entry)| entry.background) {
+        return responder.fail(
+            CommandError::new(ErrorCode::NotActionable, format!("{tab} is shown in the person's window and follows its size"))
+                .with_hint("open a background tab with tab_open --bg, then viewport_set"),
+        );
+    }
     let width = num(&args, "width").unwrap_or(1280.0);
     let height = num(&args, "height").unwrap_or(800.0);
     let dpr = num(&args, "dpr");

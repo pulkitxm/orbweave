@@ -1,3 +1,5 @@
+use std::ptr::NonNull;
+
 use objc2::rc::Retained;
 use objc2::runtime::NSObjectProtocol;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
@@ -5,7 +7,7 @@ use objc2_app_kit::NSEventModifierFlags;
 use objc2_foundation::{NSError, NSHTTPURLResponse, NSObject, NSString, NSURLErrorCancelled, ns_string};
 use objc2_web_kit::{
     WKDownload, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
-    WKNavigationResponsePolicy, WKNavigationType, WKWebView,
+    WKNavigationResponsePolicy, WKNavigationType, WKWebView, WKWebpagePreferences,
 };
 
 use super::download;
@@ -33,14 +35,16 @@ define_class!(
     unsafe impl NSObjectProtocol for NavigationDelegate {}
 
     unsafe impl WKNavigationDelegate for NavigationDelegate {
-        #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
+        #[unsafe(method(webView:decidePolicyForNavigationAction:preferences:decisionHandler:))]
         fn decide_action(
             &self,
             _web_view: &WKWebView,
             action: &WKNavigationAction,
-            decision: &block2::DynBlock<dyn Fn(WKNavigationActionPolicy)>,
+            preferences: &WKWebpagePreferences,
+            decision: &block2::DynBlock<dyn Fn(WKNavigationActionPolicy, NonNull<WKWebpagePreferences>)>,
         ) {
-            decision.call((self.action_policy(action),));
+            super::env::webpage_preferences(self.ivars().webview, preferences);
+            decision.call((self.action_policy(action), NonNull::from(preferences)));
         }
 
         #[unsafe(method(webView:decidePolicyForNavigationResponse:decisionHandler:))]

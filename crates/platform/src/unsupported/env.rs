@@ -2,10 +2,12 @@ use std::path::{Path, PathBuf};
 
 use super::UNSUPPORTED;
 use crate::slices::env::{CookieKey, NativeEmulation, Overlay, RecorderOptions, RecordingSummary};
-use crate::types::{Reply, Store, WebViewId, World};
+use crate::types::{Reply, Store, UserScript, WebViewId};
 
 impl super::App {
-    pub fn env_add_script(&mut self, _webview: WebViewId, _source: &str, _world: World, _run_now: bool) {}
+    pub fn env_replace_scripts(&mut self, _webview: WebViewId, scripts: Vec<UserScript>) {
+        drop(scripts);
+    }
 
     pub fn env_apply_rules(&mut self, _webview: WebViewId, lists: Vec<(String, String)>, reply: Reply<()>) {
         drop(lists);
@@ -25,6 +27,9 @@ impl super::App {
         }
         if emulation.device_scale.is_some() {
             unsupported.push("dpr");
+        }
+        if emulation.javascript.is_some() {
+            unsupported.push("javascript");
         }
         unsupported
     }

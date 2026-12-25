@@ -66,20 +66,45 @@ pub fn caller_key(caller: &Caller) -> String {
     caller.agent_id().map_or_else(|| "user".to_owned(), str::to_owned)
 }
 
+const SECRET_WORDS: &[&str] = &[
+    "password",
+    "passcode",
+    "passwd",
+    "secret",
+    "token",
+    "otp",
+    "cookie",
+    "authorization",
+    "apikey",
+    "api_key",
+    "credential",
+    "cvc",
+    "cvv",
+];
+const REDACTED: &str = "[redacted]";
+
+fn secretish(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    SECRET_WORDS.iter().any(|word| lower.contains(word)) || lower == "pin" || lower.ends_with(":pin")
+}
+
 fn redact(args: &Value) -> Value {
     match args {
-        Value::Object(map) => Value::Object(
-            map.iter()
-                .map(|(key, value)| {
-                    let lower = key.to_ascii_lowercase();
-                    if lower.contains("password") || lower.contains("secret") || lower.contains("token") || lower == "otp" {
-                        (key.clone(), json!("[redacted]"))
-                    } else {
-                        (key.clone(), redact(value))
-                    }
-                })
-                .collect(),
-        ),
+        Value::Object(map) => {
+            let hinted = map.iter().any(|(key, value)| key != "value" && value.as_str().is_some_and(secretish));
+            Value::Object(
+                map.iter()
+                    .map(|(key, value)| {
+                        let carries_value = matches!(key.as_str(), "value" | "text" | "values");
+                        if secretish(key) || (hinted && carries_value) {
+                            (key.clone(), json!(REDACTED))
+                        } else {
+                            (key.clone(), redact(value))
+                        }
+                    })
+                    .collect(),
+            )
+        }
         Value::Array(items) => Value::Array(items.iter().map(redact).collect()),
         other => other.clone(),
     }
@@ -96,6 +121,7 @@ pub fn observe(browser: &mut Browser, caller: &Caller, spec: &CommandSpec, args:
     let key = caller_key(caller);
     let delay = if caller.is_agent() && paced(spec) { browser.env.demo.step_delay() } else { 0 };
     let traced = browser.env.trace.active.contains_key(&key) && !spec.id.starts_with("trace.");
+    let sensitive = spec.permission == Permission::Sensitive;
     if !traced && delay == 0 {
         return responder;
     }
@@ -117,7 +143,10 @@ pub fn observe(browser: &mut Browser, caller: &Caller, spec: &CommandSpec, args:
     let proxy = browser.proxy();
     Responder::new(move |outcome| {
         if traced {
-            let summary = outcome_to_value(&outcome);
+            let mut summary = outcome_to_value(&outcome);
+            if sensitive && summary.get("ok").is_some() {
+                summary = json!({ "ok": "[sensitive result not kept]" });
+            }
             FINISHED.with_borrow_mut(|finished| finished.push((key, seq, summary, orbweave_sys::now_ms())));
         }
         if delay > 0 {
@@ -298,6 +327,12 @@ fn start_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     if let Some(missing) = tabs.iter().find(|tab| ctx.browser.state.find_tab(tab).is_none()) {
         return responder.fail(CommandError::not_found(format!("no tab {missing}")).with_hint("tabs_list"));
     }
+    if let Some(error) = tabs.iter().find_map(|tab| util::allow_tab(ctx.browser, ctx.caller, tab, Permission::Sensitive).err()) {
+        return responder.fail(error);
+    }
+    if let Err(error) = util::output_path(ctx.browser, ctx.caller, text(&args, "path"), "trace.html") {
+        return responder.fail(error);
+    }
     ctx.browser.env.trace.next += 1;
     let id = format!("tr{}", ctx.browser.env.trace.next);
     let trace = Trace {
@@ -357,7 +392,13 @@ fn stop_handler(ctx: &mut Ctx<'_>, _args: Value, responder: Responder) {
     }
     settle(ctx.browser, ctx.app);
     let path = ctx.browser.env.trace.active.get(&key).and_then(|trace| trace.path.clone());
-    let output = util::output_path(ctx.browser, ctx.caller, path.as_deref(), &format!("trace-{}.html", util::stamp()));
+    let output = match util::output_path(ctx.browser, ctx.caller, path.as_deref(), &format!("trace-{}.html", util::stamp())) {
+        Ok(output) => output,
+        Err(error) => {
+            ctx.browser.env.trace.active.remove(&key);
+            return responder.fail(error);
+        }
+    };
     finish(ctx.browser, key, output, responder, 0);
 }
 
@@ -447,7 +488,10 @@ pub fn escape(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#39;")
 }
 
-const STYLE: &str = ":root{color-scheme:dark;--bg:#111113;--surface:#19191c;--surface-raised:#232327;--text:#ededef;--text-secondary:#a1a1aa;--text-tertiary:#8b8b94;--border-subtle:#2a2a2e;--accent:#5b54e8;--ok:#4ade80;--danger:#f87171;--font-sans:system-ui,sans-serif;--font-mono:ui-monospace,Menlo,Consolas,\"Liberation Mono\",monospace}\
+const STYLE: &str = ":root{color-scheme:light dark;--bg:#ffffff;--surface:#f4f4f5;--surface-raised:#ffffff;--text:#18181b;--text-secondary:#52525b;--text-tertiary:#6b6b74;--border-subtle:#e4e4e7;--accent:#4f46e5;--focus-ring:#4f46e5;--ok:#15803d;--danger:#c81e1e;--font-sans:system-ui,sans-serif;--font-mono:ui-monospace,Menlo,Consolas,\"Liberation Mono\",monospace}\
+@media (prefers-color-scheme:dark){:root{--bg:#111113;--surface:#19191c;--surface-raised:#232327;--text:#ededef;--text-secondary:#a1a1aa;--text-tertiary:#8b8b94;--border-subtle:#2a2a2e;--accent:#5b54e8;--focus-ring:#818cf8;--ok:#4ade80;--danger:#f87171}}\
+summary{cursor:pointer;border-radius:6px}summary:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}\
+@media (forced-colors:active){summary:focus-visible{outline:2px solid CanvasText}.step.failed{border-left:3px solid CanvasText}}\
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:1rem/1.5 var(--font-sans)}\
 main{max-width:72rem;margin:0 auto;padding:2rem 1rem}h1{font-size:1.5rem;margin:0 0 .25rem}h2{font-size:1.125rem;margin:2rem 0 .75rem}\
 .meta{color:var(--text-secondary);font-variant-numeric:tabular-nums}.steps{list-style:none;margin:0;padding:0;display:grid;gap:.75rem}\
@@ -458,7 +502,7 @@ main{max-width:72rem;margin:0 auto;padding:2rem 1rem}h1{font-size:1.5rem;margin:
 img{display:block;max-width:16rem;width:100%;border-radius:8px;border:1px solid var(--border-subtle)}details{margin-top:.5rem;color:var(--text-secondary)}\
 .table{overflow-x:auto;border:1px solid var(--border-subtle);border-radius:12px}table{border-collapse:collapse;width:100%;font-size:.875rem}\
 th,td{text-align:left;padding:.5rem .75rem;border-bottom:1px solid var(--border-subtle);overflow-wrap:anywhere}th{background:var(--surface);color:var(--text-secondary);font-weight:600}\
-td.num{font-variant-numeric:tabular-nums}.marker{color:var(--accent);font-weight:600}@media (max-width:40rem){.step{grid-template-columns:minmax(0,1fr)}}";
+td.num{font-variant-numeric:tabular-nums}.marker{color:var(--text);font-weight:600}@media (max-width:40rem){.step{grid-template-columns:minmax(0,1fr)}}";
 
 pub fn render(document: &Value) -> String {
     let mut body = String::new();
@@ -591,6 +635,14 @@ mod tests {
         assert_eq!(redacted["password"], "[redacted]");
         assert_eq!(redacted["nested"]["apiToken"], "[redacted]");
         assert_eq!(redacted["target"], "label:Password");
+        let fill = redact(&json!({ "target": "label:Password", "value": "hunter2" }));
+        assert_eq!(fill["value"], "[redacted]");
+        let email = redact(&json!({ "target": "label:Email", "value": "ada@example.com" }));
+        assert_eq!(email["value"], "ada@example.com");
+        let cookies = redact(&json!({ "cookies": [{ "name": "sid", "value": "abc" }] }));
+        assert_eq!(cookies["cookies"], "[redacted]");
+        let pin = redact(&json!({ "target": "label:PIN", "text": "1234" }));
+        assert_eq!(pin["text"], "[redacted]");
     }
 
     #[test]

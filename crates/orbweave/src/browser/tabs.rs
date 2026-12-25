@@ -4,7 +4,7 @@ use orbweave_core::{Node, Section, State, Tab, store_key_bytes};
 use orbweave_platform::{App, Content, Event, Parent, Rect, Store, WebViewId, WebViewOptions, World};
 
 use super::Browser;
-use crate::commands::{env, page};
+use crate::commands::env;
 use crate::error::{CommandError, ErrorCode};
 
 pub type LoadWaiter = Box<dyn FnOnce(&mut Browser, &mut App, Result<String, String>)>;
@@ -163,8 +163,7 @@ impl Browser {
         let space_id = space.id.clone();
         let url = entry.url.clone();
         let store = self.space_store(&space_id)?;
-        let mut user_scripts = page::user_scripts(self, tab);
-        user_scripts.extend(env::user_scripts(self, tab));
+        let user_scripts = env::tab_scripts(self, tab);
         let webview = app.create_webview(WebViewOptions {
             parent,
             frame,

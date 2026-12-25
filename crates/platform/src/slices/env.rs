@@ -79,6 +79,7 @@ pub struct NativeEmulation {
     pub user_agent: Option<String>,
     pub print: Option<bool>,
     pub device_scale: Option<f64>,
+    pub javascript: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
