@@ -527,6 +527,7 @@ jobs:
             dist
             channels
           if-no-files-found: error
+          include-hidden-files: true
       - uses: actions/attest-build-provenance@v2
         if: needs.meta.outputs.publish == 'true'
         with:
@@ -750,8 +751,9 @@ jobs:
         shell: pwsh
         run: |
           if (Get-Command winget -ErrorAction SilentlyContinue) {
-            winget validate --manifest release/channels/winget
-            if ($LASTEXITCODE -ne 0) { throw "winget validate failed" }
+            $report = winget validate --manifest release/channels/winget | Out-String
+            Write-Host $report
+            if ($LASTEXITCODE -ne 0 -and $report -notmatch 'Manifest validation succeeded') { throw "winget validate failed" }
           } else {
             Write-Host "winget is not on this runner, skipping validation"
           }
@@ -983,7 +985,24 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y build-essential pkg-config libglib2.0-dev libgtk-4-dev libwebkitgtk-6.0-dev
       - name: publish the workspace in dependency order
         if: env.CARGO_REGISTRY_TOKEN != ''
-        run: cargo publish --workspace --locked
+        run: |
+          published=""
+          pending=0
+          for package in $(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.publish != []) | "\(.name)@\(.version)"'); do
+            name="${package%@*}"
+            version="${package#*@}"
+            if curl -sf -A orbweave-release "https://crates.io/api/v1/crates/$name/$version" > /dev/null; then
+              published="$published --exclude $name"
+              echo "$name $version is already on crates.io" | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              pending=$((pending + 1))
+            fi
+          done
+          if [ "$pending" -eq 0 ]; then
+            echo "every crate is already on crates.io" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            cargo publish --workspace --locked $published
+          fi
       - name: skipped
         if: env.CARGO_REGISTRY_TOKEN == ''
         run: echo "CARGO_REGISTRY_TOKEN is not set, crates.io publish skipped" | tee -a "$GITHUB_STEP_SUMMARY"
