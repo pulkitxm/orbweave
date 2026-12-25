@@ -1,5 +1,5 @@
-use orbweave_core::settings_browse::{Boost, SearchEngine};
 use orbweave_core::Settings;
+use orbweave_core::settings_browse::{Boost, SearchEngine};
 use orbweave_platform::{App, UserScript, World};
 use orbweave_registry::{Field, Permission, Shape};
 use serde_json::{Value, json};
@@ -85,7 +85,13 @@ fn engines_list() -> Command {
         };
         responder.ok(json!({ "engines": engines }));
     })
-    .with_text(|value| value.get("engines").and_then(Value::as_array).map(|items| items.iter().map(engine_text).collect::<Vec<_>>().join("\n")).unwrap_or_default())
+    .with_text(|value| {
+        value
+            .get("engines")
+            .and_then(Value::as_array)
+            .map(|items| items.iter().map(engine_text).collect::<Vec<_>>().join("\n"))
+            .unwrap_or_default()
+    })
 }
 
 fn engine_add() -> Command {
@@ -100,7 +106,11 @@ fn engine_add() -> Command {
         ],
         output: engine_shape(),
         examples: &[
-            ex!("Add an engine", r#"{"keyword":"cr","name":"crates.io","url":"https://crates.io/search?q=%s"}"#, "engine add cr crates.io https://crates.io/search?q=%s"),
+            ex!(
+                "Add an engine",
+                r#"{"keyword":"cr","name":"crates.io","url":"https://crates.io/search?q=%s"}"#,
+                "engine add cr crates.io https://crates.io/search?q=%s"
+            ),
             ex!(
                 "Add an engine for one Space",
                 r#"{"keyword":"docs","name":"Acme docs","url":"https://docs.example.com/search?q=%s","space":"work"}"#,
@@ -131,10 +141,14 @@ fn run_engine_add(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let keyword = text(&args, "keyword").unwrap_or_default().to_owned();
     let url = text(&args, "url").unwrap_or_default().to_owned();
     if !valid_keyword(&keyword) {
-        return responder.fail(CommandError::new(ErrorCode::NotActionable, format!("{keyword:?} is not a usable keyword")).with_hint("use letters, digits, - or _"));
+        return responder.fail(
+            CommandError::new(ErrorCode::NotActionable, format!("{keyword:?} is not a usable keyword"))
+                .with_hint("use letters, digits, - or _"),
+        );
     }
     if ctx.browser.settings.engine(&keyword).is_some() {
-        return responder.fail(CommandError::new(ErrorCode::Ambiguous, format!("the keyword {keyword} is taken")).with_hint("engines_list"));
+        return responder
+            .fail(CommandError::new(ErrorCode::Ambiguous, format!("the keyword {keyword} is taken")).with_hint("engines_list"));
     }
     if !valid_template(&url) {
         return responder.fail(CommandError::new(ErrorCode::NotActionable, "the URL must start with http(s):// and contain %s"));
@@ -194,7 +208,8 @@ fn run_engine_set(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
             return responder.fail(CommandError::new(ErrorCode::NotActionable, format!("{next:?} is not a usable keyword")));
         }
         if next != keyword && ctx.browser.settings.engine(next).is_some() {
-            return responder.fail(CommandError::new(ErrorCode::Ambiguous, format!("the keyword {next} is taken")).with_hint("engines_list"));
+            return responder
+                .fail(CommandError::new(ErrorCode::Ambiguous, format!("the keyword {next} is taken")).with_hint("engines_list"));
         }
     }
     for key in ["url", "suggestUrl"] {
@@ -248,7 +263,15 @@ fn engine_remove() -> Command {
         params: vec![Field::required("keyword", "Keyword of the engine to remove", Shape::string())],
         output: engine_shape(),
         examples: &[ex!("Remove an engine", r#"{"keyword":"pp"}"#, "engine remove pp")],
-        ..spec("engine.remove", &["engine", "remove"], "engines", "Remove search engine", "Remove a search engine and its keyword", "Use when the user no longer wants an engine", Permission::Admin)
+        ..spec(
+            "engine.remove",
+            &["engine", "remove"],
+            "engines",
+            "Remove search engine",
+            "Remove a search engine and its keyword",
+            "Use when the user no longer wants an engine",
+            Permission::Admin,
+        )
     };
     Command::new(spec, |ctx, args, responder| {
         let keyword = text(&args, "keyword").unwrap_or_default().to_owned();
@@ -295,13 +318,27 @@ fn boosts_list() -> Command {
     let spec = orbweave_registry::CommandSpec {
         output: Shape::object(vec![Field::required("boosts", "Boosts", Shape::array(boost_shape()))]),
         examples: &[ex!("List Boosts", "{}", "boosts list")],
-        ..spec("boosts.list", &["boosts", "list"], "engines", "List Boosts", "List the per-site CSS and JavaScript tweaks", "Use to see which sites are changed by a Boost", Permission::Read)
+        ..spec(
+            "boosts.list",
+            &["boosts", "list"],
+            "engines",
+            "List Boosts",
+            "List the per-site CSS and JavaScript tweaks",
+            "Use to see which sites are changed by a Boost",
+            Permission::Read,
+        )
     };
     Command::new(spec, |ctx, _args, responder| {
         let boosts: Vec<Value> = ctx.browser.settings.boosts.iter().map(boost_json).collect();
         responder.ok(json!({ "boosts": boosts }));
     })
-    .with_text(|value| value.get("boosts").and_then(Value::as_array).map(|items| items.iter().map(boost_text).collect::<Vec<_>>().join("\n")).unwrap_or_default())
+    .with_text(|value| {
+        value
+            .get("boosts")
+            .and_then(Value::as_array)
+            .map(|items| items.iter().map(boost_text).collect::<Vec<_>>().join("\n"))
+            .unwrap_or_default()
+    })
 }
 
 pub fn source_or_file(raw: &str) -> Result<String, String> {
@@ -373,7 +410,13 @@ fn run_boost_add(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     responder.ok(value);
 }
 
-fn toggle_spec(id: &'static str, cli: &'static [&'static str], title: &'static str, summary: &'static str, examples: &'static [orbweave_registry::Example]) -> orbweave_registry::CommandSpec {
+fn toggle_spec(
+    id: &'static str,
+    cli: &'static [&'static str],
+    title: &'static str,
+    summary: &'static str,
+    examples: &'static [orbweave_registry::Example],
+) -> orbweave_registry::CommandSpec {
     orbweave_registry::CommandSpec {
         positionals: &["boost"],
         params: vec![Field::required("boost", "Boost id or name", Shape::string())],
@@ -385,7 +428,13 @@ fn toggle_spec(id: &'static str, cli: &'static [&'static str], title: &'static s
 
 fn boost_on() -> Command {
     Command::new(
-        toggle_spec("boost.on", &["boost", "on"], "Turn Boost on", "Turn a Boost back on", &[ex!("Turn a Boost on", r#"{"boost":"Quiet news"}"#, "boost on \"Quiet news\"")]),
+        toggle_spec(
+            "boost.on",
+            &["boost", "on"],
+            "Turn Boost on",
+            "Turn a Boost back on",
+            &[ex!("Turn a Boost on", r#"{"boost":"Quiet news"}"#, "boost on \"Quiet news\"")],
+        ),
         |ctx, args, responder| switch(ctx, &args, responder, true),
     )
     .with_text(boost_text)
@@ -393,7 +442,13 @@ fn boost_on() -> Command {
 
 fn boost_off() -> Command {
     Command::new(
-        toggle_spec("boost.off", &["boost", "off"], "Turn Boost off", "Stop applying a Boost", &[ex!("Turn a Boost off", r#"{"boost":"Quiet news"}"#, "boost off \"Quiet news\"")]),
+        toggle_spec(
+            "boost.off",
+            &["boost", "off"],
+            "Turn Boost off",
+            "Stop applying a Boost",
+            &[ex!("Turn a Boost off", r#"{"boost":"Quiet news"}"#, "boost off \"Quiet news\"")],
+        ),
         |ctx, args, responder| switch(ctx, &args, responder, false),
     )
     .with_text(boost_text)
@@ -474,7 +529,10 @@ fn apply_live(browser: &Browser, app: &mut App, boost: &Boost) {
 }
 
 fn remove_live(browser: &Browser, app: &mut App, boost: &Boost) {
-    let js = format!("const node = document.getElementById({}); if (node) node.remove(); return true;", literal(&format!("orbweave-boost-{}", boost.id)));
+    let js = format!(
+        "const node = document.getElementById({}); if (node) node.remove(); return true;",
+        literal(&format!("orbweave-boost-{}", boost.id))
+    );
     for webview in matching_webviews(browser, boost) {
         app.eval(webview, World::Page, &js, Box::new(|_, _| {}));
     }
@@ -507,7 +565,8 @@ mod tests {
 
     #[test]
     fn boost_scripts_guard_on_the_host() {
-        let boost = Boost { id: "x1".into(), name: "n".into(), domain: "example.com".into(), css: "a{}".into(), js: String::new(), enabled: true };
+        let boost =
+            Boost { id: "x1".into(), name: "n".into(), domain: "example.com".into(), css: "a{}".into(), js: String::new(), enabled: true };
         let script = css_script(&boost);
         assert!(script.contains("\"example.com\""));
         assert!(script.contains("orbweave-boost-x1"));

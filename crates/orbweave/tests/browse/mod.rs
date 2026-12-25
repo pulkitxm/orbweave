@@ -119,7 +119,8 @@ impl Session {
     pub fn call(&self, id: &str, args: Value) -> Result<Value, Value> {
         let endpoint = self.endpoint().expect("the browser is running");
         let mut connection = Connection::open(&endpoint, &json!({ "client": "cli", "human": true })).expect("connect as the user");
-        let reply = connection.request(RUN, json!({ "id": id, "args": args })).unwrap_or_else(|error| panic!("{id} failed to send: {error}"));
+        let reply =
+            connection.request(RUN, json!({ "id": id, "args": args })).unwrap_or_else(|error| panic!("{id} failed to send: {error}"));
         match (reply.get("ok"), reply.get("error")) {
             (Some(ok), _) => Ok(ok.clone()),
             (None, Some(error)) => Err(error.clone()),

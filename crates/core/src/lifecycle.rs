@@ -84,7 +84,8 @@ pub fn to_sleep(policy: &TabPolicy, tabs: &[TabFacts], now_ms: i64) -> Vec<Strin
     let timeout_ms = i64::from(policy.sleep_after_minutes) * 60_000;
     let mut eligible: Vec<&TabFacts> = tabs.iter().filter(|tab| blocker(policy, tab, now_ms, false).is_none()).collect();
     eligible.sort_by_key(|tab| tab.hidden_since_ms);
-    let mut chosen: Vec<String> = eligible.iter().filter(|tab| now_ms - tab.hidden_since_ms >= timeout_ms).map(|tab| tab.id.clone()).collect();
+    let mut chosen: Vec<String> =
+        eligible.iter().filter(|tab| now_ms - tab.hidden_since_ms >= timeout_ms).map(|tab| tab.id.clone()).collect();
     let awake = tabs.iter().filter(|tab| tab.awake).count();
     let limit = policy.max_awake_tabs.max(1) as usize;
     let mut remaining = awake.saturating_sub(chosen.len());

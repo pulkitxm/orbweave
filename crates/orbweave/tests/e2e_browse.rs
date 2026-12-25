@@ -114,7 +114,10 @@ fn navigation_history_find_zoom_source_and_pdf() {
 
     let source = session.ok("tab.view.source", json!({ "tab": fresh, "maxChars": 40 }));
     assert_eq!(source["truncated"], json!(true), "{source}");
-    assert!(source["source"].as_str().unwrap_or_default().to_lowercase().contains("<html") || source["source"].as_str().unwrap_or_default().starts_with('<'));
+    assert!(
+        source["source"].as_str().unwrap_or_default().to_lowercase().contains("<html")
+            || source["source"].as_str().unwrap_or_default().starts_with('<')
+    );
 
     let pdf = session.scratch("fresh.pdf");
     let saved = session.ok("tab.save", json!({ "tab": fresh, "output": pdf.display().to_string() }));
@@ -195,7 +198,12 @@ fn favorites_folders_groups_splits_and_peek() {
 fn engines_boosts_and_shortcuts_round_trip() {
     let session = Session::launch();
     let engines = session.ok("engines.list", json!({}));
-    let original = engines["engines"].as_array().and_then(|list| list.iter().find(|e| e["default"] == json!(true))).and_then(|e| e["keyword"].as_str()).expect("a default engine").to_owned();
+    let original = engines["engines"]
+        .as_array()
+        .and_then(|list| list.iter().find(|e| e["default"] == json!(true)))
+        .and_then(|e| e["keyword"].as_str())
+        .expect("a default engine")
+        .to_owned();
     session.ok("engine.add", json!({ "keyword": "fx", "name": "Fixture", "url": "http://127.0.0.1/search?q=%s" }));
     let changed = session.ok("engine.set", json!({ "keyword": "fx", "newKeyword": "fy", "default": true }));
     assert_eq!(changed["keyword"], json!("fy"));
@@ -246,7 +254,8 @@ fn sleep_dialogs_downloads_windows_and_pages() {
     assert_ne!(session.ok("tab.wake", json!({ "tab": sleepy }))["state"], json!("asleep"));
     assert_eq!(session.ok("tab.keep.awake", json!({ "tab": sleepy, "state": "on" }))["keepAwake"], json!(true));
     let slept = session.ok("tabs.sleep.others", json!({}));
-    let slept_ids: Vec<String> = slept["slept"].as_array().map(|list| list.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()).unwrap_or_default();
+    let slept_ids: Vec<String> =
+        slept["slept"].as_array().map(|list| list.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()).unwrap_or_default();
     assert!(!slept_ids.contains(&sleepy), "a kept awake tab never sleeps: {slept}");
 
     session.open(&pages.url("/alert"));
@@ -261,7 +270,9 @@ fn sleep_dialogs_downloads_windows_and_pages() {
     session.ok("tab.open", json!({ "url": pages.url("/report.txt"), "background": false, "waitUntil": "none" }));
     let done = eventually("the download to finish", || {
         let listed = session.ok("downloads.show", json!({}));
-        listed["downloads"].as_array().and_then(|list| list.iter().find(|d| d["name"] == json!("report.txt") && d["state"] == json!("done")).cloned())
+        listed["downloads"]
+            .as_array()
+            .and_then(|list| list.iter().find(|d| d["name"] == json!("report.txt") && d["state"] == json!("done")).cloned())
     });
     let file = session.home().join("Downloads").join("report.txt");
     assert_eq!(std::fs::read_to_string(&file).expect("the download landed in Downloads"), "synthetic report for the download test\n");

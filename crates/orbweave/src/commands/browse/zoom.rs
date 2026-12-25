@@ -15,7 +15,8 @@ pub fn site_key(url: &str) -> Option<String> {
     }
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
     let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
-    let host = if host.starts_with('[') { host.split_inclusive(']').next().unwrap_or(host) } else { host.split(':').next().unwrap_or(host) };
+    let host =
+        if host.starts_with('[') { host.split_inclusive(']').next().unwrap_or(host) } else { host.split(':').next().unwrap_or(host) };
     let host = host.trim_start_matches("www.").to_ascii_lowercase();
     (!host.is_empty()).then_some(host)
 }
@@ -144,7 +145,9 @@ fn run(ctx: &mut Ctx<'_>, args: &Value, responder: Responder, direction: i32) {
         .browser
         .state
         .space(&space)
-        .map(|record| record.tabs().iter().filter(|other| site.is_some() && site_key(&other.url) == site).map(|other| other.id.clone()).collect())
+        .map(|record| {
+            record.tabs().iter().filter(|other| site.is_some() && site_key(&other.url) == site).map(|other| other.id.clone()).collect()
+        })
         .unwrap_or_default();
     for other in same_site.iter().chain(std::iter::once(&tab)) {
         if let Some(webview) = ctx.browser.tabs.webview(other) {

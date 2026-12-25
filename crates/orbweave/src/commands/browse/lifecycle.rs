@@ -188,7 +188,8 @@ fn run_sleep(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let Some(facts) = facts(ctx.browser, &tab) else {
         return responder.fail(super::util::no_tab(&tab));
     };
-    let owned_by_caller = ctx.caller.agent_id().is_some_and(|agent| ctx.browser.state.find_tab(&tab).is_some_and(|(_, t)| t.owner.as_deref() == Some(agent)));
+    let owned_by_caller =
+        ctx.caller.agent_id().is_some_and(|agent| ctx.browser.state.find_tab(&tab).is_some_and(|(_, t)| t.owner.as_deref() == Some(agent)));
     let check = TabFacts { agent: facts.agent && !owned_by_caller, ..facts };
     match policy::blocker(&ctx.browser.settings.tabs, &check, orbweave_sys::now_ms(), true) {
         None => ctx.browser.release_webview(ctx.app, &tab),
@@ -227,11 +228,7 @@ pub fn wake_hidden(browser: &mut Browser, app: &mut orbweave_platform::App, tab:
         return false;
     };
     let space_id = space.id.clone();
-    let parent = if entry.is_user_tab() {
-        browser.windows.main().map(|window| (Parent::Window(window.id), window.content))
-    } else {
-        None
-    };
+    let parent = if entry.is_user_tab() { browser.windows.main().map(|window| (Parent::Window(window.id), window.content)) } else { None };
     let (parent, frame) = match parent {
         Some(found) => found,
         None => {
@@ -266,7 +263,10 @@ const SWITCH: &[&str] = &["on", "off"];
 fn keep_awake() -> Command {
     let spec = orbweave_registry::CommandSpec {
         positionals: &["tab", "state"],
-        params: vec![tab_field(), Field::optional("state", "on keeps the tab awake, off lets it sleep again", Shape::one_of(SWITCH)).with_default(json!("on"))],
+        params: vec![
+            tab_field(),
+            Field::optional("state", "on keeps the tab awake, off lets it sleep again", Shape::one_of(SWITCH)).with_default(json!("on")),
+        ],
         output: Shape::object(vec![
             Field::required("tab", "Short tab id", Shape::string()),
             Field::required("keepAwake", "The tab never sleeps on a timer", Shape::Bool),
@@ -299,7 +299,11 @@ fn keep_awake() -> Command {
     })
     .with_text(|value| {
         let tab = value.get("tab").and_then(Value::as_str).unwrap_or_default();
-        if value.get("keepAwake").and_then(Value::as_bool) == Some(true) { format!("{tab} stays awake") } else { format!("{tab} may sleep") }
+        if value.get("keepAwake").and_then(Value::as_bool) == Some(true) {
+            format!("{tab} stays awake")
+        } else {
+            format!("{tab} may sleep")
+        }
     })
 }
 
@@ -341,7 +345,8 @@ fn run_archive(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         );
     }
     if !ctx.browser.state.find_tab(&tab).is_some_and(|(_, entry)| entry.is_user_tab()) {
-        return responder.fail(CommandError::new(ErrorCode::NotActionable, format!("{tab} is not one of the user's tabs")).with_hint("tab_close"));
+        return responder
+            .fail(CommandError::new(ErrorCode::NotActionable, format!("{tab} is not one of the user's tabs")).with_hint("tab_close"));
     }
     let before = ctx.browser.state.archive.len();
     if let Err(error) = ctx.browser.close_tab(ctx.app, &tab) {
@@ -464,8 +469,14 @@ fn search() -> Command {
             Err(error) => return responder.fail(error),
         };
         let limit = int(&args, "limit").unwrap_or(20).max(1) as usize;
-        let entries: Vec<Value> =
-            ctx.browser.state.search_archive(text(&args, "query").unwrap_or_default(), since).into_iter().take(limit).map(entry_json).collect();
+        let entries: Vec<Value> = ctx
+            .browser
+            .state
+            .search_archive(text(&args, "query").unwrap_or_default(), since)
+            .into_iter()
+            .take(limit)
+            .map(entry_json)
+            .collect();
         responder.ok(json!({ "entries": entries }));
     })
     .with_text(|value| {

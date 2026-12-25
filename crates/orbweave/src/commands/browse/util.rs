@@ -63,7 +63,10 @@ pub fn int(args: &Value, key: &str) -> Option<i64> {
 }
 
 pub fn strings(args: &Value, key: &str) -> Vec<String> {
-    args.get(key).and_then(Value::as_array).map(|items| items.iter().filter_map(Value::as_str).map(str::to_owned).collect()).unwrap_or_default()
+    args.get(key)
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+        .unwrap_or_default()
 }
 
 pub fn no_tab(tab: &str) -> CommandError {

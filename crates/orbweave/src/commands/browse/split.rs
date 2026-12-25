@@ -25,8 +25,14 @@ fn split_shape() -> Shape {
 }
 
 fn split_text(value: &Value) -> String {
-    let tabs: Vec<&str> = value.get("tabs").and_then(Value::as_array).map(|tabs| tabs.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
-    format!("split {} {} {}", value.get("split").and_then(Value::as_str).unwrap_or_default(), value.get("layout").and_then(Value::as_str).unwrap_or_default(), tabs.join(" "))
+    let tabs: Vec<&str> =
+        value.get("tabs").and_then(Value::as_array).map(|tabs| tabs.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    format!(
+        "split {} {} {}",
+        value.get("split").and_then(Value::as_str).unwrap_or_default(),
+        value.get("layout").and_then(Value::as_str).unwrap_or_default(),
+        tabs.join(" ")
+    )
 }
 
 fn split_json(browser: &Browser, id: &str) -> Option<Value> {
@@ -57,7 +63,9 @@ fn no_split(id: &str) -> CommandError {
 fn user_tab(ctx: &Ctx<'_>, tab: &str) -> Result<(), CommandError> {
     match ctx.browser.state.find_tab(tab) {
         None => Err(super::util::no_tab(tab)),
-        Some((_, entry)) if entry.transient => Err(CommandError::new(ErrorCode::NotActionable, format!("{tab} is a peek or quick window tab"))),
+        Some((_, entry)) if entry.transient => {
+            Err(CommandError::new(ErrorCode::NotActionable, format!("{tab} is a peek or quick window tab")))
+        }
         Some(_) => Ok(()),
     }
 }
@@ -66,7 +74,11 @@ fn create() -> Command {
     let spec = orbweave_registry::CommandSpec {
         positionals: &["tabs"],
         params: vec![
-            Field::required("tabs", "Two to four tabs from one Space, in pane order", Shape::array_len(Shape::string(), 2, Some(SPLIT_MAX))),
+            Field::required(
+                "tabs",
+                "Two to four tabs from one Space, in pane order",
+                Shape::array_len(Shape::string(), 2, Some(SPLIT_MAX)),
+            ),
             Field::optional("layout", "Pane arrangement", Shape::one_of(SplitLayout::NAMES)).with_default(json!("columns")),
         ],
         output: split_shape(),
@@ -103,10 +115,21 @@ fn create() -> Command {
 fn add() -> Command {
     let spec = orbweave_registry::CommandSpec {
         positionals: &["split", "tab"],
-        params: vec![Field::required("split", "Split id such as v2", Shape::string()), Field::required("tab", "Tab to add as a new pane", Shape::string())],
+        params: vec![
+            Field::required("split", "Split id such as v2", Shape::string()),
+            Field::required("tab", "Tab to add as a new pane", Shape::string()),
+        ],
         output: split_shape(),
         examples: &[ex!("Add a pane", r#"{"split":"v2","tab":"t15"}"#, "split add v2 t15")],
-        ..spec("split.add", &["split", "add"], "split", "Add pane", "Add a tab to a split as a new pane, up to four", "Use to bring one more page into a split", Permission::Manage)
+        ..spec(
+            "split.add",
+            &["split", "add"],
+            "split",
+            "Add pane",
+            "Add a tab to a split as a new pane, up to four",
+            "Use to bring one more page into a split",
+            Permission::Manage,
+        )
     };
     Command::new(spec, |ctx, args, responder| {
         let id = text(&args, "split").unwrap_or_default().to_owned();
@@ -124,7 +147,8 @@ fn add() -> Command {
             return responder.fail(CommandError::new(ErrorCode::ResourceLimit, format!("a split holds at most {SPLIT_MAX} tabs")));
         }
         if super::util::space_of(ctx.browser, &tab).as_deref() != Some(space.as_str()) {
-            return responder.fail(CommandError::new(ErrorCode::NotActionable, "panes in a split come from the same Space").with_hint("tab_move"));
+            return responder
+                .fail(CommandError::new(ErrorCode::NotActionable, "panes in a split come from the same Space").with_hint("tab_move"));
         }
         let mut tabs = split.tabs.clone();
         tabs.push(tab.clone());
@@ -151,13 +175,24 @@ fn add() -> Command {
 fn remove() -> Command {
     let spec = orbweave_registry::CommandSpec {
         positionals: &["split", "tab"],
-        params: vec![Field::required("split", "Split id such as v2", Shape::string()), Field::required("tab", "Tab whose pane to remove", Shape::string())],
+        params: vec![
+            Field::required("split", "Split id such as v2", Shape::string()),
+            Field::required("tab", "Tab whose pane to remove", Shape::string()),
+        ],
         output: Shape::object(vec![
             Field::required("split", "Split id", Shape::string()),
             Field::required("tabs", "Tabs left in the split; fewer than two means it was separated", Shape::array(Shape::string())),
         ]),
         examples: &[ex!("Remove a pane", r#"{"split":"v2","tab":"t15"}"#, "split remove v2 t15")],
-        ..spec("split.remove", &["split", "remove"], "split", "Remove pane", "Take a tab out of a split; it stays in the sidebar", "Use to drop one page from a split", Permission::Manage)
+        ..spec(
+            "split.remove",
+            &["split", "remove"],
+            "split",
+            "Remove pane",
+            "Take a tab out of a split; it stays in the sidebar",
+            "Use to drop one page from a split",
+            Permission::Manage,
+        )
     };
     Command::new(spec, |ctx, args, responder| {
         let id = text(&args, "split").unwrap_or_default().to_owned();
@@ -198,7 +233,15 @@ fn close() -> Command {
             Field::required("tabs", "Tabs that are separate again", Shape::array(Shape::string())),
         ]),
         examples: &[ex!("Separate a split", r#"{"split":"v2"}"#, "split close v2")],
-        ..spec("split.close", &["split", "close"], "split", "Separate tabs", "Break a split apart; every pane becomes a tab again", "Use when the side by side view is no longer needed", Permission::Manage)
+        ..spec(
+            "split.close",
+            &["split", "close"],
+            "split",
+            "Separate tabs",
+            "Break a split apart; every pane becomes a tab again",
+            "Use when the side by side view is no longer needed",
+            Permission::Manage,
+        )
     };
     Command::new(spec, |ctx, args, responder| {
         let id = text(&args, "split").unwrap_or_default().to_owned();
@@ -234,7 +277,15 @@ fn focus_next() -> Command {
     let spec = orbweave_registry::CommandSpec {
         output: split_shape(),
         examples: &[ex!("Focus the next pane", "{}", "split focus next")],
-        ..spec("split.focus.next", &["split", "focus", "next"], "split", "Next pane", "Move focus to the next pane of the split", "Use to type into another pane of a split", Permission::Manage)
+        ..spec(
+            "split.focus.next",
+            &["split", "focus", "next"],
+            "split",
+            "Next pane",
+            "Move focus to the next pane of the split",
+            "Use to type into another pane of a split",
+            Permission::Manage,
+        )
     };
     Command::new(spec, |ctx, _args, responder| focus(ctx, responder, 1)).with_text(split_text)
 }
@@ -287,7 +338,9 @@ fn put_away(browser: &mut Browser, app: &mut App, tab: &str) {
 
 fn peek_window(ctx: &Ctx<'_>) -> Option<WindowId> {
     let caller = super::util::caller_window(ctx.browser, ctx.caller);
-    caller.filter(|id| ctx.browser.windows.by_id(*id).is_some_and(|window| window.peek.is_some())).or_else(|| ctx.browser.windows.list.iter().find(|window| window.peek.is_some()).map(|window| window.id))
+    caller
+        .filter(|id| ctx.browser.windows.by_id(*id).is_some_and(|window| window.peek.is_some()))
+        .or_else(|| ctx.browser.windows.list.iter().find(|window| window.peek.is_some()).map(|window| window.id))
 }
 
 fn peek() -> Command {
@@ -296,7 +349,8 @@ fn peek() -> Command {
         params: vec![
             Field::optional("tab", "Tab to watch, such as an agent's tab", Shape::string()),
             Field::optional("url", "Address to open in a new peek instead of a tab", Shape::string()),
-            Field::optional("mode", "panel floats over the page, pip is a small corner view", Shape::one_of(MODES)).with_default(json!("panel")),
+            Field::optional("mode", "panel floats over the page, pip is a small corner view", Shape::one_of(MODES))
+                .with_default(json!("panel")),
         ],
         output: Shape::object(vec![
             Field::required("tab", "Tab in the peek", Shape::string()),

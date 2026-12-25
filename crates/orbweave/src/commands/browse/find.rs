@@ -103,7 +103,8 @@ fn find_in_page() -> Command {
         params: vec![
             Field::required("text", "Text to look for, ignoring case", Shape::string()),
             tab_field(),
-            Field::optional("snippets", "Most snippets of context to return", Shape::int_range(0, SNIPPET_LIMIT as i64)).with_default(json!(5)),
+            Field::optional("snippets", "Most snippets of context to return", Shape::int_range(0, SNIPPET_LIMIT as i64))
+                .with_default(json!(5)),
         ],
         output: result_shape(),
         examples: &[ex!("Find text on the page", r#"{"text":"refund policy"}"#, "find in page \"refund policy\"")],
@@ -128,7 +129,8 @@ fn run_find(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let text = args.get("text").and_then(Value::as_str).unwrap_or_default().to_owned();
     let snippets = int(&args, "snippets").unwrap_or(5).clamp(0, SNIPPET_LIMIT as i64) as usize;
     let Some(webview) = ctx.browser.tabs.webview(&tab) else {
-        return responder.fail(CommandError::new(ErrorCode::NotActionable, format!("{tab} is asleep")).with_hint(format!("tab wake {tab}")));
+        return responder
+            .fail(CommandError::new(ErrorCode::NotActionable, format!("{tab} is asleep")).with_hint(format!("tab wake {tab}")));
     };
     let human = !ctx.caller.is_agent();
     ctx.app.eval(
@@ -245,12 +247,19 @@ fn find_close() -> Command {
         };
         let closed = ctx.browser.browse.find.by_tab.remove(&tab).is_some();
         if let Some(webview) = ctx.browser.tabs.webview(&tab) {
-            ctx.app.eval(webview, World::Agent, "const s = window.getSelection(); if (s) s.removeAllRanges(); return true;", Box::new(|_, _| {}));
+            ctx.app.eval(
+                webview,
+                World::Agent,
+                "const s = window.getSelection(); if (s) s.removeAllRanges(); return true;",
+                Box::new(|_, _| {}),
+            );
         }
         ctx.browser.windows.mark_dirty();
         responder.ok(json!({ "tab": tab, "closed": closed }));
     })
-    .with_text(|value| if value.get("closed").and_then(Value::as_bool) == Some(true) { "closed".to_owned() } else { "no search was open".to_owned() })
+    .with_text(|value| {
+        if value.get("closed").and_then(Value::as_bool) == Some(true) { "closed".to_owned() } else { "no search was open".to_owned() }
+    })
 }
 
 #[cfg(test)]

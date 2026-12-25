@@ -25,7 +25,15 @@ pub struct Binding {
     pub other: Option<String>,
 }
 
-fn bind(key: &str, command: &str, args: Value, title: &str, group: &'static str, menu: &'static str, keys: (Option<&str>, Option<&str>)) -> Binding {
+fn bind(
+    key: &str,
+    command: &str,
+    args: Value,
+    title: &str,
+    group: &'static str,
+    menu: &'static str,
+    keys: (Option<&str>, Option<&str>),
+) -> Binding {
     let (mac, other) = keys;
     Binding {
         key: key.to_owned(),
@@ -45,32 +53,88 @@ pub fn defaults() -> Vec<Binding> {
         bind("palette.open", "palette.open", none(), "New tab", "tabs", "File", (Some("Cmd+T"), Some("Ctrl+T"))),
         bind("window.new", "window.new", none(), "New window", "tabs", "File", (Some("Cmd+N"), Some("Ctrl+N"))),
         bind("window.quick", "window.quick", none(), "New quick window", "tabs", "File", (Some("Cmd+Opt+N"), Some("Ctrl+Alt+N"))),
-        bind("space.create", "space.create", json!({ "ephemeral": true }), "New ephemeral Space", "spaces", "File", (Some("Cmd+Shift+N"), Some("Ctrl+Shift+N"))),
+        bind(
+            "space.create",
+            "space.create",
+            json!({ "ephemeral": true }),
+            "New ephemeral Space",
+            "spaces",
+            "File",
+            (Some("Cmd+Shift+N"), Some("Ctrl+Shift+N")),
+        ),
         bind("tab.reopen", "tab.reopen", none(), "Reopen closed tab", "tabs", "File", (Some("Cmd+Shift+T"), Some("Ctrl+Shift+T"))),
         bind("tab.close", "tab.close", none(), "Close tab", "tabs", "File", (Some("Cmd+W"), Some("Ctrl+W"))),
         bind("window.close", "window.close", none(), "Close window", "window", "File", (Some("Cmd+Shift+W"), Some("Ctrl+Shift+W"))),
         bind("tab.save", "tab.save", none(), "Save page as PDF", "navigation", "File", (Some("Cmd+Shift+S"), Some("Ctrl+Shift+S"))),
         bind("tab.print", "tab.print", none(), "Print", "navigation", "File", (Some("Cmd+P"), Some("Ctrl+P"))),
-        bind("palette.open.current", "palette.open", json!({ "mode": "current" }), "Edit address", "palette", "Edit", (Some("Cmd+L"), Some("Ctrl+L"))),
+        bind(
+            "palette.open.current",
+            "palette.open",
+            json!({ "mode": "current" }),
+            "Edit address",
+            "palette",
+            "Edit",
+            (Some("Cmd+L"), Some("Ctrl+L")),
+        ),
         bind("find.in.page", "find.in.page", none(), "Find", "find", "Edit", (Some("Cmd+F"), Some("Ctrl+F"))),
         bind("find.next", "find.next", none(), "Find next", "find", "Edit", (Some("Cmd+G"), Some("Ctrl+G"))),
         bind("find.previous", "find.previous", none(), "Find previous", "find", "Edit", (Some("Cmd+Shift+G"), Some("Ctrl+Shift+G"))),
         bind("tab.copy.url", "tab.copy.url", none(), "Copy URL", "tabs", "Edit", (Some("Cmd+Shift+C"), Some("Ctrl+Shift+C"))),
-        bind("tab.copy.markdown", "tab.copy.markdown", none(), "Copy URL as Markdown", "tabs", "Edit", (Some("Cmd+Shift+Opt+C"), Some("Ctrl+Shift+Alt+C"))),
+        bind(
+            "tab.copy.markdown",
+            "tab.copy.markdown",
+            none(),
+            "Copy URL as Markdown",
+            "tabs",
+            "Edit",
+            (Some("Cmd+Shift+Opt+C"), Some("Ctrl+Shift+Alt+C")),
+        ),
         bind("sidebar.toggle", "sidebar.toggle", none(), "Show or hide sidebar", "window", "View", (Some("Cmd+S"), Some("Ctrl+S"))),
         bind("sidebar.focus", "sidebar.focus", none(), "Focus sidebar", "window", "View", (Some("Cmd+Shift+E"), Some("Ctrl+Shift+E"))),
         bind("zoom.in", "zoom.in", none(), "Zoom in", "find", "View", (Some("Cmd+="), Some("Ctrl+="))),
         bind("zoom.out", "zoom.out", none(), "Zoom out", "find", "View", (Some("Cmd+-"), Some("Ctrl+-"))),
         bind("zoom.reset", "zoom.reset", none(), "Actual size", "find", "View", (Some("Cmd+0"), Some("Ctrl+0"))),
-        bind("history.nav.reload", "history.nav", json!({ "action": "reload", "wait": false }), "Reload", "navigation", "View", (Some("Cmd+R"), Some("Ctrl+R"))),
-        bind("history.nav.hard_reload", "history.nav", json!({ "action": "hard_reload", "wait": false }), "Reload without cache", "navigation", "View", (Some("Cmd+Shift+R"), Some("Ctrl+Shift+R"))),
+        bind(
+            "history.nav.reload",
+            "history.nav",
+            json!({ "action": "reload", "wait": false }),
+            "Reload",
+            "navigation",
+            "View",
+            (Some("Cmd+R"), Some("Ctrl+R")),
+        ),
+        bind(
+            "history.nav.hard_reload",
+            "history.nav",
+            json!({ "action": "hard_reload", "wait": false }),
+            "Reload without cache",
+            "navigation",
+            "View",
+            (Some("Cmd+Shift+R"), Some("Ctrl+Shift+R")),
+        ),
         bind("tab.stop", "tab.stop", none(), "Stop loading", "navigation", "View", (Some("Cmd+."), Some("Esc"))),
         bind("tab.view.source", "tab.view.source", none(), "View source", "devtools", "View", (Some("Cmd+Opt+U"), Some("Ctrl+U"))),
         bind("devtools.open", "devtools.open", none(), "Developer tools", "devtools", "View", (Some("Cmd+Opt+I"), Some("Ctrl+Shift+I"))),
         bind("devtools.console", "devtools.console", none(), "Console", "devtools", "View", (Some("Cmd+Opt+J"), Some("Ctrl+Shift+J"))),
         bind("window.fullscreen", "window.fullscreen", none(), "Full screen", "navigation", "View", (Some("Cmd+Ctrl+F"), Some("F11"))),
-        bind("history.nav.back", "history.nav", json!({ "action": "back", "wait": false }), "Back", "navigation", "History", (Some("Cmd+["), Some("Alt+Left"))),
-        bind("history.nav.forward", "history.nav", json!({ "action": "forward", "wait": false }), "Forward", "navigation", "History", (Some("Cmd+]"), Some("Alt+Right"))),
+        bind(
+            "history.nav.back",
+            "history.nav",
+            json!({ "action": "back", "wait": false }),
+            "Back",
+            "navigation",
+            "History",
+            (Some("Cmd+["), Some("Alt+Left")),
+        ),
+        bind(
+            "history.nav.forward",
+            "history.nav",
+            json!({ "action": "forward", "wait": false }),
+            "Forward",
+            "navigation",
+            "History",
+            (Some("Cmd+]"), Some("Alt+Right")),
+        ),
         bind("history.show", "history.show", none(), "Show history", "navigation", "History", (Some("Cmd+Y"), Some("Ctrl+H"))),
         bind("downloads.show", "downloads.show", none(), "Downloads", "navigation", "History", (Some("Cmd+Shift+J"), Some("Ctrl+J"))),
         bind("library.show", "library.show", none(), "Library", "window", "History", (Some("Cmd+Shift+L"), Some("Ctrl+Shift+L"))),
@@ -80,9 +144,33 @@ pub fn defaults() -> Vec<Binding> {
         bind("tab.reset", "tab.reset", none(), "Reset pinned tab", "navigation", "Tabs", (None, None)),
         bind("tab.next", "tab.next", none(), "Next tab", "tabs", "Tabs", (Some("Cmd+Opt+Down"), Some("Ctrl+Tab"))),
         bind("tab.previous", "tab.previous", none(), "Previous tab", "tabs", "Tabs", (Some("Cmd+Opt+Up"), Some("Ctrl+Shift+Tab"))),
-        bind("tab.move.up", "tab.move", json!({ "offset": -1 }), "Move tab up", "window", "Tabs", (Some("Cmd+Opt+Shift+Up"), Some("Ctrl+Alt+Shift+Up"))),
-        bind("tab.move.down", "tab.move", json!({ "offset": 1 }), "Move tab down", "window", "Tabs", (Some("Cmd+Opt+Shift+Down"), Some("Ctrl+Alt+Shift+Down"))),
-        bind("tab.move", "palette.open", json!({ "mode": "move" }), "Move tab to Space", "spaces", "Tabs", (Some("Cmd+Shift+O"), Some("Ctrl+Shift+O"))),
+        bind(
+            "tab.move.up",
+            "tab.move",
+            json!({ "offset": -1 }),
+            "Move tab up",
+            "window",
+            "Tabs",
+            (Some("Cmd+Opt+Shift+Up"), Some("Ctrl+Alt+Shift+Up")),
+        ),
+        bind(
+            "tab.move.down",
+            "tab.move",
+            json!({ "offset": 1 }),
+            "Move tab down",
+            "window",
+            "Tabs",
+            (Some("Cmd+Opt+Shift+Down"), Some("Ctrl+Alt+Shift+Down")),
+        ),
+        bind(
+            "tab.move",
+            "palette.open",
+            json!({ "mode": "move" }),
+            "Move tab to Space",
+            "spaces",
+            "Tabs",
+            (Some("Cmd+Shift+O"), Some("Ctrl+Shift+O")),
+        ),
         bind("today.clear", "today.clear", none(), "Clear Today", "tabs", "Tabs", (Some("Cmd+Shift+K"), Some("Ctrl+Shift+K"))),
         bind("tabs.sleep.others", "tabs.sleep.others", none(), "Sleep other tabs", "tabs", "Tabs", (None, None)),
     ];
@@ -99,7 +187,15 @@ pub fn defaults() -> Vec<Binding> {
     }
     all.extend([
         bind("space.next", "space.next", json!({}), "Next Space", "spaces", "Spaces", (Some("Cmd+Opt+Right"), Some("Ctrl+Alt+Right"))),
-        bind("space.previous", "space.previous", json!({}), "Previous Space", "spaces", "Spaces", (Some("Cmd+Opt+Left"), Some("Ctrl+Alt+Left"))),
+        bind(
+            "space.previous",
+            "space.previous",
+            json!({}),
+            "Previous Space",
+            "spaces",
+            "Spaces",
+            (Some("Cmd+Opt+Left"), Some("Ctrl+Alt+Left")),
+        ),
     ]);
     for index in 1..=9 {
         all.push(bind(
@@ -114,15 +210,71 @@ pub fn defaults() -> Vec<Binding> {
     }
     all.extend([
         bind("split.add", "split.add", json!({}), "Add split pane", "split", "Split", (Some("Ctrl+Shift+="), Some("Ctrl+Shift+="))),
-        bind("split.remove", "split.remove", json!({}), "Remove focused pane", "split", "Split", (Some("Ctrl+Shift+-"), Some("Ctrl+Shift+-"))),
-        bind("split.focus.next", "split.focus.next", json!({}), "Next pane", "split", "Split", (Some("Ctrl+Shift+]"), Some("Ctrl+Shift+]"))),
-        bind("split.focus.previous", "split.focus.previous", json!({}), "Previous pane", "split", "Split", (Some("Ctrl+Shift+["), Some("Ctrl+Shift+["))),
+        bind(
+            "split.remove",
+            "split.remove",
+            json!({}),
+            "Remove focused pane",
+            "split",
+            "Split",
+            (Some("Ctrl+Shift+-"), Some("Ctrl+Shift+-")),
+        ),
+        bind(
+            "split.focus.next",
+            "split.focus.next",
+            json!({}),
+            "Next pane",
+            "split",
+            "Split",
+            (Some("Ctrl+Shift+]"), Some("Ctrl+Shift+]")),
+        ),
+        bind(
+            "split.focus.previous",
+            "split.focus.previous",
+            json!({}),
+            "Previous pane",
+            "split",
+            "Split",
+            (Some("Ctrl+Shift+["), Some("Ctrl+Shift+[")),
+        ),
         bind("peek.expand", "peek.expand", json!({}), "Open peek as tab", "split", "Split", (Some("Cmd+O"), Some("Ctrl+O"))),
         bind("peek.close", "peek.close", json!({}), "Close peek", "split", "Split", (Some("Esc"), Some("Esc"))),
-        bind("agents.show", "agents.show", json!({}), "Show agent activity", "agents", "Agents", (Some("Cmd+Shift+A"), Some("Ctrl+Shift+A"))),
-        bind("agents.take.over", "agents.take.over", json!({}), "Take over agent tab", "agents", "Agents", (Some("Cmd+Shift+Return"), Some("Ctrl+Shift+Enter"))),
-        bind("agents.pause", "agents.pause", json!({}), "Pause or resume agents", "agents", "Agents", (Some("Cmd+Shift+P"), Some("Ctrl+Shift+P"))),
-        bind("agents.stop", "agents.stop", json!({ "all": true }), "Stop all agents", "agents", "Agents", (Some("Ctrl+Opt+Cmd+K"), Some("Ctrl+Alt+Shift+K"))),
+        bind(
+            "agents.show",
+            "agents.show",
+            json!({}),
+            "Show agent activity",
+            "agents",
+            "Agents",
+            (Some("Cmd+Shift+A"), Some("Ctrl+Shift+A")),
+        ),
+        bind(
+            "agents.take.over",
+            "agents.take.over",
+            json!({}),
+            "Take over agent tab",
+            "agents",
+            "Agents",
+            (Some("Cmd+Shift+Return"), Some("Ctrl+Shift+Enter")),
+        ),
+        bind(
+            "agents.pause",
+            "agents.pause",
+            json!({}),
+            "Pause or resume agents",
+            "agents",
+            "Agents",
+            (Some("Cmd+Shift+P"), Some("Ctrl+Shift+P")),
+        ),
+        bind(
+            "agents.stop",
+            "agents.stop",
+            json!({ "all": true }),
+            "Stop all agents",
+            "agents",
+            "Agents",
+            (Some("Ctrl+Opt+Cmd+K"), Some("Ctrl+Alt+Shift+K")),
+        ),
         bind("settings.show", "settings.show", json!({}), "Settings", "window", "App", (Some("Cmd+,"), Some("Ctrl+,"))),
     ]);
     all
@@ -403,8 +555,19 @@ fn list() -> Command {
     let spec = orbweave_registry::CommandSpec {
         params: vec![Field::optional("group", "Only this area", Shape::one_of(GROUPS))],
         output: Shape::object(vec![Field::required("shortcuts", "Key bindings", Shape::array(binding_shape()))]),
-        examples: &[ex!("List shortcuts", "{}", "shortcuts list"), ex!("List tab shortcuts", r#"{"group":"tabs"}"#, "shortcuts list --group tabs")],
-        ..spec("shortcuts.list", &["shortcuts", "list"], "shortcuts", "List shortcuts", "List keyboard shortcuts and the commands they run", "Use to find or explain a shortcut", Permission::Read)
+        examples: &[
+            ex!("List shortcuts", "{}", "shortcuts list"),
+            ex!("List tab shortcuts", r#"{"group":"tabs"}"#, "shortcuts list --group tabs"),
+        ],
+        ..spec(
+            "shortcuts.list",
+            &["shortcuts", "list"],
+            "shortcuts",
+            "List shortcuts",
+            "List keyboard shortcuts and the commands they run",
+            "Use to find or explain a shortcut",
+            Permission::Read,
+        )
     };
     Command::new(spec, |ctx, args, responder| {
         let group = text(&args, "group");
@@ -412,7 +575,13 @@ fn list() -> Command {
             effective(ctx.browser).iter().filter(|binding| group.is_none_or(|group| binding.group == group)).map(binding_json).collect();
         responder.ok(json!({ "shortcuts": shortcuts }));
     })
-    .with_text(|value| value.get("shortcuts").and_then(Value::as_array).map(|items| items.iter().map(binding_text).collect::<Vec<_>>().join("\n")).unwrap_or_default())
+    .with_text(|value| {
+        value
+            .get("shortcuts")
+            .and_then(Value::as_array)
+            .map(|items| items.iter().map(binding_text).collect::<Vec<_>>().join("\n"))
+            .unwrap_or_default()
+    })
 }
 
 fn known_key(ctx: &Ctx<'_>, key: &str) -> bool {
@@ -428,7 +597,9 @@ fn answer(ctx: &mut Ctx<'_>, responder: Responder, key: &str, conflicts: Vec<Str
             value["conflicts"] = json!(conflicts);
             responder.ok(value);
         }
-        None => responder.ok(json!({ "key": key, "command": key, "title": key, "group": "window", "shortcut": null, "conflicts": conflicts })),
+        None => {
+            responder.ok(json!({ "key": key, "command": key, "title": key, "group": "window", "shortcut": null, "conflicts": conflicts }))
+        }
     }
 }
 
@@ -445,7 +616,15 @@ fn set() -> Command {
             Field::required("conflicts", "Other bindings that used the same keys and were unbound", Shape::array(Shape::string())),
         ]),
         examples: &[ex!("Bind reset tab", r#"{"key":"tab.reset","shortcut":"Cmd+Shift+H"}"#, "shortcuts set tab.reset Cmd+Shift+H")],
-        ..spec("shortcuts.set", &["shortcuts", "set"], "shortcuts", "Set shortcut", "Bind keys to a command, unbinding any other command that used them", "Use when the user wants a different or a new shortcut", Permission::Admin)
+        ..spec(
+            "shortcuts.set",
+            &["shortcuts", "set"],
+            "shortcuts",
+            "Set shortcut",
+            "Bind keys to a command, unbinding any other command that used them",
+            "Use when the user wants a different or a new shortcut",
+            Permission::Admin,
+        )
     };
     Command::new(spec, |ctx, args, responder| {
         let key = text(&args, "key").unwrap_or_default().to_owned();
@@ -477,7 +656,15 @@ fn unset() -> Command {
         params: vec![Field::required("key", "Binding name or command id, such as mute", Shape::string())],
         output: binding_shape(),
         examples: &[ex!("Remove a shortcut", r#"{"key":"mute"}"#, "shortcuts unset mute")],
-        ..spec("shortcuts.unset", &["shortcuts", "unset"], "shortcuts", "Remove shortcut", "Remove the keys bound to a command", "Use to free keys for a web page or another command", Permission::Admin)
+        ..spec(
+            "shortcuts.unset",
+            &["shortcuts", "unset"],
+            "shortcuts",
+            "Remove shortcut",
+            "Remove the keys bound to a command",
+            "Use to free keys for a web page or another command",
+            Permission::Admin,
+        )
     };
     Command::new(spec, |ctx, args, responder| {
         let key = text(&args, "key").unwrap_or_default().to_owned();
@@ -498,8 +685,19 @@ fn reset() -> Command {
             Field::optional("all", "Restore every default shortcut", Shape::Bool),
         ],
         output: Shape::object(vec![Field::required("reset", "Bindings restored to their defaults", Shape::array(Shape::string()))]),
-        examples: &[ex!("Restore every default", r#"{"all":true}"#, "shortcuts reset --all"), ex!("Restore one shortcut", r#"{"key":"mute"}"#, "shortcuts reset mute")],
-        ..spec("shortcuts.reset", &["shortcuts", "reset"], "shortcuts", "Reset shortcuts", "Go back to the default keys for one binding or all of them", "Use to undo shortcut changes", Permission::Admin)
+        examples: &[
+            ex!("Restore every default", r#"{"all":true}"#, "shortcuts reset --all"),
+            ex!("Restore one shortcut", r#"{"key":"mute"}"#, "shortcuts reset mute"),
+        ],
+        ..spec(
+            "shortcuts.reset",
+            &["shortcuts", "reset"],
+            "shortcuts",
+            "Reset shortcuts",
+            "Go back to the default keys for one binding or all of them",
+            "Use to undo shortcut changes",
+            Permission::Admin,
+        )
     };
     Command::new(spec, |ctx, args, responder| {
         let shortcuts = &mut ctx.browser.settings.general.shortcuts;

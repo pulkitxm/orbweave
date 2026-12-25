@@ -107,7 +107,15 @@ pub fn permission(browser: &mut Browser, _app: &mut App, webview: WebViewId, ori
     let id = browser.browse.prompts.next_id();
     push(
         browser,
-        Prompt { id, tab, kind: "permission".into(), origin: origin.to_owned(), message: kind.to_owned(), default: None, answer: Answer::Permission(reply) },
+        Prompt {
+            id,
+            tab,
+            kind: "permission".into(),
+            origin: origin.to_owned(),
+            message: kind.to_owned(),
+            default: None,
+            answer: Answer::Permission(reply),
+        },
     );
 }
 
@@ -125,7 +133,10 @@ pub fn dialog(
     };
     let origin = origin_of(&browser.tab_url(&tab));
     let id = browser.browse.prompts.next_id();
-    push(browser, Prompt { id, tab, kind: dialog_kind(kind).into(), origin, message: message.to_owned(), default, answer: Answer::Dialog(reply) });
+    push(
+        browser,
+        Prompt { id, tab, kind: dialog_kind(kind).into(), origin, message: message.to_owned(), default, answer: Answer::Dialog(reply) },
+    );
 }
 
 pub fn file_chooser(browser: &mut Browser, app: &mut App, webview: WebViewId, multiple: bool, reply: Box<dyn FnOnce(Vec<PathBuf>)>) {
@@ -134,7 +145,8 @@ pub fn file_chooser(browser: &mut Browser, app: &mut App, webview: WebViewId, mu
 }
 
 pub fn forget_tab(browser: &mut Browser, tab: &str) {
-    let (gone, kept): (Vec<Prompt>, Vec<Prompt>) = std::mem::take(&mut browser.browse.prompts.open).into_iter().partition(|prompt| prompt.tab == tab);
+    let (gone, kept): (Vec<Prompt>, Vec<Prompt>) =
+        std::mem::take(&mut browser.browse.prompts.open).into_iter().partition(|prompt| prompt.tab == tab);
     browser.browse.prompts.open = kept;
     for prompt in gone {
         settle(prompt, false, None);

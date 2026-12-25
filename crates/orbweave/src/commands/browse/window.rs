@@ -28,7 +28,17 @@ pub fn toast(browser: &Browser, app: &mut App, text: &str) {
 }
 
 pub fn commands() -> Vec<Command> {
-    vec![quit(), window_new(), window_quick(), window_close(), window_fullscreen(), sidebar_toggle(), sidebar_focus(), palette_open(), settings_show()]
+    vec![
+        quit(),
+        window_new(),
+        window_quick(),
+        window_close(),
+        window_fullscreen(),
+        sidebar_toggle(),
+        sidebar_focus(),
+        palette_open(),
+        settings_show(),
+    ]
 }
 
 fn window_shape() -> Shape {
@@ -46,7 +56,15 @@ fn quit() -> Command {
     let spec = orbweave_registry::CommandSpec {
         output: super::util::ok_shape(),
         examples: &[ex!("Quit the browser", "{}", "app quit")],
-        ..spec("app.quit", &["app", "quit"], "window", "Quit orbweave", "Save everything and quit the browser", "Use when the user is done browsing", Permission::Admin)
+        ..spec(
+            "app.quit",
+            &["app", "quit"],
+            "window",
+            "Quit orbweave",
+            "Save everything and quit the browser",
+            "Use when the user is done browsing",
+            Permission::Admin,
+        )
     };
     Command::new(spec, |ctx, _args, responder| {
         responder.ok(super::util::ok());
@@ -59,7 +77,15 @@ fn window_new() -> Command {
     let spec = orbweave_registry::CommandSpec {
         output: window_shape(),
         examples: &[ex!("Open a new window", "{}", "window new")],
-        ..spec("window.new", &["window", "new"], "window", "New window", "Open another browser window with a new tab", "Use to work on two things side by side in separate windows", Permission::Manage)
+        ..spec(
+            "window.new",
+            &["window", "new"],
+            "window",
+            "New window",
+            "Open another browser window with a new tab",
+            "Use to work on two things side by side in separate windows",
+            Permission::Manage,
+        )
     };
     Command::new(spec, |ctx, _args, responder| {
         let window = windows::open_window(ctx.browser, ctx.app);
@@ -74,7 +100,10 @@ fn window_quick() -> Command {
         positionals: &["url"],
         params: vec![Field::optional("url", "Address to open; defaults to the new tab page", Shape::string())],
         output: window_shape(),
-        examples: &[ex!("Open a quick window", "{}", "window quick"), ex!("Look something up in a quick window", r#"{"url":"https://example.com/"}"#, "window quick https://example.com/")],
+        examples: &[
+            ex!("Open a quick window", "{}", "window quick"),
+            ex!("Look something up in a quick window", r#"{"url":"https://example.com/"}"#, "window quick https://example.com/"),
+        ],
         ..spec(
             "window.quick",
             &["window", "quick"],
@@ -132,7 +161,15 @@ fn window_fullscreen() -> Command {
             Field::required("fullscreen", "The window is now full screen", Shape::Bool),
         ]),
         examples: &[ex!("Toggle full screen", "{}", "window fullscreen")],
-        ..spec("window.fullscreen", &["window", "fullscreen"], "window", "Full screen", "Enter or leave full screen for the current window", "Use to focus on one page", Permission::Manage)
+        ..spec(
+            "window.fullscreen",
+            &["window", "fullscreen"],
+            "window",
+            "Full screen",
+            "Enter or leave full screen for the current window",
+            "Use to focus on one page",
+            Permission::Manage,
+        )
     };
     Command::new(spec, |ctx, args, responder| {
         let Some(window) = caller_window(ctx.browser, ctx.caller) else {
@@ -147,7 +184,9 @@ fn window_fullscreen() -> Command {
         ctx.browser.windows.mark_dirty();
         responder.ok(json!({ "window": window.0, "fullscreen": on }));
     })
-    .with_text(|value| if value.get("fullscreen").and_then(Value::as_bool) == Some(true) { "full screen".to_owned() } else { "windowed".to_owned() })
+    .with_text(|value| {
+        if value.get("fullscreen").and_then(Value::as_bool) == Some(true) { "full screen".to_owned() } else { "windowed".to_owned() }
+    })
 }
 
 fn sidebar_toggle() -> Command {
@@ -155,7 +194,15 @@ fn sidebar_toggle() -> Command {
         params: vec![Field::optional("hidden", "Hide or show; leaving it out toggles", Shape::Bool)],
         output: Shape::object(vec![Field::required("hidden", "The sidebar is now hidden", Shape::Bool)]),
         examples: &[ex!("Toggle the sidebar", "{}", "sidebar toggle")],
-        ..spec("sidebar.toggle", &["sidebar", "toggle"], "window", "Toggle sidebar", "Show or hide the sidebar", "Use to give the page the full width of the window", Permission::Manage)
+        ..spec(
+            "sidebar.toggle",
+            &["sidebar", "toggle"],
+            "window",
+            "Toggle sidebar",
+            "Show or hide the sidebar",
+            "Use to give the page the full width of the window",
+            Permission::Manage,
+        )
     };
     Command::new(spec, |ctx, args, responder| {
         let appearance = &mut ctx.browser.settings.appearance;
@@ -164,7 +211,9 @@ fn sidebar_toggle() -> Command {
         ctx.browser.changed();
         responder.ok(json!({ "hidden": hidden }));
     })
-    .with_text(|value| if value.get("hidden").and_then(Value::as_bool) == Some(true) { "sidebar hidden".to_owned() } else { "sidebar shown".to_owned() })
+    .with_text(|value| {
+        if value.get("hidden").and_then(Value::as_bool) == Some(true) { "sidebar hidden".to_owned() } else { "sidebar shown".to_owned() }
+    })
 }
 
 fn focus_chrome(ctx: &mut Ctx<'_>, message: Value) -> Option<WindowId> {
@@ -182,7 +231,15 @@ fn sidebar_focus() -> Command {
     let spec = orbweave_registry::CommandSpec {
         output: super::util::ok_shape(),
         examples: &[ex!("Move focus to the sidebar", "{}", "sidebar focus")],
-        ..spec("sidebar.focus", &["sidebar", "focus"], "window", "Focus sidebar", "Move keyboard focus to the sidebar", "Use to pick a tab with the arrow keys", Permission::Manage)
+        ..spec(
+            "sidebar.focus",
+            &["sidebar", "focus"],
+            "window",
+            "Focus sidebar",
+            "Move keyboard focus to the sidebar",
+            "Use to pick a tab with the arrow keys",
+            Permission::Manage,
+        )
     };
     Command::new(spec, |ctx, _args, responder| {
         let hidden = ctx.browser.settings.appearance.sidebar_hidden;
@@ -199,11 +256,15 @@ fn sidebar_focus() -> Command {
 fn palette_open() -> Command {
     let spec = orbweave_registry::CommandSpec {
         params: vec![
-            Field::optional("mode", "new_tab opens a new tab, current edits this page, move picks a Space", Shape::one_of(PALETTE_MODES)).with_default(json!("new_tab")),
+            Field::optional("mode", "new_tab opens a new tab, current edits this page, move picks a Space", Shape::one_of(PALETTE_MODES))
+                .with_default(json!("new_tab")),
             Field::optional("query", "Text to start with", Shape::string()),
         ],
         output: super::util::ok_shape(),
-        examples: &[ex!("Open the command bar", "{}", "palette open"), ex!("Edit the current address", r#"{"mode":"current"}"#, "palette open --mode current")],
+        examples: &[
+            ex!("Open the command bar", "{}", "palette open"),
+            ex!("Edit the current address", r#"{"mode":"current"}"#, "palette open --mode current"),
+        ],
         ..spec(
             "palette.open",
             &["palette", "open"],
@@ -232,8 +293,19 @@ fn settings_show() -> Command {
         positionals: &["section"],
         params: vec![Field::optional("section", "Settings section to open", Shape::one_of(SETTINGS_SECTIONS))],
         output: super::util::tab_shape(),
-        examples: &[ex!("Open settings", "{}", "settings show"), ex!("Open the search settings", r#"{"section":"search"}"#, "settings show search")],
-        ..spec("settings.show", &["settings", "show"], "window", "Settings", "Open the settings page in a tab", "Use when the user wants to change a preference by hand", Permission::Manage)
+        examples: &[
+            ex!("Open settings", "{}", "settings show"),
+            ex!("Open the search settings", r#"{"section":"search"}"#, "settings show search"),
+        ],
+        ..spec(
+            "settings.show",
+            &["settings", "show"],
+            "window",
+            "Settings",
+            "Open the settings page in a tab",
+            "Use when the user wants to change a preference by hand",
+            Permission::Manage,
+        )
     };
     Command::new(spec, |ctx, args, responder| {
         let section = text(&args, "section").map(str::to_owned);
@@ -249,11 +321,13 @@ pub fn show_page(ctx: &mut Ctx<'_>, responder: Responder, name: &str, fragment: 
         None => base.clone(),
     };
     let space = ctx.browser.state.active().id.clone();
-    let existing = ctx
-        .browser
-        .state
-        .space(&space)
-        .and_then(|record| record.tabs().into_iter().find(|tab| tab.is_user_tab() && chrome_page(&tab.url).is_some() && chrome_page(&tab.url) == chrome_page(&base)).map(|tab| tab.id.clone()));
+    let existing = ctx.browser.state.space(&space).and_then(|record| {
+        record
+            .tabs()
+            .into_iter()
+            .find(|tab| tab.is_user_tab() && chrome_page(&tab.url).is_some() && chrome_page(&tab.url) == chrome_page(&base))
+            .map(|tab| tab.id.clone())
+    });
     let tab = match existing {
         Some(tab) => {
             if let Some(fragment) = fragment
@@ -295,7 +369,8 @@ pub fn popup(browser: &mut Browser, app: &mut App, opener: WebViewId, url: &str,
         return;
     }
     let window = browser.windows.showing(&tab).map(|entry| entry.id).or_else(|| browser.windows.main().map(|entry| entry.id));
-    let peek_from_pinned = pinned && browser.settings.general.auto_peek && super::zoom::site_key(url) != super::zoom::site_key(&browser.tab_url(&tab));
+    let peek_from_pinned =
+        pinned && browser.settings.general.auto_peek && super::zoom::site_key(url) != super::zoom::site_key(&browser.tab_url(&tab));
     if peek_from_pinned && let Some(window) = window {
         match browser.open_transient(app, url) {
             Ok(peek) => super::split::show_peek(browser, app, window, &peek),

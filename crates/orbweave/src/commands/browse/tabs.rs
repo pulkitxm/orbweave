@@ -430,7 +430,8 @@ fn run_move(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         }
         _ => None,
     };
-    let folder = if int(&args, "offset").is_some() && folder.is_none() && text(&args, "section").is_none() { folder_now.clone() } else { folder };
+    let folder =
+        if int(&args, "offset").is_some() && folder.is_none() && text(&args, "section").is_none() { folder_now.clone() } else { folder };
     let moved_space = space != space_now;
     if !ctx.browser.state.move_node(&tab, &space, section, folder.as_deref(), index) {
         return responder.fail(CommandError::new(ErrorCode::NotActionable, format!("{tab} cannot move there")).with_hint("tabs_list"));
@@ -645,9 +646,8 @@ fn run_view_source(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         Err(error) => return responder.fail(error),
     };
     let Some(webview) = ctx.browser.tabs.webview(&tab) else {
-        return responder.fail(
-            CommandError::new(ErrorCode::NotActionable, format!("{tab} is asleep")).with_hint(format!("tab wake {tab}")),
-        );
+        return responder
+            .fail(CommandError::new(ErrorCode::NotActionable, format!("{tab} is asleep")).with_hint(format!("tab wake {tab}")));
     };
     let max = int(&args, "maxChars").unwrap_or(20000).max(1) as usize;
     let open = flag(&args, "open").unwrap_or(!ctx.caller.is_agent());

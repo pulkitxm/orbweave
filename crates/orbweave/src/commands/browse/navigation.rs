@@ -64,7 +64,8 @@ pub fn wait_for_load(browser: &mut Browser, app: &mut App, tab: &str, responder:
                     responder.ok(value);
                 }
                 Err(error) => responder.fail(
-                    CommandError::new(ErrorCode::NavigationFailed, format!("{id} did not load: {error}")).with_hint(format!("snapshot --tab {id}")),
+                    CommandError::new(ErrorCode::NavigationFailed, format!("{id} did not load: {error}"))
+                        .with_hint(format!("snapshot --tab {id}")),
                 ),
             }
         }),
@@ -112,9 +113,14 @@ fn run_history_nav(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let Some(webview) = ctx.browser.tabs.webview(&tab) else {
         if matches!(action, "reload" | "hard_reload") && super::lifecycle::wake_hidden(ctx.browser, ctx.app, &tab) {
             super::tabs::show_or_host(ctx, &tab);
-            return if wait { wait_for_load(ctx.browser, ctx.app, &tab, responder, NAV_TIMEOUT) } else { responder.ok(describe(ctx.browser, &tab)) };
+            return if wait {
+                wait_for_load(ctx.browser, ctx.app, &tab, responder, NAV_TIMEOUT)
+            } else {
+                responder.ok(describe(ctx.browser, &tab))
+            };
         }
-        return responder.fail(CommandError::new(ErrorCode::NotActionable, format!("{tab} is asleep")).with_hint(format!("tab wake {tab}")));
+        return responder
+            .fail(CommandError::new(ErrorCode::NotActionable, format!("{tab} is asleep")).with_hint(format!("tab wake {tab}")));
     };
     match action {
         "back" if !ctx.app.can_go_back(webview) => {
@@ -161,7 +167,8 @@ fn print() -> Command {
             Err(error) => return responder.fail(error),
         };
         let Some(webview) = ctx.browser.tabs.webview(&tab) else {
-            return responder.fail(CommandError::new(ErrorCode::NotActionable, format!("{tab} is asleep")).with_hint(format!("tab wake {tab}")));
+            return responder
+                .fail(CommandError::new(ErrorCode::NotActionable, format!("{tab} is asleep")).with_hint(format!("tab wake {tab}")));
         };
         let window = super::util::main_window(ctx.browser, ctx.caller);
         ctx.app.print(
@@ -178,8 +185,7 @@ fn print() -> Command {
 
 pub fn pdf_name(title: &str, url: &str) -> String {
     let base: String = if title.trim().is_empty() { url.split("://").nth(1).unwrap_or(url).to_owned() } else { title.trim().to_owned() };
-    let mut clean: String =
-        base.chars().map(|c| if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.') { c } else { '-' }).collect();
+    let mut clean: String = base.chars().map(|c| if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.') { c } else { '-' }).collect();
     clean.truncate(80);
     let clean = clean.trim_matches(|c: char| c == '-' || c == ' ' || c == '.');
     format!("{}.pdf", if clean.is_empty() { "page" } else { clean })
@@ -230,7 +236,11 @@ fn save() -> Command {
         )
     };
     Command::new(spec, run_save).with_text(|value| {
-        format!("saved {} ({} bytes)", value.get("path").and_then(Value::as_str).unwrap_or_default(), value.get("bytes").unwrap_or(&Value::Null))
+        format!(
+            "saved {} ({} bytes)",
+            value.get("path").and_then(Value::as_str).unwrap_or_default(),
+            value.get("bytes").unwrap_or(&Value::Null)
+        )
     })
 }
 
@@ -240,7 +250,8 @@ fn run_save(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         Err(error) => return responder.fail(error),
     };
     let Some(webview) = ctx.browser.tabs.webview(&tab) else {
-        return responder.fail(CommandError::new(ErrorCode::NotActionable, format!("{tab} is asleep")).with_hint(format!("tab wake {tab}")));
+        return responder
+            .fail(CommandError::new(ErrorCode::NotActionable, format!("{tab} is asleep")).with_hint(format!("tab wake {tab}")));
     };
     let path = match text(&args, "output") {
         Some(output) => {
@@ -265,7 +276,9 @@ fn run_save(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
                     crate::browser::with(app, move |browser, app| super::window::toast(browser, app, "Page saved as PDF"));
                     responder.ok(json!({ "tab": tab, "path": shown, "bytes": bytes.len() }));
                 }
-                Err(error) => responder.fail(CommandError::new(ErrorCode::NotActionable, format!("cannot write {}: {error}", path.display()))),
+                Err(error) => {
+                    responder.fail(CommandError::new(ErrorCode::NotActionable, format!("cannot write {}: {error}", path.display())))
+                }
             }
         }),
     );

@@ -43,7 +43,8 @@ impl Downloads {
     }
 
     pub fn clear_finished(&mut self) -> Vec<String> {
-        let (gone, kept): (Vec<Download>, Vec<Download>) = std::mem::take(&mut self.list).into_iter().partition(|download| download.state != "in_progress");
+        let (gone, kept): (Vec<Download>, Vec<Download>) =
+            std::mem::take(&mut self.list).into_iter().partition(|download| download.state != "in_progress");
         self.list = kept;
         gone.into_iter().map(|download| download.id).collect()
     }
@@ -111,7 +112,8 @@ pub fn observe(browser: &mut Browser, event: &Event) {
                 download.error = error.clone();
                 download.state = if error.is_some() { "failed" } else { "done" };
                 if let Some(path) = path {
-                    download.name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| download.name.clone());
+                    download.name =
+                        path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| download.name.clone());
                     download.path = Some(path.clone());
                 }
                 if download.total.is_none() && download.state == "done" {
@@ -149,14 +151,28 @@ fn show() -> Command {
     let spec = orbweave_registry::CommandSpec {
         output: Shape::object(vec![Field::required("downloads", "Recent downloads, newest first", Shape::array(download_shape()))]),
         examples: &[ex!("Show downloads", "{}", "downloads show")],
-        ..spec("downloads.show", &["downloads", "show"], "library", "Show downloads", "Open the downloads list in the toolbar", "Use to check on files being downloaded", Permission::Manage)
+        ..spec(
+            "downloads.show",
+            &["downloads", "show"],
+            "library",
+            "Show downloads",
+            "Open the downloads list in the toolbar",
+            "Use to check on files being downloaded",
+            Permission::Manage,
+        )
     };
     Command::new(spec, |ctx, _args, responder| {
         let window = super::util::main_window(ctx.browser, ctx.caller);
         super::window::post(ctx.browser, ctx.app, window, &json!({ "type": "downloads" }));
         responder.ok(json!({ "downloads": json(ctx.browser) }));
     })
-    .with_text(|value| value.get("downloads").and_then(Value::as_array).map(|items| items.iter().map(download_text).collect::<Vec<_>>().join("\n")).unwrap_or_default())
+    .with_text(|value| {
+        value
+            .get("downloads")
+            .and_then(Value::as_array)
+            .map(|items| items.iter().map(download_text).collect::<Vec<_>>().join("\n"))
+            .unwrap_or_default()
+    })
 }
 
 fn clear() -> Command {
@@ -194,7 +210,15 @@ fn finished_path(download: &Download) -> Result<PathBuf, CommandError> {
     }
 }
 
-fn id_spec(id: &'static str, cli: &'static [&'static str], title: &'static str, summary: &'static str, when: &'static str, permission: Permission, examples: &'static [orbweave_registry::Example]) -> orbweave_registry::CommandSpec {
+fn id_spec(
+    id: &'static str,
+    cli: &'static [&'static str],
+    title: &'static str,
+    summary: &'static str,
+    when: &'static str,
+    permission: Permission,
+    examples: &'static [orbweave_registry::Example],
+) -> orbweave_registry::CommandSpec {
     orbweave_registry::CommandSpec {
         positionals: &["download"],
         params: vec![Field::required("download", "Download id such as d3", Shape::string())],
@@ -281,7 +305,8 @@ fn retry() -> Command {
             .or_else(|| super::util::current_tab(ctx.browser, ctx.caller).and_then(|tab| ctx.browser.tabs.webview(&tab)))
             .or_else(|| ctx.browser.state.all_tabs().iter().find_map(|(_, tab)| ctx.browser.tabs.webview(&tab.id)));
         let Some(webview) = webview else {
-            return responder.fail(CommandError::new(ErrorCode::NotActionable, "open a tab first; downloads start from a page").with_hint("tab_open"));
+            return responder
+                .fail(CommandError::new(ErrorCode::NotActionable, "open a tab first; downloads start from a page").with_hint("tab_open"));
         };
         if !ctx.app.start_download(webview, &download.url) {
             return responder.fail(CommandError::unsupported("this platform cannot start downloads yet"));

@@ -125,7 +125,12 @@ pub fn pane_rects(content: Rect, layout: SplitLayout, count: usize) -> Vec<Rect>
                     let (row, column) = (i / columns, i % columns);
                     let last_alone = i == count - 1 && count % columns == 1;
                     let w = if last_alone { content.width } else { width };
-                    inner(Rect::new(content.x + column as f64 * (width + PANE_GAP), content.y + row as f64 * (height + PANE_GAP), w, height))
+                    inner(Rect::new(
+                        content.x + column as f64 * (width + PANE_GAP),
+                        content.y + row as f64 * (height + PANE_GAP),
+                        w,
+                        height,
+                    ))
                 })
                 .collect()
         }
@@ -213,7 +218,8 @@ pub fn open_urls(browser: &mut Browser, app: &mut App, urls: Vec<String>, surfac
     if browser.windows.main().is_none() {
         open_main(browser, app);
     }
-    let restored = browser.state.active().active_tab.clone().filter(|id| browser.state.find_tab(id).is_some_and(|(_, tab)| tab.is_user_tab()));
+    let restored =
+        browser.state.active().active_tab.clone().filter(|id| browser.state.find_tab(id).is_some_and(|(_, tab)| tab.is_user_tab()));
     let urls = if urls.is_empty() && restored.is_none() { vec![initial_url(browser)] } else { urls };
     if urls.is_empty() {
         if let Some(tab) = restored {

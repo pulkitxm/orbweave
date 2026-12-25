@@ -295,7 +295,11 @@ impl Browser {
             .windows
             .list
             .iter()
-            .filter(|window| window.active_tab.as_deref() == Some(tab) || window.shown.iter().any(|shown| shown == tab) || window.peek.as_deref() == Some(tab))
+            .filter(|window| {
+                window.active_tab.as_deref() == Some(tab)
+                    || window.shown.iter().any(|shown| shown == tab)
+                    || window.peek.as_deref() == Some(tab)
+            })
             .map(|window| window.id)
             .collect();
         for window in windows {

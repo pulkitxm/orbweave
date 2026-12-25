@@ -48,7 +48,11 @@ fn favorite_add() -> Command {
         output: favorite_shape(),
         examples: &[
             ex!("Add the current tab to favorites", "{}", "favorite add"),
-            ex!("Add an address", r#"{"url":"https://mail.example.com/","title":"Mail"}"#, "favorite add https://mail.example.com/ --title Mail"),
+            ex!(
+                "Add an address",
+                r#"{"url":"https://mail.example.com/","title":"Mail"}"#,
+                "favorite add https://mail.example.com/ --title Mail"
+            ),
         ],
         ..spec(
             "favorite.add",
@@ -65,7 +69,10 @@ fn favorite_add() -> Command {
 
 fn run_favorite_add(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let tab = text(&args, "tab").map(str::to_owned).or_else(|| current_tab(ctx.browser, ctx.caller));
-    let from_tab = tab.as_deref().and_then(|tab| ctx.browser.state.find_tab(tab)).map(|(_, entry)| (entry.url.clone(), entry.title.clone(), entry.favicon.clone()));
+    let from_tab = tab
+        .as_deref()
+        .and_then(|tab| ctx.browser.state.find_tab(tab))
+        .map(|(_, entry)| (entry.url.clone(), entry.title.clone(), entry.favicon.clone()));
     let (url, title, favicon) = match (text(&args, "url"), from_tab) {
         (Some(url), _) => (url.to_owned(), String::new(), None),
         (None, Some(found)) => found,
@@ -130,7 +137,13 @@ fn favorites_list() -> Command {
             .collect();
         responder.ok(json!({ "favorites": favorites }));
     })
-    .with_text(|value| value.get("favorites").and_then(Value::as_array).map(|items| items.iter().map(favorite_text).collect::<Vec<_>>().join("\n")).unwrap_or_default())
+    .with_text(|value| {
+        value
+            .get("favorites")
+            .and_then(Value::as_array)
+            .map(|items| items.iter().map(favorite_text).collect::<Vec<_>>().join("\n"))
+            .unwrap_or_default()
+    })
 }
 
 fn folder_shape() -> Shape {
@@ -242,15 +255,33 @@ fn folder_create() -> Command {
 fn folder_rename() -> Command {
     let spec = orbweave_registry::CommandSpec {
         positionals: &["folder", "name"],
-        params: vec![Field::required("folder", "Folder id such as f2", Shape::string()), Field::required("name", "New name", Shape::text(1, 80))],
+        params: vec![
+            Field::required("folder", "Folder id such as f2", Shape::string()),
+            Field::required("name", "New name", Shape::text(1, 80)),
+        ],
         output: folder_shape(),
         examples: &[ex!("Rename a folder", r#"{"folder":"f2","name":"Travel"}"#, "folder rename f2 Travel")],
-        ..spec("folder.rename", &["folder", "rename"], "bookmarks", "Rename folder", "Give a sidebar folder a new name", "Use when a folder's name no longer fits", Permission::Manage)
+        ..spec(
+            "folder.rename",
+            &["folder", "rename"],
+            "bookmarks",
+            "Rename folder",
+            "Give a sidebar folder a new name",
+            "Use when a folder's name no longer fits",
+            Permission::Manage,
+        )
     };
     Command::new(spec, |ctx, args, responder| {
         let id = text(&args, "folder").unwrap_or_default().to_owned();
         let name = text(&args, "name").unwrap_or_default().to_owned();
-        let Some(folder) = ctx.browser.state.space_of(&id).map(|s| s.id.clone()).and_then(|space| ctx.browser.state.space_mut(&space)).and_then(|s| s.folder_mut(&id)) else {
+        let Some(folder) = ctx
+            .browser
+            .state
+            .space_of(&id)
+            .map(|s| s.id.clone())
+            .and_then(|space| ctx.browser.state.space_mut(&space))
+            .and_then(|s| s.folder_mut(&id))
+        else {
             return responder.fail(no_folder(&id));
         };
         folder.name = name;
@@ -313,13 +344,31 @@ fn folder_collapse() -> Command {
             Field::optional("collapsed", "Collapse or expand; leaving it out toggles", Shape::Bool),
         ],
         output: folder_shape(),
-        examples: &[ex!("Toggle a folder", r#"{"folder":"f2"}"#, "folder collapse f2"), ex!("Expand a folder", r#"{"folder":"f2","collapsed":false}"#, "folder collapse f2 --no-collapsed")],
-        ..spec("folder.collapse", &["folder", "collapse"], "bookmarks", "Collapse folder", "Collapse or expand a sidebar folder", "Use to hide a folder's tabs or show them again", Permission::Manage)
+        examples: &[
+            ex!("Toggle a folder", r#"{"folder":"f2"}"#, "folder collapse f2"),
+            ex!("Expand a folder", r#"{"folder":"f2","collapsed":false}"#, "folder collapse f2 --no-collapsed"),
+        ],
+        ..spec(
+            "folder.collapse",
+            &["folder", "collapse"],
+            "bookmarks",
+            "Collapse folder",
+            "Collapse or expand a sidebar folder",
+            "Use to hide a folder's tabs or show them again",
+            Permission::Manage,
+        )
     };
     Command::new(spec, |ctx, args, responder| {
         let id = text(&args, "folder").unwrap_or_default().to_owned();
         let wanted = flag(&args, "collapsed");
-        let Some(folder) = ctx.browser.state.space_of(&id).map(|s| s.id.clone()).and_then(|space| ctx.browser.state.space_mut(&space)).and_then(|s| s.folder_mut(&id)) else {
+        let Some(folder) = ctx
+            .browser
+            .state
+            .space_of(&id)
+            .map(|s| s.id.clone())
+            .and_then(|space| ctx.browser.state.space_mut(&space))
+            .and_then(|s| s.folder_mut(&id))
+        else {
             return responder.fail(no_folder(&id));
         };
         folder.collapsed = wanted.unwrap_or(!folder.collapsed);
@@ -331,10 +380,21 @@ fn folder_collapse() -> Command {
 fn folder_color() -> Command {
     let spec = orbweave_registry::CommandSpec {
         positionals: &["folder", "color"],
-        params: vec![Field::required("folder", "Folder id such as f2", Shape::string()), Field::required("color", "Folder color", Shape::one_of(COLORS))],
+        params: vec![
+            Field::required("folder", "Folder id such as f2", Shape::string()),
+            Field::required("color", "Folder color", Shape::one_of(COLORS)),
+        ],
         output: folder_shape(),
         examples: &[ex!("Color a folder", r#"{"folder":"f2","color":"blue"}"#, "folder color f2 blue")],
-        ..spec("folder.color", &["folder", "color"], "bookmarks", "Folder color", "Set the color of a sidebar folder's icon", "Use to tell folders apart at a glance", Permission::Manage)
+        ..spec(
+            "folder.color",
+            &["folder", "color"],
+            "bookmarks",
+            "Folder color",
+            "Set the color of a sidebar folder's icon",
+            "Use to tell folders apart at a glance",
+            Permission::Manage,
+        )
     };
     Command::new(spec, |ctx, args, responder| {
         let id = text(&args, "folder").unwrap_or_default().to_owned();
@@ -342,7 +402,14 @@ fn folder_color() -> Command {
             Ok(color) => color,
             Err(error) => return responder.fail(error),
         };
-        let Some(folder) = ctx.browser.state.space_of(&id).map(|s| s.id.clone()).and_then(|space| ctx.browser.state.space_mut(&space)).and_then(|s| s.folder_mut(&id)) else {
+        let Some(folder) = ctx
+            .browser
+            .state
+            .space_of(&id)
+            .map(|s| s.id.clone())
+            .and_then(|space| ctx.browser.state.space_mut(&space))
+            .and_then(|s| s.folder_mut(&id))
+        else {
             return responder.fail(no_folder(&id));
         };
         folder.color = color;
@@ -361,7 +428,11 @@ fn group_create() -> Command {
             Field::optional("tabs", "Tabs to move into the group", Shape::array(Shape::string())),
         ],
         output: folder_shape(),
-        examples: &[ex!("Group the tabs of a task", r#"{"name":"Compare flights","color":"teal"}"#, "group create \"Compare flights\" --color teal")],
+        examples: &[ex!(
+            "Group the tabs of a task",
+            r#"{"name":"Compare flights","color":"teal"}"#,
+            "group create \"Compare flights\" --color teal"
+        )],
         ..spec(
             "group.create",
             &["group", "create"],
@@ -384,13 +455,17 @@ fn group_close() -> Command {
         positionals: &["group"],
         params: vec![
             Field::required("group", "Group id such as g1", Shape::string()),
-            Field::optional("archive", "Archive the user's tabs so they stay searchable instead of closing them", Shape::Bool).with_default(json!(true)),
+            Field::optional("archive", "Archive the user's tabs so they stay searchable instead of closing them", Shape::Bool)
+                .with_default(json!(true)),
         ],
         output: Shape::object(vec![
             Field::required("group", "Group id that was closed", Shape::string()),
             Field::required("closed", "Tabs that were closed", Shape::array(Shape::string())),
         ]),
-        examples: &[ex!("Close a task group", r#"{"group":"g1"}"#, "group close g1"), ex!("Close without archiving", r#"{"group":"g1","archive":false}"#, "group close g1 --no-archive")],
+        examples: &[
+            ex!("Close a task group", r#"{"group":"g1"}"#, "group close g1"),
+            ex!("Close without archiving", r#"{"group":"g1","archive":false}"#, "group close g1 --no-archive"),
+        ],
         ..spec(
             "group.close",
             &["group", "close"],

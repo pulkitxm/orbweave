@@ -2,9 +2,9 @@ use std::path::PathBuf;
 use std::ptr::{self, NonNull};
 
 use block2::RcBlock;
+use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool};
-use objc2::msg_send;
 use objc2_foundation::{NSArray, NSURL, NSURLRequest};
 use objc2_web_kit::WKDownload;
 
