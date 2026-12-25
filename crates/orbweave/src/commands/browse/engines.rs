@@ -406,6 +406,7 @@ fn run_boost_add(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let value = boost_json(&boost);
     apply_live(ctx.browser, ctx.app, &boost);
     ctx.browser.settings.boosts.push(boost);
+    refresh_scripts(ctx.browser, ctx.app);
     ctx.browser.changed();
     responder.ok(value);
 }
@@ -466,6 +467,7 @@ fn switch(ctx: &mut Ctx<'_>, args: &Value, responder: Responder, enabled: bool) 
     } else {
         remove_live(ctx.browser, ctx.app, &boost);
     }
+    refresh_scripts(ctx.browser, ctx.app);
     ctx.browser.changed();
     responder.ok(boost_json(&boost));
 }
@@ -525,6 +527,14 @@ fn apply_live(browser: &Browser, app: &mut App, boost: &Boost) {
         if !boost.css.trim().is_empty() {
             app.eval(webview, World::Page, &css_script(boost), Box::new(|_, _| {}));
         }
+    }
+}
+
+fn refresh_scripts(browser: &mut Browser, app: &mut App) {
+    let live: Vec<String> =
+        browser.state.all_tabs().iter().map(|(_, tab)| tab.id.clone()).filter(|tab| browser.tabs.webview(tab).is_some()).collect();
+    for tab in live {
+        crate::commands::env::push_config(browser, app, &tab);
     }
 }
 

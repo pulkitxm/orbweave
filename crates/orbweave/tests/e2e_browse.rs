@@ -376,6 +376,24 @@ fn a_dialog_in_a_users_tab_answers_page_tools_at_once() {
     assert_eq!(title["value"], json!("true"));
 }
 
+#[test]
+fn boosts_follow_their_switch_across_reloads() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let tab = session.open(&pages.url("/page/boosted"));
+    let color = |session: &Session| {
+        session.ok("history.nav", json!({ "tab": tab, "action": "reload" }));
+        session.ok("evaluate", json!({ "tab": tab, "js": "getComputedStyle(document.querySelector('h1')).color" }))["value"].clone()
+    };
+    let plain = color(&session);
+    let boost = session.ok("boost.add", json!({ "name": "Red", "domain": "127.0.0.1", "css": "h1 { color: rgb(255, 0, 0); }" }));
+    assert_eq!(color(&session), json!("rgb(255, 0, 0)"), "a new Boost stays on after a reload");
+    session.ok("boost.off", json!({ "boost": boost["boost"] }));
+    assert_eq!(color(&session), plain, "a Boost that is off stays off after a reload");
+    session.ok("boost.on", json!({ "boost": "Red" }));
+    assert_eq!(color(&session), json!("rgb(255, 0, 0)"), "a Boost turned back on applies after a reload");
+}
+
 fn seed_vault(data: &std::path::Path, secret_url: &str) {
     let mut state = State::default();
     let vault = state.add_space("Vault", "v");
