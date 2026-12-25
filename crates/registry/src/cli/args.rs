@@ -146,15 +146,24 @@ pub fn parse_args(program: &str, spec: &CommandSpec, words: &[&str]) -> Result<V
         }
         let (field, negated) = lookup(spec, name).ok_or_else(|| fail(unknown_flag(spec, name, word)))?;
         let label = format!("--{}", flag_name(field.name));
-        let value = if field.shape.is_bool() && inline.is_none() {
-            Value::Bool(!negated)
-        } else if negated {
+        if field.shape.is_bool() && inline.is_none() {
+            collected.insert(field, Value::Bool(!negated), &label).map_err(fail)?;
+            continue;
+        }
+        if negated {
             return Err(fail(format!("--{name} does not take a value")));
+        }
+        let raw = next_value()?;
+        let item = field.shape.item_shape();
+        let parts: Vec<&str> = if field.shape.is_array() && matches!(item, Shape::Enum(_)) {
+            raw.split(',').map(str::trim).filter(|part| !part.is_empty()).collect()
         } else {
-            let raw = next_value()?;
-            coerce(field.shape.item_shape(), raw, &label).map_err(fail)?
+            vec![raw]
         };
-        collected.insert(field, value, &label).map_err(fail)?;
+        for part in parts {
+            let value = coerce(item, part, &label).map_err(fail)?;
+            collected.insert(field, value, &label).map_err(fail)?;
+        }
     }
     spec.validate_args(Value::Object(collected.args)).map_err(|error| fail(describe_validation(spec, &error)))
 }
@@ -291,6 +300,14 @@ mod tests {
         assert_eq!(
             run(&["backup", "run", "--include", "cookie"]).unwrap_err(),
             "--include must be one of settings, spaces, history, cookies, got \"cookie\" (did you mean cookies?)"
+        );
+    }
+
+    #[test]
+    fn enum_array_flags_also_take_comma_lists() {
+        assert_eq!(
+            run(&["backup", "run", "--include", "settings,cookies", "--include", "history"]).unwrap()["include"],
+            json!(["settings", "cookies", "history"])
         );
     }
 
