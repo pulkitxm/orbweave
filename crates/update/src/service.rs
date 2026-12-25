@@ -327,6 +327,10 @@ impl Core {
             && self.machine.can_download()
     }
 
+    pub fn has_latest_staged(&self) -> bool {
+        self.machine.phase == Phase::Ready && !self.machine.can_download()
+    }
+
     pub fn begin_download(&mut self) -> Result<Job, ErrorInfo> {
         if !self.config.install.self_update {
             let command = self.config.install.command.clone().unwrap_or_default();
@@ -595,7 +599,7 @@ impl Worker {
     }
 
     fn start_download(&mut self) -> Result<(), ErrorInfo> {
-        if self.cancel.is_some() {
+        if self.cancel.is_some() || self.core.has_latest_staged() {
             return Ok(());
         }
         let job = self.core.begin_download()?;
