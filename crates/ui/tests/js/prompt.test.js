@@ -1,0 +1,66 @@
+(function () {
+  'use strict';
+  load('tests/js/dom.js');
+
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const doc = globalThis.FakeDom.createDocument();
+  doc.readyState = 'loading';
+  Object.defineProperty(globalThis, 'document', { value: doc, configurable: true, writable: true });
+  load('assets/ui.js');
+  if (before) Object.defineProperty(globalThis, 'document', before);
+  else delete globalThis.document;
+
+  const { promptCard } = globalThis.OrbChrome;
+
+  function tagged(node, tag) {
+    return node.all((child) => child.tagName === tag);
+  }
+
+  function card(kind, username) {
+    return promptCard({ id: 'p7', tab: 't1', kind, origin: 'https://example.com', message: '', default: null, label: '', username });
+  }
+
+  function answers(act) {
+    const sent = [];
+    const host = globalThis.orbweaveHost;
+    globalThis.orbweaveHost = (text) => sent.push(JSON.parse(text));
+    act();
+    globalThis.orbweaveHost = host;
+    return sent.map((message) => [message.command, message.args]);
+  }
+
+  function press(node, label) {
+    const button = tagged(node, 'button').find((b) => b.textContent === label);
+    return answers(() => button.fire('click'));
+  }
+
+  test('the save password card names the site and the user and offers three answers', () => {
+    const node = card('save_password', 'ada');
+    eq(tagged(node, 'p').map((p) => p.textContent), ['Save your password for example.com?', 'ada']);
+    eq(tagged(node, 'button').map((b) => b.textContent), ['Never for this site', 'Not now', 'Save']);
+    eq(node.attributes['aria-describedby'], 'prompt-p7-text');
+    eq(press(node, 'Save'), [['permission.respond', { prompt: 'p7', allow: true }]]);
+    eq(press(node, 'Not now'), [['permission.respond', { prompt: 'p7', allow: false }]]);
+    eq(press(node, 'Never for this site'), [['permission.respond', { prompt: 'p7', allow: false, remember: true }]]);
+  });
+
+  test('a known login is offered as an update', () => {
+    const node = card('update_password', '');
+    eq(tagged(node, 'p').map((p) => p.textContent), ['Update your password for example.com?']);
+    eq(node.attributes['aria-describedby'], undefined);
+    eq(press(node, 'Update'), [['permission.respond', { prompt: 'p7', allow: true }]]);
+  });
+
+  test('a password card never asks for focus and Escape only skips it', () => {
+    const node = card('save_password', 'ada');
+    ok(tagged(node, 'button').every((b) => !('data-focus' in b.attributes) && !('autofocus' in b.attributes)));
+    eq(answers(() => node.fire('keydown', { key: 'Escape' })), [['permission.respond', { prompt: 'p7', allow: false }]]);
+    eq(answers(() => node.fire('keydown', { key: 'Enter' })), []);
+  });
+
+  test('other cards keep their answers', () => {
+    const node = promptCard({ id: 'p8', kind: 'permission', origin: 'https://example.com', message: 'camera', label: 'Allow camera' });
+    eq(tagged(node, 'button').map((b) => b.textContent), ['Block', 'Allow allow camera']);
+    eq(press(node, 'Block'), [['permission.respond', { prompt: 'p8', allow: false }]]);
+  });
+})();

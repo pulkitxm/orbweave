@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use orbweave_core::{VaultEntry, origin_allows, origin_host, origin_matches};
@@ -15,11 +13,11 @@ use super::engine;
 use super::envelope::{Action, envelope_text, finish};
 use super::reading::engine_read;
 use super::totp::Totp;
+use super::vault_store::stored_secret;
 use crate::browser::Browser;
 use crate::command::{Command, Ctx, Responder};
 use crate::error::{CommandError, ErrorCode, Failure};
 
-pub const SERVICE: &str = "orbweave-vault";
 pub const FIELDS: &[&str] = &["username", "password", "totp", "card_number", "card_cvc", "card_expiry", "custom"];
 pub const TOTP_MODES: &[&str] = &["auto", "skip"];
 const POLL: Duration = Duration::from_millis(400);
@@ -28,7 +26,7 @@ pub fn commands() -> Vec<Command> {
     vec![vault_list(), auth_login(), vault_fill(), vault_request(), auth_status(), http_auth(), passkey_agent()]
 }
 
-fn vault_spec(
+pub fn vault_spec(
     id: &'static str,
     cli: &'static [&'static str],
     title: &'static str,
@@ -36,30 +34,6 @@ fn vault_spec(
     when: &'static str,
 ) -> CommandSpec {
     spec(id, cli, "page-vault", title, summary, when)
-}
-
-fn seeded() -> &'static Option<HashMap<String, String>> {
-    static SEED: OnceLock<Option<HashMap<String, String>>> = OnceLock::new();
-    SEED.get_or_init(|| {
-        if !cfg!(debug_assertions) {
-            return None;
-        }
-        let path = std::env::var_os("ORBWEAVE_TEST_VAULT")?;
-        let bytes = std::fs::read(path).ok()?;
-        serde_json::from_slice(&bytes).ok()
-    })
-}
-
-pub fn stored_secret(id: &str, field: &str) -> Result<Option<String>, CommandError> {
-    let account = format!("{id}:{field}");
-    if let Some(seed) = seeded() {
-        return Ok(seed.get(&account).cloned());
-    }
-    match orbweave_sys::keychain::get(SERVICE, &account) {
-        Ok(bytes) => Ok(bytes.map(|bytes| String::from_utf8_lossy(&bytes).into_owned())),
-        Err(error) => Err(CommandError::new(ErrorCode::NeedsHuman, format!("the keychain refused: {error}"))
-            .with_hint("ask the user to unlock the keychain")),
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,7 +86,7 @@ pub fn secret_value(entry: &VaultEntry, field: &str) -> Result<String, CommandEr
     stored_secret(&entry.id, field)?.ok_or_else(missing)
 }
 
-fn remember_secret(browser: &mut Browser, tab: &str, value: &str, label: String) {
+pub fn remember_secret(browser: &mut Browser, tab: &str, value: &str, label: String) {
     if value.chars().count() < 4 {
         return;
     }
@@ -123,7 +97,7 @@ fn remember_secret(browser: &mut Browser, tab: &str, value: &str, label: String)
     }
 }
 
-fn touch(browser: &mut Browser, id: &str) {
+pub fn touch(browser: &mut Browser, id: &str) {
     if let Some(entry) = browser.settings.page.vault.iter_mut().find(|entry| entry.id == id) {
         entry.last_used_ms = Some(orbweave_sys::now_ms());
         browser.changed();

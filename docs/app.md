@@ -232,9 +232,9 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | browse | 89 |
 | data | 41 |
 | surfaces | 30 |
-| page | 74 |
+| page | 79 |
 | env | 44 |
-| total | 278 |
+| total | 283 |
 
 ### browse (89 commands)
 
@@ -411,7 +411,7 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `tools.enable` | Read | `orbweave tools enable` | `tools_enable` | core | tools X P1 |
 | `wait.resume` | Read | `orbweave wait resume` | `wait_resume` | full | tools T P1 |
 
-### page (74 commands)
+### page (79 commands)
 
 | Registry id | Permission | CLI | MCP tool | Profile | Source |
 |---|---|---|---|---|---|
@@ -483,9 +483,14 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `text` | Read | `orbweave text` | `text` | full | tools C P0 |
 | `type` | Interact | `orbweave type` | `type` | full | tools E P0 |
 | `upload` | Sensitive | `orbweave upload` | `upload` | forms | tools E P0 |
+| `vault.export` | Admin | `orbweave vault export` | `vault_export` | full | sessions-vault |
 | `vault.fill` | Sensitive | `orbweave vault fill` | `vault_fill` | vault | tools G P0 |
+| `vault.import` | Admin | `orbweave vault import` | `vault_import` | full | sessions-vault |
 | `vault.list` | Read | `orbweave vault list` | `vault_list` | vault | tools G P0 |
+| `vault.remove` | Admin | `orbweave vault remove` | `vault_remove` | full | sessions-vault |
 | `vault.request` | Sensitive | `orbweave vault request` | `vault_request` | vault | tools G P1 |
+| `vault.reveal` | Admin | `orbweave vault reveal` | `vault_reveal` | full | sessions-vault |
+| `vault.save` | Sensitive | `orbweave vault save` | `vault_save` | vault | sessions-vault |
 | `visual.diff` | Read | `orbweave visual diff` | `visual_diff` | full | tools D P2 |
 | `wait.any` | Read | `orbweave wait any` | `wait_any` | full | tools H P1 |
 | `wait.for` | Read | `orbweave wait for` | `wait_for` | core | tools H P0 |

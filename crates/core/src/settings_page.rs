@@ -16,6 +16,9 @@ pub struct VaultEntry {
 #[serde(default)]
 pub struct PageSettings {
     pub vault: Vec<VaultEntry>,
+    pub save_passwords: bool,
+    pub autofill_passwords: bool,
+    pub never_save: Vec<String>,
     pub profiles: BTreeMap<String, BTreeMap<String, String>>,
     pub page_world_eval: bool,
     pub upload_roots: Vec<String>,
@@ -24,7 +27,16 @@ pub struct PageSettings {
 
 impl Default for PageSettings {
     fn default() -> Self {
-        Self { vault: Vec::new(), profiles: BTreeMap::new(), page_world_eval: false, upload_roots: Vec::new(), max_parallel: 16 }
+        Self {
+            vault: Vec::new(),
+            save_passwords: true,
+            autofill_passwords: true,
+            never_save: Vec::new(),
+            profiles: BTreeMap::new(),
+            page_world_eval: false,
+            upload_roots: Vec::new(),
+            max_parallel: 16,
+        }
     }
 }
 

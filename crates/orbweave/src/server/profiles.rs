@@ -47,7 +47,7 @@ pub const PACKS: &[(&str, &[&str])] = &[
         &["console_read", "errors_read", "devtools_open", "init_script", "perf_metrics", "a11y_audit", "html", "ax_native", "frames_list"],
     ),
     ("multiagent", &["tab_claim", "tab_release", "tab_transfer", "agents_list"]),
-    ("vault", &["vault_list", "vault_fill", "vault_request", "auth_status", "http_auth", "passkey_agent"]),
+    ("vault", &["vault_list", "vault_fill", "vault_request", "vault_save", "auth_status", "http_auth", "passkey_agent"]),
 ];
 
 pub const PACK_NAMES: &[&str] = &["forms", "network", "recording", "macros", "watchers", "storage", "dev", "multiagent", "vault"];

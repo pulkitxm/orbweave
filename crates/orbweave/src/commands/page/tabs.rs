@@ -516,8 +516,10 @@ fn show(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         return responder.fail(CommandError::unsupported("there is no browser window in agent-only mode").with_hint("screenshot"));
     }
     crate::browser::windows::show_tab(ctx.browser, ctx.app, &tab);
-    if let Some(entry) = ctx.browser.state.find_tab_mut(&tab) {
-        entry.background = false;
+    let was_background = ctx.browser.state.find_tab_mut(&tab).is_some_and(|entry| std::mem::take(&mut entry.background));
+    if was_background {
+        ctx.browser.page.tab(&tab).handed_over = ctx.browser.tabs.webview(&tab);
+        crate::commands::env::push_config(ctx.browser, ctx.app, &tab);
     }
     ctx.browser.changed();
     ctx.browser.events.emit("tab.shown", json!({ "tab": tab }));

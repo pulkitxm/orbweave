@@ -8,12 +8,15 @@
 
   const EXTRA = [
     { id: 'search', title: 'Search engines', after: 'general' },
-    { id: 'shortcuts', title: 'Shortcuts', after: 'privacy' },
+    { id: 'shortcuts', title: 'Shortcuts', after: 'passwords' },
     { id: 'boosts', title: 'Boosts', after: 'shortcuts' },
     { id: 'updates', title: 'Updates', after: 'backups' },
   ];
 
-  const view = { settings: null, update: null, updates: null, controls: new Map(), errors: new Map(), links: new Map(), engines: null, boosts: null, shortcuts: null, shortcutList: null, history: null };
+  const REVEAL_MS = 30000;
+  const EXPORT_WARNING = 'Anyone who opens this file can read every password. Delete it when you are done.';
+
+  const view = { settings: null, update: null, updates: null, controls: new Map(), errors: new Map(), links: new Map(), engines: null, boosts: null, shortcuts: null, shortcutList: null, history: null, passwords: null };
 
   function fill(node, list) {
     node.replaceChildren(...list.filter((child) => child != null && child !== false));
@@ -276,6 +279,234 @@
     fill(view.shortcuts, rows);
   }
 
+  function place(list, nodes) {
+    if (nodes.length === list.childNodes.length && nodes.every((node, at) => node === list.childNodes[at])) return;
+    const active = doc.activeElement;
+    const held = list.contains(active);
+    fill(list, nodes);
+    if (held) (list.contains(active) ? active : list).focus();
+  }
+
+  function caption(button, text, subject) {
+    const label = text + ' ' + subject;
+    if (button.getAttribute('aria-label') === label) return;
+    button.textContent = text;
+    button.setAttribute('aria-label', label);
+  }
+
+  function message(kind) {
+    return h('span', { class: kind, 'aria-live': 'polite' });
+  }
+
+  function loginRow(id) {
+    const site = h('div', { class: 'field-label' });
+    const detail = h('div', { class: 'field-hint' });
+    const secret = h('code', { class: 'secret mono', hidden: true });
+    const note = message('note');
+    const error = message('error');
+    const show = h('button', { class: 'btn', type: 'button' });
+    const copy = h('button', { class: 'btn', type: 'button' });
+    const remove = h('button', { class: 'btn danger', type: 'button' });
+    let subject = '';
+    let request = 0;
+    let timer = 0;
+
+    const paint = () => {
+      caption(show, secret.hidden ? 'Show' : 'Hide', subject);
+      caption(copy, 'Copy password', subject);
+      caption(remove, remove.dataset.confirm === 'true' ? 'Remove login now' : 'Remove', subject);
+    };
+    const hide = () => {
+      request += 1;
+      root.clearTimeout(timer);
+      secret.textContent = '';
+      secret.hidden = true;
+      paint();
+    };
+    const arm = (confirm) => {
+      remove.dataset.confirm = String(confirm);
+      paint();
+    };
+
+    show.addEventListener('click', () => {
+      const shown = !secret.hidden;
+      note.textContent = '';
+      hide();
+      if (shown) return;
+      const current = request;
+      run('vault.reveal', { id }, error)
+        .then((value) => {
+          if (current !== request) return;
+          secret.textContent = value.password;
+          secret.hidden = false;
+          timer = root.setTimeout(hide, REVEAL_MS);
+          paint();
+        })
+        .catch(() => {});
+    });
+    copy.addEventListener('click', () => {
+      note.textContent = '';
+      run('vault.reveal', { id }, error)
+        .then((value) => run('clipboard.copy', { text: value.password }, error))
+        .then(() => (note.textContent = 'Password copied'))
+        .catch(() => {});
+    });
+    remove.addEventListener('click', () => {
+      if (remove.dataset.confirm !== 'true') return arm(true);
+      arm(false);
+      run('vault.remove', { id }, error).catch(() => {});
+    });
+    remove.addEventListener('blur', () => arm(false));
+
+    const node = h('div', { class: 'field login' }, [h('div', { class: 'field-text' }, [site, detail, secret, note, error]), h('div', { class: 'field-control' }, [show, copy, remove])]);
+    const update = (login) => {
+      const name = login.username || 'No user name';
+      subject = 'for ' + name + ' on ' + login.site;
+      site.textContent = login.site;
+      detail.textContent = name + ', ' + Model.lastUsed(login.used, Date.now());
+      paint();
+    };
+    return { node, update, hide };
+  }
+
+  function loginForm() {
+    const error = message('error');
+    const note = message('note');
+    const site = h('input', { type: 'text', placeholder: 'Site', 'aria-label': 'Site', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off' });
+    const username = h('input', { type: 'text', placeholder: 'User name', 'aria-label': 'User name', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off' });
+    const password = h('input', { type: 'password', placeholder: 'Password', 'aria-label': 'Password', autocomplete: 'off' });
+    const inputs = { site, password };
+    const onsubmit = (event) => {
+      event.preventDefault();
+      note.textContent = '';
+      const login = Model.newLogin(site.value, username.value, password.value);
+      error.textContent = login.ok ? '' : login.error;
+      for (const name of Object.keys(inputs)) {
+        if (login.field === name) inputs[name].setAttribute('aria-invalid', 'true');
+        else inputs[name].removeAttribute('aria-invalid');
+      }
+      if (!login.ok) return inputs[login.field].focus();
+      run('vault.save', login.args, error)
+        .then((value) => {
+          note.textContent = Model.savedNote(value.status);
+          for (const input of [site, username, password]) input.value = '';
+          site.focus();
+        })
+        .catch(() => {});
+    };
+    return h('form', { class: 'engine-form', 'aria-label': 'Add login', onsubmit }, [h('div', { class: 'engine-inputs' }, [site, username, password, h('button', { class: 'btn', type: 'submit', text: 'Add login' })]), note, error]);
+  }
+
+  function fileRow(label, hint, action, start) {
+    const note = message('note');
+    const error = message('error');
+    const path = h('input', { type: 'text', placeholder: 'Full path of a CSV file', 'aria-label': label + ' file', spellcheck: 'false', autocomplete: 'off' });
+    const button = h('button', { class: 'btn', type: 'button', text: action });
+    const say = (text) => (note.textContent = text);
+    button.addEventListener('click', () => {
+      const file = path.value.trim();
+      say('');
+      error.textContent = file ? '' : 'Enter the path of a CSV file';
+      if (file) path.removeAttribute('aria-invalid');
+      else path.setAttribute('aria-invalid', 'true');
+      if (file) start({ file, button, error, say });
+      else path.focus();
+    });
+    const node = h('div', { class: 'field file' }, [h('div', { class: 'field-text' }, [h('div', { class: 'field-label', text: label }), h('div', { class: 'field-hint', text: hint }), note, error]), h('div', { class: 'field-control' }, [path, button])]);
+    return { node, path, button };
+  }
+
+  function importRow() {
+    const hint = 'Adds every login in a CSV file from another browser or password manager.';
+    return fileRow('Import passwords', hint, 'Import', ({ file, button, error, say }) => {
+      button.disabled = true;
+      run('vault.import', { path: file }, error)
+        .then((counts) => say(Model.importNote(counts)))
+        .catch(() => {})
+        .then(() => (button.disabled = false));
+    }).node;
+  }
+
+  function exportRow() {
+    const row = fileRow('Export passwords', 'Writes every saved login to a CSV file that is not encrypted.', 'Export', ({ file, button, error, say }) => {
+      if (button.dataset.confirm !== 'true') {
+        button.dataset.confirm = 'true';
+        button.textContent = 'Export without encryption';
+        return say(EXPORT_WARNING);
+      }
+      disarm();
+      button.disabled = true;
+      run('vault.export', { path: file }, error)
+        .then((result) => say(Model.exportNote(result)))
+        .catch(() => {})
+        .then(() => (button.disabled = false));
+    });
+    const disarm = () => {
+      row.button.dataset.confirm = 'false';
+      row.button.textContent = 'Export';
+    };
+    row.path.addEventListener('input', disarm);
+    return row.node;
+  }
+
+  function passwordParts() {
+    const search = h('input', { type: 'search', class: 'login-search', placeholder: 'Search logins', 'aria-label': 'Search logins', spellcheck: 'false', hidden: true });
+    search.addEventListener('input', renderPasswords);
+    const logins = h('div', { class: 'card', tabindex: '-1', role: 'group', 'aria-label': 'Saved logins' });
+    const never = h('div', { class: 'card', tabindex: '-1', role: 'group', 'aria-label': 'Sites that are never saved' });
+    const neverError = message('error');
+    const neverPart = h('div', { hidden: true }, [h('h3', { text: 'Sites that are never saved' }), never, neverError]);
+    view.passwords = { search, logins, never, neverError, neverPart, rows: new Map(), empty: h('div', { class: 'empty' }) };
+    return [h('h3', { text: 'Saved logins' }), search, logins, loginForm(), neverPart, h('h3', { text: 'Import and export' }), h('div', { class: 'card' }, [importRow(), exportRow()])];
+  }
+
+  function hidePasswords() {
+    view.passwords.rows.forEach((row) => row.hide());
+  }
+
+  function renderPasswords() {
+    const p = view.passwords;
+    const saved = Model.savedLogins(view.settings, p.search.value);
+    p.search.hidden = !saved.searchable;
+    if (!saved.searchable) p.search.value = '';
+    const shown = new Set(saved.logins.map((login) => login.id));
+    p.rows.forEach((row, id) => {
+      if (shown.has(id)) return;
+      row.hide();
+      p.rows.delete(id);
+    });
+    const nodes = saved.logins.map((login) => {
+      if (!p.rows.has(login.id)) p.rows.set(login.id, loginRow(login.id));
+      const row = p.rows.get(login.id);
+      row.update(login);
+      return row.node;
+    });
+    if (!nodes.length) {
+      const [title, text] = saved.total ? ['No logins match', 'Search by site or user name.'] : ['No saved logins yet', 'Passwords you save are kept in the system keychain.'];
+      fill(p.empty, [h('b', { text: title }), h('span', { text })]);
+      nodes.push(p.empty);
+    }
+    place(p.logins, nodes);
+    renderNeverSaved();
+  }
+
+  function renderNeverSaved() {
+    const p = view.passwords;
+    const sites = Model.get(view.settings, 'page.never_save') || [];
+    const key = JSON.stringify(sites);
+    if (p.never.dataset.key === key) return;
+    p.never.dataset.key = key;
+    p.neverPart.hidden = !sites.length;
+    place(
+      p.never,
+      sites.map((site) => {
+        const button = h('button', { class: 'btn danger', type: 'button', onclick: () => run('settings.set', { key: 'page.never_save', value: sites.filter((other) => other !== site) }, p.neverError).catch(() => {}) });
+        caption(button, 'Remove', Model.siteName(site));
+        return h('div', { class: 'field' }, [h('div', { class: 'field-text' }, [h('div', { class: 'field-label', text: Model.siteName(site) })]), h('div', { class: 'field-control' }, [button])]);
+      }),
+    );
+  }
+
   function updatesSection(title) {
     const version = h('span', { class: 'value' });
     const channel = h('select', { 'aria-label': 'Update channel' }, Model.CHANNELS.map((o) => h('option', { value: o.value, text: o.label })));
@@ -334,7 +565,7 @@
     for (const s of Model.SECTIONS) {
       order.push({ id: s.id, title: s.title, fields: s.fields });
       for (const extra of EXTRA.filter((e) => e.after === s.id)) order.push(extra);
-      if (s.id === 'privacy') order.push(...EXTRA.filter((e) => e.after === 'shortcuts'));
+      if (s.id === 'passwords') order.push(...EXTRA.filter((e) => e.after === 'shortcuts'));
     }
     for (const s of order) {
       const link = h('a', { href: '#' + s.id, text: s.title });
@@ -354,11 +585,15 @@
       } else {
         const rows = s.fields.map(fieldRow);
         if (s.id === 'privacy') rows.push(historyDanger());
-        main.appendChild(section(s.id, s.title, [h('div', { class: 'card' }, rows)]));
+        main.appendChild(section(s.id, s.title, [h('div', { class: 'card' }, rows)].concat(s.id === 'passwords' ? passwordParts() : [])));
       }
     }
     doc.body.appendChild(main);
     root.addEventListener('hashchange', jumpToHash);
+    root.addEventListener('pagehide', hidePasswords);
+    doc.addEventListener('visibilitychange', () => {
+      if (doc.visibilityState === 'hidden') hidePasswords();
+    });
   }
 
   function jumpToHash() {
@@ -375,6 +610,7 @@
     });
     renderEngines();
     renderBoosts();
+    renderPasswords();
     renderUpdates();
   }
 

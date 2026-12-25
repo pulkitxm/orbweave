@@ -66,6 +66,15 @@
       ],
     },
     {
+      id: 'passwords',
+      title: 'Passwords',
+      icon: 'key',
+      fields: [
+        toggle('page.save_passwords', 'Offer to save passwords', 'Ask after you sign in to a site with a login that is not saved.'),
+        toggle('page.autofill_passwords', 'Fill saved passwords', 'Offer your saved logins on sign-in pages.'),
+      ],
+    },
+    {
       id: 'agents',
       title: 'Agents',
       icon: 'agent',
@@ -107,6 +116,8 @@
   ];
 
   const CHANNELS = [option('stable', 'Stable'), option('beta', 'Beta'), option('nightly', 'Nightly')];
+
+  const SEARCH_ABOVE = 8;
 
   function get(object, key) {
     return key.split('.').reduce((value, part) => (value == null ? undefined : value[part]), object);
@@ -177,5 +188,64 @@
     return { error, note };
   }
 
-  root.OrbSettingsModel = { SECTIONS, TARGETS, CHANNELS, get, field, coerce, command, relativeTime, updateNotes };
+  function siteName(origin) {
+    return String(origin || '').replace(/^https:\/\//, '');
+  }
+
+  function lastUsed(ms, now) {
+    return typeof ms === 'number' ? 'last used ' + relativeTime(ms, now).toLowerCase() : 'never used';
+  }
+
+  function savedLogins(settings, query) {
+    const all = get(settings, 'page.vault') || [];
+    const searchable = all.length > SEARCH_ABOVE;
+    const wanted = searchable ? String(query || '').trim().toLowerCase() : '';
+    const logins = all
+      .map((entry) => ({ id: entry.id, site: siteName(entry.origin), username: entry.username || '', used: entry.last_used_ms }))
+      .filter((login) => (login.site + '\n' + login.username).toLowerCase().includes(wanted))
+      .sort((a, b) => compare(a.site, b.site) || compare(a.username, b.username));
+    return { total: all.length, searchable, logins };
+  }
+
+  function compare(a, b) {
+    return a < b ? -1 : a > b ? 1 : 0;
+  }
+
+  function newLogin(site, username, password) {
+    const origin = site.trim();
+    if (!origin) return { ok: false, field: 'site', error: 'Enter the address of the site' };
+    if (!password) return { ok: false, field: 'password', error: 'Enter a password' };
+    return { ok: true, args: { origin, username: username.trim(), password } };
+  }
+
+  function savedNote(status) {
+    return { added: 'Login added', updated: 'Login updated', unchanged: 'This login is already saved' }[status] || '';
+  }
+
+  function importNote(counts) {
+    return 'Passwords imported: ' + ['added', 'updated', 'unchanged', 'skipped'].map((name) => (counts[name] || 0) + ' ' + name).join(', ');
+  }
+
+  function exportNote(result) {
+    return result.logins + (result.logins === 1 ? ' login' : ' logins') + ' exported to ' + result.path;
+  }
+
+  root.OrbSettingsModel = {
+    SECTIONS,
+    TARGETS,
+    CHANNELS,
+    get,
+    field,
+    coerce,
+    command,
+    relativeTime,
+    updateNotes,
+    siteName,
+    lastUsed,
+    savedLogins,
+    newLogin,
+    savedNote,
+    importNote,
+    exportNote,
+  };
 })(globalThis);

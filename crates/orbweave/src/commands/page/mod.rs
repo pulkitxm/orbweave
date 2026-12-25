@@ -14,6 +14,11 @@ pub mod session;
 pub mod tabs;
 pub mod totp;
 pub mod vault;
+pub mod vault_autofill;
+pub mod vault_csv;
+pub mod vault_manage;
+pub mod vault_prompt;
+pub mod vault_store;
 pub mod waits;
 
 use std::collections::HashMap;
@@ -29,6 +34,7 @@ use serde_json::{Value, json};
 use crate::browser::Browser;
 use crate::browser::tabs::OpenTab;
 use crate::command::Command;
+use crate::commands::browse::prompts::{Answer, Prompt};
 use crate::error::{CommandError, ErrorCode};
 
 pub const DIALOG_ASK_TIMEOUT: Duration = Duration::from_secs(30);
@@ -127,6 +133,7 @@ pub struct TabState {
     pub chooser: Option<Vec<PathBuf>>,
     pub secrets: Vec<(String, String)>,
     pub http_credential: Option<String>,
+    pub handed_over: Option<WebViewId>,
 }
 
 pub struct InitScript {
@@ -201,6 +208,8 @@ pub fn commands() -> Vec<Command> {
     all.extend(mouse::commands());
     all.extend(forms::commands());
     all.extend(vault::commands());
+    all.extend(vault_manage::commands());
+    all.extend(vault_csv::commands());
     all.extend(waits::commands());
     all.extend(console::commands());
     all.extend(batch::commands());
@@ -241,6 +250,12 @@ pub fn user_scripts(browser: &Browser, tab: &str) -> Vec<UserScript> {
 }
 
 pub fn on_start(_browser: &mut Browser, _app: &mut App) {}
+
+pub fn person_page(browser: &Browser, tab: &str) -> bool {
+    let person = browser.state.find_tab(tab).is_some_and(|(_, entry)| entry.owner.is_none() && !entry.background);
+    let handed_over = browser.page.tabs.get(tab).and_then(|state| state.handed_over);
+    person && (handed_over.is_none() || handed_over != browser.tabs.webview(tab))
+}
 
 fn owned_tab(browser: &Browser, webview: WebViewId) -> Option<(String, Option<String>, String)> {
     let tab = browser.tabs.tab_of(webview)?;
@@ -350,8 +365,8 @@ pub fn dialog_blocks(browser: &Browser, tab: &str) -> Option<CommandError> {
     )
 }
 
-fn user_dialog<'a>(browser: &'a Browser, tab: &str) -> Option<&'a crate::commands::browse::prompts::Prompt> {
-    browser.browse.prompts.open.iter().find(|prompt| prompt.tab == tab && prompt.kind != "permission")
+fn user_dialog<'a>(browser: &'a Browser, tab: &str) -> Option<&'a Prompt> {
+    browser.browse.prompts.open.iter().find(|prompt| prompt.tab == tab && matches!(prompt.answer, Answer::Dialog(_)))
 }
 
 pub fn on_user_dialog(browser: &mut Browser, app: &mut App, tab: &str) {
@@ -502,7 +517,7 @@ mod tests {
     fn every_page_command_belongs_to_a_page_group() {
         let names: Vec<&str> = groups().iter().map(|group| group.name).collect();
         let commands = commands();
-        assert_eq!(commands.len(), 74);
+        assert_eq!(commands.len(), 79);
         for command in &commands {
             assert!(names.contains(&command.spec.group), "{} uses group {}", command.spec.id, command.spec.group);
         }

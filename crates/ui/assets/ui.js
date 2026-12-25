@@ -35,6 +35,16 @@
       { label: 'Stay on page', allow: false },
       { label: 'Leave page', allow: true, primary: true },
     ],
+    save_password: [
+      { label: 'Never for this site', allow: false, remember: true },
+      { label: 'Not now', allow: false },
+      { label: 'Save', allow: true, primary: true },
+    ],
+    update_password: [
+      { label: 'Never for this site', allow: false, remember: true },
+      { label: 'Not now', allow: false },
+      { label: 'Update', allow: true, primary: true },
+    ],
   };
 
   const ui = {
@@ -507,6 +517,10 @@
     let field = null;
     if (prompt.kind === 'permission') {
       children.push(h('p', { id: id + '-title', class: 'prompt-title' }, [h('b', { text: origin }), ' wants to use your ' + (prompt.label || 'device').toLowerCase()]));
+    } else if (prompt.kind === 'save_password' || prompt.kind === 'update_password') {
+      const lead = prompt.kind === 'save_password' ? 'Save your password for ' : 'Update your password for ';
+      children.push(h('p', { id: id + '-title', class: 'prompt-title' }, [lead, h('b', { text: origin }), '?']));
+      if (prompt.username) children.push(h('p', { id: id + '-text', class: 'prompt-text', text: prompt.username }));
     } else {
       children.push(h('p', { id: id + '-title', class: 'prompt-title' }, [h('b', { text: origin }), prompt.kind === 'beforeunload' ? ' asks if you want to leave' : ' says']));
       if (prompt.message) children.push(h('p', { id: id + '-text', class: 'prompt-text', text: prompt.message }));
@@ -523,18 +537,19 @@
             { label: 'Allow ' + (prompt.label || 'access').toLowerCase(), allow: true },
           ]
         : DIALOG_BUTTONS[prompt.kind] || DIALOG_BUTTONS.alert;
-    const answer = (allow) => {
+    const answer = (allow, remember) => {
       const args = { prompt: prompt.id, allow };
+      if (remember) args.remember = true;
       if (field && allow) args.text = field.value;
       fire('permission.respond', args);
     };
     const actions = h(
       'div',
       { class: 'prompt-actions' },
-      buttons.map((b) => h('button', { class: 'btn small' + (b.primary && prompt.kind !== 'permission' ? ' primary' : ''), type: 'button', text: b.label, onclick: () => answer(b.allow) })),
+      buttons.map((b) => h('button', { class: 'btn small' + (b.primary && prompt.kind !== 'permission' ? ' primary' : ''), type: 'button', text: b.label, onclick: () => answer(b.allow, b.remember) })),
     );
     children.push(actions);
-    const card = h('div', { class: 'prompt', role: 'alertdialog', 'aria-labelledby': id + '-title', 'aria-describedby': prompt.message ? id + '-text' : null, 'data-kind': prompt.kind }, children);
+    const card = h('div', { class: 'prompt', role: 'alertdialog', 'aria-labelledby': id + '-title', 'aria-describedby': prompt.message || prompt.username ? id + '-text' : null, 'data-kind': prompt.kind }, children);
     card.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -1608,7 +1623,7 @@
     bridge.send({ type: 'ready' });
   }
 
-  root.OrbChrome = { start, openPalette, openFind, toast, ui };
+  root.OrbChrome = { start, openPalette, openFind, toast, promptCard, ui };
 
   if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', start);
   else start();
