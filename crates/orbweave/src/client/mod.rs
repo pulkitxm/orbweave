@@ -183,6 +183,53 @@ pub fn expand_setup(words: &[String]) -> Vec<String> {
     expanded
 }
 
+pub const LIST_FILE_COMMANDS: &[&str] = &["parallel"];
+
+pub fn expand_list_files(words: &[String], cwd: &std::path::Path) -> Result<Vec<String>, String> {
+    if !words.first().is_some_and(|word| LIST_FILE_COMMANDS.contains(&word.as_str())) {
+        return Ok(words.to_vec());
+    }
+    let mut expanded = Vec::with_capacity(words.len());
+    let mut rest = words.iter();
+    while let Some(word) = rest.next() {
+        let (flag, inline) = match word.split_once('=') {
+            Some((flag, value)) => (flag, Some(value.to_owned())),
+            None => (word.as_str(), None),
+        };
+        if !matches!(flag, "--urls" | "--steps") {
+            expanded.push(word.clone());
+            continue;
+        }
+        let Some(value) = inline.or_else(|| rest.next().cloned()) else {
+            expanded.push(word.clone());
+            continue;
+        };
+        let path = cwd.join(&value);
+        let file = !value.contains("://") && !value.trim_start().starts_with(['{', '[']) && path.is_file();
+        if !file {
+            expanded.extend([flag.to_owned(), value]);
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+        let items: Vec<String> = if flag == "--urls" {
+            text.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#')).map(str::to_owned).collect()
+        } else {
+            crate::commands::env::macros::parse_steps(&Value::String(text), cwd)
+                .map_err(|error| format!("{}: {error}", path.display()))?
+                .iter()
+                .map(Value::to_string)
+                .collect()
+        };
+        if items.is_empty() {
+            return Err(format!("{} lists nothing for {flag}", path.display()));
+        }
+        for item in items {
+            expanded.extend([flag.to_owned(), item]);
+        }
+    }
+    Ok(expanded)
+}
+
 pub fn follow_words(words: &[String]) -> Option<Vec<String>> {
     if words.first().map(String::as_str) != Some("events") || !words.iter().any(|word| word == FOLLOW_FLAG) {
         return None;
@@ -260,6 +307,13 @@ pub fn run(options: CliOptions) -> ExitCode {
     if let Some(words) = follow_words(&words) {
         return follow(&catalogue, &options, &words);
     }
+    let words = match std::env::current_dir().map_err(|error| error.to_string()).and_then(|cwd| expand_list_files(&words, &cwd)) {
+        Ok(words) => words,
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::from(2);
+        }
+    };
     let invocation = match cli::parse(&catalogue.registry, &words) {
         Ok(invocation) => invocation,
         Err(error) => {
@@ -354,6 +408,35 @@ mod tests {
 
     fn words(text: &str) -> Vec<String> {
         text.split_whitespace().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn parallel_reads_urls_and_steps_from_files() {
+        let dir = std::env::temp_dir().join(format!("ow-list-files-{}", orbweave_sys::random_u64()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("prs.txt"), "# pull requests\nhttps://a.test/pull/1\n\n  https://a.test/pull/2  \n").unwrap();
+        std::fs::write(
+            dir.join("extract.yaml"),
+            "- tool: extract\n  fields:\n    title: css:h1@text\n    state: css:.State@text\n  as: pr\n- tool: page.info\n",
+        )
+        .unwrap();
+        let expanded =
+            expand_list_files(&words("parallel --urls prs.txt --steps=extract.yaml --concurrency 6 --urls https://b.test"), &dir).unwrap();
+        let registry = Catalogue::load().registry;
+        let Ok(Invocation::Run { id, args }) = cli::parse(&registry, &expanded) else { panic!("{expanded:?} did not parse") };
+        assert_eq!(id, "parallel");
+        assert_eq!(args["urls"], json!(["https://a.test/pull/1", "https://a.test/pull/2", "https://b.test"]));
+        assert_eq!(args["steps"][0]["fields"]["title"], json!("css:h1@text"));
+        assert_eq!(args["steps"][0]["as"], json!("pr"));
+        assert_eq!(args["steps"][1]["tool"], json!("page.info"));
+        assert_eq!(args["concurrency"], json!(6));
+
+        let inline = words(r#"parallel --urls https://a.test --steps {"tool":"page.info"}"#);
+        assert_eq!(expand_list_files(&inline, &dir).unwrap(), inline);
+        assert_eq!(expand_list_files(&words("tabs list --urls prs.txt"), &dir).unwrap(), words("tabs list --urls prs.txt"));
+        std::fs::write(dir.join("empty.txt"), "# nothing\n").unwrap();
+        assert!(expand_list_files(&words("parallel --urls empty.txt"), &dir).unwrap_err().contains("lists nothing"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
