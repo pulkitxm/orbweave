@@ -1,6 +1,5 @@
 use std::ffi::{CString, c_char, c_int};
 
-use super::address::has_scheme;
 use super::capture;
 use super::ffi::{
     GValue, GdkRgba, Ptr, cstring, disconnect_data, g_object_new_with_properties, g_object_ref, g_object_ref_sink, g_object_unref,
@@ -20,6 +19,7 @@ use super::navigation;
 use super::registry;
 use super::ui;
 use crate::chrome_url::chrome_url;
+use crate::launch::has_scheme;
 use crate::script::{AGENT_HANDLER, AGENT_WORLD, CHROME_HANDLER};
 use crate::types::{Content, Parent, UserScript, WebViewId, WebViewOptions, World};
 
