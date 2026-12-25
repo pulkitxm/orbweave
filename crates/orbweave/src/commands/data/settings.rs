@@ -199,18 +199,18 @@ fn get(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
 }
 
 fn applied(ctx: &mut Ctx<'_>, settings: Settings) {
-    let backup_changed = ctx.browser.settings.backup != settings.backup;
     let menu_changed = ctx.browser.settings.general.system_context_menu != settings.general.system_context_menu;
+    let backup_changed = ctx.browser.settings.backup != settings.backup;
     ctx.browser.settings = settings;
     if backup_changed {
         super::schedule::reschedule(ctx.browser);
     }
+    ctx.browser.changed();
     if menu_changed {
         for tab in ctx.browser.tabs.live_ids() {
             crate::commands::env::push_config(ctx.browser, ctx.app, &tab);
         }
     }
-    ctx.browser.changed();
 }
 
 fn set(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
