@@ -1,0 +1,232 @@
+use std::path::{Path, PathBuf};
+
+use serde_json::{Map, Value, json};
+
+use crate::machine;
+use crate::stats;
+
+pub struct Metric<'a> {
+    pub metric: &'a str,
+    pub scenario: &'a str,
+    pub browser: &'a str,
+    pub unit: &'a str,
+    pub smaller_is_better: bool,
+}
+
+pub struct Run {
+    pub suite: String,
+    pub started_secs: i64,
+    pub machine: Value,
+    pub preflight: Value,
+    pub config: Value,
+    pub browsers: Vec<Value>,
+    pub results: Vec<Value>,
+    pub notes: Vec<String>,
+    pub not_measured: Vec<Value>,
+}
+
+impl Run {
+    pub fn new(suite: &str, machine: Value, preflight: Value, config: Value) -> Run {
+        Run {
+            suite: suite.to_owned(),
+            started_secs: orbweave_sys::now_secs(),
+            machine,
+            preflight,
+            config,
+            browsers: Vec::new(),
+            results: Vec::new(),
+            notes: Vec::new(),
+            not_measured: Vec::new(),
+        }
+    }
+
+    pub fn add(&mut self, metric: Metric<'_>, samples: &[f64], conditions: &[Value], extra: Value) {
+        let mut entry = Map::new();
+        entry.insert("metric".into(), json!(metric.metric));
+        entry.insert("scenario".into(), json!(metric.scenario));
+        entry.insert("browser".into(), json!(metric.browser));
+        entry.insert("unit".into(), json!(metric.unit));
+        entry.insert("direction".into(), json!(if metric.smaller_is_better { "smaller_is_better" } else { "bigger_is_better" }));
+        entry.insert("samples".into(), json!(samples));
+        entry.insert("summary".into(), stats::summary(samples));
+        entry.insert("sample_conditions".into(), Value::Array(conditions.to_vec()));
+        if let Value::Object(extra) = extra {
+            for (key, value) in extra {
+                entry.insert(key, value);
+            }
+        }
+        self.results.push(Value::Object(entry));
+    }
+
+    pub fn skip(&mut self, what: &str, browser: &str, why: &str) {
+        self.not_measured.push(json!({ "what": what, "browser": browser, "why": why }));
+    }
+
+    pub fn to_json(&self) -> Value {
+        let date = machine::iso_utc(self.started_secs);
+        let git = machine::git();
+        let id = self.machine["id"].as_str().unwrap_or("dev");
+        json!({
+            "schema": "bench-result/v1",
+            "suite": self.suite,
+            "run_id": format!("{date}-{id}-{}", git["sha"].as_str().unwrap_or("nogit")),
+            "started": date,
+            "finished": machine::iso_utc(orbweave_sys::now_secs()),
+            "git": git,
+            "machine": self.machine,
+            "preflight": self.preflight,
+            "harness": {"version": env!("CARGO_PKG_VERSION"), "profile": if cfg!(debug_assertions) { "debug" } else { "release" }},
+            "config": self.config,
+            "browsers": self.browsers,
+            "results": self.results,
+            "not_measured": self.not_measured,
+            "notes": self.notes,
+        })
+    }
+
+    pub fn write(&self, out: &Path) -> std::io::Result<PathBuf> {
+        let date = machine::iso_utc(self.started_secs);
+        let id = machine::label(self.machine["model"].as_str().unwrap_or(""));
+        let dir = out.join(format!("{}-{id}", &date[..10]));
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join(format!("{}.json", self.suite));
+        let mut text = serde_json::to_string_pretty(&self.to_json()).unwrap_or_default();
+        text.push('\n');
+        std::fs::write(&path, text)?;
+        Ok(path)
+    }
+}
+
+pub fn scale(unit: &str) -> (f64, &'static str) {
+    match unit {
+        "ns" => (1e6, "ms"),
+        "bytes" => (1_048_576.0, "MiB"),
+        "pct" => (1.0, "%"),
+        "per_s" => (1.0, "/s"),
+        "ratio" => (1.0, ""),
+        "count" => (1.0, ""),
+        _ => (1.0, ""),
+    }
+}
+
+pub fn format_value(value: Option<f64>, unit: &str) -> String {
+    let Some(value) = value else { return "n/a".into() };
+    let (divisor, suffix) = scale(unit);
+    let scaled = value / divisor;
+    let digits = if scaled.abs() >= 100.0 {
+        0
+    } else if scaled.abs() >= 10.0 {
+        1
+    } else if scaled.abs() >= 0.1 {
+        2
+    } else {
+        3
+    };
+    let number = format!("{scaled:.digits$}");
+    if suffix.is_empty() {
+        number
+    } else if suffix == "%" || suffix == "/s" {
+        format!("{number}{suffix}")
+    } else {
+        format!("{number} {suffix}")
+    }
+}
+
+pub fn rows(results: &[Value]) -> Vec<[String; 8]> {
+    results
+        .iter()
+        .map(|r| {
+            let unit = r["unit"].as_str().unwrap_or("");
+            let s = &r["summary"];
+            let ci = s["ci95"].as_array().map_or("n/a".to_string(), |ci| {
+                format!(
+                    "{} to {}",
+                    format_value(ci.first().and_then(Value::as_f64), unit),
+                    format_value(ci.get(1).and_then(Value::as_f64), unit)
+                )
+            });
+            [
+                r["scenario"].as_str().unwrap_or("").to_owned(),
+                r["metric"].as_str().unwrap_or("").to_owned(),
+                r["browser"].as_str().unwrap_or("").to_owned(),
+                s["n"].to_string(),
+                format_value(s["median"].as_f64(), unit),
+                format_value(s["p95"].as_f64(), unit),
+                ci,
+                format_value(s["mad"].as_f64(), unit),
+            ]
+        })
+        .collect()
+}
+
+pub fn markdown(doc: &Value) -> String {
+    let mut text = format!(
+        "## {} ({}, {}, {})\n\n| scenario | metric | browser | n | median | p95 | 95% CI of median | MAD |\n|---|---|---|---|---|---|---|---|\n",
+        doc["suite"].as_str().unwrap_or(""),
+        doc["machine"]["model"].as_str().unwrap_or(""),
+        doc["machine"]["os"].as_str().unwrap_or(""),
+        doc["started"].as_str().unwrap_or("")
+    );
+    for row in rows(doc["results"].as_array().map(Vec::as_slice).unwrap_or(&[])) {
+        text.push_str(&format!("| {} |\n", row.join(" | ")));
+    }
+    for skipped in doc["not_measured"].as_array().into_iter().flatten() {
+        text.push_str(&format!(
+            "\nNot measured: {} ({}): {}\n",
+            skipped["what"].as_str().unwrap_or(""),
+            skipped["browser"].as_str().unwrap_or(""),
+            skipped["why"].as_str().unwrap_or("")
+        ));
+    }
+    text
+}
+
+pub fn escape(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+pub fn html_table(doc: &Value) -> String {
+    let mut text = String::from(
+        "<table>\n<thead><tr><th>Scenario</th><th>Metric</th><th>Browser</th><th>n</th><th>Median</th><th>p95</th><th>95% CI of median</th><th>MAD</th></tr></thead>\n<tbody>\n",
+    );
+    for row in rows(doc["results"].as_array().map(Vec::as_slice).unwrap_or(&[])) {
+        let cells: Vec<String> = row.iter().map(|cell| format!("<td>{}</td>", escape(cell))).collect();
+        text.push_str(&format!("<tr>{}</tr>\n", cells.join("")));
+    }
+    text.push_str("</tbody>\n</table>\n");
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn values_are_scaled_for_reading() {
+        assert_eq!(format_value(Some(182_400_000.0), "ns"), "182 ms");
+        assert_eq!(format_value(Some(1_500_000.0), "ns"), "1.50 ms");
+        assert_eq!(format_value(Some(5_701_984.0), "bytes"), "5.44 MiB");
+        assert_eq!(format_value(Some(0.042), "pct"), "0.042%");
+        assert_eq!(format_value(Some(12.34), "per_s"), "12.3/s");
+        assert_eq!(format_value(None, "ns"), "n/a");
+    }
+
+    #[test]
+    fn a_run_keeps_raw_samples_and_a_summary() {
+        let mut run = Run::new("startup", json!({"id": "dev-mac", "model": "Mac16,7"}), json!({}), json!({}));
+        let metric = Metric { metric: "t.paint", scenario: "warm", browser: "orbweave", unit: "ns", smaller_is_better: true };
+        run.add(metric, &[3.0, 1.0, 2.0], &[json!({"load_1m": 1.0})], json!({"flags": ["x"]}));
+        run.skip("cold", "chrome", "needs sudo purge");
+        let doc = run.to_json();
+        assert_eq!(doc["schema"], "bench-result/v1");
+        let result = &doc["results"][0];
+        assert_eq!(result["samples"], json!([3.0, 1.0, 2.0]));
+        assert_eq!(result["summary"]["median"], 2.0);
+        assert_eq!(result["flags"], json!(["x"]));
+        assert_eq!(result["direction"], "smaller_is_better");
+        let md = markdown(&doc);
+        assert!(md.contains("| warm | t.paint | orbweave | 3 |"), "{md}");
+        assert!(md.contains("Not measured: cold (chrome): needs sudo purge"));
+        assert!(html_table(&doc).contains("<td>orbweave</td>"));
+    }
+}

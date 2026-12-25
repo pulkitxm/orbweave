@@ -157,6 +157,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "orbweave-bench"
+version = "0.1.0"
+dependencies = [
+ "orbweave-sys",
+ "serde_json",
+]
+
+[[package]]
 name = "orbweave-core"
 version = "0.1.0"
 dependencies = [
