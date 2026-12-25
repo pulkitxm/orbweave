@@ -1306,6 +1306,13 @@
     );
   }
 
+  function slideMs() {
+    if (el.app.dataset.motion === 'reduce' || (root.matchMedia && root.matchMedia('(prefers-reduced-motion: reduce)').matches)) return 0;
+    const value = root.getComputedStyle(el.app).getPropertyValue('--dur-chrome-exit').trim();
+    const ms = value.endsWith('ms') ? parseFloat(value) : value.endsWith('s') ? parseFloat(value) * 1000 : 0;
+    return Number.isFinite(ms) ? ms : 0;
+  }
+
   function relayout() {
     if (!ui.state) return;
     const quick = ui.kind === 'quick';
@@ -1313,6 +1320,7 @@
     const foot = ui.toasts.length ? FOOT_LANE : 0;
     const look = quick ? Object.assign({}, appearance(), { sidebar_hidden: true }) : appearance();
     const layout = Layout.compute({ width: ui.viewport.width, height: ui.viewport.height, appearance: look, revealed: ui.revealed && !quick, sidebarWidth: ui.localWidth, lane, foot });
+    const slide = Layout.slides(ui.layout, layout) ? slideMs() : 0;
     ui.layout = layout;
     const style = el.app.style;
     const c = layout.content;
@@ -1336,7 +1344,7 @@
     }
     const overlay = ui.palette.open || !!(ui.menu && ui.menu.overlay);
     el.backdrop.hidden = !((info && info.mode === 'panel') || ui.palette.open || layout.mode === 'overlay');
-    const message = Layout.message(layout, overlay, peek);
+    const message = Layout.message(layout, overlay, peek, slide);
     if (!Layout.sameMessage(message, ui.sent)) {
       ui.sent = message;
       bridge.send(message);

@@ -27,6 +27,8 @@ pub(crate) struct WebViewEntry {
     pub observer: Retained<WebViewObserver>,
     pub chrome: bool,
     pub audible: bool,
+    pub motion: std::rc::Rc<std::cell::Cell<u64>>,
+    pub slide_target: Option<NSRect>,
 }
 
 pub(crate) struct Worlds {
@@ -138,8 +140,18 @@ pub(crate) fn build(build: Build<'_>) -> (WebViewEntry, bool) {
         set_occlusion_detection(&view, false);
     }
     build.parent_view.addSubview(&view);
-    let entry =
-        WebViewEntry { view, parent: options.parent, controller, _navigation: navigation, _ui: ui, observer, chrome, audible: false };
+    let entry = WebViewEntry {
+        view,
+        parent: options.parent,
+        controller,
+        _navigation: navigation,
+        _ui: ui,
+        observer,
+        chrome,
+        audible: false,
+        motion: Default::default(),
+        slide_target: None,
+    };
     let loaded = options.session.is_some() || load_content(&entry.view, &options.content);
     (entry, loaded)
 }
