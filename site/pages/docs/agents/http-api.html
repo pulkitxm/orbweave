@@ -1,10 +1,10 @@
 title: HTTP API and event stream
 description: orbweave's local HTTP API for agents and scripts: endpoint.json discovery, bearer tokens, commands over HTTP and JSON-RPC, SSE and WebSocket events, the IPC socket.
-status: planned
+status: building
 ---
 <p>Everything the CLI and MCP server can do is also available over a local HTTP API, for your own programs, test runners and agents that prefer plain HTTP. It is the same command registry with the same schemas, plus an event stream so you can react to what happens in the browser instead of polling.</p>
 
-<div class="callout"><p>orbweave is in development. This documents the designed API; it does not run yet. The HTTP server, WebSocket and MCP code will be written in the project on top of the standard library, with no web framework.</p></div>
+<div class="callout"><p>orbweave is in development and has no release yet. The routes on this page run in development builds. The HTTP server, WebSocket and MCP code are written in the project on top of the standard library, with no web framework.</p></div>
 
 <h2>Endpoint discovery</h2>
 <p>When the browser starts, it writes its run files into the <code>run</code> folder of its data directory on every OS: <code>endpoint.json</code>, <code>token</code> and <code>instance.lock</code>, plus the IPC socket on macOS and Linux. Clients read them instead of guessing ports.</p>
