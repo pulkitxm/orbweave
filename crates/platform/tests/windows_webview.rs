@@ -21,7 +21,7 @@ mod scenario {
     };
 
     const HOST_SIZE: (f64, f64) = (800.0, 600.0);
-    const WATCHDOG: Duration = Duration::from_secs(120);
+    const WATCHDOG: Duration = Duration::from_secs(180);
     const WAIT_LIMIT: Duration = Duration::from_secs(20);
     const POLL: Duration = Duration::from_millis(50);
     const COOKIE_STORE: Store = Store::Persistent(*b"orbweave-test-01");
@@ -75,6 +75,9 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
         probe: Option<WebViewId>,
         probe_failures: Vec<String>,
         closed_url: String,
+        crash_expected: bool,
+        terminated: Vec<WebViewId>,
+        survivor: Option<WebViewId>,
         dialogs: Vec<(DialogKind, String, Option<String>)>,
         new_windows: Vec<(String, bool)>,
         permissions: Vec<(String, String)>,
@@ -275,6 +278,9 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
             Event::AgentMessage { json, .. } => with_state(|state| state.agent_messages.push(json)),
             Event::DownloadStarted { id, suggested_name, .. } => with_state(|state| state.downloads_started.push((id, suggested_name))),
             Event::DownloadFinished { id, path, error } => with_state(|state| state.downloads_finished.push((id, path, error))),
+            Event::WebProcessTerminated { webview } if STATE.with_borrow(|state| state.crash_expected) => {
+                with_state(|state| state.terminated.push(webview));
+            }
             Event::WebProcessTerminated { .. } => fail("web content process terminated"),
             _ => {}
         }
@@ -763,6 +769,57 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
             check(app.url(restored).is_none(), "destroyed view is gone");
             next(app);
         });
+        step("a dead browser process is reported", |app| {
+            with_state(|state| state.crash_expected = true);
+            let proxy = app.proxy();
+            let data = data_dir();
+            std::thread::spawn(move || {
+                let killed = kill_browser_process(&data);
+                proxy.send(Box::new(move |app| match killed {
+                    Ok(()) => {
+                        let page = page();
+                        wait_until(app, "browser exit", move |_| STATE.with_borrow(|state| state.terminated.contains(&page)));
+                    }
+                    Err(error) => fail(&error),
+                }));
+            });
+        });
+        step("a dead web view refuses calls", |app| {
+            app.eval(
+                page(),
+                World::Page,
+                "return 1;",
+                Box::new(|app, result| {
+                    check(result.is_err(), &format!("eval on a dead web view {result:?}"));
+                    next(app);
+                }),
+            );
+        });
+        step("a new web view loads after the browser restarts", |app| {
+            let host = STATE.with_borrow(|state| state.host).unwrap_or_else(|| fail("host missing"));
+            let mut options = page_options(Parent::Host(host), Content::Url(data_url(PAGE_B)));
+            options.user_scripts.clear();
+            let survivor = app.create_webview(options);
+            with_state(|state| state.survivor = Some(survivor));
+            wait_until(app, "load after restart", move |_| loads(survivor) > 0);
+        });
+        step("the new web view runs scripts", |app| {
+            let survivor = id(|state| state.survivor);
+            expect_eval(app, survivor, World::Page, "return document.title;", "Page B", "title after restart");
+        });
+    }
+
+    fn kill_browser_process(data: &std::path::Path) -> Result<(), String> {
+        let script = format!(
+            "Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | Where-Object {{ $_.CommandLine -like '*{}*' -and $_.CommandLine -notlike '*--type=*' }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force; $_.ProcessId }}",
+            data.display()
+        );
+        let output = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .output()
+            .map_err(|error| format!("powershell: {error}"))?;
+        let killed = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if killed.is_empty() { Err(format!("no browser process found: {}", String::from_utf8_lossy(&output.stderr))) } else { Ok(()) }
     }
 
     fn serve_attachment() -> u16 {
@@ -831,9 +888,13 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
         0
     }
 
+    fn data_dir() -> PathBuf {
+        std::env::temp_dir().join(format!("orbweave-webview-check-{}", std::process::id()))
+    }
+
     pub fn start() {
         unsafe { windows::Win32::System::Diagnostics::Debug::AddVectoredExceptionHandler(1, Some(report_fault)) };
-        let data = std::env::temp_dir().join(format!("orbweave-webview-check-{}", std::process::id()));
+        let data = data_dir();
         unsafe { std::env::set_var("ORBWEAVE_DATA_DIR", &data) };
         std::thread::spawn(|| {
             std::thread::sleep(WATCHDOG);

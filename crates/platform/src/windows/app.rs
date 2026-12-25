@@ -17,6 +17,7 @@ use windows::core::{BOOL, Interface};
 use super::capture;
 use super::cookies;
 use super::dispatch::{self, Pending, Proxy};
+use super::environment;
 use super::events;
 use super::input;
 use super::menu::{self, Action};
@@ -64,6 +65,8 @@ pub struct App {
     keeper_host: Option<HWND>,
     focused: HashMap<WindowId, WebViewId>,
     world: String,
+    restarting: bool,
+    waiting: Vec<(WebViewId, WebViewOptions)>,
 }
 
 impl App {
@@ -79,6 +82,8 @@ impl App {
             keeper_host: None,
             focused: HashMap::new(),
             world: format!("orbweave-agent-{:016x}", orbweave_sys::random_u64()),
+            restarting: false,
+            waiting: Vec::new(),
         }
     }
 
@@ -99,6 +104,52 @@ impl App {
         window::report_theme();
     }
 
+    pub(crate) fn browser_exited(&mut self) {
+        if self.restarting {
+            return;
+        }
+        self.restarting = true;
+        self.environment = None;
+        self.environment_error = Some("WebView2 is restarting".to_string());
+        let mut lives = Vec::new();
+        for keeper in std::mem::take(&mut self.keepers).into_values() {
+            match keeper {
+                Keeper::Ready(live) => lives.push(live),
+                Keeper::Starting(jobs) => {
+                    for job in jobs {
+                        job(self, Err("WebView2 is restarting".to_string()));
+                    }
+                }
+            }
+        }
+        for entry in self.webviews.values_mut() {
+            lives.extend(entry.live.take());
+            entry.failed = true;
+            entry.sleep = Sleep::Awake;
+        }
+        dispatch::after(Duration::ZERO, move || {
+            drop(lives);
+            environment::create(|result| runtime::schedule(move |app| app.environment_restarted(result)));
+        });
+    }
+
+    fn environment_restarted(&mut self, result: Result<ICoreWebView2Environment, String>) {
+        self.restarting = false;
+        match result {
+            Ok(environment) => {
+                self.environment = Some(environment);
+                self.environment_error = None;
+            }
+            Err(error) => {
+                eprintln!("orbweave-platform: {error}");
+                self.environment_error = Some(error);
+            }
+        }
+        for (id, options) in std::mem::take(&mut self.waiting) {
+            self.start_webview(id, options);
+        }
+    }
+
     fn parent_hwnd(&self, parent: Parent) -> Option<HWND> {
         match parent {
             Parent::Window(id) => self.windows.get(&id).copied(),
@@ -115,7 +166,7 @@ impl App {
                 wake(entry);
                 Access::Live(live)
             }
-            None if entry.failed => Access::Gone("web view failed to start".to_string()),
+            None if entry.failed => Access::Gone("web view is not running".to_string()),
             None => Access::Pending,
         }
     }
@@ -501,10 +552,22 @@ impl App {
             }
         };
         self.webviews.insert(id, WebViewEntry::new(view, &options));
+        if self.restarting {
+            self.waiting.push((id, options));
+        } else {
+            self.start_webview(id, options);
+        }
+        id
+    }
+
+    fn start_webview(&mut self, id: WebViewId, options: WebViewOptions) {
+        let Some(view) = self.webviews.get(&id).map(|entry| entry.view) else {
+            return;
+        };
         let Some(environment) = self.environment.clone() else {
             let error = self.environment_error.clone().unwrap_or_else(|| "WebView2 is not ready".to_string());
             self.webview_failed(id, error);
-            return id;
+            return;
         };
         if matches!(options.store, Store::Ephemeral(_)) {
             self.ensure_keeper(options.store);
@@ -514,15 +577,14 @@ impl App {
             chrome: matches!(options.content, Content::Chrome { .. }),
             agent: options.agent,
             transparent: options.transparent,
-            user_agent: options.user_agent.clone(),
-            user_scripts: options.user_scripts.clone(),
+            user_agent: options.user_agent,
+            user_scripts: options.user_scripts,
             world: self.world.clone(),
             environment: environment.clone(),
         };
         create_controller(&environment, view, options.store, move |result| {
             runtime::schedule(move |app| app.controller_created(setup, view, result));
         });
-        id
     }
 
     fn retire(&mut self, id: WebViewId) -> Option<WebViewEntry> {
