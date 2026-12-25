@@ -434,13 +434,20 @@ impl App {
     pub fn close_window(&mut self, id: WindowId) {
         let children: Vec<WebViewId> =
             self.webviews.iter().filter(|(_, entry)| entry.parent == Parent::Window(id)).map(|(child, _)| *child).collect();
-        for child in children {
-            self.destroy_webview(child);
-        }
+        let retired: Vec<WebViewEntry> = children.into_iter().filter_map(|child| self.retire(child)).collect();
         self.focused.remove(&id);
-        if let Some(hwnd) = self.windows.remove(&id) {
-            let _ = unsafe { DestroyWindow(hwnd) };
+        let hwnd = self.windows.remove(&id);
+        if let Some(hwnd) = hwnd {
+            window::show(hwnd, false);
         }
+        dispatch::after(Duration::ZERO, move || {
+            for entry in retired {
+                entry.teardown();
+            }
+            if let Some(hwnd) = hwnd {
+                let _ = unsafe { DestroyWindow(hwnd) };
+            }
+        });
     }
 
     pub fn window_size(&self, id: WindowId) -> (f64, f64) {
@@ -524,10 +531,22 @@ impl App {
         id
     }
 
+    fn retire(&mut self, id: WebViewId) -> Option<WebViewEntry> {
+        let mut entry = self.webviews.remove(&id)?;
+        self.focused.retain(|_, focused| *focused != id);
+        window::show(entry.view, false);
+        if let Some(live) = &entry.live {
+            let _ = unsafe { live.controller.SetIsVisible(false) };
+        }
+        for job in std::mem::take(&mut entry.queued) {
+            job(self);
+        }
+        Some(entry)
+    }
+
     pub fn destroy_webview(&mut self, id: WebViewId) {
-        if let Some(entry) = self.webviews.remove(&id) {
-            self.focused.retain(|_, focused| *focused != id);
-            entry.teardown();
+        if let Some(entry) = self.retire(id) {
+            dispatch::after(Duration::ZERO, move || entry.teardown());
         }
     }
 
