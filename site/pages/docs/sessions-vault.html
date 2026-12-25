@@ -4,7 +4,7 @@ status: building
 ---
 <p>orbweave keeps two kinds of sign-in state apart. <strong>Sessions</strong> are the cookies and site storage a website leaves behind after you log in, kept separately for each Space by the OS web engine. The <strong>vault</strong> holds the secrets you log in with: passwords, one-time code seeds and, where the OS allows it, passkeys. Sessions let you and your agents stay logged in. The vault lets orbweave log you back in when a session expires, without handing any secret to an agent.</p>
 
-<div class="callout"><p>Sessions and vault sign-in ship in the current early release on macOS, including one-time codes. Adding vault entries, importing from other password managers and the save-after-sign-in offer are not built yet; see <a href="/docs/status/">project status</a>.</p></div>
+<div class="callout"><p>Sessions and vault sign-in ship in the current early release on macOS, including one-time codes. Adding, changing and removing logins works in settings and on the command line. Importing from other password managers and the save-after-sign-in offer are not built yet; see <a href="/docs/status/">project status</a>.</p></div>
 
 <h2>Logged-in sessions per Space</h2>
 <p>Every Space has its own data store in the system web engine. Cookies, localStorage, IndexedDB and service workers in one Space are invisible to every other Space, so you can be logged in to two GitHub accounts, one in <code>work</code> and one in <code>home</code>, at the same time.</p>
@@ -60,6 +60,40 @@ status: building
 <pre data-lang="sh" data-title="Terminal"><code># list entries; secrets are never printed
 $ orbweave vault list --origin github.com
 c3 github.com ada@example.com totp</code></pre>
+
+<h2 id="manage">Manage saved logins</h2>
+<p>Open <strong>Settings</strong> and choose <strong>Passwords</strong>. The section has two switches and the list of saved logins:</p>
+<table>
+<thead><tr><th>Setting</th><th>Name</th><th>Default</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td>Offer to save passwords</td><td><code>page.save_passwords</code></td><td>On</td><td>Asks to save a login after you sign in to a site.</td></tr>
+<tr><td>Fill saved passwords</td><td><code>page.autofill_passwords</code></td><td>On</td><td>Offers your saved logins on sign-in pages.</td></tr>
+<tr><td>Sites that are never saved</td><td><code>page.never_save</code></td><td>Empty</td><td>Sites where orbweave does not offer to save. Remove a site to be asked again.</td></tr>
+</tbody>
+</table>
+<p>Each login shows its site, user name and last use. With more than eight logins, a search field appears.</p>
+<ul>
+<li><strong>Show</strong> displays the password. It hides again after 30 seconds, or as soon as the settings page is hidden.</li>
+<li><strong>Copy password</strong> puts it on the clipboard without displaying it. It stays there until you copy something else.</li>
+<li><strong>Remove</strong> asks for a second click, then deletes the login and its secrets from the keychain.</li>
+<li><strong>Add login</strong> saves a site, user name and password. Saving the same site and user name again updates the password.</li>
+</ul>
+<p>The same actions are commands. Settings holds only the site, user name and last use; the password itself goes to the keychain and never to <code>settings.json</code>, the audit log or a trace.</p>
+<table>
+<thead><tr><th>Command</th><th>What it does</th><th>Agents</th></tr></thead>
+<tbody>
+<tr><td><code>orbweave vault save &lt;site&gt;</code></td><td>Adds or updates a login from <code>--username</code>, <code>--password</code> and an optional <code>--totp</code> secret. Reports <code>added</code>, <code>updated</code> or <code>unchanged</code>, never the password.</td><td class="part">With your approval</td></tr>
+<tr><td><code>orbweave vault remove &lt;id&gt;</code></td><td>Deletes a login and all its secrets.</td><td class="no">Refused</td></tr>
+<tr><td><code>orbweave vault reveal &lt;id&gt;</code></td><td>Prints the saved password to you.</td><td class="no">Refused</td></tr>
+</tbody>
+</table>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave vault save example.com --username ada --password "correct horse"
+added c4 https://example.com ada
+$ orbweave vault reveal c4
+correct horse
+$ orbweave vault remove c4
+removed c4 https://example.com ada</code></pre>
+<p>A command that runs without a terminal, such as one in a script, counts as an agent, so it cannot reveal or remove a login. A password typed as an argument can stay in your shell history; the settings page avoids that.</p>
 
 <h2>How agents sign in with auth_login</h2>
 <p>Agents never type passwords. They ask the browser to sign in, and the browser does the work inside the page's isolated agent world. The <code>auth_login</code> tool (in the default <code>core</code> MCP profile) handles the whole flow:</p>

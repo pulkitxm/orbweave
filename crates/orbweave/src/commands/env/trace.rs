@@ -82,6 +82,7 @@ const SECRET_WORDS: &[&str] = &[
     "cvv",
 ];
 const REDACTED: &str = "[redacted]";
+const PRIVATE: &[&str] = &["vault.reveal", "clipboard.copy"];
 
 fn secretish(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
@@ -121,7 +122,8 @@ pub fn observe(browser: &mut Browser, caller: &Caller, spec: &CommandSpec, args:
     let key = caller_key(caller);
     let delay = if caller.is_agent() && paced(spec) { browser.env.demo.step_delay() } else { 0 };
     let traced = browser.env.trace.active.contains_key(&key) && !spec.id.starts_with("trace.");
-    let sensitive = spec.permission == Permission::Sensitive;
+    let private = PRIVATE.contains(&spec.id);
+    let sensitive = private || spec.permission == Permission::Sensitive;
     if !traced && delay == 0 {
         return responder;
     }
@@ -133,7 +135,7 @@ pub fn observe(browser: &mut Browser, caller: &Caller, spec: &CommandSpec, args:
             trace.steps.push(Step {
                 seq,
                 command: spec.id.to_owned(),
-                args: redact(args),
+                args: if private { json!(REDACTED) } else { redact(args) },
                 tab,
                 started_ms: orbweave_sys::now_ms(),
                 ..Step::default()
