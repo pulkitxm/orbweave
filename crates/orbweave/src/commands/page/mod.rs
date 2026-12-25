@@ -133,6 +133,7 @@ pub struct TabState {
     pub chooser: Option<Vec<PathBuf>>,
     pub secrets: Vec<(String, String)>,
     pub http_credential: Option<String>,
+    pub handed_over: Option<WebViewId>,
 }
 
 pub struct InitScript {
@@ -249,6 +250,12 @@ pub fn user_scripts(browser: &Browser, tab: &str) -> Vec<UserScript> {
 }
 
 pub fn on_start(_browser: &mut Browser, _app: &mut App) {}
+
+pub fn person_page(browser: &Browser, tab: &str) -> bool {
+    let person = browser.state.find_tab(tab).is_some_and(|(_, entry)| entry.owner.is_none() && !entry.background);
+    let handed_over = browser.page.tabs.get(tab).and_then(|state| state.handed_over);
+    person && (handed_over.is_none() || handed_over != browser.tabs.webview(tab))
+}
 
 fn owned_tab(browser: &Browser, webview: WebViewId) -> Option<(String, Option<String>, String)> {
     let tab = browser.tabs.tab_of(webview)?;

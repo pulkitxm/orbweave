@@ -175,6 +175,21 @@ fn agent_and_background_tabs_never_get_a_list_or_a_fill() {
 }
 
 #[test]
+fn a_page_that_agents_could_reach_never_gets_a_fill_after_it_is_shown() {
+    let pages = Pages::start();
+    let app = launch(&pages, true);
+    open(&app, &pages.url("/login"));
+    let opened = person(&app, "tab.open", json!({ "url": pages.url("/login"), "background": true }));
+    let tab = opened["tab"].as_str().expect("tab id").to_owned();
+    eventually("the form to load", || (eval(&app, &tab, "document.querySelector('form') !== null") == json!(true)).then_some(()));
+    person(&app, "tab.show", json!({ "tab": tab }));
+    eval(&app, &tab, &login_fill("acme"));
+    std::thread::sleep(SETTLE);
+    assert_eq!(form_values(&app, &tab), json!(["", 0, "/login"]));
+    assert_eq!(last_used(&app, "acme"), Value::Null);
+}
+
+#[test]
 fn a_page_cannot_open_the_list_or_choose_from_it() {
     let pages = Pages::start();
     let app = launch(&pages, true);

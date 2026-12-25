@@ -3,7 +3,7 @@ use orbweave_engine::{EvalArgs, Request, js_literal};
 use orbweave_platform::{App, UserScript, WebViewId, World};
 use serde_json::{Value, json};
 
-use super::engine;
+use super::{engine, person_page};
 use super::vault::{remember_secret, secret_value, touch};
 use super::vault_store::{logins_for_page, site_origin};
 use crate::browser::Browser;
@@ -14,12 +14,8 @@ use crate::error::CommandError;
 const SCRIPT: &str = include_str!("js/autofill.js");
 const FILL_TIMEOUT: u64 = 1_500;
 
-fn person_tab(browser: &Browser, tab: &str) -> bool {
-    browser.state.find_tab(tab).is_some_and(|(_, entry)| entry.owner.is_none() && !entry.background)
-}
-
 pub fn scripts(browser: &Browser, tab: &str) -> Vec<UserScript> {
-    if !browser.settings.page.autofill_passwords || !person_tab(browser, tab) {
+    if !browser.settings.page.autofill_passwords || !person_page(browser, tab) {
         return Vec::new();
     }
     let config = json!({ "channel": browser.env.channel, "handler": AGENT_HANDLER });
@@ -125,7 +121,7 @@ fn fill_script(origin: &str, loaded: &str, pairs: &[(String, String)]) -> String
 }
 
 pub fn on_record(browser: &mut Browser, app: &mut App, tab: &str, webview: WebViewId, record: &Value) {
-    if !browser.settings.page.autofill_passwords || !person_tab(browser, tab) {
+    if !browser.settings.page.autofill_passwords || !person_page(browser, tab) {
         return;
     }
     let page = browser.tab_url(tab);
