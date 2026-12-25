@@ -34,7 +34,7 @@ This list compares orbweave with the features people use in Chrome. Every gap is
 |---|---|---|
 | Bookmarks | Built | Favorites row, pinned tabs and folders (`favorite.*`, `folder.*`) |
 | Bookmarks bar | Out of scope | The sidebar replaces it |
-| Reading list | Planned | Today tabs and the archive cover part of it |
+| Reading list | Built | Per Space, in the Library (`reading.*`), Cmd+Shift+D or the right-click menu |
 | History, search, clear | Built | `history.search`, `history.show`, `history.clear`, `privacy.record_history` |
 | Downloads list, open, reveal, retry | Built | `downloads.show`, `download.open`, `download.reveal`, `download.retry` |
 | Download location, ask where to save | Built | `general.downloads_dir`, `general.ask_where_to_save` |

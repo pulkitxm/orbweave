@@ -9,8 +9,14 @@
   const PANES = [
     { id: 'history', title: 'History' },
     { id: 'downloads', title: 'Downloads' },
+    { id: 'reading', title: 'Reading list' },
     { id: 'archive', title: 'Archive' },
   ];
+  const SOURCES = {
+    history: { command: 'history.search', search: 'Search history', render: renderHistory },
+    reading: { command: 'reading.list', search: 'Search reading list', render: renderReading },
+    archive: { command: 'archive.search', search: 'Search archived tabs', render: renderArchive },
+  };
   const DEBOUNCE = 120;
 
   const view = { state: null, pane: 'history', tabs: new Map(), panels: new Map(), query: '', timer: 0, seq: 0, history: null, archive: null, field: null, list: null };
@@ -83,6 +89,9 @@
     ]);
     doc.body.appendChild(main);
     root.addEventListener('hashchange', fromHash);
+    doc.addEventListener('visibilitychange', () => {
+      if (doc.visibilityState === 'visible') load();
+    });
   }
 
   function tabKey(event) {
@@ -114,9 +123,9 @@
     view.list.id = 'panel-' + id;
     view.list.setAttribute('aria-labelledby', 'tab-' + id);
     view.field.hidden = id === 'downloads';
-    view.field.placeholder = id === 'archive' ? 'Search archived tabs' : 'Search history';
+    if (SOURCES[id]) view.field.placeholder = SOURCES[id].search;
     view.clear.textContent = id === 'history' ? 'Delete all history' : id === 'downloads' ? 'Clear list' : '';
-    view.clear.hidden = id === 'archive';
+    view.clear.hidden = id === 'archive' || id === 'reading';
     view.clear.dataset.confirm = 'false';
     if (push && root.history && root.history.replaceState) root.history.replaceState(null, '', '#' + id);
     setStatus('');
@@ -132,15 +141,14 @@
     const seq = (view.seq += 1);
     const query = view.query.trim();
     if (view.pane === 'downloads') return renderDownloads();
-    const command = view.pane === 'history' ? 'history.search' : 'archive.search';
+    const source = SOURCES[view.pane];
     view.list.setAttribute('aria-busy', 'true');
     bridge
-      .invoke(command, { query, limit: 200 })
+      .invoke(source.command, { query, limit: 200 })
       .then((value) => {
         if (seq !== view.seq) return;
         view.list.removeAttribute('aria-busy');
-        if (view.pane === 'history') renderHistory((value && value.entries) || [], query);
-        else renderArchive((value && value.entries) || [], query);
+        source.render((value && value.entries) || [], query);
       })
       .catch((error) => {
         if (seq !== view.seq) return;
@@ -172,6 +180,38 @@
         ]),
       ),
     );
+  }
+
+  function renderReading(entries, query) {
+    view.list.dataset.state = entries.length ? 'content' : 'empty';
+    if (!entries.length) {
+      view.list.replaceChildren(query ? empty('No results for "' + query + '"', 'Try other words.', clearButton()) : empty('Nothing saved yet', 'Pages you add to the reading list show up here.'));
+      return;
+    }
+    const now = Date.now();
+    fill(view.list, entries.map((entry) =>
+        h('div', { class: 'item', 'data-state': entry.read ? 'read' : 'unread' }, [
+          h('a', { class: 'item-main', href: '#', onclick: (event) => openSaved(event, entry) }, [
+            h('span', { class: 'item-title', text: entry.title || entry.url }),
+            h('span', { class: 'item-sub', text: Format.displayUrl(entry.url) }),
+          ]),
+          h('span', { class: 'item-meta tabular', text: Format.ago(entry.added_ms, now) + (spaceName(entry.space) ? ', ' + spaceName(entry.space) : '') }),
+          h('button', { class: 'btn', type: 'button', text: entry.read ? 'Mark unread' : 'Mark read', onclick: () => mark(entry, entry.read ? 'unread' : 'read') }),
+          iconButton('trash', 'Remove from reading list', () => run('reading.remove', { item: entry.item }).then(load).catch(() => {})),
+        ]),
+      ),
+    );
+  }
+
+  function mark(entry, state) {
+    return run('reading.mark', { item: entry.item, state }).then(load).catch(() => {});
+  }
+
+  function openSaved(event, entry) {
+    event.preventDefault();
+    run('tab.open', { url: entry.url, space: entry.space, background: false, waitUntil: 'none' })
+      .then(() => mark(entry, 'read'))
+      .catch(() => {});
   }
 
   function renderArchive(entries, query) {

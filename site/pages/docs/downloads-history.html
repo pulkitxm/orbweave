@@ -57,6 +57,9 @@ d3 done ~/Downloads/orbweave/claude-code-2/invoices-2026-12.csv 18 KB text/csv s
 2026-12-18 09:47  "Snapshot API notes"        notes.example.com/snapshots
 2026-12-02 17:30  "WebKit snapshot bug #88"   tracker.example.com/acme/88</code></pre>
 
+<h2>Reading list</h2>
+<p>Save a page for later with <kbd>Cmd+Shift+D</kbd> (<kbd>Ctrl+Shift+D</kbd> on Windows and Linux), or right-click a page or a link. Saved pages live in the <strong>Reading list</strong> tab of the Library, unread first. Opening one there marks it read, and saving it again moves it back to the top. Each Space keeps its own list, so agents only see lists in Spaces they can access.</p>
+
 <h2>Clearing browsing data</h2>
 <p>Open <strong>Clear browsing data</strong> from the command bar, the Library or a Space's settings. You choose a time range, which Spaces, and what to clear.</p>
 <table>
@@ -92,6 +95,9 @@ $ orbweave site data clear example.com</code></pre>
 <tr><td>Clear the downloads list</td><td><code>orbweave downloads clear</code></td><td><code>downloads_clear</code></td></tr>
 <tr><td>Search history</td><td><code>orbweave history search "query" [--space work] [--since 7d]</code></td><td><code>history_search</code></td></tr>
 <tr><td>Delete history</td><td><code>orbweave history clear --since 1h</code>, or <code>--url</code> for one page</td><td><code>history_clear</code></td></tr>
+<tr><td>Save a page for later</td><td><code>orbweave reading add [url]</code></td><td><code>reading_add</code></td></tr>
+<tr><td>List saved pages</td><td><code>orbweave reading list [query] [--unread]</code></td><td><code>reading_list</code></td></tr>
+<tr><td>Mark a saved page</td><td><code>orbweave reading mark r2 [--state unread]</code></td><td><code>reading_mark</code></td></tr>
 <tr><td>Clear Space data</td><td><code>orbweave data clear --space research --types cookies,storage,cache</code></td><td><code>data_clear</code></td></tr>
 <tr><td>Clear one site's data</td><td><code>orbweave site data clear example.com</code></td><td><code>site_data_clear</code></td></tr>
 </tbody>

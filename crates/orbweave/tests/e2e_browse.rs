@@ -18,7 +18,7 @@ fn url_of(session: &Session, tab: &str) -> String {
 fn every_browse_command_is_in_the_catalogue_and_the_registry() {
     let catalogue = Catalogue::load();
     let browse: Vec<&str> = catalogue.owners.iter().filter(|(_, slice)| **slice == Slice::Browse).map(|(id, _)| *id).collect();
-    assert_eq!(browse.len(), 84);
+    assert_eq!(browse.len(), 89);
     for id in browse {
         assert!(catalogue.registry.get(id).is_some(), "{id} has no handler");
     }
@@ -482,6 +482,18 @@ fn agents_stay_out_of_spaces_they_cannot_use() {
     let hidden = session.agent("archive.search", json!({ "query": "secret" })).expect("archive search");
     assert!(ids(&hidden, "entries", "entry").is_empty(), "the agent read the Vault archive: {hidden}");
     denied(session.agent("archive.restore", json!({ "entry": "a1" })));
+    let vault = listed.iter().find(|t| t["tab"] == json!("t1")).and_then(|t| t["space"].as_str()).expect("the Vault").to_owned();
+    let saved = session.ok("reading.add", json!({ "tab": "t1" }));
+    assert_eq!(saved["space"], json!(vault), "a page is saved in its tab's Space: {saved}");
+    let hidden = session.agent("reading.list", json!({})).expect("reading list");
+    assert!(ids(&hidden, "entries", "item").is_empty(), "the agent read the Vault reading list: {hidden}");
+    denied(session.agent("reading.add", json!({ "tab": "t1" })));
+    for (id, args) in [("reading.list", json!({ "space": vault })), ("reading.add", json!({ "url": secret, "space": vault }))] {
+        let error = session.agent(id, args).expect_err("the Vault is hidden from agents");
+        assert_eq!(error["code"], json!("not_found"), "{id}: {error}");
+    }
+    denied(session.agent("reading.mark", json!({ "item": saved["item"] })));
+    denied(session.agent("reading.remove", json!({ "item": saved["item"] })));
     denied(session.agent("tab.move", json!({ "tab": "t1", "space": home })));
     denied(session.agent("tab.duplicate", json!({ "tab": "t1" })));
     denied(session.agent("folder.rename", json!({ "folder": "f1", "name": "Open" })));
@@ -629,7 +641,7 @@ fn right_clicks_build_the_orbweave_menu_instead_of_following_links() {
         session.ok("events.read", json!({ "types": ["context_menu"] }))["events"].as_array().and_then(|list| list.last().cloned())
     });
     let items: Vec<&str> = menu["data"]["items"].as_array().map(|list| list.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
-    assert_eq!(items, ["Open Link in New Tab", "Copy Link Address", "Copy Link Text", "Inspect"], "{menu}");
+    assert_eq!(items, ["Open Link in New Tab", "Copy Link Address", "Copy Link Text", "Add Link to Reading List", "Inspect"], "{menu}");
     assert_eq!(menu["data"]["shown"], json!(false), "hidden runs never draw a menu: {menu}");
     std::thread::sleep(Duration::from_millis(500));
     let url = session.ok("tabs.list", json!({}))["tabs"]
@@ -645,6 +657,37 @@ fn right_clicks_build_the_orbweave_menu_instead_of_following_links() {
     std::thread::sleep(Duration::from_millis(800));
     let count = session.ok("events.read", json!({ "types": ["context_menu"] }))["events"].as_array().map_or(0, Vec::len);
     assert_eq!(count, 1, "the system menu setting leaves right clicks to the engine");
+}
+
+#[test]
+fn the_reading_list_keeps_pages_until_they_are_read_and_across_a_restart() {
+    let pages = Pages::start();
+    let mut session = Session::launch();
+    let tab = session.open(&pages.url("/article"));
+    let saved = session.ok("reading.add", json!({ "tab": tab }));
+    assert_eq!(saved["url"], json!(pages.url("/article")), "{saved}");
+    assert!(saved["title"].as_str().is_some_and(|title| !title.is_empty()), "{saved}");
+    assert_eq!(saved["read"], json!(false), "{saved}");
+    let other = session.ok("reading.add", json!({ "url": pages.url("/page/later"), "title": "Later" }));
+    let items = |session: &Session, args: Value| ids(&session.ok("reading.list", args), "entries", "item");
+    let (first, second) = (saved["item"].as_str().expect("id").to_owned(), other["item"].as_str().expect("id").to_owned());
+    assert_eq!(items(&session, json!({})), [second.clone(), first.clone()], "the newest unread page leads");
+
+    assert_eq!(session.ok("reading.mark", json!({ "item": second }))["read"], json!(true));
+    assert_eq!(items(&session, json!({})), [first.clone(), second.clone()], "read pages sink");
+    assert_eq!(items(&session, json!({ "unread": true })), std::slice::from_ref(&first));
+    assert_eq!(items(&session, json!({ "query": "later" })), std::slice::from_ref(&second));
+    let again = session.ok("reading.add", json!({ "url": pages.url("/page/later") }));
+    assert_eq!((again["item"].as_str(), again["title"].as_str(), &again["read"]), (Some(second.as_str()), Some("Later"), &json!(false)));
+
+    session.relaunch();
+    assert_eq!(items(&session, json!({})), [second.clone(), first.clone()], "the list survives a restart");
+    session.ok("reading.remove", json!({ "item": second }));
+    assert_eq!(items(&session, json!({})), [first]);
+    assert_eq!(session.fails("reading.remove", json!({ "item": second }))["code"], json!("not_found"));
+    assert_eq!(session.fails("reading.add", json!({ "url": "javascript:alert(1)" }))["code"], json!("not_actionable"));
+    let shown = session.ok("reading.show", json!({}));
+    assert!(shown["url"].as_str().is_some_and(|url| url.ends_with("#reading")), "{shown}");
 }
 
 #[test]

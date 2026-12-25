@@ -139,6 +139,8 @@ pub fn defaults() -> Vec<Binding> {
         bind("history.show", "history.show", none(), "Show history", "navigation", "History", (Some("Cmd+Y"), Some("Ctrl+H"))),
         bind("downloads.show", "downloads.show", none(), "Downloads", "navigation", "History", (Some("Cmd+Shift+J"), Some("Ctrl+J"))),
         bind("library.show", "library.show", none(), "Library", "window", "History", (Some("Cmd+Shift+L"), Some("Ctrl+Shift+L"))),
+        bind("reading.add", "reading.add", none(), "Add to reading list", "window", "History", (Some("Cmd+Shift+D"), Some("Ctrl+Shift+D"))),
+        bind("reading.show", "reading.show", none(), "Reading list", "window", "History", (None, None)),
         bind("tab.pin", "tab.pin", none(), "Pin or unpin tab", "tabs", "Tabs", (Some("Cmd+D"), Some("Ctrl+D"))),
         bind("tab.duplicate", "tab.duplicate", none(), "Duplicate tab", "tabs", "Tabs", (None, None)),
         bind("mute", "mute", none(), "Mute or unmute tab", "tabs", "Tabs", (Some("Cmd+Shift+M"), Some("Ctrl+Shift+M"))),

@@ -137,8 +137,8 @@ fn library() -> Command {
             &["library", "show"],
             "library",
             "Show library",
-            "Open the library page with history, downloads and the archive",
-            "Use when the user wants one place for history, downloads and archived tabs",
+            "Open the library page with history, downloads, the reading list and the archive",
+            "Use when the user wants one place for history, downloads, saved pages and archived tabs",
             Permission::Manage,
         )
     };

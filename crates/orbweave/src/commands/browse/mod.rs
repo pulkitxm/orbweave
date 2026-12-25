@@ -15,6 +15,7 @@ pub mod navigation;
 pub mod palette;
 pub mod prompts;
 pub mod reader;
+pub mod reading;
 pub mod shortcuts;
 pub mod split;
 pub mod tabs;
@@ -45,7 +46,11 @@ pub fn groups() -> Vec<Group> {
         Group { name: "window", title: "Windows and chrome", summary: "Windows, the sidebar, the command bar and settings" },
         Group { name: "split", title: "Split view and peek", summary: "Show tabs side by side or in a floating peek" },
         Group { name: "lifecycle", title: "Sleep and archive", summary: "Sleep, wake, archive and restore tabs" },
-        Group { name: "library", title: "History and downloads", summary: "Search history and manage downloads" },
+        Group {
+            name: "library",
+            title: "History, downloads and reading list",
+            summary: "Search history, manage downloads and save pages for later",
+        },
         Group { name: "bookmarks", title: "Favorites and folders", summary: "Favorites, sidebar folders and agent task groups" },
         Group { name: "engines", title: "Search engines and Boosts", summary: "Search keywords and per-site tweaks" },
         Group { name: "view", title: "Find, zoom and reader", summary: "Find in page, page zoom and the reader view" },
@@ -62,6 +67,7 @@ pub fn commands() -> Vec<Command> {
     all.extend(find::commands());
     all.extend(reader::commands());
     all.extend(history::commands());
+    all.extend(reading::commands());
     all.extend(bookmarks::commands());
     all.extend(engines::commands());
     all.extend(window::commands());

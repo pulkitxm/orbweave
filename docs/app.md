@@ -229,14 +229,14 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 
 | Slice | Commands |
 |---|---|
-| browse | 84 |
+| browse | 89 |
 | data | 41 |
 | surfaces | 30 |
 | page | 74 |
 | env | 44 |
-| total | 273 |
+| total | 278 |
 
-### browse (84 commands)
+### browse (89 commands)
 
 | Registry id | Permission | CLI | MCP tool | Profile | Source |
 |---|---|---|---|---|---|
@@ -282,6 +282,11 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `peek.close` | Manage | `orbweave peek close` | `peek_close` | full | split-view |
 | `peek.expand` | Manage | `orbweave peek expand` | `peek_expand` | full | split-view |
 | `permission.respond` | Admin | `orbweave permission respond` | `permission_respond` | full | privacy |
+| `reading.add` | Manage | `orbweave reading add` | `reading_add` | full | downloads-history |
+| `reading.list` | Read | `orbweave reading list` | `reading_list` | full | downloads-history |
+| `reading.mark` | Manage | `orbweave reading mark` | `reading_mark` | full | downloads-history |
+| `reading.remove` | Manage | `orbweave reading remove` | `reading_remove` | full | downloads-history |
+| `reading.show` | Manage | `orbweave reading show` | `reading_show` | full | downloads-history |
 | `settings.show` | Manage | `orbweave settings show` | `settings_show` | full | shortcuts |
 | `shortcuts.list` | Read | `orbweave shortcuts list` | `shortcuts_list` | full | shortcuts |
 | `shortcuts.reset` | Admin | `orbweave shortcuts reset` | `shortcuts_reset` | full | shortcuts |

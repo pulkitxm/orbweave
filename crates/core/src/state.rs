@@ -188,6 +188,8 @@ pub struct Space {
     pub splits: Vec<Split>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub site_permissions: BTreeMap<String, BTreeMap<String, bool>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reading: Vec<crate::reading::SavedPage>,
 }
 
 impl Space {
@@ -207,6 +209,7 @@ impl Space {
             archive_after_hours: None,
             splits: Vec::new(),
             site_permissions: BTreeMap::new(),
+            reading: Vec::new(),
         }
     }
 
@@ -658,6 +661,9 @@ impl State {
             visit_ids(&space.today, &mut consider);
             for split in &space.splits {
                 consider(&split.id);
+            }
+            for page in &space.reading {
+                consider(&page.id);
             }
         }
         for favorite in &self.favorites {
