@@ -232,9 +232,9 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | browse | 83 |
 | data | 41 |
 | surfaces | 30 |
-| page | 71 |
+| page | 74 |
 | env | 44 |
-| total | 269 |
+| total | 272 |
 
 ### browse (83 commands)
 
@@ -405,7 +405,7 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `tools.enable` | Read | `orbweave tools enable` | `tools_enable` | core | tools X P1 |
 | `wait.resume` | Read | `orbweave wait resume` | `wait_resume` | full | tools T P1 |
 
-### page (71 commands)
+### page (74 commands)
 
 | Registry id | Permission | CLI | MCP tool | Profile | Source |
 |---|---|---|---|---|---|
@@ -440,9 +440,12 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `html` | Read | `orbweave html` | `html` | dev | tools C P1 |
 | `http.auth` | Sensitive | `orbweave http auth` | `http_auth` | vault | tools G P1 |
 | `init.script` | Sensitive | `orbweave init script` | `init_script` | dev | tools W P2 |
+| `keyboard.type` | Interact | `orbweave keyboard type` | `keyboard_type` | full | terminal |
 | `links` | Read | `orbweave links` | `links` | full | tools C P1 |
 | `map` | Navigate | `orbweave map` | `map` | full | tools N P2 |
 | `markdown` | Read | `orbweave markdown` | `markdown` | full | tools C P0 |
+| `mouse.click` | Interact | `orbweave mouse click` | `mouse_click` | full | terminal |
+| `mouse.wheel` | Interact | `orbweave mouse wheel` | `mouse_wheel` | full | terminal |
 | `navigate` | Navigate | `orbweave navigate` | `navigate` | core | tools B P0 |
 | `page.info` | Read | `orbweave page info` | `page_info` | full | tools C P0 |
 | `parallel` | Navigate | `orbweave parallel` | `parallel` | core | tools N P0 |

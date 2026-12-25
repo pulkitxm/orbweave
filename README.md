@@ -26,6 +26,7 @@ More channels and the release files: [install docs](https://orbweave.pulkit.page
 - **Agent-first:** every action is available through the CLI, MCP and skills.
 - **Background agents:** agents work in hidden tabs with your logged-in sessions, in parallel.
 - **Sign-in vault:** passwords and 2FA codes in the OS keychain, filled without exposing them.
+- **Terminal mode:** `orbweave term` browses inside the terminal, over SSH too.
 - **Demo recording:** record tabs to video with cursor, clicks and captions.
 - **Backups:** encrypted, scheduled backups to a folder, iCloud Drive, other cloud folders or GitHub.
 

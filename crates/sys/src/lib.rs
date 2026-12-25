@@ -15,6 +15,7 @@ pub mod process;
 pub mod random;
 pub mod sign;
 pub mod time;
+pub mod tty;
 pub mod tz;
 
 pub use hash::{sha1, sha256};
