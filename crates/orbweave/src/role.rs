@@ -141,6 +141,22 @@ pub fn parse(args: &[String], env: &dyn Environment) -> Result<Role, String> {
     }
 }
 
+pub fn instance_of(role: &Role) -> Option<&str> {
+    match role {
+        Role::Browser(options) => options.instance.as_deref(),
+        Role::Cli(options) => options.client.instance.as_deref(),
+        Role::Mcp(options) => options.client.instance.as_deref(),
+        Role::Version => None,
+    }
+}
+
+pub fn prepare(role: Role) -> Result<Role, String> {
+    if let Some(name) = instance_of(&role) {
+        orbweave_sys::paths::select_instance(name)?;
+    }
+    Ok(role)
+}
+
 fn serve(args: &[String], mut options: LaunchOptions) -> Result<Role, String> {
     let mut index = 0;
     while index < args.len() {
@@ -148,6 +164,10 @@ fn serve(args: &[String], mut options: LaunchOptions) -> Result<Role, String> {
         index += 1;
         match word {
             "--agents-only" => options.agents_only = true,
+            "--instance" => {
+                options.instance = Some(args.get(index).cloned().ok_or("--instance expects a name")?);
+                index += 1;
+            }
             "--headless" => {
                 options.agents_only = true;
                 options.headless = Some("auto".into());
@@ -305,6 +325,17 @@ mod tests {
         assert!(!cli.client.human);
         let Ok(Role::Cli(cli)) = parse(&words("tabs list"), &env(&[(AGENT_ENV, "ci")], true)) else { panic!("cli") };
         assert_eq!(cli.client.agent.as_deref(), Some("ci"));
+    }
+
+    #[test]
+    fn instances_come_from_the_global_flag_or_serve() {
+        let role = parse(&words("--instance work tabs list"), &env(&[], false)).unwrap();
+        assert_eq!(instance_of(&role), Some("work"));
+        let role = parse(&words("serve --agents-only --instance ci"), &env(&[], false)).unwrap();
+        assert_eq!(instance_of(&role), Some("ci"));
+        let role = parse(&words("--instance work mcp"), &env(&[], false)).unwrap();
+        assert_eq!(instance_of(&role), Some("work"));
+        assert_eq!(instance_of(&parse(&words("tabs list"), &env(&[], false)).unwrap()), None);
     }
 
     #[test]

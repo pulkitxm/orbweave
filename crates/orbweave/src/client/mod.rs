@@ -99,6 +99,9 @@ pub fn run_dir() -> RunDir {
 fn spawn_browser() -> io::Result<Child> {
     let exe = std::env::current_exe()?;
     let mut process = Process::new(exe);
+    if let Some(name) = orbweave_sys::paths::instance() {
+        process.args(["--instance", name]);
+    }
     process.args(["serve", "--agents-only"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     #[cfg(unix)]
     {
@@ -246,7 +249,7 @@ fn follow(catalogue: &Catalogue, options: &CliOptions, words: &[String]) -> Exit
             }
         }
         if let Some(cursor) = value["cursor"].as_str() {
-            args["cursor"] = json!(cursor);
+            args["since"] = json!(cursor);
         }
     }
 }
