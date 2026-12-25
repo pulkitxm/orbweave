@@ -229,14 +229,14 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 
 | Slice | Commands |
 |---|---|
-| browse | 82 |
+| browse | 83 |
 | data | 41 |
 | surfaces | 30 |
 | page | 71 |
 | env | 41 |
-| total | 265 |
+| total | 266 |
 
-### browse (82 commands)
+### browse (83 commands)
 
 | Registry id | Permission | CLI | MCP tool | Profile | Source |
 |---|---|---|---|---|---|
@@ -247,6 +247,7 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `boost.off` | Admin | `orbweave boost off` | `boost_off` | full | command-bar |
 | `boost.on` | Admin | `orbweave boost on` | `boost_on` | full | command-bar |
 | `boosts.list` | Read | `orbweave boosts list` | `boosts_list` | full | command-bar |
+| `clipboard.copy` | Admin | `orbweave clipboard copy` | `clipboard_copy` | full | shortcuts |
 | `download.open` | Admin | `orbweave download open` | `download_open` | full | downloads-history |
 | `download.retry` | Manage | `orbweave download retry` | `download_retry` | full | downloads-history |
 | `download.reveal` | Manage | `orbweave download reveal` | `download_reveal` | full | downloads-history |

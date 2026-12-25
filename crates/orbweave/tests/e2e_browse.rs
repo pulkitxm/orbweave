@@ -8,7 +8,7 @@ use std::time::Duration;
 use browse::{Pages, Session, eventually, ids, user_tabs};
 use orbweave::catalogue::{Catalogue, Slice};
 use orbweave_core::{AgentAccess, ArchivedTab, Section, State, Tab};
-use serde_json::json;
+use serde_json::{Value, json};
 
 fn url_of(session: &Session, tab: &str) -> String {
     user_tabs(session).iter().find(|t| t["tab"] == json!(tab)).and_then(|t| t["url"].as_str()).unwrap_or_default().to_owned()
@@ -18,7 +18,7 @@ fn url_of(session: &Session, tab: &str) -> String {
 fn every_browse_command_is_in_the_catalogue_and_the_registry() {
     let catalogue = Catalogue::load();
     let browse: Vec<&str> = catalogue.owners.iter().filter(|(_, slice)| **slice == Slice::Browse).map(|(id, _)| *id).collect();
-    assert_eq!(browse.len(), 82);
+    assert_eq!(browse.len(), 83);
     for id in browse {
         assert!(catalogue.registry.get(id).is_some(), "{id} has no handler");
     }
@@ -492,4 +492,34 @@ fn read_only_spaces_let_agents_open_read_clone_and_close_but_not_act() {
             .as_array()
             .is_some_and(|tabs| !tabs.iter().any(|t| t["tab"] == json!(tab)))
     );
+}
+
+#[test]
+fn right_clicks_build_the_orbweave_menu_instead_of_following_links() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let tab = session.open(&pages.url("/menu"));
+    session.ok("snapshot", json!({ "tab": tab }));
+    let right_click = || session.ok("click", json!({ "tab": tab, "target": "text:Read the docs", "button": "right", "input": "native" }));
+    right_click();
+    let menu = eventually("the context menu event", || {
+        session.ok("events.read", json!({ "types": ["context_menu"] }))["events"].as_array().and_then(|list| list.last().cloned())
+    });
+    let items: Vec<&str> = menu["data"]["items"].as_array().map(|list| list.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    assert_eq!(items, ["Open Link in New Tab", "Copy Link Address", "Copy Link Text", "Inspect"], "{menu}");
+    assert_eq!(menu["data"]["shown"], json!(false), "hidden runs never draw a menu: {menu}");
+    std::thread::sleep(Duration::from_millis(500));
+    let url = session.ok("tabs.list", json!({}))["tabs"]
+        .as_array()
+        .and_then(|list| list.iter().find(|entry| entry["tab"] == json!(tab)).map(|entry| entry["url"].clone()))
+        .unwrap_or_default();
+    assert_eq!(url, json!(pages.url("/menu")), "a right click never follows the link");
+
+    session.ok("settings.set", json!({ "key": "general.system_context_menu", "value": true }));
+    std::thread::sleep(Duration::from_millis(300));
+    session.ok("snapshot", json!({ "tab": tab }));
+    right_click();
+    std::thread::sleep(Duration::from_millis(800));
+    let count = session.ok("events.read", json!({ "types": ["context_menu"] }))["events"].as_array().map_or(0, Vec::len);
+    assert_eq!(count, 1, "the system menu setting leaves right clicks to the engine");
 }

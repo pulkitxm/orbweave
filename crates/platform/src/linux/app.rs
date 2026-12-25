@@ -141,6 +141,10 @@ impl App {
         unsafe { g_main_loop_quit(self.main_loop) };
     }
 
+    pub fn popup_menu(&mut self, _webview: WebViewId, _menu: Menu) -> bool {
+        false
+    }
+
     pub fn set_menu(&mut self, menus: Vec<Menu>) {
         self.menus = menus;
         for parts in self.windows.values_mut() {

@@ -69,8 +69,8 @@ pub enum Native {
 
 fn button_code(name: &str) -> u8 {
     match name {
-        "right" => 1,
-        "middle" => 2,
+        "middle" => 1,
+        "right" => 2,
         _ => 0,
     }
 }
@@ -947,6 +947,13 @@ pub fn dismiss_overlays() -> Command {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_buttons_use_dom_button_numbers() {
+        assert_eq!(button_code("left"), 0);
+        assert_eq!(button_code("middle"), 1);
+        assert_eq!(button_code("right"), 2);
+    }
 
     #[test]
     fn chords_parse_into_keys_and_modifiers() {
