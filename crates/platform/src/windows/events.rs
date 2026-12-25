@@ -12,7 +12,8 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED, COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
     COREWEBVIEW2_SCRIPT_DIALOG_KIND, COREWEBVIEW2_SCRIPT_DIALOG_KIND_ALERT, COREWEBVIEW2_SCRIPT_DIALOG_KIND_BEFOREUNLOAD,
     COREWEBVIEW2_SCRIPT_DIALOG_KIND_CONFIRM, COREWEBVIEW2_WEB_ERROR_STATUS, COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED,
-    COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED, ICoreWebView2, ICoreWebView2_2, ICoreWebView2_4, ICoreWebView2_8,
+    COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED, COREWEBVIEW2_WEB_ERROR_STATUS_VALID_AUTHENTICATION_CREDENTIALS_REQUIRED,
+    COREWEBVIEW2_WEB_ERROR_STATUS_VALID_PROXY_AUTHENTICATION_REQUIRED, ICoreWebView2, ICoreWebView2_2, ICoreWebView2_4, ICoreWebView2_8,
     ICoreWebView2Controller, ICoreWebView2NavigationCompletedEventArgs, ICoreWebView2NavigationCompletedEventArgs2,
     ICoreWebView2NavigationStartingEventArgs, ICoreWebView2PermissionRequestedEventArgs, ICoreWebView2ScriptDialogOpeningEventArgs,
 };
@@ -143,9 +144,11 @@ fn completed(id: WebViewId, webview: &ICoreWebView2, args: &ICoreWebView2Navigat
     let stayed = requested.as_deref().is_some_and(|requested| requested != current);
     let aborted_response = status == COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED && ((200..300).contains(&http) || stayed);
     let canceled = status == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED;
+    let sign_in_pending = status == COREWEBVIEW2_WEB_ERROR_STATUS_VALID_AUTHENTICATION_CREDENTIALS_REQUIRED
+        || status == COREWEBVIEW2_WEB_ERROR_STATUS_VALID_PROXY_AUTHENTICATION_REQUIRED;
     let url = requested.unwrap_or(current);
     runtime::schedule(move |app| {
-        let quiet = app.navigation_settled(id, None) || canceled || aborted_response;
+        let quiet = app.navigation_settled(id, None) || canceled || aborted_response || sign_in_pending;
         if !quiet {
             app.emit_load_failed(id, url, error);
         }

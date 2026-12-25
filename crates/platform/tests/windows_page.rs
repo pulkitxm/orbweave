@@ -166,26 +166,6 @@ mod scenario {
         AuthAnswer::Credential { user: "ada".into(), password: password.into() }
     }
 
-    fn await_title(app: &mut App, expected: &'static str, started: Instant) {
-        let js = "return JSON.stringify([document.title, location.href, document.documentElement.outerHTML.slice(0, 400)]);";
-        app.eval(
-            page(),
-            World::Page,
-            js,
-            Box::new(move |app, result| {
-                let found = result.unwrap_or_default();
-                if found.contains(expected) {
-                    check(true, "the server's page is shown");
-                    return next(app);
-                }
-                if started.elapsed() > Duration::from_secs(8) {
-                    fail(&format!("expected {expected}, found {found}"));
-                }
-                later(app, Duration::from_millis(100), move |app| await_title(app, expected, started));
-            }),
-        );
-    }
-
     fn sign_in(app: &mut App, answers: Vec<AuthAnswer>) {
         with_state(|state| {
             state.challenges.clear();
@@ -234,9 +214,11 @@ mod scenario {
         match event {
             Event::Ready => setup(app),
             Event::LoadFinished { webview, .. } | Event::LoadFailed { webview, .. } => {
+                println!("event: {event:?}");
                 with_state(|state| *state.settled.entry(webview).or_default() += 1);
             }
             Event::Page(PageEvent::HttpAuth(challenge)) => {
+                println!("event: sign-in {}", challenge.failures);
                 let answer = with_state(|state| state.answers.pop_front()).unwrap_or_else(|| fail("an unexpected sign-in challenge"));
                 let id = challenge.id;
                 with_state(|state| state.challenges.push(challenge));
@@ -389,12 +371,12 @@ mod scenario {
             check(challenge.origin() == origin, &format!("challenge origin {}", challenge.origin()));
             check(challenge.realm == "Staff" && challenge.method == "basic", &format!("{challenge:?}"));
             check_failures(&[0]);
-            await_title(app, "Locked", Instant::now());
+            expect_eval(app, World::Page, "return document.title;", "Locked", "page without a credential");
         });
         step("a wrong password is reported and can be cancelled", |app| sign_in(app, vec![credential("wrong"), AuthAnswer::Cancel]));
         step("cancelling keeps the server's page", |app| {
             check_failures(&[0, 1]);
-            await_title(app, "Locked", Instant::now());
+            expect_eval(app, World::Page, "return document.title;", "Locked", "page after cancelling");
         });
         step("the right password signs in", |app| sign_in(app, vec![credential("correct")]));
         step("the signed-in page is shown", |app| {
