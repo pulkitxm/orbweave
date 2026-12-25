@@ -209,11 +209,33 @@ impl Browser {
         persist::schedule(self);
     }
 
+    fn bench_observe(&self, event: &Event) {
+        let (ev, webview) = match event {
+            Event::Ready => return crate::bench::mark("event_loop_ready"),
+            Event::NavigationCommitted { webview, .. } => ("nav_committed", *webview),
+            Event::LoadFinished { webview, .. } => ("nav_finished", *webview),
+            Event::LoadFailed { webview, .. } => ("nav_failed", *webview),
+            Event::ChromeMessage { webview, json } if json.contains("\"ready\"") => {
+                if self.windows.list.iter().any(|window| window.chrome == *webview) {
+                    crate::bench::mark("chrome_ready");
+                }
+                return;
+            }
+            _ => return,
+        };
+        if let Some(tab) = self.tabs.tab_of(webview) {
+            crate::bench::mark_with(ev, || serde_json::json!({ "tab": tab }));
+        }
+    }
+
     fn owned_by_agent(&self, webview: WebViewId) -> bool {
         self.tabs.tab_of(webview).and_then(|tab| self.state.find_tab(tab)).is_some_and(|(_, tab)| tab.background || tab.owner.is_some())
     }
 
     fn on_event(&mut self, app: &mut App, event: Event) {
+        if crate::bench::enabled() {
+            self.bench_observe(&event);
+        }
         match event {
             Event::Ready => self.start(app),
             Event::QuitRequested => self.quit(app),

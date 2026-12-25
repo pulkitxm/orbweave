@@ -34,6 +34,10 @@ Every OS uses the same layout under the data directory (`~/Library/Application S
 
 `ORBWEAVE_HIDDEN=1` or `--hidden` starts the browser for tests and automation: windows open offscreen behind other windows, nothing takes focus, the app never becomes active and stays out of the Dock (accessory activation policy on macOS). `ORBWEAVE_WATCH_PID=<pid>` makes the browser exit when that process dies, so a crashed test run never leaves a browser behind. Both are inherited by any browser that a CLI call starts.
 
+### Bench mode
+
+`--bench-log <path>` or `ORBWEAVE_BENCH_LOG=<path>` turns on bench mode for the browser role (`crates/orbweave/src/bench.rs`). The browser appends JSON Lines milestones to the file, each with `ev` and `t_ns` on the system monotonic clock (`CLOCK_UPTIME_RAW` on macOS, `CLOCK_MONOTONIC` on Linux, `QueryPerformanceCounter` on Windows), so the harness and the app share a time base: `process_start` (read from the OS), `main_entered`, `bench_config`, `event_loop_ready`, `window_created`, `chrome_ready`, `tab_created`, `nav_committed`, `nav_finished`, `nav_failed`, `tab_slept`, `tab_woken`, and `command_received` / `command_replied` with a `seq` for every dispatched command. In bench mode the updater, the update launch guard and backup schedules do not start (there is no telemetry). `ORBWEAVE_BENCH_TAB_SLEEP_AFTER_S=<seconds>` replaces the sleep timeout in minutes and checks every second. `--bench-exit-after <milestone>` (or `ORBWEAVE_BENCH_EXIT_AFTER`) exits right after that milestone. With bench mode off every mark is a single check of an unset `OnceLock`. The harness lives in `crates/bench` (`cargo run -p orbweave-bench --release -- <suite>`), see `docs/research/benchmarking-plan.md`.
+
 ## The browser process
 
 ### Main thread state machine

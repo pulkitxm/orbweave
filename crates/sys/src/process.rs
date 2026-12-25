@@ -46,6 +46,41 @@ pub fn alive(pid: u32) -> bool {
 }
 
 #[cfg(target_vendor = "apple")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BsdInfo {
+    pub pid: u32,
+    pub ppid: u32,
+    pub uid: u32,
+    pub comm: String,
+    pub start_us: u64,
+}
+
+#[cfg(target_vendor = "apple")]
+pub fn bsd_info(pid: u32) -> Option<BsdInfo> {
+    unsafe extern "C" {
+        fn proc_pidinfo(pid: i32, flavor: i32, arg: u64, buffer: *mut std::ffi::c_void, size: i32) -> i32;
+    }
+    const PROC_PIDTBSDINFO: i32 = 3;
+    const SIZE: usize = 136;
+    let mut buffer = [0u8; SIZE];
+    let pid = i32::try_from(pid).ok()?;
+    let written = unsafe { proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, buffer.as_mut_ptr().cast(), SIZE as i32) };
+    if written as usize != SIZE {
+        return None;
+    }
+    let u32_at = |offset: usize| u32::from_ne_bytes(buffer[offset..offset + 4].try_into().unwrap_or([0; 4]));
+    let u64_at = |offset: usize| u64::from_ne_bytes(buffer[offset..offset + 8].try_into().unwrap_or([0; 8]));
+    let comm = &buffer[48..64];
+    let comm = String::from_utf8_lossy(&comm[..comm.iter().position(|b| *b == 0).unwrap_or(comm.len())]).into_owned();
+    Some(BsdInfo { pid: u32_at(12), ppid: u32_at(16), uid: u32_at(20), comm, start_us: u64_at(120) * 1_000_000 + u64_at(128) })
+}
+
+#[cfg(target_vendor = "apple")]
+pub fn start_wall_us(pid: u32) -> Option<u64> {
+    bsd_info(pid).map(|info| info.start_us)
+}
+
+#[cfg(target_vendor = "apple")]
 pub fn os_version() -> Option<String> {
     unsafe extern "C" {
         fn sysctlbyname(
@@ -102,6 +137,15 @@ mod tests {
     fn own_process_is_alive_and_zero_is_not() {
         assert!(alive(current_pid()));
         assert!(!alive(0));
+    }
+
+    #[cfg(target_vendor = "apple")]
+    #[test]
+    fn bsd_info_describes_this_process() {
+        let info = bsd_info(current_pid()).expect("own process info");
+        assert_eq!(info.pid, current_pid());
+        assert!(info.ppid > 0);
+        assert!(info.start_us > 0 && info.start_us <= crate::time::now_us());
     }
 
     #[cfg(any(target_vendor = "apple", windows))]

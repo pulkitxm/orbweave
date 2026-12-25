@@ -168,6 +168,7 @@ fn add_window(browser: &mut Browser, app: &mut App, kind: WindowKind) -> WindowI
         ),
     };
     let window = app.create_window(WindowOptions { title: title.into(), frame, min_size });
+    crate::bench::mark_with("window_created", || serde_json::json!({ "main": kind == WindowKind::Main }));
     let (width, height) = app.window_size(window);
     let chrome = chrome_webview(app, window, width, height, &path);
     let content = match kind {

@@ -226,6 +226,7 @@ impl Browser {
         if (zoom - 1.0).abs() > f64::EPSILON {
             app.set_zoom(webview, zoom);
         }
+        crate::bench::mark_with("tab_created", || serde_json::json!({ "tab": tab }));
         browse::lifecycle::woke(self, tab);
         self.tabs.insert(
             tab.to_owned(),
