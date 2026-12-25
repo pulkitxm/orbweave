@@ -4,7 +4,9 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::NSEventModifierFlags;
-use objc2_foundation::{NSError, NSHTTPURLResponse, NSObject, NSString, NSURLErrorCancelled, ns_string};
+use objc2_foundation::{
+    NSError, NSHTTPURLResponse, NSMutableCopying, NSMutableURLRequest, NSObject, NSString, NSURL, NSURLErrorCancelled, ns_string,
+};
 use objc2_web_kit::{
     WKDownload, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
     WKNavigationResponsePolicy, WKNavigationType, WKWebView, WKWebpagePreferences,
@@ -38,12 +40,17 @@ define_class!(
         #[unsafe(method(webView:decidePolicyForNavigationAction:preferences:decisionHandler:))]
         fn decide_action(
             &self,
-            _web_view: &WKWebView,
+            web_view: &WKWebView,
             action: &WKNavigationAction,
             preferences: &WKWebpagePreferences,
             decision: &block2::DynBlock<dyn Fn(WKNavigationActionPolicy, NonNull<WKWebpagePreferences>)>,
         ) {
             super::env::webpage_preferences(self.ivars().webview, preferences);
+            if let Some(clean) = cleaned_request(action) {
+                decision.call((WKNavigationActionPolicy::Cancel, NonNull::from(preferences)));
+                unsafe { web_view.loadRequest(&clean) };
+                return;
+            }
             decision.call((self.action_policy(action), NonNull::from(preferences)));
         }
 
@@ -114,6 +121,26 @@ fn is_attachment(response: &WKNavigationResponse) -> bool {
         .ok()
         .and_then(|http| http.valueForHTTPHeaderField(ns_string!("Content-Disposition")))
         .is_some_and(|disposition| is_attachment_disposition(&disposition.to_string()))
+}
+
+fn cleaned_request(action: &WKNavigationAction) -> Option<Retained<NSMutableURLRequest>> {
+    if !crate::link_cleaning() {
+        return None;
+    }
+    let main_frame = unsafe { action.targetFrame() }.is_some_and(|frame| unsafe { frame.isMainFrame() });
+    let kind = unsafe { action.navigationType() };
+    if !main_frame || kind == WKNavigationType::BackForward || kind == WKNavigationType::Reload {
+        return None;
+    }
+    let request = unsafe { action.request() };
+    if request.HTTPMethod().is_some_and(|method| !method.to_string().eq_ignore_ascii_case("GET")) {
+        return None;
+    }
+    let clean = crate::clean_url(&action_url(action))?;
+    let address = NSURL::URLWithString(&NSString::from_str(&clean))?;
+    let copy = request.mutableCopy();
+    copy.setURL(Some(&address));
+    Some(copy)
 }
 
 fn current_url(web_view: &WKWebView) -> String {

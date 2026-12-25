@@ -122,7 +122,11 @@ pub struct Browser {
 
 pub fn command(data_dir: &Path) -> Command {
     let mut command = Command::new(BINARY);
-    command.env("ORBWEAVE_DATA_DIR", data_dir).env("ORBWEAVE_HIDDEN", "1").env("ORBWEAVE_WATCH_PID", std::process::id().to_string());
+    command
+        .env("ORBWEAVE_DATA_DIR", data_dir)
+        .env("ORBWEAVE_HIDDEN", "1")
+        .env("ORBWEAVE_FILTER_DOWNLOADS", "off")
+        .env("ORBWEAVE_WATCH_PID", std::process::id().to_string());
     for key in AGENT_MARKERS {
         command.env_remove(key);
     }
