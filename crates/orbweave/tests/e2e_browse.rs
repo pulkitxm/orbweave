@@ -377,6 +377,37 @@ fn a_dialog_in_a_users_tab_answers_page_tools_at_once() {
 }
 
 #[test]
+fn a_dialog_that_holds_up_a_load_ends_the_wait() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let url = pages.url("/early-alert");
+    let answered = |tab: &str| {
+        session.ok("permission.respond", json!({ "allow": true }));
+        eventually("the page to finish after the answer", || {
+            session.call("evaluate", json!({ "tab": tab, "js": "document.title" })).ok().filter(|value| value["value"] == json!("answered"))
+        });
+    };
+
+    let opened = session.ok("tab.open", json!({ "url": url, "background": false, "timeout": 60000 }));
+    assert_eq!(opened["dialog"], json!("alert \"hold on\""), "{opened}");
+    let tab = opened["tab"].as_str().expect("tab id").to_owned();
+    answered(&tab);
+
+    let moved = session.ok("navigate", json!({ "tab": tab, "url": url, "timeout": 60000 }));
+    assert_eq!(moved["dialog"], json!("alert \"hold on\""), "{moved}");
+    answered(&tab);
+
+    session.open(&pages.url("/page/front"));
+    assert_eq!(session.ok("tab.sleep", json!({ "tab": tab }))["state"], json!("asleep"));
+    let woken = session.fails("evaluate", json!({ "tab": tab, "js": "document.title" }));
+    assert_eq!(woken["code"], json!("dialog_open"), "{woken}");
+    answered(&tab);
+
+    let plain = session.ok("navigate", json!({ "tab": tab, "url": pages.url("/page/plain") }));
+    assert!(plain.get("dialog").is_none(), "{plain}");
+}
+
+#[test]
 fn boosts_follow_their_switch_across_reloads() {
     let pages = Pages::start();
     let session = Session::launch();

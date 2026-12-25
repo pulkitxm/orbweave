@@ -102,9 +102,7 @@ fn run_body(browser: &mut Browser, app: &mut App, tab: &str, world: World, body:
     let Some(webview) = browser.tabs.webview(tab) else {
         return done(browser, app, Err(Failure::Command(CommandError::not_found(format!("{tab} has no live page")).with_hint("tab_open"))));
     };
-    browser.page.next_call += 1;
-    let id = browser.page.next_call;
-    browser.page.calls.insert(id, PendingCall { tab: tab.to_owned(), done });
+    let id = hold(browser, tab, done);
     let tab = tab.to_owned();
     let retry_body = body.clone();
     app.eval(
@@ -146,6 +144,19 @@ fn run_body(browser: &mut Browser, app: &mut App, tab: &str, world: World, body:
 fn retryable(error: &EngineError) -> bool {
     error.code == EngineCode::NotReady
         || (error.code == EngineCode::Bridge && (error.message.contains("unsupported type") || error.message.contains("JavaScript")))
+}
+
+pub fn hold(browser: &mut Browser, tab: &str, done: Then<Value>) -> u64 {
+    browser.page.next_call += 1;
+    let id = browser.page.next_call;
+    browser.page.calls.insert(id, PendingCall { tab: tab.to_owned(), done });
+    id
+}
+
+pub fn release(browser: &mut Browser, app: &mut App, id: u64, result: Result<Value, Failure>) {
+    if let Some(call) = browser.page.calls.remove(&id) {
+        (call.done)(browser, app, result);
+    }
 }
 
 pub fn fail_calls(browser: &mut Browser, app: &mut App, tab: &str, error: &CommandError) {
