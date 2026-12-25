@@ -38,6 +38,17 @@ fn run(output: std::io::Result<std::process::Output>) -> Run {
     }
 }
 
+fn spawn(data: &Path, home: &Path, args: &[&str]) -> Child {
+    command(data)
+        .env("HOME", home)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .unwrap_or_else(|error| panic!("cannot start {BINARY}: {error}"))
+}
+
 fn clean_tty(text: &str) -> String {
     text.replace("^D", "").replace(['\r', '\u{8}'], "")
 }
@@ -48,23 +59,34 @@ impl Instance {
     }
 
     pub fn launch_with(args: &[&str], settings: Option<Value>) -> Instance {
+        Instance::launch_seeded(args, settings, None)
+    }
+
+    pub fn launch_seeded(args: &[&str], settings: Option<Value>, state: Option<Value>) -> Instance {
         let guard = LAUNCHES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let data = TempDir::new("surfaces");
         let home = TempDir::new("surfaces-home");
         if let Some(settings) = settings {
             std::fs::write(data.path().join("settings.json"), settings.to_string()).expect("write settings.json");
         }
-        let child = command(data.path())
-            .env("HOME", home.path())
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .unwrap_or_else(|error| panic!("cannot start {BINARY}: {error}"));
+        if let Some(state) = state {
+            std::fs::write(data.path().join("state.json"), state.to_string()).expect("write state.json");
+        }
+        let child = spawn(data.path(), home.path(), args);
         let mut instance = Instance { child: Some(child), data, home, _guard: guard };
         instance.wait_ready();
         instance
+    }
+
+    pub fn restart(&mut self) {
+        self.stop();
+        let started = Instant::now();
+        while self.endpoint().is_some() {
+            assert!(started.elapsed() < WAIT, "the old endpoint stayed live");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        self.child = Some(spawn(self.data.path(), self.home.path(), &[]));
+        self.wait_ready();
     }
 
     pub fn data_dir(&self) -> &Path {

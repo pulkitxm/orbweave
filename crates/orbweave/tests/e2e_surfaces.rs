@@ -481,3 +481,164 @@ fn a_remote_listener_needs_its_own_token_and_is_read_only_by_default() {
     let listed: Value = serde_json::from_slice(&over_cli.stdout).unwrap();
     assert!(listed["tabs"].is_array(), "{listed}");
 }
+
+fn seeded_spaces() -> Value {
+    let mut state = orbweave_core::State::default();
+    let bank = state.add_space("Bank", "b");
+    state.space_mut(&bank).expect("bank").policy.agent_access = Some(orbweave_core::AgentAccess::Off);
+    let notes = state.add_space("Notes", "n");
+    state.space_mut(&notes).expect("notes").policy.agent_access = Some(orbweave_core::AgentAccess::ReadOnly);
+    serde_json::to_value(&state).expect("state json")
+}
+
+#[test]
+fn off_spaces_hide_their_tabs_and_user_tabs_need_more_access() {
+    let pages = Pages::start();
+    let browser = Instance::launch_seeded(&[], None, Some(seeded_spaces()));
+    let open = |space: &str, page: &str| tab_of(&browser.human_json(&["tab", "open", &pages.url(page), "--space", space]));
+    let banking = open("Bank", "/page/bank");
+    let note = open("Notes", "/page/notes");
+    let mine = open("Personal", "/page/mine");
+    let hidden = browser.agent("alpha", &["handoff", "--tab", &banking, "--timeout", "1000"]);
+    assert_eq!(hidden.status, Some(4), "{}", hidden.stderr);
+    assert!(hidden.stderr.starts_with("denied_by_policy: agent access is off"), "{}", hidden.stderr);
+    let read_only = browser.agent("alpha", &["ask", "Which note?", "--tab", &note, "--timeout", "1000"]);
+    assert_eq!(read_only.status, Some(4), "{}", read_only.stderr);
+    assert!(read_only.stderr.contains("one of the user's tabs"), "{}", read_only.stderr);
+    let claimed = browser.agent("alpha", &["tab", "claim", &mine]);
+    assert!(claimed.stderr.starts_with("approval_required: "), "claiming a user tab needs the user: {}", claimed.stderr);
+    browser.eventually("events for the user's bank tab", || {
+        let read = browser.human_json(&["events", "read", "--tabs", &banking]);
+        read["events"].as_array().is_some_and(|events| !events.is_empty()).then_some(())
+    });
+    browser.eventually("events for the user's own tab", || {
+        let read = browser.agent_json("alpha", &["events", "read", "--tabs", &mine]);
+        read["events"].as_array().is_some_and(|events| !events.is_empty()).then_some(())
+    });
+    let all = browser.agent_json("alpha", &["events", "read", "--limit", "1000"]);
+    let leaked: Vec<&Value> = all["events"].as_array().unwrap().iter().filter(|event| event["data"]["tab"] == banking.as_str()).collect();
+    assert!(leaked.is_empty(), "events from an off Space reached an agent: {leaked:?}");
+}
+
+#[test]
+fn http_streams_results_websocket_carries_calls_and_events_and_agents_cannot_open_user_tabs() {
+    let pages = Pages::start();
+    let browser = Instance::launch();
+    let addr = browser.http();
+    let token = browser.token();
+    let streamed = send(
+        addr,
+        &ClientRequest::post("/api/v1/commands/capabilities").bearer(&token).header("Accept", "text/event-stream").json(&json!({})),
+    );
+    assert_eq!(streamed.status, 200);
+    let text = streamed.text();
+    assert!(text.contains("event: progress") && text.contains("event: result") && text.contains("\"orbweave\""), "{text}");
+    assert_eq!(send(addr, &ClientRequest::get("/api/v1/files/f1").bearer(&token)).status, 404);
+    assert_eq!(send(addr, &ClientRequest::get("/api/v1/files/f1")).status, 401);
+    let open = json!({ "jsonrpc": "2.0", "id": 9, "method": "orbweave/open", "params": { "urls": [pages.url("/page/sneaky")] } });
+    let over_http =
+        send(addr, &ClientRequest::post("/mcp").bearer(&token).header("Accept", "application/json, text/event-stream").json(&open));
+    assert!(over_http.text().contains("-32601"), "{}", over_http.text());
+    let mut mcp = browser.mcp(&[]);
+    let over_socket = mcp.request(9, "orbweave/open", open["params"].clone());
+    assert_eq!(over_socket["error"]["code"], -32601, "{over_socket}");
+    let listed = browser.human_json(&["tabs", "list"]);
+    assert!(!listed.to_string().contains("/page/sneaky"), "{listed}");
+    let auth = format!("Bearer {token}");
+    let mut socket =
+        orbweave_net::client::connect_websocket(addr, "/ws", &[("Authorization", auth.as_str()), ("X-Orbweave-Agent", "ws-e2e")])
+            .unwrap_or_else(|error| panic!("websocket: {error:?}"));
+    socket.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+    let subscribe = json!({ "jsonrpc": "2.0", "id": 1, "method": "events/subscribe", "params": { "types": ["tab_created"] } });
+    socket.send_text(&subscribe.to_string()).unwrap();
+    let subscribed = ws_next(&mut socket);
+    assert_eq!(subscribed["result"]["subscribed"], true, "{subscribed}");
+    let invoke = json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "orbweave/invoke",
+        "params": { "command": "tab_open", "params": { "url": pages.url("/page/ws") } }
+    });
+    socket.send_text(&invoke.to_string()).unwrap();
+    let mut result = None;
+    let mut created = None;
+    while result.is_none() || created.is_none() {
+        let message = ws_next(&mut socket);
+        if message["id"] == 2 {
+            result = Some(message);
+        } else if message["method"] == "orbweave/event" {
+            created = Some(message);
+        }
+    }
+    let tab = tab_of(&result.unwrap()["result"]);
+    let created = created.unwrap();
+    assert_eq!((created["params"]["type"].as_str(), created["params"]["tab"].as_str()), (Some("tab_created"), Some(tab.as_str())));
+    let listed = browser.human_json(&["agents", "list"]);
+    let owner = listed["agents"].as_array().unwrap().iter().find(|entry| entry["id"].as_str().is_some_and(|id| id.starts_with("ws-e2e")));
+    assert_eq!(owner.map(|entry| entry["tabs"].clone()), Some(json!([tab])), "{listed}");
+    let denied = json!({ "jsonrpc": "2.0", "id": 3, "method": "orbweave/invoke", "params": { "command": "agents_stop", "params": { "all": true } } });
+    socket.send_text(&denied.to_string()).unwrap();
+    let refused = ws_next(&mut socket);
+    assert!(refused.get("error").is_some() && refused.get("result").is_none(), "{refused}");
+}
+
+fn ws_next(socket: &mut orbweave_net::ws::WebSocket) -> Value {
+    match socket.recv().expect("websocket message") {
+        orbweave_net::ws::Message::Text(text) => serde_json::from_str(&text).expect("json"),
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
+#[test]
+fn handoffs_finish_when_text_appears_and_waits_end_on_the_kill_switch() {
+    let pages = Pages::start();
+    let browser = Instance::launch();
+    let tab = tab_of(&browser.agent_json("alpha", &["tab", "open", &pages.url("/login")]));
+    let handed = browser.agent_json("alpha", &["handoff", "--reason", "login", "--until", "text:\"Dashboard\"", "--timeout", "30000"]);
+    assert_eq!((handed["status"].as_str(), handed["tab"].as_str()), (Some("completed"), Some(tab.as_str())), "{handed}");
+    let bad = browser.agent("alpha", &["handoff", "--until", "role:button", "--timeout", "1000"]);
+    assert_eq!(bad.status, Some(2), "{}", bad.stderr);
+    std::thread::scope(|scope| {
+        let waiting = scope.spawn(|| browser.agent("beta", &["events", "wait", "--types", "watcher_fired", "--timeout", "60000"]));
+        std::thread::sleep(Duration::from_millis(800));
+        browser.human_json(&["agents", "stop", "--all"]);
+        let ended = waiting.join().expect("waiter");
+        assert_eq!(ended.status, Some(4), "{}", ended.stderr);
+        assert!(ended.stderr.starts_with("killed_by_user: "), "{}", ended.stderr);
+    });
+    browser.human_json(&["agents", "resume"]);
+    let since = browser.agent_json("alpha", &["events", "read", "--since", "c1", "--types", "kill_switch,resumed"]);
+    let kinds: Vec<&str> = since["events"].as_array().unwrap().iter().filter_map(|event| event["kind"].as_str()).collect();
+    assert!(kinds.contains(&"kill_switch") && kinds.contains(&"resumed"), "{since}");
+}
+
+#[test]
+fn named_instances_keep_their_own_run_files() {
+    let browser = Instance::launch();
+    let other = browser.command().args(["--instance", "work", "tabs", "list", "--no-launch"]).output().unwrap();
+    assert_eq!(other.status.code(), Some(3), "{}", String::from_utf8_lossy(&other.stderr));
+    let bad = browser.command().args(["--instance", "../up", "tabs", "list", "--no-launch"]).output().unwrap();
+    assert_eq!(bad.status.code(), Some(2), "{}", String::from_utf8_lossy(&bad.stderr));
+    assert!(browser.cli(&["tabs", "list"]).ok());
+}
+
+#[test]
+fn the_mcp_bridge_reconnects_after_the_browser_restarts() {
+    let mut browser = Instance::launch();
+    let mut mcp = browser.mcp(&[]);
+    let init = mcp.request(
+        1,
+        "initialize",
+        json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "restart-e2e", "version": "1" } }),
+    );
+    assert!(init["result"]["serverInfo"].is_object(), "{init}");
+    mcp.notify("notifications/initialized");
+    let before = mcp.request(2, "tools/call", json!({ "name": "tools_enable", "arguments": { "packs": ["multiagent"] } }));
+    assert_eq!(before["result"]["isError"], false, "{before}");
+    browser.restart();
+    std::thread::sleep(Duration::from_millis(500));
+    let after = mcp.request(3, "tools/call", json!({ "name": "tools_enable", "arguments": { "packs": ["watchers"] } }));
+    assert_eq!(after["result"]["isError"], false, "{after}");
+    let tools = mcp.request(4, "tools/list", json!({}));
+    assert!(names(&tools["result"]["tools"]).contains(&"events_read".to_owned()), "{tools}");
+}
