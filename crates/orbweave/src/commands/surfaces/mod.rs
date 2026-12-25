@@ -199,5 +199,7 @@ pub fn chrome_agents(browser: &Browser) -> Value {
 }
 
 pub fn chrome_prompts(browser: &Browser) -> Value {
-    Value::Array(human::chrome_prompts(browser))
+    let mut prompts = crate::commands::browse::prompts::json(&browser.browse.prompts);
+    prompts.extend(human::chrome_prompts(browser));
+    Value::Array(prompts)
 }

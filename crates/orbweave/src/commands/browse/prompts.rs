@@ -62,26 +62,22 @@ pub fn origin_of(url: &str) -> String {
     }
 }
 
-pub fn json(browser: &Browser) -> Value {
-    Value::Array(
-        browser
-            .browse
-            .prompts
-            .open
-            .iter()
-            .map(|prompt| {
-                json!({
-                    "id": prompt.id,
-                    "tab": prompt.tab,
-                    "kind": prompt.kind,
-                    "origin": prompt.origin,
-                    "message": prompt.message,
-                    "default": prompt.default,
-                    "label": if prompt.kind == "permission" { permission_label(&prompt.message) } else { String::new() },
-                })
+pub fn json(prompts: &Prompts) -> Vec<Value> {
+    prompts
+        .open
+        .iter()
+        .map(|prompt| {
+            json!({
+                "id": prompt.id,
+                "tab": prompt.tab,
+                "kind": prompt.kind,
+                "origin": prompt.origin,
+                "message": prompt.message,
+                "default": prompt.default,
+                "label": if prompt.kind == "permission" { permission_label(&prompt.message) } else { String::new() },
             })
-            .collect(),
-    )
+        })
+        .collect()
 }
 
 fn tab_of(browser: &Browser, webview: WebViewId) -> Option<String> {
@@ -262,6 +258,28 @@ mod tests {
         assert_eq!(*seen.borrow(), Some(Some("Ada".into())));
         settle(dialog_prompt("alert", None, seen.clone()), false, None);
         assert_eq!(*seen.borrow(), Some(Some(String::new())));
+    }
+
+    #[test]
+    fn open_prompts_are_listed_for_the_chrome() {
+        let seen = Rc::new(RefCell::new(None));
+        let mut prompts = Prompts::default();
+        prompts.open.push(dialog_prompt("confirm", None, seen));
+        prompts.open.push(Prompt {
+            id: "p2".into(),
+            tab: "t1".into(),
+            kind: "permission".into(),
+            origin: "https://a.test".into(),
+            message: "camera".into(),
+            default: None,
+            answer: Answer::Permission(Box::new(|_| {})),
+        });
+        let listed = json(&prompts);
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0]["kind"], "confirm");
+        assert_eq!(listed[0]["label"], "");
+        assert_eq!(listed[1]["kind"], "permission");
+        assert_eq!(listed[1]["label"], "Allow camera");
     }
 
     #[test]
