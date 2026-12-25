@@ -3,8 +3,8 @@ use std::collections::HashMap;
 
 use webview2_com::GetProcessExtendedInfosCompletedHandler;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    ICoreWebView2, ICoreWebView2_2, ICoreWebView2_20, ICoreWebView2Environment13, ICoreWebView2FrameInfo2,
-    ICoreWebView2ProcessExtendedInfo, ICoreWebView2ProcessExtendedInfoCollection,
+    COREWEBVIEW2_PROCESS_KIND, COREWEBVIEW2_PROCESS_KIND_RENDERER, ICoreWebView2, ICoreWebView2_2, ICoreWebView2_20,
+    ICoreWebView2Environment13, ICoreWebView2FrameInfo2, ICoreWebView2ProcessExtendedInfo, ICoreWebView2ProcessExtendedInfoCollection,
 };
 use windows::Win32::Foundation::{FILETIME, HANDLE, STILL_ACTIVE};
 use windows::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX};
@@ -22,17 +22,27 @@ thread_local! {
 
 fn frame_process(info: &ICoreWebView2ProcessExtendedInfo) -> WinResult<FrameProcess> {
     let mut pid = 0i32;
+    let mut kind = COREWEBVIEW2_PROCESS_KIND::default();
     let mut frames = Vec::new();
     unsafe {
-        info.ProcessInfo()?.ProcessId(&mut pid)?;
-        let frame = info.AssociatedFrameInfos()?.GetIterator()?;
-        let mut more = BOOL::default();
-        frame.HasCurrent(&mut more)?;
-        while more.as_bool() {
-            let mut id = 0u32;
-            frame.GetCurrent()?.cast::<ICoreWebView2FrameInfo2>()?.FrameId(&mut id)?;
-            frames.push(id);
-            frame.MoveNext(&mut more)?;
+        let process = info.ProcessInfo()?;
+        process.ProcessId(&mut pid)?;
+        process.Kind(&mut kind)?;
+        if kind == COREWEBVIEW2_PROCESS_KIND_RENDERER {
+            let collection = info.AssociatedFrameInfos()?;
+            let iterator = collection.GetIterator()?;
+            let mut present = BOOL::default();
+            iterator.HasCurrent(&mut present)?;
+            while present.as_bool() {
+                let mut id = 0u32;
+                iterator.GetCurrent()?.cast::<ICoreWebView2FrameInfo2>()?.FrameId(&mut id)?;
+                frames.push(id);
+                let mut moved = BOOL::default();
+                iterator.MoveNext(&mut moved)?;
+                iterator.HasCurrent(&mut present)?;
+            }
+            drop(iterator);
+            drop(collection);
         }
     }
     Ok(FrameProcess { pid: pid.cast_unsigned(), frames })
