@@ -23,6 +23,7 @@ mod scenario {
     const HOST_SIZE: (f64, f64) = (800.0, 600.0);
     const WATCHDOG: Duration = Duration::from_secs(180);
     const WAIT_LIMIT: Duration = Duration::from_secs(20);
+    const COLD_START_LIMIT: Duration = Duration::from_secs(60);
     const POLL: Duration = Duration::from_millis(50);
     const COOKIE_STORE: Store = Store::Persistent(*b"orbweave-test-01");
     const PROBE_STORE: Store = Store::Persistent(*b"orbweave-probe-1");
@@ -156,16 +157,16 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
     }
 
     fn wait_until(app: &mut App, label: &'static str, condition: impl Fn(&App) -> bool + 'static) {
-        poll(app, label, Instant::now(), condition);
+        poll(app, label, Instant::now() + WAIT_LIMIT, condition);
     }
 
-    fn poll(app: &mut App, label: &'static str, started: Instant, condition: impl Fn(&App) -> bool + 'static) {
+    fn poll(app: &mut App, label: &'static str, deadline: Instant, condition: impl Fn(&App) -> bool + 'static) {
         if condition(app) {
             next(app);
-        } else if started.elapsed() > WAIT_LIMIT {
+        } else if Instant::now() > deadline {
             fail(&format!("timed out waiting for {label}"));
         } else {
-            later(app, POLL, move |app| poll(app, label, started, condition));
+            later(app, POLL, move |app| poll(app, label, deadline, condition));
         }
     }
 
@@ -327,7 +328,7 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
     fn queue_steps() {
         step("chrome loads from orbweave:// and posts ready", |app| {
             let chrome = id(|state| state.chrome);
-            wait_until(app, "chrome ready", move |_| {
+            poll(app, "chrome ready", Instant::now() + COLD_START_LIMIT, move |_| {
                 loads(chrome) > 0 && STATE.with_borrow(|state| state.chrome_messages.iter().any(|json| json.contains("\"ready\"")))
             });
         });
