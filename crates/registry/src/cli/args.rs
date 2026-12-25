@@ -19,7 +19,10 @@ pub fn wants_help(words: &[&str]) -> bool {
     words.iter().take_while(|word| **word != "--").any(|word| matches!(*word, "-h" | "--help"))
 }
 
+pub const FLAG_ALIASES: &[(&str, &str)] = &[("bg", "background"), ("no-bg", "no-background")];
+
 pub fn lookup<'a>(spec: &'a CommandSpec, name: &str) -> Option<(&'a Field, bool)> {
+    let name = FLAG_ALIASES.iter().find(|(alias, _)| *alias == name).map_or(name, |(_, full)| *full);
     let exact = spec.params.iter().find(|field| flag_name(field.name) == name || field.name == name);
     if let Some(field) = exact {
         return Some((field, false));
@@ -284,6 +287,13 @@ mod tests {
             run(&["tab", "screenshot", "t_1", "--full-page=maybe"]).unwrap_err(),
             "--full-page expects true or false, got \"maybe\""
         );
+    }
+
+    #[test]
+    fn bg_is_short_for_background() {
+        assert_eq!(run(&["tab", "open", "https://a.test", "--bg"]).unwrap()["background"], json!(true));
+        assert_eq!(run(&["tab", "open", "https://a.test", "--no-bg"]).unwrap()["background"], json!(false));
+        assert!(run(&["tab", "screenshot", "t_1", "--bg"]).unwrap_err().contains("--bg"));
     }
 
     #[test]
