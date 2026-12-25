@@ -21,6 +21,23 @@ const COMPILE_TIMEOUT: Duration = Duration::from_secs(30);
 thread_local! {
     static COMPILED: RefCell<HashMap<String, Retained<AnyObject>>> = RefCell::new(HashMap::new());
     static STORE: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
+    static GENERATIONS: RefCell<HashMap<usize, u64>> = RefCell::new(HashMap::new());
+}
+
+fn controller_key(controller: &WKUserContentController) -> usize {
+    std::ptr::from_ref(controller) as usize
+}
+
+fn next_generation(controller: &WKUserContentController) -> u64 {
+    GENERATIONS.with_borrow_mut(|generations| {
+        let generation = generations.entry(controller_key(controller)).or_insert(0);
+        *generation += 1;
+        *generation
+    })
+}
+
+fn is_latest(controller: &WKUserContentController, generation: u64) -> bool {
+    GENERATIONS.with_borrow(|generations| generations.get(&controller_key(controller)) == Some(&generation))
 }
 
 fn rule_store() -> Option<Retained<AnyObject>> {
@@ -52,6 +69,7 @@ fn install(controller: &WKUserContentController, ids: &[String]) {
 
 pub(crate) fn apply(mtm: MainThreadMarker, controller: Retained<WKUserContentController>, lists: Vec<(String, String)>, reply: Reply<()>) {
     let pending = Pending::new(mtm, reply, COMPILE_TIMEOUT);
+    let generation = next_generation(&controller);
     let ids: Vec<String> = lists.iter().map(|(id, _)| id.clone()).collect();
     let missing: Vec<(String, String)> =
         COMPILED.with_borrow(|compiled| lists.into_iter().filter(|(id, _)| !compiled.contains_key(id)).collect());
@@ -87,7 +105,9 @@ pub(crate) fn apply(mtm: MainThreadMarker, controller: Retained<WKUserContentCon
             }
             remaining.set(remaining.get().saturating_sub(1));
             if remaining.get() == 0 {
-                install(&controller, &ids);
+                if is_latest(&controller, generation) {
+                    install(&controller, &ids);
+                }
                 match failure.borrow_mut().take() {
                     Some(message) => pending.settle(Err(message)),
                     None => pending.settle(Ok(())),

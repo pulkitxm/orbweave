@@ -163,6 +163,7 @@ unsafe extern "C" {
     pub fn CVPixelBufferGetBaseAddress(buffer: CVPixelBufferRef) -> *mut c_void;
     pub fn CVPixelBufferGetBytesPerRow(buffer: CVPixelBufferRef) -> usize;
     pub fn CVPixelBufferRelease(buffer: CVPixelBufferRef);
+    pub fn CVPixelBufferRetain(buffer: CVPixelBufferRef) -> CVPixelBufferRef;
 }
 
 #[link(name = "CoreMedia", kind = "framework")]

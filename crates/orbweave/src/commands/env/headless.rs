@@ -41,16 +41,39 @@ fn display(mode: &str) -> Display {
     start_xvfb()
 }
 
+#[cfg(target_os = "linux")]
+unsafe extern "C" {
+    fn prctl(option: std::ffi::c_int, ...) -> std::ffi::c_int;
+}
+
+#[cfg(target_os = "linux")]
+fn die_with_parent(command: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt;
+    const PR_SET_PDEATHSIG: std::ffi::c_int = 1;
+    const SIGTERM: std::ffi::c_ulong = 15;
+    unsafe {
+        command.pre_exec(|| {
+            prctl(PR_SET_PDEATHSIG, SIGTERM, 0 as std::ffi::c_ulong, 0 as std::ffi::c_ulong, 0 as std::ffi::c_ulong);
+            Ok(())
+        });
+    }
+}
+
+#[cfg(all(unix, not(target_os = "macos"), not(target_os = "linux")))]
+fn die_with_parent(_command: &mut std::process::Command) {}
+
 #[cfg(all(unix, not(target_os = "macos")))]
 fn start_xvfb() -> Display {
     use std::io::{BufRead, BufReader};
     use std::process::{Command, Stdio};
-    let child = Command::new("Xvfb")
+    let mut command = Command::new("Xvfb");
+    command
         .args(["-displayfd", "1", "-screen", "0", "1920x1080x24", "-nolisten", "tcp", "-terminate"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn();
+        .stderr(Stdio::null());
+    die_with_parent(&mut command);
+    let child = command.spawn();
     let mut child = match child {
         Ok(child) => child,
         Err(error) => return Display::Missing(format!("Xvfb could not start: {error}; install xvfb or run under xvfb-run")),

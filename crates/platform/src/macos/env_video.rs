@@ -25,6 +25,7 @@ const FINISH_TIMEOUT: Duration = Duration::from_secs(120);
 const FINISH_POLL: Duration = Duration::from_millis(40);
 const HASH_STRIDE: usize = 61;
 const WRITER_FAILED: isize = 3;
+const LOCK_READ_ONLY: u64 = 1;
 
 struct Image(CGImageRef);
 
@@ -33,6 +34,49 @@ impl Drop for Image {
         if !self.0.is_null() {
             unsafe { CGImageRelease(self.0) };
         }
+    }
+}
+
+struct PixelBuffer(CVPixelBufferRef);
+
+impl PixelBuffer {
+    fn keep(buffer: CVPixelBufferRef) -> Option<PixelBuffer> {
+        if buffer.is_null() {
+            return None;
+        }
+        Some(PixelBuffer(unsafe { CVPixelBufferRetain(buffer) }))
+    }
+
+    fn write_jpeg(&self, width: usize, height: usize, path: &Path) -> bool {
+        unsafe {
+            if CVPixelBufferLockBaseAddress(self.0, LOCK_READ_ONLY) != 0 {
+                return false;
+            }
+            let base = CVPixelBufferGetBaseAddress(self.0);
+            let row = CVPixelBufferGetBytesPerRow(self.0);
+            let space = CGColorSpaceCreateDeviceRGB();
+            let context = if base.is_null() {
+                std::ptr::null_mut()
+            } else {
+                CGBitmapContextCreate(base, width, height, 8, row, space, BITMAP_PREMULTIPLIED_FIRST_LITTLE)
+            };
+            CGColorSpaceRelease(space);
+            let mut written = false;
+            if !context.is_null() {
+                let image = Image(CGBitmapContextCreateImage(context));
+                written = !image.0.is_null() && write_image(image.0, path, "public.jpeg", Some(0.8));
+                drop(image);
+                CGContextRelease(context);
+            }
+            CVPixelBufferUnlockBaseAddress(self.0, LOCK_READ_ONLY);
+            written
+        }
+    }
+}
+
+impl Drop for PixelBuffer {
+    fn drop(&mut self) {
+        unsafe { CVPixelBufferRelease(self.0) };
     }
 }
 
@@ -54,7 +98,9 @@ struct Recorder {
     last_hash: Option<u64>,
     last_pts: Option<u64>,
     last_image: Option<Image>,
-    busy: bool,
+    last_buffer: Option<PixelBuffer>,
+    busy: Option<u64>,
+    shots: u64,
 }
 
 thread_local! {
@@ -151,7 +197,9 @@ pub(crate) fn start(options: RecorderOptions) -> Result<u32, String> {
         last_hash: None,
         last_pts: None,
         last_image: None,
-        busy: false,
+        last_buffer: None,
+        busy: None,
+        shots: 0,
     };
     RECORDERS.with_borrow_mut(|recorders| recorders.insert(id, recorder));
     Ok(id)
@@ -221,7 +269,6 @@ enum Captured {
 fn capture(id: u32, page: CGImageRef, overlay: &Overlay, pts_ms: u64, skip_unchanged: bool) -> Result<Captured, String> {
     RECORDERS.with_borrow_mut(|recorders| {
         let recorder = recorders.get_mut(&id).ok_or("the recording is not running")?;
-        recorder.busy = false;
         let pts = match recorder.last_pts {
             Some(last) if pts_ms <= last => last + 1,
             _ => pts_ms,
@@ -245,31 +292,31 @@ fn capture(id: u32, page: CGImageRef, overlay: &Overlay, pts_ms: u64, skip_uncha
                     if status != 0 || buffer.is_null() {
                         return Err(format!("no pixel buffer for the frame ({status})"));
                     }
-                    CVPixelBufferLockBaseAddress(buffer, 0);
+                    if CVPixelBufferLockBaseAddress(buffer, 0) != 0 {
+                        CVPixelBufferRelease(buffer);
+                        return Err("the frame buffer could not be locked".to_string());
+                    }
                     let base = CVPixelBufferGetBaseAddress(buffer);
                     let row = CVPixelBufferGetBytesPerRow(buffer);
-                    let context = draw_into(base, row, width, height, page, overlay);
-                    let digest = hash(base.cast(), row, height);
-                    let image = context.map(|context| {
-                        let image = CGBitmapContextCreateImage(context);
+                    let context = if base.is_null() { None } else { draw_into(base, row, width, height, page, overlay) };
+                    let drawn = context.is_some();
+                    if let Some(context) = context {
                         CGContextRelease(context);
-                        image
-                    });
+                    }
+                    let digest = hash(base.cast(), row, height);
                     CVPixelBufferUnlockBaseAddress(buffer, 0);
-                    if skip_unchanged && recorder.last_hash == Some(digest) {
+                    if !drawn || (skip_unchanged && recorder.last_hash == Some(digest)) {
                         CVPixelBufferRelease(buffer);
-                        if let Some(image) = image {
-                            drop(Image(image));
-                        }
-                        return Ok(Captured::Skipped);
+                        return if drawn { Ok(Captured::Skipped) } else { Err("the frame could not be drawn".to_string()) };
                     }
                     let appended = append_pixels(&writer.adaptor, buffer, CMTime::millis(pts));
-                    CVPixelBufferRelease(buffer);
                     if !appended {
+                        CVPixelBufferRelease(buffer);
                         return Err(writer_error(&writer.writer).unwrap_or_else(|| "the frame was not appended".to_string()));
                     }
+                    recorder.last_buffer = PixelBuffer::keep(buffer);
+                    CVPixelBufferRelease(buffer);
                     recorder.last_hash = Some(digest);
-                    recorder.last_image = image.map(Image);
                 }
             }
             VideoFormat::Gif => {
@@ -298,6 +345,16 @@ fn capture(id: u32, page: CGImageRef, overlay: &Overlay, pts_ms: u64, skip_uncha
     })
 }
 
+fn release(id: u32, shot: u64) {
+    RECORDERS.with_borrow_mut(|recorders| {
+        if let Some(recorder) = recorders.get_mut(&id)
+            && recorder.busy == Some(shot)
+        {
+            recorder.busy = None;
+        }
+    });
+}
+
 pub(crate) fn frame(
     mtm: MainThreadMarker,
     id: u32,
@@ -307,30 +364,29 @@ pub(crate) fn frame(
     skip_unchanged: bool,
     reply: Reply<bool>,
 ) {
-    let busy = RECORDERS.with_borrow_mut(|recorders| match recorders.get_mut(&id) {
-        Some(recorder) if recorder.busy => Some(true),
+    let shot = RECORDERS.with_borrow_mut(|recorders| match recorders.get_mut(&id) {
+        Some(recorder) if recorder.busy.is_some() => Some(None),
         Some(recorder) => {
-            recorder.busy = true;
-            Some(false)
+            recorder.shots += 1;
+            recorder.busy = Some(recorder.shots);
+            Some(Some(recorder.shots))
         }
         None => None,
     });
-    match busy {
+    let shot = match shot {
         None => return fail_later(reply, "the recording is not running"),
-        Some(true) => {
+        Some(None) => {
             crate::macos::runtime::schedule(move |app| reply(app, Ok(false)));
             return;
         }
-        Some(false) => {}
-    }
+        Some(Some(shot)) => shot,
+    };
     let pending = Pending::new(mtm, reply, FRAME_TIMEOUT);
+    dispatch::after(mtm, FRAME_TIMEOUT, move || release(id, shot));
     let configuration = unsafe { WKSnapshotConfiguration::new(mtm) };
     let block = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
         let result = match (unsafe { image.as_ref() }, unsafe { error.as_ref() }) {
-            (_, Some(error)) => {
-                RECORDERS.with_borrow_mut(|recorders| recorders.get_mut(&id).map(|recorder| recorder.busy = false));
-                Err(error_message(error))
-            }
+            (_, Some(error)) => Err(error_message(error)),
             (Some(image), None) => {
                 let object: &AnyObject = image;
                 let page = unsafe { cg_image_of(object) };
@@ -338,6 +394,7 @@ pub(crate) fn frame(
             }
             (None, None) => Err("snapshot returned no image".to_string()),
         };
+        release(id, shot);
         pending.settle(result);
     });
     unsafe { view.takeSnapshotWithConfiguration_completionHandler(Some(&configuration), &block) };
@@ -387,8 +444,10 @@ fn write_gif(recorder: &Recorder) -> Result<(), String> {
 }
 
 fn summary(recorder: &Recorder, poster: Option<PathBuf>) -> RecordingSummary {
-    let poster = poster.filter(|path| {
-        recorder.last_image.as_ref().is_some_and(|image| !image.0.is_null() && write_image(image.0, path, "public.jpeg", Some(0.8)))
+    let poster = poster.filter(|path| match (&recorder.last_buffer, &recorder.last_image) {
+        (Some(buffer), _) => buffer.write_jpeg(recorder.width, recorder.height, path),
+        (None, Some(image)) => !image.0.is_null() && write_image(image.0, path, "public.jpeg", Some(0.8)),
+        (None, None) => false,
     });
     let bytes = std::fs::metadata(&recorder.path).map(|meta| meta.len()).unwrap_or(0);
     RecordingSummary { frames: recorder.frames, bytes, poster }

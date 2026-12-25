@@ -35,8 +35,17 @@ fn stroke(context: CGContextRef, color: Rgba) {
     unsafe { CGContextSetRGBStrokeColor(context, color.0, color.1, color.2, color.3) };
 }
 
+pub(crate) fn drawable(rect: &CGRect) -> bool {
+    [rect.origin.x, rect.origin.y, rect.size.width, rect.size.height].iter().all(|value| value.is_finite())
+        && rect.size.width > 0.0
+        && rect.size.height > 0.0
+}
+
 fn round_rect(context: CGContextRef, rect: CGRect, radius: f64, color: Rgba) {
-    let radius = radius.min(rect.size.width / 2.0).min(rect.size.height / 2.0).max(0.0);
+    if !drawable(&rect) {
+        return;
+    }
+    let radius = if radius.is_finite() { radius.min(rect.size.width / 2.0).min(rect.size.height / 2.0).max(0.0) } else { 0.0 };
     unsafe {
         let path = CGPathCreateWithRoundedRect(rect, radius, radius, std::ptr::null());
         if path.is_null() {
