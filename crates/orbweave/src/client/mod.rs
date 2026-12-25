@@ -260,8 +260,11 @@ mod tests {
             Field::optional("files", "Uploads", Shape::array(Shape::formatted("path"))),
             Field::optional("name", "Plain text", Shape::string()),
         ];
-        let args = json!({ "path": "out/shot.png", "files": ["a.txt", "/abs/b.txt"], "name": "x.txt" });
-        let resolved = absolute_paths(&fields, args, std::path::Path::new("/work"));
-        assert_eq!(resolved, json!({ "path": "/work/out/shot.png", "files": ["/work/a.txt", "/abs/b.txt"], "name": "x.txt" }));
+        let cwd = std::env::temp_dir().join("work");
+        let absolute = std::env::temp_dir().join("b.txt").display().to_string();
+        let args = json!({ "path": "shot.png", "files": ["a.txt", absolute], "name": "x.txt" });
+        let resolved = absolute_paths(&fields, args, &cwd);
+        let inside = |name: &str| cwd.join(name).display().to_string();
+        assert_eq!(resolved, json!({ "path": inside("shot.png"), "files": [inside("a.txt"), absolute], "name": "x.txt" }));
     }
 }

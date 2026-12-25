@@ -645,7 +645,10 @@ test("forms describes fields and fills them by key", async () => {
   ]);
   equal(form.submit[0].name, "Sign in");
   document.pointTarget = document.getElementById("remember");
-  const filled = await run("forms", { values: { username: "ada@example.com", Password: "s3cret", remember: "yes", nickname: "x" } });
+  const refused = await run("forms", { values: { Password: "s3cret" } });
+  equal(refused.results.map((item) => item.key + ":" + item.status), ["Password:use_vault"]);
+  equal(document.getElementById("password").value, "");
+  const filled = await run("forms", { values: { username: "ada@example.com", Password: "s3cret", remember: "yes", nickname: "x" }, secrets_allowed: ["Password"] });
   equal(filled.results.map((item) => item.key + ":" + item.status), ["username:filled", "Password:filled", "remember:filled", "nickname:not_found"]);
   equal(document.getElementById("email").value, "ada@example.com");
   equal(document.getElementById("remember").checked, true);
