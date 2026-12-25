@@ -8,13 +8,29 @@ pub fn sanitize_file_name(name: &str) -> String {
     let cleaned: String = name
         .chars()
         .map(|c| match c {
-            '/' | '\\' | ':' => '_',
+            '/' | '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*' => '_',
             c if c.is_control() => '_',
             c => c,
         })
         .collect();
     let trimmed = cleaned.trim().trim_start_matches('.').trim_end_matches(['.', ' ']);
-    if trimmed.is_empty() { "download".to_string() } else { trimmed.to_string() }
+    if trimmed.is_empty() {
+        "download".to_string()
+    } else if reserved_device_name(trimmed) {
+        format!("_{trimmed}")
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn reserved_device_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
+    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+        || ["COM", "LPT"].iter().any(|prefix| {
+            stem.strip_prefix(prefix).is_some_and(|rest| {
+                matches!(rest, "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "\u{b9}" | "\u{b2}" | "\u{b3}")
+            })
+        })
 }
 
 pub fn is_attachment_disposition(disposition: &str) -> bool {
@@ -57,6 +73,13 @@ mod tests {
         assert_eq!(sanitize_file_name("name. "), "name");
         assert_eq!(sanitize_file_name("\u{0}"), "_");
         assert_eq!(sanitize_file_name("   "), "download");
+        assert_eq!(sanitize_file_name("a<b>c\"d|e?f*g.txt"), "a_b_c_d_e_f_g.txt");
+        assert_eq!(sanitize_file_name("CON"), "_CON");
+        assert_eq!(sanitize_file_name("nul.txt"), "_nul.txt");
+        assert_eq!(sanitize_file_name("com1.tar.gz"), "_com1.tar.gz");
+        assert_eq!(sanitize_file_name("lpt9"), "_lpt9");
+        assert_eq!(sanitize_file_name("console.log"), "console.log");
+        assert_eq!(sanitize_file_name("com10.txt"), "com10.txt");
         assert_eq!(sanitize_file_name(""), "download");
     }
 

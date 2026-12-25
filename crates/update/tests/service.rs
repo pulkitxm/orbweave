@@ -366,6 +366,24 @@ fn the_updater_thread_answers_commands() {
 }
 
 #[test]
+fn a_download_request_after_the_automatic_download_finished_reports_ready() {
+    let world = World::new("download-after-ready");
+    let host = Arc::new(RecordingHost::default());
+    let updater = Updater::start(world.core(), host);
+    updater.call(Call::Check).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while updater.call(Call::Status).unwrap()["state"] != "ready" {
+        assert!(std::time::Instant::now() < deadline, "the automatic download never finished");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let again = updater.call(Call::Download { wait: true }).unwrap();
+    assert_eq!(again["state"], "ready", "{again}");
+    let quick = updater.call(Call::Download { wait: false }).unwrap();
+    assert_eq!(quick["state"], "ready", "{quick}");
+    updater.shutdown();
+}
+
+#[test]
 fn a_release_above_the_os_minimum_is_offered_but_not_downloaded() {
     let world = World::new("os");
     world.manifest(Channel::Stable, "min-os.json", "\"o\"");

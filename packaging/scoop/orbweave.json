@@ -1,0 +1,43 @@
+{
+  "version": "@VERSION@",
+  "description": "Agent-first browser with Spaces",
+  "homepage": "https://orbweave.pulkit.page",
+  "license": "MIT",
+  "notes": "Orbweave needs the WebView2 runtime, which ships with Windows 11.",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/pulkitxm/orbweave/releases/download/v@VERSION@/orbweave-@VERSION@-windows-x64.zip",
+      "hash": "@SHA_WINDOWS_X64_ZIP@",
+      "extract_dir": "orbweave-@VERSION@-windows-x64"
+    },
+    "arm64": {
+      "url": "https://github.com/pulkitxm/orbweave/releases/download/v@VERSION@/orbweave-@VERSION@-windows-arm64.zip",
+      "hash": "@SHA_WINDOWS_ARM64_ZIP@",
+      "extract_dir": "orbweave-@VERSION@-windows-arm64"
+    }
+  },
+  "bin": "orbweave.exe",
+  "shortcuts": [
+    [
+      "orbweave.exe",
+      "Orbweave"
+    ]
+  ],
+  "checkver": "github",
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/pulkitxm/orbweave/releases/download/v$version/orbweave-$version-windows-x64.zip",
+        "extract_dir": "orbweave-$version-windows-x64"
+      },
+      "arm64": {
+        "url": "https://github.com/pulkitxm/orbweave/releases/download/v$version/orbweave-$version-windows-arm64.zip",
+        "extract_dir": "orbweave-$version-windows-arm64"
+      }
+    },
+    "hash": {
+      "url": "https://github.com/pulkitxm/orbweave/releases/download/v$version/SHA256SUMS",
+      "regex": "$sha256\\s+\\*?$basename"
+    }
+  }
+}

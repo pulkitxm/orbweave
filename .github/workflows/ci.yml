@@ -68,10 +68,31 @@ jobs:
           components: clippy
       - name: linux packages
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libglib2.0-dev pkg-config
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libglib2.0-dev pkg-config libgtk-4-dev libwebkitgtk-6.0-dev xvfb dbus-x11 bubblewrap xdg-dbus-proxy libgl1-mesa-dri weston
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --workspace --all-targets
-      - run: cargo test --workspace
+      - name: webview2 scenario
+        if: runner.os == 'Windows'
+        timeout-minutes: 10
+        run: cargo test --package orbweave-platform --test windows_webview
+      - name: test
+        if: runner.os != 'Linux'
+        run: cargo test --workspace
+      - name: test under xvfb
+        if: runner.os == 'Linux'
+        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1920x1080x24" cargo test --workspace
+      - name: platform tests under wayland
+        if: runner.os == 'Linux'
+        timeout-minutes: 15
+        run: |
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/wayland"
+          mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
+          weston --backend=headless --renderer=pixman --socket=wayland-ci --width=1920 --height=1080 --idle-time=0 &
+          for attempt in $(seq 1 100); do [ -S "$XDG_RUNTIME_DIR/wayland-ci" ] && break; sleep 0.1; done
+          WAYLAND_DISPLAY=wayland-ci GDK_BACKEND=wayland dbus-run-session -- cargo test --package orbweave-platform --test linux_webview --test linux_hidden_host
 
   msrv:
     runs-on: ubuntu-24.04

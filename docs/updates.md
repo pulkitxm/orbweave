@@ -28,7 +28,7 @@ Non-goals for now:
 | `nightly` | `main`, prerelease `vX.Y.Z-nightly.YYYYMMDD` | daily when `main` changed |
 
 - `version` is a semver string for display. `build` is a `u64` that orders every build of every channel. The release workflow sets `build = github.run_number` of `release.yml`, so it only grows. All comparisons use `build`, never `version`.
-- Builds are compiled with `ORBWEAVE_BUILD` (u64) and `ORBWEAVE_CHANNEL` env vars (read with `option_env!`); unset means build `0`, channel `stable`, and an install source of `source` (section 7).
+- Builds are compiled with `ORBWEAVE_BUILD` (u64) and `ORBWEAVE_CHANNEL` env vars (read with `option_env!`); unset means build `0`, channel `stable`, and an install source of `source` unless `ORBWEAVE_INSTALL_SOURCE` names one (section 7). Package builds from source set it: the flake sets `nix` and the PPA sets `apt`. A `source` build that a package manager installed (`cargo install`, a Nix profile, a deb) is still named after that manager by the path rules.
 - Switching channel never downgrades. Moving from nightly build 120 to stable stays on 120 until stable publishes a build above 120.
 
 Targets: `macos-universal`, `windows-x64`, `windows-arm64`, `linux-x64`, `linux-arm64`.
@@ -301,16 +301,16 @@ The last verified envelope is stored beside it as `<data_dir>/update/<channel>.e
 
 | Order | Signal | Source | Self-update | Command shown |
 |---|---|---|---|---|
-| 1 | build-time `ORBWEAVE_INSTALL_SOURCE` other than `direct` (`snap`, `apt`, `npm`, `pypi`, `nix`, `docker`, `source` ...) | that value | no | per source below |
+| 1 | build-time `ORBWEAVE_INSTALL_SOURCE` other than `direct` and `source` (`snap`, `apt`, `npm`, `pypi`, `nix`, `docker` ...) | that value | no | per source below |
 | 2 | `/.dockerenv`, `/run/.containerenv` or env `container` | `docker` | no | `docker pull ghcr.io/pulkitxm/orbweave:latest` |
 | 3 | `/.flatpak-info` or env `FLATPAK_ID` | `flatpak` | no | `flatpak update <FLATPAK_ID>` |
 | 4 | env `SNAP_NAME` | `snap` | no | `sudo snap refresh orbweave` |
 | 5 | path under `/nix/store/` | `nix` | no | `nix profile upgrade orbweave` |
-| 6 | path contains `/Cellar/orbweave/` | `brew` | no | `brew upgrade orbweave` |
+| 6 | path contains `/Cellar/orbweave/`, or `/Caskroom/orbweave/` (the Linux cask) | `brew`, or `brew-cask` for the Linux cask | no | `brew upgrade orbweave` or `brew upgrade --cask orbweave` |
 | 7 | `.app` in `/Applications` and `<brew prefix>/Caskroom/orbweave` exists | `brew-cask` | yes (the cask sets `auto_updates true`) | `brew upgrade --cask orbweave` |
 | 8 | path under `<MISE_DATA_DIR or ~/.local/share/mise>/installs/orbweave/` | `mise` | no | `mise upgrade orbweave` |
-| 9 | path contains `/node_modules/` or `\node_modules\` | `npm` | no | `npm install -g @pulkitxm/orbweave@latest` |
-| 10 | `pyvenv.cfg` one level above the exe dir, or a `uv/tools` path | `pypi` | no | `uv tool upgrade orbweave` |
+| 9 | path contains `/node_modules/` or `\node_modules\`, or the npm wrapper's cache `<cache>/orbweave/npm/` | `npm` | no | `npm install -g @pulkitxm/orbweave@latest` |
+| 10 | `pyvenv.cfg` one level above the exe dir, a `uv/tools` path, or the Python wrapper's cache `<cache>/orbweave/pypi/` | `pypi` | no | `uv tool upgrade orbweave` |
 | 11 | exe in `<cargo root>/bin` with `.crates2.json` in the root | `cargo` | no | `cargo install orbweave --locked` |
 | 12 | path under `<SCOOP or ~/scoop>/apps/orbweave/` | `scoop` | no | `scoop update orbweave` |
 | 13 | `%ChocolateyInstall%\lib\orbweave` exists | `choco` | no | `choco upgrade orbweave -y` |
@@ -318,7 +318,7 @@ The last verified envelope is stored beside it as `<data_dir>/update/<channel>.e
 | 15 | `/var/lib/dpkg/info/orbweave.list` or `/var/lib/pacman/local/orbweave-bin-*` lists the path | `apt` or `aur` | no | `sudo apt install --only-upgrade orbweave` or `yay -Syu orbweave-bin` |
 | 16 | macOS: exe inside `<X>.app/Contents/MacOS/` | `direct`, layout `app_zip` | yes | none |
 | 17 | Windows and Linux: receipt `install.json` beside the canonical exe, `{"schema":1,"source":"direct","layout":"msi"\|"exe"\|"bin","channel":"stable"}` | `direct` | yes | none |
-| 18 | anything else | `unknown` | no | `https://orbweave.pulkit.page/download/` |
+| 18 | anything else: `source` for builds without `ORBWEAVE_BUILD` or with `ORBWEAVE_INSTALL_SOURCE=source`, otherwise `unknown` | `source` or `unknown` | no | `git pull && cargo build --release` or `https://orbweave.pulkit.page/download/` |
 
 Receipts are written by the MSI (`msi`), `install.ps1` (`exe`, into `%LOCALAPPDATA%\Programs\Orbweave\`) and `install.sh` (`bin`, into `~/.local/share/orbweave/bin/` with a symlink in `~/.local/bin/`, or `/opt/orbweave/bin/` with a symlink in `/usr/local/bin/` as root). A winget MSI install carries the same receipt and self-updates through the MSI, which keeps winget's record correct. The receipt `channel` is the default channel on first run.
 

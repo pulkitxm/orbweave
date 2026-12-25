@@ -21,6 +21,8 @@ find-msvc-tools
 shlex
 windows*
 webview2-com*
+thiserror
+thiserror-impl
 glib-sys
 gobject-sys
 gio-sys

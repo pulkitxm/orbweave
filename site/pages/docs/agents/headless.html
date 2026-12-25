@@ -51,10 +51,10 @@ status: building
 <p>One Linux image is the unit of deployment for containers and cloud sandboxes. It contains the orbweave binary, the WebKitGTK runtime, Xvfb, a small init, CA certificates and a default font set, runs as an unprivileged <code>agent</code> user, keeps data and downloads in <code>/data</code>, and exposes port 7777. Build it from a checkout:</p>
 <pre data-lang="sh" data-title="Terminal"><code>$ docker build -f docker/Dockerfile -t orbweave .</code></pre>
 <pre data-lang="sh" data-title="Terminal"><code># quick start, interactive
-$ docker run --rm -it pulkitxm/orbweave --headless
+$ docker run --rm -it ghcr.io/pulkitxm/orbweave --headless
 
 # a long-running instance with a token and persistent data
-$ docker run -d --name orbweave --init --shm-size=512m -p 127.0.0.1:7777:7777 -v orbweave-data:/data -e ORBWEAVE_TOKEN="$(openssl rand -hex 32)" pulkitxm/orbweave serve --headless --listen 0.0.0.0:7777 --auth token-env:ORBWEAVE_TOKEN</code></pre>
+$ docker run -d --name orbweave --init --shm-size=512m -p 127.0.0.1:7777:7777 -v orbweave-data:/data -e ORBWEAVE_TOKEN="$(openssl rand -hex 32)" ghcr.io/pulkitxm/orbweave serve --headless --listen 0.0.0.0:7777 --auth token-env:ORBWEAVE_TOKEN</code></pre>
 <ul>
   <li><code>--init</code> reaps WebKit's helper processes; <code>--shm-size=512m</code> gives WebKit and GStreamer enough shared memory (Docker's default is 64 MB).</li>
   <li>The host side binds <code>127.0.0.1</code>, so only your machine can reach the container. Remote exposure is a separate, deliberate step.</li>
@@ -64,10 +64,14 @@ $ docker run -d --name orbweave --init --shm-size=512m -p 127.0.0.1:7777:7777 -v
   <thead><tr><th>Tag</th><th>Adds</th><th>Use</th></tr></thead>
   <tbody>
     <tr><td><code>latest</code></td><td>Default fonts (Liberation, DejaVu, emoji)</td><td>Agents, CI, cloud sandboxes</td></tr>
-    <tr><td><code>full</code></td><td>Noto fonts including CJK</td><td>International sites, screenshots, demo videos</td></tr>
-    <tr><td><code>vnc</code></td><td>A VNC server with a web viewer</td><td>Watching the whole virtual display</td></tr>
+    <tr><td><code>full</code></td><td>Noto fonts including CJK, and the GStreamer plugins for H.264 and other codecs</td><td>International sites, screenshots, demo videos</td></tr>
+    <tr><td><code>vnc</code></td><td>A view-only VNC server with a web viewer on port 6080, behind the password in <code>ORBWEAVE_VNC_PASSWORD</code></td><td>Watching the whole virtual display</td></tr>
   </tbody>
 </table>
+<p>Each tag also comes pinned to a release, for example <code>0.2.0</code>, <code>0.2.0-full</code> and <code>0.2.0-vnc</code>, and per channel as <code>beta</code>, <code>beta-full</code> or <code>nightly-vnc</code>. With no command the image runs <code>orbweave serve --headless</code>, listening on loopback inside the container; pass <code>--listen</code> and <code>--auth</code> as in the example above to reach it from the host. The image's health check runs <code>orbweave health --local</code>.</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ export ORBWEAVE_VNC_PASSWORD="$(openssl rand -hex 12)"
+$ docker run -d --name orbweave-vnc --init --shm-size=512m -p 127.0.0.1:6080:6080 -e ORBWEAVE_VNC_PASSWORD ghcr.io/pulkitxm/orbweave:vnc
+# open http://127.0.0.1:6080/vnc.html and enter the password</code></pre>
 <p>Budget: the <code>latest</code> image targets 150 MB compressed, with a CI ceiling of 250 MB (see the <a href="/benchmarks/#size">benchmark plan</a>).</p>
 
 <h2>CI with GitHub Actions</h2>

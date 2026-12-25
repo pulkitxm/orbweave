@@ -41,10 +41,10 @@ impl Running {
         built_at: Option<&str>,
     ) -> Running {
         let build_number = build.and_then(|b| b.trim().parse::<u64>().ok());
-        let install_source = match (build_number, install_source) {
-            (None, _) => Some("source".to_string()),
-            (Some(_), Some(source)) if !source.is_empty() => Some(source.to_string()),
-            _ => None,
+        let install_source = match (build_number, install_source.filter(|s| !s.is_empty())) {
+            (_, Some(source)) => Some(source.to_string()),
+            (None, None) => Some("source".to_string()),
+            (Some(_), None) => None,
         };
         Running {
             version: version.to_string(),
@@ -85,6 +85,15 @@ mod tests {
         assert_eq!(running.build, 0);
         assert_eq!(running.channel, Channel::Stable);
         assert_eq!(running.install_source.as_deref(), Some("source"));
+    }
+
+    #[test]
+    fn package_builds_without_a_build_number_keep_their_install_source() {
+        let nix = Running::from_build_env("0.1.0", None, None, Some("nix"), None);
+        assert_eq!(nix.build, 0);
+        assert_eq!(nix.install_source.as_deref(), Some("nix"));
+        let empty = Running::from_build_env("0.1.0", None, None, Some(""), None);
+        assert_eq!(empty.install_source.as_deref(), Some("source"));
     }
 
     #[test]

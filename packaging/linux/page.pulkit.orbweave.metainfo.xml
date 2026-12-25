@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>page.pulkit.orbweave</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Orbweave</name>
+  <summary>Agent-first browser with Spaces</summary>
+  <developer id="page.pulkit">
+    <name>Pulkit</name>
+  </developer>
+  <description>
+    <p>Orbweave is a small browser built on the web engine of your system. It keeps work in Spaces with their own cookies, pinned tabs and theme, and every action is available to coding agents through a command line, an MCP server and skills.</p>
+  </description>
+  <launchable type="desktop-id">page.pulkit.orbweave.desktop</launchable>
+  <url type="homepage">https://orbweave.pulkit.page</url>
+  <url type="bugtracker">https://github.com/pulkitxm/orbweave/issues</url>
+  <url type="vcs-browser">https://github.com/pulkitxm/orbweave</url>
+  <categories>
+    <category>Network</category>
+    <category>WebBrowser</category>
+  </categories>
+  <provides>
+    <binary>orbweave</binary>
+  </provides>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>

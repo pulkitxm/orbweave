@@ -1,0 +1,51 @@
+name: orbweave
+title: Orbweave
+version: "@VERSION@"
+summary: Agent-first browser with Spaces
+description: |
+  Orbweave is a small browser on the web engine of your system. It keeps work
+  in Spaces with their own cookies, pinned tabs and theme, and every action is
+  available to coding agents through a command line, an MCP server and skills.
+license: MIT
+website: https://orbweave.pulkit.page
+source-code: https://github.com/pulkitxm/orbweave
+issues: https://github.com/pulkitxm/orbweave/issues
+base: core24
+grade: stable
+confinement: strict
+platforms:
+  amd64:
+  arm64:
+
+apps:
+  orbweave:
+    command: bin/orbweave
+    extensions: [gnome]
+    desktop: share/applications/page.pulkit.orbweave.desktop
+    common-id: page.pulkit.orbweave
+    plugs:
+      - browser-support
+      - network
+      - network-bind
+      - home
+      - removable-media
+      - audio-playback
+      - audio-record
+      - camera
+      - password-manager-service
+
+parts:
+  orbweave:
+    plugin: dump
+    source:
+      - on amd64: https://github.com/pulkitxm/orbweave/releases/download/v@VERSION@/orbweave-@VERSION@-linux-x64.tar.gz
+      - on arm64: https://github.com/pulkitxm/orbweave/releases/download/v@VERSION@/orbweave-@VERSION@-linux-arm64.tar.gz
+    source-type: tar
+    override-build: |
+      craftctl default
+      sed -i 's|^Icon=.*|Icon=${SNAP}/share/icons/hicolor/512x512/apps/page.pulkit.orbweave.png|' \
+        "$CRAFT_PART_INSTALL/share/applications/page.pulkit.orbweave.desktop"
+    prime:
+      - bin/orbweave
+      - share
+      - LICENSE

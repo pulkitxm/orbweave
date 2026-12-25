@@ -1,0 +1,30 @@
+{
+  "name": "@pulkitxm/orbweave",
+  "version": "0.1.0",
+  "description": "Agent-first browser with Spaces: the orbweave browser, CLI and MCP server",
+  "keywords": ["browser", "agent", "mcp", "mcp-server", "webview", "cli"],
+  "homepage": "https://orbweave.pulkit.page",
+  "bugs": "https://github.com/pulkitxm/orbweave/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/pulkitxm/orbweave.git",
+    "directory": "packages/npm"
+  },
+  "license": "MIT",
+  "author": "Pulkit",
+  "type": "module",
+  "bin": {
+    "orbweave": "bin/orbweave.js"
+  },
+  "files": ["bin", "lib", "README.md"],
+  "scripts": {
+    "postinstall": "node lib/postinstall.js",
+    "test": "node --test \"test/*.test.mjs\""
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "os": ["darwin", "linux", "win32"],
+  "cpu": ["x64", "arm64"],
+  "mcpName": "io.github.pulkitxm/orbweave"
+}

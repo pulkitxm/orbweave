@@ -1,0 +1,40 @@
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[project]
+name = "orbweave"
+version = "0.1.0"
+description = "Agent-first browser with Spaces: the orbweave browser, CLI and MCP server"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.9"
+authors = [{ name = "Pulkit" }]
+keywords = ["browser", "agent", "mcp", "webview", "cli"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Operating System :: MacOS",
+  "Operating System :: Microsoft :: Windows",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Topic :: Internet :: WWW/HTTP :: Browsers",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://orbweave.pulkit.page"
+Documentation = "https://orbweave.pulkit.page/docs/"
+Source = "https://github.com/pulkitxm/orbweave"
+Issues = "https://github.com/pulkitxm/orbweave/issues"
+
+[project.scripts]
+orbweave = "orbweave.__main__:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/orbweave"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/orbweave", "tests", "README.md", "LICENSE"]

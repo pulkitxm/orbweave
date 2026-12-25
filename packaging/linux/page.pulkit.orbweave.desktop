@@ -1,0 +1,19 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Orbweave
+GenericName=Web Browser
+Comment=Agent-first browser with Spaces
+Exec=orbweave %U
+Icon=page.pulkit.orbweave
+Terminal=false
+Categories=Network;WebBrowser;
+Keywords=browser;web;internet;agent;
+MimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;x-scheme-handler/orbweave;
+StartupNotify=true
+StartupWMClass=page.pulkit.orbweave
+Actions=new-window;
+
+[Desktop Action new-window]
+Name=New Window
+Exec=orbweave --new-window
