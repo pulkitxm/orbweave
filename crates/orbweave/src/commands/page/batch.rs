@@ -631,7 +631,7 @@ pub fn map() -> Command {
             Field::optional("limit", "Most items", Shape::int_range(1, 200)).with_default(json!(20)),
             Field::optional(
                 "concurrency",
-                "Accepted for compatibility; items run one after another in the list's tab",
+                "Items whose steps run at once in the list's tab; keep 1 for steps that act",
                 Shape::int_range(1, 16),
             )
             .with_default(json!(1)),
@@ -677,7 +677,15 @@ fn map_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
             Ok(items) if items.is_empty() => {
                 responder.fail(CommandError::not_found("the list target matches nothing").with_hint("snapshot"))
             }
-            Ok(items) => map_items(browser, app, caller, args, items, 0, Vec::new(), responder),
+            Ok(items) => {
+                let concurrency = (whole(&args, "concurrency", 1) as usize).clamp(1, 16).min(items.len());
+                let total = items.len();
+                let pool =
+                    Rc::new(RefCell::new(MapPool { items, next: 0, running: 0, results: vec![None; total], responder: Some(responder) }));
+                for _ in 0..concurrency {
+                    map_next(browser, app, &pool, &caller, &args);
+                }
+            }
         }),
     );
 }
@@ -719,26 +727,41 @@ fn collect_items(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
-fn map_items(
-    browser: &mut Browser,
-    app: &mut App,
-    caller: Caller,
-    args: Value,
+struct MapPool {
     items: Vec<(String, String)>,
-    index: usize,
-    mut results: Vec<Value>,
-    responder: Responder,
-) {
-    let Some((tab, item)) = items.get(index).cloned() else {
-        return responder.ok(json!({ "results": results }));
+    next: usize,
+    running: usize,
+    results: Vec<Option<Value>>,
+    responder: Option<Responder>,
+}
+
+fn map_next(browser: &mut Browser, app: &mut App, pool: &Rc<RefCell<MapPool>>, caller: &Caller, args: &Value) {
+    let (index, tab, item) = {
+        let mut state = pool.borrow_mut();
+        if state.next >= state.items.len() {
+            if state.running == 0
+                && let Some(responder) = state.responder.take()
+            {
+                let results: Vec<Value> = state.results.iter().map(|result| result.clone().unwrap_or(Value::Null)).collect();
+                drop(state);
+                responder.ok(json!({ "results": results }));
+            }
+            return;
+        }
+        let index = state.next;
+        state.next += 1;
+        state.running += 1;
+        let (tab, item) = state.items[index].clone();
+        (index, tab, item)
     };
-    let plan = Rc::new(plan_from(&args, Some(tab.clone()), Some(item.clone())));
+    let plan = Rc::new(plan_from(args, Some(tab.clone()), Some(item.clone())));
+    let pool = Rc::clone(pool);
     let next_caller = caller.clone();
+    let next_args = args.clone();
     run_steps(
         browser,
         app,
-        caller,
+        caller.clone(),
         plan,
         0,
         Report::default(),
@@ -750,8 +773,12 @@ fn map_items(
             if let Some((_, last)) = &report.last {
                 value["result"] = compact(last);
             }
-            results.push(value);
-            map_items(browser, app, next_caller, args, items, index + 1, results, responder);
+            {
+                let mut state = pool.borrow_mut();
+                state.results[index] = Some(value);
+                state.running -= 1;
+            }
+            map_next(browser, app, &pool, &next_caller, &next_args);
         }),
     );
 }
