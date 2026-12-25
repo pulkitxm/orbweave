@@ -13,6 +13,24 @@ use crate::error::CommandError;
 pub const AUDIT_LIMIT: usize = 500;
 pub const REDACTED: &str = "[redacted]";
 const SECRET_KEYS: &[&str] = &["password", "secret", "token", "otp", "passcode", "cookie", "credentialvalue", "card"];
+const SECRET_TARGETS: &[&str] = &[
+    "password",
+    "passwd",
+    "passcode",
+    "secret",
+    "token",
+    "otp",
+    "onetime",
+    "cvv",
+    "cvc",
+    "cardnumber",
+    "securitycode",
+    "verificationcode",
+    "2fa",
+];
+const URL_SECRET_KEYS: &[&str] = &["auth", "code", "key", "sig", "session", "credential", "jwt"];
+const TARGET_KEYS: &[&str] = &["target", "label", "field", "name", "selector"];
+const VALUE_KEYS: &[&str] = &["value", "text", "values", "keys"];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Entry {
@@ -64,22 +82,65 @@ pub fn day_of(ms: i64) -> String {
     rfc3339(ms)[..10].to_owned()
 }
 
+fn normalized(key: &str) -> String {
+    key.to_ascii_lowercase().replace(['_', '-', ' '], "")
+}
+
 fn is_secret(key: &str) -> bool {
-    let key = key.to_ascii_lowercase().replace(['_', '-'], "");
+    let key = normalized(key);
     SECRET_KEYS.iter().any(|secret| key.contains(secret))
+}
+
+fn names_secret_field(target: &str) -> bool {
+    let target = normalized(target);
+    SECRET_TARGETS.iter().any(|secret| target.contains(secret))
+}
+
+fn is_url_secret(key: &str) -> bool {
+    let key = normalized(key);
+    is_secret(&key) || URL_SECRET_KEYS.iter().any(|secret| key.contains(secret))
+}
+
+pub fn redact_url(url: &str) -> String {
+    if !url.contains("://") {
+        return url.to_owned();
+    }
+    let (rest, fragment) = match url.split_once('#') {
+        Some((rest, fragment)) => (rest, Some(fragment)),
+        None => (url, None),
+    };
+    let Some((base, query)) = rest.split_once('?') else {
+        return url.to_owned();
+    };
+    let pairs: Vec<String> = query
+        .split('&')
+        .map(|pair| match pair.split_once('=') {
+            Some((key, value)) if is_url_secret(key) && !value.is_empty() => format!("{key}={REDACTED}"),
+            _ => pair.to_owned(),
+        })
+        .collect();
+    let mut out = format!("{base}?{}", pairs.join("&"));
+    if let Some(fragment) = fragment {
+        out.push('#');
+        out.push_str(fragment);
+    }
+    out
 }
 
 pub fn redact(value: &Value) -> Value {
     match value {
         Value::Object(map) => {
+            let secret_field = TARGET_KEYS.iter().any(|key| map.get(*key).and_then(Value::as_str).is_some_and(names_secret_field));
             let mut out = Map::new();
             for (key, inner) in map {
-                let shown = if is_secret(key) { Value::String(REDACTED.into()) } else { redact(inner) };
+                let hidden = is_secret(key) || (secret_field && VALUE_KEYS.contains(&key.as_str()));
+                let shown = if hidden { Value::String(REDACTED.into()) } else { redact(inner) };
                 out.insert(key.clone(), shown);
             }
             Value::Object(out)
         }
         Value::Array(items) => Value::Array(items.iter().map(redact).collect()),
+        Value::String(text) => Value::String(redact_url(text)),
         other => other.clone(),
     }
 }
@@ -185,7 +246,8 @@ pub fn record(browser: &mut Browser, caller: &Caller, spec: &CommandSpec, args: 
         .get("url")
         .and_then(Value::as_str)
         .map(str::to_owned)
-        .or_else(|| tab.as_deref().and_then(|tab| browser.state.find_tab(tab)).map(|(_, entry)| entry.url.clone()));
+        .or_else(|| tab.as_deref().and_then(|tab| browser.state.find_tab(tab)).map(|(_, entry)| entry.url.clone()))
+        .map(|url| redact_url(&url));
     let at_ms = orbweave_sys::now_ms();
     browser.surfaces.audit.append(Entry {
         seq: 0,
@@ -250,6 +312,31 @@ mod tests {
             redact(&params),
             json!({ "target": "label:Email", "password": REDACTED, "nested": [{ "apiToken": REDACTED }], "value": "ada" })
         );
+    }
+
+    #[test]
+    fn values_typed_into_secret_fields_are_redacted() {
+        let fill = json!({ "target": "label:Password", "value": "hunter2" });
+        assert_eq!(redact(&fill), json!({ "target": "label:Password", "value": REDACTED }));
+        let otp =
+            json!({ "fields": [{ "target": "label:One-time code", "value": "123456" }, { "target": "label:Email", "value": "ada" }] });
+        assert_eq!(
+            redact(&otp),
+            json!({ "fields": [{ "target": "label:One-time code", "value": REDACTED }, { "target": "label:Email", "value": "ada" }] })
+        );
+        let typed = json!({ "target": "css:input[type=password]", "text": "x" });
+        assert_eq!(redact(&typed)["text"], REDACTED);
+    }
+
+    #[test]
+    fn secret_query_values_are_redacted_from_urls() {
+        assert_eq!(
+            redact_url("https://a.test/cb?code=abc&state=1&access_token=t#frag"),
+            format!("https://a.test/cb?code={REDACTED}&state=1&access_token={REDACTED}#frag")
+        );
+        assert_eq!(redact_url("https://a.test/search?q=shoes"), "https://a.test/search?q=shoes");
+        assert_eq!(redact_url("not a url?token=x"), "not a url?token=x");
+        assert_eq!(redact(&json!({ "url": "https://a.test/?apiKey=k" })), json!({ "url": format!("https://a.test/?apiKey={REDACTED}") }));
     }
 
     #[test]
