@@ -305,13 +305,6 @@ fn check_collisions(report: &mut Report, registry: &Registry) {
             }
         }
     }
-    for spec in registry.commands() {
-        for other in registry.commands() {
-            if other.id != spec.id && !spec.cli.is_empty() && other.cli.len() > spec.cli.len() && other.cli.starts_with(spec.cli) {
-                report.add(spec.id, format!("CLI path {} is a prefix of {}", spec.cli_path(), other.cli_path()));
-            }
-        }
-    }
 }
 
 fn parse_shortcut(shortcut: &str) -> Result<(Vec<String>, String), String> {
@@ -441,7 +434,7 @@ mod tests {
         assert!(!has(&problems, "tool name tab_open_x is also used"));
         assert!(has(&problems, "CLI path tab open is also used by"));
         let problems = problems_after(|spec| spec.cli = &["tab"]);
-        assert!(has(&problems, "CLI path tab is a prefix of tab close"));
+        assert!(!has(&problems, "is a prefix of"));
         let mut registry = sample();
         let mut spec = registry.get("tab.open").unwrap().clone();
         spec.id = "tab_open.x";

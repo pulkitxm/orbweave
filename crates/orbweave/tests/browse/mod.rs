@@ -1,0 +1,251 @@
+#![allow(dead_code)]
+
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Stdio};
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use orbweave::client::Connection;
+use orbweave::server::RUN;
+use orbweave_net::endpoint::{EndpointInfo, RunDir};
+use orbweave_net::http::{Exchange, Request, Response, Router, Server, ServerConfig};
+use serde_json::{Value, json};
+
+use crate::support::{self, TempDir};
+
+pub const WAIT: Duration = Duration::from_secs(30);
+
+static LAUNCHES: Mutex<()> = Mutex::new(());
+
+fn html(title: &str, body: &str) -> Response {
+    let page = format!("<!doctype html><html><head><meta charset=\"utf-8\"><title>{title}</title></head><body>{body}</body></html>");
+    Response::new(200).header("Content-Type", "text/html; charset=utf-8").body(page.into_bytes())
+}
+
+pub struct Pages {
+    server: Server,
+}
+
+impl Pages {
+    pub fn start() -> Pages {
+        let router = Router::new()
+            .get("/page/{name}", |req: Request, ex: &mut Exchange<'_>| {
+                let name = req.param("name").unwrap_or("page").to_owned();
+                ex.respond(html(&name, &format!("<h1>{name}</h1><p>An orb weaver spins an orb web. The orb holds.</p>")))
+            })
+            .get("/hop", |_req: Request, ex: &mut Exchange<'_>| {
+                ex.respond(html("hop", "<p>hop</p><script>if (performance.getEntriesByType('navigation')[0].type === 'navigate') { setTimeout(function () { location.href = '/page/landed'; }, 1500); }</script>"))
+            })
+            .get("/alert", |_req: Request, ex: &mut Exchange<'_>| {
+                ex.respond(html("alert", "<p>alert</p><script>setTimeout(function () { alert('hello from the fixture'); document.title = 'answered'; }, 100);</script>"))
+            })
+            .get("/popup", |_req: Request, ex: &mut Exchange<'_>| {
+                ex.respond(html("popup", "<p>popup</p><script>setTimeout(function () { window.open('/page/popped'); }, 50);</script>"))
+            })
+            .get("/report.txt", |_req: Request, ex: &mut Exchange<'_>| {
+                ex.respond(
+                    Response::new(200)
+                        .header("Content-Type", "application/octet-stream")
+                        .header("Content-Disposition", "attachment; filename=\"report.txt\"")
+                        .body(b"synthetic report for the download test\n".to_vec()),
+                )
+            });
+        let server = match Server::bind("127.0.0.1:0", ServerConfig::default(), router) {
+            Ok(server) => server,
+            Err(error) => panic!("the fixture server did not start: {error}"),
+        };
+        Pages { server }
+    }
+
+    pub fn url(&self, path: &str) -> String {
+        format!("http://{}{path}", self.server.local_addr())
+    }
+}
+
+pub struct Session {
+    child: Option<Child>,
+    data: TempDir,
+    home: TempDir,
+    _guard: MutexGuard<'static, ()>,
+}
+
+impl Session {
+    pub fn launch() -> Session {
+        Session::launch_seeded(|_| {})
+    }
+
+    pub fn launch_seeded(seed: impl FnOnce(&Path)) -> Session {
+        let guard = LAUNCHES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let data = TempDir::new("browse-data");
+        let home = TempDir::new("browse-home");
+        seed(data.path());
+        let child = support::command(data.path())
+            .env("HOME", home.path())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .unwrap_or_else(|error| panic!("cannot start {}: {error}", support::BINARY));
+        let mut session = Session { child: Some(child), data, home, _guard: guard };
+        session.wait_ready();
+        session
+    }
+
+    fn run_dir(&self) -> RunDir {
+        RunDir::new(self.data.path().join("run"))
+    }
+
+    fn endpoint(&self) -> Option<EndpointInfo> {
+        self.run_dir().live_endpoint().ok().flatten()
+    }
+
+    fn wait_ready(&mut self) {
+        let started = Instant::now();
+        while self.endpoint().is_none() {
+            if let Some(child) = self.child.as_mut()
+                && let Ok(Some(status)) = child.try_wait()
+            {
+                panic!("the browser exited before it was ready: {status}");
+            }
+            assert!(started.elapsed() < support::READY_WAIT, "the browser did not become ready");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    pub fn home(&self) -> &Path {
+        self.home.path()
+    }
+
+    pub fn scratch(&self, name: &str) -> PathBuf {
+        self.home.path().join(name)
+    }
+
+    pub fn call(&self, id: &str, args: Value) -> Result<Value, Value> {
+        self.call_as(&json!({ "client": "cli", "human": true }), id, args)
+    }
+
+    pub fn agent(&self, id: &str, args: Value) -> Result<Value, Value> {
+        self.call_as(&json!({ "client": "cli", "human": false, "agent": "helper" }), id, args)
+    }
+
+    fn call_as(&self, hello: &Value, id: &str, args: Value) -> Result<Value, Value> {
+        let endpoint = self.endpoint().expect("the browser is running");
+        let mut connection = Connection::open(&endpoint, hello).expect("connect to the browser");
+        let reply =
+            connection.request(RUN, json!({ "id": id, "args": args })).unwrap_or_else(|error| panic!("{id} failed to send: {error}"));
+        match (reply.get("ok"), reply.get("error")) {
+            (Some(ok), _) => Ok(ok.clone()),
+            (None, Some(error)) => Err(error.clone()),
+            _ => Err(reply),
+        }
+    }
+
+    pub fn ok(&self, id: &str, args: Value) -> Value {
+        match self.call(id, args.clone()) {
+            Ok(value) => value,
+            Err(error) => panic!("{id} {args} failed: {error}"),
+        }
+    }
+
+    pub fn fails(&self, id: &str, args: Value) -> Value {
+        match self.call(id, args.clone()) {
+            Ok(value) => panic!("{id} {args} should fail but returned {value}"),
+            Err(error) => error,
+        }
+    }
+
+    pub fn open(&self, url: &str) -> String {
+        let opened = self.ok("tab.open", json!({ "url": url, "background": false }));
+        opened["tab"].as_str().expect("tab id").to_owned()
+    }
+
+    pub fn cli(&self, args: &[&str]) -> Value {
+        let output = support::command(self.data.path())
+            .env("HOME", self.home.path())
+            .args(args)
+            .args(["--json", "--no-launch"])
+            .stdin(Stdio::null())
+            .output()
+            .expect("run the cli");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "orbweave {} failed: {}", args.join(" "), String::from_utf8_lossy(&output.stderr));
+        serde_json::from_str(stdout.trim()).unwrap_or_else(|error| panic!("not JSON ({error}): {stdout}"))
+    }
+
+    pub fn mcp(&self, args: &[&str], requests: &[Value]) -> Vec<Value> {
+        let mut child = support::command(self.data.path())
+            .arg("mcp")
+            .args(args)
+            .arg("--no-launch")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .expect("start orbweave mcp");
+        let mut stdin = child.stdin.take().expect("stdin");
+        let mut lines = BufReader::new(child.stdout.take().expect("stdout")).lines();
+        let mut replies = Vec::new();
+        for request in requests {
+            writeln!(stdin, "{request}").expect("write request");
+            stdin.flush().expect("flush request");
+            if request.get("id").is_none() {
+                continue;
+            }
+            loop {
+                let line = lines.next().expect("a reply line").expect("read reply");
+                let Ok(reply) = serde_json::from_str::<Value>(&line) else { continue };
+                if reply.get("id") == request.get("id") {
+                    replies.push(reply);
+                    break;
+                }
+            }
+        }
+        drop(stdin);
+        let _ = child.kill();
+        let _ = child.wait();
+        replies
+    }
+
+    pub fn exited(&mut self, limit: Duration) -> bool {
+        let started = Instant::now();
+        while started.elapsed() < limit {
+            if let Some(child) = self.child.as_mut()
+                && let Ok(Some(_)) = child.try_wait()
+            {
+                self.child = None;
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        false
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+pub fn eventually<T>(what: &str, mut probe: impl FnMut() -> Option<T>) -> T {
+    let started = Instant::now();
+    loop {
+        if let Some(found) = probe() {
+            return found;
+        }
+        assert!(started.elapsed() < WAIT, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+pub fn ids(value: &Value, list: &str, key: &str) -> Vec<String> {
+    value[list].as_array().map(|items| items.iter().filter_map(|item| item[key].as_str().map(str::to_owned)).collect()).unwrap_or_default()
+}
+
+pub fn user_tabs(session: &Session) -> Vec<Value> {
+    session.ok("tabs.list", json!({ "scope": "user" }))["tabs"].as_array().cloned().unwrap_or_default()
+}

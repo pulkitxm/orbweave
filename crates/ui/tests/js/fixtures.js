@@ -39,7 +39,15 @@
         t_news: { id: 't_news', title: 'News', url: 'https://news.example.com', audible: true, sleeping: false },
         t_board: { id: 't_board', title: 'Board', url: 'https://board.example.com', sleeping: true },
       },
-      settings: { appearance: { page_inset: 8, sidebar_width: 260 }, general: { default_search: 'ddg' } },
+      settings: {
+        appearance: { sidebar_width: 260 },
+        general: { default_search: 'ddg' },
+        search_engines: [
+          { keyword: 'ddg', name: 'DuckDuckGo', url: 'https://duckduckgo.com/?q=%s' },
+          { keyword: 'cr', name: 'Crates', url: 'https://crates.io/search?q=%s' },
+          { keyword: 'wk', name: 'Work wiki', url: 'https://wiki.example.com/?s=%s', space: 's_work' },
+        ],
+      },
     };
   }
 

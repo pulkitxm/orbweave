@@ -1,93 +1,178 @@
+macro_rules! ex {
+    ($summary:expr, $args:expr, $cli:expr) => {
+        orbweave_registry::Example { summary: $summary, args: $args, cli: $cli }
+    };
+}
+
+pub mod bookmarks;
+pub mod downloads;
+pub mod engines;
+pub mod find;
+pub mod history;
+pub mod lifecycle;
+pub mod navigation;
+pub mod palette;
+pub mod prompts;
+pub mod shortcuts;
+pub mod split;
+pub mod tabs;
+pub mod util;
+pub mod window;
+pub mod zoom;
+
 use orbweave_platform::slices::BrowseEvent;
-use orbweave_platform::{App, DialogKind, Event, Menu, MenuEntry, StandardItem, WebViewId};
+use orbweave_platform::{App, DialogKind, Event, WebViewId, World};
 use orbweave_registry::Group;
+use serde_json::{Value, json};
 
 use crate::browser::Browser;
 use crate::command::Command;
 
-#[derive(Debug, Default)]
-pub struct State {}
+#[derive(Default)]
+pub struct State {
+    pub history: Option<orbweave_core::history::History>,
+    pub downloads: downloads::Downloads,
+    pub prompts: prompts::Prompts,
+    pub find: find::Finds,
+    pub lifecycle: lifecycle::Lifecycle,
+    pub bindings: Vec<shortcuts::Binding>,
+}
 
 pub fn groups() -> Vec<Group> {
-    Vec::new()
-}
-
-pub fn commands() -> Vec<Command> {
-    Vec::new()
-}
-
-pub fn menus() -> Vec<Menu> {
-    let item = MenuEntry::Standard;
     vec![
-        Menu {
-            title: "orbweave".into(),
-            items: vec![
-                item(StandardItem::Hide),
-                item(StandardItem::HideOthers),
-                item(StandardItem::ShowAll),
-                MenuEntry::Separator,
-                item(StandardItem::Quit),
-            ],
-        },
-        Menu {
-            title: "Edit".into(),
-            items: vec![
-                item(StandardItem::Undo),
-                item(StandardItem::Redo),
-                MenuEntry::Separator,
-                item(StandardItem::Cut),
-                item(StandardItem::Copy),
-                item(StandardItem::Paste),
-                item(StandardItem::PasteAndMatchStyle),
-                item(StandardItem::SelectAll),
-            ],
-        },
-        Menu {
-            title: "Window".into(),
-            items: vec![item(StandardItem::Minimize), item(StandardItem::Zoom), item(StandardItem::Fullscreen)],
-        },
+        Group { name: "window", title: "Windows and chrome", summary: "Windows, the sidebar, the command bar and settings" },
+        Group { name: "split", title: "Split view and peek", summary: "Show tabs side by side or in a floating peek" },
+        Group { name: "lifecycle", title: "Sleep and archive", summary: "Sleep, wake, archive and restore tabs" },
+        Group { name: "library", title: "History and downloads", summary: "Search history and manage downloads" },
+        Group { name: "bookmarks", title: "Favorites and folders", summary: "Favorites, sidebar folders and agent task groups" },
+        Group { name: "engines", title: "Search engines and Boosts", summary: "Search keywords and per-site tweaks" },
+        Group { name: "view", title: "Find and zoom", summary: "Find in page and page zoom" },
+        Group { name: "shortcuts", title: "Keyboard shortcuts", summary: "List and change keyboard shortcuts" },
     ]
 }
 
-pub fn on_start(_browser: &mut Browser, app: &mut App) {
-    app.set_menu(menus());
+pub fn commands() -> Vec<Command> {
+    let mut all = Vec::new();
+    all.extend(tabs::commands());
+    all.extend(lifecycle::commands());
+    all.extend(navigation::commands());
+    all.extend(zoom::commands());
+    all.extend(find::commands());
+    all.extend(history::commands());
+    all.extend(bookmarks::commands());
+    all.extend(engines::commands());
+    all.extend(window::commands());
+    all.extend(split::commands());
+    all.extend(shortcuts::commands());
+    all.extend(prompts::commands());
+    all.extend(downloads::commands());
+    all
 }
 
-pub fn on_event(_browser: &mut Browser, _app: &mut App, _event: &Event) {}
+pub fn on_start(browser: &mut Browser, app: &mut App) {
+    let dropped = browser.state.drop_transient();
+    if !dropped.is_empty() {
+        browser.changed();
+    }
+    let path = browser.persist.dir().join(orbweave_core::history::HISTORY_FILE);
+    browser.browse.history = Some(orbweave_core::history::History::open(path));
+    shortcuts::install_menus(browser, app);
+    lifecycle::start(browser);
+}
+
+pub fn on_event(browser: &mut Browser, app: &mut App, event: &Event) {
+    match event {
+        Event::MenuCommand(id) => shortcuts::run_menu(browser, app, *id),
+        Event::WindowFocusChanged { window, focused } => {
+            if *focused {
+                browser.windows.focused = Some(*window);
+            } else if browser.windows.focused == Some(*window) {
+                browser.windows.focused = None;
+            }
+            browser.windows.mark_dirty();
+        }
+        Event::AudioChanged { webview, playing } => lifecycle::audio(browser, *webview, *playing),
+        Event::NewWindowRequested { webview, url, user_gesture } => window::popup(browser, app, *webview, url, *user_gesture),
+        Event::DownloadStarted { .. } | Event::DownloadProgress { .. } | Event::DownloadFinished { .. } => {
+            downloads::observe(browser, event);
+        }
+        Event::WebProcessTerminated { webview } => {
+            if let Some(tab) = browser.tabs.tab_of(*webview).map(str::to_owned) {
+                browser.release_webview(app, &tab);
+                crate::browser::windows::show_tab(browser, app, &tab);
+            }
+        }
+        _ => {}
+    }
+}
 
 pub fn on_platform(_browser: &mut Browser, _app: &mut App, event: BrowseEvent) {
     match event {}
 }
 
-pub fn on_permission(
-    _browser: &mut Browser,
-    _app: &mut App,
-    _webview: WebViewId,
-    _origin: &str,
-    _kind: &str,
-    reply: Box<dyn FnOnce(bool)>,
-) {
-    reply(false);
+pub fn loaded(browser: &mut Browser, app: &mut App, tab: &str) {
+    history::record(browser, tab);
+    zoom::apply_saved(browser, app, tab);
+    if let Some(webview) = browser.tabs.webview(tab) {
+        let id = tab.to_owned();
+        app.eval(
+            webview,
+            World::Agent,
+            "const link = document.querySelector('link[rel~=\"icon\"]'); return link ? link.href : (location.protocol.startsWith('http') ? location.origin + '/favicon.ico' : '');",
+            Box::new(move |app, icon| {
+                crate::browser::with(app, move |browser, _app| {
+                    if let Ok(icon) = icon
+                        && let Some(entry) = browser.state.find_tab_mut(&id)
+                    {
+                        let icon = icon.trim().to_owned();
+                        let next = (!icon.is_empty() && icon != "null").then_some(icon);
+                        if entry.favicon != next {
+                            entry.favicon = next;
+                            browser.changed();
+                        }
+                    }
+                });
+            }),
+        );
+    }
+}
+
+pub fn agents_json(browser: &Browser) -> Value {
+    let mut agents: Vec<Value> = browser
+        .agents
+        .ids()
+        .filter_map(|id| {
+            let session = browser.agents.get(id)?;
+            let tabs: Vec<&String> = session.tabs.iter().filter(|tab| browser.state.find_tab(tab).is_some()).collect();
+            Some(json!({ "id": id, "name": id, "tabs": tabs, "current": session.current_tab }))
+        })
+        .collect();
+    agents.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+    Value::Array(agents)
+}
+
+pub fn on_permission(browser: &mut Browser, app: &mut App, webview: WebViewId, origin: &str, kind: &str, reply: Box<dyn FnOnce(bool)>) {
+    prompts::permission(browser, app, webview, origin, kind, reply);
 }
 
 pub fn on_dialog(
-    _browser: &mut Browser,
-    _app: &mut App,
-    _webview: WebViewId,
-    _kind: DialogKind,
-    _message: &str,
-    _default: Option<String>,
+    browser: &mut Browser,
+    app: &mut App,
+    webview: WebViewId,
+    kind: DialogKind,
+    message: &str,
+    default: Option<String>,
     reply: Box<dyn FnOnce(Option<String>)>,
 ) {
-    reply(None);
+    prompts::dialog(browser, app, webview, kind, message, default, reply);
 }
 
 pub fn on_file_chooser(
-    _browser: &mut Browser,
-    _app: &mut App,
-    _webview: WebViewId,
-    _multiple: bool,
+    browser: &mut Browser,
+    app: &mut App,
+    webview: WebViewId,
+    multiple: bool,
     reply: Box<dyn FnOnce(Vec<std::path::PathBuf>)>,
 ) {
-    reply(Vec::new());
+    prompts::file_chooser(browser, app, webview, multiple, reply);
 }

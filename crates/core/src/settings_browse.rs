@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -9,6 +11,8 @@ pub struct General {
     pub downloads_dir: Option<String>,
     pub user_agent: Option<String>,
     pub ask_where_to_save: bool,
+    pub auto_peek: bool,
+    pub shortcuts: BTreeMap<String, Option<String>>,
 }
 
 impl Default for General {
@@ -20,6 +24,8 @@ impl Default for General {
             downloads_dir: None,
             user_agent: None,
             ask_where_to_save: false,
+            auto_peek: true,
+            shortcuts: BTreeMap::new(),
         }
     }
 }
@@ -120,12 +126,19 @@ pub struct SearchEngine {
     pub url: String,
     #[serde(default)]
     pub suggest_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<String>,
 }
 
 impl SearchEngine {
     pub fn defaults() -> Vec<Self> {
-        let engine =
-            |keyword: &str, name: &str, url: &str| Self { keyword: keyword.into(), name: name.into(), url: url.into(), suggest_url: None };
+        let engine = |keyword: &str, name: &str, url: &str| Self {
+            keyword: keyword.into(),
+            name: name.into(),
+            url: url.into(),
+            suggest_url: None,
+            space: None,
+        };
         vec![
             engine("ddg", "DuckDuckGo", "https://duckduckgo.com/?q=%s"),
             engine("g", "Google", "https://www.google.com/search?q=%s"),
@@ -166,6 +179,17 @@ impl crate::settings::Settings {
         self.engine(&self.general.default_search).or_else(|| self.search_engines.first()).expect("at least one search engine")
     }
 
+    pub fn engines_for_space<'a>(&'a self, space: &'a str) -> impl Iterator<Item = &'a SearchEngine> + 'a {
+        self.search_engines.iter().filter(move |engine| engine.space.as_deref().is_none_or(|only| only == space))
+    }
+
+    pub fn shortcut_for<'a>(&'a self, command: &str, default: Option<&'a str>) -> Option<&'a str> {
+        match self.general.shortcuts.get(command) {
+            Some(binding) => binding.as_deref(),
+            None => default,
+        }
+    }
+
     pub fn boosts_for_host(&self, host: &str) -> impl Iterator<Item = &Boost> {
         let host = host.trim_start_matches("www.").to_ascii_lowercase();
         self.boosts.iter().filter(move |b| {
@@ -195,6 +219,31 @@ mod tests {
         assert_eq!(s.boosts_for_host("www.example.com").count(), 1);
         assert_eq!(s.boosts_for_host("docs.example.com").count(), 1);
         assert_eq!(s.boosts_for_host("notexample.com").count(), 0);
+    }
+
+    #[test]
+    fn engines_can_be_limited_to_one_space() {
+        let mut s = Settings::default();
+        let count = s.search_engines.len();
+        s.search_engines.push(SearchEngine {
+            keyword: "docs".into(),
+            name: "Docs".into(),
+            url: "https://docs.test/?q=%s".into(),
+            suggest_url: None,
+            space: Some("s_work".into()),
+        });
+        assert_eq!(s.engines_for_space("s_home").count(), count);
+        assert_eq!(s.engines_for_space("s_work").count(), count + 1);
+    }
+
+    #[test]
+    fn shortcut_overrides_replace_or_remove_defaults() {
+        let mut s = Settings::default();
+        assert_eq!(s.shortcut_for("mute", Some("Mod+Shift+M")), Some("Mod+Shift+M"));
+        s.general.shortcuts.insert("mute".into(), None);
+        assert_eq!(s.shortcut_for("mute", Some("Mod+Shift+M")), None);
+        s.general.shortcuts.insert("tab.reset".into(), Some("Mod+Shift+H".into()));
+        assert_eq!(s.shortcut_for("tab.reset", None), Some("Mod+Shift+H"));
     }
 
     #[test]
