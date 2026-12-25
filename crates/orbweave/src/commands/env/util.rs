@@ -440,7 +440,8 @@ mod tests {
         let root = Path::new("/tmp/agent");
         assert_eq!(inside(root, "run.har").unwrap(), root.join("run.har"));
         assert_eq!(inside(root, "traces/./one.html").unwrap(), root.join("traces/./one.html"));
-        assert_eq!(inside(root, "/abs/run.har").unwrap(), PathBuf::from("/abs/run.har"));
+        let absolute = std::env::temp_dir().join("run.har");
+        assert_eq!(inside(root, &absolute.to_string_lossy()).unwrap(), absolute);
         assert_eq!(inside(root, "../escape.har").unwrap_err().code, ErrorCode::DeniedByPolicy);
         assert_eq!(inside(root, "a/../../b").unwrap_err().code, ErrorCode::DeniedByPolicy);
     }
