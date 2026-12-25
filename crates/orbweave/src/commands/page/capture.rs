@@ -16,7 +16,7 @@ pub const FORMATS: &[&str] = &["jpeg", "png", "webp"];
 pub const SCALES: &[&str] = &["css", "device"];
 pub const PAPERS: &[&str] = &["letter", "a4", "legal"];
 pub const ARCHIVES: &[&str] = &["webarchive", "mhtml"];
-const ARCHIVE: &str = if cfg!(target_os = "linux") { "mhtml" } else { "webarchive" };
+const ARCHIVE: &str = if cfg!(any(target_os = "linux", target_os = "windows")) { "mhtml" } else { "webarchive" };
 const FULL_PAGE_LIMIT: f64 = 16_000.0;
 const GROW_SETTLE: Duration = Duration::from_millis(250);
 

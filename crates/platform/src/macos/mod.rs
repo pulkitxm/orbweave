@@ -18,6 +18,7 @@ mod runtime;
 mod scheme;
 mod session;
 mod settle;
+mod sign_in;
 mod strings;
 mod surfaces;
 mod ui_delegate;

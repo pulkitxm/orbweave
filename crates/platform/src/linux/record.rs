@@ -2,8 +2,6 @@
 mod draw;
 #[path = "ffi_record.rs"]
 mod ffi;
-#[path = "record_gif.rs"]
-mod gif;
 #[path = "record_video.rs"]
 mod video;
 
@@ -20,10 +18,10 @@ use super::capture::snapshot_texture;
 use super::dispatch::{Pending, Proxy, after, fail_later};
 use super::ffi::{Ptr, g_object_unref, gdk_texture_download, gdk_texture_get_height, gdk_texture_get_width};
 use super::runtime::schedule;
+use crate::gif::Gif;
+use crate::overlay_layout::{Bitmap, even, fit_width};
 use crate::slices::env::{Overlay, RecorderOptions, RecordingSummary, VideoFormat};
 use crate::types::{Reply, WebViewId};
-use draw::Bitmap;
-use gif::Gif;
 use video::Encoder;
 
 const FRAME_TIMEOUT: Duration = Duration::from_secs(10);
@@ -47,8 +45,8 @@ impl Texture {
     fn read_into(self, bitmap: &mut Bitmap) {
         let (width, height) = unsafe { (gdk_texture_get_width(self.0), gdk_texture_get_height(self.0)) };
         bitmap.resize(usize::try_from(width).unwrap_or(0), usize::try_from(height).unwrap_or(0));
-        let stride = bitmap.stride();
-        unsafe { gdk_texture_download(self.0, bitmap.data(), stride) };
+        let stride = draw::stride(bitmap);
+        unsafe { gdk_texture_download(self.0, bitmap.pixels.as_mut_ptr().cast(), stride) };
     }
 }
 
@@ -113,11 +111,6 @@ struct Studio {
     last: Bitmap,
     frames: u64,
     last_pts: Option<u64>,
-}
-
-fn even(value: u32) -> usize {
-    let value = usize::try_from(value.max(16)).unwrap_or(16);
-    value - value % 2
 }
 
 impl Studio {
@@ -274,12 +267,12 @@ fn scaled_jpeg(page: Texture, max_width: u32, quality: f64) -> Result<Vec<u8>, S
     ffi::canvas::load()?;
     let mut full = Bitmap::default();
     page.read_into(&mut full);
-    let width = full.width.min(usize::try_from(max_width).unwrap_or(usize::MAX).max(1));
+    let (width, height) = fit_width(full.width, full.height, max_width);
     if width == full.width {
         return draw::jpeg(&full, quality);
     }
     let mut small = Bitmap::default();
-    small.resize(width, (full.height * width).div_ceil(full.width));
+    small.resize(width, height);
     draw::compose(&mut small, &mut full, &Overlay::default())?;
     draw::jpeg(&small, quality)
 }

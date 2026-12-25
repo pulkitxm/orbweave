@@ -17,6 +17,19 @@ use crate::types::{Event, WebViewId};
 thread_local! {
     static OPERATIONS: RefCell<HashMap<u32, ICoreWebView2DownloadOperation>> = RefCell::new(HashMap::new());
     static NEXT_ID: Cell<u32> = const { Cell::new(0) };
+    static DIRECTORIES: RefCell<HashMap<WebViewId, PathBuf>> = RefCell::new(HashMap::new());
+}
+
+pub(crate) fn set_directory(webview: WebViewId, dir: Option<PathBuf>) {
+    DIRECTORIES.with_borrow_mut(|dirs| match dir {
+        Some(dir) => dirs.insert(webview, dir),
+        None => dirs.remove(&webview),
+    });
+}
+
+pub(crate) fn cancel(id: u32) -> bool {
+    let operation = OPERATIONS.with_borrow(|operations| operations.get(&id).cloned());
+    operation.is_some_and(|operation| unsafe { operation.Cancel() }.is_ok())
 }
 
 fn interrupt_reason(reason: COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON) -> String {
@@ -70,15 +83,22 @@ fn finish(id: u32, path: Option<PathBuf>, error: Option<String>) {
     runtime::emit(Event::DownloadFinished { id, path, error });
 }
 
+pub(crate) fn refuse(webview: WebViewId, url: String, error: String) {
+    let id = NEXT_ID.get() + 1;
+    NEXT_ID.set(id);
+    let suggested_name = url_file_name(&url).unwrap_or_else(|| "download".to_string());
+    runtime::emit(Event::DownloadStarted { webview, id, url, suggested_name });
+    runtime::emit(Event::DownloadFinished { id, path: None, error: Some(error) });
+}
+
 pub(crate) fn begin(webview: WebViewId, args: &ICoreWebView2DownloadStartingEventArgs) -> windows::core::Result<()> {
     let operation = unsafe { args.DownloadOperation()? };
     let url = read(|value| unsafe { operation.Uri(value) }).unwrap_or_default();
     let proposed = read(|value| unsafe { args.ResultFilePath(value) }).unwrap_or_default();
     let suggested = file_name_of(&proposed).or_else(|| url_file_name(&url)).unwrap_or_else(|| "download".to_string());
-    let dir = std::path::Path::new(&proposed)
-        .parent()
-        .filter(|dir| dir.is_absolute())
-        .map(std::path::Path::to_path_buf)
+    let chosen = DIRECTORIES.with_borrow(|dirs| dirs.get(&webview).cloned());
+    let dir = chosen
+        .or_else(|| std::path::Path::new(&proposed).parent().filter(|dir| dir.is_absolute()).map(std::path::Path::to_path_buf))
         .unwrap_or_else(downloads_dir);
     let id = NEXT_ID.get() + 1;
     NEXT_ID.set(id);
@@ -93,7 +113,6 @@ pub(crate) fn begin(webview: WebViewId, args: &ICoreWebView2DownloadStartingEven
         args.SetResultFilePath(&hstring(&path.to_string_lossy()))?;
         args.SetHandled(true)?;
     }
-    runtime::emit(Event::DownloadStarted { webview, id, url, suggested_name: suggested });
     let mut token = 0i64;
     unsafe {
         operation.add_BytesReceivedChanged(
@@ -129,5 +148,6 @@ pub(crate) fn begin(webview: WebViewId, args: &ICoreWebView2DownloadStartingEven
         )?;
     }
     OPERATIONS.with_borrow_mut(|operations| operations.insert(id, operation));
+    runtime::emit(Event::DownloadStarted { webview, id, url, suggested_name: suggested });
     Ok(())
 }
