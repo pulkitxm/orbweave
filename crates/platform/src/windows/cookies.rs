@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_COOKIE_SAME_SITE_KIND, COREWEBVIEW2_COOKIE_SAME_SITE_KIND_LAX, COREWEBVIEW2_COOKIE_SAME_SITE_KIND_NONE,
@@ -9,12 +10,15 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
 use webview2_com::{ClearBrowsingDataCompletedHandler, GetCookiesCompletedHandler};
 use windows::core::{BOOL, Interface};
 
-use super::dispatch::Pending;
+use super::dispatch::{self, Pending};
 use super::strings::{error_text, hstring, read};
 use crate::cookie_fields::{cookie_path, same_site_name, same_site_property};
 use crate::env_sites::cookie_host;
 use crate::slices::env::CookieKey;
 use crate::types::Cookie;
+
+const REMOVAL_CHECKS: u32 = 40;
+const REMOVAL_PAUSE: Duration = Duration::from_millis(50);
 
 fn manager(webview: &ICoreWebView2) -> Result<ICoreWebView2CookieManager, String> {
     let webview = webview.cast::<ICoreWebView2_2>().map_err(|error| error_text(&error))?;
@@ -128,12 +132,26 @@ pub(crate) fn remove(
         if let Err(error) = deleted {
             return done(Err(error));
         }
-        fetch(&target, move |left| {
-            done(left.map(|left| {
-                let left: Vec<CookieKey> = left.iter().map(key_of).collect();
-                found.into_iter().map(|(key, _)| key).filter(|key| !left.contains(key)).collect()
-            }));
-        });
+        await_removal(target, found.into_iter().map(|(key, _)| key).collect(), REMOVAL_CHECKS, done);
+    });
+}
+
+fn await_removal(
+    webview: ICoreWebView2,
+    removed: Vec<CookieKey>,
+    checks: u32,
+    done: impl FnOnce(Result<Vec<CookieKey>, String>) + 'static,
+) {
+    fetch(&webview.clone(), move |cookies| {
+        let left: Vec<CookieKey> = match cookies {
+            Ok(cookies) => cookies.iter().map(key_of).collect(),
+            Err(error) => return done(Err(error)),
+        };
+        if checks > 0 && removed.iter().any(|key| left.contains(key)) {
+            dispatch::after(REMOVAL_PAUSE, move || await_removal(webview, removed, checks - 1, done));
+            return;
+        }
+        done(Ok(removed.into_iter().filter(|key| !left.contains(key)).collect()));
     });
 }
 
