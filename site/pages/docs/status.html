@@ -2,7 +2,7 @@ title: Project status
 description: Where orbweave is today: what works in the current release on each OS, what is still missing, and how to follow development on GitHub.
 ---
 <div class="callout warn"><p><strong>orbweave is not ready for personal use yet.</strong> Its author plans to use it as a personal daily browser, so releases are early builds, not a final release. Bugs get fixed as they are found. Expect rough edges and data formats that may change between releases.</p></div>
-<p>The current release is <a href="https://github.com/pulkitxm/orbweave/releases/latest">0.1.1</a>. It is the browser, the CLI, the MCP server and the HTTP API in one binary, built for macOS (universal), Windows 11 (x64 and arm64) and Linux (x64 and arm64). macOS is the most complete platform and the only one tested end to end so far.</p>
+<p>The current release is <a href="https://github.com/pulkitxm/orbweave/releases/latest">0.1.2</a>. It is the browser, the CLI, the MCP server and the HTTP API in one binary, built for macOS (universal), Windows 11 (x64 and arm64) and Linux (x64 and arm64). macOS is the most complete platform and the only one tested end to end so far.</p>
 <p>Every docs page carries a status badge: <strong>shipped</strong> means it is in a release, <strong>building</strong> means part of it works and part is still being built, and <strong>planned</strong> means designed but not started. Overview and reference pages carry no badge.</p>
 
 <h2>What works today</h2>
@@ -19,6 +19,11 @@ description: Where orbweave is today: what works in the current release on each 
 <tr><td>Vault sign-in with passwords and one-time codes</td><td>No command to add vault entries yet</td></tr>
 <tr><td>Demo recording</td><td>H.264 MP4 with the cursor</td></tr>
 <tr><td>Tab sleeping and auto-archive</td><td>Works</td></tr>
+<tr><td>Shields: EasyList and EasyPrivacy blocking, hidden ad placeholders, per-site control, link cleaning, Global Privacy Control, fingerprinting protection</td><td>macOS only</td></tr>
+<tr><td>Right-click menu drawn by orbweave from registry commands</td><td>macOS; the system menu is one setting away</td></tr>
+<tr><td>Animation levels: match system, full, reduced or off</td><td>Works</td></tr>
+<tr><td>Agents changing settings after you approve, never their own permissions</td><td>Works</td></tr>
+<tr><td><code>orbweave term</code>: the browser inside a terminal</td><td>Kitty, iTerm2 and text modes; sixel and Windows console are still to come</td></tr>
 <tr><td>Backups to a folder, iCloud Drive and GitHub, restore, scheduled backups</td><td>Works</td></tr>
 <tr><td>Automatic updates with signed manifests</td><td>Checked from 0.1.0 to 0.1.1</td></tr>
 <tr><td>CLI, MCP (stdio and HTTP), HTTP API, events stream, skills, <code>orbweave setup</code></td><td>Works</td></tr>
@@ -31,7 +36,7 @@ description: Where orbweave is today: what works in the current release on each 
 <h2>Known gaps</h2>
 <ul>
 <li><strong>Vault entries:</strong> you cannot add, import or save vault entries yet, so vault sign-in only works with entries created outside orbweave.</li>
-<li><strong>Windows and Linux:</strong> recording, print and PDF, device emulation, user scripts, notifications and the inspector return <code>unsupported</code>. The end-to-end test suites run on macOS only.</li>
+<li><strong>Windows and Linux:</strong> Shields, recording, print and PDF, device emulation, user scripts, notifications and the inspector return <code>unsupported</code>. The end-to-end test suites run on macOS only.</li>
 <li><strong>Camera and location prompts</strong> need the bundled app; the bare binary denies them.</li>
 <li><strong>Benchmarks:</strong> the harness exists, but no measured results are published yet. Numbers on the <a href="/benchmarks/">benchmarks</a> page are targets.</li>
 <li><strong>Signing:</strong> the macOS app is signed ad hoc and not notarized, so the first launch needs a click in System Settings. See <a href="/docs/install/#first-launch">first launch</a>.</li>
