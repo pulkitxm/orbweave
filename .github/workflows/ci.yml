@@ -110,7 +110,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release --package orbweave
-      - name: report
-        run: |
-          bytes=$(stat -f %z target/release/orbweave)
-          echo "release binary: $bytes bytes" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: ceiling
+        shell: bash
+        run: cargo xtask size macos-arm64-binary target/release/orbweave 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
