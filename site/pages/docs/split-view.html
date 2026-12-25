@@ -1,86 +1,64 @@
 title: Split view and peek
-description: Split view shows two to four orbweave tabs side by side, peek opens links in a floating preview, and quick windows catch links from other apps.
-status: planned
+description: Split view shows two to four orbweave tabs side by side, peek shows a page in a floating card, and quick windows hold one page without a sidebar.
+status: building
 ---
-<p>orbweave has three ways to see more than one page without losing your place: <strong>split view</strong> puts two to four tabs side by side, <strong>peek</strong> opens a link in a floating card over the current page, and a <strong>quick window</strong> is a small single-tab window for links from other apps. All three are built from ordinary orbweave tabs, so anything you open in them can become a normal tab with one key.</p>
+<p>orbweave has three ways to see another page without losing your place. <strong>Split view</strong> puts two to four tabs side by side. <strong>Peek</strong> shows a page in a floating card. A <strong>quick window</strong> is a small window with one page and no sidebar.</p>
 
 <h2>Split view</h2>
-<p>A split shows two, three or four tabs in one window, arranged in columns, rows or a grid. The split becomes a single item in the sidebar, so you can switch away and come back to the whole arrangement.</p>
+<p>A split shows two, three or four tabs of one Space in columns, rows or a grid. All panes have the same size.</p>
 <h3>Create a split</h3>
 <ul>
-<li>Drag a tab from the sidebar onto the page. Drop zones on each edge show where it will go.</li>
-<li>Right-click a tab and choose <strong>Open in split view</strong>.</li>
-<li>Press <kbd>Ctrl+Shift+=</kbd> to add a pane with a new tab (up to four), and <kbd>Ctrl+Shift+-</kbd> to remove the focused pane.</li>
-<li>In the command bar, press <kbd>Shift+Return</kbd> (<kbd>Shift+Enter</kbd>) on a result to open it in a split next to the current tab.</li>
+<li><kbd>Cmd</kbd>-click (<kbd>Ctrl</kbd>-click on Windows and Linux) a tab in the sidebar, or right-click it and choose <strong>Open in split view</strong>. It opens next to the current tab.</li>
+<li>Press <kbd>Ctrl+Shift+=</kbd> to add a pane with a new tab.</li>
+<li>Choose <strong>Open in split view</strong> on a peek card.</li>
 </ul>
 <h3>Work in a split</h3>
 <ul>
-<li><kbd>Ctrl+Shift+]</kbd> and <kbd>Ctrl+Shift+[</kbd> move focus to the next or previous pane. The focused pane has a subtle outline and owns the URL pill.</li>
-<li>Drag the dividers to resize. Double-click a divider to make panes equal.</li>
-<li>Choose <strong>Swap</strong> or <strong>Rotate layout</strong> from the split's context menu to rearrange.</li>
-<li>To break a split apart, <kbd>Opt</kbd>-click (<kbd>Alt</kbd>-click) it in the sidebar or choose <strong>Separate tabs</strong>. Each pane becomes a tab again in the same place.</li>
+<li><kbd>Ctrl+Shift+]</kbd> and <kbd>Ctrl+Shift+[</kbd> move focus to the next or previous pane. A line along the top marks the focused pane, and the address pill belongs to it.</li>
+<li><kbd>Ctrl+Shift+-</kbd> takes the focused pane out. Its tab stays in the sidebar. When one pane is left, the split ends.</li>
+<li>Panes cannot be resized by hand.</li>
 </ul>
-<p>Panes in a split can come from the same Space only, because a window shows one Space at a time. Every visible pane counts as visible for <a href="/docs/tab-lifecycle/">tab lifecycle</a> purposes and never sleeps.</p>
-<h3>How splits are built</h3>
-<p>Each pane is a separate web view laid out inside the content area that the chrome reports. Resize handles and drop zones are drawn by the chrome, then the core moves the native web views to match. There is no screenshot trickery: every pane is a live page.</p>
+<p>Every pane counts as visible, so its tab does not <a href="/docs/tab-lifecycle/">sleep</a>.</p>
 
 <h2>Peek</h2>
-<p>Peek opens a page in a floating card over the one you are reading, with the page behind it dimmed. You get a look at a link without leaving where you are and without adding a tab to the sidebar.</p>
+<p>Peek shows a page in a card over the one you are reading, without leaving it.</p>
 <ul>
-<li><strong>Automatic:</strong> when a pinned tab or favorite opens a link to a different site, the link opens in peek. Your mail or tracker tab stays on its page.</li>
-<li><strong>On demand:</strong> <kbd>Shift</kbd>-click any link, or press <kbd>Opt+Return</kbd> (<kbd>Alt+Enter</kbd>) on a command bar result.</li>
+<li><strong>Automatic:</strong> when a link in a pinned tab would open a new window on a different site, it opens in peek. Your mail or tracker tab stays on its page. Turn this off in Settings, General (<code>general.auto_peek</code>).</li>
+<li><strong>From the sidebar:</strong> right-click a tab and choose <strong>Open in peek</strong>. In the agents section, <strong>Peek</strong> shows an agent's tab.</li>
 </ul>
-<p>From a peek:</p>
 <table>
 <thead><tr><th>Do</th><th>macOS</th><th>Windows and Linux</th></tr></thead>
 <tbody>
-<tr><td>Expand to a full tab</td><td><kbd>Cmd+O</kbd></td><td><kbd>Ctrl+O</kbd></td></tr>
-<tr><td>Send to split view</td><td>Split button in the card</td><td>Split button in the card</td></tr>
-<tr><td>Close</td><td><kbd>Esc</kbd>, <kbd>Cmd+W</kbd> or click outside</td><td><kbd>Esc</kbd>, <kbd>Ctrl+W</kbd> or click outside</td></tr>
+<tr><td>Open as a tab</td><td><kbd>Cmd+O</kbd></td><td><kbd>Ctrl+O</kbd></td></tr>
+<tr><td>Open in split view</td><td>Button on the card</td><td>Button on the card</td></tr>
+<tr><td>Close</td><td><kbd>Esc</kbd> or click outside</td><td><kbd>Esc</kbd> or click outside</td></tr>
 </tbody>
 </table>
-<p>A peek is a real tab in the same Space, owned by the tab that opened it, and it uses the same logins. Closing it throws it away without archiving, since you never kept it. Automatic peek can be turned off in Settings, or per site.</p>
+<p>A peek uses the logins of its Space. It can also be a small picture in the corner, with <code>--mode pip</code>.</p>
 
 <h2>Quick windows</h2>
-<p>A quick window is a small window with one tab and no sidebar, in the spirit of Arc's Little Arc. orbweave uses it for:</p>
-<ul>
-<li><strong>Links opened from other apps</strong>, such as chat or mail, when you choose that in Settings. A link rules table can send matching URLs straight to a given Space instead, for example <code>tracker.example.com</code> to Work.</li>
-<li><strong>Quick lookups:</strong> <kbd>Cmd+Opt+N</kbd> (<kbd>Ctrl+Alt+N</kbd>) opens one with the command bar focused.</li>
-</ul>
-<p>Press <kbd>Cmd+O</kbd> (<kbd>Ctrl+O</kbd>) to move the page into the main window as a Today tab, or <kbd>Cmd+Shift+O</kbd> (<kbd>Ctrl+Shift+O</kbd>) to pick which Space it goes to. A quick window you leave alone is archived after 6 hours, like a Today tab with a shorter clock.</p>
+<p><kbd>Cmd+Opt+N</kbd> (<kbd>Ctrl+Alt+N</kbd>) opens a small window with the <a href="/docs/start-page/">start page</a> and no sidebar. Its bar shows the site and a button that moves the page to the main window, also on <kbd>Cmd+O</kbd> (<kbd>Ctrl+O</kbd>). Closing it leaves no tab behind.</p>
+<p>The shortcut works while orbweave is the active app. Links you click in other apps open as Today tabs in the main window.</p>
 
 <h2>How agents use split view and peek</h2>
-<p>Agents work in hidden background tabs, out of your way. Sometimes you want to see what they are doing, and these views are how.</p>
-<ul>
-<li><strong>Watching an agent tab:</strong> click <strong>Watch</strong> on an agent tab in the sidebar, or let the agent call the <code>peek</code> tool, and the tab appears live in a peek panel or a small always-on-top window. The tab stays in the agent's hidden host, so the agent keeps working and you keep your focus. Clicking into the page, or pressing <strong>Take over</strong>, hands control to you.</li>
-<li><strong>Showing results side by side:</strong> an agent that has finished, say, drafting a reply next to the original thread, can open both in a split with <code>split_create</code>. Because that changes your window, it needs the <code>ui:show</code> grant, and the skill teaches agents to do it only when you asked to see something.</li>
-<li><strong>Demos:</strong> the <a href="/docs/agents/recording/">recorder</a> can capture a split as one video, which suits before and after comparisons.</li>
-</ul>
-<pre data-lang="sh" data-title="Terminal"><code># watch an agent tab live without moving it
-$ orbweave peek t7 --mode panel
-
-# show two tabs side by side in your window (needs ui:show for agents)
-$ orbweave split create t7 t9 --layout columns
-split v2 "Thread · Draft reply"
-
-# break it apart again
-$ orbweave split close v2</code></pre>
-
-<h2>CLI and MCP equivalents</h2>
+<p>Agents work in background tabs. An agent can show you something with <code>peek</code> or put tabs side by side with <code>split_create</code>. Both change your window, so the skill tells agents to do it only when you asked to see something. A peek at an agent's tab is live and leaves the tab with the agent. To make the tab yours, choose <strong>Take over</strong>.</p>
 <table>
-<thead><tr><th>Action</th><th>CLI</th><th>MCP tool</th></tr></thead>
+<thead><tr><th>Do</th><th>CLI</th><th>MCP tool</th></tr></thead>
 <tbody>
-<tr><td>Create a split</td><td><code>orbweave split create t7 t9 [t12 t14] --layout columns|rows|grid</code></td><td><code>split_create</code></td></tr>
-<tr><td>Add or remove a pane</td><td><code>orbweave split add v2 t15</code>, <code>orbweave split remove v2 t15</code></td><td><code>split_add</code>, <code>split_remove</code></td></tr>
-<tr><td>Separate a split</td><td><code>orbweave split close v2</code></td><td><code>split_close</code></td></tr>
-<tr><td>Peek at a tab</td><td><code>orbweave peek t7 --mode panel|pip</code></td><td><code>peek</code></td></tr>
-<tr><td>Open a URL in a quick window</td><td><code>orbweave window quick https://example.com</code></td><td><code>window_quick</code></td></tr>
+<tr><td>Open a split</td><td><code>orbweave split create t7 t9 --layout columns</code></td><td><code>split_create</code></td></tr>
+<tr><td>Add a tab to the split</td><td><code>orbweave split add</code></td><td><code>split_add</code></td></tr>
+<tr><td>End a split, keep its tabs</td><td><code>orbweave split close v2</code></td><td><code>split_close</code></td></tr>
+<tr><td>Peek at a tab</td><td><code>orbweave peek t7 --mode panel</code></td><td><code>peek</code></td></tr>
+<tr><td>Peek at an address</td><td><code>orbweave peek --url https://example.com/</code></td><td><code>peek</code></td></tr>
+<tr><td>Turn the peek into a tab</td><td><code>orbweave peek expand</code></td><td><code>peek_expand</code></td></tr>
+<tr><td>Open a quick window</td><td><code>orbweave window quick https://example.com/</code></td><td><code>window_quick</code></td></tr>
 </tbody>
 </table>
+<p><code>split create</code> prints the split's id, for example <code>split v2 columns t7 t9</code>. A fifth pane fails with <code>resource_limit</code>.</p>
 
 <h2>Related</h2>
 <div class="cards">
-<a class="card" href="/docs/sidebar/"><b>Sidebar</b><span>Where splits live and how to drag tabs into them.</span></a>
-<a class="card" href="/docs/agents/background-tabs/"><b>Background tabs</b><span>How agent tabs stay hidden until you watch.</span></a>
-<a class="card" href="/docs/shortcuts/"><b>Keyboard shortcuts</b><span>Split, peek and window shortcuts.</span></a>
+<a class="card" href="/docs/sidebar/"><b>Sidebar</b><span>Where tabs, folders and agents live.</span></a>
+<a class="card" href="/docs/agents/background-tabs/"><b>Background tabs</b><span>How agents work without disturbing you.</span></a>
+<a class="card" href="/docs/shortcuts/"><b>Keyboard shortcuts</b><span>All split and peek keys.</span></a>
 </div>

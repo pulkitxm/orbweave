@@ -1,93 +1,65 @@
 title: Command bar
-description: The orbweave command bar searches tabs in every Space, history, bookmarks, the archive and every command, with search keywords and fuzzy ranking.
+description: The orbweave command bar searches tabs, favorites, history, Spaces and commands from one field, opens addresses, and runs keyword searches.
 status: building
 ---
-<p>The command bar is the center of orbweave. Press <kbd>Cmd+T</kbd> (<kbd>Ctrl+T</kbd> on Windows and Linux) and one box searches everything at once: open tabs in every Space, archived tabs, history, bookmarks, and every command the browser has. It replaces the address bar, the new tab page, the tab search and most of the menu bar.</p>
+<p>Press <kbd>Cmd+T</kbd> (<kbd>Ctrl+T</kbd> on Windows and Linux) and type. The command bar finds open tabs, pages you visited, Spaces and commands, and it opens addresses and searches.</p>
 
 <h2>What the command bar searches</h2>
 <table>
-<thead><tr><th>Source</th><th>What you get</th><th>Enter does</th></tr></thead>
+<thead><tr><th>Group</th><th>What is in it</th></tr></thead>
 <tbody>
-<tr><td><strong>Open tabs</strong></td><td>Tabs in every Space, including sleeping ones, with their Space shown</td><td>Switches to the tab (and its Space)</td></tr>
-<tr><td><strong>Archive</strong></td><td>Tabs archived from Today in the last 30 days</td><td>Restores the tab to the Space it came from</td></tr>
-<tr><td><strong>History</strong></td><td>Pages you visited in the current Space, matched on title and URL</td><td>Opens the page in a new tab</td></tr>
-<tr><td><strong>Bookmarks</strong></td><td>Bookmarks of the current Space, including imported ones</td><td>Opens the bookmark</td></tr>
-<tr><td><strong>Commands</strong></td><td>Every command in the registry: Reset tab, Split view, New Space, Clear Today, Copy URL, Sleep other tabs, settings, agent controls</td><td>Runs the command</td></tr>
-<tr><td><strong>Search engines</strong></td><td>A keyword such as <code>gh</code> or <code>w</code> scopes the query to that engine</td><td>Searches that engine</td></tr>
-<tr><td><strong>URL or web search</strong></td><td>Anything that looks like a URL, otherwise a search</td><td>Opens it or searches the default engine</td></tr>
+<tr><td>Go to</td><td>The address you typed, if it looks like one</td></tr>
+<tr><td>Tabs</td><td>Open and sleeping tabs in every Space. Choosing one switches to it</td></tr>
+<tr><td>Favorites</td><td>Your favorites</td></tr>
+<tr><td>History</td><td>Pages you visited, in every Space</td></tr>
+<tr><td>Spaces</td><td>Switch to a Space</td></tr>
+<tr><td>Settings</td><td>Every <a href="/docs/settings/">setting</a>, by its label or its name. Choosing one opens the settings page at it</td></tr>
+<tr><td>Commands</td><td>Commands that need no further input</td></tr>
+<tr><td>Search</td><td>Your text, with your search engine</td></tr>
 </tbody>
 </table>
-<p>History and bookmarks are scoped to the current Space, because Spaces keep their data apart. Open tabs and commands span all Spaces. Press <kbd>Tab</kbd> on an empty query to cycle the source filter (All, Tabs, History, Bookmarks, Commands).</p>
+<p>Each group shows up to six results. With nothing typed, the bar shows your most recent tabs. Archived tabs and the reading list are in the library instead, <kbd>Cmd+Shift+L</kbd> (<kbd>Ctrl+Shift+L</kbd>).</p>
 
-<h2>The start page</h2>
-<p>The first tab of a new window, and an empty split pane, open <code>orbweave://start</code>. Its search field works like the command bar: it opens an address or searches the default engine. Below it are your favorites, the unread pages of the Space's reading list, and the tabs you closed recently in that Space. A section with nothing in it is not shown. Set <code>general.new_tab_url</code> to open your own page instead.</p>
+<h2>Three ways to open it</h2>
+<table>
+<thead><tr><th>Shortcut</th><th>Result opens</th></tr></thead>
+<tbody>
+<tr><td><kbd>Cmd+T</kbd> or <kbd>Ctrl+T</kbd></td><td>In a new tab</td></tr>
+<tr><td><kbd>Cmd+L</kbd> or <kbd>Ctrl+L</kbd></td><td>In the current tab</td></tr>
+<tr><td><kbd>Cmd+Shift+O</kbd> or <kbd>Ctrl+Shift+O</kbd></td><td>Lists Spaces, and moves the current tab to the one you pick</td></tr>
+</tbody>
+</table>
+
+<h2 id="the-start-page">Start page</h2>
+<p>The page shown when there is no tab to go back to has its own page: <a href="/docs/start-page/">Start page</a>.</p>
 
 <h2>Search engines and keywords</h2>
-<p>Every search engine has a short keyword. Type the keyword, then a space or <kbd>Tab</kbd>, and the bar switches to that engine, shown as a chip. The <code>!</code> prefix works too, so habits from DuckDuckGo bangs carry over, and it all resolves locally with no round trip.</p>
-<pre data-title="Command bar"><code>gh tokio runtime      GitHub search
-w lisbon              Wikipedia
-!yt rust conf 2026    YouTube, bang style
-k webkit snapshot     Kagi</code></pre>
-<p>Defaults: <code>ddg</code> DuckDuckGo (the default engine), <code>g</code> Google, <code>b</code> Bing, <code>k</code> Kagi, <code>br</code> Brave Search, <code>pp</code> Perplexity, <code>w</code> Wikipedia, <code>gh</code> GitHub, <code>yt</code> YouTube. Add your own on the <a href="/docs/search-engines/">search engines</a> page.</p>
+<p>Type an engine's keyword, a space, and your words: <code>gh tokio</code> searches GitHub, <code>w spider silk</code> searches Wikipedia. Text without a keyword goes to your default engine. The list and how to change it are in <a href="/docs/search-engines/">Search engines</a>.</p>
 
-<h2>Fuzzy ranking</h2>
-<p>You do not need to type the start of a title. Every word you type must match somewhere in the result, in any order, and words can be partial: <code>iss acme</code> finds "Issues · acme/app". Results are ranked by:</p>
-<ol>
-<li><strong>Match quality:</strong> whole-word and prefix matches beat scattered letters, and title matches beat URL matches.</li>
-<li><strong>Source:</strong> an open tab beats a history entry for the same page, so you switch instead of opening a duplicate.</li>
-<li><strong>Your habits:</strong> the bar remembers what you pick for each prefix. If you type <code>sp</code> and choose Split view three times, <code>sp</code> means Split view from then on. Picks decay with a 30-day half-life, so old habits fade.</li>
-<li><strong>Recency and frequency:</strong> for history, recently and often visited pages rank higher.</li>
-</ol>
-<p>Ranking runs in Rust over in-memory indexes for tabs and commands, and over the history store for history, and stale queries are cancelled as you type, so the list keeps up with your typing.</p>
+<h2 id="fuzzy-ranking">How results are ranked</h2>
+<p>Every word you type must appear somewhere in the title or the address, in any order. A match at the start counts most, then the start of a word, then anywhere else. A match in the title beats one in the address. There is no spelling correction.</p>
 
-<h2>Every command is in the bar</h2>
-<p>Because the command bar reads the same registry that generates the CLI and MCP tools, every command orbweave has is available here, with its shortcut shown next to it. Commands that need arguments prompt for them inline: choose <strong>Move tab to Space</strong> and the list becomes your Spaces; choose <strong>New Space</strong> and it asks for a name.</p>
-<p>A few you will use often:</p>
-<table>
-<thead><tr><th>Type</th><th>Command</th><th>Shortcut (macOS)</th></tr></thead>
-<tbody>
-<tr><td><code>reset</code></td><td>Reset tab to its pinned URL</td><td>none</td></tr>
-<tr><td><code>split</code></td><td>Add a split pane</td><td><kbd>Ctrl+Shift+=</kbd></td></tr>
-<tr><td><code>copy url</code></td><td>Copy URL (Markdown variant: Copy URL as Markdown)</td><td><kbd>Cmd+Shift+C</kbd></td></tr>
-<tr><td><code>clear today</code></td><td>Archive all Today tabs in this Space</td><td><kbd>Cmd+Shift+K</kbd></td></tr>
-<tr><td><code>sleep others</code></td><td>Put all other tabs in this Space to sleep</td><td>none</td></tr>
-<tr><td><code>new space</code></td><td>Create a Space</td><td>none</td></tr>
-<tr><td><code>agents</code></td><td>Show agent activity</td><td><kbd>Cmd+Shift+A</kbd></td></tr>
-<tr><td><code>stop agents</code></td><td>Kill switch: stop every agent</td><td><kbd>Ctrl+Opt+Cmd+K</kbd></td></tr>
-<tr><td><code>import</code></td><td>Import from another browser</td><td>none</td></tr>
-</tbody>
-</table>
-<p>The bar also shows each command's registry id when you hover it, which is the name to use from the CLI: Reset tab is <code>tab.reset</code>, so <code>orbweave tab reset</code> on the command line and <code>tab_reset</code> over MCP.</p>
+<h2 id="every-command-is-in-the-bar">Commands in the bar</h2>
+<p>Commands that can run without more input are in the bar, with their shortcut beside them. Try <code>duplicate</code>, <code>reader</code>, <code>task manager</code> or <code>sleep other</code>. A command that needs an answer first, such as a name, is not listed. Run it from a terminal instead: <code>orbweave help</code> lists them all.</p>
 
 <h2>Keyboard navigation</h2>
 <table>
-<thead><tr><th>Key</th><th>Does</th></tr></thead>
+<thead><tr><th>Key</th><th>What it does</th></tr></thead>
 <tbody>
-<tr><td><kbd>Cmd+T</kbd> / <kbd>Ctrl+T</kbd></td><td>Open the command bar (new tab mode)</td></tr>
-<tr><td><kbd>Cmd+L</kbd> / <kbd>Ctrl+L</kbd></td><td>Open it with the current URL selected, to edit or copy</td></tr>
-<tr><td><kbd>Up</kbd>, <kbd>Down</kbd> or <kbd>Ctrl+P</kbd>, <kbd>Ctrl+N</kbd></td><td>Move through results</td></tr>
-<tr><td><kbd>Return</kbd> / <kbd>Enter</kbd></td><td>Run the default action for the highlighted result</td></tr>
-<tr><td><kbd>Cmd+Return</kbd> / <kbd>Ctrl+Enter</kbd></td><td>Open in a new background tab instead of switching</td></tr>
-<tr><td><kbd>Shift+Return</kbd> / <kbd>Shift+Enter</kbd></td><td>Open in <a href="/docs/split-view/">split view</a> next to the current tab</td></tr>
-<tr><td><kbd>Opt+Return</kbd> / <kbd>Alt+Enter</kbd></td><td>Open in peek</td></tr>
-<tr><td><kbd>Right</kbd> at the end of the query</td><td>Show all actions for the highlighted result: open, open in split, open in Space, copy link, archive, hand to an agent</td></tr>
-<tr><td><kbd>Tab</kbd></td><td>Accept a search keyword, or cycle the source filter on an empty query</td></tr>
-<tr><td><kbd>Esc</kbd></td><td>Close the bar</td></tr>
+<tr><td><kbd>Up</kbd>, <kbd>Down</kbd></td><td>Move through the results</td></tr>
+<tr><td><kbd>Enter</kbd></td><td>Open or run the selected result</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>Clear the text, or close the bar if it is empty</td></tr>
 </tbody>
 </table>
 
 <h2>Agents and the command bar</h2>
-<p>Agents do not use the command bar UI; they call the commands behind it directly. Two of its sources are available to them as tools: <code>history_search</code> and <code>archive_search</code>, scoped to Spaces the agent has access to.</p>
-<pre data-lang="sh" data-title="Terminal"><code>$ orbweave history search "release notes" --space work --since 7d --limit 5
-$ orbweave archive search invoice</code></pre>
-<p>To list everything the command bar can run, ask the CLI:</p>
-<pre data-lang="sh" data-title="Terminal"><code>$ orbweave help
-$ orbweave help tab</code></pre>
-<p>The generated <a href="/docs/agents/tools/">tool reference</a> lists every command with its parameters, permission class and examples.</p>
+<p>Agents do not need the bar. They call the same commands as tools: <code>tabs_list</code>, <code>history_search</code> and <code>favorites_list</code> find things, and <code>tab_open</code> opens them. <code>palette_open</code> opens the bar for you, with text filled in if asked.</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave palette open --query invoice
+$ orbweave history search invoice --since 7d</code></pre>
 
 <h2>Related</h2>
 <div class="cards">
-<a class="card" href="/docs/search-engines/"><b>Search engines</b><span>Keywords, custom engines and suggestion privacy.</span></a>
-<a class="card" href="/docs/shortcuts/"><b>Keyboard shortcuts</b><span>The full shortcut reference.</span></a>
-<a class="card" href="/docs/agents/cli/"><b>CLI</b><span>The same commands from a terminal.</span></a>
+<a class="card" href="/docs/search-engines/"><b>Search engines</b><span>Keywords, custom engines and Boosts.</span></a>
+<a class="card" href="/docs/shortcuts/"><b>Keyboard shortcuts</b><span>Every default, and how to change them.</span></a>
+<a class="card" href="/docs/start-page/"><b>Start page</b><span>Favorites, reading list and recently closed tabs.</span></a>
 </div>

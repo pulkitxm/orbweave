@@ -1,0 +1,118 @@
+title: Configuration: settings, data and flags
+description: Where orbweave keeps its settings and data on each OS, how to change settings by hand or by command, and every environment variable and global flag.
+status: building
+---
+<p>Everything you can configure in orbweave is a setting with a name, such as <code>tabs.sleep_after_minutes</code>. The Settings page, the command line and agents all change the same settings, and they are stored in one file on your machine.</p>
+
+<h2>The Settings page</h2>
+<p>Press <kbd>Cmd+,</kbd> (<kbd>Ctrl+,</kbd> on Windows and Linux), run <strong>Settings</strong> from the <a href="/docs/command-bar/">command bar</a>, or type <code>orbweave settings show</code>. The page has these sections: General, Search engines, Appearance, Tabs, Privacy, Passwords, Addresses and cards, Shortcuts, Boosts, Agents, Backups and Updates. A change takes effect at once.</p>
+<p>Every setting has a control on the page, and the search field at the top finds it by name.</p>
+
+<h2>Settings from the command line</h2>
+<pre data-lang="sh" data-title="Terminal"><code># one setting, or a whole section
+$ orbweave settings get tabs.sleep_after_minutes
+15
+$ orbweave settings get appearance
+appearance.mode = system
+appearance.motion = system
+appearance.show_url_bar = true
+appearance.sidebar_hidden = false
+appearance.sidebar_side = left
+appearance.sidebar_width = 260
+
+$ orbweave settings set tabs.sleep_after_minutes 30
+ok tabs.sleep_after_minutes = 30
+$ orbweave settings reset tabs.sleep_after_minutes
+ok tabs.sleep_after_minutes reset</code></pre>
+<ul>
+<li>Values are read as JSON, and anything else as text. Switches also take <code>on</code>, <code>off</code>, <code>yes</code> and <code>no</code>. Use <code>null</code> to clear an optional value.</li>
+<li>A wrong value changes nothing and is explained: <code>tabs.sleep_after_minutes cannot be "soon"</code>.</li>
+<li><code>orbweave settings reset</code> without a name resets everything except your saved logins, passkeys, addresses, cards, Boosts, backup targets and schedules.</li>
+</ul>
+<h3>What agents may change</h3>
+<table>
+<thead><tr><th>MCP tool</th><th>Agents</th></tr></thead>
+<tbody>
+<tr><td><code>settings_get</code></td><td class="yes">Allowed</td></tr>
+<tr><td><code>settings_set</code> and <code>settings_reset</code> for tabs, appearance, privacy and most of general</td><td class="part">With your approval</td></tr>
+<tr><td><code>settings_set</code> and <code>settings_reset</code> for agents, backup, page, env, search engines, Boosts, shortcuts, the default search engine and the downloads folder</td><td class="no">Refused</td></tr>
+<tr><td><code>settings_reset</code> without a name</td><td class="no">Refused</td></tr>
+</tbody>
+</table>
+<p>When a setting changes, agents that follow <a href="/docs/agents/http-api/">events</a> get <code>settings.changed</code>.</p>
+
+<h2>Data directory</h2>
+<table>
+<thead><tr><th>OS</th><th>Default folder</th></tr></thead>
+<tbody>
+<tr><td>macOS</td><td><code>~/Library/Application Support/orbweave</code></td></tr>
+<tr><td>Windows</td><td><code>%APPDATA%\orbweave</code></td></tr>
+<tr><td>Linux</td><td><code>$XDG_DATA_HOME/orbweave</code>, or <code>~/.local/share/orbweave</code></td></tr>
+</tbody>
+</table>
+<p>To use another folder, start orbweave with <code>--data-dir</code> or set <code>ORBWEAVE_DATA_DIR</code>. The flag wins. Each data directory is a separate browser with its own Spaces, logins and settings, and both can run at the same time. <code>--instance work</code> is a short way to do this: it uses <code>instances/work</code> inside the data directory.</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave --instance work open https://example.com
+$ orbweave --instance work tabs
+$ orbweave --data-dir /tmp/orbweave-test settings get tabs</code></pre>
+<table>
+<thead><tr><th>In the folder</th><th>What it is</th></tr></thead>
+<tbody>
+<tr><td><code>settings.json</code></td><td>All settings. Change it with the commands above while the browser runs, because the browser overwrites the file.</td></tr>
+<tr><td><code>state.json</code></td><td>Spaces, tabs, folders, favorites and the archive.</td></tr>
+<tr><td><code>history.json</code></td><td>Browsing history.</td></tr>
+<tr><td><code>run/</code></td><td>Files of the running browser: its address, the access token and the local socket. Private to your user.</td></tr>
+<tr><td><code>audit/</code></td><td>The log of agent actions, one file per day.</td></tr>
+<tr><td><code>backups/</code></td><td>Local backups and the ones taken before a restore.</td></tr>
+<tr><td><code>logs/</code></td><td>Output of scheduled backups.</td></tr>
+<tr><td><code>update/</code>, <code>staging/</code></td><td>The state of the updater and downloaded files.</td></tr>
+<tr><td><code>webkit/</code> on Linux, <code>webview2/</code> on Windows</td><td>Website data. macOS keeps it in its own WebKit folder.</td></tr>
+</tbody>
+</table>
+<p>If <code>settings.json</code> or <code>state.json</code> cannot be read, orbweave renames it to a name with <code>.corrupt-</code> and starts with defaults, so nothing is lost silently. Passwords are never in this folder; see <a href="/docs/sessions-vault/">sessions and vault</a>.</p>
+
+<h2>All settings</h2>
+<p>The <a href="/docs/settings/">settings reference</a> lists every setting with its default, the values it takes and where it works.</p>
+
+<h2>Global flags</h2>
+<table>
+<thead><tr><th>Flag</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>--json</code></td><td>Print the result as JSON.</td></tr>
+<tr><td><code>--no-launch</code></td><td>Fail instead of starting the browser when none runs.</td></tr>
+<tr><td><code>--hidden</code></td><td>Start the browser with windows off-screen and without taking focus, for tests and automation.</td></tr>
+<tr><td><code>--data-dir &lt;path&gt;</code></td><td>Use this data directory. The path must be absolute.</td></tr>
+<tr><td><code>--instance &lt;name&gt;</code></td><td>Use a named second browser. 1 to 40 lowercase letters, digits, <code>-</code> or <code>_</code>.</td></tr>
+<tr><td><code>--agent &lt;id&gt;</code></td><td>Act as this agent.</td></tr>
+<tr><td><code>--remote &lt;url&gt;</code></td><td>Send the command to a browser on another machine.</td></tr>
+<tr><td><code>--token-file &lt;path&gt;</code></td><td>File with the token for <code>--remote</code>.</td></tr>
+<tr><td><code>--version</code>, <code>-V</code></td><td>Print the version.</td></tr>
+</tbody>
+</table>
+<p>The first three work anywhere on the line. The others go before the command: <code>orbweave --instance work tabs</code>. The flags of <code>orbweave serve</code> are on the <a href="/docs/agents/headless/">headless</a> page.</p>
+
+<h2>Environment variables</h2>
+<table>
+<thead><tr><th>Variable</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>ORBWEAVE_DATA_DIR</code></td><td>Data directory.</td></tr>
+<tr><td><code>ORBWEAVE_HIDDEN</code></td><td><code>1</code> is the same as <code>--hidden</code>.</td></tr>
+<tr><td><code>ORBWEAVE_AGENT</code></td><td>Same as <code>--agent</code>.</td></tr>
+<tr><td><code>ORBWEAVE_URL</code>, <code>ORBWEAVE_TOKEN_FILE</code></td><td>Same as <code>--remote</code> and <code>--token-file</code>.</td></tr>
+<tr><td><code>ORBWEAVE_WATCH_PID</code></td><td>The browser quits when the process with this id ends.</td></tr>
+<tr><td><code>ORBWEAVE_DOWNLOADS_DIR</code></td><td>Folder for downloads of agent tabs. Wins over <code>env.downloads_dir</code>.</td></tr>
+<tr><td><code>ORBWEAVE_FILTER_DOWNLOADS</code></td><td><code>off</code> stops the download of filter lists.</td></tr>
+<tr><td><code>ORBWEAVE_SCHEDULER</code></td><td><code>off</code> keeps backup schedules inside the browser and installs no OS job.</td></tr>
+<tr><td><code>ORBWEAVE_KEYCHAIN_SERVICE</code></td><td>Keychain service name for the backup key. Default <code>orbweave.backup</code>.</td></tr>
+<tr><td><code>ORBWEAVE_UPDATE_BASE</code></td><td>Another <code>https</code> address for the update server. Signature checks stay on.</td></tr>
+<tr><td><code>ORBWEAVE_HEADLESS</code></td><td>Linux only. Set by <code>orbweave serve --headless</code>.</td></tr>
+</tbody>
+</table>
+<p>A command also counts as an agent's when the variables of a known agent client are set, or when it runs without a terminal. Such a command cannot change the refused settings above.</p>
+
+<h2>Related</h2>
+<div class="cards">
+<a class="card" href="/docs/shortcuts/"><b>Shortcuts</b><span>Defaults and how to change them.</span></a>
+<a class="card" href="/docs/privacy/"><b>Privacy</b><span>What the privacy settings do.</span></a>
+<a class="card" href="/docs/updates/"><b>Updates</b><span>Channels and automatic updates.</span></a>
+<a class="card" href="/docs/agents/cli/"><b>CLI</b><span>Commands, output and exit codes.</span></a>
+</div>

@@ -21,6 +21,11 @@ pub fn asset_for_url(url: &str) -> Option<(&'static str, &'static [u8])> {
     if path.is_empty() { page_for_host(host).and_then(asset) } else { asset(path) }
 }
 
+pub fn settings_fields() -> &'static str {
+    let body = asset("settings-fields.js").and_then(|(_, body)| std::str::from_utf8(body).ok()).unwrap_or_default();
+    body.split_once('=').map(|(_, json)| json.trim().trim_end_matches(';')).unwrap_or_default()
+}
+
 pub fn paths() -> impl Iterator<Item = &'static str> {
     ASSETS.iter().map(|a| a.path)
 }

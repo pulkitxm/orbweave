@@ -1,13 +1,16 @@
 mod canvas;
 mod frame;
+#[cfg(windows)]
+mod imaging;
 mod probe;
 mod sixel;
+pub mod tty;
 
 use std::io::{self, Write};
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use orbweave_sys::tty;
 use serde_json::{Value, json};
 
 use canvas::{Canvas, Surface};
@@ -62,6 +65,14 @@ pub fn detect(env: &dyn Fn(&str) -> Option<String>) -> Option<Mode> {
 
 pub fn choose(forced: Option<Mode>, detected: Option<Mode>, sixel: bool) -> Mode {
     forced.or(detected).unwrap_or(if sixel { Mode::Sixel } else { Mode::Text })
+}
+
+pub fn asks_terminal(known: Option<Mode>, size: tty::Size, reports_pixels: bool) -> bool {
+    match known {
+        None => true,
+        Some(Mode::Text) => false,
+        Some(mode) => size.width == 0 && (mode == Mode::Sixel || !reports_pixels),
+    }
 }
 
 pub fn measured(size: tty::Size, cell: Option<(u16, u16)>) -> tty::Size {
@@ -404,10 +415,20 @@ fn write(text: &str) -> io::Result<()> {
     stdout.flush()
 }
 
+static ON_SCREEN: AtomicBool = AtomicBool::new(false);
+
+fn leave_screen() {
+    if ON_SCREEN.swap(false, Ordering::SeqCst) {
+        let _ = write("\x1b_Ga=d,d=A,q=2\x1b\\\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l");
+    }
+}
+
 struct Screen;
 
 impl Screen {
     fn enter() -> io::Result<Screen> {
+        ON_SCREEN.store(true, Ordering::SeqCst);
+        tty::on_abrupt_exit(leave_screen);
         write("\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h\x1b[2J")?;
         Ok(Screen)
     }
@@ -415,7 +436,7 @@ impl Screen {
 
 impl Drop for Screen {
     fn drop(&mut self) {
-        let _ = write("\x1b_Ga=d,d=A,q=2\x1b\\\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l");
+        leave_screen();
     }
 }
 
@@ -481,12 +502,11 @@ fn browse(options: &CliOptions, url: &str, forced: Option<Mode>) -> Result<(), S
     session.tab = opened["tab"].as_str().ok_or("the browser did not open a tab")?.to_owned();
     let result = (|| {
         let _raw = tty::Raw::enter().map_err(|error| error.to_string())?;
-        let undecided = forced.or(detected).is_none();
         let mut typed = Vec::new();
-        if undecided || (mode == Mode::Sixel && size.width == 0) {
+        if asks_terminal(forced.or(detected), size, tty::REPORTS_PIXELS) {
             let replies = probe::ask().map_err(|error| error.to_string())?;
             session.mode = choose(forced, detected, replies.sixel);
-            session.cell = replies.cell;
+            session.cell = replies.cell_in(size);
             typed = replies.typed;
         }
         let _screen = Screen::enter().map_err(|error| error.to_string())?;
@@ -569,6 +589,23 @@ mod tests {
             assert_eq!(choose(Some(forced), Some(Mode::Kitty), true), forced);
             assert_eq!(choose(Some(forced), None, false), forced);
         }
+    }
+
+    #[test]
+    fn the_terminal_is_asked_only_for_what_is_unknown() {
+        let unknown = tty::Size { cols: 100, rows: 30, width: 0, height: 0 };
+        let known = tty::Size { width: 800, height: 600, ..unknown };
+        for size in [unknown, known] {
+            for reports_pixels in [true, false] {
+                assert!(asks_terminal(None, size, reports_pixels));
+                assert!(!asks_terminal(Some(Mode::Text), size, reports_pixels));
+            }
+        }
+        assert!(asks_terminal(Some(Mode::Sixel), unknown, true));
+        assert!(!asks_terminal(Some(Mode::Sixel), known, true));
+        assert!(!asks_terminal(Some(Mode::Kitty), unknown, true));
+        assert!(asks_terminal(Some(Mode::Kitty), unknown, false));
+        assert!(!asks_terminal(Some(Mode::Kitty), known, false));
     }
 
     #[test]

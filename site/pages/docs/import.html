@@ -1,97 +1,87 @@
 title: Import from Arc and other browsers
-description: Import bookmarks, history, Spaces and pinned tabs into orbweave from Chrome, Edge, Brave, Firefox, Safari and Arc, and why cookies and passwords are handled differently.
-status: planned
+description: Import bookmarks from Chrome, Edge, Brave, Firefox and Safari, and Spaces, pinned tabs, folders and favorites from Arc. What is left behind and why.
+status: building
 ---
-<p>orbweave can bring in what you have built up in another browser: bookmarks, history, and, from Arc, your Spaces, pinned tabs, folders and favorites. Import runs locally, reads the other browser's files from disk, and never contacts a server. You can run it from the first-run screen, from Settings, from the command bar (<code>import</code>), or from a terminal.</p>
+<p>orbweave can bring in bookmarks from Chrome, Edge, Brave, Firefox and Safari, and the sidebar from Arc. Import reads the other browser's files from disk and never contacts a server. You run it from a terminal. There is no import screen yet.</p>
 
 <h2>What is imported from each browser</h2>
 <table>
-<thead><tr><th>Source</th><th>Bookmarks</th><th>History</th><th>Spaces and pinned tabs</th><th>Favorites</th></tr></thead>
+<thead><tr><th>Source</th><th>macOS</th><th>Windows</th><th>Linux</th><th>What comes over</th></tr></thead>
 <tbody>
-<tr><td>Chrome</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="part">Each profile becomes a Space</td><td class="no">No</td></tr>
-<tr><td>Edge</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="part">Each profile becomes a Space</td><td class="no">No</td></tr>
-<tr><td>Brave</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="part">Each profile becomes a Space</td><td class="no">No</td></tr>
-<tr><td>Firefox</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="part">Each profile becomes a Space</td><td class="no">No</td></tr>
-<tr><td>Safari</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="part">Each Safari profile becomes a Space</td><td class="no">No</td></tr>
-<tr><td>Arc</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Spaces, pinned tabs and folders, one to one</td><td class="yes">Yes</td></tr>
+<tr><td>Chrome</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td><td>Bookmarks</td></tr>
+<tr><td>Edge</td><td class="part">With <code>--file</code></td><td class="yes">Yes</td><td class="yes">Yes</td><td>Bookmarks</td></tr>
+<tr><td>Brave</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td><td>Bookmarks</td></tr>
+<tr><td>Firefox</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td><td>Bookmarks</td></tr>
+<tr><td>Safari</td><td class="yes">Yes</td><td class="no">No</td><td class="no">No</td><td>Bookmarks and Reading List</td></tr>
+<tr><td>Arc</td><td class="yes">Yes</td><td class="no">No</td><td class="no">No</td><td>Spaces, pinned tabs, folders, Today tabs and favorites</td></tr>
 </tbody>
 </table>
 <p>Where the data comes from:</p>
 <ul>
-<li><strong>Chrome, Edge and Brave</strong> share Chromium's layout: a <code>Bookmarks</code> JSON file and a <code>History</code> SQLite database per profile (<code>Default</code>, <code>Profile 1</code>, and so on), with profile names read from <code>Local State</code>.</li>
-<li><strong>Firefox</strong> keeps bookmarks and history together in <code>places.sqlite</code>, with profiles listed in <code>profiles.ini</code>. Snap and Flatpak installs on Linux are found in their own folders.</li>
-<li><strong>Safari</strong> uses <code>Bookmarks.plist</code> and <code>History.db</code> in <code>~/Library/Safari</code>. macOS protects that folder, so orbweave asks you to grant it Full Disk Access in System Settings before it can read them. You can remove the grant afterwards.</li>
-<li><strong>Arc</strong> stores its sidebar in <code>StorableSidebar.json</code> (in <code>~/Library/Application Support/Arc</code> on macOS, and under Arc's package folder in <code>%LOCALAPPDATA%\Packages</code> on Windows), and bookmarks and history in Chromium profiles next to it.</li>
+<li><strong>Chrome, Edge and Brave:</strong> the <code>Bookmarks</code> file of each profile (<code>Default</code>, <code>Profile 1</code> and so on).</li>
+<li><strong>Firefox:</strong> the newest automatic bookmark backup in the profile's <code>bookmarkbackups</code> folder. Bookmarks added since that backup are not in it. Snap installs on Linux are found too.</li>
+<li><strong>Safari:</strong> <code>~/Library/Safari/Bookmarks.plist</code>. macOS protects that folder, so the import can fail until you give orbweave Full Disk Access in System Settings. You can remove it afterwards.</li>
+<li><strong>Arc:</strong> <code>StorableSidebar.json</code> in Arc's Application Support folder.</li>
 </ul>
-<p>Databases are copied to a temporary file before reading, so the other browser can stay open while you import. Timestamps are converted from each browser's own clock (Chromium counts microseconds from 1601, Firefox from 1970, Safari seconds from 2001), so your history keeps its real dates.</p>
 
 <h2>Importing from Arc</h2>
-<p>orbweave's sidebar is modelled on Arc's, so Arc maps across almost one to one.</p>
 <table>
 <thead><tr><th>In Arc</th><th>In orbweave</th></tr></thead>
 <tbody>
-<tr><td>Space (name, color, icon)</td><td>Space with the same name; color and icon carried over where they map</td></tr>
-<tr><td>Pinned tabs</td><td>Pinned tabs in that Space, with the saved URL as the pinned URL, so reset works the same way</td></tr>
-<tr><td>Folders in the pinned section, including nesting</td><td>Folders with the same structure and order</td></tr>
-<tr><td>Unpinned (Today) tabs</td><td>Optional. Off by default, since Arc would have archived most of them; turn on with <code>--today</code></td></tr>
-<tr><td>Favorites</td><td>Favorites grid, which is shared across Spaces in orbweave too</td></tr>
-<tr><td>Profiles</td><td>No direct equivalent. Every orbweave Space has its own data store, so Spaces that shared one Arc profile become separate stores</td></tr>
-<tr><td>Bookmarks and history from Arc's Chromium profiles</td><td>Imported into the matching Space</td></tr>
+<tr><td>Space</td><td>Space with the same name, and its emoji icon if it has one. Colors are not carried over</td></tr>
+<tr><td>Pinned tabs</td><td>Pinned tabs in that Space</td></tr>
+<tr><td>Folders in the pinned section</td><td>Folders</td></tr>
+<tr><td>Unpinned tabs</td><td>Today tabs</td></tr>
+<tr><td>Favorites</td><td>Favorites, which are shared by all Spaces</td></tr>
+<tr><td>Profiles</td><td>No equivalent. Every orbweave Space has its own data store</td></tr>
+<tr><td>Bookmarks and history</td><td>Not imported</td></tr>
 </tbody>
 </table>
-<p>Arc's sidebar format was never documented by The Browser Company, and Arc was shut down on December 22, 2026. If Arc's files are still on disk, the importer is designed to read the structure that Arc wrote for years (containers, Spaces with pinned and unpinned container ids, and items with parent ids) and reports anything it cannot place instead of guessing.</p>
 
 <h2>Mapping profiles to Spaces</h2>
-<p>For Chrome, Edge, Brave, Firefox and Safari, each source profile becomes one orbweave Space, named after the profile. You can pick another target instead:</p>
+<p>One run imports one profile, the first one found unless you name another with <code>--profile</code>. It creates a Space named after the browser, or adds to the Space that already has that name. You can pick another target:</p>
 <ul>
-<li><code>--into work</code> merges into an existing Space.</li>
+<li><code>--into work</code> adds to an existing Space.</li>
 <li><code>--space-name "Old Chrome"</code> names the new Space.</li>
 </ul>
-<p>Bookmarks keep their folder tree and are searchable from the command bar in that Space. If you want a bookmarks bar to become sidebar tabs, add <code>--pin-bar</code>: the bar's links become pinned tabs and its folders become pinned folders.</p>
+<p>Bookmarks bar links become pinned tabs, and its folders become folders. The rest goes into folders named <strong>Other bookmarks</strong> and <strong>Mobile bookmarks</strong>. Imported tabs do not load until you open them.</p>
 
 <h2>Import from the command line</h2>
-<pre data-lang="sh" data-title="Terminal"><code># list browsers and profiles orbweave can find on this machine
+<pre data-lang="sh" data-title="Terminal"><code># browsers and profiles orbweave can find
 $ orbweave import list
-arc      2 spaces, 41 pinned, 9 folders
-chrome   Default "Ada", Profile 1 "Work"
-firefox  default-release
-safari   needs Full Disk Access
 
-# preview, then import Arc
+# preview, then import
 $ orbweave import arc --dry-run
 $ orbweave import arc
 
-# one Chrome profile into an existing Space, bookmarks only
-$ orbweave import chrome --profile "Profile 1" --into work --what bookmarks
+# one Chrome profile into an existing Space
+$ orbweave import chrome --profile "Profile 1" --into work
 
-# Firefox history from the last 90 days
-$ orbweave import firefox --what history --since 90d</code></pre>
-<p>Every import is a registry command, so agents can run it too: the MCP tools are <code>import_list</code> and <code>import_run</code>. <code>import_list</code> is in the <code>Read</code> permission class. <code>import_run</code> reads another browser's files and changes your Spaces, so it is <code>Sensitive</code> and an agent needs your approval to run it. Add <code>--json</code> to any CLI form for structured output.</p>
-<p>Running an import twice does not create duplicates: bookmarks and history entries are matched by URL and time, and pinned tabs by URL within their folder.</p>
+# a bookmarks file from somewhere else, as a full path
+$ orbweave import edge --file "/Users/ada/Desktop/Bookmarks"</code></pre>
+<p>Each import prints how many links came in, for example <code>ok imported 3 links from chrome into Chrome</code>. A dry run changes nothing. Running an import again adds only addresses that are not there yet. Only web addresses and <code>file:</code> links are imported.</p>
+<p>Agents can call <code>import_list</code>. The imports themselves are Admin commands, so only a person can run them.</p>
 
 <h2>What is not imported, and why</h2>
+<h3>History</h3>
+<p>orbweave does not import history from any browser. Its own history starts with your first visit.</p>
 <h3>Cookies and site data stay behind</h3>
-<p>orbweave does not copy cookies, local storage or IndexedDB from another browser. Two reasons:</p>
-<ul>
-<li><strong>Different engines.</strong> Chrome, Edge, Brave and Arc store site data in Chromium's formats, Firefox in Gecko's, and Safari in WebKit's. orbweave uses the OS engine, which on macOS and Linux is WebKit, on Windows WebView2. Site data from one engine is not something another engine can open.</li>
-<li><strong>Encrypted on purpose.</strong> Chromium browsers encrypt cookie values with a key held in the macOS Keychain or protected by Windows DPAPI. Reading them means asking for that key, which is exactly the kind of access you should be wary of granting any program.</li>
-</ul>
-<p>So after importing you sign in again, once per site per Space. If you use the <a href="/docs/sessions-vault/">sign-in vault</a>, that is one click per site.</p>
+<p>Site data from one engine cannot be opened by another, and Chromium browsers encrypt cookies with a key that no other program should ask for. So you sign in again, once per site per Space.</p>
 <h3>Passwords go through the vault, and only from an export</h3>
-<p>orbweave never reads another browser's saved passwords from disk. Where the source browser and your OS let you export passwords (most offer a CSV export from their password settings, sometimes after an OS authentication prompt), you can import that file on the vault page, which stores each entry in the OS keychain. If the browser or OS does not allow an export, there is no back door: you add those sign-ins as you use them. Delete the CSV after importing; it holds your passwords in plain text. See <a href="/docs/sessions-vault/">Sessions and vault</a>.</p>
+<p>orbweave never reads another browser's saved passwords from disk. Export them as a CSV file in the other browser, then import that file in Settings, Passwords. Delete the CSV afterwards, because it holds your passwords in plain text. See <a href="/docs/sessions-vault/">Sessions and vault</a>.</p>
 <h3>Also not imported</h3>
 <ul>
-<li><strong>Extensions.</strong> orbweave does not run Chrome or Firefox extensions. Many common needs are built in or covered by per-site Boosts; the <a href="/docs/search-engines/#boosts-per-site-css-and-javascript">search engines</a> page covers Boosts.</li>
-<li><strong>Open tabs and windows</strong> from Chromium, Firefox and Safari sessions. Arc's sidebar is the exception, because it is a saved structure rather than a session.</li>
-<li><strong>Autofill addresses and cards, site permissions, and per-site zoom.</strong> These are set fresh in orbweave. Add addresses and cards in <a href="/docs/sessions-vault/#addresses-cards">Settings</a>.</li>
+<li><strong>Extensions.</strong> orbweave does not run Chrome or Firefox extensions. <a href="/docs/search-engines/#boosts-per-site-css-and-javascript">Boosts</a> cover small changes to a site.</li>
+<li><strong>Open tabs and windows</strong> from Chromium, Firefox and Safari.</li>
+<li><strong>Addresses, cards, site permissions and zoom.</strong> Add addresses and cards in <a href="/docs/sessions-vault/#addresses-cards">Settings</a>.</li>
 </ul>
 
 <h2>Moving from orbweave on another machine</h2>
-<p>Import is for other browsers. To move orbweave itself, including Spaces, settings, history and the cookies that keep you logged in, use an encrypted <a href="/docs/backups/">backup</a> and <a href="/docs/restore/">restore</a> it on the new machine.</p>
+<p>To move orbweave itself, make an encrypted <a href="/docs/backups/">backup</a> and <a href="/docs/restore/">restore</a> it on the new machine.</p>
 
 <h2>Related</h2>
 <div class="cards">
-<a class="card" href="/docs/spaces/"><b>Spaces</b><span>How imported profiles live as Spaces.</span></a>
+<a class="card" href="/docs/spaces/"><b>Spaces</b><span>Where imported bookmarks end up.</span></a>
 <a class="card" href="/docs/sessions-vault/"><b>Sessions and vault</b><span>Importing passwords into the OS keychain.</span></a>
 <a class="card" href="/docs/restore/"><b>Restore</b><span>Bring orbweave's own data to a new machine.</span></a>
 </div>

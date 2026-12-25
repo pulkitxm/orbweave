@@ -86,10 +86,19 @@ pub fn on_start(browser: &mut Browser, app: &mut App) {
         browser.changed();
     }
     lifecycle::load_sessions(browser);
+    lifecycle::archive_unrestored(browser, app);
     let path = browser.persist.dir().join(orbweave_core::history::HISTORY_FILE);
     browser.browse.history = Some(orbweave_core::history::History::open(path));
     shortcuts::install_menus(browser, app);
-    lifecycle::start(browser);
+}
+
+pub fn on_quit(browser: &mut Browser) {
+    if browser.settings.privacy.clear_history_on_exit
+        && let Some(history) = browser.browse.history.as_mut()
+        && let Err(error) = history.clear(None, None, None)
+    {
+        eprintln!("orbweave: cannot clear history: {error}");
+    }
 }
 
 pub fn on_event(browser: &mut Browser, app: &mut App, event: &Event) {

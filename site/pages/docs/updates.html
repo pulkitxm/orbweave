@@ -1,0 +1,114 @@
+title: Updates, channels and rollback
+description: How orbweave updates itself: stable, beta and nightly channels, checking, downloading and applying, signature checks, rollback, and package manager installs.
+status: building
+---
+<p>orbweave checks for a new version by itself, downloads it in the background and installs it when you relaunch. If a package manager installed orbweave, it only tells you that an update exists and which command to run.</p>
+
+<div class="callout"><p>The web engine is not part of these updates. WebKit and WebView2 update with your operating system.</p></div>
+
+<h2>Which installs update themselves</h2>
+<table>
+<thead><tr><th>Installed with</th><th>Updates</th></tr></thead>
+<tbody>
+<tr><td>The macOS app, from the disk image, the shell script or Homebrew</td><td class="yes">By itself</td></tr>
+<tr><td>The Windows installer</td><td class="yes">By itself</td></tr>
+<tr><td>The shell script on Linux</td><td class="yes">By itself</td></tr>
+<tr><td>Scoop</td><td><code>scoop update orbweave</code></td></tr>
+<tr><td>Cargo</td><td><code>cargo install orbweave --locked</code></td></tr>
+<tr><td>Snap</td><td><code>sudo snap refresh orbweave</code></td></tr>
+<tr><td>Nix</td><td><code>nix profile upgrade orbweave</code></td></tr>
+<tr><td>Docker</td><td><code>docker pull ghcr.io/pulkitxm/orbweave:latest</code></td></tr>
+<tr><td>Built from source</td><td><code>git pull &amp;&amp; cargo build --release</code></td></tr>
+</tbody>
+</table>
+<p><strong>Settings</strong>, <strong>Updates</strong> shows the command for your install. orbweave knows more package managers than this; the <a href="/docs/install/">install</a> page says which channels are published.</p>
+
+<h2>Update the browser</h2>
+<ol class="steps">
+<li>When an update is downloaded, the sidebar shows <strong>Update ready, relaunch</strong>. It turns amber after 2 days and red after 7.</li>
+<li>Click it. orbweave closes, installs the update and opens again with your tabs.</li>
+</ol>
+<p>Quitting alone does not install an update. An urgent security update says <strong>Critical update, relaunch</strong>. A version that is too old shows <strong>Update required, relaunch</strong>.</p>
+<p>To check now, open <strong>Settings</strong>, <strong>Updates</strong> and press <strong>Check now</strong>. The section also shows your version, the channel, the switch for automatic updates and the time of the last check.</p>
+
+<h2>Channels</h2>
+<table>
+<thead><tr><th>Channel</th><th>What you get</th></tr></thead>
+<tbody>
+<tr><td><code>stable</code></td><td>Tagged releases. The default.</td></tr>
+<tr><td><code>beta</code></td><td>Prereleases of the next version.</td></tr>
+<tr><td><code>nightly</code></td><td>Builds of the current code. Untested, and may break.</td></tr>
+</tbody>
+</table>
+<p>Changing the channel never installs an older build. If you leave nightly for stable, you keep the nightly build until stable has a newer one.</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave update settings get
+channel stable automatic true
+$ orbweave update settings set --channel beta
+channel beta automatic true
+$ orbweave update settings set --no-automatic</code></pre>
+<p>These two settings are kept by the updater and are not in <code>settings.json</code>. With automatic updates off, nothing is checked or downloaded until you ask.</p>
+
+<h2 id="commands">Commands for people and agents</h2>
+<table>
+<thead><tr><th>Command</th><th>MCP tool</th><th>What it does</th><th>Class</th><th>Agents</th></tr></thead>
+<tbody>
+<tr><td><code>orbweave update status</code></td><td><code>update_status</code></td><td>Shows the version, the channel and any available update or error.</td><td>Read</td><td class="yes">Allowed</td></tr>
+<tr><td><code>orbweave update check</code></td><td><code>update_check</code></td><td>Asks the update server now.</td><td>Read</td><td class="yes">Allowed</td></tr>
+<tr><td><code>orbweave update download</code></td><td><code>update_download</code></td><td>Downloads and verifies the update. <code>--wait</code> returns when it is done.</td><td>Manage</td><td class="yes">Allowed</td></tr>
+<tr><td><code>orbweave update apply</code></td><td><code>update_apply</code></td><td>Installs the update and relaunches. <code>--no-relaunch</code> only quits.</td><td>Admin</td><td class="no">Refused</td></tr>
+<tr><td><code>orbweave update rollback</code></td><td><code>update_rollback</code></td><td>Goes back to the previous version.</td><td>Admin</td><td class="no">Refused</td></tr>
+<tr><td><code>orbweave update settings get</code></td><td><code>update_settings_get</code></td><td>Shows the channel and the automatic switch.</td><td>Manage</td><td class="yes">Allowed</td></tr>
+<tr><td><code>orbweave update settings set</code></td><td><code>update_settings_set</code></td><td>Changes them with <code>--channel</code>, <code>--automatic</code> or <code>--no-automatic</code>.</td><td>Manage</td><td class="yes">Allowed</td></tr>
+</tbody>
+</table>
+<p>The MCP tools are in the <code>full</code> <a href="/docs/agents/mcp/">profile</a>. An agent can prepare an update, but only you can install it:</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave update status
+idle 0.1.2 (stable)
+
+# called by an agent
+$ orbweave update apply
+denied_by_policy: this command is for the user only; try ask_human</code></pre>
+<p>If other agents are working, <code>orbweave update apply</code> stops with <code>busy</code>, so that no task is cut off. <code>--force</code> installs anyway. On an install that a package manager owns, apply and rollback answer <code>unsupported_on_platform</code> with the command or page to use.</p>
+
+<h2>When orbweave checks</h2>
+<ul>
+<li>One to two minutes after the start, then about every five hours. After an error it waits 15 minutes and then longer each time, up to five hours.</li>
+<li>Automatic checks are skipped on a metered network. <strong>Check now</strong> and <code>orbweave update check</code> always run.</li>
+<li>A release can reach people in steps. A check you start yourself always offers the newest build.</li>
+</ul>
+<p>The request goes to <code>orbweave.pulkit.page</code> and carries only the version, OS, processor type and channel. There is no id and no cookie.</p>
+
+<h2>How an update is verified</h2>
+<ol class="steps">
+<li>The list of builds for your channel is signed with ECDSA P-256. orbweave checks the signature with the crypto of the OS, against keys built into the program.</li>
+<li>A list that is expired, older than one already seen, or for another channel is refused.</li>
+<li>The download must match the size and SHA-256 in the signed list.</li>
+<li>On macOS and Windows the new files must have a valid code signature from the same signer as the running ones, when the running ones name a signer. Linux has no such check.</li>
+</ol>
+<p>If a step fails, nothing is installed and the error is shown in Settings and in <code>orbweave update status</code>.</p>
+
+<h2>Rollback</h2>
+<p>orbweave keeps the previous version after an update. If the new one fails to start properly more than twice, the previous version comes back by itself, and the bad build is not offered again. To go back yourself:</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave update rollback</code></pre>
+<p>Agents that follow <a href="/docs/agents/http-api/">events</a> get <code>update.changed</code> and <code>update.rolled_back</code>.</p>
+
+<h2>Troubleshooting</h2>
+<table>
+<thead><tr><th>Code</th><th>Meaning and fix</th></tr></thead>
+<tbody>
+<tr><td><code>network</code>, <code>http_status</code>, <code>rate_limited</code></td><td>The server could not be reached or refused. orbweave tries again later.</td></tr>
+<tr><td><code>bad_signature</code>, <code>size_mismatch</code>, <code>hash_mismatch</code>, <code>code_signature</code></td><td>The update did not pass a check and was thrown away. Report it if it happens again.</td></tr>
+<tr><td><code>managed</code></td><td>A package manager owns this install. Use its command.</td></tr>
+<tr><td><code>translocated</code></td><td>macOS runs the app from a temporary place. Move it to Applications and open it again.</td></tr>
+<tr><td><code>not_writable</code>, <code>read_only</code></td><td>orbweave may not write to its own folder. Install it in a place that you own.</td></tr>
+<tr><td><code>unsupported_os</code></td><td>The new version needs a newer OS.</td></tr>
+<tr><td><code>busy</code></td><td>Agents are working. Wait, or use <code>--force</code>.</td></tr>
+</tbody>
+</table>
+
+<h2>Related</h2>
+<div class="cards">
+<a class="card" href="/docs/install/"><b>Install</b><span>Every channel by OS.</span></a>
+<a class="card" href="/docs/configuration/"><b>Configuration</b><span>Settings, data directory and environment.</span></a>
+<a class="card" href="/docs/security/"><b>Security model</b><span>Threats and controls.</span></a>
+</div>

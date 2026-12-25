@@ -1,9 +1,9 @@
 title: Install on macOS, Windows and Linux
-description: Install orbweave on macOS, Windows or Linux with Homebrew, winget, npm, uv, Cargo, Docker and more, or build it from source with Rust.
+description: Install orbweave on macOS, Windows or Linux with Homebrew, Scoop, Snap, Cargo, Nix, Docker or a script, check the download, update it, or build it from source.
 status: building
 ---
 <div class="callout warn"><p><strong>Early builds.</strong> orbweave is in development and not ready for personal use yet. Published today: GitHub Releases, the shell and PowerShell scripts, Homebrew (macOS), Scoop, Cargo, Snap, Docker and Nix. Channels marked <span class="badge planned">Not yet</span> are prepared but not published.</p></div>
-<p>orbweave is a single binary that is the browser, the CLI and the MCP server. Every channel installs the same build from the same GitHub Release. On macOS, channels that install apps (Homebrew, the shell script) install <code>Orbweave.app</code> and put the <code>orbweave</code> command on your <code>PATH</code>. Channels aimed at developers (npm, uv, Cargo, Nix, mise) install the binary only.</p>
+<p>orbweave is a single binary that is the browser, the CLI and the MCP server. Every channel except Cargo and Nix, which build from source, installs the files of the same GitHub Release. On macOS, channels that install apps (Homebrew, the shell script) install <code>Orbweave.app</code> and put the <code>orbweave</code> command on your <code>PATH</code>. Channels aimed at developers (npm, uv, Cargo, Nix) install the binary only.</p>
 
 <h2>System requirements</h2>
 <table>
@@ -14,7 +14,7 @@ status: building
 <tr><td>Linux</td><td>GTK 4 and WebKitGTK 6.0 (Ubuntu 24.04 or newer, Debian 13, current Fedora, Arch and similar)</td><td>x64 and arm64</td><td>WebKitGTK 6.0 from your distribution</td></tr>
 </tbody>
 </table>
-<p>Why only the latest OS releases: orbweave uses each engine's newest stable APIs for per-Space data stores, background agent tabs and session snapshots, and supporting older releases would mean a second, weaker code path for each.</p>
+<p>Older OS releases are not supported. That keeps one code path per platform.</p>
 <p>On Linux the binary links GTK 4 and WebKitGTK 6.0 at load time, so those libraries must be installed even for CLI-only use. Distribution packages pull them in as dependencies. The shell installer checks for them and prints the right install command for your distro.</p>
 
 <h2>macOS</h2>
@@ -29,11 +29,9 @@ status: building
 <tr><td>Cargo (build)</td><td><code>cargo install orbweave --locked</code></td><td>CLI binary, built locally</td></tr>
 <tr><td>Cargo (prebuilt)</td><td><code>cargo binstall orbweave</code></td><td>CLI binary</td></tr>
 <tr><td>Nix</td><td><code>nix profile install github:pulkitxm/orbweave</code></td><td>CLI binary</td></tr>
-<tr><td>mise</td><td><code>mise use -g github:pulkitxm/orbweave</code></td><td>CLI binary</td></tr>
 </tbody>
 </table>
-<p>When the bare binary is asked to open the browser and the <code>.app</code> is installed, it hands off to the app, so there is one browser identity per machine.</p>
-<p>The shell script installs <code>Orbweave.app</code> into <code>/Applications</code> (or <code>~/Applications</code> when that is not writable) and links <code>~/.local/bin/orbweave</code> to it. Pass <code>--version 0.2.0</code>, <code>--bin-dir</code> or <code>--app-dir</code> after <code>sh -s --</code> to change that.</p>
+<p>The shell script installs <code>Orbweave.app</code> into <code>/Applications</code> (or <code>~/Applications</code> when that is not writable) and links <code>~/.local/bin/orbweave</code> to it. Pass <code>--version 0.1.2</code>, <code>--bin-dir</code> or <code>--app-dir</code> after <code>sh -s --</code> to change that.</p>
 <h3 id="first-launch">First launch on macOS</h3>
 <p>The app is signed ad hoc and not notarized yet, so macOS cannot verify its developer. Apps downloaded with a browser, the <code>.dmg</code> or Homebrew are quarantined and do not open the first time. To open one:</p>
 <ol>
@@ -42,7 +40,6 @@ status: building
 <li>Confirm with your password or Touch ID. Later launches open normally.</li>
 </ol>
 <p>Or clear the quarantine flag in Terminal: <code>xattr -dr com.apple.quarantine /Applications/Orbweave.app</code>. The shell script downloads with <code>curl</code>, which sets no quarantine flag, so it needs neither step.</p>
-<div class="callout"><p>Builds you compile yourself (Cargo, Nix) are signed ad hoc. macOS ties keychain items to the code signature, so a self-built orbweave keeps a separate sign-in vault from the signed release build.</p></div>
 
 <h2>Windows</h2>
 <table>
@@ -50,12 +47,11 @@ status: building
 <tbody>
 <tr><td>winget</td><td><code>winget install Pulkitxm.Orbweave</code> <span class="badge planned">Not yet</span></td></tr>
 <tr><td>PowerShell script</td><td><code>powershell -c "irm https://orbweave.pulkit.page/install.ps1 | iex"</code></td></tr>
-<tr><td>Scoop</td><td><code>scoop bucket add pulkitxm https://github.com/pulkitxm/scoop-bucket &amp;&amp; scoop install orbweave</code></td></tr>
+<tr><td>Scoop</td><td><code>scoop bucket add pulkitxm https://github.com/pulkitxm/scoop-bucket; scoop install orbweave</code></td></tr>
 <tr><td>Chocolatey</td><td><code>choco install orbweave</code> <span class="badge planned">Not yet</span></td></tr>
 <tr><td>npm</td><td><code>npm i -g @pulkitxm/orbweave</code> <span class="badge planned">Not yet</span></td></tr>
 <tr><td>uv or pipx</td><td><code>uvx orbweave</code> or <code>pipx install orbweave</code> <span class="badge planned">Not yet</span></td></tr>
 <tr><td>Cargo</td><td><code>cargo install orbweave --locked</code> or <code>cargo binstall orbweave</code></td></tr>
-<tr><td>mise</td><td><code>mise use -g github:pulkitxm/orbweave</code></td></tr>
 </tbody>
 </table>
 <p>Installers are per user, under <code>%LOCALAPPDATA%\Programs\Orbweave</code>, so they need no administrator prompt. The MSI and the PowerShell script add that folder to your user <code>PATH</code> and add Orbweave to the Start menu. The script takes <code>-Version</code> when run as a file, or <code>ORBWEAVE_VERSION</code> and <code>ORBWEAVE_INSTALL_DIR</code> from the environment. WebView2 ships with Windows 11; if it has been removed, the script prints Microsoft's download link.</p>
@@ -70,7 +66,6 @@ status: building
 <tr><td>Arch (AUR)</td><td><code>yay -S orbweave-bin</code> <span class="badge planned">Not yet</span></td></tr>
 <tr><td>Snap</td><td><code>sudo snap install orbweave</code></td></tr>
 <tr><td>Nix</td><td><code>nix profile install github:pulkitxm/orbweave</code></td></tr>
-<tr><td>mise</td><td><code>mise use -g github:pulkitxm/orbweave</code></td></tr>
 <tr><td>npm</td><td><code>npm i -g @pulkitxm/orbweave</code> <span class="badge planned">Not yet</span></td></tr>
 <tr><td>uv or pipx</td><td><code>uvx orbweave</code> or <code>pipx install orbweave</code> <span class="badge planned">Not yet</span></td></tr>
 <tr><td>Cargo</td><td><code>cargo install orbweave --locked</code> or <code>cargo binstall orbweave</code></td></tr>
@@ -125,31 +120,30 @@ $ gh attestation verify orbweave-0.1.2-macos-universal.dmg --repo pulkitxm/orbwe
 <tr><td><code>linux-x64</code>, <code>linux-arm64</code></td><td><code>.tar.gz</code> with the desktop file and icons, and the bare binary</td></tr>
 </tbody>
 </table>
-<p>mise and ubi pick the archive for your platform from these names. If mise picks the wrong file, name it: <code>mise use -g "github:pulkitxm/orbweave[asset_pattern=orbweave-*-macos-universal.tar.gz]"</code>.</p>
 
 <h2>Update</h2>
-<p>Whoever installed orbweave owns updates. Use the same channel to upgrade:</p>
+<p>Update orbweave with the channel you installed it with. <a href="/docs/updates/">Updates</a> explains channels, signature checks and rollback.</p>
 <table>
 <thead><tr><th>Installed with</th><th>Update with</th></tr></thead>
 <tbody>
 <tr><td>Shell or PowerShell script, direct download</td><td>Automatic, or <code>orbweave update check</code> then <code>orbweave update apply</code></td></tr>
 <tr><td>Homebrew</td><td><code>brew upgrade --cask orbweave</code></td></tr>
-<tr><td>winget</td><td><code>winget upgrade Pulkitxm.Orbweave</code></td></tr>
-<tr><td>Scoop, Chocolatey</td><td><code>scoop update orbweave</code>, <code>choco upgrade orbweave</code></td></tr>
-<tr><td>npm, pipx, Cargo</td><td><code>npm i -g @pulkitxm/orbweave</code>, <code>pipx upgrade orbweave</code>, <code>cargo install orbweave --locked</code></td></tr>
-<tr><td>apt, AUR, Snap, Nix, mise</td><td>Your package manager's normal upgrade</td></tr>
+<tr><td>Scoop</td><td><code>scoop update orbweave</code></td></tr>
+<tr><td>Cargo</td><td><code>cargo install orbweave --locked</code></td></tr>
+<tr><td>Snap, Nix</td><td><code>sudo snap refresh orbweave</code>, <code>nix profile upgrade orbweave</code></td></tr>
+<tr><td>Docker</td><td><code>docker pull ghcr.io/pulkitxm/orbweave:latest</code></td></tr>
 </tbody>
 </table>
 <p><code>orbweave update check</code> detects installs owned by a package manager and prints the right command instead of overwriting files that manager tracks. The web engine itself updates with your OS: macOS updates WebKit, Windows updates WebView2, and your distribution updates WebKitGTK.</p>
 
 <h2>Uninstall</h2>
-<p>Remove the program with the channel you installed it with (<code>brew uninstall orbweave</code>, <code>winget uninstall Pulkitxm.Orbweave</code>, <code>sudo apt remove orbweave</code>, <code>npm rm -g @pulkitxm/orbweave</code>, and so on). For the shell script install, delete the binary and the desktop file it added.</p>
-<p>Uninstalling the program leaves your data in place, so a reinstall picks up where you left off. To remove everything, delete the data directory after quitting orbweave. Take a <a href="/docs/backups/">backup</a> first if you might want it back.</p>
+<p>Remove the program with the channel you installed it with (<code>brew uninstall --cask orbweave</code>, <code>scoop uninstall orbweave</code>, <code>sudo snap remove orbweave</code>, <code>cargo uninstall orbweave</code>, and so on). For the shell script install, delete the binary and the desktop file it added.</p>
+<p>Uninstalling the program leaves your data in place, so a reinstall picks up where you left off. To remove everything, delete the data directory after quitting orbweave. Take a <a href="/docs/backups/">backup</a> first if you might want it back. Passwords, one-time codes and card numbers are in the OS keychain, so remove them in <a href="/docs/sessions-vault/">Settings</a> before you uninstall.</p>
 <table>
 <thead><tr><th>OS</th><th>orbweave data</th><th>Website data per Space</th></tr></thead>
 <tbody>
 <tr><td>macOS</td><td><code>~/Library/Application Support/orbweave</code></td><td>WebKit's store under <code>~/Library/WebKit/</code> for the app's bundle id</td></tr>
-<tr><td>Windows</td><td><code>%LOCALAPPDATA%\orbweave</code></td><td>Inside the same folder, one WebView2 profile per Space</td></tr>
+<tr><td>Windows</td><td><code>%APPDATA%\orbweave</code></td><td>The <code>webview2</code> folder inside it, one WebView2 profile per Space</td></tr>
 <tr><td>Linux</td><td><code>~/.local/share/orbweave</code> (or <code>$XDG_DATA_HOME/orbweave</code>)</td><td>Inside the same folder, plus caches in <code>~/.cache/orbweave</code></td></tr>
 </tbody>
 </table>
@@ -158,6 +152,7 @@ $ gh attestation verify orbweave-0.1.2-macos-universal.dmg --repo pulkitxm/orbwe
 <h2>Related</h2>
 <div class="cards">
 <a class="card" href="/docs/quickstart/"><b>Quickstart</b><span>First run, Spaces, and connecting an agent.</span></a>
+<a class="card" href="/docs/updates/"><b>Updates</b><span>Channels, checks and rollback.</span></a>
 <a class="card" href="/docs/platforms/"><b>Platforms</b><span>What each OS engine supports and where they differ.</span></a>
 <a class="card" href="/docs/agents/headless/"><b>Headless mode</b><span>Run orbweave in containers, VMs and CI.</span></a>
 </div>

@@ -1,3 +1,7 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Duration;
+
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_COOKIE_SAME_SITE_KIND, COREWEBVIEW2_COOKIE_SAME_SITE_KIND_LAX, COREWEBVIEW2_COOKIE_SAME_SITE_KIND_NONE,
     COREWEBVIEW2_COOKIE_SAME_SITE_KIND_STRICT, ICoreWebView2, ICoreWebView2_2, ICoreWebView2_13, ICoreWebView2Cookie,
@@ -6,10 +10,15 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
 use webview2_com::{ClearBrowsingDataCompletedHandler, GetCookiesCompletedHandler};
 use windows::core::{BOOL, Interface};
 
-use super::dispatch::Pending;
+use super::dispatch::{self, Pending};
 use super::strings::{error_text, hstring, read};
 use crate::cookie_fields::{cookie_path, same_site_name, same_site_property};
+use crate::env_sites::cookie_host;
+use crate::slices::env::CookieKey;
 use crate::types::Cookie;
+
+const REMOVAL_CHECKS: u32 = 40;
+const REMOVAL_PAUSE: Duration = Duration::from_millis(50);
 
 fn manager(webview: &ICoreWebView2) -> Result<ICoreWebView2CookieManager, String> {
     let webview = webview.cast::<ICoreWebView2_2>().map_err(|error| error_text(&error))?;
@@ -56,33 +65,94 @@ fn from_native(cookie: &ICoreWebView2Cookie) -> Cookie {
     }
 }
 
-fn list(cookies: &ICoreWebView2CookieList) -> Vec<Cookie> {
+fn list(cookies: &ICoreWebView2CookieList) -> Vec<ICoreWebView2Cookie> {
     let mut count = 0u32;
     let _ = unsafe { cookies.Count(&mut count) };
-    (0..count).filter_map(|index| unsafe { cookies.GetValueAtIndex(index) }.ok()).map(|cookie| from_native(&cookie)).collect()
+    (0..count).filter_map(|index| unsafe { cookies.GetValueAtIndex(index) }.ok()).collect()
 }
 
-pub(crate) fn read_all(webview: &ICoreWebView2, pending: Pending<Vec<Cookie>>) {
+type Fetched = Box<dyn FnOnce(Result<Vec<ICoreWebView2Cookie>, String>)>;
+
+fn fetch(webview: &ICoreWebView2, done: impl FnOnce(Result<Vec<ICoreWebView2Cookie>, String>) + 'static) {
     let manager = match manager(webview) {
         Ok(manager) => manager,
-        Err(error) => {
-            pending.settle(Err(error));
-            return;
-        }
+        Err(error) => return done(Err(error)),
     };
-    let settle = pending.clone();
+    let slot: Rc<RefCell<Option<Fetched>>> = Rc::new(RefCell::new(Some(Box::new(done))));
+    let callback_slot = Rc::clone(&slot);
     let handler = GetCookiesCompletedHandler::create(Box::new(move |result, cookies| {
-        let outcome = match (result, cookies) {
-            (Ok(()), Some(cookies)) => Ok(list(&cookies)),
-            (Ok(()), None) => Ok(Vec::new()),
-            (Err(error), _) => Err(error_text(&error)),
-        };
-        settle.settle(outcome);
+        let done = callback_slot.borrow_mut().take();
+        if let Some(done) = done {
+            done(result.map(|()| cookies.as_ref().map(list).unwrap_or_default()).map_err(|error| error_text(&error)));
+        }
         Ok(())
     }));
     if let Err(error) = unsafe { manager.GetCookies(&hstring(""), &handler) } {
-        pending.settle(Err(error_text(&error)));
+        let done = slot.borrow_mut().take();
+        if let Some(done) = done {
+            done(Err(error_text(&error)));
+        }
     }
+}
+
+pub(crate) fn read_all(webview: &ICoreWebView2, pending: Pending<Vec<Cookie>>) {
+    fetch(webview, move |cookies| pending.settle(cookies.map(|cookies| cookies.iter().map(from_native).collect())));
+}
+
+fn key_of(cookie: &ICoreWebView2Cookie) -> CookieKey {
+    CookieKey {
+        name: read(|value| unsafe { cookie.Name(value) }).unwrap_or_default(),
+        domain: read(|value| unsafe { cookie.Domain(value) }).unwrap_or_default(),
+        path: read(|value| unsafe { cookie.Path(value) }).unwrap_or_default(),
+    }
+}
+
+pub(crate) fn hosts(webview: &ICoreWebView2, done: impl FnOnce(Result<Vec<String>, String>) + 'static) {
+    fetch(webview, move |cookies| done(cookies.map(|cookies| cookies.iter().map(|cookie| cookie_host(&key_of(cookie).domain)).collect())));
+}
+
+pub(crate) fn remove(
+    webview: &ICoreWebView2,
+    matches: impl Fn(&CookieKey) -> bool + 'static,
+    done: impl FnOnce(Result<Vec<CookieKey>, String>) + 'static,
+) {
+    let target = webview.clone();
+    fetch(webview, move |cookies| {
+        let mut found = match cookies {
+            Ok(cookies) => cookies.into_iter().map(|cookie| (key_of(&cookie), cookie)).collect::<Vec<_>>(),
+            Err(error) => return done(Err(error)),
+        };
+        found.retain(|(key, _)| matches(key));
+        if found.is_empty() {
+            return done(Ok(Vec::new()));
+        }
+        let deleted = manager(&target).and_then(|manager| {
+            found.iter().try_for_each(|(_, cookie)| unsafe { manager.DeleteCookie(cookie) }).map_err(|error| error_text(&error))
+        });
+        if let Err(error) = deleted {
+            return done(Err(error));
+        }
+        await_removal(target, found.into_iter().map(|(key, _)| key).collect(), REMOVAL_CHECKS, done);
+    });
+}
+
+fn await_removal(
+    webview: ICoreWebView2,
+    removed: Vec<CookieKey>,
+    checks: u32,
+    done: impl FnOnce(Result<Vec<CookieKey>, String>) + 'static,
+) {
+    fetch(&webview.clone(), move |cookies| {
+        let left: Vec<CookieKey> = match cookies {
+            Ok(cookies) => cookies.iter().map(key_of).collect(),
+            Err(error) => return done(Err(error)),
+        };
+        if checks > 0 && removed.iter().any(|key| left.contains(key)) {
+            dispatch::after(REMOVAL_PAUSE, move || await_removal(webview, removed, checks - 1, done));
+            return;
+        }
+        done(Ok(removed.into_iter().filter(|key| !left.contains(key)).collect()));
+    });
 }
 
 fn to_native(manager: &ICoreWebView2CookieManager, cookie: &Cookie) -> windows::core::Result<ICoreWebView2Cookie> {

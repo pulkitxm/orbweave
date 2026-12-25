@@ -99,7 +99,6 @@ pub struct Appearance {
     pub sidebar_width: u32,
     pub sidebar_hidden: bool,
     pub show_url_bar: bool,
-    pub page_inset: u32,
     pub motion: Motion,
 }
 
@@ -111,7 +110,6 @@ impl Default for Appearance {
             sidebar_width: 260,
             sidebar_hidden: false,
             show_url_bar: true,
-            page_inset: 8,
             motion: Motion::System,
         }
     }

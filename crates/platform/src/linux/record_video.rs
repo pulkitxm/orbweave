@@ -5,9 +5,9 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use super::super::ffi::{FALSE, GError, GValue, Ptr, cstring, g_free, g_value_init, g_value_unset, take_error};
-use super::draw::Bitmap;
 use super::ffi::gst::*;
 use super::ffi::{FLOW_OK, G_TYPE_STRING, MESSAGE_EOS, MESSAGE_ERROR, STATE_CHANGE_FAILURE, STATE_NULL, STATE_PLAYING};
+use crate::overlay_layout::Bitmap;
 use crate::slices::env::VideoFormat;
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);

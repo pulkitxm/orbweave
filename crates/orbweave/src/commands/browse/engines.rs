@@ -538,6 +538,17 @@ fn refresh_scripts(browser: &mut Browser, app: &mut App) {
     }
 }
 
+pub fn boosts_replaced(browser: &mut Browser, app: &mut App, old: &[Boost]) {
+    let new = browser.settings.boosts.clone();
+    for boost in old.iter().filter(|boost| boost.enabled && !new.contains(boost)) {
+        remove_live(browser, app, boost);
+    }
+    for boost in new.iter().filter(|boost| boost.enabled && !old.contains(boost)) {
+        apply_live(browser, app, boost);
+    }
+    refresh_scripts(browser, app);
+}
+
 fn remove_live(browser: &Browser, app: &mut App, boost: &Boost) {
     let js = format!(
         "const node = document.getElementById({}); if (node) node.remove(); return true;",

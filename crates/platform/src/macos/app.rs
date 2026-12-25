@@ -79,6 +79,14 @@ impl App {
         self.windows.get(&id).map(|parts| parts.window.clone())
     }
 
+    pub(crate) fn window_showing(&self, id: WebViewId) -> Option<Retained<objc2_app_kit::NSWindow>> {
+        let entry = self.webviews.get(&id).filter(|entry| !entry.view.isHiddenOrHasHiddenAncestor())?;
+        match entry.parent {
+            Parent::Window(window) => self.ns_window(window),
+            Parent::Host(_) => None,
+        }
+    }
+
     fn allocate(&mut self) -> u32 {
         self.next_id += 1;
         self.next_id

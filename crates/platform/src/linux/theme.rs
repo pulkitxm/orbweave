@@ -3,10 +3,10 @@ use std::ffi::{CStr, c_char, c_int};
 
 use super::ffi::{
     FALSE, GError, GValue, Ptr, borrowed, connect, cstring, g_bus_get_sync, g_dbus_connection_call, g_dbus_connection_call_finish,
-    g_dbus_connection_signal_subscribe, g_error_free, g_object_class_find_property, g_object_get_property, g_value_get_boolean,
-    g_value_get_enum, g_value_get_string, g_value_init, g_value_unset, g_variant_get_child_value, g_variant_get_string,
-    g_variant_get_uint32, g_variant_get_variant, g_variant_is_of_type, g_variant_new_string, g_variant_new_tuple, g_variant_unref,
-    gtk_settings_get_default,
+    g_dbus_connection_signal_subscribe, g_error_free, g_object_class_find_property, g_object_get_property, g_object_set_property,
+    g_value_get_boolean, g_value_get_enum, g_value_get_string, g_value_init, g_value_set_boolean, g_value_set_enum, g_value_set_string,
+    g_value_unset, g_variant_get_child_value, g_variant_get_string, g_variant_get_uint32, g_variant_get_variant, g_variant_is_of_type,
+    g_variant_new_string, g_variant_new_tuple, g_variant_unref, gtk_settings_get_default, gtk_settings_reset_property,
 };
 use super::runtime;
 use crate::types::Event;
@@ -28,6 +28,7 @@ const PORTAL_DARK: u32 = 1;
 const PORTAL_LIGHT: u32 = 2;
 
 thread_local! {
+    static CHOSEN: Cell<Option<bool>> = const { Cell::new(None) };
     static DARK: Cell<Option<bool>> = const { Cell::new(None) };
     static PORTAL: Cell<Option<u32>> = const { Cell::new(None) };
 }
@@ -200,9 +201,65 @@ pub(crate) fn report() {
     if settings.is_null() {
         return;
     }
-    let dark = is_dark(settings);
+    let dark = CHOSEN.get().unwrap_or_else(|| is_dark(settings));
     if DARK.replace(Some(dark)) != Some(dark) {
         runtime::emit(Event::ThemeChanged { dark });
+    }
+}
+
+fn write(settings: Ptr, name: &CStr, setting: Setting) {
+    let class = unsafe { *settings.cast::<Ptr>() };
+    let spec = unsafe { g_object_class_find_property(class, name.as_ptr()) };
+    if spec.is_null() {
+        return;
+    }
+    let mut value = GValue::zeroed();
+    unsafe { g_value_init(&mut value, (*spec).value_type) };
+    match setting {
+        Setting::Enum(number) => unsafe { g_value_set_enum(&mut value, number) },
+        Setting::Flag(on) => unsafe { g_value_set_boolean(&mut value, c_int::from(on)) },
+        Setting::Text(text) => unsafe { g_value_set_string(&mut value, cstring(&text).as_ptr()) },
+    }
+    unsafe {
+        g_object_set_property(settings, name.as_ptr(), &value);
+        g_value_unset(&mut value);
+    }
+}
+
+pub(crate) fn light_name(theme: &str) -> Option<&str> {
+    let lower = theme.to_ascii_lowercase();
+    (lower.ends_with("-dark") || lower.ends_with(":dark")).then(|| &theme[..theme.len() - "-dark".len()])
+}
+
+pub(crate) fn choose(dark: Option<bool>) {
+    if CHOSEN.replace(dark) == dark {
+        return;
+    }
+    let settings = unsafe { gtk_settings_get_default() };
+    if settings.is_null() {
+        return;
+    }
+    let class = unsafe { *settings.cast::<Ptr>() };
+    for name in [COLOR_SCHEME, PREFER_DARK, THEME_NAME] {
+        if !unsafe { g_object_class_find_property(class, name.as_ptr()) }.is_null() {
+            unsafe { gtk_settings_reset_property(settings, name.as_ptr()) };
+        }
+    }
+    if let Some(dark) = dark {
+        write(settings, COLOR_SCHEME, Setting::Enum(if dark { SCHEME_DARK } else { SCHEME_LIGHT }));
+        write(settings, PREFER_DARK, Setting::Flag(dark));
+        if let Some(Setting::Text(theme)) = read(settings, THEME_NAME)
+            && let Some(light) = light_name(&theme).filter(|_| !dark)
+        {
+            write(settings, THEME_NAME, Setting::Text(light.to_owned()));
+        }
+    }
+    report();
+}
+
+impl super::App {
+    pub fn set_color_mode(&mut self, dark: Option<bool>) {
+        choose(dark);
     }
 }
 
@@ -230,7 +287,14 @@ pub(crate) fn watch() {
 
 #[cfg(test)]
 mod tests {
-    use super::decide;
+    use super::{decide, light_name};
+
+    #[test]
+    fn dark_theme_names_have_a_light_counterpart() {
+        assert_eq!(light_name("Adwaita-dark"), Some("Adwaita"));
+        assert_eq!(light_name("Yaru:dark"), Some("Yaru"));
+        assert_eq!(light_name("Adwaita"), None);
+    }
 
     #[test]
     fn explicit_schemes_win_over_theme_names() {

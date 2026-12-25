@@ -24,10 +24,21 @@ pub struct CardEntry {
     pub last_used_ms: Option<i64>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(default)]
+pub struct PasskeyEntry {
+    pub id: String,
+    pub rp: String,
+    pub username: String,
+    pub credential: String,
+    pub last_used_ms: Option<i64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct PageSettings {
     pub vault: Vec<VaultEntry>,
+    pub passkeys: Vec<PasskeyEntry>,
     pub save_passwords: bool,
     pub autofill_passwords: bool,
     pub autofill_addresses: bool,
@@ -44,6 +55,7 @@ impl Default for PageSettings {
     fn default() -> Self {
         Self {
             vault: Vec::new(),
+            passkeys: Vec::new(),
             save_passwords: true,
             autofill_passwords: true,
             autofill_addresses: true,

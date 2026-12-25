@@ -2,90 +2,68 @@ title: Cloud backups: iCloud, OneDrive, Dropbox
 description: Back up orbweave to iCloud Drive, OneDrive, Dropbox, Google Drive, Box or any synced folder, with automatic detection and safe handling of several machines.
 status: building
 ---
-<p>orbweave backs up to the cloud by writing encrypted <a href="/docs/backups/">bundles</a> into a folder that your cloud provider already syncs. It finds iCloud Drive, OneDrive, Dropbox, Google Drive and Box on their standard paths, and any other folder works too: a Nextcloud or Syncthing folder, a NAS share, an external disk.</p>
+<p>orbweave backs up to the cloud by writing <a href="/docs/backups/">bundles</a> into a folder that your cloud provider already syncs. It finds iCloud Drive, OneDrive, Dropbox, Google Drive and Box in their usual places, and any other folder works too: a Nextcloud or Syncthing folder, a NAS share, an external disk.</p>
 
-<div class="callout"><p>Cloud folder backups ship in the current early release. iCloud Drive was checked end to end on macOS; OneDrive, Dropbox, Google Drive and Box are covered by tests but have not been run against the real apps yet.</p></div>
+<div class="callout"><p>iCloud Drive was checked end to end on macOS. OneDrive, Dropbox, Google Drive and Box are covered by tests but have not been run against the real apps.</p></div>
 
-<h2>Why files in a synced folder, not a sync protocol</h2>
-<p>orbweave never talks to a cloud provider's API. It writes files to a local folder and lets the provider's own client upload them. That choice is deliberate:</p>
+<h2>Set up a cloud target</h2>
+<pre data-lang="sh" data-title="Terminal"><code># what was found on this machine
+$ orbweave backup targets
+
+# use iCloud Drive from now on
+$ orbweave backup target add icloud --default
+$ orbweave backup run
+
+# or any folder that something else syncs
+$ orbweave backup target add folder /Volumes/nas/orbweave --id nas
+$ orbweave backup schedule set "0 3 * * *" --target nas</code></pre>
+<p>The names are <code>icloud</code>, <code>onedrive</code>, <code>dropbox</code>, <code>google-drive</code> and <code>box</code>. In <strong>Settings</strong>, choose <strong>Backups</strong> and pick the <strong>Destination</strong>. An agent can write to a target you set up; adding one needs your approval.</p>
+<p>If the folder is missing, the command says so:</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave backup target add dropbox
+not_found: backup target: Dropbox was not found on this computer; try backup_targets</code></pre>
+
+<h2>Why files in a synced folder</h2>
+<p>orbweave never talks to a cloud provider's API. It writes files to a local folder and lets the provider's own app upload them.</p>
 <ul>
-<li><strong>No accounts, tokens or API keys in the browser.</strong> Your provider's client already signed you in. orbweave stores no cloud credentials, so there are none to leak or back up.</li>
-<li><strong>Every provider works the same way</strong>, including ones orbweave has never heard of. If it shows up as a folder, it is a target.</li>
-<li><strong>Offline is free.</strong> The bundle is written locally right away and uploads when you are back online.</li>
-<li><strong>Provider features keep working:</strong> version history, deleted-file recovery and sharing controls all apply to your bundles.</li>
-<li><strong>No extra code to trust.</strong> orbweave follows a <a href="/docs/dependencies/">near-zero dependency policy</a>. A folder target needs no HTTP client for each provider, no OAuth flows and no SDKs.</li>
+<li><strong>No accounts, tokens or API keys in the browser.</strong> The provider's app already signed you in.</li>
+<li><strong>Every provider works the same way.</strong> If it shows up as a folder, it is a target.</li>
+<li><strong>Offline works.</strong> The bundle is written right away and uploads when you are online again.</li>
 </ul>
-<p>Apple's iCloud APIs were considered for macOS (CloudKit, and iCloud key-value storage, which is limited to 1 MB), but they need iCloud entitlements and a provisioning profile and do not exist on Windows or Linux. A folder in iCloud Drive gives the same result on every platform where iCloud Drive exists.</p>
 
 <h2>Supported providers and paths</h2>
 <table>
 <thead><tr><th>Provider</th><th>macOS</th><th>Windows</th><th>Linux</th></tr></thead>
 <tbody>
-<tr><td>iCloud Drive</td><td><code>~/Library/Mobile Documents/com~apple~CloudDocs/orbweave</code></td><td>The iCloud Drive folder of iCloud for Windows, <code>%USERPROFILE%\iCloud Drive</code> by default</td><td class="no">No official client</td></tr>
-<tr><td>OneDrive</td><td><code>~/Library/CloudStorage/OneDrive-Personal</code> or <code>OneDrive-&lt;organization&gt;</code></td><td>The folder named by <code>%OneDrive%</code>, <code>%OneDriveConsumer%</code> or <code>%OneDriveCommercial%</code></td><td class="part">Pick the folder of a third-party client</td></tr>
-<tr><td>Dropbox</td><td>Read from <code>~/.dropbox/info.json</code> (the Dropbox folder it names is usually under <code>~/Library/CloudStorage/</code>)</td><td>Read from <code>info.json</code> in <code>%APPDATA%\Dropbox</code> or <code>%LOCALAPPDATA%\Dropbox</code></td><td>Read from <code>~/.dropbox/info.json</code></td></tr>
-<tr><td>Google Drive</td><td><code>~/Library/CloudStorage/GoogleDrive-&lt;account&gt;/My Drive</code></td><td>The Google Drive virtual drive, <code>G:\My Drive</code> by default</td><td class="part">Pick the folder of a third-party client</td></tr>
-<tr><td>Box</td><td><code>~/Library/CloudStorage/Box-Box</code></td><td><code>%USERPROFILE%\Box</code></td><td class="no">No official client</td></tr>
+<tr><td>iCloud Drive</td><td><code>~/Library/Mobile Documents/com~apple~CloudDocs</code></td><td><code>iCloud Drive</code> or <code>iCloudDrive</code> in your user folder</td><td class="no">Not detected</td></tr>
+<tr><td>OneDrive</td><td><code>~/Library/CloudStorage/OneDrive*</code></td><td>The folder named by <code>%OneDriveConsumer%</code>, <code>%OneDriveCommercial%</code> or <code>%OneDrive%</code></td><td><code>~/OneDrive</code></td></tr>
+<tr><td>Dropbox</td><td>The folders named in <code>~/.dropbox/info.json</code>, or <code>~/Library/CloudStorage/Dropbox*</code></td><td>The folders named in <code>Dropbox\info.json</code> under <code>%APPDATA%</code> or <code>%LOCALAPPDATA%</code></td><td>The folders named in <code>~/.dropbox/info.json</code>, or <code>~/Dropbox</code></td></tr>
+<tr><td>Google Drive</td><td><code>~/Library/CloudStorage/GoogleDrive*/My Drive</code></td><td>A drive letter with a <code>My Drive</code> folder</td><td><code>~/Google Drive</code></td></tr>
+<tr><td>Box</td><td><code>~/Library/CloudStorage/Box*</code></td><td><code>Box</code> in your user folder</td><td class="no">Not detected</td></tr>
 <tr><td>Any folder</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
 </tbody>
 </table>
-<p>Provider clients move their folders between versions, so every path is checked at runtime and you can always choose a folder by hand. On Linux, mounts made with rclone, Nextcloud, Syncthing or a network share are plain folders and work as targets.</p>
-
-<h2>How detection works</h2>
-<ol class="steps">
-<li><strong>macOS:</strong> list <code>~/Library/CloudStorage</code>, where each File Provider client (OneDrive, Dropbox, Google Drive, Box) appears as <code>&lt;Provider&gt;-&lt;account&gt;</code>, and check the fixed iCloud Drive path.</li>
-<li><strong>Windows:</strong> read the registered cloud sync roots that Windows keeps for File Explorer, which cover OneDrive, iCloud, Dropbox and Box, then scan drive letters for Google Drive's <code>My Drive</code>.</li>
-<li><strong>Every OS:</strong> apply the provider hints in the table, such as Dropbox's <code>info.json</code>.</li>
-<li>Show what was found, with the account name where the provider exposes it. Nothing is written until you pick a target.</li>
-</ol>
-<pre data-lang="sh" data-title="Terminal"><code>$ orbweave backup targets
-icloud        ~/Library/Mobile Documents/com~apple~CloudDocs/orbweave
-dropbox       ~/Library/CloudStorage/Dropbox
-google_drive  ~/Library/CloudStorage/GoogleDrive-ada@example.com/My Drive
-github        not set up (see orbweave backup target add github)
-
-$ orbweave backup target add icloud
-$ orbweave backup target add folder /Volumes/nas/backups --id nas
-$ orbweave backup schedule set "0 3 * * *" --target icloud</code></pre>
+<p>The paths are looked up each time. If your provider keeps its folder elsewhere, add it with <code>backup target add folder</code> and its absolute path.</p>
 
 <h2>What lands in the folder</h2>
-<pre data-title="target folder"><code>orbweave/
-  devices/&lt;device-id&gt;/device.json
-  devices/&lt;device-id&gt;/backups/index.json
-  devices/&lt;device-id&gt;/backups/b_20261224T0300Z.owb
-  devices/&lt;device-id&gt;/backups/b_20261223T0300Z.owb
-  sync/&lt;device-id&gt;.json</code></pre>
-<ul>
-<li>One file per backup. Providers handle one larger file far better than thousands of small ones.</li>
-<li><code>index.json</code> lists time, kind, size and hash for each bundle, and nothing else. Space names and URLs live only inside the encrypted bundles.</li>
-<li>Live databases are never kept in a cloud folder. orbweave writes finished bundles only, using a temporary <code>.partial</code> name and a rename, so the provider never uploads half a file.</li>
-</ul>
-
-<h3>iCloud Drive notes</h3>
-<ul>
-<li>The first access to iCloud Drive or <code>~/Library/CloudStorage</code> may show a macOS privacy prompt. If you decline, the target reports a permission error and stays off.</li>
-<li>iCloud may evict old files to save space, leaving placeholders that download on first read. orbweave lists backups from <code>index.json</code> so browsing the list does not download every bundle; only the bundle you restore is fetched.</li>
-<li>Per-app iCloud containers need entitlements, so orbweave uses a plain <code>orbweave</code> folder at the iCloud Drive root, visible in Finder and in iCloud for Windows.</li>
-</ul>
+<p>In a cloud provider's folder, orbweave uses a subfolder named <code>orbweave</code>. In a folder target it uses the folder you gave. Inside, each machine has its own place:</p>
+<pre data-title="target folder"><code>devices/&lt;device-id&gt;/device.json
+devices/&lt;device-id&gt;/backups/index.json
+devices/&lt;device-id&gt;/backups/orbweave-20261225T223926.156Z.owbk</code></pre>
+<p>One backup is one file. <code>index.json</code> lists the bundles; Space names and URLs are only inside the bundles.</p>
 
 <h2>Several machines and conflicts</h2>
-<p>Synced folders create conflicts when two machines write the same file: Dropbox makes "conflicted copy" files and iCloud makes "name 2" files. orbweave avoids this by design.</p>
 <ul>
-<li><strong>One writer per file.</strong> Each machine writes only inside its own <code>devices/&lt;device-id&gt;/</code> folder, so two machines never write the same file.</li>
-<li><strong>Every machine can read every backup.</strong> <code>orbweave backup list --all-devices</code> shows bundles from your other machines, and you can restore any of them (see <a href="/docs/restore/">restore</a>).</li>
-<li><strong>Retention is per device.</strong> A machine prunes only its own bundles, never another machine's.</li>
-<li><strong>Stray copies are ignored.</strong> A file the provider renamed during a conflict is not in any index, so it is never mistaken for a backup.</li>
+<li><strong>One writer per file.</strong> Each machine writes only in its own <code>devices/&lt;device-id&gt;</code> folder, so two machines never write the same file.</li>
+<li><strong>Every machine can read every backup.</strong> <code>orbweave backup list --all-devices</code> also shows the bundles of your other machines. <a href="/docs/restore/">Restore</a> one of them by name.</li>
+<li><strong>Pruning is per machine.</strong> A machine removes only its own bundles.</li>
 </ul>
-
-<h3>Optional settings sync</h3>
-<p>With <code>sync_settings</code> turned on, machines that share a target also share settings and Space layout, such as pinned tabs, folders, themes and search engines. Each machine writes its changes to its own <code>sync/&lt;device-id&gt;.json</code> journal, reads everyone else's, and merges them per setting: the newest change wins, using a clock that tolerates small differences between machines. Deletes are recorded so they are not undone by an older copy.</p>
-<p>Settings sync never carries cookies, website data, history or open tabs. Copying live logins between machines is risky and often rejected by sites, so sessions move between machines only through an explicit restore.</p>
+<p>Settings are not synced between machines. A restore is the only way to carry them over.</p>
 
 <h2>Security of cloud targets</h2>
 <ul>
-<li>Bundles with logins or website data are always encrypted before they reach the folder. Your provider stores ciphertext.</li>
-<li>Keep the backup recovery code somewhere other than the same cloud account, so one compromised account does not hold both the bundles and the key.</li>
-<li>Settings-only bundles can be plain if you choose. They contain Space names and pinned tab URLs, so leave encryption on if those are private.</li>
+<li>Bundles with cookies are always encrypted before they reach the folder. Your provider stores ciphertext.</li>
+<li>Keep the recovery code somewhere other than the same cloud account.</li>
+<li>If you turn encryption off and leave cookies out, the bundle is plain and shows your Space names, tabs and history to anyone who can read the folder.</li>
 </ul>
 
 <h2>Related</h2>

@@ -25,6 +25,7 @@ impl AuthChallenge {
 
 pub enum AuthAnswer {
     Credential { user: String, password: String },
+    Ask { message: String, detail: String },
     Default,
     Cancel,
 }

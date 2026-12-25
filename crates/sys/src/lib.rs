@@ -13,10 +13,10 @@ pub mod keychain;
 pub mod netcost;
 pub mod paths;
 pub mod process;
+pub mod public_suffix;
 pub mod random;
 pub mod sign;
 pub mod time;
-pub mod tty;
 pub mod tz;
 
 pub use hash::{sha1, sha256};

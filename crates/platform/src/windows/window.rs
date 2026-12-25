@@ -35,6 +35,7 @@ const DARK_BACKGROUND: u32 = 0x0013_1111;
 const LIGHT_BACKGROUND: u32 = 0x00FF_FFFF;
 
 thread_local! {
+    static CHOSEN: Cell<Option<bool>> = const { Cell::new(None) };
     static DARK: Cell<Option<bool>> = const { Cell::new(None) };
 }
 
@@ -217,6 +218,9 @@ pub(crate) fn build_view(parent: HWND, frame: Rect) -> Result<HWND, String> {
 }
 
 pub(crate) fn is_dark() -> bool {
+    if let Some(dark) = CHOSEN.get() {
+        return dark;
+    }
     let mut value = 1u32;
     let mut size = std::mem::size_of::<u32>() as u32;
     let status = unsafe {
@@ -237,6 +241,15 @@ pub(crate) fn apply_theme(hwnd: HWND, dark: bool) {
     let flag = BOOL::from(dark);
     let _ =
         unsafe { DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, (&raw const flag).cast(), std::mem::size_of::<BOOL>() as u32) };
+}
+
+pub(crate) fn chosen_mode() -> Option<bool> {
+    CHOSEN.get()
+}
+
+pub(crate) fn choose_mode(dark: Option<bool>) {
+    CHOSEN.set(dark);
+    report_theme();
 }
 
 pub(crate) fn report_theme() {

@@ -10,6 +10,7 @@ pub mod form_autofill;
 pub mod forms;
 pub mod interact;
 pub mod mouse;
+pub mod passkeys;
 pub mod reading;
 pub mod regex;
 pub mod session;
@@ -136,6 +137,7 @@ pub struct TabState {
     pub secrets: Vec<(String, String)>,
     pub http_credential: Option<String>,
     pub handed_over: Option<WebViewId>,
+    pub passkey: Option<passkeys::Arm>,
 }
 
 pub struct InitScript {
@@ -342,7 +344,7 @@ pub fn on_platform(browser: &mut Browser, app: &mut App, event: PageEvent) {
     match event {
         PageEvent::HttpAuth(challenge) => {
             let (answer, state) = vault::answer_challenge(browser, &challenge);
-            if state != "not_armed" && state != "unknown" {
+            if !matches!(state, "not_armed" | "unknown" | "asked") {
                 let tab = browser.tabs.tab_of(challenge.webview).map(str::to_owned);
                 browser.events.emit(
                     "http.auth",

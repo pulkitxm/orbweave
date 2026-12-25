@@ -5,7 +5,9 @@ use std::ptr;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_app_kit::{NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication, NSApplicationDelegate, NSApplicationTerminateReply};
+use objc2_app_kit::{
+    NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication, NSApplicationDelegate, NSApplicationTerminateReply,
+};
 use objc2_foundation::{
     NSArray, NSDictionary, NSKeyValueChangeKey, NSKeyValueObservingOptions, NSNotification, NSObject,
     NSObjectNSKeyValueObserverRegistration, NSObjectProtocol, NSString, NSURL, ns_string,
@@ -112,6 +114,17 @@ impl AppDelegate {
         if changed {
             runtime::emit(Event::ThemeChanged { dark });
         }
+    }
+}
+
+impl super::App {
+    pub fn set_color_mode(&mut self, dark: Option<bool>) {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let name = dark.map(|dark| if dark { unsafe { NSAppearanceNameDarkAqua } } else { unsafe { NSAppearanceNameAqua } });
+        let appearance = name.and_then(NSAppearance::appearanceNamed);
+        NSApplication::sharedApplication(mtm).setAppearance(appearance.as_deref());
     }
 }
 

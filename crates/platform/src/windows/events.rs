@@ -12,7 +12,9 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED, COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
     COREWEBVIEW2_SCRIPT_DIALOG_KIND, COREWEBVIEW2_SCRIPT_DIALOG_KIND_ALERT, COREWEBVIEW2_SCRIPT_DIALOG_KIND_BEFOREUNLOAD,
     COREWEBVIEW2_SCRIPT_DIALOG_KIND_CONFIRM, COREWEBVIEW2_WEB_ERROR_STATUS, COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED,
-    COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED, ICoreWebView2, ICoreWebView2_2, ICoreWebView2_4, ICoreWebView2_8,
+    COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED, COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN,
+    COREWEBVIEW2_WEB_ERROR_STATUS_VALID_AUTHENTICATION_CREDENTIALS_REQUIRED,
+    COREWEBVIEW2_WEB_ERROR_STATUS_VALID_PROXY_AUTHENTICATION_REQUIRED, ICoreWebView2, ICoreWebView2_2, ICoreWebView2_4, ICoreWebView2_8,
     ICoreWebView2Controller, ICoreWebView2NavigationCompletedEventArgs, ICoreWebView2NavigationCompletedEventArgs2,
     ICoreWebView2NavigationStartingEventArgs, ICoreWebView2PermissionRequestedEventArgs, ICoreWebView2ScriptDialogOpeningEventArgs,
 };
@@ -28,10 +30,15 @@ use windows::core::{BOOL, Interface};
 
 use super::cdp;
 use super::download;
+use super::env;
 use super::menu;
+use super::page_auth;
+use super::page_process;
 use super::runtime;
 use super::scheme;
+use super::scripting;
 use super::settle::Settle;
+use super::shields;
 use super::strings::{hstring, read};
 use super::webview::Setup;
 use crate::chrome_url::is_chrome_url;
@@ -96,6 +103,9 @@ fn starting(id: WebViewId, chrome: bool, args: &ICoreWebView2NavigationStartingE
     if unsafe { args.NavigationId(&mut navigation) }.is_ok() {
         NAVIGATIONS.with_borrow_mut(|navigations| navigations.insert((id, navigation), url.clone()));
     }
+    if !chrome {
+        shields::navigation_starting(id, &url);
+    }
     runtime::schedule(move |app| app.navigation_starting(id));
     runtime::emit(Event::NavigationStarted { webview: id, url });
     progress(id, PROGRESS_STARTED);
@@ -111,7 +121,16 @@ fn completed(id: WebViewId, webview: &ICoreWebView2, args: &ICoreWebView2Navigat
         .and_then(|()| NAVIGATIONS.with_borrow_mut(|navigations| navigations.remove(&(id, navigation))));
     let current = source(webview);
     progress(id, PROGRESS_DONE);
-    if success.as_bool() {
+    page_process::refresh(id, webview);
+    let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
+    unsafe { args.WebErrorStatus(&mut status)? };
+    let mut http = 0;
+    if let Ok(args) = args.cast::<ICoreWebView2NavigationCompletedEventArgs2>() {
+        let _ = unsafe { args.HttpStatusCode(&mut http) };
+    }
+    page_auth::navigation_settled(id, success.as_bool(), http);
+    let error_page = status == COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN && http >= 400;
+    if success.as_bool() || error_page {
         let url = if current.is_empty() { requested.unwrap_or_default() } else { current.clone() };
         if current.is_empty() && !url.is_empty() {
             runtime::emit(Event::UrlChanged { webview: id, url: url.clone() });
@@ -122,19 +141,15 @@ fn completed(id: WebViewId, webview: &ICoreWebView2, args: &ICoreWebView2Navigat
         });
         return Ok(());
     }
-    let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
-    unsafe { args.WebErrorStatus(&mut status)? };
-    let mut http = 0;
-    if let Ok(args) = args.cast::<ICoreWebView2NavigationCompletedEventArgs2>() {
-        let _ = unsafe { args.HttpStatusCode(&mut http) };
-    }
     let error = web_error_name(status).to_string();
     let stayed = requested.as_deref().is_some_and(|requested| requested != current);
     let aborted_response = status == COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED && ((200..300).contains(&http) || stayed);
     let canceled = status == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED;
+    let sign_in_pending = status == COREWEBVIEW2_WEB_ERROR_STATUS_VALID_AUTHENTICATION_CREDENTIALS_REQUIRED
+        || status == COREWEBVIEW2_WEB_ERROR_STATUS_VALID_PROXY_AUTHENTICATION_REQUIRED;
     let url = requested.unwrap_or(current);
     runtime::schedule(move |app| {
-        let quiet = app.navigation_settled(id, None) || canceled || aborted_response;
+        let quiet = app.navigation_settled(id, None) || canceled || aborted_response || sign_in_pending;
         if !quiet {
             app.emit_load_failed(id, url, error);
         }
@@ -230,6 +245,9 @@ fn attach_navigation(id: WebViewId, chrome: bool, webview: &ICoreWebView2, token
         webview.add_ContentLoading(
             &ContentLoadingEventHandler::create(Box::new(move |sender, _| {
                 if let Some(sender) = sender {
+                    if !chrome {
+                        shields::navigation_committed(id, &sender);
+                    }
                     runtime::emit(Event::NavigationCommitted { webview: id, url: source(&sender) });
                     progress(id, PROGRESS_COMMITTED);
                 }
@@ -287,10 +305,13 @@ fn attach_navigation(id: WebViewId, chrome: bool, webview: &ICoreWebView2, token
 fn attach_ui(id: WebViewId, webview: &ICoreWebView2, token: &mut i64) -> windows::core::Result<()> {
     unsafe {
         webview.add_NewWindowRequested(
-            &NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
+            &NewWindowRequestedEventHandler::create(Box::new(move |sender, args| {
                 if let Some(args) = args {
                     args.SetHandled(true)?;
                     let url = read(|value| args.Uri(value)).unwrap_or_default();
+                    if sender.is_some_and(|sender| shields::popup_blocked(id, &sender, &url)) {
+                        return Ok(());
+                    }
                     let mut gesture = BOOL::default();
                     let _ = args.IsUserInitiated(&mut gesture);
                     runtime::emit(Event::NewWindowRequested { webview: id, url, user_gesture: gesture.as_bool() });
@@ -319,6 +340,7 @@ fn attach_ui(id: WebViewId, webview: &ICoreWebView2, token: &mut i64) -> windows
                     let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
                     args.ProcessFailedKind(&mut kind)?;
                     if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED {
+                        scripting::forget(id);
                         runtime::schedule(|app| app.browser_exited());
                     }
                     if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
@@ -387,6 +409,8 @@ fn attach_channels(setup: &Setup, webview: &ICoreWebView2, token: &mut i64) -> w
         }
         return Ok(());
     }
+    page_auth::attach(id, webview, token)?;
+    shields::attach(setup, webview, token)?;
     cdp::subscribe(webview, "Runtime.bindingCalled", move |event| {
         if let Some(json) = binding_payload(&event) {
             runtime::emit(Event::AgentMessage { webview: id, json });
@@ -452,7 +476,12 @@ fn attach_controller(id: WebViewId, controller: &ICoreWebView2Controller, token:
 }
 
 pub(crate) fn forget(id: WebViewId) {
+    page_auth::forget(id);
+    page_process::forget(id);
     NAVIGATIONS.with_borrow_mut(|navigations| navigations.retain(|(webview, _), _| *webview != id));
+    env::forget(id);
+    scripting::forget(id);
+    shields::forget(id);
 }
 
 pub(crate) fn attach(setup: &Setup, controller: &ICoreWebView2Controller, webview: &ICoreWebView2) -> windows::core::Result<()> {
@@ -460,5 +489,7 @@ pub(crate) fn attach(setup: &Setup, controller: &ICoreWebView2Controller, webvie
     attach_navigation(setup.id, setup.chrome, webview, &mut token)?;
     attach_ui(setup.id, webview, &mut token)?;
     attach_channels(setup, webview, &mut token)?;
-    attach_controller(setup.id, controller, &mut token)
+    attach_controller(setup.id, controller, &mut token)?;
+    env::sync_emulation(setup.id, webview);
+    Ok(())
 }

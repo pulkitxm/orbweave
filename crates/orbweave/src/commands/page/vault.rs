@@ -200,8 +200,8 @@ pub fn fill_reference(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     });
 }
 
-fn entry_value(entry: &VaultEntry) -> Value {
-    json!({ "id": entry.id, "origin": entry.origin, "username": entry.username, "totp": entry.totp, "passkey": false, "lastUsedMs": entry.last_used_ms })
+fn entry_value(entry: &VaultEntry, passkey: bool) -> Value {
+    json!({ "id": entry.id, "origin": entry.origin, "username": entry.username, "totp": entry.totp, "passkey": passkey, "lastUsedMs": entry.last_used_ms })
 }
 
 pub fn vault_list() -> Command {
@@ -214,20 +214,19 @@ pub fn vault_list() -> Command {
             "vault.list",
             &["vault", "list"],
             "List vault",
-            "List saved credentials: id, origin, username, TOTP and last use, never secrets",
+            "List saved credentials and agent passkeys: id, origin, username, TOTP and last use, never secrets",
             "Use to pick a credential id for auth_login or vault_fill",
         )
     };
     Command::new(spec, |ctx, args, responder| {
         let origin = text(&args, "origin");
-        let entries: Vec<Value> = ctx
-            .browser
-            .settings
-            .page
-            .vault
-            .iter()
-            .filter(|entry| origin.is_none_or(|origin| origin_matches(&entry.origin, origin)))
-            .map(entry_value)
+        let settings = &ctx.browser.settings.page;
+        let passkeys = super::passkeys::listed(settings);
+        let logins = settings.vault.iter().map(|entry| (entry, false));
+        let entries: Vec<Value> = logins
+            .chain(passkeys.iter().map(|entry| (entry, true)))
+            .filter(|(entry, _)| origin.is_none_or(|origin| origin_matches(&entry.origin, origin)))
+            .map(|(entry, passkey)| entry_value(entry, passkey))
             .collect();
         responder.ok(json!({ "entries": entries }));
     })
@@ -239,8 +238,11 @@ pub fn vault_list() -> Command {
                 list.iter()
                     .map(|entry| {
                         let get = |key: &str| entry.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
-                        let totp = if entry.get("totp").and_then(Value::as_bool) == Some(true) { " totp" } else { "" };
-                        format!("{} {} {}{totp}", get("id"), origin_host(&get("origin")), get("username"))
+                        let mark = |key: &str| {
+                            if entry.get(key).and_then(Value::as_bool) == Some(true) { format!(" {key}") } else { String::new() }
+                        };
+                        let marks = mark("totp") + &mark("passkey");
+                        format!("{} {} {}{marks}", get("id"), origin_host(&get("origin")), get("username"))
                     })
                     .collect()
             })
@@ -771,9 +773,9 @@ pub fn http_auth() -> Command {
             Ok(tab) => tab,
             Err(error) => return responder.fail(error),
         };
-        if !cfg!(any(target_os = "macos", target_os = "linux")) {
+        if !cfg!(any(target_os = "macos", target_os = "linux", target_os = "windows")) {
             return responder.fail(
-                CommandError::unsupported("HTTP authentication is answered only on macOS and Linux so far")
+                CommandError::unsupported("HTTP authentication is answered only on macOS, Linux and Windows")
                     .with_hint("ask the user to sign in"),
             );
         }
@@ -793,6 +795,17 @@ pub fn http_auth() -> Command {
     })
 }
 
+fn ask_person(challenge: &AuthChallenge) -> AuthAnswer {
+    let mut detail = format!("{} asks for a user name and password.", challenge.origin());
+    if challenge.scheme != "https" {
+        detail.push_str(" The connection is not private, so others on the network could read them.");
+    }
+    if challenge.failures > 0 {
+        detail.insert_str(0, "The user name or password was wrong. ");
+    }
+    AuthAnswer::Ask { message: format!("Sign in to {}", challenge.host), detail }
+}
+
 pub fn answer_challenge(browser: &mut Browser, challenge: &AuthChallenge) -> (AuthAnswer, &'static str) {
     let Some(tab) = browser.tabs.tab_of(challenge.webview).map(str::to_owned) else {
         return (AuthAnswer::Default, "unknown");
@@ -801,7 +814,7 @@ pub fn answer_challenge(browser: &mut Browser, challenge: &AuthChallenge) -> (Au
     let armed = browser.page.tabs.get(&tab).and_then(|state| state.http_credential.clone());
     let entry = armed.and_then(|id| browser.settings.page.vault.iter().find(|entry| entry.id == id).cloned());
     let Some(entry) = entry.filter(|_| agent_tab) else {
-        return (AuthAnswer::Default, "not_armed");
+        return if agent_tab { (AuthAnswer::Default, "not_armed") } else { (ask_person(challenge), "asked") };
     };
     if !origin_allows(&entry.origin, &challenge.origin()) {
         return (AuthAnswer::Default, "other_origin");
@@ -825,24 +838,43 @@ pub fn passkey_agent() -> Command {
             Field::required("action", "register or use", Shape::one_of(&["register", "use"])),
             Field::required("rp", "Relying party, such as example.com", Shape::string()),
         ]),
-        output: Shape::object(vec![Field::required("ok", "Done", Shape::Bool)]),
+        output: Shape::object(vec![
+            Field::required("ok", "Armed", Shape::Bool),
+            Field::required("tab", "Tab id", Shape::string()),
+            Field::required("action", "register or use", Shape::string()),
+            Field::required("rp", "Relying party the tab is armed for", Shape::string()),
+            Field::required("expiresMs", "Milliseconds until the tab is no longer armed", Shape::integer()),
+        ]),
         permission: Permission::Sensitive,
         effects: Effects::WRITE,
-        examples: &[Example {
-            summary: "Use an agent passkey",
-            args: r#"{"action":"use","rp":"example.com"}"#,
-            cli: "passkey agent use --rp example.com",
-        }],
+        examples: &[
+            Example {
+                summary: "Register an agent passkey",
+                args: r#"{"action":"register","rp":"example.com"}"#,
+                cli: "passkey agent register --rp example.com",
+            },
+            Example {
+                summary: "Use an agent passkey",
+                args: r#"{"action":"use","rp":"example.com"}"#,
+                cli: "passkey agent use --rp example.com",
+            },
+        ],
         ..vault_spec(
             "passkey.agent",
             &["passkey", "agent"],
             "Agent passkey",
-            "Register or use a software passkey kept in the vault for agent use",
-            "Use on sites that offer passkeys to agents; platform passkeys always need the human",
+            "Arm the agent's own tab so the page's next passkey request is answered from the vault",
+            "Use right before pressing the site's passkey button; one call serves one registration or sign-in within 60 seconds, and platform passkeys always need the human",
         )
     };
-    Command::new(spec, |_ctx, _args, responder| {
-        responder.fail(CommandError::unsupported("software passkeys are not available on this engine").with_hint("auth_login"));
+    Command::new(spec, super::passkeys::arm).with_text(|value| {
+        let field = |key: &str| value.get(key).and_then(Value::as_str).unwrap_or_default();
+        format!(
+            "{} answers the next passkey {} for {} within 60 seconds; reload the page if it does not offer passkeys",
+            field("tab"),
+            if field("action") == "register" { "registration" } else { "sign-in" },
+            field("rp")
+        )
     })
 }
 
@@ -852,6 +884,27 @@ mod tests {
 
     fn entry(id: &str, origin: &str, used: Option<i64>) -> VaultEntry {
         VaultEntry { id: id.into(), origin: origin.into(), username: "ada".into(), totp: false, last_used_ms: used }
+    }
+
+    #[test]
+    fn people_see_who_asks_for_a_sign_in() {
+        let mut challenge = AuthChallenge {
+            id: 1,
+            webview: orbweave_platform::WebViewId(1),
+            scheme: "http".into(),
+            host: "acme.test".into(),
+            port: 80,
+            realm: "Your bank needs your password".into(),
+            method: "basic".into(),
+            failures: 0,
+        };
+        let AuthAnswer::Ask { message, detail } = ask_person(&challenge) else { panic!("a person is asked") };
+        assert_eq!(message, "Sign in to acme.test");
+        assert!(detail.contains("not private") && !detail.contains("bank") && !detail.contains("wrong"));
+        challenge.scheme = "https".into();
+        challenge.failures = 1;
+        let AuthAnswer::Ask { detail, .. } = ask_person(&challenge) else { panic!("a person is asked") };
+        assert!(!detail.contains("not private") && detail.starts_with("The user name or password was wrong."));
     }
 
     #[test]

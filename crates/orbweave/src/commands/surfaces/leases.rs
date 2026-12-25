@@ -213,7 +213,6 @@ pub fn sweep(browser: &mut Browser, _app: &mut App) {
     if !expired.is_empty() {
         browser.changed();
     }
-    browser.timers.after(SWEEP, Box::new(sweep));
 }
 
 pub fn commands() -> Vec<Command> {

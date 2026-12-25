@@ -1,0 +1,181 @@
+(function (root) {
+  'use strict';
+  load('tests/js/settings-page.js');
+  const S = root.OrbSettingsModel;
+  const FIELDS = root.OrbSettingsFields.flatMap((section) => section.fields);
+  const NAMED = ['aria-label', 'aria-labelledby'];
+
+  const SAMPLES = {
+    toggle: () => true,
+    number: (spec) => spec.min,
+    select: (spec) => spec.options[0].value,
+    text: () => '',
+    engine: () => 'ddg',
+    target: () => ({ kind: 'local' }),
+    time: () => null,
+    panel: (spec) => (spec.key === 'general.shortcuts' || spec.key === 'page.profiles' ? {} : []),
+    list: (spec) => (spec.shape === 'map' ? {} : []),
+  };
+
+  function defaults(changes) {
+    const settings = {};
+    for (const spec of FIELDS) {
+      const path = spec.key.split('.');
+      const last = path.pop();
+      const at = path.reduce((node, name) => (node[name] = node[name] || {}), settings);
+      at[last] = changes && spec.key in changes ? changes[spec.key] : SAMPLES[spec.type](spec);
+    }
+    return settings;
+  }
+
+  function open(changes, body, platform) {
+    root.settingsPage('main', 'unused')({}, (page) => {
+      page.state({ settings: defaults(changes), platform: platform || 'linux', spaces: [{ id: 's1', name: 'Home' }, { id: 's2', name: 'Work' }] });
+      body(page);
+    });
+  }
+
+  const node = (page, key) => page.doc.getElementById('field-' + key.replace(/\./g, '-'));
+  const shown = (page, key) => {
+    for (let at = node(page, key); at; at = at.parentNode) if (at.getAttribute('data-miss') !== null) return false;
+    return true;
+  };
+  const type = (page, text) => {
+    const box = page.find('Search settings');
+    box.value = text;
+    box.fire('input');
+  };
+  const spec = (key) => FIELDS.find((field) => field.key === key);
+
+  test('every setting has a named control with help text', () => {
+    open(null, (page) => {
+      for (const field of FIELDS) {
+        const at = node(page, field.key);
+        ok(at, 'no control for ' + field.key);
+        ok(at.textContent.includes(field.hint) || at.dump().includes(field.hint), 'no help text for ' + field.key);
+        for (const input of at.all((n) => ['input', 'select', 'textarea'].includes(n.tagName) && !n.hidden)) {
+          ok(NAMED.some((name) => input.getAttribute(name)), 'a control of ' + field.key + ' has no name');
+        }
+      }
+    });
+  });
+
+  test('typing a word shows matching settings from every section', () => {
+    open(null, (page) => {
+      type(page, 'spell');
+      eq(shown(page, 'general.spell_check'), true);
+      eq(shown(page, 'tabs.max_awake_tabs'), false);
+      type(page, 'history');
+      eq(shown(page, 'privacy.record_history'), true);
+      eq(shown(page, 'backup.include_history'), true);
+      eq(shown(page, 'appearance.mode'), false);
+      type(page, 'tabs.max_awake_tabs');
+      eq(shown(page, 'tabs.max_awake_tabs'), true);
+      type(page, 'zzz');
+      eq(root.OrbSettingsPage.view.unmatched.hidden, false);
+      page.find('Search settings').fire('keydown', { key: 'Escape' });
+      eq(root.OrbSettingsPage.view.unmatched.hidden, true);
+      eq(FIELDS.filter((field) => !shown(page, field.key)), []);
+    });
+  });
+
+  test('a setting that does nothing here is off limits and says why', () => {
+    open(null, (page) => {
+      const safe = root.OrbSettingsPage.view.controls.get('privacy.safe_browsing');
+      ok(safe.box.getAttribute('inert') !== null);
+      ok(node(page, 'privacy.safe_browsing').textContent.includes('Not available on Linux.'));
+      eq(root.OrbSettingsPage.view.controls.get('general.spell_check').box.getAttribute('inert'), null);
+    });
+    open(null, () => eq(root.OrbSettingsPage.view.controls.get('privacy.safe_browsing').box.getAttribute('inert'), null), 'macos');
+    ok(S.hint(spec('backup.sync_settings'), 'macos').endsWith('Not available yet.'));
+    ok(S.hint(spec('privacy.block_third_party_cookies'), 'macos').endsWith('Always on in macOS.'));
+  });
+
+  test('lists are edited in the page', () => {
+    open({ 'agents.space_confirm': { s2: 'always' } }, (page) => {
+      const list = node(page, 'agents.space_confirm');
+      ok(list.textContent.includes('Work') && list.textContent.includes('Always'));
+      page.find('Space for the approval rule').value = '*';
+      page.find('When to ask').value = 'never';
+      page.submit('Add rule');
+      eq(page.sent('settings.set').pop(), { key: 'agents.space_confirm', value: { s2: 'always', '*': 'never' } });
+      page.click('Remove Work');
+      eq(page.sent('settings.set').pop(), { key: 'agents.space_confirm', value: {} });
+    });
+  });
+
+  test('a wrong list entry is explained next to the list', () => {
+    open(null, (page) => {
+      page.find('Upload folder').value = 'Documents';
+      page.submit('Add folder');
+      eq(page.sent('settings.set'), []);
+      ok(node(page, 'page.upload_roots').textContent.includes('Enter the full path of a folder'));
+      eq(page.find('Upload folder').getAttribute('aria-invalid'), 'true');
+    });
+  });
+
+  test('list values keep their stored shape', () => {
+    const lists = spec('privacy.filter_lists');
+    const one = [{ name: 'easylist', url: 'https' + '://example.com/a.txt', enabled: true }];
+    const two = S.listAdd(lists, one, { name: 'mine', url: 'https' + '://example.com/b.txt' }).value;
+    eq(two[1], { name: 'mine', url: 'https' + '://example.com/b.txt', enabled: true });
+    eq(S.listSwitch(lists, two, 'mine', false)[1].enabled, false);
+    eq(S.listRemove(lists, two, 'easylist').length, 1);
+    eq(S.listAdd(lists, one, { name: 'easylist', url: 'https' + '://example.com/b.txt' }).error, 'Already on the list');
+    eq(S.listAdd(spec('privacy.shields_off'), [], { site: 'https' + '://www.Example.com/page' }).value, ['example.com']);
+    eq(S.listAdd(spec('page.never_save'), [], { site: 'shop.test' }).value, ['https' + '://shop.test']);
+    const watch = S.listAdd(spec('env.watch_commands'), {}, { name: 'say', command: 'say "page changed" -v 1' }).value;
+    eq(watch, { say: ['say', 'page changed', '-v', '1'] });
+    eq(S.splitWords(S.joinWords(['a b', "it's", 'x="y z"'])), ['a b', "it's", 'x="y z"']);
+    eq(S.splitWords('say "open'), []);
+  });
+
+  test('backups can go to GitHub', () => {
+    const target = spec('backup.target');
+    eq(S.coerce(target, { kind: 'github', repo: 'example/backups' }).value, { kind: 'github', repo: 'example/backups' });
+    eq(S.coerce(target, { kind: 'github', repo: 'backups' }).ok, false);
+  });
+
+  test('Boosts are added and removed in the page', () => {
+    const boosts = [{ id: 'x1', name: 'Quiet', domain: 'news.test', css: 'a{}', js: '', enabled: true }];
+    open({ boosts }, (page) => {
+      page.click('Remove Quiet');
+      eq(page.sent('settings.set'), []);
+      page.click('Remove Boost now Quiet');
+      eq(page.sent('settings.set').pop(), { key: 'boosts', value: [] });
+    });
+    eq(S.newBoost('Quiet', 'https' + '://news.test/a', 'a{}', '').args, { name: 'Quiet', domain: 'news.test', css: 'a{}' });
+    eq(S.newBoost('Quiet', 'news.test', '', '').field, 'css');
+  });
+
+  test('a link to one setting puts the focus on it', () => {
+    open(null, (page) => {
+      type(page, 'zzz');
+      globalThis.location.hash = '#appearance.mode';
+      page.windowEvents.hashchange();
+      eq(page.find('Search settings').value, '');
+      ok(page.doc.activeElement === root.OrbSettingsPage.view.controls.get('appearance.mode').input);
+    });
+  });
+
+  test('a focused choice follows a change made elsewhere', () => {
+    open({ 'appearance.mode': 'light' }, (page) => {
+      const input = root.OrbSettingsPage.view.controls.get('appearance.mode').input;
+      input.focus();
+      page.state({ settings: defaults({ 'appearance.mode': 'dark' }), platform: 'linux', spaces: [] });
+      eq(input.value, 'dark');
+    });
+  });
+
+  test('the command bar finds a setting and opens it', () => {
+    const built = root.OrbPalette.build({ state: root.Fixtures.state(), query: 'light or dark' });
+    const group = built.groups.find((g) => g.kind === 'setting');
+    eq(group.items[0].command, 'settings.show');
+    eq(group.items[0].args, { setting: 'appearance.mode' });
+    eq(root.OrbPalette.build({ state: root.Fixtures.state(), query: '' }).groups.some((g) => g.kind === 'setting'), false);
+    for (const field of FIELDS) {
+      const items = root.OrbPalette.build({ state: root.Fixtures.state(), query: field.key }).flat;
+      ok(items.some((item) => item.kind === 'setting' && item.args.setting === field.key), field.key + ' is not in the command bar');
+    }
+  });
+})(globalThis);

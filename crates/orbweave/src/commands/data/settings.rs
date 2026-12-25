@@ -1,8 +1,11 @@
 use orbweave_core::Settings;
+use orbweave_core::settings_browse::ThemeMode;
+use orbweave_platform::App;
 use orbweave_registry::{Effects, Example, Field, Permission, Shape};
 use serde_json::{Value, json};
 
 use super::{Spec, field, invalid, text};
+use crate::browser::Browser;
 use crate::command::{Command, Ctx, Responder};
 use crate::error::{CommandError, Failure};
 
@@ -62,9 +65,9 @@ pub fn commands() -> Vec<Command> {
                         cli: "settings set tabs.sleep_after_minutes 30",
                     },
                     Example {
-                        summary: "Ask where to save downloads",
-                        args: r#"{"key":"general.ask_where_to_save","value":true}"#,
-                        cli: "settings set general.ask_where_to_save true",
+                        summary: "Always use dark colors",
+                        args: r#"{"key":"appearance.mode","value":"dark"}"#,
+                        cli: "settings set appearance.mode dark",
                     },
                 ],
             }
@@ -77,7 +80,7 @@ pub fn commands() -> Vec<Command> {
                 id: "settings.reset",
                 title: "Reset settings",
                 summary: "Put one setting, a section or every setting back to its default",
-                when_to_use: "Use when a setting was changed by mistake; backup targets and schedules are kept by a full reset",
+                when_to_use: "Use when a setting was changed by mistake; saved logins, addresses, cards, Boosts, backup targets and schedules are kept unless you name them",
                 group: "settings",
                 cli: &["settings", "reset"],
                 positionals: &["key"],
@@ -103,19 +106,31 @@ pub fn commands() -> Vec<Command> {
     ]
 }
 
-const USER_ONLY: &[&str] = &["agents", "backup", "page", "env"];
+pub const USER_ONLY: &[&str] = &[
+    "agents",
+    "backup",
+    "boosts",
+    "env",
+    "general.default_search",
+    "general.downloads_dir",
+    "general.shortcuts",
+    "page",
+    "search_engines",
+];
+
+fn overlaps(key: &str, reserved: &str) -> bool {
+    let within = |inner: &str, outer: &str| inner.strip_prefix(outer).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'));
+    key.is_empty() || within(key, reserved) || within(reserved, key)
+}
 
 pub fn agent_refusal(id: &str, args: &Value) -> Option<CommandError> {
     if id != "settings.set" && id != "settings.reset" {
         return None;
     }
     let key = text(args, "key").unwrap_or_default();
-    let section = key.split('.').next().unwrap_or_default();
-    if key.is_empty() || USER_ONLY.contains(&section) {
-        let what = if key.is_empty() { "every setting".to_owned() } else { format!("the {section} settings") };
-        return Some(CommandError::denied(format!("{what} can only be changed by the user")).with_hint("ask_human"));
-    }
-    None
+    let reserved = USER_ONLY.iter().find(|reserved| overlaps(key, reserved))?;
+    let what = if key.is_empty() { "every setting".to_owned() } else { format!("the {reserved} settings") };
+    Some(CommandError::denied(format!("{what} can only be changed by the user")).with_hint("ask_human"))
 }
 
 fn pointer(key: &str) -> String {
@@ -191,21 +206,39 @@ fn covers(kept: &Value, given: &Value) -> bool {
 pub fn reset_key(settings: &Settings, key: &str) -> Result<Settings, Failure> {
     let defaults = Settings::default();
     if key.is_empty() {
-        let mut fresh = defaults;
-        fresh.backup.targets = settings.backup.targets.clone();
-        fresh.backup.schedules = settings.backup.schedules.clone();
-        fresh.backup.last_backup_ms = settings.backup.last_backup_ms;
-        return Ok(fresh);
+        return Ok(keep_saved(defaults, settings, key));
     }
     let value = read(&defaults, key)?;
     let mut all = serde_json::to_value(settings).map_err(|e| Failure::Internal(e.to_string()))?;
     if let Some(slot) = all.pointer_mut(&pointer(key)) {
         *slot = value;
     }
-    let mut reset: Settings = serde_json::from_value(all).map_err(|e| Failure::Internal(e.to_string()))?;
-    reset.backup.targets = settings.backup.targets.clone();
-    reset.backup.schedules = settings.backup.schedules.clone();
-    Ok(reset)
+    let reset: Settings = serde_json::from_value(all).map_err(|e| Failure::Internal(e.to_string()))?;
+    Ok(keep_saved(reset, settings, key))
+}
+
+fn keep_saved(mut reset: Settings, saved: &Settings, key: &str) -> Settings {
+    reset.backup.targets = saved.backup.targets.clone();
+    reset.backup.schedules = saved.backup.schedules.clone();
+    reset.backup.last_backup_ms = saved.backup.last_backup_ms;
+    if key != "boosts" {
+        reset.boosts = saved.boosts.clone();
+    }
+    if !key.starts_with("page.") {
+        reset.page.vault = saved.page.vault.clone();
+        reset.page.passkeys = saved.page.passkeys.clone();
+        reset.page.profiles = saved.page.profiles.clone();
+        reset.page.cards = saved.page.cards.clone();
+    }
+    reset
+}
+
+pub fn apply_color_mode(browser: &Browser, app: &mut App) {
+    app.set_color_mode(match browser.settings.appearance.mode {
+        ThemeMode::System => None,
+        ThemeMode::Light => Some(false),
+        ThemeMode::Dark => Some(true),
+    });
 }
 
 fn get(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
@@ -217,8 +250,13 @@ fn applied(ctx: &mut Ctx<'_>, settings: Settings) {
     let menu_changed = ctx.browser.settings.general.system_context_menu != settings.general.system_context_menu;
     let backup_changed = ctx.browser.settings.backup != settings.backup;
     let (old, new) = (&ctx.browser.settings.privacy, &settings.privacy);
-    let shields_changed = old.block_trackers != new.block_trackers || old.filter_lists != new.filter_lists;
-    let shields_scope = shields_changed || old.cosmetic_filtering != new.cosmetic_filtering || old.shields_off != new.shields_off;
+    let shields_changed = old.block_trackers != new.block_trackers
+        || old.filter_lists != new.filter_lists
+        || old.filter_update_hours != new.filter_update_hours;
+    let shields_scope = shields_changed
+        || ctx.browser.settings.env.block_agent_ads != settings.env.block_agent_ads
+        || old.cosmetic_filtering != new.cosmetic_filtering
+        || old.shields_off != new.shields_off;
     let signal_changed = old.global_privacy_control != new.global_privacy_control
         || old.fingerprint_protection != new.fingerprint_protection
         || old.clean_links != new.clean_links
@@ -229,7 +267,22 @@ fn applied(ctx: &mut Ctx<'_>, settings: Settings) {
         || old.autofill_addresses != new.autofill_addresses
         || old.autofill_cards != new.autofill_cards
         || old.never_save != new.never_save;
+    let http_changed =
+        ctx.browser.settings.agents.enabled != settings.agents.enabled || ctx.browser.settings.agents.port != settings.agents.port;
+    let shortcuts_changed = ctx.browser.settings.general.shortcuts != settings.general.shortcuts;
+    let boosts = (ctx.browser.settings.boosts != settings.boosts).then(|| ctx.browser.settings.boosts.clone());
     ctx.browser.settings = settings;
+    apply_color_mode(ctx.browser, ctx.app);
+    crate::commands::env::refresh_download_directories(ctx.browser, ctx.app);
+    if http_changed {
+        crate::server::restart_local(ctx.browser);
+    }
+    if shortcuts_changed {
+        crate::commands::browse::shortcuts::install_menus(ctx.browser, ctx.app);
+    }
+    if let Some(old) = boosts {
+        crate::commands::browse::engines::boosts_replaced(ctx.browser, ctx.app, &old);
+    }
     crate::commands::env::shields::apply_privacy(ctx.browser, ctx.app);
     if backup_changed {
         super::schedule::reschedule(ctx.browser);
@@ -377,6 +430,30 @@ mod tests {
         let all = reset_key(&settings, "").unwrap();
         assert_eq!(all.general.new_tab_url, "");
         assert_eq!(all.backup.targets.len(), 1);
+    }
+
+    #[test]
+    fn a_wide_reset_keeps_what_the_user_saved() {
+        let mut settings = Settings::default();
+        settings.page.vault.push(orbweave_core::settings_page::VaultEntry { id: "acme".into(), ..Default::default() });
+        settings.page.passkeys.push(orbweave_core::PasskeyEntry { id: "pk1".into(), ..Default::default() });
+        settings.page.profiles.insert("home".into(), Default::default());
+        settings.page.cards.push(orbweave_core::settings_page::CardEntry { id: "blue".into(), ..Default::default() });
+        settings.boosts = serde_json::from_value(json!([{ "id": "x1", "name": "Quiet", "domain": "a.test", "enabled": true }])).unwrap();
+        settings.backup.last_backup_ms = Some(5);
+        settings.page.max_parallel = 2;
+        for key in ["", "page", "backup"] {
+            let reset = reset_key(&settings, key).unwrap();
+            assert_eq!(reset.page.vault, settings.page.vault, "{key:?}");
+            assert_eq!(reset.page.passkeys, settings.page.passkeys, "{key:?}");
+            assert_eq!(reset.page.profiles, settings.page.profiles, "{key:?}");
+            assert_eq!(reset.page.cards, settings.page.cards, "{key:?}");
+            assert_eq!(reset.boosts, settings.boosts, "{key:?}");
+            assert_eq!(reset.backup.last_backup_ms, Some(5), "{key:?}");
+        }
+        assert_eq!(reset_key(&settings, "page").unwrap().page.max_parallel, 16);
+        assert!(reset_key(&settings, "boosts").unwrap().boosts.is_empty());
+        assert!(reset_key(&settings, "page.vault").unwrap().page.vault.is_empty());
     }
 
     #[test]

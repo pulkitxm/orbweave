@@ -1,6 +1,7 @@
 pub mod agents;
 pub mod events;
 pub mod hosts;
+pub mod idle;
 pub mod persist;
 pub mod tabs;
 pub mod timers;
@@ -41,6 +42,7 @@ pub struct Browser {
     pub agents: agents::Agents,
     pub events: events::Events,
     pub timers: timers::Timers,
+    pub idle: idle::Idle,
     pub persist: persist::Persist,
     pub browse: browse::State,
     pub data: data::State,
@@ -70,9 +72,9 @@ pub fn with(app: &mut App, job: impl FnOnce(&mut Browser, &mut App) + 'static) {
         let Some(browser) = slot.as_mut() else {
             return;
         };
-        job(browser, app);
+        idle::watch(browser, app, job);
         while let Some(next) = DEFERRED.with_borrow_mut(|queue| (!queue.is_empty()).then(|| queue.remove(0))) {
-            next(browser, app);
+            idle::watch(browser, app, next);
         }
         browser.flush(app);
     });
@@ -151,6 +153,7 @@ impl Browser {
             agents: agents::Agents::default(),
             events: events::Events::default(),
             timers: timers::Timers::default(),
+            idle: idle::Idle::default(),
             persist,
             browse: browse::State::default(),
             data: data::State::default(),
@@ -171,6 +174,7 @@ impl Browser {
     pub fn changed(&mut self) {
         self.windows.mark_dirty();
         self.persist.mark_dirty();
+        self.idle.stir();
     }
 
     fn start(&mut self, app: &mut App) {
@@ -185,6 +189,7 @@ impl Browser {
             windows::open_main(self, app);
             let urls = std::mem::take(&mut self.options.urls);
             self.open_urls(app, urls, Surface::Handoff);
+            browse::lifecycle::wake_restored(self, app);
         }
         surfaces::on_start(self, app);
     }
@@ -199,6 +204,7 @@ impl Browser {
         }
         self.quitting = true;
         surfaces::on_quit(self, app);
+        browse::on_quit(self);
         browse::lifecycle::save_sessions(self, app);
         persist::flush(self);
         app.quit();

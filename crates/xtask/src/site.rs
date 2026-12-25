@@ -404,6 +404,7 @@ pub fn validate(site: &Site) -> Vec<String> {
     let mut problems = Vec::new();
     let keys: HashSet<&str> = site.pages.iter().map(|p| p.key.as_str()).collect();
     let mut seen_titles = HashMap::new();
+    let mut seen_descriptions = HashMap::new();
     for page in &site.pages {
         if page.kind == Kind::NotFound {
             continue;
@@ -422,6 +423,9 @@ pub fn validate(site: &Site) -> Vec<String> {
         }
         if let Some(other) = seen_titles.insert(page.title.clone(), page.key.clone()) {
             problems.push(format!("{}: title duplicates {other}", page.key));
+        }
+        if let Some(other) = seen_descriptions.insert(page.description.clone(), page.key.clone()) {
+            problems.push(format!("{}: description duplicates {other}", page.key));
         }
         if page.kind != Kind::Home && page.body.contains("<h1") {
             problems.push(format!("{}: the layout renders the only h1, use h2 and h3", page.key));
@@ -446,6 +450,33 @@ pub fn validate(site: &Site) -> Vec<String> {
             if !keys.contains(key.as_str()) {
                 problems.push(format!("site/nav.json: `{key}` has no page in site/pages"));
             }
+        }
+    }
+    problems
+}
+
+fn heading_levels(html: &str) -> Vec<u8> {
+    html.match_indices("<h")
+        .filter_map(|(i, _)| match html.as_bytes().get(i + 2..i + 4) {
+            Some([level @ b'1'..=b'6', b'>' | b' ']) => Some(level - b'0'),
+            _ => None,
+        })
+        .collect()
+}
+
+pub fn check_headings(rendered: &BTreeMap<String, String>) -> Vec<String> {
+    let mut problems = Vec::new();
+    for (url, html) in rendered {
+        let levels = heading_levels(html);
+        let titles = levels.iter().filter(|l| **l == 1).count();
+        if titles != 1 {
+            problems.push(format!("{url}: {titles} h1 headings, expected exactly one"));
+        }
+        if levels.first().is_some_and(|l| *l != 1) {
+            problems.push(format!("{url}: the first heading is not the h1"));
+        }
+        for pair in levels.windows(2).filter(|p| p[1] > p[0] + 1) {
+            problems.push(format!("{url}: heading order jumps from h{} to h{}", pair[0], pair[1]));
         }
     }
     problems
@@ -592,7 +623,7 @@ fn header(page: &Page) -> String {
     let nav = nav_links(page);
     let (install, install_href) = INSTALL;
     format!(
-        r##"<a class="skip" href="#main">Skip to content</a><header class="top" data-top><div class="bar"><a class="brand" href="/" aria-label="orbweave home">{LOGO}<span>orbweave</span></a><nav class="mainnav" aria-label="Main">{nav}</nav><div class="tools"><button class="search" type="button" data-search aria-label="Search the docs" aria-keyshortcuts="/ Meta+K Control+K">{ICON_SEARCH}<span>Search</span><kbd>/</kbd></button><button class="icon theme" type="button" data-theme-toggle aria-label="Change appearance" title="Change appearance">{ICON_THEMES}</button><a class="btn primary get" href="{install_href}">{install}</a><button class="icon menu" type="button" data-menu aria-label="Open menu" aria-expanded="false" aria-controls="drawer" title="Open menu">{ICON_MENU}</button></div></div></header><div class="notice" role="note"><span class="dot" aria-hidden="true"></span><span>orbweave is in active development and not ready for daily use yet. Docs describe the design and are updated as features land.</span></div><div class="scrim" data-scrim></div>"##
+        r##"<a class="skip" href="#main">Skip to content</a><header class="top" data-top><div class="bar"><a class="brand" href="/" aria-label="orbweave home">{LOGO}<span>orbweave</span></a><nav class="mainnav" aria-label="Main">{nav}</nav><div class="tools"><button class="search" type="button" data-search aria-label="Search the docs" aria-keyshortcuts="/ Meta+K Control+K">{ICON_SEARCH}<span>Search</span><kbd>/</kbd></button><button class="icon theme" type="button" data-theme-toggle aria-label="Change appearance" title="Change appearance">{ICON_THEMES}</button><a class="btn primary get" href="{install_href}">{install}</a><button class="icon menu" type="button" data-menu aria-label="Open menu" aria-expanded="false" aria-controls="drawer" title="Open menu">{ICON_MENU}</button></div></div></header><div class="notice" role="note"><span class="dot" aria-hidden="true"></span><span>orbweave is in active development and not ready for daily use yet. These docs follow the current code, which can be ahead of the latest release.</span></div><div class="scrim" data-scrim></div>"##
     )
 }
 
@@ -834,45 +865,61 @@ pub fn headers() -> String {
     "/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n  X-Frame-Options: DENY\n  Cross-Origin-Opener-Policy: same-origin\n  Permissions-Policy: camera=(), microphone=(), geolocation=(), interest-cohort=()\n  Strict-Transport-Security: max-age=63072000; includeSubDomains; preload\n  Content-Security-Policy: default-src 'self'; script-src 'self' '{theme}' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://cloudflareinsights.com; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests\n\n/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n\n/*.png\n  Cache-Control: public, max-age=604800\n\n/*.svg\n  Cache-Control: public, max-age=604800\n\n/search.json\n  Cache-Control: public, max-age=300\n\n/*.txt\n  Content-Type: text/plain; charset=utf-8\n  Cache-Control: public, max-age=300\n".replace("{theme}", &theme_script_hash())
 }
 
+fn attribute_values<'a>(html: &'a str, needle: &'a str) -> impl Iterator<Item = &'a str> {
+    html.match_indices(needle).filter_map(move |(i, _)| html[i + needle.len()..].split('"').next())
+}
+
 pub fn check_links(files: &BTreeMap<String, String>) -> Vec<String> {
-    let mut ids: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut problems = Vec::new();
+    let mut ids: HashMap<&str, HashSet<&str>> = HashMap::new();
     for (url, html) in files {
-        let set = ids.entry(url.clone()).or_default();
-        for (i, _) in html.match_indices(" id=\"") {
-            let start = i + 5;
-            if let Some(end) = html[start..].find('"') {
-                set.insert(html[start..start + end].to_string());
+        let set = ids.entry(url).or_default();
+        for id in attribute_values(html, " id=\"") {
+            if !set.insert(id) {
+                problems.push(format!("{url}: duplicate id `{id}`"));
             }
         }
     }
-    let mut problems = Vec::new();
     for (url, html) in files {
-        for (i, _) in html.match_indices("href=\"") {
-            let start = i + 6;
-            let Some(end) = html[start..].find('"') else { continue };
-            let href = &html[start..start + end];
+        for link in attribute_values(html, " href=\"").chain(attribute_values(html, " src=\"")) {
+            let href = match link.strip_prefix(ORIGIN) {
+                Some("") => "/",
+                Some(local) => local,
+                None => link,
+            };
             if href.starts_with("http") || href.starts_with("mailto:") || href.starts_with("//") {
                 continue;
             }
             let (path, fragment) = href.split_once('#').map_or((href, None), |(p, f)| (p, Some(f)));
-            let target = if path.is_empty() { url.clone() } else { path.to_string() };
+            let target = if path.is_empty() { url.as_str() } else { path };
             if !target.starts_with('/') {
-                problems.push(format!("{url}: relative link `{href}`, use a root-relative path"));
+                problems.push(format!("{url}: relative link `{link}`, use a root-relative path"));
                 continue;
             }
-            let resolved = if ids.contains_key(&target) {
-                target.clone()
-            } else if !target.ends_with('/') && ids.contains_key(&format!("{target}/")) {
-                problems.push(format!("{url}: link `{href}` is missing its trailing slash"));
-                continue;
-            } else {
-                problems.push(format!("{url}: broken link `{href}`"));
+            let Some(anchors) = ids.get(target) else {
+                let slash_missing = !target.ends_with('/') && ids.contains_key(format!("{target}/").as_str());
+                let problem = if slash_missing { "is missing its trailing slash" } else { "is broken" };
+                problems.push(format!("{url}: link `{link}` {problem}"));
                 continue;
             };
-            if let Some(f) = fragment.filter(|f| !f.is_empty())
-                && !ids.get(&resolved).is_some_and(|set| set.contains(f))
+            if fragment.is_some_and(|f| !f.is_empty() && !anchors.contains(f)) {
+                problems.push(format!("{url}: link `{link}` points at a missing anchor"));
+            }
+        }
+    }
+    problems
+}
+
+pub fn check_repo_links(root: &Path, files: &BTreeMap<String, String>) -> Vec<String> {
+    let mut problems = Vec::new();
+    for (url, html) in files {
+        for link in attribute_values(html, " href=\"") {
+            let Some(rest) = link.strip_prefix(REPO) else { continue };
+            let file = ["/blob/main/", "/tree/main/", "/edit/main/"].iter().find_map(|prefix| rest.strip_prefix(prefix));
+            if let Some(file) = file.and_then(|f| f.split('#').next())
+                && !root.join(file).exists()
             {
-                problems.push(format!("{url}: link `{href}` points at a missing anchor"));
+                problems.push(format!("{url}: link `{link}` points at a file that is not in the repository"));
             }
         }
     }
@@ -913,7 +960,9 @@ pub fn build(root: &Path, out_dir: &Path) -> Vec<String> {
     for extra in ["/llms.txt", "/llms-full.txt", "/sitemap.xml", "/robots.txt", "/search.json", &site.js_path] {
         linkable.insert(extra.to_string(), String::new());
     }
-    let link_problems = check_links(&linkable);
+    problems.extend(check_headings(&rendered));
+    let mut link_problems = check_links(&linkable);
+    link_problems.extend(check_repo_links(root, &rendered));
     if std::env::var_os("ORBWEAVE_SITE_DRAFT").is_some() {
         for p in &link_problems {
             eprintln!("warning: {p}");
@@ -1031,6 +1080,54 @@ mod tests {
         files.insert("/docs/".to_string(), "<h2 id=\"ok\">x</h2>".to_string());
         let problems = check_links(&files);
         assert_eq!(problems.len(), 4, "{problems:?}");
+    }
+
+    #[test]
+    fn link_checker_covers_images_own_addresses_and_duplicate_ids() {
+        let mut files = BTreeMap::new();
+        files.insert("/og.png".to_string(), String::new());
+        files.insert(
+            "/".to_string(),
+            format!(
+                "<img src=\"/og.png\"><img src=\"/gone.png\"><a href=\"{ORIGIN}\">a</a><a href=\"{ORIGIN}/gone/\">b</a><i id=\"x\"></i><i id=\"x\"></i>"
+            ),
+        );
+        let problems = check_links(&files);
+        assert_eq!(problems.len(), 3, "{problems:?}");
+        assert!(problems.iter().any(|p| p.contains("duplicate id `x`")));
+        assert!(problems.iter().any(|p| p.contains("/gone.png")));
+        assert!(problems.iter().any(|p| p.contains("/gone/")));
+    }
+
+    #[test]
+    fn repository_links_must_name_a_file() {
+        let mut files = BTreeMap::new();
+        files.insert(
+            "/".to_string(),
+            format!(
+                "<a href=\"{REPO}/blob/main/LICENSE\">a</a><a href=\"{REPO}/blob/main/missing.md#x\">b</a><a href=\"{REPO}/issues\">c</a>"
+            ),
+        );
+        let problems = check_repo_links(&crate::workspace_root(), &files);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].contains("missing.md"));
+    }
+
+    #[test]
+    fn heading_order_is_checked() {
+        let check = |html: &str| check_headings(&BTreeMap::from([("/".to_string(), html.to_string())]));
+        assert!(check("<header></header><h1>a</h1><h2 id=\"b\">b</h2><h3>c</h3><h2>d</h2><hr>").is_empty());
+        assert_eq!(check("<h1>a</h1><h3>b</h3>").len(), 1);
+        assert_eq!(check("<h2>a</h2>").len(), 2);
+        assert_eq!(check("<h1>a</h1><h1>b</h1>").len(), 1);
+    }
+
+    #[test]
+    fn the_real_site_has_no_problems() {
+        let out = std::env::temp_dir().join(format!("orbweave-site-{}", std::process::id()));
+        let problems = build(&crate::workspace_root(), &out);
+        let _ = std::fs::remove_dir_all(&out);
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
     }
 
     #[test]

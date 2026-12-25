@@ -151,20 +151,13 @@ impl Frame {
         if header[12] != 0 || width == 0 || height == 0 || width.checked_mul(height)? > MAX_PIXELS {
             return None;
         }
+        let (samples, channels, sample) = decode_samples(bytes, &data, (width, height), (channels, sample))?;
         let pixel = channels * sample;
-        let stride = width * pixel;
-        let mut raw = inflate(&data)?;
-        if raw.len() != (stride + 1) * height {
-            return None;
-        }
-        unfilter(&mut raw, stride, pixel)?;
         let mut rgb = Vec::with_capacity(width * height * 3);
-        for line in raw.chunks_exact(stride + 1) {
-            for value in line[1..].chunks_exact(pixel) {
-                let color = if channels < 3 { [value[0]; 3] } else { [value[0], value[sample], value[2 * sample]] };
-                let alpha = if channels % 2 == 0 { u32::from(value[pixel - sample]) } else { 255 };
-                rgb.extend(color.map(|c| ((u32::from(c) * alpha + 255 * (255 - alpha) + 127) / 255) as u8));
-            }
+        for value in samples.chunks_exact(pixel) {
+            let color = if channels < 3 { [value[0]; 3] } else { [value[0], value[sample], value[2 * sample]] };
+            let alpha = if channels.is_multiple_of(2) { u32::from(value[pixel - sample]) } else { 255 };
+            rgb.extend(color.map(|c| ((u32::from(c) * alpha + 255 * (255 - alpha) + 127) / 255) as u8));
         }
         Some(Frame { width, height, rgb, color_chunks })
     }
@@ -239,6 +232,30 @@ fn stops(cells: u16, pixels: usize) -> Vec<(u16, usize)> {
         .collect()
 }
 
+type Samples = (Vec<u8>, usize, usize);
+
+#[cfg(windows)]
+fn decode_samples(png: &[u8], _data: &[u8], size: (usize, usize), _format: (usize, usize)) -> Option<Samples> {
+    let rgba = super::imaging::decode_rgba(png, size.0, size.1).ok()?;
+    Some((rgba, super::imaging::CHANNELS, 1))
+}
+
+#[cfg(unix)]
+fn decode_samples(_png: &[u8], data: &[u8], size: (usize, usize), format: (usize, usize)) -> Option<Samples> {
+    let (width, height) = size;
+    let (channels, sample) = format;
+    let pixel = channels * sample;
+    let stride = width * pixel;
+    let mut raw = inflate(data)?;
+    if raw.len() != (stride + 1) * height {
+        return None;
+    }
+    unfilter(&mut raw, stride, pixel)?;
+    let samples = raw.chunks_exact(stride + 1).flat_map(|line| &line[1..]).copied().collect();
+    Some((samples, channels, sample))
+}
+
+#[cfg(unix)]
 fn unfilter(raw: &mut [u8], stride: usize, pixel: usize) -> Option<()> {
     let mut above = vec![0u8; stride];
     for line in raw.chunks_exact_mut(stride + 1) {
@@ -261,6 +278,7 @@ fn unfilter(raw: &mut [u8], stride: usize, pixel: usize) -> Option<()> {
     Some(())
 }
 
+#[cfg(unix)]
 fn paeth(left: u8, up: u8, corner: u8) -> u8 {
     let (a, b, c) = (i32::from(left), i32::from(up), i32::from(corner));
     let (to_left, to_up, to_corner) = ((b - c).abs(), (a - c).abs(), (a + b - 2 * c).abs());
@@ -273,6 +291,7 @@ fn paeth(left: u8, up: u8, corner: u8) -> u8 {
     }
 }
 
+#[cfg(unix)]
 fn inflate(zlib: &[u8]) -> Option<Vec<u8>> {
     let mut packed = compress::header(Algorithm::Deflate).to_vec();
     packed.extend_from_slice(zlib.get(2..zlib.len().checked_sub(4)?)?);
@@ -435,7 +454,16 @@ mod tests {
         assert_eq!(Frame::decode_png(&png[..png.len() - 20]), None);
     }
 
-    #[cfg(unix)]
+    fn stored(raw: &[u8]) -> Vec<u8> {
+        let length = u16::try_from(raw.len()).unwrap();
+        let mut zlib = vec![0x78, 0x01, 1];
+        zlib.extend_from_slice(&length.to_le_bytes());
+        zlib.extend_from_slice(&(!length).to_le_bytes());
+        zlib.extend_from_slice(raw);
+        zlib.extend_from_slice(&adler32(raw).to_be_bytes());
+        zlib
+    }
+
     #[test]
     fn every_png_filter_and_transparency_is_decoded() {
         let raw = [
@@ -448,7 +476,7 @@ mod tests {
         .concat();
         let mut png = SIGNATURE.to_vec();
         push_chunk(&mut png, b"IHDR", &[0, 0, 0, 2, 0, 0, 0, 5, 8, 6, 0, 0, 0]);
-        push_chunk(&mut png, b"IDAT", &deflate(&raw).unwrap());
+        push_chunk(&mut png, b"IDAT", &stored(&raw));
         push_chunk(&mut png, b"IEND", &[]);
         let frame = Frame::decode_png(&png).unwrap();
         let pixels: Vec<&[u8]> = frame.rgb.chunks(3).collect();

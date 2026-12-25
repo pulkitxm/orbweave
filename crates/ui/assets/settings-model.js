@@ -1,132 +1,27 @@
 (function (root) {
   'use strict';
 
-  const toggle = (key, label, hint) => ({ key, label, hint: hint || '', type: 'toggle' });
-  const number = (key, label, min, max, unit, hint) => ({ key, label, hint: hint || '', type: 'number', min, max, unit: unit || '' });
-  const select = (key, label, options, hint) => ({ key, label, hint: hint || '', type: 'select', options });
-  const text = (key, label, placeholder, hint) => ({ key, label, hint: hint || '', type: 'text', placeholder: placeholder || '' });
   const option = (value, label) => ({ value, label });
 
-  const SECTIONS = [
-    {
-      id: 'general',
-      title: 'General',
-      icon: 'gear',
-      fields: [
-        { key: 'general.default_search', label: 'Search engine', hint: 'Used by the command bar for plain text.', type: 'engine' },
-        toggle('general.restore_session', 'Restore tabs on launch'),
-        toggle('general.auto_peek', 'Open links from pinned tabs in peek', 'Links to other sites open over the pinned tab.'),
-        toggle('general.system_context_menu', 'Use the system right-click menu', 'Show the web engine menu instead of the orbweave menu. Shift and right-click always shows it.'),
-        text('general.new_tab_url', 'New tab page', 'Command bar'),
-        toggle('general.ask_where_to_save', 'Ask where to save downloads'),
-        toggle('general.spell_check', 'Check spelling as you type'),
-        text('general.downloads_dir', 'Downloads folder', 'System Downloads folder'),
-      ],
-    },
-    {
-      id: 'appearance',
-      title: 'Appearance',
-      icon: 'palette',
-      fields: [
-        select('appearance.sidebar_side', 'Sidebar position', [option('left', 'Left'), option('right', 'Right')]),
-        number('appearance.sidebar_width', 'Sidebar width', 200, 400, 'px'),
-        toggle('appearance.sidebar_hidden', 'Hide sidebar', 'Show it again with the sidebar shortcut.'),
-        toggle('appearance.show_url_bar', 'Show address in sidebar'),
-        select('appearance.motion', 'Animations', [option('system', 'Match system'), option('full', 'Full'), option('reduced', 'Reduced'), option('off', 'Off')], 'Reduced keeps fades and drops movement; off removes every animation.'),
-      ],
-    },
-    {
-      id: 'tabs',
-      title: 'Tabs',
-      icon: 'tabs',
-      fields: [
-        toggle('tabs.sleep_enabled', 'Put inactive tabs to sleep'),
-        number('tabs.sleep_after_minutes', 'Sleep after', 1, 720, 'min'),
-        number('tabs.max_awake_tabs', 'Most awake tabs', 1, 100),
-        toggle('tabs.never_sleep_audible', 'Keep tabs playing audio awake'),
-        toggle('tabs.never_sleep_pinned', 'Keep pinned tabs awake'),
-        toggle('tabs.archive_enabled', 'Archive idle Today tabs'),
-        select('tabs.archive_after_hours', 'Archive after', [option(12, '12 hours'), option(24, '24 hours'), option(168, '7 days'), option(720, '30 days')]),
-        number('tabs.archive_keep_days', 'Keep archive for', 1, 365, 'days'),
-        toggle('tabs.lazy_restore', 'Load restored tabs when opened'),
-      ],
-    },
-    {
-      id: 'privacy',
-      title: 'Privacy',
-      icon: 'shield',
-      fields: [
-        toggle('privacy.https_upgrade', 'Upgrade to HTTPS'),
-        toggle('privacy.block_trackers', 'Block trackers and ads', 'Shields: EasyList and EasyPrivacy filter lists on every tab.'),
-        toggle('privacy.cosmetic_filtering', 'Hide ad placeholders', 'Hide the empty boxes left where ads were blocked.'),
-        toggle('privacy.clean_links', 'Remove tracking from links', 'Strip click IDs such as utm_ and fbclid, and skip known tracking redirects.'),
-        toggle('privacy.fingerprint_protection', 'Block fingerprinting', 'Give each site slightly different canvas, WebGL and audio readouts so they cannot track you across sites.'),
-        toggle('privacy.global_privacy_control', 'Send Global Privacy Control', 'Tell sites not to sell or share your data.'),
-        toggle('privacy.trim_referrer', 'Trim the referrer', 'Tell other sites which site you came from, never the full address.'),
-        toggle('privacy.block_third_party_cookies', 'Block third-party cookies', 'Stop sites embedded in a page from tracking you with cookies. Always on in macOS.'),
-        toggle('privacy.safe_browsing', 'Warn about dangerous sites', 'Show a warning before a reported phishing or malware site opens. macOS only.'),
-        toggle('privacy.record_history', 'Record history'),
-        toggle('privacy.clear_history_on_exit', 'Clear history on quit'),
-      ],
-    },
-    {
-      id: 'passwords',
-      title: 'Passwords',
-      icon: 'key',
-      fields: [
-        toggle('page.save_passwords', 'Offer to save passwords', 'Ask after you sign in to a site with a login that is not saved.'),
-        toggle('page.autofill_passwords', 'Fill saved passwords', 'Offer your saved logins on sign-in pages.'),
-      ],
-    },
-    {
-      id: 'autofill',
-      title: 'Addresses and cards',
-      icon: 'location',
-      fields: [
-        toggle('page.autofill_addresses', 'Fill saved addresses', 'Offer your addresses in forms that ask for one.'),
-        toggle('page.autofill_cards', 'Fill saved cards', 'Offer your cards on secure payment pages. You always type the security code.'),
-      ],
-    },
-    {
-      id: 'agents',
-      title: 'Agents',
-      icon: 'agent',
-      fields: [
-        toggle('agents.enabled', 'Allow agents', 'Agents connect through the CLI, MCP or HTTP.'),
-        select('agents.default_access', 'Default access', [option('full', 'Full'), option('read_only', 'Read only'), option('off', 'Off')]),
-        toggle('agents.confirm_sensitive', 'Ask before sensitive actions'),
-        toggle('agents.show_activity', 'Show agent activity'),
-        toggle('agents.background_tabs', 'Run agent tabs in the background'),
-        number('agents.port', 'HTTP port', 0, 65535, '', '0 picks a free port.'),
-      ],
-    },
-    {
-      id: 'backups',
-      title: 'Backups',
-      icon: 'cloud',
-      fields: [
-        toggle('backup.auto', 'Back up automatically'),
-        number('backup.interval_hours', 'Every', 1, 720, 'hours'),
-        { key: 'backup.target', label: 'Destination', hint: '', type: 'target' },
-        number('backup.keep', 'Keep', 1, 100, 'backups'),
-        toggle('backup.include_sessions', 'Include logins and cookies'),
-        toggle('backup.include_history', 'Include history'),
-        toggle('backup.encrypt', 'Encrypt backups'),
-        toggle('backup.sync_settings', 'Sync settings'),
-        { key: 'backup.last_backup_ms', label: 'Last backup', hint: '', type: 'time' },
-      ],
-    },
-  ];
+  const SECTIONS = root.OrbSettingsFields;
+
+  const PLATFORMS = { macos: 'macOS', windows: 'Windows', linux: 'Linux' };
 
   const TARGETS = [
-    option('local', 'This Mac'),
+    option('local', 'This computer'),
     option('icloud', 'iCloud Drive'),
     option('one_drive', 'OneDrive'),
     option('dropbox', 'Dropbox'),
     option('google_drive', 'Google Drive'),
     option('box', 'Box'),
     option('folder', 'Folder'),
+    option('github', 'GitHub'),
   ];
+
+  const TARGET_DETAILS = {
+    folder: { name: 'path', label: 'Backup folder', placeholder: 'Folder path', error: 'Choose a folder' },
+    github: { name: 'repo', label: 'GitHub repository', placeholder: 'owner/repository', error: 'Enter a repository as owner/repository' },
+  };
 
   const CHANNELS = [option('stable', 'Stable'), option('beta', 'Beta'), option('nightly', 'Nightly')];
 
@@ -145,6 +40,8 @@
   ];
 
   const NAME_DIGITS = 8;
+
+  const EVERY_SPACE = '*';
 
   function get(object, key) {
     return key.split('.').reduce((value, part) => (value == null ? undefined : value[part]), object);
@@ -175,21 +72,117 @@
       }
       case 'text': {
         const value = String(raw == null ? '' : raw).trim();
-        return { ok: true, value: value === '' && /dir$|user_agent$/.test(spec.key) ? null : value };
+        return { ok: true, value: value === '' && spec.nullable ? null : value };
       }
       case 'engine':
         return typeof raw === 'string' && raw ? { ok: true, value: raw } : { ok: false, error: 'Pick an engine' };
       case 'target': {
         if (!raw || typeof raw !== 'object' || !TARGETS.some((t) => t.value === raw.kind)) return { ok: false, error: 'Unknown destination' };
-        if (raw.kind === 'folder') {
-          const path = String(raw.path || '').trim();
-          return path ? { ok: true, value: { kind: 'folder', path } } : { ok: false, error: 'Choose a folder' };
-        }
-        return { ok: true, value: { kind: raw.kind } };
+        const detail = TARGET_DETAILS[raw.kind];
+        if (!detail) return { ok: true, value: { kind: raw.kind } };
+        const text = String(raw[detail.name] || '').trim();
+        const valid = raw.kind === 'github' ? /^[\w.-]+\/[\w.-]+$/.test(text) : text;
+        return valid ? { ok: true, value: { kind: raw.kind, [detail.name]: text } } : { ok: false, error: detail.error };
       }
       default:
         return { ok: false, error: 'Read only' };
     }
+  }
+
+  function works(spec, platform) {
+    return !spec.on || (spec.on.length > 0 && !platform) || spec.on.includes(platform);
+  }
+
+  function hint(spec, platform) {
+    const note = (spec.notes || {})[platform];
+    const missing = !spec.on || !spec.on.length ? 'Not available yet.' : 'Not available on ' + (PLATFORMS[platform] || platform) + '.';
+    return [spec.hint, note || (works(spec, platform) ? '' : missing)].filter(Boolean).join(' ');
+  }
+
+  function splitWords(text) {
+    const words = [];
+    const rest = text.replace(/\s*((?:"[^"]*"|'[^']*'|[^\s"'])+)/g, (_, word) => {
+      words.push(word.replace(/"([^"]*)"|'([^']*)'/g, (_all, double, single) => (double == null ? single : double)));
+      return '';
+    });
+    return rest.trim() ? [] : words;
+  }
+
+  function joinWords(words) {
+    return words.map((word) => (/^[^\s"']+$/.test(word) ? word : word.includes('"') ? "'" + word + "'" : '"' + word + '"')).join(' ');
+  }
+
+  function parseColumn(column, raw) {
+    const text = String(raw == null ? '' : raw).trim();
+    if (column.kind === 'words') return splitWords(text);
+    if (column.kind === 'site' || column.kind === 'origin') {
+      const address = /^[a-z]+:\/\//i.test(text) ? text : 'https://' + text;
+      const host = root.OrbFormat.siteKey(address);
+      if (!host || /\s/.test(host)) return '';
+      return column.kind === 'site' ? host : address.toLowerCase().split('/').slice(0, 3).join('/');
+    }
+    return column.pattern && !new RegExp(column.pattern).test(text) ? '' : text;
+  }
+
+  function showColumn(column, value, spaces) {
+    if (column.kind === 'words') return joinWords(value);
+    if (column.kind === 'origin') return siteName(value);
+    if (column.kind === 'select') return (column.options.find((o) => o.value === value) || { label: value }).label;
+    if (column.kind !== 'space') return value;
+    if (value === EVERY_SPACE) return 'Every Space';
+    return ((spaces || []).find((space) => space.id === value) || { name: 'Deleted Space ' + value }).name;
+  }
+
+  function listRecords(spec, value) {
+    const [first, second] = spec.columns;
+    if (spec.shape === 'records') return value || [];
+    if (spec.shape === 'strings') return (value || []).map((item) => ({ [first.name]: item }));
+    return Object.keys(value || {})
+      .sort(compare)
+      .map((name) => ({ [first.name]: name, [second.name]: value[name] }));
+  }
+
+  function listValue(spec, records) {
+    const [first, second] = spec.columns;
+    if (spec.shape === 'records') return records;
+    if (spec.shape === 'strings') return records.map((record) => record[first.name]);
+    return Object.fromEntries(records.map((record) => [record[first.name], record[second.name]]));
+  }
+
+  function listRows(spec, value, spaces) {
+    return listRecords(spec, value).map((record) => {
+      const [title, ...rest] = spec.columns.map((column) => showColumn(column, record[column.name], spaces));
+      return { id: record[spec.columns[0].name], title, detail: rest.join(', '), on: spec.switch ? !!record[spec.switch] : null };
+    });
+  }
+
+  function listAdd(spec, value, raw) {
+    const record = {};
+    for (const column of spec.columns) {
+      const parsed = parseColumn(column, raw[column.name]);
+      if (!parsed.length) return { ok: false, field: column.name, error: column.error };
+      record[column.name] = parsed;
+    }
+    if (spec.switch) record[spec.switch] = true;
+    const first = spec.columns[0].name;
+    const records = listRecords(spec, value);
+    if (spec.shape !== 'map' && records.some((other) => other[first] === record[first])) return { ok: false, field: first, error: 'Already on the list' };
+    return { ok: true, value: listValue(spec, records.concat([record])) };
+  }
+
+  function listRemove(spec, value, id) {
+    const first = spec.columns[0].name;
+    return listValue(spec, listRecords(spec, value).filter((record) => record[first] !== id));
+  }
+
+  function listSwitch(spec, value, id, on) {
+    const first = spec.columns[0].name;
+    return listValue(spec, listRecords(spec, value).map((record) => (record[first] === id ? Object.assign({}, record, { [spec.switch]: on }) : record)));
+  }
+
+  function hasWords(text, terms) {
+    const lower = String(text || '').toLowerCase();
+    return terms.every((term) => lower.includes(term));
   }
 
   function command(key, value) {
@@ -224,11 +217,12 @@
   }
 
   function savedLogins(settings, query) {
-    const all = get(settings, 'page.vault') || [];
+    const passkeys = (get(settings, 'page.passkeys') || []).map((entry) => ({ id: entry.id, origin: entry.rp, username: entry.username, last_used_ms: entry.last_used_ms, passkey: true }));
+    const all = (get(settings, 'page.vault') || []).concat(passkeys);
     const searchable = all.length > SEARCH_ABOVE;
     const wanted = searchable ? String(query || '').trim().toLowerCase() : '';
     const logins = all
-      .map((entry) => ({ id: entry.id, site: siteName(entry.origin), username: entry.username || '', used: entry.last_used_ms }))
+      .map((entry) => ({ id: entry.id, site: siteName(entry.origin), username: entry.username || '', used: entry.last_used_ms, passkey: !!entry.passkey }))
       .filter((login) => (login.site + '\n' + login.username).toLowerCase().includes(wanted))
       .sort((a, b) => compare(a.site, b.site) || compare(a.username, b.username));
     return { total: all.length, searchable, logins };
@@ -243,6 +237,17 @@
     if (!origin) return { ok: false, field: 'site', error: 'Enter the address of the site' };
     if (!password) return { ok: false, field: 'password', error: 'Enter a password' };
     return { ok: true, args: { origin, username: username.trim(), password } };
+  }
+
+  function newBoost(name, domain, css, js) {
+    if (!name.trim()) return { ok: false, field: 'name', error: 'Give the Boost a name' };
+    const site = parseColumn({ kind: 'site' }, domain);
+    if (!site) return { ok: false, field: 'domain', error: 'Enter a site such as example.com' };
+    if (!css.trim() && !js.trim()) return { ok: false, field: 'css', error: 'Write some CSS or JavaScript' };
+    const args = { name: name.trim(), domain: site };
+    if (css.trim()) args.css = css;
+    if (js.trim()) args.js = js;
+    return { ok: true, args };
   }
 
   function addressValues(fields) {
@@ -324,7 +329,18 @@
   root.OrbSettingsModel = {
     SECTIONS,
     TARGETS,
+    TARGET_DETAILS,
+    EVERY_SPACE,
     CHANNELS,
+    works,
+    hint,
+    splitWords,
+    joinWords,
+    listRows,
+    listAdd,
+    listRemove,
+    listSwitch,
+    hasWords,
     get,
     field,
     coerce,
@@ -335,6 +351,7 @@
     lastUsed,
     savedLogins,
     newLogin,
+    newBoost,
     ADDRESS_FIELDS,
     savedAddresses,
     newAddress,

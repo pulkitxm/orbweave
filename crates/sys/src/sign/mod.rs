@@ -4,12 +4,20 @@ use std::fmt;
 mod apple;
 #[cfg(target_os = "windows")]
 mod cng;
-#[cfg(any(test, all(unix, not(target_vendor = "apple"))))]
-mod der;
+pub mod der;
 #[cfg(all(unix, not(target_vendor = "apple")))]
 mod gcrypt;
 #[cfg(all(unix, not(target_vendor = "apple")))]
 mod openssl;
+#[cfg(target_vendor = "apple")]
+mod private_apple;
+#[cfg(target_os = "windows")]
+mod private_cng;
+#[cfg(all(unix, not(target_vendor = "apple")))]
+mod private_gcrypt;
+mod private_key;
+
+pub use private_key::{PRIVATE_KEY_LEN, PrivateKey};
 
 pub const PUBLIC_KEY_LEN: usize = 65;
 pub const SIGNATURE_LEN: usize = 64;
@@ -24,9 +32,9 @@ pub enum SignError {
 impl fmt::Display for SignError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            SignError::MalformedKey => f.write_str("the public key is not an uncompressed P-256 point"),
+            SignError::MalformedKey => f.write_str("the key is not an uncompressed P-256 point"),
             SignError::Unavailable(m) => write!(f, "no signature backend: {m}"),
-            SignError::Os(m) => write!(f, "OS signature check failed: {m}"),
+            SignError::Os(m) => write!(f, "the OS signature call failed: {m}"),
         }
     }
 }

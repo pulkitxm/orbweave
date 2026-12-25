@@ -1,6 +1,31 @@
 (function (root) {
   'use strict';
 
+  class FakeStyle {
+    constructor() {
+      this.values = {};
+    }
+
+    getPropertyValue(name) {
+      return this.values[name] || '';
+    }
+
+    setProperty(name, value) {
+      root.FakeDom.writes += 1;
+      this.values[name] = String(value);
+    }
+  }
+
+  function counted(values) {
+    return new Proxy(values, {
+      set(target, key, value) {
+        root.FakeDom.writes += 1;
+        target[key] = String(value);
+        return true;
+      },
+    });
+  }
+
   class FakeNode {
     constructor(tag, text) {
       this.tagName = tag;
@@ -8,7 +33,9 @@
       this.childNodes = [];
       this.parentNode = null;
       this.attributes = {};
-      this.dataset = {};
+      this.dataset = counted({});
+      this.style = new FakeStyle();
+      this.tabIndex = 0;
       this.listeners = {};
       this.className = '';
       this.value = '';
@@ -34,6 +61,7 @@
     }
 
     setAttribute(name, value) {
+      root.FakeDom.writes += 1;
       this.attributes[name] = String(value);
     }
 
@@ -69,6 +97,7 @@
     }
 
     replaceChildren(...children) {
+      root.FakeDom.writes += 1;
       const doc = root.document;
       if (doc && doc.activeElement !== this && this.contains(doc.activeElement)) doc.activeElement = doc.body;
       this.childNodes.slice().forEach((child) => child.detach());
@@ -104,10 +133,11 @@
     doc.readyState = 'complete';
     doc.visibilityState = 'visible';
     doc.createElement = (tag) => new FakeNode(tag);
+    doc.createElementNS = (space, tag) => new FakeNode(tag);
     doc.createTextNode = (text) => new FakeNode('#text', text);
     doc.getElementById = (id) => doc.body.all((node) => node.attributes.id === id)[0] || null;
     return doc;
   }
 
-  root.FakeDom = { createDocument };
+  root.FakeDom = { createDocument, writes: 0 };
 })(globalThis);

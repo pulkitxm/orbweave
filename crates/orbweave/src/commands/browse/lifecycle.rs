@@ -17,7 +17,6 @@ pub struct Lifecycle {
     last_audible: HashMap<String, i64>,
     slept: HashSet<String>,
     sessions: HashMap<String, (String, Vec<u8>)>,
-    started: bool,
 }
 
 pub fn sleep_tab(browser: &mut Browser, app: &mut orbweave_platform::App, tab: &str) {
@@ -87,6 +86,34 @@ pub fn load_sessions(browser: &mut Browser) {
         if browser.state.find_tab(&tab).is_some_and(|(_, entry)| entry.url == url) {
             browser.browse.lifecycle.sessions.insert(tab, (url, bytes));
         }
+    }
+}
+
+pub fn archive_unrestored(browser: &mut Browser, app: &mut orbweave_platform::App) {
+    if browser.settings.general.restore_session {
+        return;
+    }
+    let spaces: Vec<String> = browser.state.spaces.iter().map(|space| space.id.clone()).collect();
+    for space in spaces {
+        for tab in browser.state.clear_today(&space, orbweave_sys::now_ms()) {
+            browser.forget_archived(app, &tab);
+        }
+    }
+    browser.changed();
+}
+
+pub fn restore_order(space: &orbweave_core::Space, limit: usize) -> Vec<String> {
+    let mut tabs: Vec<_> = space.tabs().into_iter().filter(|tab| tab.is_user_tab()).collect();
+    tabs.sort_by_key(|tab| std::cmp::Reverse(tab.last_active_ms));
+    tabs.into_iter().take(limit).map(|tab| tab.id.clone()).collect()
+}
+
+pub fn wake_restored(browser: &mut Browser, app: &mut orbweave_platform::App) {
+    if browser.settings.tabs.lazy_restore {
+        return;
+    }
+    for tab in restore_order(browser.state.active(), browser.settings.tabs.max_awake_tabs as usize) {
+        wake_hidden(browser, app, &tab);
     }
 }
 
@@ -162,14 +189,6 @@ pub fn facts(browser: &Browser, tab: &str) -> Option<TabFacts> {
     })
 }
 
-pub fn start(browser: &mut Browser) {
-    if browser.browse.lifecycle.started {
-        return;
-    }
-    browser.browse.lifecycle.started = true;
-    schedule(browser);
-}
-
 pub fn tick_interval(bench_sleep_after_s: Option<u64>) -> Duration {
     match bench_sleep_after_s {
         Some(_) => Duration::from_secs(1),
@@ -182,16 +201,6 @@ pub fn sleep_timeout_ms(policy: &orbweave_core::TabPolicy, bench_sleep_after_s: 
         Some(seconds) => i64::try_from(seconds.saturating_mul(1000)).unwrap_or(i64::MAX),
         None => i64::from(policy.sleep_after_minutes) * 60_000,
     }
-}
-
-fn schedule(browser: &mut Browser) {
-    browser.timers.after(
-        tick_interval(crate::bench::tab_sleep_after_s()),
-        Box::new(|browser, app| {
-            tick(browser, app, orbweave_sys::now_ms());
-            schedule(browser);
-        }),
-    );
 }
 
 pub fn tick(browser: &mut Browser, app: &mut orbweave_platform::App, now: i64) {

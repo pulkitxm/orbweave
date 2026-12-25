@@ -147,7 +147,7 @@ jobs:
       VERSION: ${{ needs.meta.outputs.version }}
     steps:
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.101.0
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       - uses: actions/setup-node@v5
@@ -217,7 +217,7 @@ jobs:
       VERSION: ${{ needs.meta.outputs.version }}
     steps:
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.101.0
         with:
           targets: ${{ matrix.triple }}
       - uses: actions/setup-node@v5
@@ -325,7 +325,7 @@ jobs:
       VERSION: ${{ needs.meta.outputs.version }}
     steps:
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.101.0
       - uses: actions/setup-node@v5
         with:
           node-version: 24
@@ -465,7 +465,7 @@ jobs:
       VERSION: ${{ needs.meta.outputs.version }}
     steps:
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.101.0
       - uses: actions/setup-node@v5
         with:
           node-version: 24
@@ -990,7 +990,7 @@ jobs:
       CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
     steps:
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.101.0
       - name: packages
         if: env.CARGO_REGISTRY_TOKEN != ''
         run: sudo apt-get update && sudo apt-get install -y build-essential pkg-config libglib2.0-dev libgtk-4-dev libwebkitgtk-6.0-dev

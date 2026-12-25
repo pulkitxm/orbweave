@@ -8,6 +8,7 @@
     { kind: 'history', title: 'History' },
     { kind: 'space', title: 'Spaces' },
     { kind: 'command', title: 'Commands' },
+    { kind: 'setting', title: 'Settings' },
     { kind: 'search', title: 'Search' },
   ];
   const PER_GROUP = 6;
@@ -186,6 +187,14 @@
       .filter((item) => item.score >= 0);
   }
 
+  function settingItems(terms) {
+    if (!terms.length) return [];
+    return (root.OrbSettingsFields || [])
+      .flatMap((section) => section.fields.map((field) => ({ kind: 'setting', id: 'setting:' + field.key, title: field.label, subtitle: section.title, key: field.key, icon: 'gear', command: 'settings.show', args: { setting: field.key } })))
+      .map((item) => Object.assign(item, best(item, terms) || match(item.key, terms) || { score: -1 }, match(item.title, terms) ? {} : { matches: [] }))
+      .filter((item) => item.score >= 0);
+  }
+
   function goItems(state, query, mode, tab) {
     const target = resolve(state, query);
     if (!target) return [];
@@ -232,7 +241,8 @@
         .concat(favoriteItems(state, terms, mode, tab))
         .concat(historyItems(input.history, terms, mode, tab))
         .concat(spaceItems(state, terms, mode, tab))
-        .concat(commandItems(input.commands, terms));
+        .concat(commandItems(input.commands, terms))
+        .concat(settingItems(terms));
     }
     const seen = new Set();
     const unique = items.filter((item) => {

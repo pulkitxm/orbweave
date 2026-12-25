@@ -427,6 +427,24 @@ pub fn start(browser: &mut Browser, app: &mut App) -> Option<Handle> {
     Some(Handle { shared, mcp, http: local, remote })
 }
 
+pub fn restart_local(browser: &mut Browser) {
+    let Some(mut handle) = browser.surfaces.server.take() else {
+        return;
+    };
+    if let Some(mut http) = handle.http.take() {
+        http.shutdown();
+    }
+    if browser.settings.agents.enabled {
+        let token = browser.boot.run_dir.load_or_create_token().ok();
+        handle.http = http::start_local(&handle.shared, &handle.mcp, browser.settings.agents.port, token);
+    }
+    let endpoint = EndpointInfo::for_current_process(browser.boot.run_dir.ipc_endpoint(), handle.http_url());
+    if let Err(error) = browser.boot.run_dir.write_endpoint(&endpoint) {
+        eprintln!("orbweave: cannot write endpoint.json: {error}");
+    }
+    browser.surfaces.server = Some(handle);
+}
+
 pub fn stop(browser: &mut Browser) {
     if let Some(mut handle) = browser.surfaces.server.take() {
         handle.mcp.close_subscriptions();

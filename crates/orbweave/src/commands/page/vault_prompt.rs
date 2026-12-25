@@ -170,7 +170,7 @@ fn shared_origin(addresses: &[Option<String>]) -> Option<String> {
     origins.all(|origin| origin.as_ref() == Some(&first)).then_some(first)
 }
 
-fn page_origin(browser: &Browser, app: &App, tab: &str, webview: WebViewId) -> Option<String> {
+pub fn page_origin(browser: &Browser, app: &App, tab: &str, webview: WebViewId) -> Option<String> {
     let committed = browser.page.tabs.get(tab).and_then(|state| state.last_navigation.as_ref()).and_then(|last| last.get("url"));
     let committed = committed.and_then(Value::as_str).map(str::to_owned);
     shared_origin(&[Some(browser.tab_url(tab)), app.url(webview), committed])

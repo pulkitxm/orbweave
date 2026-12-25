@@ -328,8 +328,8 @@
   function applyTheme() {
     const s = space();
     const vars = Theme.themeVars(s && s.theme);
-    for (const key of Object.keys(vars)) el.app.style.setProperty(key, vars[key]);
-    el.app.dataset.platform = isMac() ? 'macos' : 'other';
+    for (const key of Object.keys(vars)) setStyle(el.app, key, vars[key]);
+    setData(el.app, 'platform', isMac() ? 'macos' : 'other');
     applyMotion();
   }
 
@@ -347,29 +347,55 @@
     setDisabled(el.reload, !tab);
   }
 
+  function setAttr(node, name, value) {
+    if (node.getAttribute(name) === value) return;
+    if (value === null) node.removeAttribute(name);
+    else node.setAttribute(name, value);
+  }
+
+  function setText(node, text) {
+    if (node.textContent !== text) node.textContent = text;
+  }
+
+  function setData(node, key, value) {
+    if (node.dataset[key] !== value) node.dataset[key] = value;
+  }
+
+  function setHidden(node, off) {
+    if (node.hidden !== off) node.hidden = off;
+  }
+
+  function setStyle(node, name, value) {
+    if (node.style.getPropertyValue(name) !== value) node.style.setProperty(name, value);
+  }
+
   function setDisabled(node, off) {
-    if (off) node.setAttribute('aria-disabled', 'true');
-    else node.removeAttribute('aria-disabled');
+    setAttr(node, 'aria-disabled', off ? 'true' : null);
   }
 
   function renderUrl() {
     const tab = activeTab();
     const url = (tab && tab.url) || '';
     const insecure = /^http:/i.test(url) && !/^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(url);
-    el.url.hidden = appearance().show_url_bar === false;
-    el.urlIcon.replaceChildren(Icons.icon(doc, insecure ? 'warning' : /^https:/i.test(url) ? 'lock' : 'globe'));
-    el.urlIcon.setAttribute('aria-label', insecure ? 'Not secure' : /^https:/i.test(url) ? 'Secure connection' : 'Page');
-    el.urlSecurity.textContent = insecure ? 'Not secure' : '';
-    el.urlSecurity.hidden = !insecure;
+    const icon = insecure ? 'warning' : /^https:/i.test(url) ? 'lock' : 'globe';
+    setHidden(el.url, appearance().show_url_bar === false);
+    if (el.urlIcon.dataset.icon !== icon) {
+      el.urlIcon.dataset.icon = icon;
+      el.urlIcon.replaceChildren(Icons.icon(doc, icon));
+    }
+    setAttr(el.urlIcon, 'aria-label', insecure ? 'Not secure' : icon === 'lock' ? 'Secure connection' : 'Page');
+    setText(el.urlSecurity, insecure ? 'Not secure' : '');
+    setHidden(el.urlSecurity, !insecure);
     const site = Format.siteKey(url);
-    el.shields.hidden = !site;
-    el.shields.dataset.state = shieldsUp(site) ? 'up' : 'down';
-    el.shields.setAttribute('aria-label', (shieldsUp(site) ? 'Shields up on ' : 'Shields down on ') + site);
-    if (!ui.urlEditing) el.urlInput.value = url ? Format.hostOf(url) : '';
-    el.urlInput.placeholder = 'Search or enter address';
+    setHidden(el.shields, !site);
+    setData(el.shields, 'state', shieldsUp(site) ? 'up' : 'down');
+    setAttr(el.shields, 'aria-label', (shieldsUp(site) ? 'Shields up on ' : 'Shields down on ') + site);
+    const shown = url ? Format.hostOf(url) : '';
+    if (!ui.urlEditing && el.urlInput.value !== shown) el.urlInput.value = shown;
+    setAttr(el.urlInput, 'placeholder', 'Search or enter address');
     const progress = tab && tab.loading ? Math.max(0.08, tab.progress || 0) : 0;
-    el.urlProgress.style.transform = 'scaleX(' + progress + ')';
-    el.urlProgress.dataset.active = tab && tab.loading ? 'true' : 'false';
+    setStyle(el.urlProgress, 'transform', 'scaleX(' + progress + ')');
+    setData(el.urlProgress, 'active', tab && tab.loading ? 'true' : 'false');
   }
 
   function shieldsUp(site) {
@@ -603,12 +629,12 @@
     );
     ui.rowList.apply(ui.rows);
     const tabs = ui.rows.filter((r) => r.kind === 'tab');
-    el.tree.dataset.state = tabs.length ? 'content' : 'empty';
+    setData(el.tree, 'state', tabs.length ? 'content' : 'empty');
     if (!el.treeEmpty) {
       el.treeEmpty = h('div', { class: 'empty tree-empty' }, [h('b', { text: 'No tabs in this Space yet' }), h('span', { text: 'Open a page to start.' }), h('button', { class: 'btn small', type: 'button', text: 'New tab', onclick: () => openPalette('', 'new_tab') })]);
       el.treeWrap.appendChild(el.treeEmpty);
     }
-    el.treeEmpty.hidden = tabs.length > 0;
+    setHidden(el.treeEmpty, tabs.length > 0);
   }
 
   function createRow(row) {
@@ -618,9 +644,9 @@
   }
 
   function updateRow(node, row) {
-    node.className = 'row row-' + row.kind;
-    node.dataset.id = row.id;
-    node.dataset.kind = row.kind;
+    setAttr(node, 'class', 'row row-' + row.kind);
+    setData(node, 'id', row.id);
+    setData(node, 'kind', row.kind);
     if (row.kind === 'header') return renderHeader(node, row);
     if (row.kind === 'divider') return renderDivider(node);
     if (row.kind === 'folder') return renderFolder(node, row);
@@ -668,16 +694,23 @@
 
   function renderTabRow(node, row) {
     const title = Format.displayTitle(row);
-    node.setAttribute('role', 'treeitem');
-    node.setAttribute('aria-selected', String(!!row.active));
-    node.setAttribute('aria-level', String(row.depth + 1));
-    node.setAttribute('aria-label', title);
-    node.title = title;
-    node.style.setProperty('--depth', row.depth);
-    node.tabIndex = row.active ? 0 : -1;
-    const children = [faviconNode(row.favicon, title), h('span', { class: 'title', text: title })];
     const live = (ui.state.tabs || {})[row.id] || {};
-    if (row.agent && row.activity) children.push(h('span', { class: 'state', icon: 'agent', title: 'Agent working' }, [h('span', { class: 'visually-hidden', text: 'Agent working' })]));
+    const asleep = live.state === 'asleep' && !row.active;
+    const working = !!(row.agent && row.activity);
+    const muteTip = row.muted ? 'Unmute tab' : tooltip('Mute tab', 'mute');
+    const closeTip = tooltip('Close tab', 'tab.close');
+    setAttr(node, 'role', 'treeitem');
+    setAttr(node, 'aria-selected', String(!!row.active));
+    setAttr(node, 'aria-level', String(row.depth + 1));
+    setAttr(node, 'aria-label', title);
+    setAttr(node, 'title', title);
+    setStyle(node, '--depth', String(row.depth));
+    if (node.tabIndex !== (row.active ? 0 : -1)) node.tabIndex = row.active ? 0 : -1;
+    const look = JSON.stringify([row.favicon, Format.initials(title).slice(0, 1), working, row.audible, row.muted, asleep, row.drifted, muteTip, closeTip]);
+    if (node.dataset.look === look) return setText(node.childNodes[1], title);
+    node.dataset.look = look;
+    const children = [faviconNode(row.favicon, title), h('span', { class: 'title', text: title })];
+    if (working) children.push(h('span', { class: 'state', icon: 'agent', title: 'Agent working' }, [h('span', { class: 'visually-hidden', text: 'Agent working' })]));
     if (row.audible || row.muted) {
       children.push(
         h('button', {
@@ -685,14 +718,14 @@
           type: 'button',
           'data-action': 'mute',
           'aria-label': row.muted ? 'Unmute tab' : 'Mute tab',
-          title: row.muted ? 'Unmute tab' : tooltip('Mute tab', 'mute'),
+          title: muteTip,
           icon: row.muted ? 'muted' : 'speaker',
         }),
       );
     }
-    if (live.state === 'asleep' && !row.active) children.push(h('span', { class: 'state', icon: 'moon', title: 'Sleeping' }, [h('span', { class: 'visually-hidden', text: 'Sleeping' })]));
+    if (asleep) children.push(h('span', { class: 'state', icon: 'moon', title: 'Sleeping' }, [h('span', { class: 'visually-hidden', text: 'Sleeping' })]));
     if (row.drifted) children.push(h('button', { class: 'icon-btn small', type: 'button', 'data-action': 'reset', 'aria-label': 'Go back to pinned page', title: 'Go back to pinned page', icon: 'reset' }));
-    children.push(h('button', { class: 'icon-btn small close', type: 'button', 'data-action': 'close', 'aria-label': 'Close tab', title: tooltip('Close tab', 'tab.close'), icon: 'close' }));
+    children.push(h('button', { class: 'icon-btn small close', type: 'button', 'data-action': 'close', 'aria-label': 'Close tab', title: closeTip, icon: 'close' }));
     fill(node, children);
   }
 
@@ -1009,7 +1042,7 @@
 
   function renderUpdate() {
     const pill = ui.state && ui.state.update && ui.state.update.pill;
-    el.update.hidden = !pill;
+    setHidden(el.update, !pill);
     if (!pill) return;
     const key = [pill.label, pill.tone, pill.command].join('|');
     if (el.update.dataset.key === key) return;
@@ -1022,8 +1055,8 @@
   function renderDownloads(forced) {
     const list = (ui.state && ui.state.downloads) || [];
     const active = list.filter((d) => d.state === 'in_progress').length;
-    el.downloadsButton.dataset.active = active ? 'true' : 'false';
-    el.downloadsButton.setAttribute('aria-label', active ? 'Show downloads, ' + active + ' in progress' : 'Show downloads');
+    setData(el.downloadsButton, 'active', active ? 'true' : 'false');
+    setAttr(el.downloadsButton, 'aria-label', active ? 'Show downloads, ' + active + ' in progress' : 'Show downloads');
     if (!ui.downloadsOpen) return;
     const key = JSON.stringify(list);
     if (!forced && el.downloads.dataset.key === key) return;
@@ -1060,7 +1093,7 @@
     const tab = activeId();
     if (ui.find.open && ui.find.tab !== tab) closeFind(true);
     const search = ui.find.tab && ui.state && ui.state.find ? ui.state.find[ui.find.tab] : null;
-    el.findBar.hidden = !ui.find.open;
+    setHidden(el.findBar, !ui.find.open);
     if (!ui.find.open) return;
     if (!search || !el.findField.value) {
       el.findCount.textContent = '';
@@ -1159,7 +1192,7 @@
         ui.peekOpener.focus();
       }
     }
-    el.backdrop.hidden = !((info && info.mode === 'panel') || ui.palette.open || (ui.layout && ui.layout.mode === 'overlay'));
+    setHidden(el.backdrop, !((info && info.mode === 'panel') || ui.palette.open || (ui.layout && ui.layout.mode === 'overlay')));
   }
 
   function peekToSplit() {
@@ -1175,7 +1208,7 @@
   function renderQuick() {
     if (ui.kind !== 'quick') return;
     const tab = activeTab();
-    el.quickHost.textContent = tab ? Format.hostOf(tab.url) || Format.displayTitle(tab) : '';
+    setText(el.quickHost, tab ? Format.hostOf(tab.url) || Format.displayTitle(tab) : '');
   }
 
   function openPalette(query, mode) {
@@ -1375,28 +1408,27 @@
     const layout = Layout.compute({ width: ui.viewport.width, height: ui.viewport.height, appearance: look, revealed: ui.revealed && !quick, sidebarWidth: ui.localWidth, lane, foot });
     const slide = Layout.slides(ui.layout, layout) ? slideMs() : 0;
     ui.layout = layout;
-    const style = el.app.style;
     const c = layout.content;
-    style.setProperty('--sidebar-w', layout.sidebarWidth + 'px');
-    style.setProperty('--content-x', c.x + 'px');
-    style.setProperty('--content-w', c.width + 'px');
-    style.setProperty('--lane-h', lane + 'px');
-    style.setProperty('--foot-h', foot + 'px');
-    el.app.dataset.sidebar = quick ? 'hidden' : layout.mode;
-    el.app.dataset.side = layout.side;
+    setStyle(el.app, '--sidebar-w', layout.sidebarWidth + 'px');
+    setStyle(el.app, '--content-x', c.x + 'px');
+    setStyle(el.app, '--content-w', c.width + 'px');
+    setStyle(el.app, '--lane-h', lane + 'px');
+    setStyle(el.app, '--foot-h', foot + 'px');
+    setData(el.app, 'sidebar', quick ? 'hidden' : layout.mode);
+    setData(el.app, 'side', layout.side);
     renderPanes(c);
     const info = peekInfo();
     let peek = null;
     if (info) {
       const frame = Layout.peekFrame(ui.viewport.width, ui.viewport.height, info.mode);
-      style.setProperty('--peek-x', frame.card.x + 'px');
-      style.setProperty('--peek-y', frame.card.y + 'px');
-      style.setProperty('--peek-w', frame.card.width + 'px');
-      style.setProperty('--peek-h', frame.card.height + 'px');
+      setStyle(el.app, '--peek-x', frame.card.x + 'px');
+      setStyle(el.app, '--peek-y', frame.card.y + 'px');
+      setStyle(el.app, '--peek-w', frame.card.width + 'px');
+      setStyle(el.app, '--peek-h', frame.card.height + 'px');
       peek = frame.web;
     }
     const overlay = ui.palette.open || !!(ui.menu && ui.menu.overlay);
-    el.backdrop.hidden = !((info && info.mode === 'panel') || ui.palette.open || layout.mode === 'overlay');
+    setHidden(el.backdrop, !((info && info.mode === 'panel') || ui.palette.open || layout.mode === 'overlay'));
     const message = Layout.message(layout, overlay, peek, slide);
     if (!Layout.sameMessage(message, ui.sent)) {
       ui.sent = message;
@@ -1623,7 +1655,7 @@
     bridge.send({ type: 'ready' });
   }
 
-  root.OrbChrome = { start, openPalette, openFind, toast, promptCard, ui };
+  root.OrbChrome = { start, openPalette, openFind, toast, promptCard, updateRow, ui };
 
   if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', start);
   else start();

@@ -1,6 +1,8 @@
+use std::cell::Cell;
+
 use objc2::rc::Retained;
-use objc2::runtime::{NSObjectProtocol, ProtocolObject};
-use objc2::{MainThreadMarker, MainThreadOnly, msg_send, sel};
+use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
+use objc2::{MainThreadMarker, MainThreadOnly, class, msg_send, sel};
 use objc2_app_kit::{NSColor, NSView};
 use objc2_foundation::{NSNumber, NSObjectNSKeyValueCoding, NSPoint, NSRect, NSSize, NSURLRequest, ns_string};
 use objc2_web_kit::{
@@ -57,15 +59,30 @@ pub(crate) fn set_occlusion_detection(view: &WKWebView, enabled: bool) {
     }
 }
 
+const SPELL_CHECK_KEY: &str = "WebContinuousSpellCheckingEnabled";
+
+thread_local! {
+    static SPELL_CHECK: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
 pub(crate) fn protect(view: &WKWebView) {
     let protections = crate::protections();
     unsafe { view.configuration().preferences().setFraudulentWebsiteWarningEnabled(protections.safe_browsing) };
-    let selector = sel!(setContinuousSpellCheckingEnabled:);
-    if view.respondsToSelector(selector) {
-        unsafe {
-            let _: () = msg_send![view, setContinuousSpellCheckingEnabled: protections.spell_check];
-        }
+    let selector = sel!(toggleContinuousSpellChecking:);
+    if SPELL_CHECK.get() != Some(protections.spell_check) && view.respondsToSelector(selector) {
+        let _: () = unsafe { msg_send![view, toggleContinuousSpellChecking: std::ptr::null_mut::<AnyObject>()] };
+        SPELL_CHECK.set(Some(protections.spell_check));
     }
+}
+
+fn choose_first_spell_check() {
+    if SPELL_CHECK.get().is_some() {
+        return;
+    }
+    let wanted = crate::protections().spell_check;
+    let defaults: Retained<AnyObject> = unsafe { msg_send![class!(NSUserDefaults), standardUserDefaults] };
+    let _: () = unsafe { msg_send![&*defaults, setBool: wanted, forKey: &*ns(SPELL_CHECK_KEY)] };
+    SPELL_CHECK.set(Some(wanted));
 }
 
 pub(crate) struct Build<'a> {
@@ -98,6 +115,7 @@ pub(crate) fn build(build: Build<'_>) -> (WebViewEntry, bool) {
     let mtm = build.mtm;
     let options = build.options;
     let chrome = matches!(options.content, Content::Chrome { .. });
+    choose_first_spell_check();
     let config = unsafe { WKWebViewConfiguration::new(mtm) };
     let controller = unsafe { WKUserContentController::new(mtm) };
     add_user_scripts(&build, &controller);

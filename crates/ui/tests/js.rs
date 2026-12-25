@@ -6,7 +6,7 @@ const JSC_CANDIDATES: [&str; 2] = [
     "/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc",
 ];
 
-const LOGIC_MODULES: [&str; 12] = [
+const LOGIC_MODULES: [&str; 13] = [
     "bridge.js",
     "format.js",
     "theme.js",
@@ -16,6 +16,7 @@ const LOGIC_MODULES: [&str; 12] = [
     "palette.js",
     "gesture.js",
     "agents.js",
+    "settings-fields.js",
     "settings-model.js",
     "start.js",
     "tasks.js",

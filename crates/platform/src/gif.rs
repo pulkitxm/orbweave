@@ -217,12 +217,12 @@ fn compress(indexes: &[u8]) -> Vec<u8> {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
 
-    pub(crate) struct Frame {
-        pub delay_ms: u64,
-        pub pixels: Vec<u32>,
+    struct Frame {
+        delay_ms: u64,
+        pixels: Vec<u32>,
     }
 
     fn expand(data: &[u8]) -> Vec<u8> {
@@ -265,7 +265,7 @@ pub(crate) mod tests {
         }
     }
 
-    pub(crate) fn decode(bytes: &[u8]) -> (usize, usize, Vec<Frame>) {
+    fn decode(bytes: &[u8]) -> (usize, usize, Vec<Frame>) {
         let word = |at: usize| usize::from(u16::from_le_bytes([bytes[at], bytes[at + 1]]));
         assert!(bytes.starts_with(b"GIF89a"));
         let (width, height) = (word(6), word(8));

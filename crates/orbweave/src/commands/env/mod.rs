@@ -224,6 +224,7 @@ pub fn tab_scripts(browser: &Browser, tab: &str) -> Vec<UserScript> {
     scripts.extend(shields::page_scripts(&browser.settings));
     scripts.extend(crate::commands::page::vault_prompt::scripts(browser, tab));
     scripts.extend(crate::commands::page::vault_autofill::scripts(browser, tab));
+    scripts.extend(crate::commands::page::passkeys::scripts(browser, tab));
     scripts
 }
 
@@ -236,15 +237,29 @@ pub fn push_config(browser: &mut Browser, app: &mut App, tab: &str) {
     util::eval(app, webview, World::Agent, &live, Box::new(|_, _, _| {}));
 }
 
+fn download_directory(browser: &Browser, tab: &str) -> Option<std::path::PathBuf> {
+    match browser.state.find_tab(tab).map(|(_, entry)| (entry.owner.as_deref(), entry.background)) {
+        Some((Some(agent), _)) => Some(util::agent_folder(browser, Some(agent))),
+        Some((None, true)) => Some(util::agent_folder(browser, Some("background"))),
+        _ => std::env::var_os(util::DOWNLOADS_ENV)
+            .filter(|dir| !dir.is_empty())
+            .map(std::path::PathBuf::from)
+            .or_else(|| util::folder_setting(browser.settings.general.downloads_dir.as_deref())),
+    }
+}
+
+pub fn refresh_download_directories(browser: &Browser, app: &mut App) {
+    for tab in browser.tabs.live_ids() {
+        if let Some(webview) = browser.tabs.webview(&tab) {
+            app.env_set_download_directory(webview, download_directory(browser, &tab));
+        }
+    }
+}
+
 pub fn on_webview(browser: &mut Browser, app: &mut App, tab: &str, webview: WebViewId) {
     browser.env.configured.insert(webview);
-    let owner = browser.state.find_tab(tab).map(|(_, entry)| (entry.owner.clone(), entry.background));
-    let directory = match owner {
-        Some((Some(agent), _)) => Some(util::agent_folder(browser, Some(&agent))),
-        Some((None, true)) => Some(util::agent_folder(browser, Some("background"))),
-        _ => std::env::var_os(util::DOWNLOADS_ENV).filter(|dir| !dir.is_empty()).map(std::path::PathBuf::from),
-    };
-    app.env_set_download_directory(webview, directory);
+    app.env_set_download_directory(webview, download_directory(browser, tab));
+
     if let Some(config) = browser.env.configs.get(tab).cloned() {
         let _ = app.env_emulate(webview, &config.native);
         if let Some((width, height)) = config.viewport {
@@ -260,6 +275,7 @@ pub fn on_webview(browser: &mut Browser, app: &mut App, tab: &str, webview: WebV
 pub fn on_start(browser: &mut Browser, app: &mut App) {
     watch::on_start(browser, app);
     shields::on_start(browser, app);
+    shields::check_hourly(browser);
 }
 
 fn on_message(browser: &mut Browser, app: &mut App, webview: WebViewId, json: &str) {
@@ -287,6 +303,7 @@ fn on_message(browser: &mut Browser, app: &mut App, webview: WebViewId, json: &s
         }
         Some("login") => crate::commands::page::vault_prompt::on_record(browser, app, &tab, webview, &record),
         Some("autofill") => crate::commands::page::vault_autofill::on_record(browser, app, &tab, webview, &record),
+        Some("passkey") => crate::commands::page::passkeys::on_record(browser, app, &tab, webview, &record),
         Some("menu") => crate::commands::browse::context::open(browser, app, &tab, webview, &record),
         Some("req" | "res" | "fail" | "body" | "ws" | "timing") => {
             let space = util::space_of_tab(browser, &tab).unwrap_or_default();

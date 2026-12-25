@@ -1,6 +1,5 @@
 use std::collections::VecDeque;
 
-use webview2_com::AddScriptToExecuteOnDocumentCreatedCompletedHandler;
 use webview2_com::CreateCoreWebView2ControllerCompletedHandler;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_COLOR, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
@@ -16,12 +15,13 @@ use super::app::App;
 use super::cdp::{self, Countdown};
 use super::events;
 use super::runtime;
+use super::scripting;
 use super::strings::{error_text, hstring};
 use super::window::pixel_size;
 use crate::chrome_url::chrome_url;
-use crate::devtools::{agent_shim, binding_params, frame_guard, new_document_script};
+use crate::devtools::{agent_shim, binding_params, new_document_script};
 use crate::history::History;
-use crate::types::{Content, Event, Parent, Rect, Store, UserScript, WebViewId, WebViewOptions, World};
+use crate::types::{Content, Event, Parent, Rect, Store, UserScript, WebViewId, WebViewOptions};
 use crate::uuid::uuid_string;
 
 pub(crate) type Job = Box<dyn FnOnce(&mut App)>;
@@ -195,18 +195,6 @@ fn configure(setup: &Setup, controller: &ICoreWebView2Controller, webview: &ICor
     events::attach(setup, controller, webview)
 }
 
-fn add_page_script(webview: &ICoreWebView2, source: &str, countdown: &std::rc::Rc<Countdown>) {
-    countdown.add();
-    let tick = std::rc::Rc::clone(countdown);
-    let handler = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |_, _| {
-        tick.tick();
-        Ok(())
-    }));
-    if unsafe { webview.AddScriptToExecuteOnDocumentCreated(&hstring(source), &handler) }.is_err() {
-        countdown.tick();
-    }
-}
-
 fn add_devtools(webview: &ICoreWebView2, method: &str, params: serde_json::Value, countdown: &std::rc::Rc<Countdown>) {
     countdown.add();
     let tick = std::rc::Rc::clone(countdown);
@@ -221,15 +209,7 @@ fn install_scripts(setup: &Setup, webview: &ICoreWebView2, countdown: &std::rc::
         add_devtools(webview, "Page.addScriptToEvaluateOnNewDocument", new_document_script(&agent_shim(), Some(&setup.world)), countdown);
         add_devtools(webview, "Page.setInterceptFileChooserDialog", serde_json::json!({ "enabled": true }), countdown);
     }
-    for script in &setup.user_scripts {
-        let source = frame_guard(&script.source, script.all_frames);
-        match script.world {
-            World::Page => add_page_script(webview, &source, countdown),
-            World::Agent => {
-                add_devtools(webview, "Page.addScriptToEvaluateOnNewDocument", new_document_script(&source, Some(&setup.world)), countdown)
-            }
-        }
-    }
+    scripting::attach(setup.id, webview, &setup.world, &setup.user_scripts, countdown);
     if setup.agent {
         add_devtools(webview, "Emulation.setFocusEmulationEnabled", serde_json::json!({ "enabled": true }), countdown);
         add_devtools(webview, "Page.setWebLifecycleState", serde_json::json!({ "state": "active" }), countdown);
@@ -317,6 +297,8 @@ pub(crate) fn apply_visibility(entry: &WebViewEntry) {
 }
 
 pub(crate) fn navigate(webview: &ICoreWebView2, id: WebViewId, address: &str) {
+    let clean = if crate::link_cleaning() { crate::clean_url(address) } else { None };
+    let address = clean.as_deref().unwrap_or(address);
     if let Err(error) = unsafe { webview.Navigate(&hstring(address)) } {
         runtime::emit(Event::LoadFailed { webview: id, url: address.to_string(), error: error_text(&error) });
     }

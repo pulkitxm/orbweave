@@ -12,13 +12,13 @@ $ orbweave term https://example.com --mode text</code></pre>
 <tbody>
 <tr><td>Kitty, Ghostty, WezTerm</td><td>Pixel view through the kitty graphics protocol</td></tr>
 <tr><td>iTerm2</td><td>Pixel view through inline images</td></tr>
-<tr><td>foot, xterm, mlterm, Windows Terminal, recent VS Code and other sixel terminals</td><td>Pixel view through sixel images of up to 256 colors</td></tr>
-<tr><td>Anything else, or plain SSH</td><td>Text view of the page, wrapped to the terminal width</td></tr>
+<tr><td>foot, xterm, mlterm, Windows Terminal 1.22 or later, recent VS Code and other sixel terminals</td><td>Pixel view through sixel images of up to 256 colors</td></tr>
+<tr><td>Anything else, including older Windows consoles, or plain SSH</td><td>Text view of the page, wrapped to the terminal width</td></tr>
 </tbody>
 </table>
 <p>orbweave picks the first mode that fits, in the order of the table: kitty and iTerm2 from the environment, then sixel when the terminal lists it in its device attributes, then text. <code>--mode kitty</code>, <code>--mode iterm</code>, <code>--mode sixel</code> or <code>--mode text</code> picks it yourself. xterm draws sixel only when it starts as a graphics terminal, such as <code>xterm -ti vt340</code>. The page is sized to the terminal and resized with it.</p>
 <p>A frame is sent only when the page changes, so an idle page sends nothing. When a small part changes, such as a blinking caret or one line, only the cells around it are sent. A resize, a scroll of most of the page or a change to more than half of it sends the whole page again.</p>
-<p> After input orbweave checks for changes every 60 ms, then every 250 ms, then once a second once the page has been still for five seconds, which keeps the terminal responsive and light on CPU.</p>
+<p>After input orbweave checks for changes every 60 ms, then every 250 ms, then once a second once the page has been still for five seconds, which keeps the terminal responsive and light on CPU.</p>
 
 <h2>Keys and mouse</h2>
 <table>
@@ -39,5 +39,10 @@ $ orbweave term https://example.com --mode text</code></pre>
 <pre data-lang="sh" data-title="Terminal"><code>$ orbweave mouse click --x 120 --y 48 --tab t3
 $ orbweave keyboard type "hello" --tab t3</code></pre>
 
+<h2>Windows</h2>
+<p><code>orbweave term</code> runs in Windows Terminal and in the classic console of Windows 10 version 1703 or later. Sixel images are used only when the console lists sixel in its device attributes, which Windows Terminal does from version 1.22; its name alone is never enough. Every other console gets the text view.</p>
+<p>The console's input and output modes, code pages and screen are put back when you quit, and also after a crash, Ctrl+Break or a closed window. With the kitty and iTerm2 protocols, Windows sends the whole page for each change instead of only the part that changed.</p>
+<p>The program needs a real console. When its input or output is a pipe, as in some Git Bash windows, it stops with <code>term needs an interactive terminal</code>.</p>
+
 <h2>Status</h2>
-<p>Terminal mode is a preview on macOS and Linux. orbweave does not run its terminal mode as a Windows program yet; from Windows Terminal, use it over SSH or in WSL. Sixel terminals that do not report their cell size get whole frames instead of partial ones.</p>
+<p>Terminal mode is a preview on macOS, Linux and Windows. On Windows it is new and has not been tried by hand yet. Sixel terminals that do not report their cell size get whole frames instead of partial ones.</p>

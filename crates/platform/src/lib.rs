@@ -1,19 +1,38 @@
 #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 mod chrome_url;
+#[cfg(any(target_os = "windows", test))]
+mod content_rules;
 #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 mod cookie_fields;
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 mod devtools;
+#[cfg(any(target_os = "windows", test))]
+#[path = "windows/env_plan.rs"]
+mod env_plan;
+#[cfg(any(target_os = "windows", test))]
+#[path = "windows/env_sites.rs"]
+mod env_sites;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod files;
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 mod formats;
+#[cfg(any(target_os = "linux", target_os = "windows", test))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+mod gif;
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 mod history;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod keymap;
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 mod launch;
+#[cfg(any(target_os = "linux", target_os = "windows", test))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+mod overlay_layout;
+#[cfg(any(target_os = "windows", test))]
+mod page_rules;
+#[cfg(any(target_os = "windows", test))]
+#[path = "windows/record_plan.rs"]
+mod record_plan;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod script;
 pub mod slices;

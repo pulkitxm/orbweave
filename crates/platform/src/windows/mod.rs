@@ -2,6 +2,7 @@ mod app;
 mod browse;
 mod capture;
 mod cdp;
+mod color_mode;
 mod cookies;
 mod data;
 mod dispatch;
@@ -12,6 +13,10 @@ mod events;
 mod input;
 mod menu;
 mod page;
+mod page_auth;
+mod page_download;
+mod page_image;
+mod page_process;
 mod record;
 mod runtime;
 mod scheme;
@@ -34,7 +39,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 pub use app::App;
 
-const UNSUPPORTED: &str = "unsupported_on_platform: this feature is not built for this platform yet";
 pub use dispatch::Proxy;
 pub use scheme::set_chrome_resolver;
 
