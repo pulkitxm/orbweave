@@ -76,7 +76,7 @@ fn run(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
             if parsed.get("reason").and_then(Value::as_str) == Some("no_article") {
                 return responder.fail(
                     CommandError::new(ErrorCode::NotActionable, format!("{tab} has no article to show in the reader view"))
-                        .with_hint("open an article page, then try again"),
+                        .with_hint(format!("markdown --tab {tab}")),
                 );
             }
             let mut out = json!({ "tab": tab, "reader": parsed.get("reader").and_then(Value::as_bool).unwrap_or(false) });
