@@ -133,6 +133,7 @@ pub struct InitScript {
     pub world: World,
     pub scope: String,
     pub key: String,
+    pub agent: Option<String>,
 }
 
 pub struct State {
@@ -208,6 +209,15 @@ pub fn script_applies(script: &InitScript, browser: &Browser, tab: &str) -> bool
     let Some((space, entry)) = browser.state.find_tab(tab) else {
         return false;
     };
+    if let Some(agent) = &script.agent {
+        let reachable = match entry.owner.as_deref() {
+            Some(owner) => owner == agent,
+            None => entry.background,
+        };
+        if !reachable || common::space_access(browser, &space.id) == orbweave_core::AgentAccess::Off {
+            return false;
+        }
+    }
     match script.scope.as_str() {
         "tab" => script.key == tab,
         "space" => script.key == space.id,
@@ -289,8 +299,22 @@ fn open_popup(browser: &mut Browser, app: &mut App, opener: &str, owner: Option<
         browser.agents.adopt_tab(agent, &tab);
         browser.agents.session(agent).current_tab = current;
     }
+    inherit_secrets(browser, opener, &tab);
     browser.page.tab(opener).popups.push(tab.clone());
     browser.events.emit("popup", json!({ "tab": tab, "opener": opener, "url": url }));
+}
+
+pub fn inherit_secrets(browser: &mut Browser, from: &str, to: &str) {
+    let secrets = browser.page.tabs.get(from).map(|state| state.secrets.clone()).unwrap_or_default();
+    if !secrets.is_empty() {
+        let target = &mut browser.page.tab(to).secrets;
+        for secret in secrets {
+            if !target.contains(&secret) {
+                target.push(secret);
+            }
+        }
+        target.sort_by_key(|(known, _)| std::cmp::Reverse(known.len()));
+    }
 }
 
 pub fn on_platform(_browser: &mut Browser, _app: &mut App, event: PageEvent) {

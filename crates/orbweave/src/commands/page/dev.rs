@@ -104,6 +104,11 @@ pub fn evaluate() -> Command {
         if world == World::Page && ctx.caller.is_agent() && !ctx.browser.settings.page.page_world_eval {
             return responder.fail(CommandError::denied("page-world eval needs the user's grant").with_hint("evaluate --world isolated"));
         }
+        if world == World::Page
+            && let Err(error) = super::common::escalate(ctx, "evaluate", Permission::Sensitive, &args)
+        {
+            return responder.fail(error);
+        }
         let body = function_body(text(&args, "js").unwrap_or_default());
         let script_args = args.get("args").cloned().unwrap_or(Value::Null);
         let limit = whole(&args, "maxBytes", MAX_BYTES);
@@ -259,7 +264,14 @@ pub fn init_script() -> Command {
         }
         ctx.browser.page.next_script += 1;
         let id = format!("is{}", ctx.browser.page.next_script);
-        let script = InitScript { id: id.clone(), source: text(&args, "js").unwrap_or_default().to_owned(), world, scope, key };
+        let script = InitScript {
+            id: id.clone(),
+            source: text(&args, "js").unwrap_or_default().to_owned(),
+            world,
+            scope,
+            key,
+            agent: ctx.caller.agent_id().map(str::to_owned),
+        };
         let targets: Vec<orbweave_platform::WebViewId> = ctx
             .browser
             .state

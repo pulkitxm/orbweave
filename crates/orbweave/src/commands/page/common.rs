@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
+use orbweave_core::AgentAccess;
 use orbweave_platform::{App, Parent, Rect, WebViewId};
 use orbweave_registry::{CommandSpec, Effects, Field, Permission, Shape, Surfaces};
 use serde_json::{Map, Value, json};
@@ -181,13 +182,28 @@ pub fn current_tab(browser: &Browser, caller: &Caller) -> Option<String> {
     }
 }
 
+pub fn space_access(browser: &Browser, space: &str) -> AgentAccess {
+    crate::commands::surfaces::policy::access(&browser.state, &browser.settings.agents, Some(space))
+}
+
+pub fn agent_sees_space(browser: &Browser, caller: &Caller, space: &str) -> bool {
+    !caller.is_agent() || space_access(browser, space) != AgentAccess::Off
+}
+
 pub fn check_access(browser: &Browser, caller: &Caller, tab: &str, access: Access) -> Result<(), CommandError> {
-    let Some((_, entry)) = browser.state.find_tab(tab) else {
+    let Some((space, entry)) = browser.state.find_tab(tab) else {
         return Err(CommandError::not_found(format!("no tab {tab}")).with_hint("tabs_list"));
     };
     let Some(agent) = caller.agent_id() else {
         return Ok(());
     };
+    match space_access(browser, &space.id) {
+        AgentAccess::Off => return Err(CommandError::not_found(format!("no tab {tab}")).with_hint("tabs_list")),
+        AgentAccess::ReadOnly if access == Access::Write => {
+            return Err(CommandError::denied("agent access is read only for this Space").with_hint("read"));
+        }
+        _ => {}
+    }
     match entry.owner.as_deref() {
         Some(owner) if owner == agent => Ok(()),
         Some(owner) => {
@@ -201,6 +217,17 @@ pub fn check_access(browser: &Browser, caller: &Caller, tab: &str, access: Acces
                 .with_hint(format!("tab_clone --tab {tab}")))
         }
     }
+}
+
+pub fn escalate(ctx: &mut Ctx<'_>, id: &str, permission: Permission, args: &Value) -> Result<(), CommandError> {
+    if !ctx.caller.is_agent() {
+        return Ok(());
+    }
+    let Some(mut spec) = ctx.browser.catalogue.registry.get(id).cloned() else {
+        return Ok(());
+    };
+    spec.permission = permission;
+    crate::commands::surfaces::policy::check(ctx.browser, &spec, args, ctx.caller)
 }
 
 pub fn pick_tab(browser: &Browser, caller: &Caller, args: &Value, access: Access) -> Result<String, CommandError> {
@@ -308,20 +335,37 @@ pub fn strip_css(spec: &str) -> String {
 }
 
 pub fn glob_match(pattern: &str, text: &str) -> bool {
-    fn go(pattern: &[char], text: &[char]) -> bool {
-        match pattern.first() {
-            None => text.is_empty(),
-            Some('*') => {
-                let rest = if pattern.get(1) == Some(&'*') { &pattern[2..] } else { &pattern[1..] };
-                (0..=text.len()).any(|skip| go(rest, &text[skip..]))
-            }
-            Some('?') => !text.is_empty() && go(&pattern[1..], &text[1..]),
-            Some(c) => text.first() == Some(c) && go(&pattern[1..], &text[1..]),
-        }
-    }
     let pattern: Vec<char> = pattern.chars().collect();
     let text: Vec<char> = text.chars().collect();
-    go(&pattern, &text)
+    let (mut p, mut t) = (0, 0);
+    let mut star: Option<(usize, usize)> = None;
+    while t < text.len() {
+        match pattern.get(p) {
+            Some('*') => {
+                while pattern.get(p) == Some(&'*') {
+                    p += 1;
+                }
+                star = Some((p, t));
+            }
+            Some('?') => {
+                p += 1;
+                t += 1;
+            }
+            Some(c) if *c == text[t] => {
+                p += 1;
+                t += 1;
+            }
+            _ => match star {
+                Some((after, from)) => {
+                    p = after;
+                    t = from + 1;
+                    star = Some((after, from + 1));
+                }
+                None => return false,
+            },
+        }
+    }
+    pattern[p..].iter().all(|c| *c == '*')
 }
 
 pub fn url_matches(pattern: &str, url: &str) -> bool {
@@ -384,6 +428,14 @@ mod tests {
         assert!(url_matches("/form", "http://127.0.0.1:4000/form?x=1"));
         assert!(!url_matches("*/admin", "https://app.test/home"));
         assert!(glob_match("t?st", "test"));
+        assert!(glob_match("*", ""));
+        assert!(!glob_match("?", ""));
+        assert!(glob_match("a*b*c", "aXXbYYc"));
+        assert!(!glob_match("a*b*c", "aXXbYY"));
+        let long = "a".repeat(5000);
+        let started = Instant::now();
+        assert!(!glob_match(&format!("{}b", "*a".repeat(40)), &long));
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 
     #[test]

@@ -176,6 +176,96 @@ fn auth_login_signs_in_with_the_vault_and_totp_without_leaking_secrets() {
 }
 
 #[test]
+fn one_time_codes_and_secrets_stay_away_from_other_origins() {
+    let pages = Pages::start();
+    let settings = json!({
+        "agents": { "confirm_sensitive": false },
+        "page": { "vault": [{ "id": "elsewhere", "origin": "http://127.0.0.1:1", "username": EMAIL, "totp": true }] }
+    });
+    let seed = json!({ "elsewhere:password": PASSWORD, "elsewhere:totp": TOTP_SECRET });
+    let app = App::launch_with(settings, Some(seed));
+    let tab = app.open(&pages.url("/otp"));
+    let login = app.json(&["auth", "login", "--credential", "elsewhere", "--tab", &tab]);
+    assert_eq!(login["result"]["state"], json!("needs_human"), "{login}");
+    assert_eq!(app.eval(&tab, "document.querySelector('input[name=code]').value"), json!(""));
+    let form = app.open(&pages.url("/login"));
+    let refused = app.cli(&["vault", "fill", "label:Password", "--credential", "elsewhere", "--tab", &form]);
+    assert!(refused.stderr.starts_with("denied_by_policy: "), "{}", refused.stderr);
+    assert_eq!(app.eval(&form, "document.querySelector('input[type=password]').value"), json!(""));
+}
+
+#[test]
+fn sensitive_work_hidden_behind_other_tools_still_needs_approval() {
+    let pages = Pages::start();
+    let settings = json!({
+        "agents": { "confirm_sensitive": true },
+        "page": {
+            "page_world_eval": true,
+            "vault": [{ "id": "acme", "origin": pages.origin(), "username": EMAIL, "totp": false }]
+        }
+    });
+    let app = App::launch_with(settings, Some(json!({ "acme:password": PASSWORD })));
+    let form = app.open(&pages.url("/login"));
+    let values = json!({ "Password": "vault:acme/password" }).to_string();
+    let filled = app.cli(&["form", "fill", "--tab", &form, "--values", &values]);
+    assert!(filled.stderr.starts_with("approval_required: "), "{}", filled.stderr);
+    assert_eq!(app.eval(&form, "document.querySelector('input[type=password]').value"), json!(""));
+    let page_world = app.cli(&["evaluate", "document.title", "--world", "page", "--tab", &form]);
+    assert!(page_world.stderr.starts_with("approval_required: "), "{}", page_world.stderr);
+    let upload = app.open(&pages.url("/upload"));
+    let file = app.file("notes.txt");
+    std::fs::write(&file, b"private").expect("write file");
+    let pasted = app.cli(&["paste", "label:Attachment", "--files", file.to_str().unwrap(), "--tab", &upload]);
+    assert!(pasted.stderr.starts_with("approval_required: "), "{}", pasted.stderr);
+    let stepped = app.json(&[
+        "run",
+        "--tab",
+        &form,
+        "--steps",
+        &json!({ "tool": "fill", "target": "label:Password", "value": "vault:acme/password" }).to_string(),
+    ]);
+    assert!(stepped.to_string().contains("approval_required"), "{stepped}");
+}
+
+fn spaces_state(pages: &Pages) -> Value {
+    let tab = |id: &str, path: &str, title: &str| json!({ "type": "tab", "id": id, "url": pages.url(path), "title": title, "created_ms": 1, "last_active_ms": 1 });
+    json!({
+        "version": 1,
+        "active_space": "home",
+        "spaces": [
+            { "id": "home", "name": "Home", "store_key": "5f1c2a9e7b3d4c60a1e2f3b4c5d6e7f8", "today": [tab("t1", "/signup", "Sign up")], "active_tab": "t1" },
+            { "id": "bank", "name": "Bank", "store_key": "9a8b7c6d5e4f40312a2b3c4d5e6f7081", "agent_access": "off", "today": [tab("t2", "/list", "Bank statement")] }
+        ]
+    })
+}
+
+#[test]
+fn spaces_with_agent_access_off_stay_invisible_and_scripts_skip_user_tabs() {
+    let pages = Pages::start();
+    let app = App::launch_full(page::default_settings(), None, Some(spaces_state(&pages)));
+    let listed = app.json(&["tabs", "list"]);
+    assert!(listed.to_string().contains("Sign up"), "{listed}");
+    assert!(!listed.to_string().contains("Bank statement"), "{listed}");
+    let found = app.json(&["tab", "find", "--title", "bank*"]);
+    assert_eq!(found["tabs"], json!([]), "{found}");
+    let info = app.json(&["session", "info"]);
+    let spaces: Vec<&str> = info["spaces"].as_array().expect("spaces").iter().filter_map(|space| space["name"].as_str()).collect();
+    assert_eq!(spaces, vec!["Home"], "{info}");
+    assert_eq!(info["spaces"][0]["access"], json!("full"));
+    let resolved = app.json(&["space", "resolve", &pages.url("/list")]);
+    assert!(!resolved.to_string().contains("Bank"), "{resolved}");
+    let user_tab = listed["tabs"][0]["tab"].as_str().expect("user tab").to_owned();
+    let user_live = listed["tabs"][0]["sleeping"] == json!(false);
+
+    let agent_tab = app.open(&pages.url("/dynamic"));
+    let script =
+        app.json(&["init", "script", "--js", "document.documentElement.dataset.mark = 'set'", "--scope", "space", "--tab", &agent_tab]);
+    assert_eq!(script["applied"], json!(1), "{script} user tab live: {user_live}");
+    let denied = app.cli(&["snapshot", "--tab", &user_tab]);
+    assert!(denied.stderr.starts_with("denied_by_policy: "), "{}", denied.stderr);
+}
+
+#[test]
 fn parallel_runs_steps_across_many_background_tabs_at_once() {
     let pages = Pages::start();
     let app = App::launch();

@@ -4,7 +4,8 @@ use orbweave_registry::{CommandSpec, Effects, Example, Field, Permission, Shape}
 use serde_json::{Value, json};
 
 use super::common::{
-    ACT, Access, NAV_TIMEOUT, check_access, glob_match, pick_tab, spec, tab_field, text, timeout, timeout_field, url_matches, with_live,
+    ACT, Access, NAV_TIMEOUT, agent_sees_space, check_access, glob_match, pick_tab, spec, tab_field, text, timeout, timeout_field,
+    url_matches, with_live,
 };
 use super::{DialogRule, engine};
 use crate::browser::Browser;
@@ -394,7 +395,9 @@ fn rows(browser: &Browser, caller: &Caller, scope: &str, keep: impl Fn(&str, &or
         .state
         .all_tabs()
         .into_iter()
-        .filter(|(space, tab)| visible(caller, scope, tab.owner.as_deref()) && keep(&space.id, tab))
+        .filter(|(space, tab)| {
+            agent_sees_space(browser, caller, &space.id) && visible(caller, scope, tab.owner.as_deref()) && keep(&space.id, tab)
+        })
         .map(|(space, tab)| {
             json!({
                 "tab": tab.id,

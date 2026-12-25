@@ -240,6 +240,11 @@ fn fill_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         None => None,
     };
     let plan = plan_values(&values, profile.as_ref(), &profiles);
+    if !plan.vault.is_empty()
+        && let Err(error) = super::common::escalate(ctx, "vault.fill", Permission::Sensitive, &args)
+    {
+        return responder.fail(error);
+    }
     let strict = args.get("strict").and_then(Value::as_bool).unwrap_or(false);
     let submit = args.get("submit").and_then(Value::as_bool).unwrap_or(false);
     let scope = text(&args, "target").map(str::to_owned);

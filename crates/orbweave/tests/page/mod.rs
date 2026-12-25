@@ -110,6 +110,7 @@ impl Pages {
                     ex.respond(html("Verify", &OTP_FORM.replace("{error}", "<p role=\"alert\">That code is not valid</p>")))
                 }
             })
+            .get("/otp", |_req: Request, ex: &mut Exchange<'_>| ex.respond(html("Verify", &OTP_FORM.replace("{error}", ""))))
             .get("/signup", |_req: Request, ex: &mut Exchange<'_>| ex.respond(html("Sign up", SIGNUP)))
             .get("/signup/done", |req: Request, ex: &mut Exchange<'_>| {
                 let get = |key: &str| escape(&req.query_param(key).unwrap_or_default());
@@ -168,10 +169,17 @@ impl App {
     }
 
     pub fn launch_with(settings: Value, vault: Option<Value>) -> App {
+        App::launch_full(settings, vault, None)
+    }
+
+    pub fn launch_full(settings: Value, vault: Option<Value>, state: Option<Value>) -> App {
         let guard = LAUNCHES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let data = TempDir::new("page");
         let files = TempDir::new("page-files");
         std::fs::write(data.path().join("settings.json"), settings.to_string()).expect("write settings");
+        if let Some(state) = state {
+            std::fs::write(data.path().join("state.json"), state.to_string()).expect("write state");
+        }
         let mut launcher = command(data.path());
         if let Some(vault) = vault {
             let path = files.path().join("vault.json");

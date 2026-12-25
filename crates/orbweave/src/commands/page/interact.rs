@@ -10,7 +10,7 @@ use super::engine;
 use super::envelope::{Action, envelope_text, finish};
 use crate::browser::Browser;
 use crate::command::{Command, Ctx, Responder};
-use crate::error::{CommandError, Failure};
+use crate::error::{CommandError, ErrorCode, Failure};
 
 pub const BUTTONS: &[&str] = &["left", "right", "middle"];
 pub const INPUTS: &[&str] = &["auto", "native", "js"];
@@ -592,16 +592,39 @@ pub fn mime_of(path: &str) -> &'static str {
 }
 
 pub fn allowed_upload(roots: &[String], path: &str) -> bool {
-    roots.is_empty() || roots.iter().any(|root| std::path::Path::new(path).starts_with(root))
+    if roots.is_empty() {
+        return true;
+    }
+    let Ok(real) = std::fs::canonicalize(path) else {
+        return false;
+    };
+    roots.iter().filter_map(|root| std::fs::canonicalize(root).ok()).any(|root| real.starts_with(root))
 }
 
-pub fn load_files(browser: &Browser, paths: &[String]) -> Result<Vec<Value>, CommandError> {
+pub fn check_uploads(browser: &Browser, paths: &[String]) -> Result<(), CommandError> {
     let roots = &browser.settings.page.upload_roots;
-    let mut files = Vec::new();
     for path in paths {
+        if !std::path::Path::new(path).is_absolute() {
+            return Err(CommandError::denied(format!("{path} is not an absolute path")).with_hint("pass an absolute path"));
+        }
+        let meta = std::fs::metadata(path).map_err(|error| CommandError::not_found(format!("{path}: {error}")))?;
+        if !meta.is_file() {
+            return Err(CommandError::not_found(format!("{path} is not a file")).with_hint("pass a file path"));
+        }
+        if meta.len() > UPLOAD_LIMIT {
+            return Err(CommandError::new(ErrorCode::ResourceLimit, format!("{path} is larger than {UPLOAD_LIMIT} bytes")));
+        }
         if !allowed_upload(roots, path) {
             return Err(CommandError::denied(format!("{path} is outside the upload folders")).with_hint("ask the user to approve the path"));
         }
+    }
+    Ok(())
+}
+
+pub fn load_files(browser: &Browser, paths: &[String]) -> Result<Vec<Value>, CommandError> {
+    check_uploads(browser, paths)?;
+    let mut files = Vec::new();
+    for path in paths {
         let bytes = read_file(path, UPLOAD_LIMIT)?;
         let name = std::path::Path::new(path).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
         files.push(json!({ "name": name, "mime": mime_of(path), "base64": orbweave_sys::base64::encode(&bytes) }));
@@ -642,10 +665,8 @@ fn upload_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         .unwrap_or_default();
     let mode = text(&args, "mode").unwrap_or("auto").to_owned();
     if mode == "chooser" {
-        for path in &paths {
-            if let Err(error) = read_file(path, UPLOAD_LIMIT).map(|_| ()) {
-                return responder.fail(error);
-            }
+        if let Err(error) = check_uploads(ctx.browser, &paths) {
+            return responder.fail(error);
         }
         let label = text(&args, "target").unwrap_or_default().to_owned();
         let engine_args = json!({ "target": label, "native": true, "timeout_ms": timeout(&args, ACTION_TIMEOUT) });
@@ -859,6 +880,9 @@ pub fn paste() -> Command {
         }
         if let Some(paths) = args.get("files").and_then(Value::as_array) {
             let paths: Vec<String> = paths.iter().filter_map(Value::as_str).map(str::to_owned).collect();
+            if let Err(error) = super::common::escalate(ctx, "upload", Permission::Sensitive, &args) {
+                return responder.fail(error);
+            }
             match load_files(ctx.browser, &paths) {
                 Ok(files) => engine_args["files"] = json!(files),
                 Err(error) => return responder.fail(error),
@@ -938,8 +962,16 @@ mod tests {
     #[test]
     fn uploads_respect_roots_and_types() {
         assert!(allowed_upload(&[], "/any/where.pdf"));
-        assert!(allowed_upload(&["/work".into()], "/work/cv.pdf"));
         assert!(!allowed_upload(&["/work".into()], "/etc/passwd"));
+        let root = std::env::temp_dir().join(format!("ow-upload-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("inside")).unwrap();
+        std::fs::write(root.join("inside/cv.pdf"), b"x").unwrap();
+        std::fs::write(root.join("outside.txt"), b"x").unwrap();
+        let roots = vec![root.join("inside").display().to_string()];
+        assert!(allowed_upload(&roots, &root.join("inside/cv.pdf").display().to_string()));
+        assert!(!allowed_upload(&roots, &root.join("inside/../outside.txt").display().to_string()));
+        assert!(!allowed_upload(&roots, &root.join("inside/missing.pdf").display().to_string()));
+        std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(mime_of("/a/B.PDF"), "application/pdf");
         assert_eq!(mime_of("/a/b.bin"), "application/octet-stream");
     }

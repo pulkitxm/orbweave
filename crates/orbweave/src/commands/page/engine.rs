@@ -46,21 +46,43 @@ pub fn failure(error: EngineError) -> Failure {
     }
 }
 
+pub fn redact_text(text: &mut String, secrets: &[(String, String)]) {
+    for (secret, label) in secrets {
+        if secret.len() >= 3 && text.contains(secret.as_str()) {
+            *text = text.replace(secret.as_str(), label);
+        }
+    }
+}
+
 pub fn redact(value: &mut Value, secrets: &[(String, String)]) {
     if secrets.is_empty() {
         return;
     }
     match value {
-        Value::String(text) => {
-            for (secret, label) in secrets {
-                if secret.len() >= 3 && text.contains(secret.as_str()) {
-                    *text = text.replace(secret.as_str(), label);
+        Value::String(text) => redact_text(text, secrets),
+        Value::Array(items) => items.iter_mut().for_each(|item| redact(item, secrets)),
+        Value::Object(map) => {
+            let leaks = map.keys().any(|key| secrets.iter().any(|(secret, _)| secret.len() >= 3 && key.contains(secret.as_str())));
+            if leaks {
+                let entries = std::mem::take(map);
+                for (mut key, item) in entries {
+                    redact_text(&mut key, secrets);
+                    map.insert(key, item);
                 }
             }
+            map.values_mut().for_each(|item| redact(item, secrets));
         }
-        Value::Array(items) => items.iter_mut().for_each(|item| redact(item, secrets)),
-        Value::Object(map) => map.values_mut().for_each(|item| redact(item, secrets)),
         _ => {}
+    }
+}
+
+pub fn redact_failure(failure: &mut Failure, secrets: &[(String, String)]) {
+    match failure {
+        Failure::Command(error) => {
+            redact_text(&mut error.message, secrets);
+            redact_text(&mut error.hint, secrets);
+        }
+        Failure::Usage(message) | Failure::Internal(message) => redact_text(message, secrets),
     }
 }
 
@@ -102,7 +124,13 @@ fn run_body(browser: &mut Browser, app: &mut App, tab: &str, world: World, body:
                             .timers
                             .after(RETRY, Box::new(move |browser, app| run_body(browser, app, &tab, world, retry_body, until, done)));
                     }
-                    Err(error) => (pending.done)(browser, app, Err(failure(error))),
+                    Err(error) => {
+                        let mut failure = failure(error);
+                        if let Some(state) = browser.page.tabs.get(&tab) {
+                            redact_failure(&mut failure, &state.secrets);
+                        }
+                        (pending.done)(browser, app, Err(failure))
+                    }
                     Ok(mut value) => {
                         if let Some(state) = browser.page.tabs.get(&tab) {
                             redact(&mut value, &state.secrets);
@@ -201,6 +229,12 @@ mod tests {
         let mut value = json!({ "text": "pw=hunter22", "list": ["hunter22", 3] });
         redact(&mut value, &secrets);
         assert_eq!(value, json!({ "text": "pw=[vault:c1/password]", "list": ["[vault:c1/password]", 3] }));
+        let mut keyed = json!({ "hunter22": { "again": "hunter22" } });
+        redact(&mut keyed, &secrets);
+        assert_eq!(keyed, json!({ "[vault:c1/password]": { "again": "[vault:c1/password]" } }));
+        let mut thrown = Failure::Usage("Error: hunter22".into());
+        redact_failure(&mut thrown, &secrets);
+        assert!(matches!(thrown, Failure::Usage(message) if message == "Error: [vault:c1/password]"));
     }
 
     #[test]

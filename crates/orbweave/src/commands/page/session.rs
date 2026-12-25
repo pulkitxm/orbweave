@@ -1,10 +1,10 @@
-use orbweave_core::{Section, origin_host};
+use orbweave_core::{AgentAccess, Section, origin_host};
 use orbweave_engine::{EvalArgs, Request};
 use orbweave_platform::{App, Cookie, World};
 use orbweave_registry::{CommandSpec, Effects, Example, Field, Permission, Shape};
 use serde_json::{Value, json};
 
-use super::common::{ACTION_TIMEOUT, NAV_TIMEOUT, collect, current_tab, spec, text, timeout, whole};
+use super::common::{ACTION_TIMEOUT, NAV_TIMEOUT, agent_sees_space, collect, current_tab, space_access, spec, text, timeout, whole};
 use super::{engine, tabs};
 use crate::browser::Browser;
 use crate::browser::tabs::OpenTab;
@@ -57,7 +57,18 @@ pub fn session_info() -> Command {
             .state
             .spaces
             .iter()
-            .map(|space| json!({ "id": space.id, "name": space.name, "access": "agent_tabs", "userTabs": "read_by_clone", "ephemeral": space.ephemeral }))
+            .filter_map(|space| {
+                let access = match ctx.caller.agent_id() {
+                    Some(_) => space_access(browser, &space.id),
+                    None => AgentAccess::Full,
+                };
+                let level = match access {
+                    AgentAccess::Off => return None,
+                    AgentAccess::ReadOnly => "read_only",
+                    AgentAccess::Full => "full",
+                };
+                Some(json!({ "id": space.id, "name": space.name, "access": level, "userTabs": "read_by_clone", "ephemeral": space.ephemeral }))
+            })
             .collect();
         let settings = &browser.settings;
         responder.ok(json!({
@@ -317,6 +328,7 @@ fn clone_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
             Some(agent) => browser.agents.adopt_tab(agent, &tab),
             None => browser.page.human_tab = Some(tab.clone()),
         }
+        super::inherit_secrets(browser, &source, &tab);
         browser.events.emit("tab.opened", json!({ "tab": tab, "owner": owner, "clonedFrom": source }));
         let restored = match (&history, browser.tabs.webview(&tab)) {
             (Some(state), Some(webview)) => app.restore_session_state(webview, state),
@@ -435,7 +447,14 @@ pub fn space_resolve() -> Command {
     };
     Command::new(spec, |ctx, args, responder| {
         let host = origin_host(text(&args, "url").unwrap_or_default()).to_owned();
-        let spaces: Vec<(String, String)> = ctx.browser.state.spaces.iter().map(|space| (space.id.clone(), space.name.clone())).collect();
+        let spaces: Vec<(String, String)> = ctx
+            .browser
+            .state
+            .spaces
+            .iter()
+            .filter(|space| agent_sees_space(ctx.browser, ctx.caller, &space.id))
+            .map(|space| (space.id.clone(), space.name.clone()))
+            .collect();
         score_spaces(ctx.browser, ctx.app, host, spaces, Vec::new(), responder);
     })
     .with_text(|value| {

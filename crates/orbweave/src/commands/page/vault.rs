@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use orbweave_core::{VaultEntry, origin_host, origin_matches};
+use orbweave_core::{VaultEntry, origin_allows, origin_host, origin_matches};
 use orbweave_platform::App;
 use orbweave_registry::{CommandSpec, Effects, Example, Field, Permission, Shape};
 use serde_json::{Value, json};
@@ -88,12 +88,10 @@ pub fn pick_entry<'a>(entries: &'a [VaultEntry], wanted: Option<&str>, host: &st
         return find_entry(entries, wanted)
             .ok_or_else(|| CommandError::not_found(format!("no vault entry {wanted}")).with_hint("vault_list"));
     }
-    entries.iter().filter(|entry| origin_matches(&entry.origin, host)).max_by_key(|entry| entry.last_used_ms.unwrap_or(0)).ok_or_else(
-        || {
-            CommandError::new(ErrorCode::NeedsHuman, format!("there is no saved credential for {host}"))
-                .with_hint(format!("vault_request {host}"))
-        },
-    )
+    entries.iter().filter(|entry| origin_allows(&entry.origin, host)).max_by_key(|entry| entry.last_used_ms.unwrap_or(0)).ok_or_else(|| {
+        CommandError::new(ErrorCode::NeedsHuman, format!("there is no saved credential for {host}"))
+            .with_hint(format!("vault_request {host}"))
+    })
 }
 
 pub fn secret_value(entry: &VaultEntry, field: &str) -> Result<String, CommandError> {
@@ -132,13 +130,12 @@ fn touch(browser: &mut Browser, id: &str) {
 }
 
 pub fn origins_allowed(entry: &VaultEntry, top: &str, frame: Option<&str>) -> Result<(), CommandError> {
-    if !origin_matches(&entry.origin, top) {
-        return Err(CommandError::denied(format!("{} belongs to {}, not {}", entry.id, origin_host(&entry.origin), origin_host(top)))
-            .with_hint("vault_list --origin"));
+    if !origin_allows(&entry.origin, top) {
+        return Err(CommandError::denied(format!("{} belongs to {}, not {}", entry.id, entry.origin, top)).with_hint("vault_list --origin"));
     }
     if let Some(frame) = frame
         && frame != top
-        && !origin_matches(&entry.origin, frame)
+        && !origin_allows(&entry.origin, frame)
     {
         return Err(
             CommandError::denied(format!("the field sits in a frame from {}", origin_host(frame))).with_hint("ask the user to sign in")
@@ -209,10 +206,7 @@ fn fill_field(browser: &mut Browser, app: &mut App, tab: &str, target: &str, ent
 pub fn fill_reference(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let target = text(&args, "target").unwrap_or_default().to_owned();
     let reference = text(&args, "value").unwrap_or_default().to_owned();
-    if ctx.caller.is_agent()
-        && let Some(spec) = ctx.browser.catalogue.registry.get("vault.fill").cloned()
-        && let Err(error) = crate::commands::surfaces::policy::check(ctx.browser, &spec, &args, ctx.caller)
-    {
+    if let Err(error) = super::common::escalate(ctx, "vault.fill", Permission::Sensitive, &args) {
         return responder.fail(error);
     }
     with_live(ctx, &args.clone(), Access::Write, responder, move |browser, app, live, responder| {
@@ -563,16 +557,34 @@ fn decide(browser: &mut Browser, app: &mut App, mut login: Login, probe: Value) 
                 .and_then(Value::as_array)
                 .map(|list| list.iter().filter_map(Value::as_str).map(display_ref).collect())
                 .unwrap_or_default();
+            let Some(first) = boxes.first().cloned() else {
+                return conclude(browser, app, login, "needs_2fa", Some("the one-time code field could not be read".into()));
+            };
             let pairs: Vec<(String, String)> = if boxes.len() > 1 {
                 boxes.iter().zip(code.chars()).map(|(target, digit)| (target.clone(), digit.to_string())).collect()
             } else {
-                vec![(boxes[0].clone(), code.clone())]
+                vec![(first.clone(), code.clone())]
             };
-            browser.page.tab(&login.live.tab).secrets.push((code, format!("[vault:{}/totp]", entry.id)));
             login.sent_otp = true;
             let next = reference("next");
             let last = boxes.last().cloned().unwrap_or_default();
-            fill_plain(browser, app, login, pairs, Box::new(move |browser, app, login| submit_then_poll(browser, app, login, next, last)));
+            let label = format!("[vault:{}/totp]", entry.id);
+            guard_origin(
+                browser,
+                app,
+                login,
+                first,
+                Box::new(move |browser, app, login| {
+                    browser.page.tab(&login.live.tab).secrets.push((code, label));
+                    fill_plain(
+                        browser,
+                        app,
+                        login,
+                        pairs,
+                        Box::new(move |browser, app, login| submit_then_poll(browser, app, login, next, last)),
+                    );
+                }),
+            );
         }
         Seen::Password if !login.sent_password => {
             let entry = login.entry.clone().expect("entry picked");
@@ -604,7 +616,15 @@ fn decide(browser: &mut Browser, app: &mut App, mut login: Login, probe: Value) 
             };
             match username {
                 Some(field) if typed != entry.username && !entry.username.is_empty() => {
-                    fill_plain(browser, app, login, vec![(field, entry.username.clone())], Box::new(fill_password));
+                    let name = entry.username.clone();
+                    let target = field.clone();
+                    guard_origin(
+                        browser,
+                        app,
+                        login,
+                        target,
+                        Box::new(move |browser, app, login| fill_plain(browser, app, login, vec![(field, name)], Box::new(fill_password))),
+                    );
                 }
                 _ => fill_password(browser, app, login),
             }
@@ -614,22 +634,14 @@ fn decide(browser: &mut Browser, app: &mut App, mut login: Login, probe: Value) 
             let field = reference("username").unwrap_or_default();
             let next = reference("next");
             login.sent_username = true;
-            if !login.submit {
-                return fill_plain(
-                    browser,
-                    app,
-                    login,
-                    vec![(field, entry.username.clone())],
-                    Box::new(|browser, app, login| conclude(browser, app, login, "filled", None)),
-                );
-            }
-            fill_plain(
-                browser,
-                app,
-                login,
-                vec![(field.clone(), entry.username.clone())],
-                Box::new(move |browser, app, login| submit_then_poll(browser, app, login, next, field)),
-            );
+            let pairs = vec![(field.clone(), entry.username.clone())];
+            let then: LoginThen = if login.submit {
+                Box::new(move |browser, app, login| submit_then_poll(browser, app, login, next, field))
+            } else {
+                Box::new(|browser, app, login| conclude(browser, app, login, "filled", None))
+            };
+            let target = pairs[0].0.clone();
+            guard_origin(browser, app, login, target, Box::new(move |browser, app, login| fill_plain(browser, app, login, pairs, then)));
         }
         _ if expired => {
             let moved = browser.tab_url(&login.live.tab) != login.start_url;
@@ -651,6 +663,31 @@ fn decide(browser: &mut Browser, app: &mut App, mut login: Login, probe: Value) 
 }
 
 type LoginThen = Box<dyn FnOnce(&mut Browser, &mut App, Login)>;
+
+fn guard_origin(browser: &mut Browser, app: &mut App, login: Login, target: String, then: LoginThen) {
+    let tab = login.live.tab.clone();
+    engine::call(
+        browser,
+        app,
+        &tab,
+        "origin",
+        json!({ "target": target }),
+        Box::new(move |browser, app, origin| {
+            let origin = match origin {
+                Ok(origin) => origin,
+                Err(failure) => return login.responder.send(Err(failure)),
+            };
+            let top = origin.get("top").and_then(Value::as_str).unwrap_or_default().to_owned();
+            let frame = origin.get("origin").and_then(Value::as_str).map(str::to_owned);
+            let allowed = login.entry.as_ref().map(|entry| origins_allowed(entry, &top, frame.as_deref()));
+            match allowed {
+                Some(Ok(())) => then(browser, app, login),
+                Some(Err(error)) => conclude(browser, app, login, "needs_human", Some(error.message)),
+                None => conclude(browser, app, login, "needs_human", Some("no credential was picked".into())),
+            }
+        }),
+    );
+}
 
 fn fill_plain(browser: &mut Browser, app: &mut App, login: Login, mut pairs: Vec<(String, String)>, then: LoginThen) {
     if pairs.is_empty() {
@@ -825,6 +862,10 @@ mod tests {
         assert!(origins_allowed(&acme, "https://evil.test", None).is_err());
         assert!(origins_allowed(&acme, "https://acme.test", Some("https://evil.test")).is_err());
         assert!(origins_allowed(&acme, "https://acme.test", Some("https://sso.acme.test")).is_ok());
+        assert!(origins_allowed(&acme, "http://acme.test", None).is_err());
+        let bare = entry("b", "acme.test", None);
+        assert!(origins_allowed(&bare, "https://acme.test", None).is_ok());
+        assert!(origins_allowed(&bare, "http://acme.test", None).is_err());
     }
 
     #[test]

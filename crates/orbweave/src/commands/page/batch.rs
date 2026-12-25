@@ -180,15 +180,16 @@ pub fn run_steps(browser: &mut Browser, app: &mut App, caller: Caller, plan: Rc<
         report.failure = Some(Failure::Usage(format!("step {number}: if must look like exists:<target>")));
         return (step_ctx.done)(browser, app, report);
     };
-    let tab = match step_ctx.args.get("tab").and_then(Value::as_str).map(str::to_owned) {
-        Some(tab) => tab,
-        None => match pick_tab(browser, &step_ctx.caller, &json!({}), Access::Read) {
-            Ok(tab) => tab,
-            Err(error) => {
-                report.failure = Some(Failure::Command(error));
-                return (step_ctx.done)(browser, app, report);
-            }
-        },
+    let probe = match step_ctx.args.get("tab") {
+        Some(tab) => json!({ "tab": tab }),
+        None => json!({}),
+    };
+    let tab = match pick_tab(browser, &step_ctx.caller, &probe, Access::Read) {
+        Ok(tab) => tab,
+        Err(error) => {
+            report.failure = Some(Failure::Command(error));
+            return (step_ctx.done)(browser, app, report);
+        }
     };
     engine::call(
         browser,

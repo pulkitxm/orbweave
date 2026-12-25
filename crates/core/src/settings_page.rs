@@ -54,6 +54,53 @@ pub fn origin_matches(credential: &str, host: &str) -> bool {
     !wanted.is_empty() && (actual == wanted || actual.ends_with(&format!(".{wanted}")))
 }
 
+fn scheme_of(origin: &str) -> Option<String> {
+    origin.split_once("://").map(|(scheme, _)| scheme.to_ascii_lowercase())
+}
+
+fn port_of(origin: &str) -> Option<u16> {
+    let rest = origin.split_once("://").map_or(origin, |(_, rest)| rest);
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = host.rsplit_once('@').map_or(host, |(_, host)| host);
+    match host.rsplit_once(':') {
+        Some((name, port)) if !name.ends_with(']') || name.starts_with('[') => port.parse().ok(),
+        _ => None,
+    }
+}
+
+fn default_port(scheme: &str) -> Option<u16> {
+    match scheme {
+        "http" => Some(80),
+        "https" => Some(443),
+        _ => None,
+    }
+}
+
+fn is_loopback(host: &str) -> bool {
+    let host = host.trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase();
+    host == "localhost" || host.ends_with(".localhost") || host == "::1" || host.starts_with("127.")
+}
+
+pub fn origin_allows(credential: &str, page: &str) -> bool {
+    if !origin_matches(credential, page) {
+        return false;
+    }
+    let Some(page_scheme) = scheme_of(page) else {
+        return false;
+    };
+    let scheme_ok = match scheme_of(credential) {
+        Some(wanted) => wanted == page_scheme,
+        None => page_scheme == "https" || (page_scheme == "http" && is_loopback(origin_host(page))),
+    };
+    if !scheme_ok {
+        return false;
+    }
+    match port_of(credential) {
+        Some(wanted) => port_of(page).or_else(|| default_port(&page_scheme)) == Some(wanted),
+        None => true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -67,6 +114,20 @@ mod tests {
         assert!(!origin_matches("example.com", "https://notexample.com/"));
         assert!(!origin_matches("", "https://example.com/"));
         assert_eq!(origin_host("http://user@127.0.0.1:4000/path"), "127.0.0.1");
+    }
+
+    #[test]
+    fn filling_needs_a_secure_or_matching_scheme_and_port() {
+        assert!(origin_allows("example.com", "https://login.example.com"));
+        assert!(!origin_allows("example.com", "http://example.com/login"));
+        assert!(!origin_allows("https://example.com", "http://example.com/login"));
+        assert!(origin_allows("http://intranet.test", "http://intranet.test/"));
+        assert!(origin_allows("127.0.0.1", "http://127.0.0.1:4000"));
+        assert!(origin_allows("http://127.0.0.1:4000", "http://127.0.0.1:4000"));
+        assert!(!origin_allows("http://127.0.0.1:4000", "http://127.0.0.1:5000"));
+        assert!(origin_allows("https://example.com:443", "https://example.com/"));
+        assert!(!origin_allows("example.com", "null"));
+        assert!(!origin_allows("example.com", "https://example.com.evil.test"));
     }
 
     #[test]
