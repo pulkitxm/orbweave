@@ -232,9 +232,9 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | browse | 83 |
 | data | 41 |
 | surfaces | 30 |
-| page | 71 |
+| page | 74 |
 | env | 44 |
-| total | 269 |
+| total | 272 |
 
 ### browse (83 commands)
 
