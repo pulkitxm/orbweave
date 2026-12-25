@@ -194,15 +194,15 @@ Use run or parallel to batch steps and save round trips.</code></pre>
     <div class="band-head">
       <p class="eyebrow">Install</p>
       <h2>Every channel you already use.</h2>
-      <p>Packages are published with the first release. Until then, build from source.</p>
+      <p>Early builds are out for macOS, Windows and Linux. Installed copies update themselves.</p>
     </div>
     <div class="channels">
-      <div class="channel"><b>Homebrew</b><code>brew install pulkitxm/tap/orbweave</code></div>
+      <div class="channel"><b>Homebrew</b><code>brew install --cask pulkitxm/tap/orbweave</code></div>
       <div class="channel"><b>Shell</b><code>curl -LsSf https://orbweave.pulkit.page/install.sh | sh</code></div>
-      <div class="channel"><b>winget</b><code>winget install Pulkitxm.Orbweave</code></div>
+      <div class="channel"><b>Scoop</b><code>scoop bucket add pulkitxm https://github.com/pulkitxm/scoop-bucket; scoop install orbweave</code></div>
       <div class="channel"><b>PowerShell</b><code>irm https://orbweave.pulkit.page/install.ps1 | iex</code></div>
-      <div class="channel"><b>npm</b><code>npm i -g @pulkitxm/orbweave</code></div>
-      <div class="channel"><b>uv</b><code>uvx orbweave</code></div>
+      <div class="channel"><b>Snap</b><code>sudo snap install orbweave</code></div>
+      <div class="channel"><b>Nix</b><code>nix profile install github:pulkitxm/orbweave</code></div>
       <div class="channel"><b>Cargo</b><code>cargo install orbweave --locked</code></div>
       <div class="channel"><b>Docker</b><code>docker run --rm ghcr.io/pulkitxm/orbweave --headless</code></div>
     </div>
