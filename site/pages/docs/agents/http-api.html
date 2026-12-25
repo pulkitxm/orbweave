@@ -90,7 +90,7 @@ $ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: applicatio
 <p><code>GET /api/v1/events</code> keeps a connection open and sends one SSE event per browser event. Filter with <code>types</code> and <code>tabs</code> query parameters.</p>
 <pre data-lang="sh" data-title="Terminal"><code>$ curl -sN -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/events?types=download_done,watcher_fired,approval_requested"
 event: download_done
-data: {"tab": "t7", "id": "d3", "path": "/Users/ada/Downloads/orbweave-agents/cli-1/invoices-2026-12.csv", "size": 18234}
+data: {"tab": "t7", "id": "d3", "path": "/Users/ada/Downloads/orbweave/cli-1/invoices-2026-12.csv", "size": 18234}
 
 event: watcher_fired
 data: {"watcher": "w2", "url": "https://status.example.com", "old": "Degraded", "new": "Operational"}</code></pre>
