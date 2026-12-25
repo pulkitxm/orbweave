@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use windows::Win32::Foundation::{HANDLE, HGLOBAL};
+use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
 use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData};
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
@@ -8,9 +8,17 @@ use windows::Win32::UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelect
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::w;
 
+use super::dispatch::message_window;
 use super::strings::hstring;
+use crate::launch::launchable_external;
+
+const CLIPBOARD_ATTEMPTS: u32 = 10;
+const CLIPBOARD_RETRY: std::time::Duration = std::time::Duration::from_millis(10);
 
 pub(crate) fn open_external(url: &str) {
+    if !launchable_external(url) {
+        return;
+    }
     unsafe {
         ShellExecuteW(None, w!("open"), &hstring(url), None, None, SW_SHOWNORMAL);
     }
@@ -34,7 +42,16 @@ struct Clipboard;
 
 impl Clipboard {
     fn open() -> Option<Self> {
-        unsafe { OpenClipboard(None) }.ok().map(|()| Clipboard)
+        let owner = message_window();
+        for attempt in 0..CLIPBOARD_ATTEMPTS {
+            if unsafe { OpenClipboard(owner) }.is_ok() {
+                return Some(Clipboard);
+            }
+            if attempt + 1 < CLIPBOARD_ATTEMPTS {
+                std::thread::sleep(CLIPBOARD_RETRY);
+            }
+        }
+        None
     }
 }
 
@@ -58,11 +75,14 @@ pub(crate) fn clipboard_set(text: &str) {
         };
         let target = GlobalLock(memory).cast::<u16>();
         if target.is_null() {
+            let _ = GlobalFree(Some(memory));
             return;
         }
         std::ptr::copy_nonoverlapping(units.as_ptr(), target, units.len());
         let _ = GlobalUnlock(memory);
-        let _ = SetClipboardData(u32::from(CF_UNICODETEXT.0), Some(HANDLE(memory.0)));
+        if SetClipboardData(u32::from(CF_UNICODETEXT.0), Some(HANDLE(memory.0))).is_err() {
+            let _ = GlobalFree(Some(memory));
+        }
     }
 }
 

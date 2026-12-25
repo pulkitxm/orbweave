@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use windows::Win32::Foundation::{
     COLORREF, ERROR_CLASS_ALREADY_EXISTS, GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
@@ -41,7 +41,7 @@ thread_local! {
 struct WindowData {
     id: WindowId,
     min_size: (f64, f64),
-    restore: Option<(isize, WINDOWPLACEMENT)>,
+    restore: RefCell<Option<(isize, WINDOWPLACEMENT)>>,
 }
 
 pub(crate) fn instance() -> HINSTANCE {
@@ -124,9 +124,9 @@ pub(crate) fn show(hwnd: HWND, visible: bool) {
     let _ = unsafe { ShowWindow(hwnd, if visible { SW_SHOWNA } else { SW_HIDE }) };
 }
 
-fn data(hwnd: HWND) -> Option<&'static mut WindowData> {
-    let raw = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut WindowData;
-    unsafe { raw.as_mut() }
+fn data(hwnd: HWND) -> Option<&'static WindowData> {
+    let raw = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *const WindowData;
+    unsafe { raw.as_ref() }
 }
 
 fn window_id(hwnd: HWND) -> Option<WindowId> {
@@ -141,7 +141,7 @@ pub(crate) fn build_window(id: WindowId, options: &WindowOptions) -> Result<HWND
         }
         None => (CW_USEDEFAULT, CW_USEDEFAULT, to_pixels(DEFAULT_SIZE.0, scale), to_pixels(DEFAULT_SIZE.1, scale)),
     };
-    let data = Box::into_raw(Box::new(WindowData { id, min_size: options.min_size, restore: None }));
+    let data = Box::into_raw(Box::new(WindowData { id, min_size: options.min_size, restore: RefCell::new(None) }));
     let title = wide(&options.title);
     let created = unsafe {
         CreateWindowExW(
@@ -262,7 +262,8 @@ pub(crate) fn set_fullscreen(hwnd: HWND, on: bool) {
     let Some(data) = data(hwnd) else {
         return;
     };
-    match (on, data.restore.take()) {
+    let restore = data.restore.borrow_mut().take();
+    match (on, restore) {
         (true, None) => {
             let mut placement = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
             let _ = unsafe { GetWindowPlacement(hwnd, &mut placement) };
@@ -285,19 +286,21 @@ pub(crate) fn set_fullscreen(hwnd: HWND, on: bool) {
                     SWP_FRAMECHANGED | SWP_NOOWNERZORDER,
                 );
             }
-            data.restore = Some((style, placement));
+            data.restore.replace(Some((style, placement)));
         }
         (false, Some((style, placement))) => unsafe {
             SetWindowLongPtrW(hwnd, GWL_STYLE, style);
             let _ = SetWindowPlacement(hwnd, &placement);
             let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER);
         },
-        (_, restore) => data.restore = restore,
+        (_, restore) => {
+            data.restore.replace(restore);
+        }
     }
 }
 
 pub(crate) fn is_fullscreen(hwnd: HWND) -> bool {
-    data(hwnd).is_some_and(|data| data.restore.is_some())
+    data(hwnd).is_some_and(|data| data.restore.borrow().is_some())
 }
 
 pub(crate) fn toggle_maximized(hwnd: HWND) {

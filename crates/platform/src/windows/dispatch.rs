@@ -1,6 +1,7 @@
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::time::Duration;
 
@@ -21,6 +22,7 @@ type SendJob = Box<dyn FnOnce(&mut App) + Send>;
 type MainJob = Box<dyn FnOnce()>;
 
 static MESSAGE_WINDOW: AtomicIsize = AtomicIsize::new(0);
+static SENT: Mutex<VecDeque<SendJob>> = Mutex::new(VecDeque::new());
 
 thread_local! {
     static TIMERS: RefCell<HashMap<usize, MainJob>> = RefCell::new(HashMap::new());
@@ -30,8 +32,9 @@ thread_local! {
 unsafe extern "system" fn message_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match message {
         WM_RUN_JOB => {
-            let job = unsafe { Box::from_raw(lparam.0 as *mut SendJob) };
-            runtime::schedule(*job);
+            while let Some(job) = take_sent() {
+                runtime::schedule(job);
+            }
             LRESULT(0)
         }
         WM_TIMER => {
@@ -70,7 +73,11 @@ pub(crate) fn create_message_window() -> Result<(), String> {
     Ok(())
 }
 
-fn message_window() -> Option<HWND> {
+fn take_sent() -> Option<SendJob> {
+    SENT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).pop_front()
+}
+
+pub(crate) fn message_window() -> Option<HWND> {
     let raw = MESSAGE_WINDOW.load(Ordering::SeqCst);
     (raw != 0).then_some(HWND(raw as *mut _))
 }
@@ -89,11 +96,8 @@ impl Proxy {
         let Some(hwnd) = message_window() else {
             return;
         };
-        let raw = Box::into_raw(Box::new(job));
-        let posted = unsafe { PostMessageW(Some(hwnd), WM_RUN_JOB, WPARAM(0), LPARAM(raw as isize)) };
-        if posted.is_err() {
-            drop(unsafe { Box::from_raw(raw) });
-        }
+        SENT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push_back(job);
+        let _ = unsafe { PostMessageW(Some(hwnd), WM_RUN_JOB, WPARAM(0), LPARAM(0)) };
     }
 }
 
@@ -141,4 +145,8 @@ impl<T: 'static> Pending<T> {
 pub(crate) fn fail_later<T: 'static>(reply: Reply<T>, message: impl Into<String>) {
     let message = message.into();
     runtime::schedule(move |app| reply(app, Err(message)));
+}
+
+pub(crate) fn settle_later<T: 'static>(reply: Reply<T>, value: T) {
+    runtime::schedule(move |app| reply(app, Ok(value)));
 }
