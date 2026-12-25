@@ -19,6 +19,7 @@ pub struct Fixture {
     pub status_hits: Arc<AtomicU32>,
     pub blocked_hits: Arc<AtomicU32>,
     pub locked_hits: Arc<AtomicU32>,
+    media: Arc<Mutex<(&'static str, Vec<u8>)>>,
 }
 
 fn html(title: &str, body: &str) -> Response {
@@ -78,6 +79,33 @@ const BLOCKED: &str = r#"<h1>Blocked</h1><script>
 setTimeout(() => { const s = document.createElement("script"); s.src = "/blocked.js"; document.body.appendChild(s); }, 1500);
 </script>"#;
 
+const PLAYER: &str = r#"<h1>Player</h1><p id="out">loading</p><script>
+async function measure() {
+  const blob = await (await fetch("/media")).blob();
+  const source = URL.createObjectURL(blob);
+  const still = blob.type.startsWith("image/");
+  const media = document.createElement(still ? "img" : "video");
+  media.muted = true;
+  media.preload = "auto";
+  const shown = new Promise((resolve, reject) => {
+    media.addEventListener(still ? "load" : "loadeddata", resolve);
+    media.addEventListener("error", () => reject(new Error(media.error ? media.error.message : "not an image")));
+  });
+  media.src = source;
+  document.body.appendChild(media);
+  await shown;
+  const width = media.videoWidth || media.naturalWidth, height = media.videoHeight || media.naturalHeight;
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d");
+  context.drawImage(media, 0, 0);
+  const corner = Array.from(context.getImageData(2, 2, 1, 1).data);
+  return { width, height, durationMs: still ? 0 : Math.round(media.duration * 1000), corner };
+}
+measure().then((result) => JSON.stringify(result), (error) => "decode failed: " + error.message).then((text) => { document.getElementById("out").textContent = "played " + text; });
+</script>"#;
+
 impl Fixture {
     pub fn start() -> Fixture {
         let status_hits = Arc::new(AtomicU32::new(0));
@@ -86,7 +114,14 @@ impl Fixture {
         let status = status_hits.clone();
         let blocked = blocked_hits.clone();
         let locked = locked_hits.clone();
+        let media = Arc::new(Mutex::new(("", Vec::new())));
+        let served = media.clone();
         let router = Router::new()
+            .get("/player", |_req: Request, ex: &mut Exchange<'_>| ex.respond(html("Player", PLAYER)))
+            .get("/media", move |_req: Request, ex: &mut Exchange<'_>| {
+                let (mime, bytes) = served.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+                ex.respond(Response::new(200).header("Content-Type", mime).body(bytes))
+            })
             .get("/locked", move |_req: Request, ex: &mut Exchange<'_>| {
                 locked.fetch_add(1, Ordering::SeqCst);
                 ex.respond(html("Locked", "<h1>Locked</h1><script>fetch('/api/items/9');</script>"))
@@ -142,7 +177,15 @@ impl Fixture {
             Ok(server) => server,
             Err(error) => panic!("the env fixture server did not start: {error}"),
         };
-        Fixture { server, status_hits, blocked_hits, locked_hits }
+        Fixture { server, status_hits, blocked_hits, locked_hits, media }
+    }
+
+    pub fn play(&self, env: &Env, mime: &'static str, bytes: Vec<u8>) -> Value {
+        *self.media.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = (mime, bytes);
+        let tab = env.open(&self.url("/player"));
+        let text = env.page_text_until(&tab, "#out", "played ");
+        env.json(&["tab", "close", &tab]);
+        serde_json::from_str(text.trim_start_matches("played ")).unwrap_or_else(|_| panic!("{mime}: {text}"))
     }
 
     pub fn url(&self, path: &str) -> String {

@@ -16,6 +16,7 @@ mod scenario {
     use std::rc::Rc;
 
     use super::gtk;
+    use orbweave_platform::slices::env::{Overlay, RecorderOptions, VideoFormat};
     use orbweave_platform::{
         App, Content, Event, HostId, Parent, Rect, Store, WebViewId, WebViewOptions, WindowId, WindowOptions, World, run, set_hidden,
     };
@@ -174,6 +175,31 @@ mod scenario {
             eventually(app, World::Agent, "await new Promise((r) => setTimeout(r, 10)); return document.title;", "Hidden", "agent timer");
         });
         step("snapshot of a detached host view", |app| snapshot_check(app, HOST_SIZE));
+        step("recording a detached host view", |app| {
+            app.env_video_format(
+                VideoFormat::Mp4,
+                Box::new(|app, format| {
+                    let format = format.unwrap_or_else(|error| fail(&format!("video format: {error}")));
+                    check(format != VideoFormat::Gif, &format!("a real video format: {format:?}"));
+                    let path = std::env::temp_dir().join(format!("orbweave-hidden-host-{}.video", std::process::id()));
+                    let options = RecorderOptions { path, format, width: 640, height: 400, fps: 10 };
+                    let id = app.env_record_start(options.clone()).unwrap_or_else(|error| fail(&format!("record start: {error}")));
+                    record_frame(app, id, 0, options);
+                }),
+            );
+        });
+        step("JPEG of a detached host view", |app| {
+            app.env_jpeg(
+                page(),
+                320,
+                0.6,
+                Box::new(|app, result| {
+                    let jpeg = result.unwrap_or_else(|error| fail(&format!("jpeg: {error}")));
+                    check(jpeg.starts_with(&[0xff, 0xd8, 0xff]), "JPEG data");
+                    next(app);
+                }),
+            );
+        });
         step("find in a detached host view", |app| {
             app.find(
                 page(),
@@ -408,6 +434,48 @@ mod scenario {
             .and_then(|()| std::fs::write(folder.join("mimeapps.list"), "[Default Applications]\ntext/plain=orbweave-check.desktop\n"));
         written.unwrap_or_else(|error| fail(&format!("default app: {error}")));
         unsafe { std::env::set_var("XDG_DATA_HOME", scratch("")) };
+    }
+
+    const RECORDED_FRAMES: u64 = 5;
+
+    fn record_frame(app: &mut App, id: u32, frame: u64, options: RecorderOptions) {
+        let repeated = frame == RECORDED_FRAMES;
+        let cursor = Some((20.0 * frame.min(RECORDED_FRAMES - 1) as f64, 50.0));
+        let overlay = Overlay { viewport: HOST_SIZE, cursor, ..Overlay::default() };
+        app.env_record_frame(
+            id,
+            page(),
+            overlay,
+            frame * 100,
+            true,
+            Box::new(move |app, result| {
+                if !repeated && result == Ok(false) {
+                    return later(app, POLL, move |app| record_frame(app, id, frame, options));
+                }
+                check(result == Ok(!repeated), &format!("recorded frame {frame}: {result:?}"));
+                if repeated { record_finish(app, id, options) } else { record_frame(app, id, frame + 1, options) }
+            }),
+        );
+    }
+
+    fn record_finish(app: &mut App, id: u32, options: RecorderOptions) {
+        let poster = options.path.with_extension("jpg");
+        app.env_record_finish(
+            id,
+            Some(poster.clone()),
+            Box::new(move |app, result| {
+                let summary = result.unwrap_or_else(|error| fail(&format!("record finish: {error}")));
+                let video = std::fs::read(&options.path).unwrap_or_default();
+                let _ = std::fs::remove_file(&options.path);
+                let _ = std::fs::remove_file(&poster);
+                check(summary.frames == RECORDED_FRAMES, &format!("{} frames recorded", summary.frames));
+                check(summary.bytes == video.len() as u64 && summary.bytes > 0, &format!("{} bytes recorded", summary.bytes));
+                check(summary.poster == Some(poster), "poster written");
+                let webm = video.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]);
+                check(webm == (options.format == VideoFormat::Webm), "the container matches the reported format");
+                next(app);
+            }),
+        );
     }
 
     fn snapshot_check(app: &mut App, size: (f64, f64)) {

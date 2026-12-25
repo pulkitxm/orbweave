@@ -17,7 +17,7 @@ description: Where orbweave is today: what works in the current release on each 
 <tr><td>Parallel agent work across tabs</td><td>5 tabs at once took 1.06 times as long as one</td></tr>
 <tr><td>Form filling by labels</td><td>Works</td></tr>
 <tr><td>Vault sign-in with passwords and one-time codes</td><td>Passkeys for people are not built yet</td></tr>
-<tr><td>Demo recording</td><td>H.264 MP4 with the cursor</td></tr>
+<tr><td>Demo recording</td><td>H.264 MP4 with the cursor on macOS; on Linux H.264 MP4, or WebM when no H.264 encoder is installed; not on Windows yet</td></tr>
 <tr><td>Tab sleeping and auto-archive</td><td>Works</td></tr>
 <tr><td>Reader view for articles</td><td>Works</td></tr>
 <tr><td>Reading list, per Space</td><td>Works</td></tr>
@@ -38,9 +38,9 @@ description: Where orbweave is today: what works in the current release on each 
 
 <h2>Known gaps</h2>
 <ul>
-<li><strong>Windows and Linux:</strong> recording and text from PDF files return <code>unsupported</code>. The full end-to-end test suites run on macOS and Linux.</li>
+<li><strong>Windows and Linux:</strong> reading text from PDF files returns <code>unsupported</code>. The full end-to-end test suites run on macOS and Linux.</li>
 <li><strong>Linux:</strong> <code>emulate</code> sets the user agent and turns page scripts off, but reports the color scheme, print media and device pixel ratio as unsupported, because WebKitGTK has no setting for them on a single tab. Page archives are MHTML, and the console command opens the inspector without switching to its Console tab.</li>
-<li><strong>Windows:</strong> Shields, user scripts, device emulation, notifications, the print dialog, PDF paper options, JPEG screenshots, page archives, download retry, request headers, HTTP sign-in, the inspector, agent download folders, cancelling a download, deleting single cookies and clearing site data do not work yet.</li>
+<li><strong>Windows:</strong> recording, Shields, user scripts, device emulation, notifications, the print dialog, PDF paper options, JPEG screenshots, page archives, download retry, request headers, HTTP sign-in, the inspector, agent download folders, cancelling a download, deleting single cookies and clearing site data do not work yet.</li>
 <li><strong>Camera and location prompts</strong> need the bundled app; the bare binary denies them.</li>
 <li><strong>Benchmarks:</strong> the harness exists, but no measured results are published yet. Numbers on the <a href="/benchmarks/">benchmarks</a> page are targets.</li>
 <li><strong>Signing:</strong> the macOS app is signed ad hoc and not notarized, so the first launch needs a click in System Settings. See <a href="/docs/install/#first-launch">first launch</a>.</li>

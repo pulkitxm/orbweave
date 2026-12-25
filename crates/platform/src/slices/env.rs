@@ -19,6 +19,7 @@ pub struct DocumentResponse {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VideoFormat {
     Mp4,
+    Webm,
     Gif,
 }
 

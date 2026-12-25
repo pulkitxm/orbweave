@@ -21,6 +21,7 @@ mod messages;
 mod navigation;
 mod page;
 mod private;
+mod record;
 mod registry;
 mod runtime;
 mod sandbox;
@@ -38,7 +39,6 @@ use std::io::Write;
 
 pub use app::App;
 
-const UNSUPPORTED: &str = "unsupported_on_platform: this feature is not built for this platform yet";
 pub use dispatch::Proxy;
 pub use scheme::set_chrome_resolver;
 

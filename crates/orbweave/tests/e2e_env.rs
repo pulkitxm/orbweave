@@ -347,8 +347,35 @@ fn signup_steps() -> Value {
     ])
 }
 
+fn check_video(fixture: &Fixture, env: &Env, stopped: &Value, size: (u64, u64)) -> Value {
+    let format = stopped["format"].as_str().unwrap_or_default();
+    let path = stopped["path"].as_str().unwrap_or_default();
+    assert!(path.ends_with(&format!(".{format}")), "{stopped}");
+    let video = std::fs::read(path).expect("video file");
+    assert_eq!(stopped["size"], json!(video.len()), "{stopped}");
+    let mime = match format {
+        "mp4" => {
+            assert_eq!(&video[4..8], b"ftyp");
+            "video/mp4"
+        }
+        "webm" => {
+            assert_eq!(&video[..4], &[0x1a, 0x45, 0xdf, 0xa3]);
+            "video/webm"
+        }
+        _ => panic!("not a video: {stopped}"),
+    };
+    let played = fixture.play(env, mime, video);
+    assert_eq!((played["width"].as_u64(), played["height"].as_u64()), (Some(size.0), Some(size.1)), "{played}");
+    let (wanted, real) = (stopped["durationMs"].as_u64().unwrap_or(0), played["durationMs"].as_u64().unwrap_or(0));
+    assert!(real > 0 && real.abs_diff(wanted) <= 200, "the file lasts {real} ms: {stopped}");
+    played
+}
+
+fn dark_corner(played: &Value) -> bool {
+    (0..3).all(|index| played["corner"][index].as_u64().is_some_and(|channel| channel < 60))
+}
+
 #[test]
-#[cfg_attr(target_os = "linux", ignore = "recording is not built for Linux yet")]
 fn recordings_write_video_gif_and_traces() {
     let fixture = Fixture::start();
     let env = Env::launch();
@@ -367,7 +394,9 @@ fn recordings_write_video_gif_and_traces() {
 
     let started = env.json(&["record", "start", "--tab", &tab, "--chrome", "minimal", "--keys"]);
     let recording = started["recording"].as_str().unwrap_or_default().to_owned();
-    assert!(started["path"].as_str().is_some_and(|path| path.ends_with(".mp4")), "{started}");
+    let format = started["format"].as_str().unwrap_or_default().to_owned();
+    assert!(format == "mp4" || (cfg!(target_os = "linux") && format == "webm"), "{started}");
+    assert!(started["path"].as_str().is_some_and(|path| path.ends_with(&format!(".{format}"))), "{started}");
     let again = env.fails(&["record", "start", "--tab", &tab]);
     assert!(again.stderr.starts_with("not_actionable: "), "{}", again.stderr);
     env.json(&["caption", "Signing up", "--tab", &tab]);
@@ -376,15 +405,16 @@ fn recordings_write_video_gif_and_traces() {
     env.json(&["marker", "Submitted", "--tab", &tab]);
     std::thread::sleep(Duration::from_millis(1500));
     let stopped = env.json(&["record", "stop", "--id", &recording]);
-    let path = stopped["path"].as_str().unwrap_or_default();
-    let video = std::fs::read(path).expect("video file");
-    assert!(video.len() > 2000, "video is {} bytes", video.len());
-    assert_eq!(&video[4..8], b"ftyp");
+    assert_eq!(stopped["format"], json!(format), "{stopped}");
+    let played = check_video(&fixture, &env, &stopped, (800, 640));
+    assert!(dark_corner(&played), "the address bar is missing: {played}");
     assert!(stopped["frames"].as_u64().unwrap_or(0) >= 3, "{stopped}");
-    assert!(stopped["durationMs"].as_u64().unwrap_or(0) > 0, "{stopped}");
+    assert!(stopped["durationMs"].as_u64().unwrap_or(0) >= 1000, "{stopped}");
     assert_eq!(stopped["chapters"][0]["label"], "Submitted");
     let poster = std::fs::read(stopped["poster"].as_str().unwrap_or_default()).expect("poster");
-    assert_eq!(&poster[..2], &[0xff, 0xd8]);
+    let poster = fixture.play(&env, "image/jpeg", poster);
+    assert_eq!((&poster["width"], &poster["height"]), (&json!(800), &json!(640)), "{poster}");
+    assert!(dark_corner(&poster), "the address bar is missing: {poster}");
 
     let gif = env.json(&["record", "start", "--format", "gif", "--chrome", "window", "--fps", "5", "--tab", &tab]);
     std::thread::sleep(Duration::from_millis(1500));
@@ -392,8 +422,17 @@ fn recordings_write_video_gif_and_traces() {
     let gif_bytes = std::fs::read(gif_stop["path"].as_str().unwrap_or_default()).expect("gif file");
     assert!(gif_bytes.starts_with(b"GIF87a") || gif_bytes.starts_with(b"GIF89a"), "not a gif");
     assert!(gif_stop["frames"].as_u64().unwrap_or(0) >= 1, "{gif_stop}");
-    let webm = env.fails(&["record", "start", "--format", "webm", "--tab", &tab]);
-    assert!(webm.stderr.starts_with("unsupported_on_platform: "), "{}", webm.stderr);
+    let gif_played = fixture.play(&env, "image/gif", gif_bytes);
+    assert_eq!((&gif_played["width"], &gif_played["height"]), (&json!(800), &json!(640)), "{gif_played}");
+    if cfg!(target_os = "linux") {
+        let webm = env.json(&["record", "start", "--format", "webm", "--path", "clip.mp4", "--size", r#"{"width":400}"#, "--tab", &tab]);
+        assert!(webm["path"].as_str().is_some_and(|path| path.ends_with("clip.webm")), "{webm}");
+        std::thread::sleep(Duration::from_millis(500));
+        check_video(&fixture, &env, &env.json(&["record", "stop"]), (400, 300));
+    } else {
+        let webm = env.fails(&["record", "start", "--format", "webm", "--tab", &tab]);
+        assert!(webm.stderr.starts_with("unsupported_on_platform: "), "{}", webm.stderr);
+    }
     let none = env.fails(&["record", "stop"]);
     assert!(none.stderr.starts_with("not_found: "), "{}", none.stderr);
 

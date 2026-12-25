@@ -4,7 +4,7 @@ status: building
 ---
 <p>orbweave can record any tab, including hidden agent tabs, to a polished video: an animated cursor that glides to each target, a ripple on every click, captions that explain each step, and the dead time while the agent thinks cut out. It is built for product demos and for PR evidence that shows a finished feature working.</p>
 
-<div class="callout"><p>orbweave is in development. Recording, captions, markers, demo pace and traces work on macOS today. Windows and Linux report <code>unsupported_on_platform</code> until their encoders land (see <a href="/docs/status/">project status</a>).</p></div>
+<div class="callout"><p>orbweave is in development. Recording, captions, markers, demo pace and traces work on macOS and Linux today. Windows reports <code>unsupported_on_platform</code> until its encoder lands (see <a href="/docs/status/">project status</a>).</p></div>
 
 <h2>Start and stop</h2>
 <pre data-lang="sh" data-title="Terminal"><code>$ orbweave record start --tab t7 --format mp4 --captions auto
@@ -18,7 +18,7 @@ $ orbweave record stop
   <thead><tr><th>Parameter</th><th>Default</th><th>Meaning</th></tr></thead>
   <tbody>
     <tr><td><code>tab</code> or <code>tabs</code></td><td>current tab</td><td>What to record. Hidden agent tabs record fine.</td></tr>
-    <tr><td><code>format</code></td><td><code>mp4</code></td><td><code>mp4</code> or <code>gif</code>. <code>webm</code> returns <code>unsupported_on_platform</code> on macOS.</td></tr>
+    <tr><td><code>format</code></td><td><code>mp4</code></td><td><code>mp4</code>, <code>gif</code> or, on Linux, <code>webm</code>. <code>webm</code> returns <code>unsupported_on_platform</code> on macOS. On Linux without an H.264 encoder, <code>mp4</code> is written as WebM.</td></tr>
     <tr><td><code>fps</code></td><td>15</td><td>Frame rate.</td></tr>
     <tr><td><code>cursor</code>, <code>ripples</code></td><td>on</td><td>Animated cursor and click ripples.</td></tr>
     <tr><td><code>keys</code></td><td>off</td><td>Show keystroke chips.</td></tr>
@@ -26,10 +26,10 @@ $ orbweave record stop
     <tr><td><code>compressIdle</code></td><td>on</td><td>Cut pauses between actions.</td></tr>
     <tr><td><code>chrome</code></td><td><code>none</code></td><td><code>none</code>, <code>minimal</code> (a URL bar frame) or <code>window</code>.</td></tr>
     <tr><td><code>size</code></td><td>the tab's viewport</td><td>Output size as <code>{"width":1280,"height":800}</code>.</td></tr>
-    <tr><td><code>path</code></td><td>agent folder</td><td>Where to write the file. A second tab gets its own file with the tab id in the name.</td></tr>
+    <tr><td><code>path</code></td><td>agent folder</td><td>Where to write the file. A second tab gets its own file with the tab id in the name. A video extension that does not match the real container is replaced.</td></tr>
   </tbody>
 </table>
-<p><code>record_stop</code> returns the file path, duration, size, a poster frame and the chapter list. Over MCP, recordings come back as a resource link, never as inline data.</p>
+<p><code>record_start</code> and <code>record_stop</code> return the path and the <code>format</code> the file really has, so an agent never has to guess whether it got MP4 or WebM. <code>record_stop</code> also returns the duration, size, a poster frame and the chapter list. Over MCP, recordings come back as a resource link, never as inline data.</p>
 
 <h2>How capture works without screen recording permission</h2>
 <p>Frames come from the web engine's own snapshot API in a fixed-rate loop, not from screen capture. That has three useful consequences: no Screen Recording permission prompt, hidden agent tabs record just as well as visible ones, and nothing outside the page can end up in the video, not your other windows, not notifications. A slow frame is dropped rather than queued, so timestamps stay even.</p>
@@ -42,9 +42,10 @@ $ orbweave record stop
   <tbody>
     <tr><td>macOS</td><td>AVAssetWriter (AVFoundation)</td><td>H.264 MP4; GIF through ImageIO</td></tr>
     <tr><td>Windows</td><td>Media Foundation (planned)</td><td>H.264 MP4</td></tr>
-    <tr><td>Linux</td><td>GStreamer, already a WebKitGTK dependency (planned)</td><td>H.264 MP4 where an encoder is installed, WebM otherwise</td></tr>
+    <tr><td>Linux</td><td>GStreamer, already a WebKitGTK dependency</td><td>H.264 MP4 where an encoder is installed, VP9 or VP8 WebM otherwise; GIF through a built-in writer</td></tr>
   </tbody>
 </table>
+<p>On Linux, <code>gstreamer1.0-plugins-good</code> brings the WebM encoders, and <code>gstreamer1.0-plugins-ugly</code> (x264) or <code>gstreamer1.0-plugins-bad</code> (OpenH264) brings H.264. The first one that works is used. When there is none, <code>record_start</code> fails with the name of the package to install.</p>
 <p>GIF output is meant for short clips such as PR evidence, where an inline animation in a pull request beats a video link. Snapshot frames carry no audio, so recordings are silent.</p>
 
 <h2>Cursor, ripples and captions, composited outside the page</h2>

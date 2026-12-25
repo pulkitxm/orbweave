@@ -32,7 +32,7 @@ use super::download;
 use super::runtime;
 use super::strings::{error_message, ns, url_string};
 use crate::slices::EnvEvent;
-use crate::slices::env::{CookieKey, DocumentResponse, NativeEmulation, Overlay, RecorderOptions, RecordingSummary};
+use crate::slices::env::{CookieKey, DocumentResponse, NativeEmulation, Overlay, RecorderOptions, RecordingSummary, VideoFormat};
 use crate::types::{Event, Reply, Store, UserScript, WebViewId};
 
 const NATIVE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -258,6 +258,10 @@ impl super::App {
             pending.settle(result);
         });
         unsafe { entry.view.takeSnapshotWithConfiguration_completionHandler(Some(&configuration), &block) };
+    }
+
+    pub fn env_video_format(&mut self, wanted: VideoFormat, reply: Reply<VideoFormat>) {
+        reply(self, video::resolve(wanted));
     }
 
     pub fn env_record_start(&mut self, options: RecorderOptions) -> Result<u32, String> {

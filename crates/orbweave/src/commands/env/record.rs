@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use super::util::{self, flag, int, num, text};
 use super::{spec, tab_param};
 use crate::browser::Browser;
-use crate::command::{Command, Ctx, Responder};
+use crate::command::{Caller, Command, Ctx, Responder};
 use crate::error::{CommandError, ErrorCode};
 
 pub const FORMATS: &[&str] = &["mp4", "webm", "gif"];
@@ -64,6 +64,7 @@ pub struct Recording {
     webview: WebViewId,
     platform: u32,
     pub path: PathBuf,
+    format: &'static str,
     interval: Duration,
     viewport: (f64, f64),
     cursor: bool,
@@ -194,7 +195,8 @@ fn record_start() -> Command {
         vec![
             tab_param(),
             Field::optional("tabs", "Record several tabs, one file each", Shape::array(Shape::string())),
-            Field::optional("format", "mp4, webm or gif", Shape::one_of(FORMATS)).with_default(json!("mp4")),
+            Field::optional("format", "mp4, webm or gif; mp4 becomes webm on Linux without an H.264 encoder", Shape::one_of(FORMATS))
+                .with_default(json!("mp4")),
             Field::optional("fps", "Frames per second", Shape::int_range(1, 60)).with_default(json!(15)),
             Field::optional(
                 "size",
@@ -222,6 +224,7 @@ fn record_start() -> Command {
             Field::required("recording", "Recording id", Shape::string()),
             Field::required("recordings", "Every recording started, one per tab", Shape::array(Shape::string())),
             Field::required("path", "File the first recording writes", Shape::string()),
+            Field::required("format", "Container the file really has: mp4, webm or gif", Shape::one_of(FORMATS)),
         ]),
         Permission::Sensitive,
         Effects::WRITE,
@@ -251,39 +254,51 @@ struct StartPlan {
 }
 
 fn start_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
-    let format = match text(&args, "format").unwrap_or("mp4") {
+    let wanted = match text(&args, "format").unwrap_or("mp4") {
         "gif" => VideoFormat::Gif,
-        "webm" => {
-            return responder
-                .fail(CommandError::unsupported("WebM is not encoded on this platform").with_hint("record start --format mp4"));
-        }
+        "webm" => VideoFormat::Webm,
         _ => VideoFormat::Mp4,
     };
-    let tabs = match util::resolve_tabs(ctx.browser, ctx.caller, &args, Permission::Sensitive) {
+    let caller = ctx.caller.clone();
+    ctx.app.env_video_format(
+        wanted,
+        Box::new(move |app, format| {
+            crate::browser::with(app, move |browser, app| match format {
+                Ok(format) => start_tabs(browser, app, &caller, format, args, responder),
+                Err(error) => {
+                    let error = CommandError::unsupported(format!("recording could not start: {error}"));
+                    responder.fail(if wanted == VideoFormat::Webm { error.with_hint("record start --format mp4") } else { error });
+                }
+            });
+        }),
+    );
+}
+
+fn start_tabs(browser: &mut Browser, app: &mut App, caller: &Caller, format: VideoFormat, args: Value, responder: Responder) {
+    let tabs = match util::resolve_tabs(browser, caller, &args, Permission::Sensitive) {
         Ok(tabs) => tabs,
         Err(error) => return responder.fail(error),
     };
-    let extension = if format == VideoFormat::Gif { "gif" } else { "mp4" };
+    let extension = extension(format);
     let mut plans = Vec::new();
     for (index, tab) in tabs.iter().enumerate() {
-        if ctx.browser.state.find_tab(tab).is_none() {
+        if browser.state.find_tab(tab).is_none() {
             return responder.fail(CommandError::not_found(format!("no tab {tab}")).with_hint("tabs_list"));
         }
-        let webview = match util::live_webview(ctx.browser, tab) {
+        let webview = match util::live_webview(browser, tab) {
             Ok(webview) => webview,
             Err(error) => return responder.fail(error),
         };
-        if ctx.browser.env.recordings.items.values().any(|recording| &recording.tab == tab && !recording.stopping) {
+        if browser.env.recordings.items.values().any(|recording| &recording.tab == tab && !recording.stopping) {
             return responder
                 .fail(CommandError::new(ErrorCode::NotActionable, format!("{tab} is already being recorded")).with_hint("record_stop"));
         }
-        let requested = text(&args, "path").map(|path| if index == 0 { path.to_owned() } else { suffixed(path, tab) });
-        let path = match util::output_path(
-            ctx.browser,
-            ctx.caller,
-            requested.as_deref(),
-            &format!("recording-{}-{tab}.{extension}", util::stamp()),
-        ) {
+        let requested = text(&args, "path").map(|path| {
+            let path = with_container(path, extension);
+            if index == 0 { path } else { suffixed(&path, tab) }
+        });
+        let path = match util::output_path(browser, caller, requested.as_deref(), &format!("recording-{}-{tab}.{extension}", util::stamp()))
+        {
             Ok(path) => path,
             Err(error) => return responder.fail(error),
         };
@@ -293,7 +308,7 @@ fn start_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         plans.push(StartPlan {
             tab: tab.clone(),
             webview,
-            owner: ctx.caller.agent_id().map(str::to_owned),
+            owner: caller.agent_id().map(str::to_owned),
             path,
             format,
             fps: int(&args, "fps").unwrap_or(15).clamp(1, 60) as u32,
@@ -301,7 +316,7 @@ fn start_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
             args: args.clone(),
         });
     }
-    start_next(ctx.browser, ctx.app, plans, Vec::new(), responder);
+    start_next(browser, app, plans, extension, Vec::new(), responder);
 }
 
 pub const MAX_SIDE: u32 = 3840;
@@ -316,6 +331,21 @@ fn frame_size(width: f64, height: f64) -> (u32, u32) {
     (side(width), side(height))
 }
 
+fn extension(format: VideoFormat) -> &'static str {
+    match format {
+        VideoFormat::Mp4 => "mp4",
+        VideoFormat::Webm => "webm",
+        VideoFormat::Gif => "gif",
+    }
+}
+
+fn with_container(path: &str, extension: &str) -> String {
+    match path.rsplit_once('.') {
+        Some((stem, given)) if FORMATS.iter().any(|format| given.eq_ignore_ascii_case(format)) => format!("{stem}.{extension}"),
+        _ => path.to_owned(),
+    }
+}
+
 fn suffixed(path: &str, tab: &str) -> String {
     match path.rsplit_once('.') {
         Some((stem, ext)) => format!("{stem}-{tab}.{ext}"),
@@ -323,11 +353,18 @@ fn suffixed(path: &str, tab: &str) -> String {
     }
 }
 
-fn start_next(_browser: &mut Browser, app: &mut App, mut plans: Vec<StartPlan>, mut started: Vec<(String, String)>, responder: Responder) {
+fn start_next(
+    _browser: &mut Browser,
+    app: &mut App,
+    mut plans: Vec<StartPlan>,
+    format: &'static str,
+    mut started: Vec<(String, String)>,
+    responder: Responder,
+) {
     if plans.is_empty() {
         let first = started.first().cloned().unwrap_or_default();
         return responder.ok(
-            json!({ "recording": first.0, "recordings": started.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>(), "path": first.1 }),
+            json!({ "recording": first.0, "recordings": started.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>(), "path": first.1, "format": format }),
         );
     }
     let plan = plans.remove(0);
@@ -351,7 +388,7 @@ fn start_next(_browser: &mut Browser, app: &mut App, mut plans: Vec<StartPlan>, 
             match begin(browser, app, plan, &page) {
                 Ok(entry) => {
                     started.push(entry);
-                    start_next(browser, app, plans, started, responder);
+                    start_next(browser, app, plans, format, started, responder);
                 }
                 Err(error) => {
                     for (id, _) in started {
@@ -395,6 +432,7 @@ fn begin(browser: &mut Browser, app: &mut App, plan: StartPlan, page: &Value) ->
         webview: plan.webview,
         platform,
         path: plan.path.clone(),
+        format: extension(plan.format),
         interval,
         viewport,
         cursor: flag(&plan.args, "cursor") != Some(false),
@@ -485,6 +523,7 @@ fn record_stop() -> Command {
         Shape::object(vec![
             Field::required("recording", "Recording id", Shape::string()),
             Field::required("path", "Video file", Shape::string()),
+            Field::required("format", "Container the file really has: mp4, webm or gif", Shape::one_of(FORMATS)),
             Field::required("durationMs", "Length of the video", Shape::integer()),
             Field::required("size", "File size in bytes", Shape::integer()),
             Field::required("frames", "Frames written", Shape::integer()),
@@ -568,6 +607,7 @@ fn finish_when_idle(browser: &mut Browser, app: &mut App, id: String, responder:
     let duration = recording.duration_ms();
     let chapters: Vec<Value> = recording.markers.iter().map(|(label, at)| json!({ "label": label, "atMs": at })).collect();
     let path = recording.path.clone();
+    let format = recording.format;
     let tab = recording.tab.clone();
     super::push_config(browser, app, &tab);
     app.env_record_finish(
@@ -581,6 +621,7 @@ fn finish_when_idle(browser: &mut Browser, app: &mut App, id: String, responder:
                     responder.ok(json!({
                         "recording": id,
                         "path": path.display().to_string(),
+                        "format": format,
                         "durationMs": duration,
                         "size": size,
                         "frames": summary.frames,
@@ -870,6 +911,7 @@ mod tests {
             webview: WebViewId(1),
             platform: 1,
             path: PathBuf::from("a.mp4"),
+            format: "mp4",
             interval: Duration::from_millis(66),
             viewport: (1000.0, 600.0),
             cursor: true,
@@ -901,6 +943,14 @@ mod tests {
         assert_eq!(clamp_side(1280), 1280);
         assert_eq!(frame_size(f64::NAN, 1e12), (16, MAX_SIDE));
         assert_eq!(frame_size(1279.6, 800.2), (1280, 800));
+    }
+
+    #[test]
+    fn file_names_follow_the_real_container() {
+        assert_eq!(with_container("demo.mp4", "webm"), "demo.webm");
+        assert_eq!(with_container("out/demo.MP4", "mp4"), "out/demo.mp4");
+        assert_eq!(with_container("v1.2 demo", "webm"), "v1.2 demo");
+        assert_eq!(with_container("demo", "webm"), "demo");
     }
 
     #[test]
