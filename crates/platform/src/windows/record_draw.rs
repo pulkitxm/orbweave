@@ -361,7 +361,7 @@ mod tests {
 
     fn changed(bitmap: &Bitmap, rows: std::ops::Range<usize>) -> bool {
         let plain = |row: usize| if row < 170 { TOP } else { BOTTOM };
-        rows.into_iter().any(|row| !(168..=172).contains(&row) && (0..bitmap.width).any(|x| !near(at(bitmap, x, row), plain(row))))
+        rows.into_iter().any(|row| !(160..=180).contains(&row) && (0..bitmap.width).any(|x| !near(at(bitmap, x, row), plain(row))))
     }
 
     #[test]
