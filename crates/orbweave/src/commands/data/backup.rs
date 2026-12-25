@@ -163,7 +163,7 @@ pub fn commands() -> Vec<Command> {
                 positionals: &["bundle"],
                 params: vec![
                     Field::required("bundle", "Bundle name, latest, or an absolute path to a bundle file", Shape::string()),
-                    target_flag("from"),
+                    target_flag("target"),
                     Field::optional("space", "Restore only this Space, by id or name in the bundle", Shape::string()),
                     Field::optional("asNew", "Restore the Space next to the current one as a new Space", Shape::Bool)
                         .with_default(json!(false)),
@@ -186,8 +186,8 @@ pub fn commands() -> Vec<Command> {
                 examples: &[
                     Example {
                         summary: "Restore the newest iCloud backup",
-                        args: r#"{"bundle":"latest","from":"icloud"}"#,
-                        cli: "backup restore latest --from icloud",
+                        args: r#"{"bundle":"latest","target":"icloud"}"#,
+                        cli: "backup restore latest --target icloud",
                     },
                     Example {
                         summary: "Restore one Space as a new Space",
@@ -1300,7 +1300,7 @@ fn pre_restore(browser: &mut Browser, app: &mut App, password: Option<String>, m
 }
 
 fn restore_bundle(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
-    let target = match resolve_target(&ctx.browser.settings.backup, text(&args, "from")) {
+    let target = match resolve_target(&ctx.browser.settings.backup, text(&args, "target")) {
         Ok(target) => target,
         Err(failure) => return responder.send(Err(failure)),
     };
@@ -1325,14 +1325,14 @@ fn restore_bundle(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         return responder.fail(error);
     }
     let options = RestoreOptions { as_new, replace, by_agent };
-    let from_given = text(&args, "from").is_some();
+    let target_given = text(&args, "target").is_some();
     let given = password.clone();
     background(
         ctx.browser,
         "backup-restore",
         move || -> Result<(Restored, String, Option<String>), Failure> {
             let local = Path::new(&bundle).is_absolute();
-            let undoing = !from_given && is_pre_restore(&bundle);
+            let undoing = !target_given && is_pre_restore(&bundle);
             let destination: Box<dyn Destination> = if local {
                 Box::new(FolderDestination::new(PathBuf::new()))
             } else if undoing {
@@ -1574,6 +1574,18 @@ mod tests {
         }
         fn list_all(&self) -> orbweave_backup::Result<Vec<(String, orbweave_backup::targets::RemoteBundle)>> {
             Ok(self.0.clone())
+        }
+    }
+
+    #[test]
+    fn every_backup_command_names_its_target_flag_target() {
+        for command in commands() {
+            let names: Vec<&str> = command.spec.params.iter().map(|field| field.name).collect();
+            assert!(!names.contains(&"from"), "{} still takes --from", command.spec.id);
+        }
+        for id in ["backup.run", "backup.list", "backup.verify", "backup.restore", "backup.prune"] {
+            let command = commands().into_iter().find(|command| command.spec.id == id).expect("backup command");
+            assert!(command.spec.param("target").is_some(), "{id} takes --target");
         }
     }
 
