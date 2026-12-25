@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use orbweave_core::{VaultEntry, origin_allows, origin_host, origin_matches};
 use orbweave_platform::App;
+use orbweave_platform::slices::page::{AuthAnswer, AuthChallenge};
 use orbweave_registry::{CommandSpec, Effects, Example, Field, Permission, Shape};
 use serde_json::{Value, json};
 
@@ -770,7 +771,12 @@ pub fn auth_status() -> Command {
 pub fn http_auth() -> Command {
     let spec = CommandSpec {
         params: read_params(vec![Field::required("credential", "Vault entry id", Shape::string())]),
-        output: Shape::object(vec![Field::required("ok", "Armed", Shape::Bool)]),
+        output: Shape::object(vec![
+            Field::required("ok", "Armed", Shape::Bool),
+            Field::optional("tab", "Tab id", Shape::string()),
+            Field::optional("credential", "Vault entry id", Shape::string()),
+            Field::optional("origin", "Site the credential answers for", Shape::string()),
+        ]),
         permission: Permission::Sensitive,
         effects: Effects::WRITE,
         examples: &[Example {
@@ -786,12 +792,55 @@ pub fn http_auth() -> Command {
             "Use when a site asks for HTTP authentication instead of a form",
         )
     };
-    Command::new(spec, |_ctx, _args, responder| {
-        responder.fail(
-            CommandError::unsupported("answering HTTP authentication challenges is not wired into this build")
-                .with_hint("ask the user to sign in"),
-        );
+    Command::new(spec, |ctx, args, responder| {
+        let tab = match super::common::pick_tab(ctx.browser, ctx.caller, &args, Access::Write) {
+            Ok(tab) => tab,
+            Err(error) => return responder.fail(error),
+        };
+        if !cfg!(target_os = "macos") {
+            return responder.fail(
+                CommandError::unsupported("HTTP authentication is answered only on macOS so far").with_hint("ask the user to sign in"),
+            );
+        }
+        let credential = text(&args, "credential").unwrap_or_default();
+        let Some(entry) = find_entry(&ctx.browser.settings.page.vault, credential).cloned() else {
+            return responder.fail(CommandError::not_found(format!("no vault entry {credential}")).with_hint("vault_list"));
+        };
+        ctx.browser.page.tab(&tab).http_credential = Some(entry.id.clone());
+        responder.ok(json!({ "ok": true, "tab": tab, "credential": entry.id, "origin": entry.origin }));
     })
+    .with_text(|value| {
+        format!(
+            "{} answers HTTP sign-in with {}",
+            value.get("tab").and_then(Value::as_str).unwrap_or_default(),
+            value.get("credential").and_then(Value::as_str).unwrap_or_default()
+        )
+    })
+}
+
+pub fn answer_challenge(browser: &mut Browser, challenge: &AuthChallenge) -> (AuthAnswer, &'static str) {
+    let Some(tab) = browser.tabs.tab_of(challenge.webview).map(str::to_owned) else {
+        return (AuthAnswer::Default, "unknown");
+    };
+    let agent_tab = browser.state.find_tab(&tab).is_some_and(|(_, entry)| entry.background || entry.owner.is_some());
+    let armed = browser.page.tabs.get(&tab).and_then(|state| state.http_credential.clone());
+    let entry = armed.and_then(|id| browser.settings.page.vault.iter().find(|entry| entry.id == id).cloned());
+    let Some(entry) = entry.filter(|_| agent_tab) else {
+        return (AuthAnswer::Default, "not_armed");
+    };
+    if !origin_allows(&entry.origin, &challenge.origin()) {
+        return (AuthAnswer::Default, "other_origin");
+    }
+    if challenge.failures > 0 {
+        return (AuthAnswer::Cancel, "wrong_credentials");
+    }
+    let password = match secret_value(&entry, "password") {
+        Ok(password) => password,
+        Err(_) => return (AuthAnswer::Default, "needs_human"),
+    };
+    remember_secret(browser, &tab, &password, format!("[vault:{}/password]", entry.id));
+    touch(browser, &entry.id);
+    (AuthAnswer::Credential { user: entry.username.clone(), password }, "answered")
 }
 
 pub fn passkey_agent() -> Command {

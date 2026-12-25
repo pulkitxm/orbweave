@@ -195,6 +195,42 @@ fn one_time_codes_and_secrets_stay_away_from_other_origins() {
 }
 
 #[test]
+fn navigation_headers_and_http_auth_reach_the_server() {
+    let pages = Pages::start();
+    let settings = json!({
+        "agents": { "confirm_sensitive": false },
+        "page": { "vault": [
+            { "id": "staff", "origin": pages.origin(), "username": EMAIL, "totp": false },
+            { "id": "stale", "origin": pages.origin(), "username": EMAIL, "totp": false }
+        ] }
+    });
+    let seed = json!({ "staff:password": PASSWORD, "stale:password": "old-password" });
+    let app = App::launch_with(settings, Some(seed));
+    let locked = app.open(&pages.url("/login"));
+    app.json(&["navigate", &pages.url("/staff"), "--tab", &locked]);
+    assert_eq!(app.json(&["page", "info", "--tab", &locked])["title"], json!("Locked"));
+
+    let stale = app.open(&pages.url("/login"));
+    app.json(&["http", "auth", "--credential", "stale", "--tab", &stale]);
+    app.json(&["navigate", &pages.url("/staff"), "--tab", &stale]);
+    assert_eq!(app.json(&["page", "info", "--tab", &stale])["title"], json!("Locked"));
+
+    let sent = app.open(&pages.url("/login"));
+    let headers = json!({ "X-Trace": "t-42" }).to_string();
+    app.json(&["navigate", &pages.url("/headers"), "--headers", &headers, "--referrer", "http://ref.test/start", "--tab", &sent]);
+    let shown = app.json(&["text", "--tab", &sent]).to_string();
+    assert!(shown.contains("trace t-42") && shown.contains("referer http://ref.test/"), "{shown}");
+
+    let tab = app.open(&pages.url("/login"));
+    let armed = app.json(&["http", "auth", "--credential", "staff", "--tab", &tab]);
+    assert_eq!(armed["ok"], json!(true), "{armed}");
+    app.json(&["navigate", &pages.url("/staff"), "--tab", &tab]);
+    app.wait_text(&tab, "Staff area");
+    let text = app.json(&["text", "--tab", &tab]);
+    assert!(!text.to_string().contains(PASSWORD), "{text}");
+}
+
+#[test]
 fn sensitive_work_hidden_behind_other_tools_still_needs_approval() {
     let pages = Pages::start();
     let settings = json!({
@@ -246,8 +282,10 @@ fn spaces_with_agent_access_off_stay_invisible_and_scripts_skip_user_tabs() {
     let listed = app.json(&["tabs", "list"]);
     assert!(listed.to_string().contains("Sign up"), "{listed}");
     assert!(!listed.to_string().contains("Bank statement"), "{listed}");
-    let found = app.json(&["tab", "find", "--title", "bank*"]);
+    let found = app.json(&["tab", "find", "--title", "^bank"]);
     assert_eq!(found["tabs"], json!([]), "{found}");
+    let signup = app.json(&["tab", "find", "--title", "^sign\\s+up$"]);
+    assert_eq!(signup["tabs"].as_array().map(Vec::len), Some(1), "{signup}");
     let info = app.json(&["session", "info"]);
     let spaces: Vec<&str> = info["spaces"].as_array().expect("spaces").iter().filter_map(|space| space["name"].as_str()).collect();
     assert_eq!(spaces, vec!["Home"], "{info}");
@@ -298,6 +336,24 @@ fn parallel_runs_steps_across_many_background_tabs_at_once() {
         .collect();
     assert_eq!(texts.len(), 5, "{mapped}");
     assert!(texts[0].contains("Result 1"), "{texts:?}");
+    let together = app.json(&[
+        "map",
+        "--list",
+        "css:.result",
+        "--steps",
+        "{\"tool\":\"text\",\"target\":\"$item\"}",
+        "--concurrency",
+        "3",
+        "--tab",
+        &list,
+    ]);
+    let again: Vec<String> = together["results"]
+        .as_array()
+        .expect("results")
+        .iter()
+        .map(|item| item["result"]["text"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    assert_eq!(again, texts, "{together}");
 }
 
 #[test]

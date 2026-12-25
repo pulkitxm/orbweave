@@ -1,5 +1,33 @@
+use crate::types::WebViewId;
+
 #[derive(Debug)]
-pub enum PageEvent {}
+pub enum PageEvent {
+    HttpAuth(AuthChallenge),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthChallenge {
+    pub id: u64,
+    pub webview: WebViewId,
+    pub scheme: String,
+    pub host: String,
+    pub port: u16,
+    pub realm: String,
+    pub method: String,
+    pub failures: u32,
+}
+
+impl AuthChallenge {
+    pub fn origin(&self) -> String {
+        format!("{}://{}:{}", self.scheme, self.host, self.port)
+    }
+}
+
+pub enum AuthAnswer {
+    Credential { user: String, password: String },
+    Default,
+    Cancel,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImageFormat {
@@ -55,6 +83,21 @@ pub struct PrintOptions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn challenges_name_their_origin() {
+        let challenge = AuthChallenge {
+            id: 1,
+            webview: WebViewId(3),
+            scheme: "https".into(),
+            host: "intranet.test".into(),
+            port: 443,
+            realm: "Staff".into(),
+            method: "basic".into(),
+            failures: 0,
+        };
+        assert_eq!(challenge.origin(), "https://intranet.test:443");
+    }
 
     #[test]
     fn blitting_copies_rows_into_place() {

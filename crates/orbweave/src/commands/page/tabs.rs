@@ -4,9 +4,10 @@ use orbweave_registry::{CommandSpec, Effects, Example, Field, Permission, Shape}
 use serde_json::{Value, json};
 
 use super::common::{
-    ACT, Access, NAV_TIMEOUT, agent_sees_space, check_access, glob_match, pick_tab, spec, tab_field, text, timeout, timeout_field,
-    url_matches, with_live,
+    ACT, Access, NAV_TIMEOUT, agent_sees_space, check_access, pick_tab, spec, tab_field, text, timeout, timeout_field, url_matches,
+    with_live,
 };
+use super::regex::Regex;
 use super::{DialogRule, engine};
 use crate::browser::Browser;
 use crate::browser::tabs::OpenTab;
@@ -125,7 +126,7 @@ pub fn tab_find() -> Command {
         positionals: &["url"],
         params: vec![
             Field::optional("url", "URL glob such as *.example.com/*", Shape::string()),
-            Field::optional("title", "Title glob, case insensitive, such as *invoice*", Shape::string()),
+            Field::optional("title", "Title regular expression, case insensitive, such as ^Invoice \\d+", Shape::string()),
             Field::optional("scope", "mine, user or all", Shape::one_of(SCOPES)).with_default(json!("all")),
         ],
         output: list_shape(),
@@ -431,17 +432,16 @@ fn list(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
 
 fn find(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let url = text(&args, "url").map(str::to_owned);
-    let title = text(&args, "title").map(str::to_lowercase);
+    let title = match text(&args, "title").map(|pattern| Regex::new(pattern, true)).transpose() {
+        Ok(title) => title,
+        Err(error) => return responder.send(Err(Failure::Usage(format!("title is not a valid regular expression: {error}")))),
+    };
     if url.is_none() && title.is_none() {
         return responder.send(Err(Failure::Usage("tab find needs url or title".into())));
     }
     let scope = text(&args, "scope").unwrap_or("all");
     let tabs = rows(ctx.browser, ctx.caller, scope, |_, tab| {
-        url.as_deref().is_none_or(|pattern| url_matches(pattern, &tab.url))
-            && title.as_deref().is_none_or(|pattern| {
-                let name = tab.title.to_lowercase();
-                if pattern.contains('*') || pattern.contains('?') { glob_match(pattern, &name) } else { name.contains(pattern) }
-            })
+        url.as_deref().is_none_or(|pattern| url_matches(pattern, &tab.url)) && title.as_ref().is_none_or(|title| title.is_match(&tab.title))
     });
     responder.ok(json!({ "tabs": tabs }))
 }
@@ -515,14 +515,17 @@ fn navigate_tab(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let want_snapshot = args.get("snapshot").and_then(Value::as_bool).unwrap_or(true);
     let limit = timeout(&args, NAV_TIMEOUT);
     let mut warnings = Vec::new();
-    if args.get("referrer").is_some() {
-        warnings.push("referrer is not supported by this engine".to_owned());
-    }
-    if args.get("headers").is_some() {
-        warnings.push("custom headers are not supported by this engine".to_owned());
-    }
+    let headers = match request_headers(&args) {
+        Ok(headers) => headers,
+        Err(error) => return responder.send(Err(error)),
+    };
     with_live(ctx, &args, Access::Write, responder, move |browser, app, live, responder| {
-        app.load_url(live.webview, &url);
+        if headers.is_empty() {
+            app.load_url(live.webview, &url);
+        } else if !app.load_with_headers(live.webview, &url, &headers) {
+            warnings.push("this engine cannot send a referrer or extra headers; the page loaded without them".to_owned());
+            app.load_url(live.webview, &url);
+        }
         if let Some(entry) = browser.tabs.live_mut(&live.tab) {
             entry.loading = true;
         }
@@ -553,6 +556,48 @@ fn navigate_tab(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
             }),
         );
     });
+}
+
+pub const FORBIDDEN_HEADERS: &[&str] = &[
+    "host",
+    "cookie",
+    "content-length",
+    "connection",
+    "transfer-encoding",
+    "upgrade",
+    "te",
+    "trailer",
+    "keep-alive",
+    "proxy-authorization",
+];
+
+pub fn request_headers(args: &Value) -> Result<Vec<(String, String)>, Failure> {
+    let mut headers = Vec::new();
+    if let Some(map) = args.get("headers").and_then(Value::as_object) {
+        for (name, value) in map {
+            let lower = name.to_ascii_lowercase();
+            let valid_name = !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b));
+            if !valid_name {
+                return Err(Failure::Usage(format!("{name:?} is not a header name")));
+            }
+            if FORBIDDEN_HEADERS.contains(&lower.as_str()) || lower.starts_with("proxy-") || lower.starts_with("sec-") {
+                return Err(Failure::Usage(format!("the {name} header cannot be set by a page load")));
+            }
+            let value = value.as_str().unwrap_or_default();
+            if value.contains(['\r', '\n']) {
+                return Err(Failure::Usage(format!("the {name} header value has a line break")));
+            }
+            headers.push((name.clone(), value.to_owned()));
+        }
+    }
+    if let Some(referrer) = text(args, "referrer") {
+        if !referrer.starts_with("http://") && !referrer.starts_with("https://") {
+            return Err(Failure::Usage("referrer must be an http or https URL".into()));
+        }
+        headers.retain(|(name, _)| !name.eq_ignore_ascii_case("referer"));
+        headers.push(("Referer".into(), referrer.to_owned()));
+    }
+    Ok(headers)
 }
 
 pub fn summary_line(value: &Value) -> String {
@@ -612,6 +657,18 @@ mod tests {
         assert_eq!(list_lines(&listed), "t4 [helper] \"Mail\" https://m.test/ (sleeping)\nt5 \"Home\" https://h.test/");
         assert_eq!(closed_line(&json!({ "closed": ["t1", "t2"] })), "closed t1 t2");
         assert_eq!(navigated_text(&json!({ "tab": "t1", "title": "A", "url": "u", "warnings": ["x"] })), "t1 \"A\" u\nwarning: x");
+    }
+
+    #[test]
+    fn navigation_headers_are_checked() {
+        let headers = request_headers(&json!({ "headers": { "X-Trace": "1" }, "referrer": "https://a.test/" })).unwrap();
+        assert_eq!(headers, vec![("X-Trace".to_string(), "1".to_string()), ("Referer".to_string(), "https://a.test/".to_string())]);
+        assert!(request_headers(&json!({ "headers": { "Cookie": "a=1" } })).is_err());
+        assert!(request_headers(&json!({ "headers": { "Sec-Fetch-Site": "none" } })).is_err());
+        assert!(request_headers(&json!({ "headers": { "X-A": "1\r\nX-B: 2" } })).is_err());
+        assert!(request_headers(&json!({ "headers": { "Bad Name": "1" } })).is_err());
+        assert!(request_headers(&json!({ "referrer": "javascript:alert(1)" })).is_err());
+        assert!(request_headers(&json!({})).unwrap().is_empty());
     }
 
     #[test]

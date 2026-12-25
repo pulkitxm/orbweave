@@ -110,6 +110,25 @@ impl Pages {
                     ex.respond(html("Verify", &OTP_FORM.replace("{error}", "<p role=\"alert\">That code is not valid</p>")))
                 }
             })
+            .get("/staff", |req: Request, ex: &mut Exchange<'_>| {
+                let expected = format!("Basic {}", orbweave_sys::base64::encode(format!("{EMAIL}:{PASSWORD}").as_bytes()));
+                if req.header("authorization") == Some(expected.as_str()) {
+                    ex.respond(html("Staff", "<h1>Staff area</h1>"))
+                } else {
+                    let page = "<!doctype html><title>Locked</title><h1>Locked out</h1>";
+                    ex.respond(
+                        Response::new(401)
+                            .header("WWW-Authenticate", "Basic realm=\"Staff\"")
+                            .header("Content-Type", "text/html; charset=utf-8")
+                            .body(page.as_bytes().to_vec()),
+                    )
+                }
+            })
+            .get("/headers", |req: Request, ex: &mut Exchange<'_>| {
+                let trace = escape(req.header("x-trace").unwrap_or("none"));
+                let referer = escape(req.header("referer").unwrap_or("none"));
+                ex.respond(html("Headers", &format!("<p>trace {trace}</p><p>referer {referer}</p>")))
+            })
             .get("/otp", |_req: Request, ex: &mut Exchange<'_>| ex.respond(html("Verify", &OTP_FORM.replace("{error}", ""))))
             .get("/signup", |_req: Request, ex: &mut Exchange<'_>| ex.respond(html("Sign up", SIGNUP)))
             .get("/signup/done", |req: Request, ex: &mut Exchange<'_>| {

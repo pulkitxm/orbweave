@@ -8,6 +8,7 @@ pub mod envelope;
 pub mod forms;
 pub mod interact;
 pub mod reading;
+pub mod regex;
 pub mod session;
 pub mod tabs;
 pub mod totp;
@@ -317,8 +318,20 @@ pub fn inherit_secrets(browser: &mut Browser, from: &str, to: &str) {
     }
 }
 
-pub fn on_platform(_browser: &mut Browser, _app: &mut App, event: PageEvent) {
-    match event {}
+pub fn on_platform(browser: &mut Browser, app: &mut App, event: PageEvent) {
+    match event {
+        PageEvent::HttpAuth(challenge) => {
+            let (answer, state) = vault::answer_challenge(browser, &challenge);
+            if state != "not_armed" && state != "unknown" {
+                let tab = browser.tabs.tab_of(challenge.webview).map(str::to_owned);
+                browser.events.emit(
+                    "http.auth",
+                    json!({ "tab": tab, "origin": challenge.origin(), "realm": challenge.realm, "method": challenge.method, "state": state }),
+                );
+            }
+            app.answer_http_auth(challenge.id, answer);
+        }
+    }
 }
 
 pub fn dialog_blocks(browser: &Browser, tab: &str) -> Option<CommandError> {

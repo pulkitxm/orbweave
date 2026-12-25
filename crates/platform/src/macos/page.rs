@@ -1,20 +1,25 @@
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
 
-use block2::RcBlock;
+use block2::{DynBlock, RcBlock};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool, Sel};
-use objc2::{AnyThread, DefinedClass, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSBitmapImageFileType, NSBitmapImageRep, NSDeviceRGBColorSpace, NSGraphicsContext, NSImageCompressionFactor, NSImageInterpolation,
 };
-use objc2_foundation::{NSData, NSDictionary, NSError, NSNumber, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSURL};
+use objc2_foundation::{
+    NSData, NSDictionary, NSError, NSMutableURLRequest, NSNumber, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSURL,
+};
 use objc2_web_kit::{WKUserScript, WKUserScriptInjectionTime};
 
 use super::dispatch::{self, Pending};
-use super::strings::{error_message, ns};
-use crate::slices::page::{ImageFormat, PrintOptions, Rgba};
-use crate::types::{Reply, UserScript, WebViewId};
+use super::strings::{error_message, ns, parse_url};
+use crate::slices::PageEvent;
+use crate::slices::page::{AuthAnswer, AuthChallenge, ImageFormat, PrintOptions, Rgba};
+use crate::types::{Event, Reply, UserScript, WebViewId};
 
 const ARCHIVE_TIMEOUT: Duration = Duration::from_secs(60);
 const PRINT_TIMEOUT: Duration = Duration::from_secs(120);
@@ -24,6 +29,105 @@ const MAX_PIXELS: u64 = 120_000_000;
 unsafe extern "C" {
     static NSPrintJobSavingURL: &'static NSString;
     static NSPrintSaveJob: &'static NSString;
+}
+
+const AUTH_TIMEOUT: Duration = Duration::from_secs(60);
+const USE_CREDENTIAL: isize = 0;
+const DEFAULT_HANDLING: isize = 1;
+const CANCEL_CHALLENGE: isize = 2;
+const NO_PERSISTENCE: usize = 0;
+
+type ChallengeHandler = RcBlock<dyn Fn(isize, *mut AnyObject)>;
+
+thread_local! {
+    static CHALLENGES: RefCell<HashMap<u64, ChallengeHandler>> = RefCell::new(HashMap::new());
+    static NEXT_CHALLENGE: Cell<u64> = const { Cell::new(0) };
+}
+
+fn auth_method(name: &str) -> Option<&'static str> {
+    match name {
+        "NSURLAuthenticationMethodHTTPBasic" | "NSURLAuthenticationMethodDefault" => Some("basic"),
+        "NSURLAuthenticationMethodHTTPDigest" => Some("digest"),
+        "NSURLAuthenticationMethodNTLM" => Some("ntlm"),
+        _ => None,
+    }
+}
+
+fn settle_challenge(id: u64, disposition: isize, credential: *mut AnyObject) {
+    if let Some(handler) = CHALLENGES.with_borrow_mut(|pending| pending.remove(&id)) {
+        handler.call((disposition, credential));
+    }
+}
+
+unsafe fn send_object(receiver: *const AnyObject, selector: Sel) -> *mut AnyObject {
+    let send = unsafe {
+        std::mem::transmute::<unsafe extern "C-unwind" fn(), unsafe extern "C-unwind" fn(*const AnyObject, Sel) -> *mut AnyObject>(
+            objc2::ffi::objc_msgSend,
+        )
+    };
+    unsafe { send(receiver, selector) }
+}
+
+unsafe fn send_integer(receiver: *const AnyObject, selector: Sel) -> isize {
+    let send = unsafe {
+        std::mem::transmute::<unsafe extern "C-unwind" fn(), unsafe extern "C-unwind" fn(*const AnyObject, Sel) -> isize>(
+            objc2::ffi::objc_msgSend,
+        )
+    };
+    unsafe { send(receiver, selector) }
+}
+
+unsafe fn send_flag(receiver: *const AnyObject, selector: Sel) -> bool {
+    let send = unsafe {
+        std::mem::transmute::<unsafe extern "C-unwind" fn(), unsafe extern "C-unwind" fn(*const AnyObject, Sel) -> Bool>(
+            objc2::ffi::objc_msgSend,
+        )
+    };
+    unsafe { send(receiver, selector) }.as_bool()
+}
+
+unsafe fn send_text(receiver: *const AnyObject, selector: Sel) -> String {
+    let value = unsafe { send_object(receiver, selector) }.cast::<NSString>();
+    unsafe { value.as_ref() }.map(|text| text.to_string()).unwrap_or_default()
+}
+
+pub(crate) fn http_challenge(
+    mtm: MainThreadMarker,
+    webview: WebViewId,
+    challenge: &AnyObject,
+    handler: &DynBlock<dyn Fn(isize, *mut AnyObject)>,
+) {
+    let challenge: *const AnyObject = challenge;
+    let space: *const AnyObject = unsafe { send_object(challenge, sel!(protectionSpace)) };
+    if space.is_null() {
+        return handler.call((DEFAULT_HANDLING, std::ptr::null_mut()));
+    }
+    let method = unsafe { send_text(space, sel!(authenticationMethod)) };
+    let proxy = unsafe { send_flag(space, sel!(isProxy)) };
+    let Some(method) = auth_method(&method).filter(|_| !proxy) else {
+        return handler.call((DEFAULT_HANDLING, std::ptr::null_mut()));
+    };
+    let host = unsafe { send_text(space, sel!(host)) };
+    let scheme = unsafe { send_text(space, sel!(protocol)) };
+    let realm = unsafe { send_text(space, sel!(realm)) };
+    let port = unsafe { send_integer(space, sel!(port)) };
+    let failures = unsafe { send_integer(challenge, sel!(previousFailureCount)) };
+    let id = NEXT_CHALLENGE.with(|next| {
+        next.set(next.get() + 1);
+        next.get()
+    });
+    CHALLENGES.with_borrow_mut(|pending| pending.insert(id, handler.copy()));
+    dispatch::after(mtm, AUTH_TIMEOUT, move || settle_challenge(id, DEFAULT_HANDLING, std::ptr::null_mut()));
+    super::runtime::emit(Event::Page(PageEvent::HttpAuth(AuthChallenge {
+        id,
+        webview,
+        scheme: scheme.to_ascii_lowercase(),
+        host: host.to_ascii_lowercase(),
+        port: u16::try_from(port).unwrap_or(0),
+        realm,
+        method: method.to_owned(),
+        failures: u32::try_from(failures).unwrap_or(u32::MAX),
+    })));
 }
 
 fn bitmap(width: u32, height: u32) -> Result<Retained<NSBitmapImageRep>, String> {
@@ -269,6 +373,39 @@ impl super::App {
             }
         }
         Ok(())
+    }
+
+    pub fn load_with_headers(&mut self, id: WebViewId, url: &str, headers: &[(String, String)]) -> bool {
+        let Some(entry) = self.web_view_entry(id) else {
+            return false;
+        };
+        let Some(address) = parse_url(url) else {
+            return false;
+        };
+        let request = NSMutableURLRequest::requestWithURL(&address);
+        for (name, value) in headers {
+            request.setValue_forHTTPHeaderField(Some(&ns(value)), &ns(name));
+        }
+        unsafe { entry.view.loadRequest(&request) };
+        true
+    }
+
+    pub fn answer_http_auth(&mut self, id: u64, answer: AuthAnswer) {
+        match answer {
+            AuthAnswer::Default => settle_challenge(id, DEFAULT_HANDLING, std::ptr::null_mut()),
+            AuthAnswer::Cancel => settle_challenge(id, CANCEL_CHALLENGE, std::ptr::null_mut()),
+            AuthAnswer::Credential { user, password } => {
+                let Some(class) = AnyClass::get(c"NSURLCredential") else {
+                    return settle_challenge(id, DEFAULT_HANDLING, std::ptr::null_mut());
+                };
+                let credential: Option<Retained<AnyObject>> =
+                    unsafe { msg_send![class, credentialWithUser: &*ns(&user), password: &*ns(&password), persistence: NO_PERSISTENCE] };
+                match credential {
+                    Some(credential) => settle_challenge(id, USE_CREDENTIAL, Retained::as_ptr(&credential).cast_mut()),
+                    None => settle_challenge(id, DEFAULT_HANDLING, std::ptr::null_mut()),
+                }
+            }
+        }
     }
 
     pub fn add_user_script(&mut self, id: WebViewId, script: &UserScript) -> bool {
