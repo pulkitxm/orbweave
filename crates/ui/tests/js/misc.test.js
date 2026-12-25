@@ -5,25 +5,6 @@
   const Fm = globalThis.OrbFormat;
   const S = globalThis.OrbSettingsModel;
 
-  test('motion follows the setting first and the OS for system', () => {
-    eq(Th.motion('system', false), 'full');
-    eq(Th.motion('system', true), 'reduce');
-    eq(Th.motion(undefined, true), 'reduce');
-    eq(Th.motion('full', true), 'full');
-    eq(Th.motion('reduced', false), 'reduce');
-    eq(Th.motion('off', false), 'off');
-    const doc = { documentElement: { dataset: {} } };
-    let setting = 'off';
-    const apply = Th.watchMotion(doc, () => setting);
-    apply();
-    eq(doc.documentElement.dataset.motion, 'off');
-    eq(Th.animates(doc), false);
-    setting = 'full';
-    apply();
-    eq(doc.documentElement.dataset.motion, 'full');
-    eq(Th.animates(doc), true);
-  });
-
   test('swipe fires once per gesture past the threshold', () => {
     const swipe = G.createSwipe({ threshold: 100, idle: 200 });
     eq(swipe.feed(40, 0, 0), 0);
@@ -58,6 +39,25 @@
     eq(Th.themeVars({ color: '#7C6CF2' }), { '--space-color': '#7c6cf2' });
     eq(Th.themeVars(null)['--space-color'], '#7c6cf2');
     eq(Th.themeVars({ color: 'url(x)' })['--space-color'], '#7c6cf2');
+  });
+
+  test('motion follows the setting first and the OS for system', () => {
+    eq(Th.motion('system', false), 'full');
+    eq(Th.motion('system', true), 'reduce');
+    eq(Th.motion(undefined, true), 'reduce');
+    eq(Th.motion('full', true), 'full');
+    eq(Th.motion('reduced', false), 'reduce');
+    eq(Th.motion('off', false), 'off');
+    const doc = { documentElement: { dataset: {} } };
+    let setting = 'off';
+    const apply = Th.watchMotion(doc, () => setting);
+    apply();
+    eq(doc.documentElement.dataset.motion, 'off');
+    eq(Th.animates(doc), false);
+    setting = 'full';
+    apply();
+    eq(doc.documentElement.dataset.motion, 'full');
+    eq(Th.animates(doc), true);
   });
 
   test('url display helpers', () => {
