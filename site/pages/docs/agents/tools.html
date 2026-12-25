@@ -314,7 +314,7 @@ description: Every orbweave agent tool grouped by area, with parameters, return 
 </tbody>
 </table>
 <ul>
-<li>Cookie values in user Spaces are session credentials. By default agents see names and metadata only. Reading values needs an explicit grant, which is off for non-ephemeral Spaces and always audited.</li>
+<li>Cookie values in user Spaces are session credentials. By default agents see names and metadata only. Reading values needs an explicit grant, which is off for non-ephemeral Spaces and always audited. A <code>session_fork</code> copy keeps the grant of the Space it came from, and <code>storage_state_export</code> needs the same grant because the file holds the values.</li>
 <li>localStorage and sessionStorage are read through an agent tab of the origin.</li>
 </ul>
 

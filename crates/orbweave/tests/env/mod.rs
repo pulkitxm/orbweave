@@ -18,6 +18,7 @@ pub struct Fixture {
     server: Server,
     pub status_hits: Arc<AtomicU32>,
     pub blocked_hits: Arc<AtomicU32>,
+    pub locked_hits: Arc<AtomicU32>,
 }
 
 fn html(title: &str, body: &str) -> Response {
@@ -81,9 +82,15 @@ impl Fixture {
     pub fn start() -> Fixture {
         let status_hits = Arc::new(AtomicU32::new(0));
         let blocked_hits = Arc::new(AtomicU32::new(0));
+        let locked_hits = Arc::new(AtomicU32::new(0));
         let status = status_hits.clone();
         let blocked = blocked_hits.clone();
+        let locked = locked_hits.clone();
         let router = Router::new()
+            .get("/locked", move |_req: Request, ex: &mut Exchange<'_>| {
+                locked.fetch_add(1, Ordering::SeqCst);
+                ex.respond(html("Locked", "<h1>Locked</h1><script>fetch('/api/items/9');</script>"))
+            })
             .get("/", |_req: Request, ex: &mut Exchange<'_>| ex.respond(html("Env home", "<h1>Env home</h1>")))
             .get("/app", |_req: Request, ex: &mut Exchange<'_>| ex.respond(html("Env app", APP)))
             .get("/idb", |_req: Request, ex: &mut Exchange<'_>| ex.respond(html("idb loading", IDB)))
@@ -135,7 +142,7 @@ impl Fixture {
             Ok(server) => server,
             Err(error) => panic!("the env fixture server did not start: {error}"),
         };
-        Fixture { server, status_hits, blocked_hits }
+        Fixture { server, status_hits, blocked_hits, locked_hits }
     }
 
     pub fn url(&self, path: &str) -> String {
@@ -156,12 +163,21 @@ impl Env {
     }
 
     pub fn launch_with(args: &[&str]) -> Env {
+        Env::launch_seeded(None, args)
+    }
+
+    pub fn launch_seeded(state: Option<&orbweave_core::State>, args: &[&str]) -> Env {
         let guard = LAUNCHES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let data = TempDir::new("env");
         let downloads = TempDir::new("env-downloads");
         let settings = json!({ "agents": { "confirm_sensitive": false } });
         if let Err(error) = std::fs::write(data.path().join("settings.json"), settings.to_string()) {
             panic!("cannot seed settings: {error}");
+        }
+        if let Some(state) = state
+            && let Err(error) = orbweave_core::store::Store::new(data.path()).save_state(state)
+        {
+            panic!("cannot seed state: {error}");
         }
         let child = command(data.path())
             .env("ORBWEAVE_DOWNLOADS_DIR", downloads.path())

@@ -179,7 +179,10 @@ fn blocking_rules_and_emulation_change_what_the_page_sees() {
     env.page_text_until(&tab, "#probe", &format!("de-DE | Europe/Berlin | reduce | {scheme}"));
     let printed = env.json(&["emulate", "--media", "print", "--no-javascript", "--tab", &tab]);
     assert!(entries(&printed, "applied").contains(&json!("media")), "{printed}");
-    assert!(entries(&printed, "unsupported").contains(&json!("javascript")), "{printed}");
+    assert!(entries(&printed, "applied").contains(&json!("javascript")), "{printed}");
+    env.page_text_until(&tab, "#probe", "waiting");
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(env.page_text(&tab, "#probe"), "waiting", "page scripts still ran with javascript off");
     env.json(&["emulate", "--reset", "--tab", &tab]);
     env.page_text_until(&tab, "#probe", &baseline);
 
@@ -262,7 +265,40 @@ fn cookies_storage_sessions_and_indexeddb_round_trip() {
     let session = env.json(&["storage", "get", "session", "--tab", &tab]);
     assert_eq!(session["total"], 0);
 
-    let exported = env.json(&["storage", "state", "export", "--origins", &site, "--path", "state.json"]);
+    let refused = env.fails(&["storage", "state", "export", "--origins", &site, "--path", "state.json"]);
+    assert!(refused.stderr.starts_with("denied_by_policy: "), "{}", refused.stderr);
+    let escaped = env.fails(&["har", "export", "--path", "../outside.har"]);
+    assert!(escaped.stderr.starts_with("denied_by_policy: "), "{}", escaped.stderr);
+
+    let space = space_of(&env, &cookie_tab);
+    let forked = env.json(&["session", "fork", &space, "--origins", &site, "--name", "Forked"]);
+    let fork = forked["space"].as_str().unwrap_or_default().to_owned();
+    assert_ne!(fork, space);
+    assert!(forked["cookies"].as_u64().unwrap_or(0) >= 2, "{forked}");
+    assert_eq!(forked["origins"], 1, "{forked}");
+    let fork_names = env.json(&["cookies", "get", "--url", &site, "--space", &fork]);
+    assert!(entries(&fork_names, "cookies").iter().any(|cookie| cookie["name"] == "sid" && cookie.get("value").is_none()), "{fork_names}");
+    let fork_values = env.fails(&["cookies", "get", "--url", &site, "--values", "--space", &fork]);
+    assert!(
+        fork_values.stderr.starts_with("denied_by_policy: "),
+        "a fork must not reveal the values its source hides: {}",
+        fork_values.stderr
+    );
+    let fork_storage = env.json(&["storage", "get", "local", "--origin", &site, "--space", &fork]);
+    assert_eq!(fork_storage["entries"]["seed"], "1", "{fork_storage}");
+
+    let host = site.trim_start_matches("http://").split(':').next().unwrap_or_default().to_owned();
+    let seeded_state = json!({
+        "cookies": [{ "name": "sid", "value": "abc123", "domain": host, "path": "/", "expires": -1, "httpOnly": true, "secure": false, "sameSite": "Lax" }],
+        "origins": [{ "origin": site, "localStorage": [{ "name": "seed", "value": "1" }] }],
+    });
+    std::fs::create_dir_all(env.agent_folder()).expect("agent folder");
+    std::fs::write(env.agent_folder().join("seed.json"), seeded_state.to_string()).expect("seed state");
+    let imported = env.json(&["storage", "state", "import", "--path", "seed.json"]);
+    assert_eq!(imported["cookies"], 1, "{imported}");
+    let scratch = imported["space"].as_str().unwrap_or_default().to_owned();
+    assert_ne!(scratch, space);
+    let exported = env.json(&["storage", "state", "export", "--space", &scratch, "--origins", &site, "--path", "state.json"]);
     let path = exported["path"].as_str().unwrap_or_default().to_owned();
     let state: Value = serde_json::from_slice(&std::fs::read(&path).expect("state file")).expect("state json");
     assert!(entries(&state, "cookies").iter().any(|cookie| cookie["name"] == "sid" && cookie["value"] == "abc123"), "{state}");
@@ -272,24 +308,13 @@ fn cookies_storage_sessions_and_indexeddb_round_trip() {
     );
     use std::os::unix::fs::PermissionsExt;
     assert_eq!(std::fs::metadata(&path).expect("state meta").permissions().mode() & 0o777, 0o600);
-
-    let space = space_of(&env, &cookie_tab);
-    let forked = env.json(&["session", "fork", &space, "--origins", &site, "--name", "Forked"]);
-    let fork = forked["space"].as_str().unwrap_or_default().to_owned();
-    assert_ne!(fork, space);
-    assert!(forked["cookies"].as_u64().unwrap_or(0) >= 2, "{forked}");
-    assert_eq!(forked["origins"], 1, "{forked}");
-    let fork_cookies = env.json(&["cookies", "get", "--url", &site, "--values", "--space", &fork]);
+    let copy = env.json(&["session", "fork", &scratch, "--origins", &site, "--name", "Copy"]);
+    let copy_space = copy["space"].as_str().unwrap_or_default().to_owned();
+    let copy_cookies = env.json(&["cookies", "get", "--url", &site, "--values", "--space", &copy_space]);
     assert!(
-        entries(&fork_cookies, "cookies").iter().any(|cookie| cookie["name"] == "sid" && cookie["value"] == "abc123"),
-        "{fork_cookies}"
+        entries(&copy_cookies, "cookies").iter().any(|cookie| cookie["name"] == "sid" && cookie["value"] == "abc123"),
+        "{copy_cookies}"
     );
-    let fork_storage = env.json(&["storage", "get", "local", "--origin", &site, "--space", &fork]);
-    assert_eq!(fork_storage["entries"]["seed"], "1", "{fork_storage}");
-
-    let imported = env.json(&["storage", "state", "import", "--path", "state.json"]);
-    assert!(imported["cookies"].as_u64().unwrap_or(0) >= 2, "{imported}");
-    assert_ne!(imported["space"], json!(space));
 
     let deleted = env.json(&["cookies", "delete", "--url", &site, "--names", "sid"]);
     assert_eq!(deleted["count"], 1, "{deleted}");
@@ -530,4 +555,45 @@ fn env_tools_answer_over_mcp() {
     }
     assert!(replies[2]["result"]["structuredContent"]["macros"].is_array(), "{}", replies[2]);
     assert!(replies[3]["result"]["structuredContent"]["watchers"].is_array(), "{}", replies[3]);
+}
+
+#[test]
+fn agent_access_bounds_env_tools_to_their_space() {
+    use orbweave_core::{AgentAccess, Section, State, Tab};
+    let fixture = Fixture::start();
+    let mut state = State::default();
+    let main = state.active().id.clone();
+    let locked = state.add_space("Locked", "lock");
+    let tab = state.open_tab(&locked, Tab::new(fixture.url("/locked")), Section::Today, None, None).expect("seeded tab");
+    if let Some(space) = state.space_mut(&locked) {
+        space.policy.agent_access = Some(AgentAccess::Off);
+        space.active_tab = Some(tab);
+    }
+    state.active_space = locked.clone();
+    let env = Env::launch_seeded(Some(&state), &[]);
+    env.until("the locked tab to load", Duration::from_secs(20), || {
+        (fixture.locked_hits.load(std::sync::atomic::Ordering::SeqCst) > 0).then_some(json!(true))
+    });
+    std::thread::sleep(Duration::from_millis(1500));
+    let mine = env.json(&["tab", "open", &fixture.url("/"), "--space", &main])["tab"].as_str().unwrap_or_default().to_owned();
+    assert_ne!(mine, "t1");
+
+    let direct = env.fails(&["network", "log", "--tab", "t1"]);
+    assert!(direct.stderr.starts_with("denied_by_policy: "), "{}", direct.stderr);
+    let everything = env.json(&["network", "log", "--tab", &mine, "--all", "--limit", "1000"]);
+    assert!(!entries(&everything, "entries").iter().any(|entry| entry["tab"] == "t1"), "the off Space leaked: {everything}");
+    let first = env.fails(&["network", "get", "r1"]);
+    assert!(first.stderr.starts_with("not_found: ") || first.stderr.starts_with("denied_by_policy: "), "{}", first.stderr);
+    let discovered = env.json(&["api", "discover", "--tab", &mine, "--all"]);
+    assert!(
+        !entries(&discovered, "endpoints").iter().any(|endpoint| endpoint["example"].as_str().unwrap_or_default().contains("/9")),
+        "{discovered}"
+    );
+
+    let capture = env.fails(&["network", "capture", "--tab", "t1", "--space", &main, "--bodies"]);
+    assert!(capture.stderr.starts_with("denied_by_policy: "), "{}", capture.stderr);
+    let record = env.fails(&["record", "start", "--tabs", "t1", "--tab", &mine]);
+    assert!(record.stderr.starts_with("denied_by_policy: "), "{}", record.stderr);
+    let watch = env.fails(&["watch", "create", "--tab", "t1", "--space", &main, "--text", "Locked"]);
+    assert!(watch.stderr.starts_with("denied_by_policy: "), "{}", watch.stderr);
 }
