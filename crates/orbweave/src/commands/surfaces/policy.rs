@@ -201,6 +201,9 @@ pub fn check(browser: &mut Browser, spec: &CommandSpec, args: &Value, caller: &C
     if spec.permission == Permission::Admin {
         return decide(spec.permission, AgentAccess::Full);
     }
+    if let Some(error) = crate::commands::data::settings::agent_refusal(spec.id, args) {
+        return Err(error);
+    }
     if browser.agents.is_stopped(&agent.id) {
         return Err(stopped());
     }
