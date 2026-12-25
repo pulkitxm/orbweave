@@ -234,7 +234,7 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | surfaces | 30 |
 | page | 74 |
 | env | 41 |
-| total | 266 |
+| total | 269 |
 
 ### browse (83 commands)
 
