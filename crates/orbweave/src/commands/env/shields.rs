@@ -3,8 +3,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use orbweave_core::filters;
+use orbweave_core::settings::Settings;
 use orbweave_core::settings_browse::FilterList;
-use orbweave_platform::App;
+use orbweave_platform::{App, UserScript, World};
 use orbweave_registry::{Effects, Example, Field, Permission, Shape};
 use serde_json::{Value, json};
 
@@ -15,6 +16,7 @@ use crate::command::{Command, Ctx};
 use crate::commands::browse::zoom::site_key;
 use crate::error::{CommandError, ErrorCode};
 
+pub const DOWNLOADS_ENV: &str = "ORBWEAVE_FILTER_DOWNLOADS";
 const FOLDER: &str = "filters";
 const MAX_LIST_BYTES: u64 = 16 * 1024 * 1024;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(60);
@@ -141,6 +143,10 @@ fn download(dir: &Path, list: &FilterList) -> Result<(), String> {
     std::fs::rename(&partial, &path).map_err(|error| error.to_string())
 }
 
+fn downloads_allowed() -> bool {
+    std::env::var(DOWNLOADS_ENV).map_or(true, |value| value != "off")
+}
+
 fn stale(dir: &Path, lists: &[FilterList], hours: u32) -> bool {
     let now = orbweave_core::now_ms();
     lists
@@ -149,13 +155,27 @@ fn stale(dir: &Path, lists: &[FilterList], hours: u32) -> bool {
         .any(|list| modified_ms(&list_path(dir, &list.name)).is_none_or(|at| now - at > i64::from(hours.max(1)) * HOUR_MS))
 }
 
+const GLOBAL_PRIVACY_CONTROL: &str = "(() => { try { Object.defineProperty(Navigator.prototype, \"globalPrivacyControl\", { get() { return true; }, configurable: true, enumerable: true }); } catch (_) {} })();";
+
+pub fn page_scripts(settings: &Settings) -> Vec<UserScript> {
+    if !settings.privacy.global_privacy_control {
+        return Vec::new();
+    }
+    vec![UserScript { source: GLOBAL_PRIVACY_CONTROL.into(), world: World::Page, all_frames: true }]
+}
+
+pub fn apply_privacy(browser: &Browser) {
+    orbweave_platform::set_link_cleaning(browser.settings.privacy.clean_links);
+}
+
 pub fn on_start(browser: &mut Browser, app: &mut App) {
+    apply_privacy(browser);
     if !browser.settings.privacy.block_trackers {
         return;
     }
     let dir = folder(browser);
     let lists = browser.settings.privacy.filter_lists.clone();
-    let refresh = stale(&dir, &lists, browser.settings.privacy.filter_update_hours);
+    let refresh = downloads_allowed() && stale(&dir, &lists, browser.settings.privacy.filter_update_hours);
     load(browser, app, refresh);
 }
 
@@ -224,7 +244,7 @@ pub fn refresh_all(browser: &mut Browser, app: &mut App) {
 }
 
 pub fn update(browser: &mut Browser, _app: &mut App) {
-    if browser.env.shields.updating {
+    if browser.env.shields.updating || !downloads_allowed() {
         return;
     }
     browser.env.shields.updating = true;

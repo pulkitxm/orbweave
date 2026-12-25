@@ -527,3 +527,22 @@ fn shields_block_filter_list_matches_until_the_site_is_allowed() {
     assert_eq!(probe("getComputedStyle(document.querySelector('.sponsor-box')).display"), json!("block"));
     assert_eq!(session.ok("shields.status", json!({ "tab": tab }))["sitesOff"], json!([site["site"].clone()]));
 }
+
+#[test]
+fn links_lose_tracking_parameters_and_pages_see_global_privacy_control() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let tab = session.open(&pages.url("/shielded?id=7&utm_source=mail&fbclid=abc#top"));
+    let probe = |js: &str| session.ok("evaluate", json!({ "tab": tab, "js": js }))["value"].clone();
+    let clean = pages.url("/shielded?id=7#top");
+    eventually("the cleaned address", || (probe("location.href") == json!(clean)).then_some(true));
+    let page = |js: &str| session.ok("evaluate", json!({ "tab": tab, "js": js, "world": "page" }))["value"].clone();
+    assert_eq!(page("navigator.globalPrivacyControl === true"), json!(true));
+
+    session.ok("settings.set", json!({ "key": "privacy.clean_links", "value": false }));
+    session.ok("settings.set", json!({ "key": "privacy.global_privacy_control", "value": false }));
+    let tracked = pages.url("/shielded?utm_campaign=spring");
+    session.ok("navigate", json!({ "tab": tab, "url": tracked }));
+    eventually("the untouched address", || (probe("location.href") == json!(tracked)).then_some(true));
+    assert_eq!(page("navigator.globalPrivacyControl === true"), json!(false));
+}

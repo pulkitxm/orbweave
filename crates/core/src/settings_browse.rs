@@ -108,7 +108,8 @@ impl Default for Appearance {
 pub struct Privacy {
     pub https_upgrade: bool,
     pub block_trackers: bool,
-    pub send_do_not_track: bool,
+    pub global_privacy_control: bool,
+    pub clean_links: bool,
     pub record_history: bool,
     pub clear_history_on_exit: bool,
     pub filter_lists: Vec<FilterList>,
@@ -141,7 +142,8 @@ impl Default for Privacy {
         Self {
             https_upgrade: true,
             block_trackers: true,
-            send_do_not_track: false,
+            global_privacy_control: true,
+            clean_links: true,
             record_history: true,
             clear_history_on_exit: false,
             filter_lists: default_filter_lists(),

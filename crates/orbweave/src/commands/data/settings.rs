@@ -203,7 +203,9 @@ fn applied(ctx: &mut Ctx<'_>, settings: Settings) {
     let (old, new) = (&ctx.browser.settings.privacy, &settings.privacy);
     let shields_changed = old.block_trackers != new.block_trackers || old.filter_lists != new.filter_lists;
     let shields_scope = shields_changed || old.cosmetic_filtering != new.cosmetic_filtering || old.shields_off != new.shields_off;
+    let signal_changed = old.global_privacy_control != new.global_privacy_control;
     ctx.browser.settings = settings;
+    crate::commands::env::shields::apply_privacy(ctx.browser);
     if backup_changed {
         super::schedule::reschedule(ctx.browser);
     }
@@ -212,6 +214,11 @@ fn applied(ctx: &mut Ctx<'_>, settings: Settings) {
     }
     if shields_scope {
         crate::commands::env::shields::refresh_all(ctx.browser, ctx.app);
+    }
+    if signal_changed {
+        for tab in ctx.browser.tabs.live_ids() {
+            crate::commands::env::push_config(ctx.browser, ctx.app, &tab);
+        }
     }
     ctx.browser.changed();
 }
