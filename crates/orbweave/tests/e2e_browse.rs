@@ -408,6 +408,21 @@ fn a_dialog_that_holds_up_a_load_ends_the_wait() {
 }
 
 #[test]
+fn navigate_never_reports_the_page_it_is_leaving() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let tab = session.open(&pages.url("/page/start"));
+    for round in 0..40u64 {
+        session.ok("navigate", json!({ "tab": tab, "url": pages.url(&format!("/page/left{round}")), "waitUntil": "none" }));
+        std::thread::sleep(Duration::from_millis(round * 2));
+        let target = pages.url(&format!("/page/kept{round}"));
+        let moved = session.ok("navigate", json!({ "tab": tab, "url": target, "snapshot": false }));
+        let seen = session.ok("evaluate", json!({ "tab": tab, "js": "location.href + ' ' + document.readyState" }));
+        assert_eq!(seen["value"], json!(format!("{target} complete")), "round {round}: {moved}");
+    }
+}
+
+#[test]
 fn boosts_follow_their_switch_across_reloads() {
     let pages = Pages::start();
     let session = Session::launch();

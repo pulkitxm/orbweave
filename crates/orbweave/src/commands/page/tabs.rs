@@ -542,7 +542,7 @@ fn navigate_tab(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
             app.load_url(live.webview, &url);
         }
         if let Some(entry) = browser.tabs.live_mut(&live.tab) {
-            entry.loading = true;
+            entry.begin_load();
         }
         let tab = live.tab.clone();
         let target = live.tab.clone();
