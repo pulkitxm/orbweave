@@ -208,6 +208,7 @@ impl Browser {
             Some(path) => (Content::Chrome { path: format!("{path}{}", url.find('#').map_or("", |at| &url[at..])) }, Vec::new()),
             None => (Content::Url(url), env::tab_scripts(self, tab)),
         };
+        let session = browse::lifecycle::take_session(self, tab);
         let webview = app.create_webview(WebViewOptions {
             parent,
             frame,
@@ -217,10 +218,8 @@ impl Browser {
             transparent: false,
             agent: matches!(parent, Parent::Host(_)),
             user_agent: self.settings.general.user_agent.clone(),
+            session,
         });
-        if let Some(session) = browse::lifecycle::take_session(self, tab) {
-            app.restore_session_state(webview, &session);
-        }
         if muted {
             app.set_muted(webview, true);
         }

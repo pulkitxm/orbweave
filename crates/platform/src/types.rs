@@ -61,6 +61,7 @@ pub struct WebViewOptions {
     pub transparent: bool,
     pub agent: bool,
     pub user_agent: Option<String>,
+    pub session: Option<Vec<u8>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

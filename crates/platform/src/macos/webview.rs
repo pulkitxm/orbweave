@@ -140,7 +140,7 @@ pub(crate) fn build(build: Build<'_>) -> (WebViewEntry, bool) {
     build.parent_view.addSubview(&view);
     let entry =
         WebViewEntry { view, parent: options.parent, controller, _navigation: navigation, _ui: ui, observer, chrome, audible: false };
-    let loaded = load_content(&entry.view, &options.content);
+    let loaded = options.session.is_some() || load_content(&entry.view, &options.content);
     (entry, loaded)
 }
 

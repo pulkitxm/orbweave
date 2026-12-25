@@ -236,6 +236,11 @@ impl App {
         if !loaded && let Content::Url(url) = &options.content {
             runtime::emit(Event::LoadFailed { webview: id, url: url.clone(), error: "invalid URL".to_string() });
         }
+        if let Some(state) = &options.session
+            && !session::restore(&entry.view, state)
+        {
+            webview::load_content(&entry.view, &options.content);
+        }
         let needs_polling = !entry.chrome && !supports_audio_state(&entry.view);
         self.webviews.insert(id, entry);
         if needs_polling {
