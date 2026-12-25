@@ -113,6 +113,7 @@ pub fn defaults() -> Vec<Binding> {
             (Some("Cmd+Shift+R"), Some("Ctrl+Shift+R")),
         ),
         bind("tab.stop", "tab.stop", none(), "Stop loading", "navigation", "View", (Some("Cmd+."), Some("Esc"))),
+        bind("tab.reader", "tab.reader", none(), "Reader view", "find", "View", (Some("Cmd+Opt+R"), Some("Ctrl+Alt+R"))),
         bind("tab.view.source", "tab.view.source", none(), "View source", "devtools", "View", (Some("Cmd+Opt+U"), Some("Ctrl+U"))),
         bind("devtools.open", "devtools.open", none(), "Developer tools", "devtools", "View", (Some("Cmd+Opt+I"), Some("Ctrl+Shift+I"))),
         bind("devtools.console", "devtools.console", none(), "Console", "devtools", "View", (Some("Cmd+Opt+J"), Some("Ctrl+Shift+J"))),
