@@ -806,6 +806,16 @@ pub fn scratch_dir(label: &str) -> PathBuf {
     orbweave_sys::paths::data_dir().join("staging").join(format!("{label}-{:016x}", orbweave_sys::random_u64()))
 }
 
+pub fn no_backups(destination: &dyn Destination) -> CommandError {
+    let others = destination.list_all().map(|all| all.len()).unwrap_or(0);
+    let place = destination.describe();
+    if others == 0 {
+        return CommandError::not_found(format!("no backups in {place}")).with_hint("backup_run");
+    }
+    CommandError::not_found(format!("no backups from this device in {place}"))
+        .with_hint(format!("backup_list --all-devices shows {others} from other devices; restore one by name"))
+}
+
 pub fn fetch(destination: &dyn Destination, bundle: &str) -> Result<Fetched, Failure> {
     let path = Path::new(bundle);
     if path.is_absolute() {
@@ -816,13 +826,7 @@ pub fn fetch(destination: &dyn Destination, bundle: &str) -> Result<Fetched, Fai
         return Ok(Fetched { path: path.to_path_buf(), scratch: None, name });
     }
     let name = if bundle == "latest" {
-        destination
-            .latest()
-            .map_err(|e| backup_failure(&e))?
-            .ok_or_else(|| {
-                Failure::Command(CommandError::not_found(format!("no backups in {}", destination.describe())).with_hint("backup_run"))
-            })?
-            .name
+        destination.latest().map_err(|e| backup_failure(&e))?.ok_or_else(|| Failure::Command(no_backups(destination)))?.name
     } else {
         bundle.to_owned()
     };
@@ -1549,6 +1553,40 @@ mod tests {
     use orbweave_core::BackupTarget;
 
     use super::*;
+
+    struct Shared(Vec<(String, orbweave_backup::targets::RemoteBundle)>);
+
+    impl Destination for Shared {
+        fn describe(&self) -> String {
+            "folder:/shared".into()
+        }
+        fn upload(&self, _bundle: &Path) -> orbweave_backup::Result<String> {
+            unreachable!()
+        }
+        fn list(&self) -> orbweave_backup::Result<Vec<orbweave_backup::targets::RemoteBundle>> {
+            Ok(Vec::new())
+        }
+        fn download(&self, _name: &str, _into: &Path) -> orbweave_backup::Result<PathBuf> {
+            unreachable!()
+        }
+        fn remove(&self, _name: &str) -> orbweave_backup::Result<()> {
+            unreachable!()
+        }
+        fn list_all(&self) -> orbweave_backup::Result<Vec<(String, orbweave_backup::targets::RemoteBundle)>> {
+            Ok(self.0.clone())
+        }
+    }
+
+    #[test]
+    fn latest_points_at_other_devices_when_only_they_have_backups() {
+        let empty = no_backups(&Shared(Vec::new()));
+        assert_eq!(empty.message, "no backups in folder:/shared");
+        assert_eq!(empty.hint, "backup_run");
+        let bundle = orbweave_backup::targets::RemoteBundle { name: "orbweave-x.owbk".into(), created_ms: 1, size: None };
+        let error = no_backups(&Shared(vec![("laptop".into(), bundle)]));
+        assert!(error.message.contains("from this device"), "{}", error.message);
+        assert!(error.hint.contains("--all-devices") && error.hint.contains('1'), "{}", error.hint);
+    }
 
     #[test]
     fn targets_resolve_by_id_kind_or_spec() {
