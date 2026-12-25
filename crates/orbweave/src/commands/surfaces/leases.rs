@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use super::{agent_of, int, text};
 use crate::browser::Browser;
-use crate::browser::agents::{DEFAULT_LEASE_MS, LeaseMode};
+use crate::browser::agents::{Agents, DEFAULT_LEASE_MS, LeaseMode};
 use crate::command::{Command, Ctx, Responder};
 use crate::error::{CommandError, ErrorCode};
 
@@ -170,11 +170,7 @@ fn transfer(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let to = text(&args, "toAgent").unwrap_or_default().trim().to_owned();
     let result = calling_agent(ctx).and_then(|agent| {
         let owner = owner_of(ctx.browser, &tab)?;
-        let holds_write = ctx.browser.agents.leases.iter().any(|l| l.tab == tab && l.agent == agent && l.mode == LeaseMode::Write);
-        if owner.as_deref() != Some(agent.as_str()) && !holds_write {
-            return Err(CommandError::new(ErrorCode::LeaseConflict, format!("{tab} is not yours to transfer"))
-                .with_hint(format!("tab_claim {tab} first")));
-        }
+        transferable(&ctx.browser.agents, &tab, &agent, owner.as_deref(), &to)?;
         let from = owner.unwrap_or_else(|| agent.clone());
         ctx.browser.agents.transfer(&tab, &from, &to);
         if let Some(entry) = ctx.browser.state.find_tab_mut(&tab) {
@@ -191,8 +187,25 @@ fn transfer(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     }
 }
 
+pub fn transferable(agents: &Agents, tab: &str, agent: &str, owner: Option<&str>, to: &str) -> Result<(), CommandError> {
+    let Some(owner) = owner else {
+        return Err(CommandError::denied(format!("{tab} is the user's tab; only agent tabs can be transferred"))
+            .with_hint("ask the user to hand the tab over"));
+    };
+    let holds_write = agents.leases.iter().any(|l| l.tab == tab && l.agent == agent && l.mode == LeaseMode::Write);
+    if owner != agent && !holds_write {
+        return Err(CommandError::new(ErrorCode::LeaseConflict, format!("{tab} is not yours to transfer"))
+            .with_hint(format!("tab_claim {tab} first")));
+    }
+    if agents.record(to).is_none() {
+        return Err(CommandError::not_found(format!("no agent {to}")).with_hint("agents_list"));
+    }
+    Ok(())
+}
+
 pub fn sweep(browser: &mut Browser, _app: &mut App) {
     super::track_tabs(browser);
+    super::refresh_hidden(browser);
     let expired = browser.agents.expire(orbweave_sys::now_ms());
     for lease in &expired {
         browser.events.emit("lease_expired", json!({ "lease": lease.id, "tab": lease.tab, "agent": lease.agent }));
@@ -205,4 +218,23 @@ pub fn sweep(browser: &mut Browser, _app: &mut App) {
 
 pub fn commands() -> Vec<Command> {
     vec![tab_claim(), tab_release(), tab_transfer()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_agent_tabs_move_and_only_to_known_agents() {
+        let mut agents = Agents::default();
+        agents.touch("codex", "cli", "tab.open", 0);
+        agents.touch("claude", "cli", "tab.open", 0);
+        assert_eq!(transferable(&agents, "t1", "codex", None, "claude").unwrap_err().code, ErrorCode::DeniedByPolicy);
+        assert!(transferable(&agents, "t1", "codex", Some("codex"), "claude").is_ok());
+        assert_eq!(transferable(&agents, "t1", "codex", Some("codex"), "nobody").unwrap_err().code, ErrorCode::NotFound);
+        assert_eq!(transferable(&agents, "t1", "claude", Some("codex"), "claude").unwrap_err().code, ErrorCode::LeaseConflict);
+        agents.release("t1", "codex", Some("codex"));
+        agents.claim("t1", "claude", Some("codex"), LeaseMode::Write, 1000, 0).unwrap();
+        assert!(transferable(&agents, "t1", "claude", Some("codex"), "codex").is_ok());
+    }
 }

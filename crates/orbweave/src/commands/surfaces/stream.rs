@@ -7,14 +7,19 @@ use serde_json::{Value, json};
 use super::{compact, int, strings, text};
 use crate::browser::Browser;
 use crate::browser::events::{BrowserEvent, EventFilter};
-use crate::command::{Command, Ctx, Responder};
+use crate::command::{Caller, Command, Ctx, Responder};
+use crate::error::{CommandError, ErrorCode};
 
 pub const WAIT_LIMIT_MS: i64 = 120_000;
 
 fn filter_params() -> Vec<Field> {
     vec![
-        Field::optional("cursor", "Return events after this cursor, such as c41", Shape::string()),
-        Field::optional("types", "Event types to keep, such as load or tab_created; repeat the flag", Shape::array(Shape::string())),
+        Field::optional("since", "Return events after this cursor, such as c41", Shape::string()),
+        Field::optional(
+            "types",
+            "Event types to keep, such as load or tab_created; repeat the flag or pass a comma list",
+            Shape::array(Shape::string()),
+        ),
         Field::optional("tabs", "Tab ids to keep; repeat the flag", Shape::array(Shape::string())),
     ]
 }
@@ -37,8 +42,16 @@ fn events_shape(extra: Vec<Field>) -> Shape {
     Shape::object(fields)
 }
 
-fn filter_of(args: &Value) -> EventFilter {
-    EventFilter { types: strings(args, "types"), tabs: strings(args, "tabs") }
+pub fn filter_for(browser: &Browser, caller: &Caller, types: Vec<String>, tabs: Vec<String>) -> EventFilter {
+    EventFilter { types, tabs, include_hidden: !caller.is_agent(), hidden_tabs: super::hidden_tabs(browser) }
+}
+
+pub fn listed(args: &Value, key: &str) -> Vec<String> {
+    strings(args, key).iter().flat_map(|item| item.split(',')).map(str::trim).filter(|item| !item.is_empty()).map(str::to_owned).collect()
+}
+
+fn filter_of(ctx: &Ctx<'_>, args: &Value) -> EventFilter {
+    filter_for(ctx.browser, ctx.caller, listed(args, "types"), listed(args, "tabs"))
 }
 
 pub fn event_json(event: &BrowserEvent) -> Value {
@@ -82,8 +95,8 @@ pub fn events_read() -> Command {
         shortcut: None,
         examples: &[Example {
             summary: "Read load events after c10",
-            args: r#"{"cursor":"c10","types":["load"]}"#,
-            cli: "events read --cursor c10 --types load",
+            args: r#"{"since":"c10","types":["load"]}"#,
+            cli: "events read --since c10 --types load",
         }],
     };
     Command::new(spec, read).with_text(event_lines)
@@ -91,7 +104,8 @@ pub fn events_read() -> Command {
 
 fn read(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let limit = int(&args, "limit").unwrap_or(100).max(1) as usize;
-    let (events, cursor) = ctx.browser.events.read(text(&args, "cursor"), &filter_of(&args), limit);
+    let filter = filter_of(ctx, &args);
+    let (events, cursor) = ctx.browser.events.read(text(&args, "since"), &filter, limit);
     responder.ok(json!({ "events": events.iter().map(event_json).collect::<Vec<_>>(), "cursor": cursor }));
 }
 
@@ -124,12 +138,17 @@ pub fn events_wait() -> Command {
 }
 
 fn wait(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
-    let cursor = text(&args, "cursor").map(str::to_owned).unwrap_or_else(|| ctx.browser.events.cursor());
-    let deliver = Box::new(move |events: Vec<BrowserEvent>, cursor: String| {
+    let cursor = text(&args, "since").map(str::to_owned).unwrap_or_else(|| ctx.browser.events.cursor());
+    let deliver = Box::new(move |found: Option<(Vec<BrowserEvent>, String)>| {
+        let Some((events, cursor)) = found else {
+            return responder.fail(stopped());
+        };
         let timed_out = events.is_empty();
         responder.ok(json!({ "events": events.iter().map(event_json).collect::<Vec<_>>(), "cursor": cursor, "timed_out": timed_out }));
     });
-    let Some(id) = ctx.browser.events.wait(Some(&cursor), filter_of(&args), deliver) else {
+    let filter = filter_of(ctx, &args);
+    let agent = ctx.caller.agent_id().map(str::to_owned);
+    let Some(id) = ctx.browser.events.wait(Some(&cursor), filter, agent, deliver) else {
         return;
     };
     let timeout = int(&args, "timeout").unwrap_or(30_000).clamp(0, WAIT_LIMIT_MS) as u64;
@@ -138,10 +157,14 @@ fn wait(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         Box::new(move |browser: &mut Browser, _app: &mut App| {
             if let Some(deliver) = browser.events.take_waiter(id) {
                 let cursor = browser.events.cursor();
-                deliver(Vec::new(), cursor);
+                deliver(Some((Vec::new(), cursor)));
             }
         }),
     );
+}
+
+fn stopped() -> CommandError {
+    CommandError::new(ErrorCode::KilledByUser, "the user stopped agents").with_hint("stop and tell the user")
 }
 
 pub fn commands() -> Vec<Command> {
@@ -163,8 +186,16 @@ mod tests {
     }
 
     #[test]
+    fn filters_take_repeated_values_or_comma_lists() {
+        let args = json!({ "types": ["load,navigation", " tab_created "], "tabs": [] });
+        assert_eq!(listed(&args, "types"), vec!["load", "navigation", "tab_created"]);
+        assert!(listed(&args, "tabs").is_empty());
+    }
+
+    #[test]
     fn event_json_drops_empty_fields() {
-        let event = BrowserEvent { cursor: "c1".into(), kind: "load".into(), at_ms: 5, data: json!({ "tab": "t1", "error": null }) };
+        let event =
+            BrowserEvent { cursor: "c1".into(), kind: "load".into(), at_ms: 5, data: json!({ "tab": "t1", "error": null }), hidden: false };
         assert_eq!(event_json(&event), json!({ "cursor": "c1", "kind": "load", "at_ms": 5, "data": { "tab": "t1" } }));
     }
 }

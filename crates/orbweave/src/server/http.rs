@@ -1,6 +1,6 @@
 use std::io;
 use std::sync::Arc;
-use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::Duration;
 
 use orbweave_net::CancelFlag;
@@ -8,14 +8,18 @@ use orbweave_net::endpoint::RunDir;
 use orbweave_net::http::guard::ANY_HOST;
 use orbweave_net::http::{Exchange, Request, Response, Router, Server as HttpServer, ServerConfig, SseEvent};
 use orbweave_net::mcp::{Caller as McpCaller, Server, Transport};
+use orbweave_net::ws::{Message, WsSender};
 use orbweave_platform::App;
 use orbweave_registry::Permission;
 use serde_json::{Value, json};
 
 use super::{Session, Shared, http_principal};
-use crate::browser::{self, events::BrowserEvent};
+use crate::browser::events::{BrowserEvent, EventFilter};
+use crate::browser::{self};
+use crate::command::Caller;
 use crate::commands::surfaces::stream::event_json;
-use crate::error::{ErrorCode, Failure};
+use crate::commands::surfaces::{files, hidden_tabs};
+use crate::error::{CommandError, ErrorCode, Failure};
 use crate::role::LaunchOptions;
 
 pub const AGENT_HEADER: &str = "x-orbweave-agent";
@@ -113,6 +117,9 @@ impl Api {
             }
         };
         let session = self.session(&request);
+        if wants_stream(&request) {
+            return self.run_streaming(session.caller(), spec.id, args, exchange);
+        }
         let cancel = CancelFlag::new();
         let watch = exchange.watch_disconnect(&cancel).ok();
         let outcome = self.shared.call(session.caller(), spec.id, args, &cancel);
@@ -123,26 +130,91 @@ impl Api {
         }
     }
 
-    fn events(&self, request: Request, exchange: &mut Exchange<'_>) -> io::Result<()> {
-        let cursor = request.header("last-event-id").map(str::to_owned).or_else(|| request.query_param("cursor"));
-        let types: Vec<String> = request
-            .query_param("types")
-            .map(|t| t.split(',').map(str::trim).filter(|t| !t.is_empty()).map(str::to_owned).collect())
-            .unwrap_or_default();
-        let tabs: Vec<String> = request
-            .query_param("tabs")
-            .map(|t| t.split(',').map(str::trim).filter(|t| !t.is_empty()).map(str::to_owned).collect())
-            .unwrap_or_default();
-        let filter = crate::browser::events::EventFilter { types, tabs };
-        let (sender, receiver) = channel::<(Vec<BrowserEvent>, std::sync::mpsc::Receiver<BrowserEvent>)>();
+    fn run_streaming(&self, caller: Caller, id: &'static str, args: Value, exchange: &mut Exchange<'_>) -> io::Result<()> {
+        let cancel = CancelFlag::new();
+        let watch = exchange.watch_disconnect(&cancel).ok();
+        let mut stream = exchange.sse(&[])?;
+        stream.event("progress", &json!({ "command": id, "status": "running" }).to_string())?;
+        let (sender, receiver) = channel();
+        let shared = Arc::clone(&self.shared);
+        let running = cancel.clone();
+        let spawned = std::thread::Builder::new().name("http-call".into()).spawn(move || {
+            let _ = sender.send(shared.call(caller, id, args, &running));
+        });
+        if let Err(error) = spawned {
+            let failure = Failure::Internal(format!("cannot run the command: {error}"));
+            stream.event("error", &failure.to_value().to_string())?;
+            return stream.finish().map(drop);
+        }
+        loop {
+            match receiver.recv_timeout(KEEPALIVE) {
+                Ok(outcome) => {
+                    drop(watch);
+                    match outcome {
+                        Ok(value) => stream.event("result", &value.to_string())?,
+                        Err(failure) => stream.event("error", &failure.to_value().to_string())?,
+                    }
+                    return stream.finish().map(drop);
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    if stream.keepalive().is_err() {
+                        cancel.cancel();
+                        return Ok(());
+                    }
+                }
+                Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            }
+        }
+    }
+
+    fn file(&self, request: Request, exchange: &mut Exchange<'_>) -> io::Result<()> {
+        let id = request.param("id").unwrap_or_default().to_owned();
+        let (sender, receiver) = channel();
         self.shared.proxy.send(Box::new(move |app: &mut App| {
             browser::with(app, move |browser, _app| {
-                let backlog = if cursor.is_some() { browser.events.since(cursor.as_deref()) } else { Vec::new() };
-                let _ = sender.send((backlog, browser.events.subscribe()));
+                let _ = sender.send(browser.surfaces.files.path(&id).map(std::path::Path::to_path_buf));
             });
         }));
-        let Ok((backlog, live)) = receiver.recv_timeout(Duration::from_secs(10)) else {
-            return exchange.respond(Response::json(503, &json!({ "usage": "the browser did not answer" })));
+        let missing = || {
+            Response::json(404, &json!({ "error": { "code": "not_found", "message": "no such file", "hint": "use the id from a result" } }))
+        };
+        let Ok(Some(path)) = receiver.recv_timeout(Duration::from_secs(10)) else {
+            return exchange.respond(missing());
+        };
+        match std::fs::read(&path) {
+            Ok(bytes) => exchange.respond(Response::new(200).header("Content-Type", files::content_type(&path)).body(bytes)),
+            Err(_) => exchange.respond(missing()),
+        }
+    }
+
+    fn events(&self, request: Request, exchange: &mut Exchange<'_>) -> io::Result<()> {
+        let cursor = request
+            .header("last-event-id")
+            .map(str::to_owned)
+            .or_else(|| request.query_param("since"))
+            .or_else(|| request.query_param("cursor"));
+        let types = list_param(&request, "types");
+        let tabs = list_param(&request, "tabs");
+        let agent = self.session(&request).caller().agent_id().unwrap_or_default().to_owned();
+        let (sender, receiver) = channel::<Option<(Vec<BrowserEvent>, std::sync::mpsc::Receiver<BrowserEvent>, EventFilter)>>();
+        self.shared.proxy.send(Box::new(move |app: &mut App| {
+            browser::with(app, move |browser, _app| {
+                if browser.agents.is_stopped(&agent) || !browser.settings.agents.enabled {
+                    let _ = sender.send(None);
+                    return;
+                }
+                let filter = EventFilter { types, tabs, include_hidden: false, hidden_tabs: hidden_tabs(browser) };
+                let backlog = if cursor.is_some() { browser.events.since(cursor.as_deref()) } else { Vec::new() };
+                let _ = sender.send(Some((backlog, browser.events.subscribe(), filter)));
+            });
+        }));
+        let (backlog, live, filter) = match receiver.recv_timeout(Duration::from_secs(10)) {
+            Ok(Some(stream)) => stream,
+            Ok(None) => {
+                let error = CommandError::new(ErrorCode::KilledByUser, "the user stopped agents").with_hint("stop and tell the user");
+                return exchange.respond(Response::json(403, &Failure::Command(error).to_value()));
+            }
+            Err(_) => return exchange.respond(Response::json(503, &json!({ "usage": "the browser did not answer" }))),
         };
         let shutdown = exchange.shutdown_signal();
         let mut stream = exchange.sse(&[])?;
@@ -165,11 +237,108 @@ impl Api {
                 return Ok(());
             }
             match live.recv_timeout(KEEPALIVE) {
-                Ok(event) => send(&mut stream, &event)?,
+                Ok(event) => {
+                    send(&mut stream, &event)?;
+                    if event.kind == "kill_switch" {
+                        return Ok(());
+                    }
+                }
                 Err(RecvTimeoutError::Timeout) => stream.keepalive()?,
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
             }
         }
+    }
+
+    fn ws(&self, request: Request, exchange: &mut Exchange<'_>) -> io::Result<()> {
+        let caller = self.session(&request).caller();
+        let mut socket = match orbweave_net::ws::accept(&request, exchange, None) {
+            Ok(socket) => socket,
+            Err(_) => return Ok(()),
+        };
+        let sender = socket.sender();
+        let closed = CancelFlag::new();
+        loop {
+            match socket.recv() {
+                Ok(Message::Text(text)) => {
+                    let api = self.clone();
+                    let (caller, sender, closed) = (caller.clone(), sender.clone(), closed.clone());
+                    let _ = std::thread::Builder::new()
+                        .name("ws-request".into())
+                        .spawn(move || api.ws_request(&caller, &text, &sender, &closed));
+                }
+                Ok(Message::Binary(_)) => {
+                    let _ = sender.send_text(&ws_error(Value::Null, -32700, "send JSON-RPC as text frames", None).to_string());
+                }
+                Ok(Message::Pong(_)) => {}
+                Ok(Message::Close(_)) | Err(_) => {
+                    closed.cancel();
+                    return Ok(());
+                }
+            }
+        }
+    }
+
+    fn ws_request(&self, caller: &Caller, text: &str, sender: &WsSender, closed: &CancelFlag) {
+        let reply = |value: Value| {
+            let _ = sender.send_text(&value.to_string());
+        };
+        let Ok(message) = serde_json::from_str::<Value>(text) else {
+            return reply(ws_error(Value::Null, -32700, "the message is not JSON", None));
+        };
+        let id = message.get("id").cloned();
+        let params = message.get("params").cloned().unwrap_or_else(|| json!({}));
+        let method = message.get("method").and_then(Value::as_str).unwrap_or_default();
+        let Some(id) = id.filter(|id| !id.is_null()) else {
+            return;
+        };
+        match method {
+            WS_INVOKE => {
+                let registry = &self.shared.catalogue.registry;
+                let name = params.get("command").and_then(Value::as_str).unwrap_or_default();
+                let Some(spec) = registry.get(name).or_else(|| registry.by_tool_name(name)).filter(|spec| spec.surfaces.http) else {
+                    return reply(ws_error(id, -32601, &format!("unknown command {name}"), None));
+                };
+                let args = params.get("params").cloned().unwrap_or_else(|| json!({}));
+                match self.shared.call(caller.clone(), spec.id, args, closed) {
+                    Ok(value) => reply(json!({ "jsonrpc": "2.0", "id": id, "result": value })),
+                    Err(Failure::Usage(message)) => reply(ws_error(id, -32602, &message, None)),
+                    Err(failure) => reply(ws_error(id, -32000, &failure.line(), Some(failure.to_value()))),
+                }
+            }
+            WS_SUBSCRIBE => {
+                let types = strings_of(&params, "types");
+                let tabs = strings_of(&params, "tabs");
+                match self.subscribe(caller, types, tabs) {
+                    Some((live, filter, cursor)) => {
+                        reply(json!({ "jsonrpc": "2.0", "id": id, "result": { "subscribed": true, "cursor": cursor } }));
+                        forward_events(&live, &filter, sender, closed);
+                    }
+                    None => {
+                        let error =
+                            CommandError::new(ErrorCode::KilledByUser, "the user stopped agents").with_hint("stop and tell the user");
+                        let failure = Failure::Command(error);
+                        reply(ws_error(id, -32000, &failure.line(), Some(failure.to_value())));
+                    }
+                }
+            }
+            other => reply(ws_error(id, -32601, &format!("unknown method {other}"), None)),
+        }
+    }
+
+    fn subscribe(&self, caller: &Caller, types: Vec<String>, tabs: Vec<String>) -> Option<(Receiver<BrowserEvent>, EventFilter, String)> {
+        let agent = caller.agent_id().unwrap_or_default().to_owned();
+        let (sender, receiver) = channel();
+        self.shared.proxy.send(Box::new(move |app: &mut App| {
+            browser::with(app, move |browser, _app| {
+                if browser.agents.is_stopped(&agent) || !browser.settings.agents.enabled {
+                    let _ = sender.send(None);
+                    return;
+                }
+                let filter = EventFilter { types, tabs, include_hidden: false, hidden_tabs: hidden_tabs(browser) };
+                let _ = sender.send(Some((browser.events.subscribe(), filter, browser.events.cursor())));
+            });
+        }));
+        receiver.recv_timeout(Duration::from_secs(10)).ok().flatten()
     }
 
     fn mcp(&self, request: Request, exchange: &mut Exchange<'_>) -> io::Result<()> {
@@ -181,9 +350,70 @@ impl Api {
     }
 }
 
+pub fn wants_stream(request: &Request) -> bool {
+    request.header("accept").is_some_and(|accept| accept.split(',').any(|kind| kind.trim().starts_with("text/event-stream")))
+}
+
+pub const WS_INVOKE: &str = "orbweave/invoke";
+pub const WS_SUBSCRIBE: &str = "events/subscribe";
+pub const WS_EVENT: &str = "orbweave/event";
+
+fn ws_error(id: Value, code: i64, message: &str, data: Option<Value>) -> Value {
+    let mut error = json!({ "code": code, "message": message });
+    if let Some(data) = data.and_then(|data| data.get("error").cloned()) {
+        error["data"] = data;
+    }
+    json!({ "jsonrpc": "2.0", "id": id, "error": error })
+}
+
+fn strings_of(params: &Value, key: &str) -> Vec<String> {
+    params
+        .get(key)
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
+pub fn ws_event(event: &BrowserEvent) -> Value {
+    let mut params = serde_json::Map::new();
+    params.insert("type".into(), Value::String(event.kind.clone()));
+    params.insert("cursor".into(), Value::String(event.cursor.clone()));
+    if let Value::Object(data) = crate::commands::surfaces::compact(event.data.clone()) {
+        for (key, value) in data {
+            params.entry(key).or_insert(value);
+        }
+    }
+    json!({ "jsonrpc": "2.0", "method": WS_EVENT, "params": params })
+}
+
+fn forward_events(live: &Receiver<BrowserEvent>, filter: &EventFilter, sender: &WsSender, closed: &CancelFlag) {
+    while !closed.is_cancelled() {
+        match live.recv_timeout(Duration::from_millis(500)) {
+            Ok(event) => {
+                if filter.matches(&event) && sender.send_text(&ws_event(&event).to_string()).is_err() {
+                    return;
+                }
+                if event.kind == "kill_switch" {
+                    let _ = sender.close(1008, "the user stopped agents");
+                    return;
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+    }
+}
+
+fn list_param(request: &Request, name: &str) -> Vec<String> {
+    request
+        .query_param(name)
+        .map(|list| list.split(',').map(str::trim).filter(|item| !item.is_empty()).map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
 fn router(api: Api) -> Router {
-    let routes = [api.clone(), api.clone(), api.clone(), api.clone(), api.clone(), api.clone()];
-    let [health, ready, list, run, events, mcp] = routes;
+    let routes = [api.clone(), api.clone(), api.clone(), api.clone(), api.clone(), api.clone(), api.clone(), api.clone()];
+    let [health, ready, list, run, events, mcp, ws, file] = routes;
     Router::new()
         .get("/healthz", move |request: Request, exchange: &mut Exchange<'_>| health.health(request, exchange))
         .get("/readyz", move |request: Request, exchange: &mut Exchange<'_>| ready.ready(request, exchange))
@@ -191,6 +421,8 @@ fn router(api: Api) -> Router {
         .post("/api/v1/commands/{name}", move |request: Request, exchange: &mut Exchange<'_>| run.run(request, exchange))
         .get("/api/v1/events", move |request: Request, exchange: &mut Exchange<'_>| events.events(request, exchange))
         .post("/mcp", move |request: Request, exchange: &mut Exchange<'_>| mcp.mcp(request, exchange))
+        .get("/ws", move |request: Request, exchange: &mut Exchange<'_>| ws.ws(request, exchange))
+        .get("/api/v1/files/{id}", move |request: Request, exchange: &mut Exchange<'_>| file.file(request, exchange))
 }
 
 fn config(token: Option<String>, any_host: bool) -> ServerConfig {
@@ -286,7 +518,6 @@ pub fn start_remote(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::error::CommandError;
 
     #[test]
     fn errors_map_to_http_statuses() {
@@ -296,6 +527,24 @@ mod tests {
         assert_eq!(status_for(&Failure::Command(CommandError::new(ErrorCode::LeaseConflict, "x"))), 409);
         assert_eq!(status_for(&Failure::Command(CommandError::timeout("x"))), 504);
         assert_eq!(status_for(&Failure::Command(CommandError::new(ErrorCode::NavigationFailed, "x"))), 422);
+    }
+
+    #[test]
+    fn websocket_events_flatten_their_data() {
+        let event = BrowserEvent {
+            cursor: "c4".into(),
+            kind: "download_done".into(),
+            at_ms: 0,
+            data: json!({ "tab": "t7", "id": "d3", "error": null }),
+            hidden: false,
+        };
+        assert_eq!(
+            ws_event(&event),
+            json!({ "jsonrpc": "2.0", "method": "orbweave/event", "params": { "type": "download_done", "cursor": "c4", "tab": "t7", "id": "d3" } })
+        );
+        let failure = Failure::Command(CommandError::denied("no"));
+        let error = ws_error(json!(2), -32000, &failure.line(), Some(failure.to_value()));
+        assert_eq!(error["error"]["data"]["code"], "denied_by_policy");
     }
 
     #[test]

@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use orbweave_platform::{App, Parent, Rect};
+use orbweave_platform::{App, Parent, Rect, World};
 use orbweave_registry::{CommandSpec, Effects, Example, Field, Permission, Shape, Surfaces};
 use serde_json::{Value, json};
 
@@ -12,6 +12,7 @@ use crate::error::{CommandError, ErrorCode, Failure};
 
 pub const ASK_KINDS: &[&str] = &["question", "choice", "confirm", "input"];
 pub const REASONS: &[&str] = &["captcha", "2fa", "login", "consent", "other"];
+pub const OPEN_QUESTIONS: usize = 5;
 pub const LEVELS: &[&str] = &["info", "success", "warning", "error"];
 
 pub struct Ask {
@@ -25,13 +26,51 @@ pub struct Ask {
     responder: Option<Responder>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Until {
+    Url(String),
+    Text(String),
+    Css(String),
+}
+
+pub fn parse_until(text: &str) -> Result<Until, String> {
+    let unquote = |value: &str| value.trim().trim_matches('"').to_owned();
+    if let Some(glob) = text.strip_prefix("url:") {
+        return Ok(Until::Url(glob.trim().to_owned()));
+    }
+    if let Some(value) = text.strip_prefix("text:") {
+        let value = unquote(value);
+        return if value.is_empty() { Err("until text: needs some text".into()) } else { Ok(Until::Text(value)) };
+    }
+    if let Some(selector) = text.strip_prefix("css:") {
+        return Ok(Until::Css(selector.trim().to_owned()));
+    }
+    if text.contains("://") || text.starts_with('*') || text.starts_with('/') {
+        return Ok(Until::Url(text.to_owned()));
+    }
+    Err(format!("until {text} is not a URL glob, text:\"...\" or css:selector"))
+}
+
+pub fn until_script(until: &Until) -> Option<String> {
+    let quoted = |value: &str| Value::String(value.to_owned()).to_string();
+    match until {
+        Until::Url(_) => None,
+        Until::Text(text) => Some(format!("return !!document.body && document.body.innerText.includes({});", quoted(text))),
+        Until::Css(selector) => {
+            Some(format!("try {{ return !!document.querySelector({}); }} catch (error) {{ return false; }}", quoted(selector)))
+        }
+    }
+}
+
+pub const UNTIL_POLL: Duration = Duration::from_millis(500);
+
 pub struct Handoff {
     pub id: String,
     pub agent: String,
     pub tab: String,
     pub reason: String,
     pub instructions: Option<String>,
-    pub until_url: Option<String>,
+    pub until: Option<Until>,
     pub created_ms: i64,
     previous: Option<String>,
     responder: Option<Responder>,
@@ -91,17 +130,54 @@ impl Human {
     }
 }
 
-pub fn glob_match(pattern: &str, text: &str) -> bool {
-    fn walk(p: &[u8], t: &[u8]) -> bool {
-        match p.first() {
-            None => t.is_empty(),
-            Some(b'*') if p.get(1) == Some(&b'*') => (0..=t.len()).any(|skip| walk(&p[2..], &t[skip..])),
-            Some(b'*') => (0..=t.len()).take_while(|skip| *skip == 0 || t[skip - 1] != b'/').any(|skip| walk(&p[1..], &t[skip..])),
-            Some(b'?') => !t.is_empty() && t[0] != b'/' && walk(&p[1..], &t[1..]),
-            Some(c) => t.first() == Some(c) && walk(&p[1..], &t[1..]),
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Glob {
+    Any,
+    Segment,
+    One,
+    Byte(u8),
+}
+
+fn glob_tokens(pattern: &str) -> Vec<Glob> {
+    let bytes = pattern.as_bytes();
+    let mut tokens = Vec::new();
+    let mut index = 0;
+    while index < bytes.len() {
+        let token = match bytes[index] {
+            b'*' if bytes.get(index + 1) == Some(&b'*') => {
+                index += 1;
+                Glob::Any
+            }
+            b'*' => Glob::Segment,
+            b'?' => Glob::One,
+            byte => Glob::Byte(byte),
+        };
+        if !(matches!(token, Glob::Any | Glob::Segment) && tokens.last() == Some(&token)) {
+            tokens.push(token);
         }
+        index += 1;
     }
-    walk(pattern.as_bytes(), text.as_bytes())
+    tokens
+}
+
+pub fn glob_match(pattern: &str, text: &str) -> bool {
+    let tokens = glob_tokens(pattern);
+    let text = text.as_bytes();
+    let mut row = vec![false; text.len() + 1];
+    row[0] = true;
+    for token in tokens {
+        let mut next = vec![false; text.len() + 1];
+        for at in 0..=text.len() {
+            next[at] = match token {
+                Glob::Any => row[at] || (at > 0 && next[at - 1]),
+                Glob::Segment => row[at] || (at > 0 && next[at - 1] && text[at - 1] != b'/'),
+                Glob::One => at > 0 && row[at - 1] && text[at - 1] != b'/',
+                Glob::Byte(byte) => at > 0 && row[at - 1] && text[at - 1] == byte,
+            };
+        }
+        row = next;
+    }
+    row[text.len()]
 }
 
 pub fn show_to_user(browser: &mut Browser, app: &mut App, tab: &str) -> Option<String> {
@@ -208,6 +284,12 @@ fn ask(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     if kind == "choice" && options.is_empty() {
         return responder.send(Err(Failure::Usage("a choice needs at least one --options value".into())));
     }
+    if ctx.browser.surfaces.human.asks.iter().filter(|ask| ask.agent == agent).count() >= OPEN_QUESTIONS {
+        return responder.fail(
+            CommandError::new(ErrorCode::ResourceLimit, format!("you already have {OPEN_QUESTIONS} open questions"))
+                .with_hint("wait for an answer before asking again"),
+        );
+    }
     let id = ctx.browser.surfaces.human.next_id("q");
     ctx.browser.surfaces.human.asks.push(Ask {
         id: id.clone(),
@@ -284,6 +366,11 @@ pub fn handoff() -> Command {
             Field::optional("tab", "Agent tab to hand over; defaults to your current tab", Shape::string()),
             Field::optional("reason", "captcha, 2fa, login, consent or other", Shape::one_of(REASONS)).with_default(json!("other")),
             Field::optional("instructions", "What the user should do, in one sentence", Shape::string()),
+            Field::optional(
+                "until",
+                "Finish on its own when the tab URL matches a glob such as **/dashboard, text:\"Welcome\" appears or css:selector matches; leave out for the user's Done",
+                Shape::string(),
+            ),
             Field::optional("untilUrl", "Finish on its own once the tab URL matches this glob, such as **/dashboard", Shape::string()),
             Field::optional("timeout", "Milliseconds to wait for the user", Shape::int_range(1000, 3_600_000)).with_default(json!(600_000)),
         ],
@@ -316,6 +403,21 @@ fn start_handoff(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let Some(tab) = tab.filter(|tab| ctx.browser.state.find_tab(tab).is_some()) else {
         return responder.fail(CommandError::not_found("there is no tab to hand over").with_hint("tab_open, then handoff --tab <id>"));
     };
+    let until = match (text(&args, "until"), text(&args, "untilUrl")) {
+        (Some(_), Some(_)) => return responder.send(Err(Failure::Usage("pass until or untilUrl, not both".into()))),
+        (None, Some(glob)) => Some(Until::Url(glob.to_owned())),
+        (Some(until), None) => match parse_until(until) {
+            Ok(until) => Some(until),
+            Err(message) => return responder.send(Err(Failure::Usage(message))),
+        },
+        (None, None) => None,
+    };
+    let owner = ctx.browser.state.find_tab(&tab).and_then(|(_, entry)| entry.owner.clone());
+    if let Some(owner) = owner.filter(|owner| *owner != agent) {
+        return responder.fail(
+            CommandError::new(ErrorCode::LeaseConflict, format!("{tab} belongs to {owner}")).with_hint("hand over one of your own tabs"),
+        );
+    }
     if ctx.browser.surfaces.human.handoff_on(&tab).is_some() {
         return responder
             .fail(CommandError::new(ErrorCode::NeedsHuman, format!("{tab} is already with the user")).with_hint("wait_resume"));
@@ -328,7 +430,7 @@ fn start_handoff(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         tab: tab.clone(),
         reason: text(&args, "reason").unwrap_or("other").to_owned(),
         instructions: text(&args, "instructions").map(str::to_owned),
-        until_url: text(&args, "untilUrl").map(str::to_owned),
+        until: until.clone(),
         created_ms: orbweave_sys::now_ms(),
         previous,
         responder: Some(responder),
@@ -336,6 +438,10 @@ fn start_handoff(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     ctx.browser.events.emit("takeover", json!({ "tab": tab, "agent": agent, "handoff": id }));
     ctx.browser.changed();
     check_handoff_urls(ctx.browser, ctx.app);
+    if until.as_ref().and_then(until_script).is_some() {
+        let polled = id.clone();
+        ctx.browser.timers.after(UNTIL_POLL, Box::new(move |browser: &mut Browser, app: &mut App| poll_until(browser, app, polled)));
+    }
     after(ctx.browser, &args, 600_000, move |browser, app| {
         if let Some(mut handoff) = finish_handoff(browser, app, &id)
             && let Some(responder) = handoff.responder.take()
@@ -370,12 +476,44 @@ pub fn check_handoff_urls(browser: &mut Browser, app: &mut App) {
         .human
         .handoffs
         .iter()
-        .filter(|handoff| handoff.until_url.as_deref().is_some_and(|glob| glob_match(glob, &browser.tab_url(&handoff.tab))))
+        .filter(|handoff| match &handoff.until {
+            Some(Until::Url(glob)) => glob_match(glob, &browser.tab_url(&handoff.tab)),
+            _ => false,
+        })
         .map(|handoff| handoff.id.clone())
         .collect();
     for id in done {
         complete(browser, app, &id, false);
     }
+}
+
+fn poll_until(browser: &mut Browser, app: &mut App, id: String) {
+    let Some(handoff) = browser.surfaces.human.handoffs.iter().find(|handoff| handoff.id == id) else {
+        return;
+    };
+    let Some(script) = handoff.until.as_ref().and_then(until_script) else {
+        return;
+    };
+    let Some(webview) = browser.tabs.webview(&handoff.tab) else {
+        let later = id.clone();
+        browser.timers.after(UNTIL_POLL, Box::new(move |browser: &mut Browser, app: &mut App| poll_until(browser, app, later)));
+        return;
+    };
+    app.eval(
+        webview,
+        World::Agent,
+        &script,
+        Box::new(move |app: &mut App, result: Result<String, String>| {
+            let met = result.is_ok_and(|value| value == "true");
+            crate::browser::with(app, move |browser, app| {
+                if met {
+                    complete(browser, app, &id, false);
+                } else if browser.surfaces.human.handoffs.iter().any(|handoff| handoff.id == id) {
+                    browser.timers.after(UNTIL_POLL, Box::new(move |browser: &mut Browser, app: &mut App| poll_until(browser, app, id)));
+                }
+            });
+        }),
+    );
 }
 
 pub fn handoff_done() -> Command {
@@ -539,8 +677,9 @@ pub fn chrome_prompts(browser: &Browser) -> Vec<Value> {
     let mut prompts: Vec<Value> = browser
         .surfaces
         .approvals
-        .pending()
+        .shown(orbweave_sys::now_ms())
         .map(|approval| {
+            let expired = approval.decision.is_some();
             json!({
                 "id": approval.id,
                 "kind": "approval",
@@ -549,7 +688,8 @@ pub fn chrome_prompts(browser: &Browser) -> Vec<Value> {
                 "summary": approval.summary,
                 "detail": approval.detail,
                 "tab": approval.tab,
-                "focus": "deny",
+                "focus": if expired { Value::Null } else { json!("deny") },
+                "expired": expired,
             })
         })
         .collect();
@@ -595,6 +735,32 @@ mod tests {
         assert!(!glob_match("https://*.test/*", "https://app.test/a/b"));
         assert!(glob_match("https://app.test/page?", "https://app.test/page2"));
         assert!(glob_match("**", ""));
+        assert!(glob_match("https://app.test/**/done", "https://app.test/a/b/done"));
+        assert!(!glob_match("https://app.test/*/done", "https://app.test/a/b/done"));
+    }
+
+    #[test]
+    fn until_takes_urls_text_and_selectors() {
+        assert_eq!(parse_until("**/dashboard"), Ok(Until::Url("**/dashboard".into())));
+        assert_eq!(parse_until("https://a.test/*"), Ok(Until::Url("https://a.test/*".into())));
+        assert_eq!(parse_until("url:*done*"), Ok(Until::Url("*done*".into())));
+        assert_eq!(parse_until("text:\"Welcome back\""), Ok(Until::Text("Welcome back".into())));
+        assert_eq!(parse_until("css:#inbox"), Ok(Until::Css("#inbox".into())));
+        assert!(parse_until("text:").is_err());
+        assert!(parse_until("role:button").is_err());
+        assert_eq!(until_script(&Until::Url("x".into())), None);
+        let script = until_script(&Until::Text("say \"hi\"".into())).unwrap();
+        assert!(script.contains(r#"includes("say \"hi\"")"#));
+        assert!(until_script(&Until::Css("#a".into())).unwrap().contains(r##"querySelector("#a")"##));
+    }
+
+    #[test]
+    fn hostile_globs_finish_quickly() {
+        let pattern = "**a".repeat(40) + "b";
+        let text = "a".repeat(4000);
+        let started = std::time::Instant::now();
+        assert!(!glob_match(&pattern, &text));
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
     }
 
     #[test]

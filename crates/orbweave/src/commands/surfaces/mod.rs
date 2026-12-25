@@ -1,6 +1,7 @@
 pub mod approvals;
 pub mod audit;
 pub mod control;
+pub mod files;
 pub mod human;
 pub mod jsonfile;
 pub mod leases;
@@ -29,6 +30,7 @@ pub struct State {
     pub takeover_previous: BTreeMap<String, String>,
     pub remote_scope: Permission,
     pub known_tabs: BTreeSet<String>,
+    pub files: files::Files,
 }
 
 impl Default for State {
@@ -41,6 +43,7 @@ impl Default for State {
             takeover_previous: BTreeMap::new(),
             remote_scope: Permission::Read,
             known_tabs: BTreeSet::new(),
+            files: files::Files::default(),
         }
     }
 }
@@ -124,9 +127,24 @@ pub fn commands() -> Vec<Command> {
     all
 }
 
+pub fn hidden_tabs(browser: &Browser) -> BTreeSet<String> {
+    let hidden = policy::hidden_spaces(&browser.state, &browser.settings.agents);
+    browser.state.all_tabs().iter().filter(|(space, _)| hidden.contains(&space.id)).map(|(_, tab)| tab.id.clone()).collect()
+}
+
+pub fn refresh_hidden(browser: &mut Browser) {
+    browser.events.hidden_tabs = hidden_tabs(browser);
+    let ceiling = policy::scope_access(&browser.state, &browser.settings.agents, &policy::Scope::Global);
+    if let Some(server) = browser.surfaces.server.as_ref() {
+        server.set_ceiling(ceiling);
+    }
+}
+
 pub fn on_start(browser: &mut Browser, app: &mut App) {
+    refresh_hidden(browser);
     browser.surfaces.known_tabs = browser.state.all_tabs().iter().map(|(_, tab)| tab.id.clone()).collect();
     browser.surfaces.server = server::start(browser, app);
+    refresh_hidden(browser);
     leases::sweep(browser, app);
 }
 
@@ -135,6 +153,8 @@ pub fn on_quit(browser: &mut Browser, _app: &mut App) {
 }
 
 pub fn track_tabs(browser: &mut Browser) {
+    let current = hidden_tabs(browser);
+    browser.events.hidden_tabs.extend(current.iter().cloned());
     let now: BTreeSet<String> = browser.state.all_tabs().iter().map(|(_, tab)| tab.id.clone()).collect();
     let created: Vec<String> = now.difference(&browser.surfaces.known_tabs).cloned().collect();
     let closed: Vec<String> = browser.surfaces.known_tabs.difference(&now).cloned().collect();
@@ -149,6 +169,7 @@ pub fn track_tabs(browser: &mut Browser) {
         browser.events.emit("tab_closed", json!({ "tab": tab }));
     }
     browser.surfaces.known_tabs = now;
+    browser.events.hidden_tabs = current;
 }
 
 pub fn on_event(browser: &mut Browser, app: &mut App, event: &Event) {

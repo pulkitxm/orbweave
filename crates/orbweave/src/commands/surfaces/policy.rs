@@ -20,6 +20,102 @@ pub fn target_space(state: &State, args: &Value) -> Option<String> {
     Some(state.active().id.clone())
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Scope {
+    Global,
+    Spaces(Vec<String>),
+}
+
+pub fn scope_of(state: &State, spec: &CommandSpec, args: &Value, tab: Option<&str>) -> Scope {
+    let mut spaces = Vec::new();
+    if let Some(name) = args.get("space").and_then(Value::as_str)
+        && let Some(space) = state.space(name)
+    {
+        spaces.push(space.id.clone());
+    }
+    if let Some((space, _)) = tab.and_then(|tab| state.find_tab(tab))
+        && !spaces.contains(&space.id)
+    {
+        spaces.push(space.id.clone());
+    }
+    if spaces.is_empty() {
+        if spec.param("space").is_none() && spec.param("tab").is_none() {
+            return Scope::Global;
+        }
+        spaces.push(state.active().id.clone());
+    }
+    Scope::Spaces(spaces)
+}
+
+fn rank(access: AgentAccess) -> u8 {
+    match access {
+        AgentAccess::Off => 0,
+        AgentAccess::ReadOnly => 1,
+        AgentAccess::Full => 2,
+    }
+}
+
+fn confirm_rank(level: ConfirmLevel) -> u8 {
+    match level {
+        ConfirmLevel::Never => 0,
+        ConfirmLevel::Sensitive => 1,
+        ConfirmLevel::Always => 2,
+    }
+}
+
+pub fn scope_access(state: &State, policy: &AgentPolicy, scope: &Scope) -> AgentAccess {
+    match scope {
+        Scope::Global => state
+            .spaces
+            .iter()
+            .map(|space| access(state, policy, Some(&space.id)))
+            .max_by_key(|level| rank(*level))
+            .unwrap_or(if policy.enabled { policy.default_access } else { AgentAccess::Off }),
+        Scope::Spaces(spaces) => {
+            spaces.iter().map(|space| access(state, policy, Some(space))).min_by_key(|level| rank(*level)).unwrap_or(AgentAccess::Off)
+        }
+    }
+}
+
+pub fn scope_confirm(policy: &AgentPolicy, scope: &Scope) -> ConfirmLevel {
+    match scope {
+        Scope::Global => policy.confirm_for(None),
+        Scope::Spaces(spaces) => {
+            spaces.iter().map(|space| policy.confirm_for(Some(space))).max_by_key(|level| confirm_rank(*level)).unwrap_or_default()
+        }
+    }
+}
+
+pub fn raised(permission: Permission) -> Permission {
+    match permission {
+        Permission::Read => Permission::Interact,
+        Permission::Interact => Permission::Navigate,
+        Permission::Navigate => Permission::Manage,
+        Permission::Manage | Permission::Sensitive => Permission::Sensitive,
+        Permission::Admin => Permission::Admin,
+    }
+}
+
+pub fn on_user_tab(browser: &Browser, agent: &str, tab: Option<&str>) -> bool {
+    let Some(tab) = tab else {
+        return false;
+    };
+    let user_tab = browser.state.find_tab(tab).is_some_and(|(_, entry)| entry.owner.is_none());
+    user_tab && !browser.agents.leases.iter().any(|lease| lease.tab == tab && lease.agent == agent)
+}
+
+pub fn effective(browser: &Browser, spec: &CommandSpec, agent: &str, tab: Option<&str>) -> Permission {
+    if on_user_tab(browser, agent, tab) { raised(spec.permission) } else { spec.permission }
+}
+
+pub fn hidden_spaces(state: &State, policy: &AgentPolicy) -> Vec<String> {
+    state.spaces.iter().filter(|space| access(state, policy, Some(&space.id)) == AgentAccess::Off).map(|space| space.id.clone()).collect()
+}
+
+pub fn visible_to_agents(browser: &Browser, space: &str) -> bool {
+    access(&browser.state, &browser.settings.agents, Some(space)) != AgentAccess::Off
+}
+
 pub fn access(state: &State, policy: &AgentPolicy, space: Option<&str>) -> AgentAccess {
     if !policy.enabled {
         return AgentAccess::Off;
@@ -54,12 +150,9 @@ pub fn remote_allows(permission: Permission, scope: Permission) -> bool {
 }
 
 pub fn target_tab(browser: &Browser, spec: &CommandSpec, agent: &str, args: &Value) -> Option<String> {
-    spec.param("tab")?;
-    args.get("tab")
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-        .or_else(|| browser.agents.get(agent).and_then(|session| session.current_tab.clone()))
-        .filter(|tab| browser.state.find_tab(tab).is_some())
+    let named = args.get("tab").and_then(Value::as_str).map(str::to_owned);
+    let current = || spec.param("tab").and_then(|_| browser.agents.get(agent).and_then(|session| session.current_tab.clone()));
+    named.or_else(current).filter(|tab| browser.state.find_tab(tab).is_some())
 }
 
 fn stopped() -> CommandError {
@@ -76,27 +169,35 @@ pub fn check(browser: &mut Browser, spec: &CommandSpec, args: &Value, caller: &C
     };
     let now = orbweave_sys::now_ms();
     browser.agents.touch(&agent.id, &agent.client, spec.id, now);
+    super::refresh_hidden(browser);
     if spec.permission == Permission::Admin {
         return decide(spec.permission, AgentAccess::Full);
     }
     if browser.agents.is_stopped(&agent.id) {
         return Err(stopped());
     }
-    if agent.client == REMOTE_CLIENT && !remote_allows(spec.permission, browser.surfaces.remote_scope) {
-        return Err(CommandError::denied(format!("the remote token does not allow {} commands", spec.permission.as_str()))
+    let tab = target_tab(browser, spec, &agent.id, args);
+    let scope = scope_of(&browser.state, spec, args, tab.as_deref());
+    let permission = effective(browser, spec, &agent.id, tab.as_deref());
+    if agent.client == REMOTE_CLIENT && !remote_allows(permission, browser.surfaces.remote_scope) {
+        return Err(CommandError::denied(format!("the remote token does not allow {} commands", permission.as_str()))
             .with_hint("ask the user for a token with more access"));
     }
-    let space = target_space(&browser.state, args);
-    decide(spec.permission, access(&browser.state, &browser.settings.agents, space.as_deref()))?;
-    let tab = target_tab(browser, spec, &agent.id, args);
-    if spec.permission != Permission::Read {
+    decide(permission, scope_access(&browser.state, &browser.settings.agents, &scope)).map_err(|error| {
+        if permission == spec.permission {
+            error
+        } else {
+            CommandError::denied(format!("{}; it targets one of the user's tabs", error.message))
+                .with_hint("tab_clone, or ask the user to hand the tab over")
+        }
+    })?;
+    if permission != Permission::Read {
         check_control(browser, spec, agent, tab.as_deref())?;
     }
     if let Some(tab) = &tab {
         browser.agents.renew(tab, &agent.id, now);
     }
-    let confirm = browser.settings.agents.confirm_for(space.as_deref());
-    if !needs_approval(spec.permission, confirm) {
+    if !needs_approval(permission, scope_confirm(&browser.settings.agents, &scope)) {
         return Ok(());
     }
     let print = approvals::fingerprint(spec.id, args);
@@ -175,5 +276,65 @@ mod tests {
         assert_eq!(access(&state, &policy, active.as_deref()), AgentAccess::Full);
         let disabled = AgentPolicy { enabled: false, ..AgentPolicy::default() };
         assert_eq!(access(&state, &disabled, active.as_deref()), AgentAccess::Off);
+    }
+
+    fn spec_with(params: &[&'static str]) -> CommandSpec {
+        let mut spec = super::super::approvals::approval_wait().spec;
+        spec.params =
+            params.iter().map(|&name| orbweave_registry::Field::optional(name, "x", orbweave_registry::Shape::string())).collect();
+        spec
+    }
+
+    #[test]
+    fn every_space_a_call_touches_is_checked_and_the_strictest_wins() {
+        let mut state = State::default();
+        let work = state.add_space("Work", "w");
+        let bank = state.add_space("Bank", "b");
+        state.space_mut(&bank).unwrap().policy.agent_access = Some(AgentAccess::Off);
+        let tab = orbweave_core::Tab::new("https://bank.test/");
+        let tab_id = tab.id.clone();
+        state.open_tab(&bank, tab, orbweave_core::Section::Today, None, None).unwrap();
+        let policy = AgentPolicy::default();
+        let spec = spec_with(&["space", "tab"]);
+        let both = scope_of(&state, &spec, &serde_json::json!({ "space": work, "tab": tab_id }), Some(&tab_id));
+        assert_eq!(both, Scope::Spaces(vec![work.clone(), bank.clone()]));
+        assert_eq!(scope_access(&state, &policy, &both), AgentAccess::Off);
+        let current = scope_of(&state, &spec, &serde_json::json!({}), Some(&tab_id));
+        assert_eq!(current, Scope::Spaces(vec![bank]));
+        let fallback = scope_of(&state, &spec, &serde_json::json!({}), None);
+        assert_eq!(fallback, Scope::Spaces(vec![state.active().id.clone()]));
+        assert_eq!(scope_of(&state, &spec_with(&[]), &serde_json::json!({}), None), Scope::Global);
+        assert_eq!(scope_access(&state, &policy, &Scope::Global), AgentAccess::Full);
+        let disabled = AgentPolicy { enabled: false, ..AgentPolicy::default() };
+        assert_eq!(scope_access(&state, &disabled, &Scope::Global), AgentAccess::Off);
+    }
+
+    #[test]
+    fn the_strictest_confirm_level_applies() {
+        let mut policy = AgentPolicy::default();
+        policy.space_confirm.insert("a".into(), ConfirmLevel::Never);
+        policy.space_confirm.insert("b".into(), ConfirmLevel::Always);
+        assert_eq!(scope_confirm(&policy, &Scope::Spaces(vec!["a".into(), "b".into()])), ConfirmLevel::Always);
+        assert_eq!(scope_confirm(&policy, &Scope::Spaces(vec!["a".into()])), ConfirmLevel::Never);
+    }
+
+    #[test]
+    fn user_tabs_raise_the_class_one_level_up_to_sensitive() {
+        assert_eq!(raised(Permission::Read), Permission::Interact);
+        assert_eq!(raised(Permission::Interact), Permission::Navigate);
+        assert_eq!(raised(Permission::Navigate), Permission::Manage);
+        assert_eq!(raised(Permission::Manage), Permission::Sensitive);
+        assert_eq!(raised(Permission::Sensitive), Permission::Sensitive);
+        assert_eq!(raised(Permission::Admin), Permission::Admin);
+    }
+
+    #[test]
+    fn off_spaces_are_hidden() {
+        let mut state = State::default();
+        let bank = state.add_space("Bank", "b");
+        state.space_mut(&bank).unwrap().policy.agent_access = Some(AgentAccess::Off);
+        assert_eq!(hidden_spaces(&state, &AgentPolicy::default()), vec![bank]);
+        let disabled = AgentPolicy { enabled: false, ..AgentPolicy::default() };
+        assert_eq!(hidden_spaces(&state, &disabled).len(), state.spaces.len());
     }
 }

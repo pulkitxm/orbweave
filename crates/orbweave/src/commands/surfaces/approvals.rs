@@ -11,6 +11,8 @@ use crate::command::{Command, Ctx, Responder};
 use crate::error::{CommandError, ErrorCode};
 
 pub const EXPIRY: Duration = Duration::from_secs(120);
+pub const KEEP_RESOLVED: usize = 200;
+pub const EXPIRED_SHOWN_MS: i64 = 60_000;
 pub const DECISIONS: &[&str] = &["allow_once", "allow_task", "deny", "always_deny"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -61,6 +63,8 @@ pub struct Approval {
     pub tab: Option<String>,
     pub created_ms: i64,
     pub decision: Option<Decision>,
+    #[serde(skip)]
+    pub resolved_ms: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,6 +127,15 @@ impl Approvals {
         approval.id = format!("a{}", self.next);
         let id = approval.id.clone();
         self.list.push(approval);
+        let resolved = self.list.iter().filter(|a| a.decision.is_some()).count();
+        let mut extra = resolved.saturating_sub(KEEP_RESOLVED);
+        self.list.retain(|a| {
+            if extra > 0 && a.decision.is_some() {
+                extra -= 1;
+                return false;
+            }
+            true
+        });
         id
     }
 
@@ -134,9 +147,18 @@ impl Approvals {
         self.list.iter().filter(|a| a.decision.is_none())
     }
 
+    pub fn shown(&self, now: i64) -> impl Iterator<Item = &Approval> {
+        self.list.iter().filter(move |a| match a.decision {
+            None => true,
+            Some(Decision::Expired) => now - a.resolved_ms < EXPIRED_SHOWN_MS,
+            Some(_) => false,
+        })
+    }
+
     pub fn resolve(&mut self, id: &str, decision: Decision) -> Option<(Approval, Vec<Responder>)> {
         let approval = self.list.iter_mut().find(|a| a.id == id && a.decision.is_none())?;
         approval.decision = Some(decision);
+        approval.resolved_ms = orbweave_sys::now_ms();
         let approval = approval.clone();
         let grant = |fingerprint: Option<String>, allow: bool| Grant {
             agent: approval.agent.clone(),
@@ -215,6 +237,7 @@ pub fn hold(browser: &mut Browser, agent: &str, spec: &CommandSpec, args: &Value
         tab: tab.clone(),
         created_ms: orbweave_sys::now_ms(),
         decision: None,
+        resolved_ms: 0,
     };
     let id = browser.surfaces.approvals.request(approval);
     browser.events.emit("approval_requested", json!({ "id": id, "agent": agent, "tool": spec.tool_name(), "tab": tab }));
@@ -383,7 +406,22 @@ mod tests {
             tab: None,
             created_ms: 0,
             decision: None,
+            resolved_ms: 0,
         }
+    }
+
+    #[test]
+    fn expired_approvals_stay_visible_for_a_minute_without_actions() {
+        let mut approvals = Approvals::default();
+        let expired = approvals.request(approval("codex", "p1"));
+        let denied = approvals.request(approval("codex", "p2"));
+        let open = approvals.request(approval("codex", "p3"));
+        approvals.resolve(&expired, Decision::Expired).unwrap();
+        approvals.resolve(&denied, Decision::Deny).unwrap();
+        let now = approvals.get(&expired).unwrap().resolved_ms;
+        let ids = |now| approvals.shown(now).map(|a| a.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(now), vec![expired.clone(), open.clone()]);
+        assert_eq!(ids(now + EXPIRED_SHOWN_MS), vec![open]);
     }
 
     #[test]
@@ -411,6 +449,19 @@ mod tests {
         assert_eq!(approvals.standing("codex", "tab.open", "p9"), Standing::Denied);
         approvals.forget_agent(Some("codex"));
         assert_eq!(approvals.standing("codex", "tab.open", "p9"), Standing::Unknown);
+    }
+
+    #[test]
+    fn old_answers_are_dropped_but_pending_ones_stay() {
+        let mut approvals = Approvals::default();
+        let first = approvals.request(approval("codex", "p0"));
+        for n in 0..KEEP_RESOLVED + 5 {
+            let id = approvals.request(approval("codex", &format!("p{}", n + 1)));
+            approvals.resolve(&id, Decision::Deny).unwrap();
+        }
+        approvals.request(approval("codex", "last"));
+        assert!(approvals.get(&first).is_some());
+        assert_eq!(approvals.list.iter().filter(|a| a.decision.is_some()).count(), KEEP_RESOLVED);
     }
 
     #[test]

@@ -3,18 +3,19 @@ pub mod profiles;
 
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Cursor, Read};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use orbweave_core::AgentAccess;
 use orbweave_net::CancelFlag;
 use orbweave_net::endpoint::EndpointInfo;
 use orbweave_net::ipc::{IpcListener, IpcStream};
 use orbweave_net::jsonrpc::Error as RpcError;
 use orbweave_net::mcp::{
     CacheHint, CallContext, CallError, Caller as McpCaller, Content, ResourceError, ResourceProvider, ResourceRead, Server, ServerInfo,
-    ToolProvider, ToolResult, VendorHandler,
+    ToolProvider, ToolResult, Transport, VendorHandler,
 };
 use orbweave_platform::{App, Proxy};
 use orbweave_registry::Permission;
@@ -31,6 +32,7 @@ pub const HELLO: &str = "orbweave/hello";
 pub const RUN: &str = "orbweave/run";
 pub const OPEN: &str = "orbweave/open";
 pub const PING: &str = "orbweave/ping";
+pub const REMOTE: &str = "remote";
 pub const MAX_CALL: Duration = Duration::from_secs(600);
 const POLL: Duration = Duration::from_millis(100);
 
@@ -66,6 +68,7 @@ impl Session {
             return Caller::Human(if self.client == "handoff" { Surface::Handoff } else { Surface::Terminal });
         }
         let id = match (&self.agent, self.client.as_str()) {
+            (Some(agent), REMOTE) => format!("{REMOTE}-{agent}"),
             (Some(agent), _) => agent.clone(),
             (None, "cli" | "http" | "remote") => self.client.clone(),
             (None, client) => format!("{client}#{}", self.connection),
@@ -103,6 +106,7 @@ pub struct Shared {
     sessions: Mutex<HashMap<String, Session>>,
     extra_packs: Mutex<HashMap<String, Vec<String>>>,
     connections: AtomicU64,
+    ceiling: AtomicU8,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -157,7 +161,27 @@ impl Shared {
         let Some(spec) = self.catalogue.registry.by_tool_name(name) else {
             return false;
         };
-        spec.surfaces.mcp && spec.permission != Permission::Admin && profiles::enabled(&session.profile, &self.packs(session), name)
+        spec.surfaces.mcp
+            && spec.permission != Permission::Admin
+            && within_ceiling(spec.permission, self.ceiling())
+            && profiles::enabled(&session.profile, &self.packs(session), name)
+    }
+
+    pub fn ceiling(&self) -> AgentAccess {
+        match self.ceiling.load(Ordering::SeqCst) {
+            0 => AgentAccess::Off,
+            1 => AgentAccess::ReadOnly,
+            _ => AgentAccess::Full,
+        }
+    }
+
+    pub fn set_ceiling(&self, access: AgentAccess) -> bool {
+        let value = match access {
+            AgentAccess::Off => 0,
+            AgentAccess::ReadOnly => 1,
+            AgentAccess::Full => 2,
+        };
+        self.ceiling.swap(value, Ordering::SeqCst) != value
     }
 
     pub fn call(&self, caller: Caller, id: &str, args: Value, cancel: &CancelFlag) -> Outcome {
@@ -241,6 +265,10 @@ impl VendorHandler for Vendor {
                 Ok(outcome_to_value(&outcome))
             }
             OPEN => {
+                let session = self.0.session(context.caller.principal.as_deref());
+                if !may_open(&session, context.caller.transport) {
+                    return Err(CallError::Rpc(RpcError::method_not_found(method)));
+                }
                 let urls = params
                     .get("urls")
                     .and_then(Value::as_array)
@@ -253,6 +281,18 @@ impl VendorHandler for Vendor {
             _ => Err(CallError::Rpc(RpcError::method_not_found(method))),
         }
     }
+}
+
+pub fn within_ceiling(permission: Permission, ceiling: AgentAccess) -> bool {
+    match ceiling {
+        AgentAccess::Off => false,
+        AgentAccess::ReadOnly => permission == Permission::Read,
+        AgentAccess::Full => true,
+    }
+}
+
+pub fn may_open(session: &Session, transport: Transport) -> bool {
+    transport == Transport::Stream && session.human && session.client == "handoff"
 }
 
 pub const SKILL_URI: &str = "orbweave://skill";
@@ -310,6 +350,12 @@ impl Handle {
         }
     }
 
+    pub fn set_ceiling(&self, access: AgentAccess) {
+        if self.shared.set_ceiling(access) {
+            self.mcp.notify_tools_changed();
+        }
+    }
+
     pub fn enable_packs(&self, agent: &str, packs: &[String]) -> Vec<String> {
         let enabled = self.shared.enable_packs(agent, packs);
         self.mcp.notify_tools_changed();
@@ -329,6 +375,7 @@ pub fn start(browser: &mut Browser, app: &mut App) -> Option<Handle> {
         sessions: Mutex::default(),
         extra_packs: Mutex::default(),
         connections: AtomicU64::new(0),
+        ceiling: AtomicU8::new(2),
     });
     let mcp = Arc::new(
         Server::new(server_info(), Tools(Arc::clone(&shared)))
@@ -462,5 +509,26 @@ mod tests {
         assert_eq!(anonymous.packs, vec!["forms".to_string()]);
         let handoff = Session::from_hello(&json!({ "client": "handoff", "human": true }), 4);
         assert_eq!(handoff.caller(), Caller::Human(Surface::Handoff));
+        let remote = Session { client: REMOTE.into(), agent: Some("codex".into()), ..Session::default() };
+        assert_eq!(remote.caller().agent_id(), Some("remote-codex"));
+    }
+
+    #[test]
+    fn tools_no_space_allows_are_hidden() {
+        assert!(within_ceiling(Permission::Navigate, AgentAccess::Full));
+        assert!(within_ceiling(Permission::Read, AgentAccess::ReadOnly));
+        assert!(!within_ceiling(Permission::Interact, AgentAccess::ReadOnly));
+        assert!(!within_ceiling(Permission::Read, AgentAccess::Off));
+    }
+
+    #[test]
+    fn only_a_second_launch_on_the_socket_may_open_user_tabs() {
+        let handoff = Session::from_hello(&json!({ "client": "handoff", "human": true }), 1);
+        assert!(may_open(&handoff, Transport::Stream));
+        assert!(!may_open(&handoff, Transport::Http));
+        let agent = Session::from_hello(&json!({ "client": "handoff" }), 2);
+        assert!(!may_open(&agent, Transport::Stream));
+        let cli = Session::from_hello(&json!({ "client": "cli", "human": true }), 3);
+        assert!(!may_open(&cli, Transport::Stream));
     }
 }

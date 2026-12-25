@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use serde::Serialize;
@@ -36,6 +36,8 @@ pub struct BrowserEvent {
     pub kind: String,
     pub at_ms: i64,
     pub data: Value,
+    #[serde(skip)]
+    pub hidden: bool,
 }
 
 impl BrowserEvent {
@@ -56,20 +58,30 @@ pub fn cursor_number(cursor: Option<&str>) -> u64 {
 pub struct EventFilter {
     pub types: Vec<String>,
     pub tabs: Vec<String>,
+    pub include_hidden: bool,
+    pub hidden_tabs: BTreeSet<String>,
 }
 
 impl EventFilter {
+    pub fn visible(&self, event: &BrowserEvent) -> bool {
+        self.include_hidden || !(event.hidden || event.tab().is_some_and(|tab| self.hidden_tabs.contains(tab)))
+    }
+
     pub fn matches(&self, event: &BrowserEvent) -> bool {
+        if !self.visible(event) {
+            return false;
+        }
         let kind = self.types.is_empty() || self.types.iter().any(|wanted| wanted == &event.kind);
         let tab = self.tabs.is_empty() || event.tab().is_some_and(|tab| self.tabs.iter().any(|wanted| wanted == tab));
         kind && tab
     }
 }
 
-pub type Delivery = Box<dyn FnOnce(Vec<BrowserEvent>, String)>;
+pub type Delivery = Box<dyn FnOnce(Option<(Vec<BrowserEvent>, String)>)>;
 
 struct Waiter {
     id: u64,
+    agent: Option<String>,
     filter: EventFilter,
     deliver: Delivery,
 }
@@ -81,6 +93,7 @@ pub struct Events {
     subscribers: Vec<Sender<BrowserEvent>>,
     waiters: Vec<Waiter>,
     next_waiter: u64,
+    pub hidden_tabs: BTreeSet<String>,
 }
 
 impl std::fmt::Debug for Events {
@@ -92,7 +105,8 @@ impl std::fmt::Debug for Events {
 impl Events {
     pub fn emit(&mut self, kind: &str, data: Value) -> String {
         self.next += 1;
-        let event = BrowserEvent { cursor: format!("c{}", self.next), kind: kind.to_owned(), at_ms: orbweave_sys::now_ms(), data };
+        let hidden = data.get("tab").and_then(Value::as_str).is_some_and(|tab| self.hidden_tabs.contains(tab));
+        let event = BrowserEvent { cursor: format!("c{}", self.next), kind: kind.to_owned(), at_ms: orbweave_sys::now_ms(), data, hidden };
         self.subscribers.retain(|subscriber| subscriber.send(event.clone()).is_ok());
         self.recent.push_back(event.clone());
         while self.recent.len() > RECENT_LIMIT {
@@ -102,7 +116,7 @@ impl Events {
             std::mem::take(&mut self.waiters).into_iter().partition(|w| w.filter.matches(&event));
         self.waiters = waiting;
         for waiter in ready {
-            (waiter.deliver)(vec![event.clone()], event.cursor.clone());
+            (waiter.deliver)(Some((vec![event.clone()], event.cursor.clone())));
         }
         event.cursor
     }
@@ -132,17 +146,29 @@ impl Events {
         (matching, self.cursor())
     }
 
-    pub fn wait(&mut self, cursor: Option<&str>, filter: EventFilter, deliver: Delivery) -> Option<u64> {
+    pub fn wait(&mut self, cursor: Option<&str>, filter: EventFilter, agent: Option<String>, deliver: Delivery) -> Option<u64> {
         let backlog: Vec<BrowserEvent> = self.since(cursor).into_iter().filter(|event| filter.matches(event)).collect();
         if !backlog.is_empty() {
             let cursor = self.cursor();
-            deliver(backlog, cursor);
+            deliver(Some((backlog, cursor)));
             return None;
         }
         self.next_waiter += 1;
         let id = self.next_waiter;
-        self.waiters.push(Waiter { id, filter, deliver });
+        self.waiters.push(Waiter { id, agent, filter, deliver });
         Some(id)
+    }
+
+    pub fn cancel_agent(&mut self, agent: Option<&str>) -> usize {
+        let (cancelled, kept): (Vec<Waiter>, Vec<Waiter>) = std::mem::take(&mut self.waiters)
+            .into_iter()
+            .partition(|waiter| waiter.agent.as_deref().is_some_and(|owner| agent.is_none_or(|agent| agent == owner)));
+        self.waiters = kept;
+        let count = cancelled.len();
+        for waiter in cancelled {
+            (waiter.deliver)(None);
+        }
+        count
     }
 
     pub fn take_waiter(&mut self, id: u64) -> Option<Delivery> {
@@ -178,12 +204,46 @@ mod tests {
 
     #[test]
     fn filters_match_types_and_tabs() {
-        let event = BrowserEvent { cursor: "c3".into(), kind: "load".into(), at_ms: 0, data: json!({ "tab": "t2" }) };
+        let event = BrowserEvent { cursor: "c3".into(), kind: "load".into(), at_ms: 0, data: json!({ "tab": "t2" }), hidden: false };
         assert!(EventFilter::default().matches(&event));
-        assert!(EventFilter { types: vec!["load".into()], tabs: vec![] }.matches(&event));
-        assert!(!EventFilter { types: vec!["navigation".into()], tabs: vec![] }.matches(&event));
-        assert!(!EventFilter { types: vec![], tabs: vec!["t9".into()] }.matches(&event));
+        assert!(EventFilter { types: vec!["load".into()], ..EventFilter::default() }.matches(&event));
+        assert!(!EventFilter { types: vec!["navigation".into()], ..EventFilter::default() }.matches(&event));
+        assert!(!EventFilter { tabs: vec!["t9".into()], ..EventFilter::default() }.matches(&event));
         assert_eq!(event.number(), 3);
+    }
+
+    #[test]
+    fn events_from_hidden_tabs_reach_only_the_user() {
+        let mut events = Events::default();
+        let receiver = events.subscribe();
+        events.hidden_tabs.insert("t2".into());
+        events.emit("load", json!({ "tab": "t2", "url": "https://bank.test/" }));
+        events.emit("load", json!({ "tab": "t3" }));
+        let first = receiver.recv().unwrap();
+        assert!(first.hidden);
+        let agent = EventFilter::default();
+        assert!(!agent.matches(&first));
+        assert!(EventFilter { include_hidden: true, ..EventFilter::default() }.matches(&first));
+        let (seen, _) = events.read(None, &agent, 10);
+        assert_eq!(seen.iter().filter_map(BrowserEvent::tab).collect::<Vec<_>>(), vec!["t3"]);
+        events.hidden_tabs.clear();
+        let later = EventFilter { hidden_tabs: ["t3".to_string()].into(), ..EventFilter::default() };
+        assert!(events.read(None, &later, 10).0.is_empty());
+    }
+
+    #[test]
+    fn stopping_an_agent_cancels_its_waiters() {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let mut events = Events::default();
+        for agent in ["codex", "claude"] {
+            let sink = Rc::clone(&seen);
+            events.wait(None, EventFilter::default(), Some(agent.into()), Box::new(move |found| sink.borrow_mut().push(found.is_none())));
+        }
+        events.wait(None, EventFilter::default(), None, Box::new(|_| {}));
+        assert_eq!(events.cancel_agent(Some("codex")), 1);
+        assert_eq!(seen.borrow().as_slice(), &[true]);
+        assert_eq!(events.cancel_agent(None), 1);
+        assert_eq!(events.waiting(), 1);
     }
 
     #[test]
@@ -206,11 +266,17 @@ mod tests {
         let mut events = Events::default();
         events.emit("load", json!({ "tab": "t1" }));
         let sink = Rc::clone(&seen);
-        let filter = EventFilter { types: vec!["load".into()], tabs: vec![] };
-        assert_eq!(events.wait(None, filter.clone(), Box::new(move |found, cursor| sink.borrow_mut().push((found.len(), cursor)))), None);
+        let filter = EventFilter { types: vec!["load".into()], ..EventFilter::default() };
+        let record = |sink: Rc<RefCell<Vec<(usize, String)>>>| -> Delivery {
+            Box::new(move |found| {
+                let (found, cursor) = found.unwrap();
+                sink.borrow_mut().push((found.len(), cursor));
+            })
+        };
+        assert_eq!(events.wait(None, filter.clone(), None, record(sink)), None);
         assert_eq!(seen.borrow().as_slice(), &[(1, "c1".to_string())]);
         let sink = Rc::clone(&seen);
-        let id = events.wait(Some("c1"), filter, Box::new(move |found, cursor| sink.borrow_mut().push((found.len(), cursor))));
+        let id = events.wait(Some("c1"), filter, None, record(sink));
         assert!(id.is_some());
         events.emit("navigation", json!({ "tab": "t1" }));
         assert_eq!(events.waiting(), 1);
@@ -222,7 +288,7 @@ mod tests {
     #[test]
     fn timed_out_waiters_can_be_taken_back() {
         let mut events = Events::default();
-        let id = events.wait(None, EventFilter::default(), Box::new(|_, _| {})).unwrap();
+        let id = events.wait(None, EventFilter::default(), None, Box::new(|_| {})).unwrap();
         assert!(events.take_waiter(id).is_some());
         assert!(events.take_waiter(id).is_none());
     }

@@ -288,6 +288,7 @@ pub fn stop_agents(browser: &mut Browser, app: &mut App, agent: Option<&str>) ->
     for handoff in handoffs {
         return_to_background(browser, app, &handoff.tab, None);
     }
+    browser.events.cancel_agent(agent);
     let tabs: Vec<String> = browser
         .state
         .all_tabs()
