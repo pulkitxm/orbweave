@@ -14,15 +14,15 @@ pub fn page_script(channel: &str, settings: &Value) -> String {
     installer(PAGE, &json!({ "channel": channel, "settings": settings }))
 }
 
-pub fn agent_script(channel: &str, handler: &str, inputs: bool) -> String {
-    installer(AGENT, &json!({ "channel": channel, "handler": handler, "inputs": inputs }))
+pub fn agent_script(channel: &str, handler: &str, inputs: bool, menu: bool) -> String {
+    installer(AGENT, &json!({ "channel": channel, "handler": handler, "inputs": inputs, "menu": menu }))
 }
 
-pub fn live_script(channel: &str, inputs: bool, settings: &Value) -> String {
+pub fn live_script(channel: &str, inputs: bool, menu: bool, settings: &Value) -> String {
     format!(
         "const apply = window[{}]; if (typeof apply === \"function\") apply({}); return true;",
         js_literal(&json!(format!("{channel}:agent"))),
-        js_literal(&json!({ "inputs": inputs, "settings": settings }))
+        js_literal(&json!({ "inputs": inputs, "menu": menu, "settings": settings }))
     )
 }
 
@@ -50,13 +50,13 @@ mod tests {
     fn the_agent_world_forwards_only_network_records_from_the_page() {
         assert!(AGENT.contains("if (!FORWARDED[record.k]) return;"));
         assert!(!AGENT.contains("input: true"));
-        assert!(agent_script("ow-env-1", "agent", false).contains("\"inputs\":false"));
+        assert!(agent_script("ow-env-1", "agent", false, true).contains("\"inputs\":false,\"menu\":true"));
     }
 
     #[test]
     fn live_scripts_call_the_agent_world_hook() {
-        let script = live_script("ow-env-1", true, &json!({ "bodies": true }));
+        let script = live_script("ow-env-1", true, false, &json!({ "bodies": true }));
         assert!(script.contains("window[\"ow-env-1:agent\"]"));
-        assert!(script.contains("apply({\"inputs\":true,\"settings\":{\"bodies\":true}})"));
+        assert!(script.contains("apply({\"inputs\":true,\"menu\":false,\"settings\":{\"bodies\":true}})"));
     }
 }

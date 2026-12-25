@@ -5,6 +5,7 @@ macro_rules! ex {
 }
 
 pub mod bookmarks;
+pub mod context;
 pub mod downloads;
 pub mod engines;
 pub mod find;
@@ -35,6 +36,7 @@ pub struct State {
     pub find: find::Finds,
     pub lifecycle: lifecycle::Lifecycle,
     pub bindings: Vec<shortcuts::Binding>,
+    pub context: context::Open,
 }
 
 pub fn groups() -> Vec<Group> {
@@ -82,7 +84,11 @@ pub fn on_start(browser: &mut Browser, app: &mut App) {
 
 pub fn on_event(browser: &mut Browser, app: &mut App, event: &Event) {
     match event {
-        Event::MenuCommand(id) => shortcuts::run_menu(browser, app, *id),
+        Event::MenuCommand(id) => {
+            if !context::run(browser, app, *id) {
+                shortcuts::run_menu(browser, app, *id);
+            }
+        }
         Event::WindowFocusChanged { window, focused } => {
             if *focused {
                 browser.windows.focused = Some(*window);
