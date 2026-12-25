@@ -321,7 +321,7 @@ mod tests {
 
     #[test]
     fn list_prune_and_remove() {
-        let tags: Vec<String> = (1..=4).map(|d| tag_of(&bundle_file_name(d * 86_400_000)).to_owned()).collect();
+        let tags: Vec<String> = (1..=4).map(|d| tag_of(&bundle_file_name(d * 3_600_000)).to_owned()).collect();
         let json = serde_json::to_string(
             &tags.iter().map(|t| serde_json::json!({ "tagName": t })).chain([serde_json::json!({ "tagName": "v1.0" })]).collect::<Vec<_>>(),
         )

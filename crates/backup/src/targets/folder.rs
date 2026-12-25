@@ -108,14 +108,14 @@ mod tests {
         let dest = FolderDestination::new(root.join("cloud/orbweave"));
         assert!(dest.list().unwrap().is_empty());
         for day in 1..=4 {
-            let path = staging.join(bundle_file_name(day * 86_400_000));
+            let path = staging.join(bundle_file_name(day * 3_600_000));
             std::fs::write(&path, format!("bundle {day}")).unwrap();
             dest.upload(&path).unwrap();
         }
         std::fs::write(dest.dir().join("unrelated.txt"), "x").unwrap();
         let listed = dest.list().unwrap();
         assert_eq!(listed.len(), 4);
-        assert_eq!(listed[0].name, bundle_file_name(4 * 86_400_000));
+        assert_eq!(listed[0].name, bundle_file_name(4 * 3_600_000));
         assert_eq!(listed[0].size, Some(8));
         let got = dest.download(&listed[1].name, &root.join("down")).unwrap();
         assert_eq!(std::fs::read_to_string(got).unwrap(), "bundle 3");
