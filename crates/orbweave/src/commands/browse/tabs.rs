@@ -494,7 +494,7 @@ fn stop() -> Command {
         if let Some(webview) = ctx.browser.tabs.webview(&tab) {
             ctx.app.stop(webview);
             if let Some(live) = ctx.browser.tabs.live_mut(&tab) {
-                live.loading = false;
+                live.end_load();
             }
             ctx.browser.changed();
         }
