@@ -11,6 +11,11 @@ use orbweave_net::endpoint::{EndpointInfo, RunDir};
 use orbweave_net::http::{Exchange, Request, Response, Router, Server, ServerConfig};
 use serde_json::Value;
 
+#[allow(unused_imports)]
+pub use tty::person;
+
+mod tty;
+
 pub const BINARY: &str = env!("CARGO_BIN_EXE_orbweave");
 pub const READY_WAIT: Duration = Duration::from_secs(60);
 
@@ -121,6 +126,21 @@ pub fn command(data_dir: &Path) -> Command {
         command.env_remove(key);
     }
     command
+}
+
+pub fn home(command: &mut Command, home: &Path) {
+    command.env("HOME", home);
+    if cfg!(windows) {
+        command.env("USERPROFILE", home).env("APPDATA", home.join("AppData").join("Roaming"));
+    }
+}
+
+pub fn kill(pid: u32) {
+    if cfg!(windows) {
+        let _ = Command::new("taskkill").args(["/F", "/T", "/PID", &pid.to_string()]).status();
+    } else {
+        let _ = Command::new("/bin/kill").arg(pid.to_string()).status();
+    }
 }
 
 impl Browser {

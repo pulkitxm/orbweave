@@ -79,8 +79,19 @@ jobs:
         timeout-minutes: 10
         run: cargo test --package orbweave-platform --test windows_webview
       - name: test
-        if: runner.os != 'Linux'
+        if: runner.os == 'macOS'
         run: cargo test --workspace
+      - name: test
+        if: runner.os == 'Windows'
+        run: |
+          cargo test --workspace --exclude orbweave
+          cargo test --package orbweave --lib --bins --test catalogue
+      - name: app e2e tests (hidden)
+        if: runner.os == 'Windows'
+        timeout-minutes: 45
+        env:
+          ORBWEAVE_HIDDEN: "1"
+        run: cargo test --no-fail-fast --package orbweave --test e2e_app --test e2e_browse --test e2e_data --test e2e_env --test e2e_page --test e2e_surfaces
       - name: test under xvfb
         if: runner.os == 'Linux'
         run: dbus-run-session -- xvfb-run -a -s "-screen 0 1920x1080x24" cargo test --workspace

@@ -510,6 +510,12 @@ impl App {
     }
 
     pub fn focus_window(&mut self, id: WindowId) {
+        if crate::hidden::is_hidden() {
+            if self.windows.contains_key(&id) {
+                runtime::emit(Event::WindowFocusChanged { window: id, focused: true });
+            }
+            return;
+        }
         if let Some(hwnd) = self.windows.get(&id) {
             unsafe {
                 let _ = ShowWindow(*hwnd, SW_SHOW);
