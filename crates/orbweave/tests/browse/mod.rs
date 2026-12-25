@@ -43,6 +43,9 @@ impl Pages {
             .get("/confirm", |_req: Request, ex: &mut Exchange<'_>| {
                 ex.respond(html("confirm", "<button onclick=\"document.title = String(confirm('sure?'))\">Ask</button>"))
             })
+            .get("/menu", |_req: Request, ex: &mut Exchange<'_>| {
+                ex.respond(html("menu", "<p style=\"font-size:24px\"><a href=\"/page/linked\">Read the docs</a></p>"))
+            })
             .get("/popup", |_req: Request, ex: &mut Exchange<'_>| {
                 ex.respond(html("popup", "<p>popup</p><script>setTimeout(function () { window.open('/page/popped'); }, 50);</script>"))
             })

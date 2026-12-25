@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use objc2::rc::Retained;
 use objc2::runtime::Sel;
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
-use objc2_app_kit::{NSApplication, NSEventModifierFlags, NSMenu, NSMenuItem};
+use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem, NSView};
 use objc2_foundation::{NSObject, NSObjectProtocol, NSProcessInfo};
 
 use super::runtime;
@@ -165,4 +165,35 @@ pub(crate) fn install(mtm: MainThreadMarker, menus: &[Menu], target: &MenuTarget
     }
     DISABLED.set(disabled);
     app.setMainMenu(Some(&main));
+}
+
+pub(crate) fn popup(mtm: MainThreadMarker, menu: &Menu, target: &MenuTarget, view: &NSView) {
+    let Some(window) = view.window() else {
+        return;
+    };
+    let app_name = NSProcessInfo::processInfo().processName().to_string();
+    let mut disabled = HashSet::new();
+    let built = build_menu(mtm, menu, target, &app_name, &mut disabled);
+    built.setAutoenablesItems(false);
+    for index in 0..built.numberOfItems() {
+        if let Some(item) = built.itemAtIndex(index)
+            && u32::try_from(item.tag()).is_ok_and(|id| disabled.contains(&id))
+        {
+            item.setEnabled(false);
+        }
+    }
+    let Some(event) = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+        NSEventType::RightMouseDown,
+        window.mouseLocationOutsideOfEventStream(),
+        NSEventModifierFlags::empty(),
+        NSProcessInfo::processInfo().systemUptime(),
+        window.windowNumber(),
+        None,
+        0,
+        1,
+        1.0,
+    ) else {
+        return;
+    };
+    NSMenu::popUpContextMenu_withEvent_forView(&built, &event, view);
 }

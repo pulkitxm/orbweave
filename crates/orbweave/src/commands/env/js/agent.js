@@ -7,11 +7,12 @@
   if (!handler) return;
   const top = window === window.top;
   const FORWARDED = { req: true, res: true, fail: true, body: true, ws: true, timing: true };
-  const flags = { inputs: !!config.inputs };
+  const flags = { inputs: !!config.inputs, menu: !!config.menu };
   Object.defineProperty(window, channel + ":agent", {
     value: (next) => {
       if (!next || typeof next !== "object") return;
       flags.inputs = !!next.inputs;
+      flags.menu = !!next.menu;
       if (next.settings) control({ type: "configure", config: next.settings });
     },
     enumerable: false,
@@ -239,5 +240,32 @@
       native({ k: "input", kind: "key", key: parts.join("+"), named, inField: !!(el && /^(input|textarea)$/.test(el.localName)), locators: named && el ? locators(el) : [], t: Date.now() });
     },
     true,
+  );
+
+  function menuTarget(event) {
+    const node = event.target && event.target.nodeType === 1 ? event.target : event.target && event.target.parentElement;
+    const near = (selector) => (node && node.closest ? node.closest(selector) : null);
+    const link = near("a[href]");
+    const image = near("img");
+    const editable = near("input, textarea, select, [contenteditable]:not([contenteditable='false'])");
+    const selection = window.getSelection ? String(window.getSelection()).trim().slice(0, 2000) : "";
+    return {
+      k: "menu",
+      link: link ? String(link.href) : null,
+      linkText: link ? clean(link.innerText || link.textContent, 200) : null,
+      image: image ? String(image.currentSrc || image.src || "") : null,
+      selection,
+      editable: !!editable,
+    };
+  }
+
+  window.addEventListener(
+    "contextmenu",
+    (event) => {
+      if (!flags.menu || !event.isTrusted || event.defaultPrevented || event.shiftKey) return;
+      event.preventDefault();
+      native(menuTarget(event));
+    },
+    false,
   );
 })

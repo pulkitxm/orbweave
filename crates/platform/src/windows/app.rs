@@ -344,6 +344,16 @@ impl App {
         }
     }
 
+    pub fn popup_menu(&mut self, id: WebViewId, menu: Menu) -> bool {
+        let Some(hwnd) = self.window_of(id) else {
+            return false;
+        };
+        if let Some(action) = menu::popup(hwnd, &menu.items) {
+            self.perform_for_webview(id, action);
+        }
+        true
+    }
+
     pub(crate) fn perform_for_webview(&mut self, id: WebViewId, action: Action) {
         match (action, self.window_of(id)) {
             (Action::Command(command), _) => runtime::emit(Event::MenuCommand(command)),

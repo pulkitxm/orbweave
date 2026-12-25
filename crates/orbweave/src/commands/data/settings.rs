@@ -199,6 +199,7 @@ fn get(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
 }
 
 fn applied(ctx: &mut Ctx<'_>, settings: Settings) {
+    let menu_changed = ctx.browser.settings.general.system_context_menu != settings.general.system_context_menu;
     let backup_changed = ctx.browser.settings.backup != settings.backup;
     let blocking_changed = ctx.browser.settings.privacy.block_trackers != settings.privacy.block_trackers;
     ctx.browser.settings = settings;
@@ -212,6 +213,11 @@ fn applied(ctx: &mut Ctx<'_>, settings: Settings) {
         }
     }
     ctx.browser.changed();
+    if menu_changed {
+        for tab in ctx.browser.tabs.live_ids() {
+            crate::commands::env::push_config(ctx.browser, ctx.app, &tab);
+        }
+    }
 }
 
 fn set(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
