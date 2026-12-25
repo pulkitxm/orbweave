@@ -474,7 +474,6 @@ fn close(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
             return responder.fail(error);
         }
         ctx.browser.page.tabs.remove(&tab);
-        ctx.browser.events.emit("tab.closed", json!({ "tab": tab }));
         closed.push(tab);
     }
     responder.ok(json!({ "closed": closed }))

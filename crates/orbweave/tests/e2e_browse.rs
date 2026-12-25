@@ -324,6 +324,11 @@ fn sleep_dialogs_downloads_windows_and_pages() {
     let file = session.home().join("Downloads").join("report.txt");
     assert_eq!(std::fs::read_to_string(&file).expect("the download landed in Downloads"), "synthetic report for the download test\n");
     let download_id = done["download"].as_str().expect("download id").to_owned();
+    let finished = eventually("the download_done event", || {
+        let events = session.ok("events.read", json!({ "types": ["download_done"] }));
+        events["events"].as_array().filter(|list| !list.is_empty()).cloned()
+    });
+    assert_eq!(finished[0]["data"]["download"], json!(download_id), "{finished:?}");
     session.ok("download.retry", json!({ "download": download_id }));
     let cleared = eventually("the retried download to finish", || {
         let listed = session.ok("downloads.show", json!({}));
@@ -441,6 +446,8 @@ fn read_only_spaces_let_agents_open_read_clone_and_close_but_not_act() {
     denied(session.agent("navigate", json!({ "tab": tab, "url": pages.url("/page/elsewhere") })));
     denied(session.agent("tab.close", json!({ "tab": user })));
     session.agent("tab.close", json!({ "tab": tab })).expect("close its own tab");
+    let closed = session.ok("events.read", json!({ "types": ["tab.closed"], "tabs": [tab] }));
+    assert_eq!(closed["events"].as_array().map(Vec::len), Some(1), "one tab.closed per close: {closed}");
     assert!(
         session.ok("tabs.list", json!({ "scope": "all" }))["tabs"]
             .as_array()

@@ -676,7 +676,7 @@ fn finish(browser: &mut Browser, app: &mut App, platform: u32, path: Option<Path
         }
     }
     let item = item.clone();
-    browser.events.emit("download_finished", json!({ "download": item.id, "state": item.state, "path": item.path, "name": item.name }));
+    browser.events.emit("download_done", json!({ "download": item.id, "state": item.state, "path": item.path, "name": item.name }));
     let waiters = std::mem::take(&mut browser.env.downloads.waiters);
     let mut claimed = false;
     for waiter in waiters {

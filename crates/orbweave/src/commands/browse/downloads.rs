@@ -137,7 +137,7 @@ pub fn observe(browser: &mut Browser, event: &Event) {
                     download.total = Some(download.received);
                 }
                 let value = download_json(download);
-                browser.events.emit("download_finished", value);
+                browser.events.emit("download_done", value);
             }
         }
         _ => return,
