@@ -1095,7 +1095,7 @@ mod tests {
         let (mut s, space, _) = state_with_tabs(1);
         let first = s.create_folder(&space, "One", Section::Pinned, None).unwrap();
         let second = s.create_folder(&space, "Two", Section::Pinned, None).unwrap();
-        let group = s.create_folder(&space, "Task", Section::Today, Some("codex".into())).unwrap();
+        let group = s.create_folder(&space, "Task", Section::Today, Some("helper".into())).unwrap();
         assert_eq!((first.as_str(), second.as_str(), group.as_str()), ("f1", "f2", "g1"));
         assert_eq!(s.add_favorite("https://m.test/", "Mail", None), "b1");
         assert_eq!(s.add_favorite("https://m.test/", "Mail again", None), "b1");
@@ -1122,7 +1122,7 @@ mod tests {
     #[test]
     fn clear_today_archives_only_user_tabs() {
         let (mut s, space, ids) = state_with_tabs(3);
-        s.find_tab_mut(&ids[0]).unwrap().owner = Some("codex".into());
+        s.find_tab_mut(&ids[0]).unwrap().owner = Some("helper".into());
         s.set_pinned(&ids[1], true);
         let cleared = s.clear_today(&space, 10);
         assert_eq!(cleared, vec![ids[2].clone()]);
@@ -1146,7 +1146,7 @@ mod tests {
     #[test]
     fn closing_agent_tabs_is_not_remembered_for_reopen() {
         let (mut s, _, ids) = state_with_tabs(2);
-        s.find_tab_mut(&ids[0]).unwrap().owner = Some("codex".into());
+        s.find_tab_mut(&ids[0]).unwrap().owner = Some("helper".into());
         s.close_tab(&ids[0]);
         assert!(s.closed.is_empty());
         s.close_tab(&ids[1]);
