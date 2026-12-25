@@ -350,6 +350,8 @@ fn the_updater_thread_answers_commands() {
     assert_eq!(checked["available"]["build"], 42);
     let ready = updater.call(Call::Download { wait: true }).unwrap();
     assert_eq!(ready["state"], "ready", "{ready}");
+    let again = updater.call(Call::Download { wait: true }).unwrap();
+    assert_eq!(again["state"], "ready", "{again}");
     let refused = updater.call(Call::Apply { force: false, relaunch: false, caller: Some("other".into()) }).unwrap_err();
     assert!(refused.contains("agent tasks"), "{refused}");
     let settings = updater.call(Call::SettingsSet { channel: None, automatic: Some(false) }).unwrap();

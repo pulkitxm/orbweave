@@ -166,10 +166,10 @@ test("interactive snapshot of the login fixture", async () => {
   document.getElementById("email").focus();
   const result = await run("snapshot", { interactive: true });
   const lines = result.text.split("\n");
-  truthy(/^# s\d+ "Sign in - Example" https:\/\/fixture\.test\/login\.html 1280x720 y=0\/0$/.test(lines[0]), "header " + lines[0]);
+  truthy(/^page s\d+ "Sign in - Example" fixture\.test\/login\.html 1280x720 y=0\/0$/.test(lines[0]), "header " + lines[0]);
   const body = lines.slice(1);
-  const refsOf = body.map((line) => (/\[(e\d+)\]/.exec(line) || [])[1]).filter(Boolean);
-  const strip = body.map((line) => line.replace(/\[e\d+\]/, "[ref]"));
+  const refsOf = body.map((line) => (/@(e\d+)/.exec(line) || [])[1]).filter(Boolean);
+  const strip = body.map((line) => line.replace(/@e\d+/, "[ref]"));
   equal(strip, [
     "banner",
     " link \"Example\" [ref] /",
@@ -188,7 +188,7 @@ test("interactive snapshot of the login fixture", async () => {
   equal(result.refs, 8, "ref count");
   equal(result.diff, false);
   const again = await run("snapshot", { interactive: true });
-  const refsAgain = again.text.split("\n").slice(1).map((line) => (/\[(e\d+)\]/.exec(line) || [])[1]).filter(Boolean);
+  const refsAgain = again.text.split("\n").slice(1).map((line) => (/@(e\d+)/.exec(line) || [])[1]).filter(Boolean);
   equal(refsAgain, refsOf, "refs are stable across snapshots");
 });
 
@@ -198,7 +198,7 @@ test("full snapshot keeps text and values and masks passwords", async () => {
   document.getElementById("password").value = "hunter2";
   document.getElementById("remember").checked = true;
   const result = await run("snapshot", {});
-  includes(result.text, "textbox \"Email\" [");
+  includes(result.text, "textbox \"Email\" @");
   includes(result.text, "=\"ada@example.com\" required");
   includes(result.text, "=\"***\" required secret");
   excludes(result.text, "hunter2");
@@ -245,10 +245,10 @@ test("diff snapshot reports changed, added and removed nodes", async () => {
   equal(second.diff, true);
   equal(second.base, first.id);
   const lines = second.text.split("\n");
-  includes(lines[0], "diff from s" + first.id + " (+1 ~1 -1)");
-  truthy(lines.some((line) => /^~ textbox "Email" \[e\d+\] ="ada@example\.com" required$/.test(line)), "changed line\n" + second.text);
-  truthy(lines.some((line) => /^\+ button "Use passkey" \[e\d+\] in form "Sign in"$/.test(line)), "added line\n" + second.text);
-  truthy(lines.some((line) => /^- e\d+$/.test(line)), "removed line\n" + second.text);
+  includes(lines[0], "diff s" + first.id + "->s" + second.id + " (+1 ~1 -1)");
+  truthy(lines.some((line) => /^~ textbox "Email" @e\d+ ="ada@example\.com" required$/.test(line)), "changed line\n" + second.text);
+  truthy(lines.some((line) => /^\+ button "Use passkey" @e\d+ in form "Sign in"$/.test(line)), "added line\n" + second.text);
+  truthy(lines.some((line) => /^- link "Forgot password\?" @e\d+ \/forgot$/.test(line)), "removed line\n" + second.text);
   const third = await run("snapshot", { interactive: true, diff_from: second.id });
   includes(third.text.split("\n")[0], "(no changes)");
   const unknown = await run("snapshot", { interactive: true, diff_from: 99999 });
@@ -306,13 +306,50 @@ test("same-origin frames are inlined and cross-origin frames are stubs", async (
   fixture("iframe.html");
   const result = await run("snapshot", { interactive: true });
   const lines = result.text.split("\n");
-  const payment = lines.findIndex((line) => /^ iframe "Payment" \[e\d+\]$/.test(line));
+  const payment = lines.findIndex((line) => /^ iframe "Payment" @e\d+$/.test(line));
   truthy(payment > 0, "payment frame line\n" + result.text);
-  truthy(/^  textbox "Card number" \[e\d+\] required$/.test(lines[payment + 1]), "frame child\n" + result.text);
-  truthy(/^  button "Pay now" \[e\d+\]$/.test(lines[payment + 2]), "frame button\n" + result.text);
-  truthy(lines.some((line) => /^ iframe "Ads" \[e\d+\] cross-origin data$/.test(line)), "cross-origin stub\n" + result.text);
+  truthy(/^  textbox "Card number" @e\d+ required$/.test(lines[payment + 1]), "frame child\n" + result.text);
+  truthy(/^  button "Pay now" @e\d+$/.test(lines[payment + 2]), "frame button\n" + result.text);
+  truthy(lines.some((line) => /^ iframe "Ads" @e\d+ cross-origin data$/.test(line)), "cross-origin stub\n" + result.text);
   const found = await run("find", { label: "Card number" });
   equal(found.total, 1);
+});
+
+test("target strings parse into the documented kinds", async () => {
+  const parse = internals.targets.parse;
+  const pick = (spec) => [spec.kind, spec.value, spec.name, spec.exact, spec.nth, spec.within];
+  equal(pick(parse("@e12")), ["ref", "e12", null, false, null, null]);
+  equal(pick(parse("f2e7")), ["ref", "f2e7", null, false, null, null]);
+  equal(pick(parse('role:button "Save"')), ["role", "button", "Save", true, null, null]);
+  equal(pick(parse('role:button ~"sav"')), ["role", "button", "sav", false, null, null]);
+  equal(pick(parse("label:Email >> nth=2")), ["label", "Email", null, false, 2, null]);
+  equal(pick(parse('text:"Sign in" within @e5')), ["text", "Sign in", null, false, null, "e5"]);
+  equal(pick(parse("testid:submit")), ["testid", "submit", null, true, null, null]);
+  equal(pick(parse("css:form#login input[type=password]")), ["css", "form#login input[type=password]", null, false, null, null]);
+  equal(pick(parse("New issue")), ["query", "New issue", null, false, null, null]);
+  const point = parse("xy:420,318");
+  equal([point.kind, point.x, point.y], ["xy", 420, 318]);
+  await rejects(Promise.resolve().then(() => parse("xy:1")), "invalid_args");
+  await rejects(Promise.resolve().then(() => parse("  ")), "invalid_args");
+});
+
+test("target strings resolve to one element or explain why not", async () => {
+  fixture("login.html");
+  const byLabel = await run("find", { query: "label:Password" });
+  equal(byLabel.total, 1);
+  includes(byLabel.matches[0].line, "textbox \"Password\"");
+  const words = await run("find", { query: "Sign in" });
+  includes(words.matches[0].line, "button \"Sign in\"");
+  equal(words.matches[0].why, "name");
+  const role = await run("find", { query: 'role:button "Sign in"' });
+  equal(role.total, 1);
+  await rejects(run("focus", { target: "role:link" }), "ambiguous");
+  const second = await run("focus", { target: "role:link >> nth=1" });
+  truthy(/^e\d+$/.test(second.ref), JSON.stringify(second));
+  const missing = await rejects(run("focus", { target: 'role:button "Sign out"' }), "not_found");
+  includes(missing.message, "did you mean");
+  const byTestId = await run("focus", { target: "testid:submit" });
+  truthy(byTestId.focused, JSON.stringify(byTestId));
 });
 
 test("find matches by role, name, text, label, placeholder, test id and css", async () => {
@@ -321,7 +358,7 @@ test("find matches by role, name, text, label, placeholder, test id and css", as
   equal(byRole.total, 4);
   const byName = await run("find", { role: "button", name: "sign in" });
   equal(byName.total, 1);
-  truthy(/^button "Sign in" \[e\d+\]$/.test(byName.matches[0].line), byName.matches[0].line);
+  truthy(/^button "Sign in" @e\d+$/.test(byName.matches[0].line), byName.matches[0].line);
   const exact = await run("find", { name: "sign", exact: true });
   equal(exact.total, 0);
   const byText = await run("find", { text: "Forgot" });
@@ -608,7 +645,10 @@ test("forms describes fields and fills them by key", async () => {
   ]);
   equal(form.submit[0].name, "Sign in");
   document.pointTarget = document.getElementById("remember");
-  const filled = await run("forms", { values: { username: "ada@example.com", Password: "s3cret", remember: "yes", nickname: "x" } });
+  const refused = await run("forms", { values: { Password: "s3cret" } });
+  equal(refused.results.map((item) => item.key + ":" + item.status), ["Password:use_vault"]);
+  equal(document.getElementById("password").value, "");
+  const filled = await run("forms", { values: { username: "ada@example.com", Password: "s3cret", remember: "yes", nickname: "x" }, secrets_allowed: ["Password"] });
   equal(filled.results.map((item) => item.key + ":" + item.status), ["username:filled", "Password:filled", "remember:filled", "nickname:not_found"]);
   equal(document.getElementById("email").value, "ada@example.com");
   equal(document.getElementById("remember").checked, true);

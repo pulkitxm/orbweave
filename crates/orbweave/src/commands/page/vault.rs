@@ -1,0 +1,929 @@
+use std::collections::HashMap;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+use orbweave_core::{VaultEntry, origin_allows, origin_host, origin_matches};
+use orbweave_platform::App;
+use orbweave_platform::slices::page::{AuthAnswer, AuthChallenge};
+use orbweave_registry::{CommandSpec, Effects, Example, Field, Permission, Shape};
+use serde_json::{Value, json};
+
+use super::common::{
+    ACT, ACTION_TIMEOUT, Access, Live, Then, action_params, display_ref, envelope_shape, read_params, spec, text, timeout, with_live,
+};
+use super::engine;
+use super::envelope::{Action, envelope_text, finish};
+use super::reading::engine_read;
+use super::totp::Totp;
+use crate::browser::Browser;
+use crate::command::{Command, Ctx, Responder};
+use crate::error::{CommandError, ErrorCode, Failure};
+
+pub const SERVICE: &str = "orbweave-vault";
+pub const FIELDS: &[&str] = &["username", "password", "totp", "card_number", "card_cvc", "card_expiry", "custom"];
+pub const TOTP_MODES: &[&str] = &["auto", "skip"];
+const POLL: Duration = Duration::from_millis(400);
+
+pub fn commands() -> Vec<Command> {
+    vec![vault_list(), auth_login(), vault_fill(), vault_request(), auth_status(), http_auth(), passkey_agent()]
+}
+
+fn vault_spec(
+    id: &'static str,
+    cli: &'static [&'static str],
+    title: &'static str,
+    summary: &'static str,
+    when: &'static str,
+) -> CommandSpec {
+    spec(id, cli, "page-vault", title, summary, when)
+}
+
+fn seeded() -> &'static Option<HashMap<String, String>> {
+    static SEED: OnceLock<Option<HashMap<String, String>>> = OnceLock::new();
+    SEED.get_or_init(|| {
+        if !cfg!(debug_assertions) {
+            return None;
+        }
+        let path = std::env::var_os("ORBWEAVE_TEST_VAULT")?;
+        let bytes = std::fs::read(path).ok()?;
+        serde_json::from_slice(&bytes).ok()
+    })
+}
+
+pub fn stored_secret(id: &str, field: &str) -> Result<Option<String>, CommandError> {
+    let account = format!("{id}:{field}");
+    if let Some(seed) = seeded() {
+        return Ok(seed.get(&account).cloned());
+    }
+    match orbweave_sys::keychain::get(SERVICE, &account) {
+        Ok(bytes) => Ok(bytes.map(|bytes| String::from_utf8_lossy(&bytes).into_owned())),
+        Err(error) => Err(CommandError::new(ErrorCode::NeedsHuman, format!("the keychain refused: {error}"))
+            .with_hint("ask the user to unlock the keychain")),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reference {
+    pub credential: String,
+    pub field: String,
+}
+
+pub fn parse_reference(raw: &str) -> Option<Reference> {
+    let rest = raw.strip_prefix("vault:")?;
+    let (credential, field) = rest.rsplit_once('/')?;
+    if credential.is_empty() || !FIELDS.contains(&field) {
+        return None;
+    }
+    Some(Reference { credential: credential.to_owned(), field: field.to_owned() })
+}
+
+pub fn find_entry<'a>(entries: &'a [VaultEntry], key: &str) -> Option<&'a VaultEntry> {
+    entries
+        .iter()
+        .find(|entry| entry.id == key)
+        .or_else(|| entries.iter().filter(|entry| origin_matches(&entry.origin, key)).max_by_key(|entry| entry.last_used_ms.unwrap_or(0)))
+}
+
+pub fn pick_entry<'a>(entries: &'a [VaultEntry], wanted: Option<&str>, host: &str) -> Result<&'a VaultEntry, CommandError> {
+    if let Some(wanted) = wanted {
+        return find_entry(entries, wanted)
+            .ok_or_else(|| CommandError::not_found(format!("no vault entry {wanted}")).with_hint("vault_list"));
+    }
+    entries.iter().filter(|entry| origin_allows(&entry.origin, host)).max_by_key(|entry| entry.last_used_ms.unwrap_or(0)).ok_or_else(|| {
+        CommandError::new(ErrorCode::NeedsHuman, format!("there is no saved credential for {host}"))
+            .with_hint(format!("vault_request {host}"))
+    })
+}
+
+pub fn secret_value(entry: &VaultEntry, field: &str) -> Result<String, CommandError> {
+    if field == "username" {
+        return Ok(entry.username.clone());
+    }
+    let missing = || {
+        CommandError::new(ErrorCode::NeedsHuman, format!("{} has no {field}", entry.id))
+            .with_hint(format!("vault_request {}", origin_host(&entry.origin)))
+    };
+    if field == "totp" {
+        let stored = stored_secret(&entry.id, "totp")?.ok_or_else(missing)?;
+        let totp = Totp::parse(&stored)
+            .ok_or_else(|| CommandError::new(ErrorCode::NeedsHuman, format!("the TOTP secret of {} is not valid", entry.id)))?;
+        return Ok(totp.now());
+    }
+    stored_secret(&entry.id, field)?.ok_or_else(missing)
+}
+
+fn remember_secret(browser: &mut Browser, tab: &str, value: &str, label: String) {
+    if value.chars().count() < 4 {
+        return;
+    }
+    let secrets = &mut browser.page.tab(tab).secrets;
+    if !secrets.iter().any(|(known, _)| known == value) {
+        secrets.push((value.to_owned(), label));
+        secrets.sort_by_key(|(known, _)| std::cmp::Reverse(known.len()));
+    }
+}
+
+fn touch(browser: &mut Browser, id: &str) {
+    if let Some(entry) = browser.settings.page.vault.iter_mut().find(|entry| entry.id == id) {
+        entry.last_used_ms = Some(orbweave_sys::now_ms());
+        browser.changed();
+    }
+}
+
+pub fn origins_allowed(entry: &VaultEntry, top: &str, frame: Option<&str>) -> Result<(), CommandError> {
+    if !origin_allows(&entry.origin, top) {
+        return Err(CommandError::denied(format!("{} belongs to {}, not {}", entry.id, entry.origin, top)).with_hint("vault_list --origin"));
+    }
+    if let Some(frame) = frame
+        && frame != top
+        && !origin_allows(&entry.origin, frame)
+    {
+        return Err(
+            CommandError::denied(format!("the field sits in a frame from {}", origin_host(frame))).with_hint("ask the user to sign in")
+        );
+    }
+    Ok(())
+}
+
+pub fn fill_secret(browser: &mut Browser, app: &mut App, tab: &str, target: &str, reference: &str, done: Then<Value>) {
+    let Some(reference) = parse_reference(reference) else {
+        return done(browser, app, Err(Failure::Usage(format!("{reference} is not a vault reference such as vault:acme/password"))));
+    };
+    let Some(entry) = find_entry(&browser.settings.page.vault, &reference.credential).cloned() else {
+        return done(
+            browser,
+            app,
+            Err(Failure::Command(CommandError::not_found(format!("no vault entry {}", reference.credential)).with_hint("vault_list"))),
+        );
+    };
+    fill_field(browser, app, tab, target, entry, reference.field, done);
+}
+
+fn fill_field(browser: &mut Browser, app: &mut App, tab: &str, target: &str, entry: VaultEntry, field: String, done: Then<Value>) {
+    let tab = tab.to_owned();
+    let target = target.to_owned();
+    engine::call(
+        browser,
+        app,
+        &tab.clone(),
+        "origin",
+        json!({ "target": target }),
+        Box::new(move |browser, app, origin| {
+            let origin = match origin {
+                Ok(origin) => origin,
+                Err(failure) => return done(browser, app, Err(failure)),
+            };
+            let top = origin.get("top").and_then(Value::as_str).unwrap_or_default().to_owned();
+            let frame = origin.get("origin").and_then(Value::as_str).map(str::to_owned);
+            if let Err(error) = origins_allowed(&entry, &top, frame.as_deref()) {
+                return done(browser, app, Err(Failure::Command(error)));
+            }
+            let value = match secret_value(&entry, &field) {
+                Ok(value) => value,
+                Err(error) => return done(browser, app, Err(Failure::Command(error))),
+            };
+            if field != "username" {
+                remember_secret(browser, &tab, &value, format!("[vault:{}/{field}]", entry.id));
+            }
+            let id = entry.id.clone();
+            engine::call(
+                browser,
+                app,
+                &tab,
+                "fill",
+                json!({ "target": target, "value": value, "timeout_ms": ACTION_TIMEOUT }),
+                Box::new(move |browser, app, result| {
+                    let result = result.map(|value| {
+                        touch(browser, &id);
+                        json!({ "ref": value.get("ref").and_then(Value::as_str).map(display_ref), "credential": id, "field": field, "filled": true })
+                    });
+                    done(browser, app, result);
+                }),
+            );
+        }),
+    );
+}
+
+pub fn fill_reference(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
+    let target = text(&args, "target").unwrap_or_default().to_owned();
+    let reference = text(&args, "value").unwrap_or_default().to_owned();
+    if let Err(error) = super::common::escalate(ctx, "vault.fill", Permission::Sensitive, &args) {
+        return responder.fail(error);
+    }
+    with_live(ctx, &args.clone(), Access::Write, responder, move |browser, app, live, responder| {
+        let action = match Action::new(browser, live.clone(), "fill", target.clone(), &args) {
+            Ok(action) => action,
+            Err(failure) => return responder.send(Err(failure)),
+        };
+        fill_secret(
+            browser,
+            app,
+            &live.tab,
+            &target,
+            &reference,
+            Box::new(move |browser, app, result| finish(browser, app, action, result, responder)),
+        );
+    });
+}
+
+fn entry_value(entry: &VaultEntry) -> Value {
+    json!({ "id": entry.id, "origin": entry.origin, "username": entry.username, "totp": entry.totp, "passkey": false, "lastUsedMs": entry.last_used_ms })
+}
+
+pub fn vault_list() -> Command {
+    let spec = CommandSpec {
+        positionals: &[],
+        params: vec![Field::optional("origin", "Only entries for this site", Shape::string())],
+        output: Shape::object(vec![Field::required("entries", "Entries without secrets", Shape::array(Shape::Any))]),
+        examples: &[Example { summary: "Entries for one site", args: r#"{"origin":"github.com"}"#, cli: "vault list --origin github.com" }],
+        ..vault_spec(
+            "vault.list",
+            &["vault", "list"],
+            "List vault",
+            "List saved credentials: id, origin, username, TOTP and last use, never secrets",
+            "Use to pick a credential id for auth_login or vault_fill",
+        )
+    };
+    Command::new(spec, |ctx, args, responder| {
+        let origin = text(&args, "origin");
+        let entries: Vec<Value> = ctx
+            .browser
+            .settings
+            .page
+            .vault
+            .iter()
+            .filter(|entry| origin.is_none_or(|origin| origin_matches(&entry.origin, origin)))
+            .map(entry_value)
+            .collect();
+        responder.ok(json!({ "entries": entries }));
+    })
+    .with_text(|value| {
+        let lines: Vec<String> = value
+            .get("entries")
+            .and_then(Value::as_array)
+            .map(|list| {
+                list.iter()
+                    .map(|entry| {
+                        let get = |key: &str| entry.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
+                        let totp = if entry.get("totp").and_then(Value::as_bool) == Some(true) { " totp" } else { "" };
+                        format!("{} {} {}{totp}", get("id"), origin_host(&get("origin")), get("username"))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if lines.is_empty() { "no saved credentials".into() } else { lines.join("\n") }
+    })
+}
+
+pub fn vault_fill() -> Command {
+    let spec = CommandSpec {
+        positionals: &["target"],
+        params: action_params(vec![
+            Field::required("target", "Field to fill", Shape::string()),
+            Field::required("credential", "Vault entry id or site", Shape::string()),
+            Field::optional("field", "Which part of the entry to fill", Shape::one_of(FIELDS)).with_default(json!("password")),
+        ]),
+        output: envelope_shape(Vec::new()),
+        permission: Permission::Sensitive,
+        effects: ACT,
+        examples: &[Example {
+            summary: "Fill a password",
+            args: r#"{"target":"label:Password","credential":"acme"}"#,
+            cli: "vault fill label:Password --credential acme",
+        }],
+        ..vault_spec(
+            "vault.fill",
+            &["vault", "fill"],
+            "Vault fill",
+            "Fill one field from the vault; the value never comes back",
+            "Use for a single secret field when auth_login does not fit the flow",
+        )
+    };
+    Command::new(spec, |ctx, args, responder| {
+        let target = text(&args, "target").unwrap_or_default().to_owned();
+        let credential = text(&args, "credential").unwrap_or_default().to_owned();
+        let field = text(&args, "field").unwrap_or("password").to_owned();
+        with_live(ctx, &args.clone(), Access::Write, responder, move |browser, app, live, responder| {
+            let action = match Action::new(browser, live.clone(), "vault_fill", target.clone(), &args) {
+                Ok(action) => action,
+                Err(failure) => return responder.send(Err(failure)),
+            };
+            let Some(entry) = find_entry(&browser.settings.page.vault, &credential).cloned() else {
+                return responder.fail(CommandError::not_found(format!("no vault entry {credential}")).with_hint("vault_list"));
+            };
+            fill_field(
+                browser,
+                app,
+                &live.tab,
+                &target,
+                entry,
+                field,
+                Box::new(move |browser, app, result| finish(browser, app, action, result, responder)),
+            );
+        });
+    })
+    .with_text(envelope_text)
+}
+
+pub fn vault_request() -> Command {
+    let spec = CommandSpec {
+        positionals: &["origin"],
+        params: vec![
+            Field::required("origin", "Site that needs a credential", Shape::string()),
+            Field::optional("reason", "Why the agent needs it, shown to the user", Shape::string()),
+        ],
+        output: Shape::object(vec![
+            Field::required("id", "Entry id", Shape::string()),
+            Field::required("status", "existing or added", Shape::string()),
+        ]),
+        permission: Permission::Sensitive,
+        effects: Effects::WRITE,
+        examples: &[Example {
+            summary: "Ask for a credential",
+            args: r#"{"origin":"example.com","reason":"export invoices"}"#,
+            cli: "vault request example.com --reason \"export invoices\"",
+        }],
+        ..vault_spec(
+            "vault.request",
+            &["vault", "request"],
+            "Request credential",
+            "Ask the user to add or pick a credential for a site",
+            "Use when auth_login reports needs_human because no credential exists",
+        )
+    };
+    Command::new(spec, |ctx, args, responder| {
+        let origin = text(&args, "origin").unwrap_or_default().to_owned();
+        if let Some(entry) = find_entry(&ctx.browser.settings.page.vault, &origin) {
+            return responder.ok(json!({ "id": entry.id, "status": "existing" }));
+        }
+        ctx.browser.page.vault_requests += 1;
+        let request = format!("v{}", ctx.browser.page.vault_requests);
+        let agent = match ctx.caller {
+            crate::command::Caller::Agent(agent) => agent.id.clone(),
+            crate::command::Caller::Human(_) => "human".into(),
+        };
+        ctx.browser
+            .events
+            .emit("vault.requested", json!({ "request": request, "origin": origin, "reason": text(&args, "reason"), "agent": agent }));
+        responder.fail(
+            CommandError::new(ErrorCode::NeedsHuman, format!("asked the user to add a credential for {}", origin_host(&origin)))
+                .with_hint(format!("wait for the user, then vault_list --origin {}", origin_host(&origin))),
+        );
+    })
+    .with_text(|value| {
+        format!(
+            "{} {}",
+            value.get("status").and_then(Value::as_str).unwrap_or_default(),
+            value.get("id").and_then(Value::as_str).unwrap_or_default()
+        )
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Seen {
+    Captcha,
+    SignedIn,
+    Otp,
+    Password,
+    Username,
+    Unknown,
+}
+
+pub fn classify(probe: &Value) -> Seen {
+    let has = |key: &str| probe.get(key).is_some_and(|value| !value.is_null());
+    if probe.get("captcha").and_then(Value::as_bool) == Some(true) {
+        return Seen::Captcha;
+    }
+    if probe.get("otp").and_then(Value::as_array).is_some_and(|otp| !otp.is_empty()) {
+        return Seen::Otp;
+    }
+    if has("password") {
+        return Seen::Password;
+    }
+    if has("username") {
+        return Seen::Username;
+    }
+    if probe.get("signed_in").and_then(Value::as_bool) == Some(true) {
+        return Seen::SignedIn;
+    }
+    Seen::Unknown
+}
+
+struct Login {
+    action: Action,
+    responder: Responder,
+    live: Live,
+    wanted: Option<String>,
+    entry: Option<VaultEntry>,
+    submit: bool,
+    totp: bool,
+    deadline: Instant,
+    sent_username: bool,
+    sent_password: bool,
+    sent_otp: bool,
+    start_url: String,
+}
+
+pub fn auth_login() -> Command {
+    let spec = CommandSpec {
+        params: action_params(vec![
+            Field::optional("credential", "Vault entry id; picked by the site when left out", Shape::string()),
+            Field::optional("submit", "Submit the form", Shape::Bool).with_default(json!(true)),
+            Field::optional("totp", "auto fills a one-time code from the vault; skip stops at needs_2fa", Shape::one_of(TOTP_MODES))
+                .with_default(json!("auto")),
+        ]),
+        output: envelope_shape(Vec::new()),
+        permission: Permission::Sensitive,
+        effects: ACT,
+        examples: &[
+            Example { summary: "Sign in with the saved credential", args: r#"{}"#, cli: "auth login" },
+            Example { summary: "Sign in with a named credential", args: r#"{"credential":"acme"}"#, cli: "auth login --credential acme" },
+        ],
+        ..vault_spec(
+            "auth.login",
+            &["auth", "login"],
+            "Log in",
+            "Sign in on the current page with a vault credential, including multi-step and TOTP forms",
+            "Use on a login page; it reports logged_in, needs_2fa, captcha, wrong_credentials or needs_human",
+        )
+    };
+    Command::new(spec, login_handler).with_text(|value| {
+        let text = envelope_text(value);
+        let state = value.pointer("/result/state").and_then(Value::as_str).unwrap_or_default();
+        let reason = value.pointer("/result/reason").and_then(Value::as_str).map(|reason| format!(" ({reason})")).unwrap_or_default();
+        match text.split_once('\n') {
+            Some((head, tail)) => format!("{head}\nstate {state}{reason}\n{tail}"),
+            None => format!("{text}\nstate {state}{reason}"),
+        }
+    })
+}
+
+fn login_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
+    let wanted = text(&args, "credential").map(str::to_owned);
+    let submit = args.get("submit").and_then(Value::as_bool).unwrap_or(true);
+    let totp = text(&args, "totp") != Some("skip");
+    let limit = Duration::from_millis(timeout(&args, 30_000));
+    with_live(ctx, &args.clone(), Access::Write, responder, move |browser, app, live, responder| {
+        let action = match Action::new(browser, live.clone(), "auth_login", wanted.clone().unwrap_or_default(), &args) {
+            Ok(action) => action,
+            Err(failure) => return responder.send(Err(failure)),
+        };
+        let start_url = browser.tab_url(&live.tab);
+        let login = Login {
+            action,
+            responder,
+            live,
+            wanted,
+            entry: None,
+            submit,
+            totp,
+            deadline: Instant::now() + limit,
+            sent_username: false,
+            sent_password: false,
+            sent_otp: false,
+            start_url,
+        };
+        login_step(browser, app, login);
+    });
+}
+
+fn conclude(browser: &mut Browser, app: &mut App, login: Login, state: &str, reason: Option<String>) {
+    let mut result = json!({ "state": state, "note": format!("state {state}") });
+    if let Some(reason) = reason {
+        result["reason"] = json!(reason);
+    }
+    if let Some(entry) = &login.entry {
+        result["credential"] = json!(entry.id);
+    }
+    finish(browser, app, login.action, Ok(result), login.responder);
+}
+
+fn poll(browser: &mut Browser, login: Login) {
+    browser.timers.after(POLL, Box::new(move |browser, app| login_step(browser, app, login)));
+}
+
+fn login_step(browser: &mut Browser, app: &mut App, login: Login) {
+    let tab = login.live.tab.clone();
+    engine::call(
+        browser,
+        app,
+        &tab,
+        "auth_probe",
+        json!({}),
+        Box::new(move |browser, app, probe| {
+            let probe = match probe {
+                Ok(probe) => probe,
+                Err(_) if Instant::now() < login.deadline => return poll(browser, login),
+                Err(failure) => return login.responder.send(Err(failure)),
+            };
+            decide(browser, app, login, probe);
+        }),
+    );
+}
+
+fn decide(browser: &mut Browser, app: &mut App, mut login: Login, probe: Value) {
+    let seen = classify(&probe);
+    let error = probe.get("error").and_then(Value::as_str).map(str::to_owned);
+    let reference = |key: &str| probe.get(key).and_then(Value::as_str).map(display_ref);
+    let expired = Instant::now() >= login.deadline;
+    if seen == Seen::Captcha {
+        return conclude(browser, app, login, "captcha", Some("the page shows a CAPTCHA; hand off to the user".into()));
+    }
+    if (login.sent_password || login.sent_otp) && error.is_some() && matches!(seen, Seen::Password | Seen::Otp | Seen::Username) {
+        let state = if seen == Seen::Otp && login.sent_otp { "needs_2fa" } else { "wrong_credentials" };
+        return conclude(browser, app, login, state, error);
+    }
+    if seen == Seen::SignedIn {
+        return conclude(browser, app, login, "logged_in", None);
+    }
+    if login.entry.is_none() && seen != Seen::Unknown {
+        let origin = probe.get("origin").and_then(Value::as_str).unwrap_or_default().to_owned();
+        match pick_entry(&browser.settings.page.vault, login.wanted.as_deref(), &origin) {
+            Ok(entry) => login.entry = Some(entry.clone()),
+            Err(error) => return conclude(browser, app, login, "needs_human", Some(error.message)),
+        }
+    }
+    match seen {
+        Seen::Otp if !login.sent_otp => {
+            let entry = login.entry.clone().expect("entry picked");
+            if !login.totp || !entry.totp {
+                return conclude(browser, app, login, "needs_2fa", Some("the site asks for a one-time code".into()));
+            }
+            let code = match secret_value(&entry, "totp") {
+                Ok(code) => code,
+                Err(error) => return conclude(browser, app, login, "needs_2fa", Some(error.message)),
+            };
+            let boxes: Vec<String> = probe
+                .get("otp")
+                .and_then(Value::as_array)
+                .map(|list| list.iter().filter_map(Value::as_str).map(display_ref).collect())
+                .unwrap_or_default();
+            let Some(first) = boxes.first().cloned() else {
+                return conclude(browser, app, login, "needs_2fa", Some("the one-time code field could not be read".into()));
+            };
+            let pairs: Vec<(String, String)> = if boxes.len() > 1 {
+                boxes.iter().zip(code.chars()).map(|(target, digit)| (target.clone(), digit.to_string())).collect()
+            } else {
+                vec![(first.clone(), code.clone())]
+            };
+            login.sent_otp = true;
+            let next = reference("next");
+            let last = boxes.last().cloned().unwrap_or_default();
+            let label = format!("[vault:{}/totp]", entry.id);
+            guard_origin(
+                browser,
+                app,
+                login,
+                first,
+                Box::new(move |browser, app, login| {
+                    browser.page.tab(&login.live.tab).secrets.push((code, label));
+                    fill_plain(
+                        browser,
+                        app,
+                        login,
+                        pairs,
+                        Box::new(move |browser, app, login| submit_then_poll(browser, app, login, next, last)),
+                    );
+                }),
+            );
+        }
+        Seen::Password if !login.sent_password => {
+            let entry = login.entry.clone().expect("entry picked");
+            let password = reference("password").unwrap_or_default();
+            let username = reference("username");
+            let typed = probe.get("username_value").and_then(Value::as_str).unwrap_or_default().to_owned();
+            let next = reference("next");
+            login.sent_password = true;
+            let fill_password = move |browser: &mut Browser, app: &mut App, login: Login| {
+                let tab = login.live.tab.clone();
+                let entry = login.entry.clone().expect("entry picked");
+                let target = password.clone();
+                fill_field(
+                    browser,
+                    app,
+                    &tab,
+                    &target,
+                    entry,
+                    "password".into(),
+                    Box::new(move |browser, app, result| match result {
+                        Err(Failure::Command(error)) if error.code == ErrorCode::DeniedByPolicy => {
+                            conclude(browser, app, login, "needs_human", Some(error.message))
+                        }
+                        Err(failure) => login.responder.send(Err(failure)),
+                        Ok(_) if !login.submit => conclude(browser, app, login, "filled", None),
+                        Ok(_) => submit_then_poll(browser, app, login, next, password),
+                    }),
+                );
+            };
+            match username {
+                Some(field) if typed != entry.username && !entry.username.is_empty() => {
+                    let name = entry.username.clone();
+                    let target = field.clone();
+                    guard_origin(
+                        browser,
+                        app,
+                        login,
+                        target,
+                        Box::new(move |browser, app, login| fill_plain(browser, app, login, vec![(field, name)], Box::new(fill_password))),
+                    );
+                }
+                _ => fill_password(browser, app, login),
+            }
+        }
+        Seen::Username if !login.sent_username && !login.sent_password => {
+            let entry = login.entry.clone().expect("entry picked");
+            let field = reference("username").unwrap_or_default();
+            let next = reference("next");
+            login.sent_username = true;
+            let pairs = vec![(field.clone(), entry.username.clone())];
+            let then: LoginThen = if login.submit {
+                Box::new(move |browser, app, login| submit_then_poll(browser, app, login, next, field))
+            } else {
+                Box::new(|browser, app, login| conclude(browser, app, login, "filled", None))
+            };
+            let target = pairs[0].0.clone();
+            guard_origin(browser, app, login, target, Box::new(move |browser, app, login| fill_plain(browser, app, login, pairs, then)));
+        }
+        _ if expired => {
+            let moved = browser.tab_url(&login.live.tab) != login.start_url;
+            if (login.sent_password || login.sent_otp) && moved && !matches!(seen, Seen::Password | Seen::Otp) {
+                return conclude(browser, app, login, "logged_in", None);
+            }
+            let reason = match seen {
+                Seen::Unknown if !login.sent_password => "no sign-in form on this page".to_owned(),
+                _ => "the sign-in form did not change".to_owned(),
+            };
+            conclude(browser, app, login, "needs_human", Some(reason));
+        }
+        Seen::Unknown if login.sent_password || login.sent_otp => {
+            let moved = browser.tab_url(&login.live.tab) != login.start_url;
+            if moved { conclude(browser, app, login, "logged_in", None) } else { poll(browser, login) }
+        }
+        _ => poll(browser, login),
+    }
+}
+
+type LoginThen = Box<dyn FnOnce(&mut Browser, &mut App, Login)>;
+
+fn guard_origin(browser: &mut Browser, app: &mut App, login: Login, target: String, then: LoginThen) {
+    let tab = login.live.tab.clone();
+    engine::call(
+        browser,
+        app,
+        &tab,
+        "origin",
+        json!({ "target": target }),
+        Box::new(move |browser, app, origin| {
+            let origin = match origin {
+                Ok(origin) => origin,
+                Err(failure) => return login.responder.send(Err(failure)),
+            };
+            let top = origin.get("top").and_then(Value::as_str).unwrap_or_default().to_owned();
+            let frame = origin.get("origin").and_then(Value::as_str).map(str::to_owned);
+            let allowed = login.entry.as_ref().map(|entry| origins_allowed(entry, &top, frame.as_deref()));
+            match allowed {
+                Some(Ok(())) => then(browser, app, login),
+                Some(Err(error)) => conclude(browser, app, login, "needs_human", Some(error.message)),
+                None => conclude(browser, app, login, "needs_human", Some("no credential was picked".into())),
+            }
+        }),
+    );
+}
+
+fn fill_plain(browser: &mut Browser, app: &mut App, login: Login, mut pairs: Vec<(String, String)>, then: LoginThen) {
+    if pairs.is_empty() {
+        return then(browser, app, login);
+    }
+    let (target, value) = pairs.remove(0);
+    let tab = login.live.tab.clone();
+    engine::call(
+        browser,
+        app,
+        &tab,
+        "fill",
+        json!({ "target": target, "value": value, "timeout_ms": ACTION_TIMEOUT }),
+        Box::new(move |browser, app, result| match result {
+            Ok(_) => fill_plain(browser, app, login, pairs, then),
+            Err(failure) => login.responder.send(Err(failure)),
+        }),
+    );
+}
+
+fn submit_then_poll(browser: &mut Browser, app: &mut App, login: Login, next: Option<String>, field: String) {
+    let tab = login.live.tab.clone();
+    let (op, args) = match next {
+        Some(button) => ("click", json!({ "target": button, "timeout_ms": ACTION_TIMEOUT })),
+        None => ("press", json!({ "target": field, "key": "Enter" })),
+    };
+    engine::call(browser, app, &tab, op, args, Box::new(move |browser, _app, _| poll(browser, login)));
+}
+
+pub fn status_of(probe: &Value) -> &'static str {
+    match classify(probe) {
+        Seen::Captcha => "captcha",
+        Seen::SignedIn => "signed_in",
+        Seen::Otp => "needs_2fa",
+        Seen::Password | Seen::Username => "signed_out",
+        Seen::Unknown => "unknown",
+    }
+}
+
+pub fn auth_status() -> Command {
+    let spec = CommandSpec {
+        params: read_params(Vec::new()),
+        output: Shape::object(vec![
+            Field::required("state", "signed_in, signed_out, needs_2fa, captcha or unknown", Shape::string()),
+            Field::optional("url", "Page URL", Shape::string()),
+            Field::optional("credentials", "Saved credentials for this site", Shape::integer()),
+            Field::optional("logout", "Sign-out control", Shape::string()),
+            Field::optional("tab", "Tab id", Shape::string()),
+        ]),
+        examples: &[Example { summary: "Check the session", args: r#"{}"#, cli: "auth status" }],
+        ..vault_spec(
+            "auth.status",
+            &["auth", "status"],
+            "Auth status",
+            "Guess whether the current site is signed in",
+            "Use before auth_login to skip signing in twice",
+        )
+    };
+    Command::new(spec, |ctx, args, responder| {
+        engine_read(ctx, &args, responder, "auth_probe", json!({}), |browser, live, probe| {
+            let origin = probe.get("origin").and_then(Value::as_str).unwrap_or_default();
+            let credentials = browser.settings.page.credentials_for(origin).len();
+            Ok(json!({
+                "tab": live.tab,
+                "state": status_of(&probe),
+                "url": probe.get("url"),
+                "credentials": credentials,
+                "logout": probe.get("logout").and_then(Value::as_str).map(display_ref),
+                "error": probe.get("error"),
+            }))
+        });
+    })
+    .with_text(|value| {
+        let state = value.get("state").and_then(Value::as_str).unwrap_or_default();
+        let credentials = value.get("credentials").and_then(Value::as_u64).unwrap_or(0);
+        format!("{state} ({credentials} saved credentials)")
+    })
+}
+
+pub fn http_auth() -> Command {
+    let spec = CommandSpec {
+        params: read_params(vec![Field::required("credential", "Vault entry id", Shape::string())]),
+        output: Shape::object(vec![
+            Field::required("ok", "Armed", Shape::Bool),
+            Field::optional("tab", "Tab id", Shape::string()),
+            Field::optional("credential", "Vault entry id", Shape::string()),
+            Field::optional("origin", "Site the credential answers for", Shape::string()),
+        ]),
+        permission: Permission::Sensitive,
+        effects: Effects::WRITE,
+        examples: &[Example {
+            summary: "Answer an intranet challenge",
+            args: r#"{"credential":"intranet"}"#,
+            cli: "http auth --credential intranet",
+        }],
+        ..vault_spec(
+            "http.auth",
+            &["http", "auth"],
+            "HTTP auth",
+            "Answer Basic, Digest or NTLM challenges for the tab from the vault",
+            "Use when a site asks for HTTP authentication instead of a form",
+        )
+    };
+    Command::new(spec, |ctx, args, responder| {
+        let tab = match super::common::pick_tab(ctx.browser, ctx.caller, &args, Access::Write) {
+            Ok(tab) => tab,
+            Err(error) => return responder.fail(error),
+        };
+        if !cfg!(target_os = "macos") {
+            return responder.fail(
+                CommandError::unsupported("HTTP authentication is answered only on macOS so far").with_hint("ask the user to sign in"),
+            );
+        }
+        let credential = text(&args, "credential").unwrap_or_default();
+        let Some(entry) = find_entry(&ctx.browser.settings.page.vault, credential).cloned() else {
+            return responder.fail(CommandError::not_found(format!("no vault entry {credential}")).with_hint("vault_list"));
+        };
+        ctx.browser.page.tab(&tab).http_credential = Some(entry.id.clone());
+        responder.ok(json!({ "ok": true, "tab": tab, "credential": entry.id, "origin": entry.origin }));
+    })
+    .with_text(|value| {
+        format!(
+            "{} answers HTTP sign-in with {}",
+            value.get("tab").and_then(Value::as_str).unwrap_or_default(),
+            value.get("credential").and_then(Value::as_str).unwrap_or_default()
+        )
+    })
+}
+
+pub fn answer_challenge(browser: &mut Browser, challenge: &AuthChallenge) -> (AuthAnswer, &'static str) {
+    let Some(tab) = browser.tabs.tab_of(challenge.webview).map(str::to_owned) else {
+        return (AuthAnswer::Default, "unknown");
+    };
+    let agent_tab = browser.state.find_tab(&tab).is_some_and(|(_, entry)| entry.background || entry.owner.is_some());
+    let armed = browser.page.tabs.get(&tab).and_then(|state| state.http_credential.clone());
+    let entry = armed.and_then(|id| browser.settings.page.vault.iter().find(|entry| entry.id == id).cloned());
+    let Some(entry) = entry.filter(|_| agent_tab) else {
+        return (AuthAnswer::Default, "not_armed");
+    };
+    if !origin_allows(&entry.origin, &challenge.origin()) {
+        return (AuthAnswer::Default, "other_origin");
+    }
+    if challenge.failures > 0 {
+        return (AuthAnswer::Cancel, "wrong_credentials");
+    }
+    let password = match secret_value(&entry, "password") {
+        Ok(password) => password,
+        Err(_) => return (AuthAnswer::Default, "needs_human"),
+    };
+    remember_secret(browser, &tab, &password, format!("[vault:{}/password]", entry.id));
+    touch(browser, &entry.id);
+    (AuthAnswer::Credential { user: entry.username.clone(), password }, "answered")
+}
+
+pub fn passkey_agent() -> Command {
+    let spec = CommandSpec {
+        positionals: &["action"],
+        params: read_params(vec![
+            Field::required("action", "register or use", Shape::one_of(&["register", "use"])),
+            Field::required("rp", "Relying party, such as example.com", Shape::string()),
+        ]),
+        output: Shape::object(vec![Field::required("ok", "Done", Shape::Bool)]),
+        permission: Permission::Sensitive,
+        effects: Effects::WRITE,
+        examples: &[Example {
+            summary: "Use an agent passkey",
+            args: r#"{"action":"use","rp":"example.com"}"#,
+            cli: "passkey agent use --rp example.com",
+        }],
+        ..vault_spec(
+            "passkey.agent",
+            &["passkey", "agent"],
+            "Agent passkey",
+            "Register or use a software passkey kept in the vault for agent use",
+            "Use on sites that offer passkeys to agents; platform passkeys always need the human",
+        )
+    };
+    Command::new(spec, |_ctx, _args, responder| {
+        responder.fail(CommandError::unsupported("software passkeys are not available on this engine").with_hint("auth_login"));
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(id: &str, origin: &str, used: Option<i64>) -> VaultEntry {
+        VaultEntry { id: id.into(), origin: origin.into(), username: "ada".into(), totp: false, last_used_ms: used }
+    }
+
+    #[test]
+    fn references_parse() {
+        assert_eq!(
+            parse_reference("vault:github.com/password"),
+            Some(Reference { credential: "github.com".into(), field: "password".into() })
+        );
+        assert_eq!(parse_reference("vault:c1/totp").unwrap().field, "totp");
+        assert!(parse_reference("vault:c1/pin").is_none());
+        assert!(parse_reference("c1/password").is_none());
+    }
+
+    #[test]
+    fn entries_are_picked_by_id_then_site() {
+        let entries = vec![
+            entry("a", "https://acme.test", Some(1)),
+            entry("b", "https://acme.test", Some(5)),
+            entry("c", "https://other.test", None),
+        ];
+        assert_eq!(find_entry(&entries, "c").unwrap().id, "c");
+        assert_eq!(find_entry(&entries, "acme.test").unwrap().id, "b");
+        assert_eq!(pick_entry(&entries, None, "https://login.acme.test/").unwrap().id, "b");
+        assert_eq!(pick_entry(&entries, None, "https://acme.test.evil.com").unwrap_err().code, ErrorCode::NeedsHuman);
+        assert_eq!(pick_entry(&entries, Some("zzz"), "acme.test").unwrap_err().code, ErrorCode::NotFound);
+    }
+
+    #[test]
+    fn origins_guard_secrets() {
+        let acme = entry("a", "https://acme.test", None);
+        assert!(origins_allowed(&acme, "https://acme.test", Some("https://acme.test")).is_ok());
+        assert!(origins_allowed(&acme, "https://evil.test", None).is_err());
+        assert!(origins_allowed(&acme, "https://acme.test", Some("https://evil.test")).is_err());
+        assert!(origins_allowed(&acme, "https://acme.test", Some("https://sso.acme.test")).is_ok());
+        assert!(origins_allowed(&acme, "http://acme.test", None).is_err());
+        let bare = entry("b", "acme.test", None);
+        assert!(origins_allowed(&bare, "https://acme.test", None).is_ok());
+        assert!(origins_allowed(&bare, "http://acme.test", None).is_err());
+    }
+
+    #[test]
+    fn probes_classify() {
+        assert_eq!(classify(&json!({ "captcha": true, "password": "e1" })), Seen::Captcha);
+        assert_eq!(classify(&json!({ "otp": ["e4"], "password": null })), Seen::Otp);
+        assert_eq!(classify(&json!({ "password": "e2", "otp": [] })), Seen::Password);
+        assert_eq!(classify(&json!({ "username": "e2", "password": null, "otp": [] })), Seen::Username);
+        assert_eq!(classify(&json!({ "signed_in": true, "otp": [] })), Seen::SignedIn);
+        assert_eq!(status_of(&json!({})), "unknown");
+    }
+}

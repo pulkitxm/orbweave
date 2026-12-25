@@ -1,5 +1,5 @@
 use objc2::rc::Retained;
-use objc2::runtime::NSObjectProtocol;
+use objc2::runtime::{AnyObject, NSObjectProtocol};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::NSEventModifierFlags;
 use objc2_foundation::{NSError, NSHTTPURLResponse, NSObject, NSString, NSURLErrorCancelled, ns_string};
@@ -88,6 +88,11 @@ define_class!(
         #[unsafe(method(webView:navigationAction:didBecomeDownload:))]
         fn action_became_download(&self, _web_view: &WKWebView, _action: &WKNavigationAction, download: &WKDownload) {
             download::begin(self.mtm(), self.ivars().webview, download);
+        }
+
+        #[unsafe(method(webView:didReceiveAuthenticationChallenge:completionHandler:))]
+        fn auth_challenge(&self, _web_view: &WKWebView, challenge: &AnyObject, handler: &block2::DynBlock<dyn Fn(isize, *mut AnyObject)>) {
+            super::page::http_challenge(self.mtm(), self.ivars().webview, challenge, handler);
         }
 
         #[unsafe(method(webView:navigationResponse:didBecomeDownload:))]

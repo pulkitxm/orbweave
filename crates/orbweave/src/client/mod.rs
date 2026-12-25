@@ -274,6 +274,10 @@ pub fn run(options: CliOptions) -> ExitCode {
         }
         Invocation::Run { id, args } => (id, args),
     };
+    let args = match (catalogue.registry.get(id), std::env::current_dir()) {
+        (Some(spec), Ok(cwd)) => absolute_paths(&spec.params, args, &cwd),
+        _ => args,
+    };
     if LOCAL_COMMANDS.contains(&id) && options.client.remote.is_none() {
         return run_local(&catalogue, &options, id, &args);
     }
@@ -294,6 +298,32 @@ pub fn run(options: CliOptions) -> ExitCode {
             ExitCode::from(failure.exit_code())
         }
     }
+}
+
+pub fn absolute_paths(fields: &[orbweave_registry::Field], mut args: Value, cwd: &std::path::Path) -> Value {
+    let resolve = |value: &mut Value| {
+        if let Some(raw) = value.as_str()
+            && !raw.is_empty()
+            && std::path::Path::new(raw).is_relative()
+        {
+            *value = Value::String(cwd.join(raw).display().to_string());
+        }
+    };
+    for field in fields {
+        let Some(value) = args.get_mut(field.name) else { continue };
+        match &field.shape {
+            orbweave_registry::Shape::Str { format: Some("path"), .. } => resolve(value),
+            orbweave_registry::Shape::Array { items, .. }
+                if matches!(**items, orbweave_registry::Shape::Str { format: Some("path"), .. }) =>
+            {
+                if let Some(list) = value.as_array_mut() {
+                    list.iter_mut().for_each(resolve);
+                }
+            }
+            _ => {}
+        }
+    }
+    args
 }
 
 pub fn handoff(dir: &RunDir, urls: &[String]) -> ExitCode {
@@ -317,6 +347,9 @@ pub fn handoff(dir: &RunDir, urls: &[String]) -> ExitCode {
 
 #[cfg(test)]
 mod tests {
+    use orbweave_registry::{Field, Shape};
+    use serde_json::json;
+
     use super::*;
 
     fn words(text: &str) -> Vec<String> {
@@ -342,5 +375,20 @@ mod tests {
         for id in LOCAL_COMMANDS {
             assert!(catalogue.registry.get(id).is_some(), "{id}");
         }
+    }
+
+    #[test]
+    fn relative_path_arguments_resolve_against_the_cli_directory() {
+        let fields = vec![
+            Field::optional("path", "Output", Shape::formatted("path")),
+            Field::optional("files", "Uploads", Shape::array(Shape::formatted("path"))),
+            Field::optional("name", "Plain text", Shape::string()),
+        ];
+        let cwd = std::env::temp_dir().join("work");
+        let absolute = std::env::temp_dir().join("b.txt").display().to_string();
+        let args = json!({ "path": "shot.png", "files": ["a.txt", absolute], "name": "x.txt" });
+        let resolved = absolute_paths(&fields, args, &cwd);
+        let inside = |name: &str| cwd.join(name).display().to_string();
+        assert_eq!(resolved, json!({ "path": inside("shot.png"), "files": [inside("a.txt"), absolute], "name": "x.txt" }));
     }
 }
