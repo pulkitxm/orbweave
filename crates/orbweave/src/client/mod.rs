@@ -245,3 +245,23 @@ pub fn handoff(dir: &RunDir, urls: &[String]) -> ExitCode {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use orbweave_registry::{Field, Shape};
+    use serde_json::json;
+
+    use super::absolute_paths;
+
+    #[test]
+    fn relative_path_arguments_resolve_against_the_cli_directory() {
+        let fields = vec![
+            Field::optional("path", "Output", Shape::formatted("path")),
+            Field::optional("files", "Uploads", Shape::array(Shape::formatted("path"))),
+            Field::optional("name", "Plain text", Shape::string()),
+        ];
+        let args = json!({ "path": "out/shot.png", "files": ["a.txt", "/abs/b.txt"], "name": "x.txt" });
+        let resolved = absolute_paths(&fields, args, std::path::Path::new("/work"));
+        assert_eq!(resolved, json!({ "path": "/work/out/shot.png", "files": ["/work/a.txt", "/abs/b.txt"], "name": "x.txt" }));
+    }
+}

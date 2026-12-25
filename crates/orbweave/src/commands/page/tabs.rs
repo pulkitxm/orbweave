@@ -603,23 +603,23 @@ mod tests {
         let opened = json!({ "tab": "t7", "title": "Docs", "url": "https://a.test/" });
         assert_eq!(summary_line(&opened), "t7 \"Docs\" https://a.test/");
         let listed = json!({ "tabs": [
-            { "tab": "t4", "title": "Mail", "url": "https://m.test/", "owner": "codex", "sleeping": true },
+            { "tab": "t4", "title": "Mail", "url": "https://m.test/", "owner": "helper", "sleeping": true },
             { "tab": "t5", "title": "Home", "url": "https://h.test/", "owner": null, "sleeping": false },
         ]});
-        assert_eq!(list_lines(&listed), "t4 [codex] \"Mail\" https://m.test/ (sleeping)\nt5 \"Home\" https://h.test/");
+        assert_eq!(list_lines(&listed), "t4 [helper] \"Mail\" https://m.test/ (sleeping)\nt5 \"Home\" https://h.test/");
         assert_eq!(closed_line(&json!({ "closed": ["t1", "t2"] })), "closed t1 t2");
         assert_eq!(navigated_text(&json!({ "tab": "t1", "title": "A", "url": "u", "warnings": ["x"] })), "t1 \"A\" u\nwarning: x");
     }
 
     #[test]
     fn scopes_separate_agent_and_user_tabs() {
-        let agent = Caller::Agent(Agent { id: "codex".into(), client: "cli".into(), connection: 1 });
+        let agent = Caller::Agent(Agent { id: "helper".into(), client: "cli".into(), connection: 1 });
         let human = Caller::Human(Surface::Terminal);
-        assert!(visible(&agent, "mine", Some("codex")));
-        assert!(!visible(&agent, "mine", Some("claude")));
+        assert!(visible(&agent, "mine", Some("helper")));
+        assert!(!visible(&agent, "mine", Some("scraper")));
         assert!(!visible(&agent, "mine", None));
         assert!(visible(&agent, "user", None));
         assert!(visible(&human, "mine", None));
-        assert!(visible(&human, "all", Some("codex")));
+        assert!(visible(&human, "all", Some("helper")));
     }
 }
