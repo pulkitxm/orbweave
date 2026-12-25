@@ -29,6 +29,10 @@ pub fn url_file_name(url: &str) -> Option<String> {
     file_name_of(path)
 }
 
+pub fn major_version(version: &str) -> Option<u32> {
+    version.trim().split(['.', ' ']).next()?.parse().ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -59,5 +63,14 @@ mod tests {
         assert_eq!(url_file_name("http://127.0.0.1:9/files/report.txt?x=1").as_deref(), Some("report.txt"));
         assert_eq!(url_file_name("https://site.test/"), None);
         assert_eq!(url_file_name("https://site.test"), None);
+    }
+
+    #[test]
+    fn major_versions_come_from_the_first_field() {
+        assert_eq!(major_version("131.0.2903.70"), Some(131));
+        assert_eq!(major_version(" 120.0.2210.55 canary"), Some(120));
+        assert_eq!(major_version("99"), Some(99));
+        assert_eq!(major_version("beta"), None);
+        assert_eq!(major_version(""), None);
     }
 }

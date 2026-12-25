@@ -4,8 +4,9 @@ use webview2_com::AddScriptToExecuteOnDocumentCreatedCompletedHandler;
 use webview2_com::CreateCoreWebView2ControllerCompletedHandler;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_COLOR, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
-    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, ICoreWebView2, ICoreWebView2_19, ICoreWebView2Controller, ICoreWebView2Controller2,
-    ICoreWebView2Environment, ICoreWebView2Environment10, ICoreWebView2Settings2, ICoreWebView2Settings3, ICoreWebView2Settings6,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, ICoreWebView2, ICoreWebView2_3, ICoreWebView2_19, ICoreWebView2Controller,
+    ICoreWebView2Controller2, ICoreWebView2Environment, ICoreWebView2Environment10, ICoreWebView2Settings2, ICoreWebView2Settings3,
+    ICoreWebView2Settings6,
 };
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::DestroyWindow;
@@ -31,6 +32,13 @@ pub(crate) struct Live {
     pub webview: ICoreWebView2,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Sleep {
+    Awake,
+    Suspending { wake: bool },
+    Suspended,
+}
+
 pub(crate) struct WebViewEntry {
     pub view: HWND,
     pub frame: Rect,
@@ -50,7 +58,7 @@ pub(crate) struct WebViewEntry {
     pub restoring: VecDeque<String>,
     pub audible: bool,
     pub downloading: bool,
-    pub suspended: bool,
+    pub sleep: Sleep,
     pub failed: bool,
     pub find_term: Option<String>,
 }
@@ -76,7 +84,7 @@ impl WebViewEntry {
             restoring: VecDeque::new(),
             audible: false,
             downloading: false,
-            suspended: false,
+            sleep: Sleep::Awake,
             failed: false,
             find_term: None,
         }
@@ -170,7 +178,7 @@ fn configure(setup: &Setup, controller: &ICoreWebView2Controller, webview: &ICor
         settings.SetIsStatusBarEnabled(!setup.chrome)?;
         settings.SetAreDefaultContextMenusEnabled(!setup.chrome || cfg!(debug_assertions))?;
         if let Ok(settings) = settings.cast::<ICoreWebView2Settings3>() {
-            settings.SetAreBrowserAcceleratorKeysEnabled(!setup.chrome)?;
+            settings.SetAreBrowserAcceleratorKeysEnabled(false)?;
         }
         if let Ok(settings) = settings.cast::<ICoreWebView2Settings6>() {
             settings.SetIsSwipeNavigationEnabled(!setup.chrome)?;
@@ -261,6 +269,31 @@ pub(crate) fn apply_bounds(entry: &WebViewEntry) {
             let _ = live.controller.NotifyParentWindowPositionChanged();
         }
     }
+}
+
+pub(crate) fn wake(entry: &mut WebViewEntry) {
+    match entry.sleep {
+        Sleep::Awake => {}
+        Sleep::Suspending { .. } => entry.sleep = Sleep::Suspending { wake: true },
+        Sleep::Suspended => {
+            entry.sleep = Sleep::Awake;
+            if let Some(webview) = entry.live.as_ref().and_then(|live| live.webview.cast::<ICoreWebView2_3>().ok()) {
+                let _ = unsafe { webview.Resume() };
+            }
+            apply_visibility(entry);
+        }
+    }
+}
+
+pub(crate) fn suspend_finished(entry: &mut WebViewEntry, suspended: bool) {
+    let woken = entry.sleep == Sleep::Suspending { wake: true };
+    if suspended && !woken {
+        entry.sleep = Sleep::Suspended;
+        return;
+    }
+    entry.sleep = if suspended { Sleep::Suspended } else { Sleep::Awake };
+    wake(entry);
+    apply_visibility(entry);
 }
 
 pub(crate) fn apply_visibility(entry: &WebViewEntry) {

@@ -17,13 +17,16 @@ use windows::core::{BOOL, Interface};
 use super::capture;
 use super::cookies;
 use super::dispatch::{self, Pending, Proxy};
+use super::events;
 use super::input;
 use super::menu::{self, Action};
 use super::runtime;
 use super::scripting;
 use super::strings::{error_text, hstring, read};
 use super::system;
-use super::webview::{self, Job, Live, Setup, WebViewEntry, apply_bounds, apply_visibility, create_controller, navigate};
+use super::webview::{
+    self, Job, Live, Setup, Sleep, WebViewEntry, apply_bounds, apply_visibility, create_controller, navigate, suspend_finished, wake,
+};
 use super::window::{self, client_size};
 use crate::history::History;
 use crate::script::chrome_receive;
@@ -42,7 +45,6 @@ type StoreJob = Box<dyn FnOnce(&mut App, Result<ICoreWebView2, String>)>;
 enum Keeper {
     Starting(Vec<StoreJob>),
     Ready(Live),
-    Failed(String),
 }
 
 enum Access {
@@ -110,13 +112,7 @@ impl App {
         };
         match entry.live.clone() {
             Some(live) => {
-                if entry.suspended {
-                    entry.suspended = false;
-                    if let Ok(webview) = live.webview.cast::<ICoreWebView2_3>() {
-                        let _ = unsafe { webview.Resume() };
-                    }
-                    apply_visibility(entry);
-                }
+                wake(entry);
                 Access::Live(live)
             }
             None if entry.failed => Access::Gone("web view failed to start".to_string()),
@@ -238,6 +234,12 @@ impl App {
         });
     }
 
+    pub(crate) fn navigation_starting(&mut self, id: WebViewId) {
+        if let Some(entry) = self.webviews.get_mut(&id) {
+            entry.downloading = false;
+        }
+    }
+
     pub(crate) fn mark_downloading(&mut self, id: WebViewId) {
         if let Some(entry) = self.webviews.get_mut(&id) {
             entry.downloading = true;
@@ -335,10 +337,6 @@ impl App {
                 job(self, Ok(webview));
             }
             Some(Keeper::Starting(jobs)) => jobs.push(job),
-            Some(Keeper::Failed(error)) => {
-                let error = error.clone();
-                job(self, Err(error));
-            }
             None => {
                 self.keepers.insert(store, Keeper::Starting(vec![job]));
                 self.start_keeper(store);
@@ -393,13 +391,9 @@ impl App {
             _ => Vec::new(),
         };
         let outcome = result.as_ref().map(|live| live.webview.clone()).map_err(Clone::clone);
-        self.keepers.insert(
-            store,
-            match result {
-                Ok(live) => Keeper::Ready(live),
-                Err(error) => Keeper::Failed(error),
-            },
-        );
+        if let Ok(live) = result {
+            self.keepers.insert(store, Keeper::Ready(live));
+        }
         for job in jobs {
             job(self, outcome.clone());
         }
@@ -533,6 +527,7 @@ impl App {
 
     fn retire(&mut self, id: WebViewId) -> Option<WebViewEntry> {
         let mut entry = self.webviews.remove(&id)?;
+        events::forget(id);
         self.focused.retain(|_, focused| *focused != id);
         window::show(entry.view, false);
         if let Some(live) = &entry.live {
@@ -560,6 +555,9 @@ impl App {
 
     pub fn set_visible(&mut self, id: WebViewId, visible: bool) {
         if let Some(entry) = self.webviews.get_mut(&id) {
+            if visible {
+                wake(entry);
+            }
             entry.visible = visible;
             window::show(entry.view, visible);
             apply_visibility(entry);
@@ -580,9 +578,7 @@ impl App {
         entry.parent = parent;
         window::place(entry.view, entry.frame);
         apply_bounds(entry);
-        if let Parent::Window(_) = parent {
-            self.focused.retain(|_, focused| *focused != id);
-        }
+        self.focused.retain(|_, focused| *focused != id);
     }
 
     pub fn raise(&mut self, id: WebViewId) {
@@ -592,6 +588,9 @@ impl App {
     }
 
     pub fn focus_webview(&mut self, id: WebViewId) {
+        if !self.webviews.get(&id).is_some_and(|entry| matches!(entry.parent, Parent::Window(_))) {
+            return;
+        }
         match self.access(id) {
             Access::Live(live) => {
                 let _ = unsafe { live.controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC) };
@@ -857,29 +856,28 @@ impl App {
                 return;
             }
         };
+        if entry.sleep == Sleep::Suspended {
+            dispatch::settle_later(reply, true);
+            return;
+        }
+        entry.sleep = Sleep::Suspending { wake: false };
         unsafe {
             let _ = live.controller.SetIsVisible(false);
         }
         let pending = Pending::new(reply, CAPTURE_TIMEOUT);
         let settle = pending.clone();
         let handler = TrySuspendCompletedHandler::create(Box::new(move |result, suspended| {
-            match result {
-                Ok(()) => {
-                    runtime::schedule(move |app| {
-                        if let Some(entry) = app.webviews.get_mut(&id) {
-                            entry.suspended = suspended;
-                            if !suspended {
-                                apply_visibility(entry);
-                            }
-                        }
-                    });
-                    settle.settle(Ok(suspended));
+            let suspended = result.is_ok() && suspended;
+            runtime::schedule(move |app| {
+                if let Some(entry) = app.webviews.get_mut(&id) {
+                    suspend_finished(entry, suspended);
                 }
-                Err(error) => settle.settle(Err(error_text(&error))),
-            }
+            });
+            settle.settle(result.map(|()| suspended).map_err(|error| error_text(&error)));
             Ok(())
         }));
         if let Err(error) = unsafe { webview.TrySuspend(&handler) } {
+            suspend_finished(entry, false);
             pending.settle(Err(error_text(&error)));
         }
     }

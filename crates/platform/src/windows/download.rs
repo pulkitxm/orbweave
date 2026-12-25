@@ -75,7 +75,11 @@ pub(crate) fn begin(webview: WebViewId, args: &ICoreWebView2DownloadStartingEven
     let url = read(|value| unsafe { operation.Uri(value) }).unwrap_or_default();
     let proposed = read(|value| unsafe { args.ResultFilePath(value) }).unwrap_or_default();
     let suggested = file_name_of(&proposed).or_else(|| url_file_name(&url)).unwrap_or_else(|| "download".to_string());
-    let dir = downloads_dir();
+    let dir = std::path::Path::new(&proposed)
+        .parent()
+        .filter(|dir| dir.is_absolute())
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_else(downloads_dir);
     let id = NEXT_ID.get() + 1;
     NEXT_ID.set(id);
     runtime::schedule(move |app| app.mark_downloading(webview));

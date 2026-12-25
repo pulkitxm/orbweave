@@ -95,6 +95,7 @@ fn starting(id: WebViewId, chrome: bool, args: &ICoreWebView2NavigationStartingE
     if unsafe { args.NavigationId(&mut navigation) }.is_ok() {
         NAVIGATIONS.with_borrow_mut(|navigations| navigations.insert((id, navigation), url.clone()));
     }
+    runtime::schedule(move |app| app.navigation_starting(id));
     runtime::emit(Event::NavigationStarted { webview: id, url });
     progress(id, PROGRESS_STARTED);
     Ok(())
@@ -360,7 +361,9 @@ fn attach_channels(setup: &Setup, webview: &ICoreWebView2, token: &mut i64) -> w
         unsafe {
             webview.add_WebMessageReceived(
                 &WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
-                    if let Some(args) = args {
+                    if let Some(args) = args
+                        && read(|value| args.Source(value)).is_some_and(|source| is_chrome_url(&source))
+                    {
                         let json = read(|value| args.TryGetWebMessageAsString(value))
                             .or_else(|| read(|value| args.WebMessageAsJson(value)))
                             .unwrap_or_else(|| "null".to_string());
@@ -422,6 +425,10 @@ fn attach_controller(id: WebViewId, controller: &ICoreWebView2Controller, token:
         )?;
     }
     Ok(())
+}
+
+pub(crate) fn forget(id: WebViewId) {
+    NAVIGATIONS.with_borrow_mut(|navigations| navigations.retain(|(webview, _), _| *webview != id));
 }
 
 pub(crate) fn attach(setup: &Setup, controller: &ICoreWebView2Controller, webview: &ICoreWebView2) -> windows::core::Result<()> {
