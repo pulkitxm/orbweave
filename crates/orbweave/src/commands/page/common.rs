@@ -6,6 +6,7 @@ use orbweave_platform::{App, Parent, Rect, WebViewId};
 use orbweave_registry::{CommandSpec, Effects, Field, Permission, Shape, Surfaces};
 use serde_json::{Map, Value, json};
 
+use super::engine;
 use crate::browser::Browser;
 use crate::browser::hosts::HOST_SIZE;
 use crate::command::{Caller, Ctx, Responder};
@@ -259,7 +260,8 @@ pub fn wake(browser: &mut Browser, app: &mut App, tab: &str, then: Then<bool>) {
         return then(browser, app, Err(Failure::Internal(format!("{tab} could not be woken"))));
     }
     browser.events.emit("tab.woke", json!({ "tab": tab }));
-    browser.when_loaded(app, tab, Box::new(move |browser, app, _| then(browser, app, Ok(true))));
+    let wait = engine::hold(browser, tab, Box::new(move |browser, app, result| then(browser, app, result.map(|_| true))));
+    browser.when_loaded(app, tab, Box::new(move |browser, app, _| engine::release(browser, app, wait, Ok(Value::Null))));
 }
 
 pub fn with_live(
