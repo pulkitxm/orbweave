@@ -1,11 +1,10 @@
-use std::cell::RefCell;
 use std::path::Path;
 use std::time::Duration;
 
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool, Sel};
-use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{AnyThread, DefinedClass, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSBitmapImageFileType, NSBitmapImageRep, NSDeviceRGBColorSpace, NSGraphicsContext, NSImageCompressionFactor, NSImageInterpolation,
 };
@@ -74,11 +73,20 @@ fn scaled_size(width: u32, height: u32, target: Option<u32>) -> (u32, u32) {
     }
 }
 
+struct MainOnly(Box<dyn FnOnce(bool)>);
+
+unsafe impl Send for MainOnly {}
+
+impl MainOnly {
+    fn run(self, success: bool) {
+        (self.0)(success);
+    }
+}
+
 define_class!(
     #[unsafe(super(NSObject))]
-    #[thread_kind = MainThreadOnly]
     #[name = "OrbweavePrintDelegate"]
-    #[ivars = RefCell<Option<Box<dyn FnOnce(bool)>>>]
+    #[ivars = std::sync::Mutex<Option<MainOnly>>]
     struct PrintDelegate;
 
     unsafe impl NSObjectProtocol for PrintDelegate {}
@@ -86,17 +94,18 @@ define_class!(
     impl PrintDelegate {
         #[unsafe(method(printOperationDidRun:success:contextInfo:))]
         fn did_run(&self, _operation: *mut AnyObject, success: Bool, _context: *mut std::ffi::c_void) {
-            let done = self.ivars().borrow_mut().take();
+            let done = self.ivars().lock().ok().and_then(|mut slot| slot.take());
             if let Some(done) = done {
-                done(success.as_bool());
+                let success = success.as_bool();
+                dispatch::Proxy::new().send(Box::new(move |_app| done.run(success)));
             }
         }
     }
 );
 
 impl PrintDelegate {
-    fn new(mtm: MainThreadMarker, done: Box<dyn FnOnce(bool)>) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(RefCell::new(Some(done)));
+    fn new(done: Box<dyn FnOnce(bool)>) -> Retained<Self> {
+        let this = Self::alloc().set_ivars(std::sync::Mutex::new(Some(MainOnly(done))));
         unsafe { msg_send![super(this), init] }
     }
 }
@@ -222,12 +231,9 @@ impl super::App {
                 let _: () =
                     msg_send![printing_backgrounds, setObject: &*flag, forKey: &*ns("com_apple_print_PrintSettings_PMPrintBackgrounds")];
             }
-            let delegate = PrintDelegate::new(
-                mtm,
-                Box::new(move |success| {
-                    pending.settle(if success { Ok(()) } else { Err("printing to PDF failed".into()) });
-                }),
-            );
+            let delegate = PrintDelegate::new(Box::new(move |success| {
+                pending.settle(if success { Ok(()) } else { Err("printing to PDF failed".into()) });
+            }));
             let _: () = msg_send![
                 operation,
                 runOperationModalForWindow: &*window,
