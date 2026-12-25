@@ -4,7 +4,6 @@ mod chrome_url;
 mod cookie_fields;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod files;
-mod hidden;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod keymap;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -13,6 +12,8 @@ pub mod slices;
 mod types;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod uuid;
+
+mod hidden;
 
 #[cfg(target_os = "linux")]
 mod linux;

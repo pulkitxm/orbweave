@@ -67,11 +67,7 @@ fn platform_data_dir() -> PathBuf {
 }
 
 pub fn run_dir() -> PathBuf {
-    data_dir().join(RUN_DIR)
-}
-
-pub fn audit_dir() -> PathBuf {
-    data_dir().join("audit")
+    data_dir().join("run")
 }
 
 pub fn spaces_dir() -> PathBuf {
@@ -80,6 +76,10 @@ pub fn spaces_dir() -> PathBuf {
 
 pub fn backups_dir() -> PathBuf {
     data_dir().join("backups")
+}
+
+pub fn audit_dir() -> PathBuf {
+    data_dir().join("audit")
 }
 
 pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -114,9 +114,21 @@ mod tests {
     }
 
     #[test]
-    fn the_run_dir_is_inside_the_data_dir_on_every_os() {
+    fn run_files_live_under_the_data_dir_on_every_os() {
         assert_eq!(run_dir(), data_dir().join("run"));
+    }
+
+    #[test]
+    fn data_dir_ends_with_app_name_without_override() {
+        if std::env::var_os("ORBWEAVE_DATA_DIR").is_none() {
+            assert!(data_dir().ends_with(APP_DIR));
+        }
+    }
+    #[test]
+    fn audit_files_live_under_the_data_dir() {
+        assert_eq!(run_dir().parent(), audit_dir().parent());
         assert_eq!(audit_dir(), data_dir().join("audit"));
+        assert_eq!(run_dir().file_name().and_then(|name| name.to_str()), Some(RUN_DIR));
     }
 
     #[test]
@@ -129,12 +141,5 @@ mod tests {
         let base = std::path::Path::new("/data/orbweave");
         assert_eq!(instance_dir(base, "work"), base.join("instances").join("work"));
         assert!(select_instance("../escape").is_err());
-    }
-
-    #[test]
-    fn data_dir_ends_with_app_name_without_override() {
-        if std::env::var_os("ORBWEAVE_DATA_DIR").is_none() {
-            assert!(data_dir().ends_with(APP_DIR));
-        }
     }
 }
