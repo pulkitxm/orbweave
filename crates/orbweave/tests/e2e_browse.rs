@@ -1,4 +1,4 @@
-#![cfg(target_os = "macos")]
+#![cfg(any(target_os = "macos", target_os = "linux"))]
 
 mod browse;
 mod support;
@@ -72,6 +72,7 @@ fn tabs_pin_move_duplicate_archive_and_come_back() {
 }
 
 #[test]
+#[cfg_attr(target_os = "linux", ignore = "saving a page as PDF from a tab is not built for Linux yet")]
 fn navigation_history_find_zoom_source_and_pdf() {
     let pages = Pages::start();
     let mut session = Session::launch();
@@ -304,6 +305,7 @@ fn engines_boosts_and_shortcuts_round_trip() {
 }
 
 #[test]
+#[cfg_attr(target_os = "linux", ignore = "retrying downloads is not built for Linux yet")]
 fn sleep_dialogs_downloads_windows_and_pages() {
     let pages = Pages::start();
     let session = Session::launch();
@@ -565,6 +567,7 @@ fn read_only_spaces_let_agents_open_read_clone_and_close_but_not_act() {
 }
 
 #[test]
+#[cfg_attr(target_os = "linux", ignore = "content filtering is not built for Linux yet")]
 fn shields_block_filter_list_matches_until_the_site_is_allowed() {
     let pages = Pages::start();
     let session = Session::launch_seeded(|data| {
@@ -599,6 +602,7 @@ fn shields_block_filter_list_matches_until_the_site_is_allowed() {
 }
 
 #[test]
+#[cfg_attr(target_os = "linux", ignore = "link cleaning is not built for Linux yet")]
 fn links_lose_tracking_parameters_and_pages_see_global_privacy_control() {
     let pages = Pages::start();
     let session = Session::launch();

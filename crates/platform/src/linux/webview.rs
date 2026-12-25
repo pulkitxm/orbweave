@@ -46,7 +46,7 @@ pub(crate) fn world_ptr(name: &Option<CString>) -> *const c_char {
     name.as_ref().map_or(std::ptr::null(), |name| name.as_ptr())
 }
 
-fn add_user_script(manager: Ptr, script: &UserScript) {
+pub(crate) fn add_user_script(manager: Ptr, script: &UserScript) {
     let source = cstring(&script.source);
     let frames = if script.all_frames { INJECT_ALL_FRAMES } else { INJECT_TOP_FRAME };
     let null = std::ptr::null_mut();

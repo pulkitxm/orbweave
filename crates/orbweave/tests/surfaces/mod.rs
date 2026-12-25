@@ -14,7 +14,7 @@ use orbweave_net::endpoint::{EndpointInfo, RunDir};
 use orbweave_net::http::{Exchange, Request, Response, Router, Server, ServerConfig};
 use serde_json::{Value, json};
 
-use crate::support::{BINARY, Run, TempDir, command};
+use crate::support::{BINARY, Run, TempDir, command, terminal};
 
 pub const WAIT: Duration = Duration::from_secs(30);
 
@@ -139,8 +139,7 @@ impl Instance {
     }
 
     pub fn human(&self, args: &[&str]) -> Run {
-        let mut process = Command::new("script");
-        process.arg("-q").arg("/dev/null").arg(BINARY).args(args).arg("--no-launch");
+        let mut process = terminal(&[args, &["--no-launch"]].concat());
         process
             .env("ORBWEAVE_DATA_DIR", self.data.path())
             .env("ORBWEAVE_HIDDEN", "1")

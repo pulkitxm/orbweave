@@ -24,7 +24,7 @@ This list compares orbweave with the features people use in Chrome. Every gap is
 | Incognito window | Built | Ephemeral Spaces (Cmd+Shift+N, `space.create` with `ephemeral`): a website data store kept only in memory, never saved, and left out of history and backups |
 | Profiles | Built | Spaces, each with its own website data store (`space.*`) |
 | Session restore | Built | `general.restore_session`, `tabs.lazy_restore` |
-| Right-click menu | Built | Drawn by orbweave from registry commands; `general.system_context_menu` brings back the system menu. Linux GTK menu planned |
+| Right-click menu | Built | Drawn by orbweave from registry commands; `general.system_context_menu` brings back the system menu |
 | Themes | Built | Light and dark, Space colors and accents (`space.set`) |
 | New tab page | Partial | `general.new_tab_url` sets it; a built-in start page is planned |
 

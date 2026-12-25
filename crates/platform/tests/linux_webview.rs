@@ -15,9 +15,10 @@ mod scenario {
     use std::path::PathBuf;
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+    use super::gtk;
     use orbweave_platform::{
-        App, Content, Cookie, DialogKind, Event, HostId, Key, Modifiers, Parent, Rect, Store, UserScript, WebViewId, WebViewOptions,
-        WindowId, WindowOptions, World, run, set_chrome_resolver,
+        App, Content, Cookie, DialogKind, Event, HostId, Key, Menu, MenuEntry, MenuItem, Modifiers, Parent, Rect, StandardItem, Store,
+        UserScript, WebViewId, WebViewOptions, WindowId, WindowOptions, World, run, set_chrome_resolver,
     };
 
     const HOST_SIZE: (f64, f64) = (800.0, 600.0);
@@ -66,6 +67,7 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
         chrome_messages: Vec<String>,
         agent_messages: Vec<String>,
         dialogs: Vec<(DialogKind, String)>,
+        menu_commands: Vec<u32>,
         token: String,
         session: Vec<u8>,
         passed: usize,
@@ -271,6 +273,7 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
             Event::LoadFailed { url, error, .. } => fail(&format!("load failed for {url}: {error}")),
             Event::ChromeMessage { json, .. } => with_state(|state| state.chrome_messages.push(json)),
             Event::AgentMessage { json, .. } => with_state(|state| state.agent_messages.push(json)),
+            Event::MenuCommand(id) => with_state(|state| state.menu_commands.push(id)),
             Event::DownloadStarted { id, suggested_name, .. } => with_state(|state| state.downloads_started.push((id, suggested_name))),
             Event::DownloadFinished { id, path, error } => with_state(|state| state.downloads_finished.push((id, path, error))),
             Event::Dialog { kind, message, default, reply, .. } => {
@@ -312,6 +315,143 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
         });
         queue_steps();
         next(app);
+    }
+
+    fn context_menu() -> Menu {
+        let item = |id, title: &str, enabled| MenuEntry::Item(MenuItem { id, title: title.into(), shortcut: None, enabled });
+        let standard = MenuEntry::Standard;
+        Menu {
+            title: String::new(),
+            items: vec![
+                item(41, "Open snake_case", true),
+                item(42, "Unavailable", false),
+                MenuEntry::Separator,
+                standard(StandardItem::Undo),
+                standard(StandardItem::Cut),
+                standard(StandardItem::Copy),
+                standard(StandardItem::Paste),
+                standard(StandardItem::SelectAll),
+                MenuEntry::Separator,
+                MenuEntry::Submenu(Menu { title: "More".into(), items: vec![item(43, "Nested", true)] }),
+            ],
+        }
+    }
+
+    fn pick(app: &mut App, title: &'static str) {
+        check(app.popup_menu(page(), context_menu()), &format!("menu opens for {title}"));
+        wait_then(
+            app,
+            "menu item",
+            move || gtk::menu_items().iter().any(|item| item.title == title),
+            move |app| {
+                gtk::menu_items().iter().filter(|item| item.title == title).for_each(gtk::MenuItem::activate);
+                wait_then(app, "menu to close", || gtk::menu_items().is_empty(), next);
+            },
+        );
+    }
+
+    fn wait_then(app: &mut App, label: &'static str, ready: impl Fn() -> bool + 'static, then: impl FnOnce(&mut App) + 'static) {
+        fn attempt(
+            app: &mut App,
+            label: &'static str,
+            started: Instant,
+            ready: impl Fn() -> bool + 'static,
+            then: impl FnOnce(&mut App) + 'static,
+        ) {
+            if ready() {
+                then(app);
+            } else if started.elapsed() > WAIT_LIMIT {
+                fail(&format!("timed out waiting for {label}"));
+            } else {
+                later(app, POLL, move |app| attempt(app, label, started, ready, then));
+            }
+        }
+        attempt(app, label, Instant::now(), ready, then);
+    }
+
+    const FIELD_VALUE: &str = "return document.getElementById(\"field\").value;";
+
+    fn queue_menu_steps() {
+        step("the context menu shows literal titles and disabled items", |app| {
+            check(app.popup_menu(page(), context_menu()), "menu opens over a page in a window");
+            wait_then(
+                app,
+                "menu items",
+                || !gtk::menu_items().is_empty(),
+                |app| {
+                    let shown: Vec<(String, bool)> = gtk::menu_items().iter().map(|item| (item.title.clone(), item.sensitive())).collect();
+                    let expected = [
+                        ("Open snake_case", true),
+                        ("Unavailable", false),
+                        ("Undo", true),
+                        ("Cut", true),
+                        ("Copy", true),
+                        ("Paste", true),
+                        ("Select All", true),
+                        ("More", true),
+                    ];
+                    for (title, enabled) in expected {
+                        check(shown.contains(&(title.to_string(), enabled)), &format!("{title} enabled {enabled} in {shown:?}"));
+                    }
+                    next(app);
+                },
+            );
+        });
+        step("hiding the page closes its menu", |app| {
+            app.set_visible(page(), false);
+            check(gtk::menu_items().is_empty(), "no menu after hiding");
+            check(!app.popup_menu(page(), context_menu()), "a hidden page opens no menu");
+            app.set_visible(page(), true);
+            next(app);
+        });
+        step("choosing an item closes the menu", |app| pick(app, "Open snake_case"));
+        step("choosing an item emits its menu command once", |app| {
+            wait_until(app, "menu command", |_| STATE.with_borrow(|state| state.menu_commands == [41]));
+        });
+        step("choosing a submenu item", |app| pick(app, "Nested"));
+        step("submenu items emit their own command", |app| {
+            wait_until(app, "submenu command", |_| STATE.with_borrow(|state| state.menu_commands == [41, 43]));
+        });
+        step("a field is ready to edit", |app| {
+            app.focus_webview(page());
+            expect_eval(
+                app,
+                page(),
+                World::Page,
+                "const field = document.getElementById(\"field\"); field.value = \"orb weaver\"; field.focus(); field.setSelectionRange(0, 0); return document.activeElement.id;",
+                "field",
+                "field focused",
+            );
+        });
+        step("select all from the menu", |app| pick(app, "Select All"));
+        step("the whole field is selected", |app| {
+            let js = "const field = document.getElementById(\"field\"); return [field.selectionStart, field.selectionEnd];";
+            eventually(app, page(), js, "[0,10]", "field selection");
+        });
+        step("cut from the menu", |app| pick(app, "Cut"));
+        step("cut empties the field", |app| eventually(app, page(), FIELD_VALUE, "", "field after cut"));
+        step("cut fills the clipboard", |app| {
+            wait_until(app, "clipboard", |app| app.clipboard_get().as_deref() == Some("orb weaver"));
+        });
+        step("paste from the menu", |app| pick(app, "Paste"));
+        step("paste fills the field", |app| eventually(app, page(), FIELD_VALUE, "orb weaver", "field after paste"));
+        step("undo from the menu", |app| pick(app, "Undo"));
+        step("undo empties the field", |app| eventually(app, page(), FIELD_VALUE, "", "field after undo"));
+        step("copy keeps the page selection", |app| {
+            app.clipboard_set("stale");
+            expect_eval(
+                app,
+                page(),
+                World::Page,
+                "const field = document.getElementById(\"field\"); field.value = \"copied\"; field.focus(); field.select(); return document.hasFocus();",
+                "true",
+                "the page has focus again after the menu",
+            );
+        });
+        step("copy from the menu", |app| pick(app, "Copy"));
+        step("copy fills the clipboard", |app| {
+            wait_until(app, "copied text", |app| app.clipboard_get().as_deref() == Some("copied"));
+        });
     }
 
     fn queue_steps() {
@@ -600,9 +740,13 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
                 }),
             );
         });
+        queue_menu_steps();
         step("reparent back into the host keeps JS state", |app| {
+            check(app.popup_menu(page(), context_menu()), "menu open before the move");
             app.set_frame(page(), Rect::new(0.0, 0.0, HOST_SIZE.0, HOST_SIZE.1));
             app.reparent(page(), Parent::Host(host()));
+            check(gtk::menu_items().is_empty(), "moving the page closes its menu");
+            check(!app.popup_menu(page(), context_menu()), "background pages open no menu");
             let token = STATE.with_borrow(|state| state.token.clone());
             expect_eval(app, page(), World::Page, "return window.token;", token, "token after returning to host");
         });
@@ -714,6 +858,18 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
             let restored = id(|state| state.restored);
             expect_eval(app, restored, World::Page, "return document.title;", "Page B", "restored document");
         });
+        step("replaced scripts run on the next load", |app| {
+            let restored = id(|state| state.restored);
+            let before = loads(restored);
+            let source = "window.swapped = \"new\";".into();
+            app.env_replace_scripts(restored, vec![UserScript { source, world: World::Page, all_frames: false }]);
+            app.reload(restored);
+            wait_until(app, "reload with new scripts", move |_| loads(restored) > before);
+        });
+        step("the replaced script is live", |app| {
+            let restored = id(|state| state.restored);
+            expect_eval(app, restored, World::Page, "return window.swapped;", "new", "replaced script");
+        });
         step("clipboard round trip", |app| {
             app.clipboard_set("orbweave clipboard check");
             check(app.clipboard_get().as_deref() == Some("orbweave clipboard check"), "clipboard text");
@@ -767,5 +923,96 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
             _ => None,
         }));
         run(handle);
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod gtk {
+    use std::ffi::{CStr, c_char, c_int, c_uint, c_void};
+
+    type Ptr = *mut c_void;
+
+    #[cfg_attr(target_env = "gnu", link(name = "dl"))]
+    unsafe extern "C" {
+        fn dlopen(filename: *const c_char, flags: c_int) -> Ptr;
+        fn dlsym(handle: Ptr, symbol: *const c_char) -> Ptr;
+    }
+
+    const RTLD_NOW: c_int = 2;
+
+    fn symbol(name: &CStr) -> Ptr {
+        let found = unsafe { dlsym(dlopen(c"libgtk-4.so.1".as_ptr(), RTLD_NOW), name.as_ptr()) };
+        assert!(!found.is_null(), "GTK has no symbol {name:?}");
+        found
+    }
+
+    fn pointer(name: &CStr, widget: Ptr) -> Ptr {
+        unsafe { std::mem::transmute::<Ptr, unsafe extern "C" fn(Ptr) -> Ptr>(symbol(name))(widget) }
+    }
+
+    fn flag(name: &CStr, widget: Ptr) -> bool {
+        unsafe { std::mem::transmute::<Ptr, unsafe extern "C" fn(Ptr) -> c_int>(symbol(name))(widget) != 0 }
+    }
+
+    fn text(name: &CStr, widget: Ptr) -> String {
+        unsafe { CStr::from_ptr(pointer(name, widget).cast()) }.to_string_lossy().into_owned()
+    }
+
+    fn toplevels() -> Vec<Ptr> {
+        type Count = unsafe extern "C" fn(Ptr) -> c_uint;
+        type Item = unsafe extern "C" fn(Ptr, c_uint) -> Ptr;
+        unsafe {
+            let list = std::mem::transmute::<Ptr, unsafe extern "C" fn() -> Ptr>(symbol(c"gtk_window_get_toplevels"))();
+            let count = std::mem::transmute::<Ptr, Count>(symbol(c"g_list_model_get_n_items"))(list);
+            let item = std::mem::transmute::<Ptr, Item>(symbol(c"g_list_model_get_item"));
+            (0..count)
+                .map(|index| {
+                    let window = item(list, index);
+                    pointer(c"g_object_unref", window);
+                    window
+                })
+                .collect()
+        }
+    }
+
+    fn descendants(widget: Ptr, kind: &str, out: &mut Vec<Ptr>) {
+        if text(c"g_type_name_from_instance", widget) == kind {
+            out.push(widget);
+        }
+        let mut child = pointer(c"gtk_widget_get_first_child", widget);
+        while !child.is_null() {
+            descendants(child, kind, out);
+            child = pointer(c"gtk_widget_get_next_sibling", child);
+        }
+    }
+
+    pub struct MenuItem {
+        button: Ptr,
+        pub title: String,
+    }
+
+    impl MenuItem {
+        pub fn sensitive(&self) -> bool {
+            flag(c"gtk_widget_is_sensitive", self.button)
+        }
+
+        pub fn activate(&self) {
+            assert!(flag(c"gtk_widget_activate", self.button), "{} cannot be chosen", self.title);
+        }
+    }
+
+    pub fn menu_items() -> Vec<MenuItem> {
+        let mut buttons = Vec::new();
+        for window in toplevels() {
+            descendants(window, "GtkModelButton", &mut buttons);
+        }
+        buttons
+            .into_iter()
+            .map(|button| {
+                let mut labels = Vec::new();
+                descendants(button, "GtkLabel", &mut labels);
+                MenuItem { button, title: labels.first().map(|label| text(c"gtk_label_get_text", *label)).unwrap_or_default() }
+            })
+            .collect()
     }
 }

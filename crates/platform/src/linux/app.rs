@@ -10,11 +10,11 @@ use super::download;
 use super::ffi::{
     FALSE, GError, Ptr, borrowed, bytes_vec, cstring, g_bytes_new, g_bytes_unref, g_main_loop_quit, g_object_unref,
     gdk_display_get_default, gdk_display_get_default_seat, gdk_seat_get_pointer, gdk_surface_get_device_position, gdk_toplevel_begin_move,
-    gtk_native_get_surface, gtk_widget_get_parent, gtk_widget_grab_focus, gtk_widget_insert_before, gtk_widget_queue_allocate,
-    gtk_widget_remove_controller, gtk_widget_set_visible, gtk_window_fullscreen, gtk_window_present, gtk_window_set_title,
-    gtk_window_unfullscreen, jsc_value_to_string, owned, take_error, webkit_back_forward_list_get_current_item,
+    gtk_native_get_surface, gtk_widget_get_native, gtk_widget_get_parent, gtk_widget_grab_focus, gtk_widget_insert_before,
+    gtk_widget_queue_allocate, gtk_widget_remove_controller, gtk_widget_set_visible, gtk_window_fullscreen, gtk_window_present,
+    gtk_window_set_title, gtk_window_unfullscreen, jsc_value_to_string, owned, take_error, webkit_back_forward_list_get_current_item,
     webkit_network_session_get_cookie_manager, webkit_network_session_get_website_data_manager, webkit_network_session_new,
-    webkit_network_session_new_ephemeral, webkit_web_view_call_async_javascript_function,
+    webkit_network_session_new_ephemeral, webkit_user_content_manager_remove_all_scripts, webkit_web_view_call_async_javascript_function,
     webkit_web_view_call_async_javascript_function_finish, webkit_web_view_can_go_back, webkit_web_view_can_go_forward,
     webkit_web_view_evaluate_javascript, webkit_web_view_execute_editing_command, webkit_web_view_get_back_forward_list,
     webkit_web_view_get_session_state, webkit_web_view_get_title, webkit_web_view_get_uri, webkit_web_view_go_back,
@@ -24,7 +24,7 @@ use super::ffi::{
 };
 use super::input;
 use super::layout;
-use super::menu;
+use super::menu::{self, Choice};
 use super::private::private_dir;
 use super::registry;
 use super::runtime;
@@ -32,8 +32,8 @@ use super::webview::{self, Build, WebViewEntry, load_address, world_name, world_
 use super::window::{self, HostMode, HostParts, WindowParts};
 use crate::script::{chrome_receive, eval_body};
 use crate::types::{
-    Cookie, Event, HostId, Image, Key, Menu, Modifiers, Parent, Rect, Reply, Store, WebViewId, WebViewOptions, WindowId, WindowOptions,
-    World,
+    Cookie, Event, HostId, Image, Key, Menu, Modifiers, Parent, Rect, Reply, Store, UserScript, WebViewId, WebViewOptions, WindowId,
+    WindowOptions, World,
 };
 use crate::uuid::uuid_string;
 
@@ -141,8 +141,32 @@ impl App {
         unsafe { g_main_loop_quit(self.main_loop) };
     }
 
-    pub fn popup_menu(&mut self, _webview: WebViewId, _menu: Menu) -> bool {
-        false
+    pub fn popup_menu(&mut self, webview: WebViewId, menu: Menu) -> bool {
+        match self.webviews.get(&webview) {
+            Some(entry) if matches!(entry.parent, Parent::Window(_)) => menu::popup(webview, entry.view, &menu),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn perform_choice(&mut self, webview: WebViewId, choice: Choice) {
+        match (choice, self.view(webview)) {
+            (Choice::Command(id), _) => runtime::emit(Event::MenuCommand(id)),
+            (Choice::Edit(command), Some(view)) => {
+                let command = cstring(command);
+                unsafe { webkit_web_view_execute_editing_command(view, command.as_ptr()) };
+            }
+            (Choice::Standard(standard), Some(view)) => menu::perform_standard(unsafe { gtk_widget_get_native(view) }, standard),
+            (_, None) => {}
+        }
+    }
+
+    pub fn env_replace_scripts(&mut self, webview: WebViewId, scripts: Vec<UserScript>) {
+        if let Some(entry) = self.webviews.get(&webview) {
+            unsafe { webkit_user_content_manager_remove_all_scripts(entry.manager) };
+            for script in &scripts {
+                webview::add_user_script(entry.manager, script);
+            }
+        }
     }
 
     pub fn set_menu(&mut self, menus: Vec<Menu>) {
@@ -273,6 +297,7 @@ impl App {
     }
 
     pub fn destroy_webview(&mut self, id: WebViewId) {
+        menu::dismiss(id);
         if let Some(entry) = self.webviews.remove(&id) {
             let parent = entry.parent;
             entry.teardown(id);
@@ -292,6 +317,9 @@ impl App {
     }
 
     pub fn set_visible(&mut self, id: WebViewId, visible: bool) {
+        if !visible {
+            menu::dismiss(id);
+        }
         if let Some(entry) = self.webviews.get(&id) {
             unsafe { gtk_widget_set_visible(entry.view, i32::from(visible)) };
             self.refresh(entry.parent);
@@ -309,6 +337,7 @@ impl App {
             return;
         }
         let previous = entry.parent;
+        menu::dismiss(id);
         webview::move_to(entry.view, target);
         entry.parent = parent;
         registry::set_hosted(id, matches!(parent, Parent::Host(_)));

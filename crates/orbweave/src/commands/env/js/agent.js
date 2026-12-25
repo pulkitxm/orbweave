@@ -262,7 +262,7 @@
   window.addEventListener(
     "contextmenu",
     (event) => {
-      if (!flags.menu || !event.isTrusted || event.defaultPrevented || event.shiftKey) return;
+      if (!flags.menu || !(event.isTrusted || window.__orbweaveInput === true) || event.defaultPrevented || event.shiftKey) return;
       event.preventDefault();
       native(menuTarget(event));
     },

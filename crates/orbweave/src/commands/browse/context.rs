@@ -178,7 +178,7 @@ pub fn menu(entries: &[Entry]) -> (Menu, Vec<Binding>) {
 }
 
 pub fn native_menus_supported() -> bool {
-    cfg!(any(target_os = "macos", target_os = "windows"))
+    cfg!(any(target_os = "macos", target_os = "windows", target_os = "linux"))
 }
 
 pub fn enabled(browser: &Browser) -> bool {

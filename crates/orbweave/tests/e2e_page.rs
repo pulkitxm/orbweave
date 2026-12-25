@@ -1,4 +1,4 @@
-#![cfg(target_os = "macos")]
+#![cfg(any(target_os = "macos", target_os = "linux"))]
 
 mod page;
 mod support;
@@ -16,6 +16,7 @@ fn the_page_slice_is_part_of_the_catalogue() {
 }
 
 #[test]
+#[cfg_attr(target_os = "linux", ignore = "image encoding is not built for Linux yet")]
 fn reading_snapshots_find_markdown_and_captures() {
     let pages = Pages::start();
     let app = App::launch();
@@ -71,6 +72,7 @@ fn forms_fill_select_check_and_submit_in_one_call() {
 }
 
 #[test]
+#[cfg_attr(target_os = "linux", ignore = "GTK 4 cannot synthesize trusted input events")]
 fn interactions_click_type_select_check_and_wait_on_dynamic_content() {
     let pages = Pages::start();
     let app = App::launch();
@@ -195,6 +197,7 @@ fn one_time_codes_and_secrets_stay_away_from_other_origins() {
 }
 
 #[test]
+#[cfg_attr(target_os = "linux", ignore = "request headers and HTTP auth are not built for Linux yet")]
 fn navigation_headers_and_http_auth_reach_the_server() {
     let pages = Pages::start();
     let settings = json!({
@@ -276,6 +279,7 @@ fn spaces_state(pages: &Pages) -> Value {
 }
 
 #[test]
+#[cfg_attr(target_os = "linux", ignore = "adding scripts to a live page is not built for Linux yet")]
 fn spaces_with_agent_access_off_stay_invisible_and_scripts_skip_user_tabs() {
     let pages = Pages::start();
     let app = App::launch_full(page::default_settings(), None, Some(spaces_state(&pages)));
@@ -391,6 +395,7 @@ fn run_batches_steps_and_console_and_eval_report_page_state() {
 }
 
 #[test]
+#[cfg_attr(target_os = "linux", ignore = "image encoding is not built for Linux yet")]
 fn mcp_screenshots_come_back_as_image_content() {
     let pages = Pages::start();
     let app = App::launch();

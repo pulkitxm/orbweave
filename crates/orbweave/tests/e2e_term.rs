@@ -1,4 +1,4 @@
-#![cfg(target_os = "macos")]
+#![cfg(any(target_os = "macos", target_os = "linux"))]
 
 mod support;
 
@@ -27,6 +27,10 @@ fn drive(browser: &Browser, url: &str, mode: &str) -> Value {
 }
 
 #[test]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "the status line waits for a visible change and WebKitGTK draws no focus ring in an inactive window"
+)]
 fn the_terminal_view_paints_frames_and_forwards_clicks_and_typing() {
     let fixture = Fixture::start();
     let browser = Browser::launch();
