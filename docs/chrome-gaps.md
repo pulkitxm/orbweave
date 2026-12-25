@@ -38,7 +38,7 @@ This list compares orbweave with the features people use in Chrome. Every gap is
 | History, search, clear | Built | `history.search`, `history.show`, `history.clear`, `privacy.record_history` |
 | Downloads list, open, reveal, retry | Built | `downloads.show`, `download.open`, `download.reveal`, `download.retry` |
 | Download location, ask where to save | Built | `general.downloads_dir`, `general.ask_where_to_save` |
-| Import from other browsers | Partial | Bookmarks and Arc Spaces (`import.*`); password import is planned |
+| Import from other browsers | Built | Bookmarks and Arc Spaces (`import.*`), passwords from a CSV file (`vault.import`) |
 
 ## Pages
 
@@ -74,7 +74,7 @@ This list compares orbweave with the features people use in Chrome. Every gap is
 | Link tracking removal, Global Privacy Control, fingerprinting protection | Built | `privacy.clean_links`, `privacy.global_privacy_control`, `privacy.fingerprint_protection` |
 | Third-party cookie blocking | Engine, unverified | WebKit Intelligent Tracking Prevention; a setting is planned |
 | Safe Browsing warnings | Engine, unverified | WebKit fraudulent website warnings; Windows and Linux planned |
-| Password manager | Partial | Credentials live in the OS keychain and fill sign-in forms (`vault.*`); save prompts and a manager page are planned |
+| Password manager | Built | Passwords live in the OS keychain; save offers, filling on sign-in forms, a Passwords section in settings, CSV import and export (`vault.*`) |
 | Passkeys | Partial | `passkey.agent` for agents; signing in to sites with passkeys needs Apple's browser passkey entitlement, which is planned |
 | Address and card autofill | Planned | Agent fill profiles (`profile.set`, `form.fill`) exist; autofill for people is planned |
 

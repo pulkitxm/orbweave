@@ -4,7 +4,7 @@ status: building
 ---
 <p>orbweave keeps two kinds of sign-in state apart. <strong>Sessions</strong> are the cookies and site storage a website leaves behind after you log in, kept separately for each Space by the OS web engine. The <strong>vault</strong> holds the secrets you log in with: passwords, one-time code seeds and, where the OS allows it, passkeys. Sessions let you and your agents stay logged in. The vault lets orbweave log you back in when a session expires, without handing any secret to an agent.</p>
 
-<div class="callout"><p>Sessions and vault sign-in ship in the current early release on macOS, including one-time codes. Adding, changing and removing logins works in settings and on the command line. Importing from other password managers and the save-after-sign-in offer are not built yet; see <a href="/docs/status/">project status</a>.</p></div>
+<div class="callout"><p>Sessions and vault sign-in ship in the current early release on macOS, including one-time codes. Saving, filling and importing passwords is newer and will be in the next release; see <a href="/docs/status/">project status</a>.</p></div>
 
 <h2>Logged-in sessions per Space</h2>
 <p>Every Space has its own data store in the system web engine. Cookies, localStorage, IndexedDB and service workers in one Space are invisible to every other Space, so you can be logged in to two GitHub accounts, one in <code>work</code> and one in <code>home</code>, at the same time.</p>
@@ -25,7 +25,7 @@ status: building
 <p>Cookie <em>values</em> are session credentials, so agents see cookie names and metadata only. Reading values needs the <code>cookies:read</code> grant, which is off by default for every Space that is not ephemeral, and every read is written to the audit log. See <a href="/docs/agents/safety/">agent safety</a> for access levels and grants.</p>
 
 <h2>What the vault stores</h2>
-<p>A vault entry is tied to an origin (scheme plus registrable domain, such as <code>https://github.com</code>) and belongs to one Space, or to all of them if you choose. It can hold:</p>
+<p>A vault entry is tied to a site, such as <code>https://github.com</code>, and works on that site and its subdomains, in every Space. It can hold:</p>
 <ul>
 <li>a username and password,</li>
 <li>a TOTP seed for two-factor codes (the six-digit codes from an authenticator app),</li>
@@ -50,12 +50,12 @@ status: building
 <h2>Autofill for people</h2>
 <p>When you browse, the vault works like the password manager you expect:</p>
 <ul>
-<li>On a login form, a key button appears in the field. Pick an entry to fill the username and password.</li>
-<li>After you submit a new login, orbweave offers to save it to the current Space's vault.</li>
-<li>On a two-factor screen, orbweave fills the current TOTP code if the entry has a seed. Codes are computed locally (RFC 6238) using the OS's HMAC, with no network call.</li>
-<li>Split code inputs, one box per digit, are filled as if you typed into the first box.</li>
+<li>Click into a sign-in form, or press the down arrow in it, and a list of your saved logins for that site opens. Pick one to fill the user name and password. orbweave never submits the form for you, and nothing is filled until you pick.</li>
+<li>One-time code fields get the same list when the login has a two-factor secret.</li>
+<li>After a sign-in that worked, orbweave asks if you want to save the login, or update it when the password changed. The offer closes by itself after two minutes, and you can choose never to be asked for that site.</li>
+<li>A login saved for an <code>https</code> site is never offered on an <code>http</code> page.</li>
 </ul>
-<p>Every fill checks that the page's top-level origin and the frame's origin both match the entry. A lookalike domain such as <code>github.com.example.net</code> gets nothing, which is free protection against phishing. Single sign-on domains that legitimately host your login (for example an identity provider) can be added to an entry's allowlist.</p>
+<p>Every fill checks the page's address again just before it happens. A lookalike domain such as <code>github.com.example.net</code> gets nothing, which is free protection against phishing. Your logins are offered only in your own tabs, on the page itself and not inside embedded frames. A page that agents could reach before it was shown to you is left out until you open it in a new tab.</p>
 <p>Every action here is also a <a href="/docs/command-bar/">command bar</a> entry and a CLI command, because orbweave defines each human action once in the command registry.</p>
 <pre data-lang="sh" data-title="Terminal"><code># list entries; secrets are never printed
 $ orbweave vault list --origin github.com
