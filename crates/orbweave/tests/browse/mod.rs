@@ -43,6 +43,9 @@ impl Pages {
             .get("/confirm", |_req: Request, ex: &mut Exchange<'_>| {
                 ex.respond(html("confirm", "<button onclick=\"document.title = String(confirm('sure?'))\">Ask</button>"))
             })
+            .get("/canvas", |_req: Request, ex: &mut Exchange<'_>| {
+                ex.respond(html("canvas", "<canvas id=\"c\" width=\"64\" height=\"32\"></canvas><script>const x = document.getElementById('c').getContext('2d'); x.fillStyle = '#3366cc'; x.fillRect(0, 0, 64, 32); x.fillStyle = '#ffcc00'; x.font = '16px sans-serif'; x.fillText('orb', 4, 20);</script>"))
+            })
             .get("/shielded", |_req: Request, ex: &mut Exchange<'_>| {
                 ex.respond(html("shielded", "<div class=\"sponsor-box\">sponsored</div><script src=\"/ad-asset.js\"></script>"))
             })

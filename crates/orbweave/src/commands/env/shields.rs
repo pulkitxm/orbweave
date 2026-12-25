@@ -157,11 +157,23 @@ fn stale(dir: &Path, lists: &[FilterList], hours: u32) -> bool {
 
 const GLOBAL_PRIVACY_CONTROL: &str = "(() => { try { Object.defineProperty(Navigator.prototype, \"globalPrivacyControl\", { get() { return true; }, configurable: true, enumerable: true }); } catch (_) {} })();";
 
+const FARBLE: &str = include_str!("js/farble.js");
+
+fn session_key() -> u64 {
+    static KEY: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *KEY.get_or_init(orbweave_sys::random_u64)
+}
+
 pub fn page_scripts(settings: &Settings) -> Vec<UserScript> {
-    if !settings.privacy.global_privacy_control {
-        return Vec::new();
+    let mut scripts = Vec::new();
+    if settings.privacy.fingerprint_protection {
+        let source = super::js::installer(FARBLE, &json!({ "key": format!("{:016x}", session_key()) }));
+        scripts.push(UserScript { source, world: World::Page, all_frames: true });
     }
-    vec![UserScript { source: GLOBAL_PRIVACY_CONTROL.into(), world: World::Page, all_frames: true }]
+    if settings.privacy.global_privacy_control {
+        scripts.push(UserScript { source: GLOBAL_PRIVACY_CONTROL.into(), world: World::Page, all_frames: true });
+    }
+    scripts
 }
 
 pub fn apply_privacy(browser: &Browser) {

@@ -546,3 +546,27 @@ fn links_lose_tracking_parameters_and_pages_see_global_privacy_control() {
     eventually("the untouched address", || (probe("location.href") == json!(tracked)).then_some(true));
     assert_eq!(page("navigator.globalPrivacyControl === true"), json!(false));
 }
+
+#[test]
+fn fingerprinting_readouts_differ_per_site_but_stay_stable_within_one() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let read = "const c = document.getElementById('c'); const d = c.getContext('2d').getImageData(0, 0, 64, 32).data; let sum = 0; for (let i = 0; i < d.length; i++) sum = (sum * 31 + d[i]) >>> 0; return [c.toDataURL().length > 0, sum, navigator.hardwareConcurrency <= 1024, Function.prototype.toString.call(HTMLCanvasElement.prototype.toDataURL).includes('[native code]')];";
+    let page = |tab: &str| session.ok("evaluate", json!({ "tab": tab, "js": read, "world": "page" }))["value"].clone();
+    let first = session.open(&pages.url("/canvas"));
+    let again = session.open(&pages.url("/canvas"));
+    let other = session.open(&pages.url("/canvas").replace("127.0.0.1", "localhost"));
+    let (a, b, c) = (page(&first), page(&again), page(&other));
+    assert_eq!(a[0], json!(true));
+    assert_eq!(a[2], json!(true));
+    assert_eq!(a[3], json!(true), "wrappers look native");
+    assert_eq!(a[1], b[1], "one site reads the same pixels every time");
+    assert_ne!(a[1], c[1], "another site reads different pixels");
+
+    session.ok("settings.set", json!({ "key": "privacy.fingerprint_protection", "value": false }));
+    let plain = session.open(&pages.url("/canvas"));
+    let unfarbled = page(&plain);
+    let other_plain = session.open(&pages.url("/canvas").replace("127.0.0.1", "localhost"));
+    assert_eq!(unfarbled[1], page(&other_plain)[1], "without protection every site reads the real pixels");
+    assert_ne!(unfarbled[1], a[1]);
+}

@@ -58,6 +58,7 @@
         toggle('privacy.block_trackers', 'Block trackers and ads', 'Shields: EasyList and EasyPrivacy filter lists on every tab.'),
         toggle('privacy.cosmetic_filtering', 'Hide ad placeholders', 'Hide the empty boxes left where ads were blocked.'),
         toggle('privacy.clean_links', 'Remove tracking from links', 'Strip click IDs such as utm_ and fbclid before a page opens.'),
+        toggle('privacy.fingerprint_protection', 'Block fingerprinting', 'Give each site slightly different canvas, WebGL and audio readouts so they cannot track you across sites.'),
         toggle('privacy.global_privacy_control', 'Send Global Privacy Control', 'Tell sites not to sell or share your data.'),
         toggle('privacy.record_history', 'Record history'),
         toggle('privacy.clear_history_on_exit', 'Clear history on quit'),
