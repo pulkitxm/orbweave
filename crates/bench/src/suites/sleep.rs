@@ -11,7 +11,7 @@ use crate::{Ctx, machine};
 
 pub fn reclaim_ratio(awake: f64, asleep: f64, one: f64) -> Option<f64> {
     let cost = awake - one;
-    (cost > 0.0).then(|| (awake - asleep) / cost)
+    (cost > 0.0).then_some((awake - asleep) / cost)
 }
 
 pub fn time_to_reclaim(series: &[(u64, u64)], start_ns: u64, awake: u64, asleep: u64) -> Option<u64> {
@@ -133,7 +133,7 @@ pub fn run(ctx: &Ctx) -> Result<(), String> {
         ("sleep.mem_asleep_bytes", "bytes", column(&|r| Some(r.asleep))),
         ("sleep.mem_one_bytes", "bytes", column(&|r| Some(r.one))),
         ("sleep.reclaim_ratio", "ratio", column(&|r| reclaim_ratio(r.awake, r.asleep, r.one))),
-        ("sleep.residual_per_tab_bytes", "bytes", column(&|r| (r.slept > 0).then(|| (r.asleep - r.one) / r.slept as f64))),
+        ("sleep.residual_per_tab_bytes", "bytes", column(&|r| (r.slept > 0).then_some((r.asleep - r.one) / r.slept as f64))),
         ("sleep.time_to_reclaim_ns", "ns", column(&|r| r.reclaim_ns.map(|ns| ns as f64))),
         ("sleep.processes_awake", "count", column(&|r| Some(r.processes_awake))),
         ("sleep.processes_asleep", "count", column(&|r| Some(r.processes_asleep))),
