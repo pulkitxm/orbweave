@@ -17,7 +17,6 @@ pub struct Lifecycle {
     last_audible: HashMap<String, i64>,
     slept: HashSet<String>,
     sessions: HashMap<String, (String, Vec<u8>)>,
-    started: bool,
 }
 
 pub fn sleep_tab(browser: &mut Browser, app: &mut orbweave_platform::App, tab: &str) {
@@ -190,14 +189,6 @@ pub fn facts(browser: &Browser, tab: &str) -> Option<TabFacts> {
     })
 }
 
-pub fn start(browser: &mut Browser) {
-    if browser.browse.lifecycle.started {
-        return;
-    }
-    browser.browse.lifecycle.started = true;
-    schedule(browser);
-}
-
 pub fn tick_interval(bench_sleep_after_s: Option<u64>) -> Duration {
     match bench_sleep_after_s {
         Some(_) => Duration::from_secs(1),
@@ -210,16 +201,6 @@ pub fn sleep_timeout_ms(policy: &orbweave_core::TabPolicy, bench_sleep_after_s: 
         Some(seconds) => i64::try_from(seconds.saturating_mul(1000)).unwrap_or(i64::MAX),
         None => i64::from(policy.sleep_after_minutes) * 60_000,
     }
-}
-
-fn schedule(browser: &mut Browser) {
-    browser.timers.after(
-        tick_interval(crate::bench::tab_sleep_after_s()),
-        Box::new(|browser, app| {
-            tick(browser, app, orbweave_sys::now_ms());
-            schedule(browser);
-        }),
-    );
 }
 
 pub fn tick(browser: &mut Browser, app: &mut orbweave_platform::App, now: i64) {

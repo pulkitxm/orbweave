@@ -90,7 +90,6 @@ pub fn on_start(browser: &mut Browser, app: &mut App) {
     let path = browser.persist.dir().join(orbweave_core::history::HISTORY_FILE);
     browser.browse.history = Some(orbweave_core::history::History::open(path));
     shortcuts::install_menus(browser, app);
-    lifecycle::start(browser);
 }
 
 pub fn on_quit(browser: &mut Browser) {

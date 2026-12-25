@@ -47,7 +47,8 @@
   function watchMotion(doc, current) {
     const query = root.matchMedia ? root.matchMedia('(prefers-reduced-motion: reduce)') : null;
     const apply = () => {
-      doc.documentElement.dataset.motion = motion(current(), !!(query && query.matches));
+      const next = motion(current(), !!(query && query.matches));
+      if (doc.documentElement.dataset.motion !== next) doc.documentElement.dataset.motion = next;
     };
     if (query && query.addEventListener) query.addEventListener('change', apply);
     return apply;

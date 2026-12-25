@@ -84,10 +84,9 @@ fn run(receiver: &Receiver<(Instant, u64)>, proxy: &Proxy) {
 }
 
 fn fire(app: &mut App, id: u64) {
-    super::with(app, move |browser, app| {
-        if let Some(job) = browser.timers.take(id) {
-            job(browser, app);
-        }
+    super::with(app, move |browser, app| match browser.timers.take(id) {
+        Some(job) => job(browser, app),
+        None => browser.idle.settle(),
     });
 }
 
