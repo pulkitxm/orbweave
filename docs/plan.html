@@ -304,7 +304,7 @@ hr{border:0;border-top:1px solid var(--line);margin:48px 0}
 <div class="card"><h4>Private repo via gh</h4><p>One command creates <code>orbweave-backup</code> as a private repo using your existing <code>gh auth</code>. The browser never stores a GitHub token.</p></div>
 <div class="card"><h4>Release assets, not commits</h4><p>Each encrypted backup is uploaded as a release asset (up to 2 GB each), so pruning old backups is clean and git history never bloats. Optional: plain JSON settings and space layout committed for a diffable history, never sessions.</p></div>
 <div class="card"><h4>Cron schedule</h4><p><code>orbweave backup schedule --cron "0 3 * * *" --target github</code>. Runs inside the browser while it is open, and installs an OS job (launchd, systemd timer or cron, Task Scheduler) so it also runs when the browser is closed.</p></div>
-<div class="card"><h4>Retention and restore</h4><p>Keep the last N backups, prune older releases. <code>orbweave backup restore --from github</code> lists releases and restores the whole browser or one Space. All of it is also an MCP tool.</p></div>
+<div class="card"><h4>Retention and restore</h4><p>Keep the last N backups, prune older releases. <code>orbweave backup restore --target github</code> lists releases and restores the whole browser or one Space. All of it is also an MCP tool.</p></div>
 </div>
 
 <h2 id="arch">Architecture</h2>

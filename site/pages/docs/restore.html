@@ -27,10 +27,10 @@ $ orbweave backup list --target github
 $ orbweave backup list --all-devices
 
 # whole browser, newest backup on a target
-$ orbweave backup restore latest --from icloud
+$ orbweave backup restore latest --target icloud
 
 # one Space from a specific backup
-$ orbweave backup restore b_20261224T0300Z --from github --space work
+$ orbweave backup restore b_20261224T0300Z --target github --space work
 
 # the same Space, as a new Space called "work (restored)"
 $ orbweave backup restore b_20261224T0300Z --space work --as-new
@@ -39,7 +39,7 @@ $ orbweave backup restore b_20261224T0300Z --space work --as-new
 $ orbweave backup restore ~/Downloads/b_20261224T0300Z.owb
 
 # show what would change, without changing anything
-$ orbweave backup restore latest --from icloud --dry-run</code></pre>
+$ orbweave backup restore latest --target icloud --dry-run</code></pre>
 <p>Agents can call the same operation as the MCP tool <code>backup_restore</code>. Restore is a sensitive action, so the call returns <code>approval_required</code> and nothing happens until you approve it in the browser. In the app, Settings, then Backups, then Restore shows the same list with a preview of each bundle's Spaces.</p>
 
 <h2>Staging and validation</h2>
@@ -53,7 +53,7 @@ $ orbweave backup restore latest --from icloud --dry-run</code></pre>
 <li><strong>Apply.</strong> Files are written beside the live ones and swapped in with atomic renames. Cookies are written through the OS cookie API into the Space's store. If any step fails, the swap is rolled back.</li>
 <li><strong>Clean up.</strong> The staging folder is deleted, decrypted data included.</li>
 </ol>
-<pre data-lang="sh" data-title="Terminal"><code>$ orbweave backup restore b_20261224T0300Z --from github --space work
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave backup restore b_20261224T0300Z --target github --space work
 fetch    b_20261224T0300Z.owb 2.1 MB
 header   OWB1 v1 macos lzfse aea
 decrypt  ok (keychain)

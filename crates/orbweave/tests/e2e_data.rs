@@ -436,16 +436,16 @@ fn backups_run_verify_restore_and_schedule_with_sessions_sealed() {
     assert!(no_key.stderr.starts_with("needs_human"), "agents never create the keychain key: {}", no_key.stderr);
     assert!(!no_key.stdout.contains("recovery"), "{}", no_key.stdout);
 
-    let approval = app.agent(&["backup", "restore", "latest", "--from", "nas", "--password", "correct horse"]);
+    let approval = app.agent(&["backup", "restore", "latest", "--target", "nas", "--password", "correct horse"]);
     assert!(approval.stderr.starts_with("approval_required"), "{}", approval.stderr);
 
     app.human_json(&["space", "create", "Later"]);
-    let preview = app.human_json(&["backup", "restore", "latest", "--from", "nas", "--password", "correct horse", "--dry-run"]);
+    let preview = app.human_json(&["backup", "restore", "latest", "--target", "nas", "--password", "correct horse", "--dry-run"]);
     assert_eq!(preview["dryRun"], json!(true));
     assert!(!preview["spaces"].as_array().expect("spaces").contains(&json!("Later")), "{preview}");
     assert!(names(&app.agent_json(&["spaces", "list"])).contains(&"Later".to_owned()));
 
-    let restored = app.human_json(&["backup", "restore", "latest", "--from", "nas", "--password", "correct horse"]);
+    let restored = app.human_json(&["backup", "restore", "latest", "--target", "nas", "--password", "correct horse"]);
     assert_eq!(restored["scope"], json!("whole"), "{restored}");
     assert!(restored["cookies"].as_u64().unwrap_or(0) >= 1, "{restored}");
     let undo = restored["undo"].as_str().expect("undo bundle").to_owned();
@@ -455,7 +455,7 @@ fn backups_run_verify_restore_and_schedule_with_sessions_sealed() {
 
     let original = names(&after)[0].clone();
     let copy =
-        app.human_json(&["backup", "restore", &name, "--from", "nas", "--password", "correct horse", "--space", &original, "--as-new"]);
+        app.human_json(&["backup", "restore", &name, "--target", "nas", "--password", "correct horse", "--space", &original, "--as-new"]);
     assert_eq!(copy["scope"], json!("space"), "{copy}");
     let with_copy = app.agent_json(&["spaces", "list"]);
     let copy_name = format!("{original} (restored)");

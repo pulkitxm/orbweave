@@ -199,7 +199,7 @@ description: How orbweave will measure size, startup, idle CPU, memory, energy, 
 <tr><td>Release</td><td>All, plus clean virtual machines</td><td>The full suite, install size per channel, cold first launch, an 8 hour soak, battery rundown, and the published report</td></tr>
 </tbody>
 </table>
-<p>A metric fails when it crosses its ceiling, or regresses past its threshold against a baseline built from the last five green nightly runs. Examples: binary size more than 2% or 256 KiB, memory more than 5%, warm startup more than 7%, agent command latency more than 10% at the median. When the OS or engine version changes, the run is marked as an environment change and not gated, so an engine improvement is never credited to orbweave and an engine regression is never blamed on it. Loosening a ceiling needs a labelled pull request and a written reason.</p>
+<p>A metric fails when it crosses its ceiling, or regresses past its threshold against a baseline built from the last five green nightly runs. Examples: binary size more than 2% or 256 KiB, memory more than 5%, warm startup more than 7%, agent command latency more than 10% at the median. When the OS or engine version changes, the run is marked as an environment change and not gated, so an engine improvement is never credited to orbweave and an engine regression is never blamed on it. Loosening a ceiling needs a labelled pull request and a written reason. Today every pull request already fails when the macOS arm64 release binary is above its 10 MB ceiling; the other gates arrive with the bench harness.</p>
 
 <h2>Competitors measured</h2>
 <table>

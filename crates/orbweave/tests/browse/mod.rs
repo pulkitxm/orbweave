@@ -17,6 +17,7 @@ use crate::support::{self, TempDir};
 pub const WAIT: Duration = Duration::from_secs(30);
 
 static LAUNCHES: Mutex<()> = Mutex::new(());
+static SLOW_RETURN_VISITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 fn html(title: &str, body: &str) -> Response {
     let page = format!("<!doctype html><html><head><meta charset=\"utf-8\"><title>{title}</title></head><body>{body}</body></html>");
@@ -71,6 +72,21 @@ impl Pages {
             })
             .get("/popup", |_req: Request, ex: &mut Exchange<'_>| {
                 ex.respond(html("popup", "<p>popup</p><script>setTimeout(function () { window.open('/page/popped'); }, 50);</script>"))
+            })
+            .get("/slow-return", |_req: Request, ex: &mut Exchange<'_>| {
+                if SLOW_RETURN_VISITS.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0 {
+                    std::thread::sleep(Duration::from_millis(2500));
+                }
+                ex.respond(
+                    html("slow return", "<p>slow return</p><script>addEventListener('unload', function () {});</script>")
+                        .header("Cache-Control", "no-store"),
+                )
+            })
+            .get("/busy", |_req: Request, ex: &mut Exchange<'_>| {
+                ex.respond(html(
+                    "busy",
+                    "<p>busy</p><script>addEventListener('load', function () { setTimeout(function () { var end = Date.now() + 1500; while (Date.now() < end) {} }, 0); });</script>",
+                ))
             })
             .get("/report.txt", |_req: Request, ex: &mut Exchange<'_>| {
                 ex.respond(

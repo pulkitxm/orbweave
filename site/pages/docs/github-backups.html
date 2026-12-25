@@ -80,10 +80,10 @@ b_20261224T0300Z  2026-12-24 03:00  full  2.1 MB  sealed
 b_20261223T0300Z  2026-12-23 03:00  full  2.0 MB  sealed
 
 # whole browser
-$ orbweave backup restore b_20261224T0300Z --from github
+$ orbweave backup restore b_20261224T0300Z --target github
 
 # one Space only
-$ orbweave backup restore b_20261224T0300Z --from github --space work</code></pre>
+$ orbweave backup restore b_20261224T0300Z --target github --space work</code></pre>
 <p>orbweave downloads the asset with <code>gh</code> into a staging folder, checks its SHA-256 against the release notes, decrypts it and validates every entry before changing anything. On a new machine, sign in with <code>gh auth login</code>, add the target with <code>--repo</code> pointing at your existing repository, and enter your recovery code or backup password when asked. See <a href="/docs/restore/">restore</a> for the full flow.</p>
 
 <h2>Security notes</h2>

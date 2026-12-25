@@ -128,7 +128,7 @@ bench/
   pages/            synthetic pages (blank, text, heavy DOM, video, timers, forms)
   arena/            local agent task apps (mini-arena) and task definitions
   baselines/        pinned baselines per machine ID
-  budgets.toml      absolute budgets and regression thresholds
+  budgets.json      absolute budgets and regression thresholds
 ```
 
 `crates/*` is already the workspace member glob, so the three bench crates join the workspace with `publish = false`.
@@ -518,7 +518,7 @@ While recording a demo video of a background agent tab at 30 fps (and 60 fps), m
 
 Rules:
 
-- Noise floor calibration: each machine runs a weekly A/A test (same build against itself, 5 full runs). For each metric, the noise floor is the 95th percentile of the absolute relative difference between A/A pairs. Regression thresholds are `max(threshold_in_budgets_toml, 2 x noise_floor)`, so gates never fire on noise.
+- Noise floor calibration: each machine runs a weekly A/A test (same build against itself, 5 full runs). For each metric, the noise floor is the 95th percentile of the absolute relative difference between A/A pairs. Regression thresholds are `max(threshold_in_budgets_json, 2 x noise_floor)`, so gates never fire on noise.
 - Outliers are never silently dropped. Samples beyond 3 MAD are flagged in the report; a run with more than 5% flagged samples is marked "unstable" and rerun once automatically.
 - Comparisons between two builds use the bootstrap CI of the ratio of medians (10,000 resamples). A regression is declared when the lower bound of the ratio CI exceeds `1 + threshold` (for "smaller is better" metrics).
 - Geometric mean across pages for page load, so one heavy page does not dominate.
@@ -638,7 +638,7 @@ Thresholds apply to the median unless stated. Effective threshold is `max(value 
 
 ### 13.3 Absolute budgets
 
-Independent of deltas, a metric above its budget fails the nightly. Budgets live in `bench/budgets.toml` and start equal to the "ceiling" column in section 14. Tightening a budget is a normal PR; loosening one requires the `budget-change` label and a written reason in the PR's commit message.
+Independent of deltas, a metric above its budget fails the nightly. Budgets live in `bench/budgets.json` (bytes, decimal MB) and start equal to the "ceiling" column in section 14. The per-PR `size` CI job already enforces the macOS arm64 binary ceiling with `cargo xtask size macos-arm64-binary target/release/orbweave`, which fails when the release binary is above it. Tightening a budget is a normal PR; loosening one requires the `budget-change` label and a written reason in the PR's commit message.
 
 ### 13.4 Mechanics
 

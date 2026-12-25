@@ -147,6 +147,18 @@ fn navigation_history_find_zoom_source_and_pdf() {
 }
 
 #[test]
+fn going_back_during_a_load_reports_where_it_went() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let tab = session.open(&pages.url("/slow-return"));
+    session.ok("navigate", json!({ "url": pages.url("/busy"), "tab": tab, "waitUntil": "commit", "snapshot": false }));
+    let back = session.ok("history.nav", json!({ "action": "back", "tab": tab }));
+    assert!(back["url"].as_str().unwrap_or_default().ends_with("/slow-return"), "{back}");
+    assert_eq!(back["title"], json!("slow return"), "{back}");
+    assert_eq!(back["loaded"], json!(true), "{back}");
+}
+
+#[test]
 fn shown_tabs_become_current_and_back_history_survives_a_restart() {
     let pages = Pages::start();
     let mut session = Session::launch();

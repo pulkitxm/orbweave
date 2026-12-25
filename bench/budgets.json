@@ -1,0 +1,8 @@
+{
+  "size": {
+    "macos-arm64-binary": { "target": 6000000, "ceiling": 10000000 },
+    "macos-universal-app": { "target": 14000000, "ceiling": 22000000 },
+    "windows-x64-exe": { "target": 7000000, "ceiling": 12000000 },
+    "linux-x64-binary": { "target": 7000000, "ceiling": 12000000 }
+  }
+}

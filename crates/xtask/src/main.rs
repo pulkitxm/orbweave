@@ -13,12 +13,19 @@ fn main() -> ExitCode {
         "deps" => check_deps(&root),
         "comments" => check_comments(&root),
         "dashes" => check_dashes(&root),
+        "size" => {
+            let mut args = std::env::args().skip(2);
+            match (args.next(), args.next()) {
+                (Some(budget), Some(file)) => size_gate(&root, &budget, Path::new(&file)),
+                _ => vec!["usage: cargo xtask size <budget> <file>".into()],
+            }
+        }
         "site" => {
             let out = std::env::args().nth(2).map_or_else(|| root.join("dist/site"), PathBuf::from);
             site::build(&root, &out)
         }
         _ => {
-            eprintln!("usage: cargo xtask <policy|deps|comments|dashes|site [out]>");
+            eprintln!("usage: cargo xtask <policy|deps|comments|dashes|size <budget> <file>|site [out]>");
             return ExitCode::from(2);
         }
     };
@@ -78,6 +85,47 @@ pub fn allowed(name: &str, patterns: &[String]) -> bool {
         Some(prefix) => name.starts_with(prefix),
         None => name == p,
     })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SizeBudget {
+    pub target: u64,
+    pub ceiling: u64,
+}
+
+pub fn size_budget(budgets: &str, name: &str) -> Result<SizeBudget, String> {
+    let all: serde_json::Value = serde_json::from_str(budgets).map_err(|e| format!("bench/budgets.json: {e}"))?;
+    let entry = all.get("size").and_then(|size| size.get(name)).ok_or_else(|| format!("bench/budgets.json has no size budget {name}"))?;
+    let read =
+        |key: &str| entry.get(key).and_then(serde_json::Value::as_u64).ok_or_else(|| format!("size budget {name} needs a {key} in bytes"));
+    Ok(SizeBudget { target: read("target")?, ceiling: read("ceiling")? })
+}
+
+pub fn size_verdict(name: &str, bytes: u64, budget: SizeBudget) -> Result<String, String> {
+    let line = format!("{name}: {bytes} bytes (target {}, ceiling {})", budget.target, budget.ceiling);
+    if bytes > budget.ceiling { Err(format!("{line}: above the ceiling by {} bytes", bytes - budget.ceiling)) } else { Ok(line) }
+}
+
+fn size_gate(root: &Path, name: &str, file: &Path) -> Vec<String> {
+    let budgets = match std::fs::read_to_string(root.join("bench/budgets.json")) {
+        Ok(text) => text,
+        Err(e) => return vec![format!("bench/budgets.json: {e}")],
+    };
+    let budget = match size_budget(&budgets, name) {
+        Ok(budget) => budget,
+        Err(problem) => return vec![problem],
+    };
+    let bytes = match std::fs::metadata(file) {
+        Ok(meta) => meta.len(),
+        Err(e) => return vec![format!("{}: {e}", file.display())],
+    };
+    match size_verdict(name, bytes, budget) {
+        Ok(line) => {
+            println!("{line}");
+            Vec::new()
+        }
+        Err(problem) => vec![problem],
+    }
 }
 
 fn check_deps(root: &Path) -> Vec<String> {
@@ -350,6 +398,24 @@ mod tests {
         assert!(allowed("serde", &p));
         assert!(!allowed("serde_yaml", &p));
         assert!(!allowed("tokio", &p));
+    }
+
+    #[test]
+    fn size_budgets_fail_only_above_the_ceiling() {
+        let budgets = r#"{"size":{"bin":{"target":6,"ceiling":10}}}"#;
+        let budget = size_budget(budgets, "bin").expect("budget");
+        assert_eq!(budget, SizeBudget { target: 6, ceiling: 10 });
+        assert!(size_verdict("bin", 10, budget).is_ok());
+        assert!(size_verdict("bin", 11, budget).expect_err("above").contains("above the ceiling by 1 bytes"));
+        assert!(size_budget(budgets, "other").is_err());
+    }
+
+    #[test]
+    fn the_repo_budgets_match_the_benchmarking_plan_ceilings() {
+        let budgets = std::fs::read_to_string(workspace_root().join("bench/budgets.json")).expect("bench/budgets.json");
+        assert_eq!(size_budget(&budgets, "macos-arm64-binary").expect("macos").ceiling, 10_000_000);
+        assert_eq!(size_budget(&budgets, "windows-x64-exe").expect("windows").ceiling, 12_000_000);
+        assert_eq!(size_budget(&budgets, "linux-x64-binary").expect("linux").ceiling, 12_000_000);
     }
 
     #[test]
