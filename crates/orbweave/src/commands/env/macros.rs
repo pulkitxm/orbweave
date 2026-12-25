@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 use super::util::{self, flag, text};
 use super::{spec, tab_param, yaml};
 use crate::browser::Browser;
-use crate::command::{Command, Ctx, Responder};
+use crate::command::{Caller, Command, Ctx, Responder};
 use crate::error::{CommandError, ErrorCode};
 
 const NAVIGATION_AFTER_ACTION_MS: i64 = 2500;
@@ -473,7 +473,10 @@ struct Plan {
     params: Map<String, Value>,
     pace: u64,
     typing: u64,
+    caller: Caller,
 }
+
+const IN_PAGE_TOOLS: &[&str] = &["click", "hover", "fill", "type", "select", "set_checked", "check", "press"];
 
 fn defaults(document: &Value, given: &Map<String, Value>) -> Result<Map<String, Value>, CommandError> {
     let mut params = given.clone();
@@ -524,7 +527,7 @@ fn run_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     } else {
         0
     };
-    let plan = Plan { steps: document["steps"].as_array().cloned().unwrap_or_default(), params, pace, typing };
+    let plan = Plan { steps: document["steps"].as_array().cloned().unwrap_or_default(), params, pace, typing, caller: ctx.caller.clone() };
     run_tabs(ctx.browser, ctx.app, plan, tabs, Vec::new(), responder);
 }
 
@@ -623,6 +626,9 @@ fn run_step(browser: &mut Browser, app: &mut App, plan: Plan, tab: String, index
             }),
         );
     }
+    if !IN_PAGE_TOOLS.contains(&tool.as_str()) {
+        return dispatch_step(browser, app, Dispatched { plan, tab, index, results, done, step, tool, started });
+    }
     let mut payload = step.clone();
     if let Some(target) = step["target"].as_str()
         && step["locators"].as_array().is_none_or(Vec::is_empty)
@@ -650,6 +656,54 @@ fn run_step(browser: &mut Browser, app: &mut App, plan: Plan, tab: String, index
             }
         }),
     );
+}
+
+struct Dispatched {
+    plan: Plan,
+    tab: String,
+    index: usize,
+    results: Vec<Value>,
+    done: StepsDone,
+    step: Value,
+    tool: String,
+    started: i64,
+}
+
+fn dispatch_step(browser: &mut Browser, app: &mut App, work: Dispatched) {
+    let Dispatched { plan, tab, index, mut results, done, step, tool, started } = work;
+    let Some(id) = crate::commands::page::batch::resolve_tool(browser, &tool) else {
+        results.push(json!({ "index": index + 1, "tool": tool, "ok": false, "error": format!("not_found: there is no tool {tool}") }));
+        return done(browser, app, results);
+    };
+    let mut args = crate::commands::page::batch::step_args(step.as_object().unwrap_or(&Map::new()));
+    args.remove("locators");
+    if browser.catalogue.registry.get(id).is_some_and(|spec| spec.param("tab").is_some()) {
+        args.entry("tab").or_insert_with(|| json!(tab));
+    }
+    let caller = plan.caller.clone();
+    let responder = crate::commands::page::common::collect(browser, move |browser, app, outcome| {
+        let ms = orbweave_sys::now_ms() - started;
+        match outcome {
+            Ok(_) => {
+                results.push(json!({ "index": index + 1, "tool": tool, "ok": true, "ms": ms }));
+                after_step(browser, plan, tab, index, results, done);
+            }
+            Err(failure) => {
+                results.push(json!({ "index": index + 1, "tool": tool, "ok": false, "error": failure.line(), "ms": ms }));
+                done(browser, app, results);
+            }
+        }
+    });
+    crate::dispatch::dispatch(app, browser, caller, id, Value::Object(args), responder);
+}
+
+fn unknown_tool(browser: &Browser, steps: &[Value]) -> Option<String> {
+    steps.iter().filter_map(|step| step["tool"].as_str()).find_map(|tool| {
+        let known = tool == "navigate"
+            || IN_PAGE_TOOLS.contains(&tool)
+            || crate::commands::page::batch::resolve_tool(browser, tool).is_some_and(|id| id != "macro.run");
+        (!known).then(|| tool.to_owned())
+    })
 }
 
 fn macro_save() -> Command {
@@ -733,6 +787,11 @@ fn save_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
             );
         }
     };
+    if let Some(tool) = unknown_tool(ctx.browser, &steps) {
+        return responder.fail(
+            CommandError::new(ErrorCode::NotFound, format!("{tool} is not a tool a macro step can run")).with_hint("help macro_save"),
+        );
+    }
     let params: Vec<Value> = args
         .get("params")
         .and_then(Value::as_array)

@@ -597,3 +597,27 @@ fn agent_access_bounds_env_tools_to_their_space() {
     let watch = env.fails(&["watch", "create", "--tab", "t1", "--space", &main, "--text", "Locked"]);
     assert!(watch.stderr.starts_with("denied_by_policy: "), "{}", watch.stderr);
 }
+
+#[test]
+fn macros_replay_any_tool_from_the_run_step_language() {
+    let fixture = Fixture::start();
+    let env = Env::launch();
+    let tab = env.open(&fixture.url("/"));
+    save_macro(
+        &env,
+        "look",
+        json!([
+            { "tool": "navigate", "url": fixture.url("/app") },
+            { "tool": "wait_for", "text": "Env fixture" },
+            { "tool": "text" },
+            { "tool": "navigate", "url": fixture.url("/") },
+            { "tool": "find", "query": "Env home" },
+        ]),
+    );
+    let ran = run_macro(&env, "look", &tab);
+    let steps = ran["runs"][0]["steps"].as_array().cloned().unwrap_or_default();
+    assert_eq!(steps.len(), 5, "{ran}");
+    assert!(steps.iter().all(|step| step["ok"] == true), "{ran}");
+    let refused = env.fails(&["macro", "save", "bad", "--steps", r#"[{"tool":"no_such_tool"}]"#]);
+    assert!(refused.stderr.contains("no_such_tool is not a tool a macro step can run"), "{}", refused.stderr);
+}
