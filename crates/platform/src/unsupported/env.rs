@@ -2,11 +2,10 @@ use std::path::{Path, PathBuf};
 
 use super::UNSUPPORTED;
 use crate::slices::env::{CookieKey, NativeEmulation, Overlay, RecorderOptions, RecordingSummary};
-use crate::types::{Reply, Store, WebViewId};
+use crate::types::{Reply, Store, UserScript, WebViewId};
 
 impl super::App {
-    #[cfg(not(target_os = "linux"))]
-    pub fn env_replace_scripts(&mut self, _webview: WebViewId, scripts: Vec<crate::types::UserScript>) {
+    pub fn env_replace_scripts(&mut self, _webview: WebViewId, scripts: Vec<UserScript>) {
         drop(scripts);
     }
 

@@ -21,8 +21,8 @@ description: Where orbweave is today: what works in the current release on each 
 <tr><td>Tab sleeping and auto-archive</td><td>Works</td></tr>
 <tr><td>Reader view for articles</td><td>Works</td></tr>
 <tr><td>Reading list, per Space</td><td>Works</td></tr>
-<tr><td>Shields: EasyList and EasyPrivacy blocking, hidden ad placeholders, per-site control, link cleaning, Global Privacy Control, fingerprinting protection</td><td>macOS only</td></tr>
-<tr><td>Right-click menu drawn by orbweave from registry commands</td><td>macOS; the system menu is one setting away</td></tr>
+<tr><td>Shields: EasyList and EasyPrivacy blocking, hidden ad placeholders, per-site control, link cleaning, Global Privacy Control, fingerprinting protection</td><td>macOS and Linux; not on Windows yet</td></tr>
+<tr><td>Right-click menu drawn by orbweave from registry commands</td><td>macOS, Windows and Linux; the system menu is one setting away</td></tr>
 <tr><td>Animation levels: match system, full, reduced or off</td><td>Works</td></tr>
 <tr><td>Agents changing settings after you approve, never their own permissions</td><td>Works</td></tr>
 <tr><td><code>orbweave term</code>: the browser inside a terminal</td><td>Kitty, iTerm2 and text modes; sixel and Windows console are still to come</td></tr>
@@ -33,12 +33,12 @@ description: Where orbweave is today: what works in the current release on each 
 <tr><td>Device emulation, user scripts, notifications, web inspector</td><td>Implemented with tests, not part of the end-to-end walkthrough</td></tr>
 </tbody>
 </table>
-<p>On Windows and Linux the platform layer is tested on real WebView2 and WebKitGTK in CI, and the browser runs, but the app has not been tested end to end there yet. Expect bugs, and expect the features listed under known gaps to return <code>unsupported</code>.</p>
+<p>On Linux the app runs its end-to-end tests in CI, on X11, on Wayland and in the container image, and tests for features it does not have yet are skipped by name. On Windows only the platform layer is tested on real WebView2, and the app has not been tested end to end yet. Expect bugs, and expect the features listed under known gaps to return <code>unsupported</code>.</p>
 
 <h2>Known gaps</h2>
 <ul>
 <li><strong>Vault entries:</strong> you cannot add, import or save vault entries yet, so vault sign-in only works with entries created outside orbweave.</li>
-<li><strong>Windows and Linux:</strong> Shields, recording, print and PDF, device emulation, user scripts, notifications and the inspector return <code>unsupported</code>. The end-to-end test suites run on macOS only.</li>
+<li><strong>Windows and Linux:</strong> recording, print and PDF, device emulation, notifications and the inspector return <code>unsupported</code>. Shields and user scripts work on Linux but not on Windows yet. The full end-to-end test suites run on macOS.</li>
 <li><strong>Camera and location prompts</strong> need the bundled app; the bare binary denies them.</li>
 <li><strong>Benchmarks:</strong> the harness exists, but no measured results are published yet. Numbers on the <a href="/benchmarks/">benchmarks</a> page are targets.</li>
 <li><strong>Signing:</strong> the macOS app is signed ad hoc and not notarized, so the first launch needs a click in System Settings. See <a href="/docs/install/#first-launch">first launch</a>.</li>

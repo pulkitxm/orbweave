@@ -5,7 +5,10 @@ mod cookies;
 mod desktop;
 mod dispatch;
 mod download;
+mod env;
 mod ffi;
+mod ffi_filters;
+mod filters;
 mod fullscreen;
 mod input;
 mod layout;
@@ -22,8 +25,6 @@ mod settle;
 mod slice_browse;
 #[path = "../unsupported/data.rs"]
 mod slice_data;
-#[path = "../unsupported/env.rs"]
-mod slice_env;
 #[path = "../unsupported/page.rs"]
 mod slice_page;
 #[path = "../unsupported/surfaces.rs"]

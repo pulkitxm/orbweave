@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 static CLEANING: AtomicBool = AtomicBool::new(false);
 
-const EXACT: &[&str] = &[
+pub const TRACKING_PARAMETERS: &[&str] = &[
     "fbclid",
     "gclid",
     "gclsrc",
@@ -41,7 +41,7 @@ const EXACT: &[&str] = &[
     "wickedid",
 ];
 
-const PREFIXES: &[&str] = &["utm_", "__s_", "pk_"];
+pub const TRACKING_PREFIXES: &[&str] = &["utm_", "__s_", "pk_"];
 
 pub fn set_link_cleaning(enabled: bool) {
     CLEANING.store(enabled, Ordering::SeqCst);
@@ -53,7 +53,7 @@ pub fn link_cleaning() -> bool {
 
 fn tracking(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
-    EXACT.contains(&name.as_str()) || PREFIXES.iter().any(|prefix| name.starts_with(prefix))
+    TRACKING_PARAMETERS.contains(&name.as_str()) || TRACKING_PREFIXES.iter().any(|prefix| name.starts_with(prefix))
 }
 
 pub fn clean_url(url: &str) -> Option<String> {

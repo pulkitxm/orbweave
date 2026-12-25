@@ -14,7 +14,7 @@ use super::ffi::{
     gtk_widget_queue_allocate, gtk_widget_remove_controller, gtk_widget_set_visible, gtk_window_fullscreen, gtk_window_present,
     gtk_window_set_title, gtk_window_unfullscreen, jsc_value_to_string, owned, take_error, webkit_back_forward_list_get_current_item,
     webkit_network_session_get_cookie_manager, webkit_network_session_get_website_data_manager, webkit_network_session_new,
-    webkit_network_session_new_ephemeral, webkit_user_content_manager_remove_all_scripts, webkit_web_view_call_async_javascript_function,
+    webkit_network_session_new_ephemeral, webkit_web_view_call_async_javascript_function,
     webkit_web_view_call_async_javascript_function_finish, webkit_web_view_can_go_back, webkit_web_view_can_go_forward,
     webkit_web_view_evaluate_javascript, webkit_web_view_execute_editing_command, webkit_web_view_get_back_forward_list,
     webkit_web_view_get_session_state, webkit_web_view_get_title, webkit_web_view_get_uri, webkit_web_view_go_back,
@@ -32,8 +32,8 @@ use super::webview::{self, Build, WebViewEntry, load_address, world_name, world_
 use super::window::{self, HostMode, HostParts, WindowParts};
 use crate::script::{chrome_receive, eval_body};
 use crate::types::{
-    Cookie, Event, HostId, Image, Key, Menu, Modifiers, Parent, Rect, Reply, Store, UserScript, WebViewId, WebViewOptions, WindowId,
-    WindowOptions, World,
+    Cookie, Event, HostId, Image, Key, Menu, Modifiers, Parent, Rect, Reply, Store, WebViewId, WebViewOptions, WindowId, WindowOptions,
+    World,
 };
 use crate::uuid::uuid_string;
 
@@ -157,15 +157,6 @@ impl App {
             }
             (Choice::Standard(standard), Some(view)) => menu::perform_standard(unsafe { gtk_widget_get_native(view) }, standard),
             (_, None) => {}
-        }
-    }
-
-    pub fn env_replace_scripts(&mut self, webview: WebViewId, scripts: Vec<UserScript>) {
-        if let Some(entry) = self.webviews.get(&webview) {
-            unsafe { webkit_user_content_manager_remove_all_scripts(entry.manager) };
-            for script in &scripts {
-                webview::add_user_script(entry.manager, script);
-            }
         }
     }
 

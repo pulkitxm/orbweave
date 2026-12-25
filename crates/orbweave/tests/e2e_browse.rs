@@ -567,7 +567,6 @@ fn read_only_spaces_let_agents_open_read_clone_and_close_but_not_act() {
 }
 
 #[test]
-#[cfg_attr(target_os = "linux", ignore = "content filtering is not built for Linux yet")]
 fn shields_block_filter_list_matches_until_the_site_is_allowed() {
     let pages = Pages::start();
     let session = Session::launch_seeded(|data| {
@@ -602,7 +601,6 @@ fn shields_block_filter_list_matches_until_the_site_is_allowed() {
 }
 
 #[test]
-#[cfg_attr(target_os = "linux", ignore = "link cleaning is not built for Linux yet")]
 fn links_lose_tracking_parameters_and_pages_see_global_privacy_control() {
     let pages = Pages::start();
     let session = Session::launch();
@@ -619,6 +617,59 @@ fn links_lose_tracking_parameters_and_pages_see_global_privacy_control() {
     session.ok("navigate", json!({ "tab": tab, "url": tracked }));
     eventually("the untouched address", || (probe("location.href") == json!(tracked)).then_some(true));
     assert_eq!(page("navigator.globalPrivacyControl === true"), json!(false));
+}
+
+#[test]
+fn clicked_links_lose_tracking_parameters_and_frames_keep_theirs() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let tab = session.open(&pages.url("/tagged"));
+    let probe = |js: &str| session.ok("evaluate", json!({ "tab": tab, "js": js }))["value"].clone();
+    let framed = "document.getElementById('frame').contentWindow.location.href";
+    eventually("the tagged frame", || (probe(framed) == json!(pages.url("/page/framed?utm_source=ad"))).then_some(true));
+    assert_eq!(probe("location.href"), json!(pages.url("/tagged")), "a tagged frame never moves the page");
+
+    probe("document.getElementById('out').click()");
+    let clean = pages.url("/page/linked?id=1#part");
+    eventually("the cleaned link", || (probe("location.href") == json!(clean)).then_some(true));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn compiled_filter_lists_are_cached_replaced_and_switched_off() {
+    let pages = Pages::start();
+    let mut session = Session::launch_seeded(|data| {
+        std::fs::create_dir_all(data.join("filters")).expect("filters folder");
+        std::fs::write(data.join("filters/easylist.txt"), "/ad-asset.js\n").expect("list");
+    });
+    let cached = |session: &Session| -> Vec<String> {
+        let files = std::fs::read_dir(session.data_file("content-rules")).into_iter().flatten().flatten();
+        files.map(|file| file.file_name().to_string_lossy().into_owned()).filter(|name| name.contains("easylist")).collect()
+    };
+    let ready = |session: &Session| {
+        eventually("the filter lists", || (session.ok("shields.status", json!({}))["ready"] == json!(true)).then_some(()));
+    };
+    let loaded = |session: &Session| {
+        let tab = session.open(&pages.url("/shielded"));
+        session.ok("evaluate", json!({ "tab": tab, "js": "document.documentElement.dataset.ad === 'loaded'" }))["value"].clone()
+    };
+    ready(&session);
+    let first = cached(&session);
+    assert_eq!(first.len(), 1, "{first:?}");
+
+    session.relaunch();
+    ready(&session);
+    assert_eq!(cached(&session), first, "an unchanged list keeps its compiled file");
+    assert_eq!(loaded(&session), json!(false), "the cached list still blocks");
+
+    std::fs::write(session.data_file("filters/easylist.txt"), "/ad-asset.js\n||tracker.invalid^\n").expect("list");
+    session.relaunch();
+    ready(&session);
+    eventually("the old compiled list to go", || (cached(&session).len() == 1 && cached(&session) != first).then_some(()));
+    assert_eq!(loaded(&session), json!(false), "the new list blocks");
+
+    session.ok("settings.set", json!({ "key": "privacy.block_trackers", "value": false }));
+    assert_eq!(loaded(&session), json!(true), "nothing is blocked once the setting is off");
 }
 
 #[test]

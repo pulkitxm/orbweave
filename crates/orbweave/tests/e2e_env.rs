@@ -139,7 +139,7 @@ fn the_network_log_discovers_apis_fetches_mocks_and_exports() {
 }
 
 #[test]
-#[cfg_attr(target_os = "linux", ignore = "blocking rules are not built for Linux yet")]
+#[cfg_attr(target_os = "linux", ignore = "color scheme emulation is not built for Linux yet")]
 fn blocking_rules_and_emulation_change_what_the_page_sees() {
     let fixture = Fixture::start();
     let env = Env::launch();

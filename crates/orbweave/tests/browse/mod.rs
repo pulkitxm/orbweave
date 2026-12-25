@@ -64,6 +64,9 @@ impl Pages {
             .get("/shielded", |_req: Request, ex: &mut Exchange<'_>| {
                 ex.respond(html("shielded", "<div class=\"sponsor-box\">sponsored</div><script src=\"/ad-asset.js\"></script>"))
             })
+            .get("/tagged", |_req: Request, ex: &mut Exchange<'_>| {
+                ex.respond(html("tagged", "<iframe id=\"frame\" src=\"/page/framed?utm_source=ad\"></iframe><a id=\"out\" href=\"/page/linked?id=1&amp;utm_source=mail#part\">Out</a>"))
+            })
             .get("/ad-asset.js", |_req: Request, ex: &mut Exchange<'_>| {
                 ex.respond(Response::new(200).header("Content-Type", "text/javascript").body(b"document.documentElement.dataset.ad = 'loaded';".to_vec()))
             })

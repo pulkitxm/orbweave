@@ -70,9 +70,9 @@ This list compares orbweave with the features people use in Chrome. Every gap is
 | Clear browsing data | Built | `data.clear`, `site.data.clear`, `privacy.clear_history_on_exit` |
 | Site settings and permissions | Built | `site.permissions`, `site.permissions.reset`, `permission.respond` |
 | HTTPS upgrades | Built | `privacy.https_upgrade` |
-| Ad and tracker blocking | Built | Shields with EasyList and EasyPrivacy, per-site control (`shields.*`), which Chrome does not offer |
-| Link tracking removal, Global Privacy Control, fingerprinting protection | Built | `privacy.clean_links`, `privacy.global_privacy_control`, `privacy.fingerprint_protection` |
-| Third-party cookie blocking | Engine, unverified | WebKit Intelligent Tracking Prevention; a setting is planned |
+| Ad and tracker blocking | Built | Shields with EasyList and EasyPrivacy, per-site control (`shields.*`), which Chrome does not offer. macOS and Linux; Windows planned |
+| Link tracking removal, Global Privacy Control, fingerprinting protection | Built | `privacy.clean_links`, `privacy.global_privacy_control`, `privacy.fingerprint_protection`. macOS and Linux; Windows planned. On Linux, link cleaning covers opened addresses and clicked links, not redirects or addresses set by a page's script |
+| Third-party cookie blocking | Engine, unverified | WebKit Intelligent Tracking Prevention, turned on by orbweave on Linux; a setting is planned |
 | Safe Browsing warnings | Engine, unverified | WebKit fraudulent website warnings; Windows and Linux planned |
 | Password manager | Partial | Credentials live in the OS keychain and fill sign-in forms (`vault.*`); save prompts and a manager page are planned |
 | Passkeys | Partial | `passkey.agent` for agents; signing in to sites with passkeys needs Apple's browser passkey entitlement, which is planned |
