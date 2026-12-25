@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use crate::slices::page::{AuthAnswer, ImageFormat, PrintOptions, Rgba};
+use crate::slices::page::{AuthAnswer, ImageFormat, PageUsage, PrintOptions, Rgba};
 use crate::types::{Reply, UserScript, WebViewId};
 
 const UNSUPPORTED: &str = "unsupported_on_platform";
@@ -31,6 +31,10 @@ impl super::App {
     }
 
     pub fn answer_http_auth(&mut self, _id: u64, _answer: AuthAnswer) {}
+
+    pub fn page_usage(&self, _id: WebViewId) -> Option<PageUsage> {
+        None
+    }
 
     pub fn add_user_script(&mut self, _id: WebViewId, _script: &UserScript) -> bool {
         false

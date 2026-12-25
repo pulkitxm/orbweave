@@ -71,6 +71,12 @@ impl Rgba {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PageUsage {
+    pub memory_bytes: u64,
+    pub cpu_ms: u64,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct PrintOptions {
     pub paper_width: f64,

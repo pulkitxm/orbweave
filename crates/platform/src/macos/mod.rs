@@ -21,6 +21,7 @@ mod settle;
 mod strings;
 mod surfaces;
 mod ui_delegate;
+mod usage;
 mod views;
 mod webview;
 mod window;

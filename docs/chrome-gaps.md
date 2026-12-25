@@ -26,7 +26,7 @@ This list compares orbweave with the features people use in Chrome. Every gap is
 | Session restore | Built | `general.restore_session`, `tabs.lazy_restore` |
 | Right-click menu | Built | Drawn by orbweave from registry commands; `general.system_context_menu` brings back the system menu |
 | Themes | Built | Light and dark, Space colors and accents (`space.set`) |
-| New tab page | Partial | `general.new_tab_url` sets it; a built-in start page is planned |
+| New tab page | Built | `orbweave://start`: search, favorites, unread reading list and recently closed tabs of the Space; `general.new_tab_url` replaces it |
 
 ## Bookmarks, history and downloads
 
@@ -92,6 +92,6 @@ This list compares orbweave with the features people use in Chrome. Every gap is
 | Chrome feature | Status | orbweave |
 |---|---|---|
 | DevTools | Built | The engine's Web Inspector (`devtools.open`, `devtools.console`). macOS and Linux; Windows planned. On Linux the console command opens the inspector without switching to its Console tab |
-| Task manager | Partial | `perf.metrics` per tab; a task manager page is planned |
+| Task manager | Built | `orbweave://tasks` (`tasks.show`): every open tab with its Space, state, Sleep and Close. Memory and CPU come from each page's process on macOS; Windows and Linux do not report them yet, so the columns stay hidden there |
 | Accessibility checks | Built | `a11y.audit` |
 | Automatic updates | Built | `update.*`, signed packages from the update service |

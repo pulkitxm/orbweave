@@ -33,7 +33,7 @@ use super::runtime;
 use super::webview;
 use crate::launch::has_scheme;
 use crate::slices::PageEvent;
-use crate::slices::page::{AuthAnswer, AuthChallenge, ImageFormat, PrintOptions, Rgba};
+use crate::slices::page::{AuthAnswer, AuthChallenge, ImageFormat, PageUsage, PrintOptions, Rgba};
 use crate::types::{Event, Reply, UserScript, WebViewId};
 
 const ARCHIVE_TIMEOUT: Duration = Duration::from_secs(60);
@@ -400,6 +400,10 @@ impl super::App {
                 }
             }
         });
+    }
+
+    pub fn page_usage(&self, _id: WebViewId) -> Option<PageUsage> {
+        None
     }
 
     pub fn add_user_script(&mut self, id: WebViewId, script: &UserScript) -> bool {

@@ -19,6 +19,7 @@ pub mod reading;
 pub mod shortcuts;
 pub mod split;
 pub mod tabs;
+pub mod tasks;
 pub mod util;
 pub mod window;
 pub mod zoom;
@@ -71,6 +72,7 @@ pub fn commands() -> Vec<Command> {
     all.extend(bookmarks::commands());
     all.extend(engines::commands());
     all.extend(window::commands());
+    all.extend(tasks::commands());
     all.extend(split::commands());
     all.extend(shortcuts::commands());
     all.extend(prompts::commands());

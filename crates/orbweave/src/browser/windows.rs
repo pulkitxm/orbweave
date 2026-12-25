@@ -3,13 +3,12 @@ use orbweave_platform::{App, Content, Parent, Rect, Store, WebViewId, WebViewOpt
 use serde_json::{Map, Value, json};
 
 use super::Browser;
-use super::tabs::OpenTab;
+use super::tabs::{OpenTab, page_url};
 use crate::command::{Caller, Responder, Surface};
 use crate::commands::browse;
 use crate::dispatch::dispatch;
 use crate::error::outcome_to_value;
 
-pub const BLANK: &str = "about:blank";
 pub const CHROME_STORE: Store = Store::Ephemeral(0);
 const MIN_SIZE: (f64, f64) = (640.0, 420.0);
 const QUICK_MIN_SIZE: (f64, f64) = (420.0, 320.0);
@@ -54,7 +53,7 @@ pub struct ChromeWindow {
 pub struct Windows {
     pub list: Vec<ChromeWindow>,
     pub focused: Option<WindowId>,
-    pub pages: Vec<(WebViewId, bool)>,
+    pub pages: Vec<WebViewId>,
     dirty: bool,
 }
 
@@ -246,7 +245,7 @@ pub fn open_urls(browser: &mut Browser, app: &mut App, urls: Vec<String>, surfac
 
 pub fn initial_url(browser: &Browser) -> String {
     let configured = browser.settings.general.new_tab_url.trim();
-    if configured.is_empty() { BLANK.to_owned() } else { configured.to_owned() }
+    if configured.is_empty() { page_url("start") } else { configured.to_owned() }
 }
 
 pub fn show_tab(browser: &mut Browser, app: &mut App, tab: &str) {
@@ -436,10 +435,8 @@ pub fn on_chrome_message(browser: &mut Browser, app: &mut App, chrome: WebViewId
         Some("ready") => {
             if let Some(window) = browser.windows.by_chrome_mut(chrome) {
                 window.ready = true;
-            } else if let Some(page) = browser.windows.pages.iter_mut().find(|(webview, _)| *webview == chrome) {
-                page.1 = true;
-            } else if page_window.is_some() {
-                browser.windows.pages.push((chrome, true));
+            } else if browser.tabs.tab_of(chrome).is_some() && !browser.windows.pages.contains(&chrome) {
+                browser.windows.pages.push(chrome);
             }
             let commands = json!({ "type": "commands", "commands": browse::palette::commands_json(browser) }).to_string();
             app.post_to_chrome(chrome, &commands);
@@ -467,6 +464,10 @@ fn page_window(browser: &Browser, webview: WebViewId) -> Option<WindowId> {
         Parent::Window(window) => Some(window),
         Parent::Host(_) => None,
     }
+}
+
+fn shown_pages(browser: &Browser) -> Vec<WebViewId> {
+    browser.windows.pages.iter().copied().filter(|page| page_window(browser, *page).is_some()).collect()
 }
 
 fn invoke(browser: &mut Browser, app: &mut App, chrome: WebViewId, window: WindowId, message: &Value) {
@@ -585,14 +586,8 @@ fn window_json(window: &ChromeWindow, focused: Option<WindowId>) -> Value {
 
 pub fn post_all(browser: &Browser, app: &mut App, message: &Value) {
     let text = message.to_string();
-    let targets: Vec<WebViewId> = browser
-        .windows
-        .list
-        .iter()
-        .filter(|window| window.ready)
-        .map(|window| window.chrome)
-        .chain(browser.windows.pages.iter().filter(|(_, ready)| *ready).map(|(webview, _)| *webview))
-        .collect();
+    let targets: Vec<WebViewId> =
+        browser.windows.list.iter().filter(|window| window.ready).map(|window| window.chrome).chain(shown_pages(browser)).collect();
     for target in targets {
         app.post_to_chrome(target, &text);
     }
@@ -603,8 +598,8 @@ pub fn flush(browser: &mut Browser, app: &mut App) {
         return;
     }
     browser.windows.dirty = false;
-    let has_ready = browser.windows.list.iter().any(|window| window.ready) || browser.windows.pages.iter().any(|(_, ready)| *ready);
-    if !has_ready {
+    let pages = shown_pages(browser);
+    if pages.is_empty() && !browser.windows.list.iter().any(|window| window.ready) {
         return;
     }
     let mut state = state_json(browser);
@@ -621,10 +616,9 @@ pub fn flush(browser: &mut Browser, app: &mut App) {
         app.post_to_chrome(chrome, &message);
     }
     state["window"] = Value::Null;
-    let message = json!({ "type": "state", "state": state }).to_string();
-    let pages: Vec<WebViewId> = browser.windows.pages.iter().filter(|(_, ready)| *ready).map(|(webview, _)| *webview).collect();
     for page in pages {
-        app.post_to_chrome(page, &message);
+        state["page_tab"] = json!(browser.tabs.tab_of(page));
+        app.post_to_chrome(page, &json!({ "type": "state", "state": state }).to_string());
     }
 }
 
