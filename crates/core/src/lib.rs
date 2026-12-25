@@ -2,6 +2,7 @@ pub mod filters;
 pub mod history;
 pub mod ids;
 pub mod lifecycle;
+pub mod reading;
 pub mod settings;
 pub mod settings_agents;
 pub mod settings_browse;
