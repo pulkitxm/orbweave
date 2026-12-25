@@ -155,10 +155,22 @@ pub fn write(settings: &Settings, key: &str, value: Value) -> Result<(Settings, 
     let updated: Settings = serde_json::from_value(all).map_err(|e| invalid(format!("{key} cannot be {value}: {e}")))?;
     let stored = serde_json::to_value(&updated).map_err(|e| Failure::Internal(e.to_string()))?;
     let kept = stored.pointer(&path).cloned().unwrap_or(Value::Null);
-    if kept != value {
+    if !covers(&kept, &value) {
         return Err(invalid(format!("{key} cannot be {value}")));
     }
     Ok((updated, kept))
+}
+
+fn covers(kept: &Value, given: &Value) -> bool {
+    match (kept, given) {
+        (Value::Object(kept), Value::Object(given)) => {
+            given.iter().all(|(name, value)| kept.get(name).is_some_and(|stored| covers(stored, value)))
+        }
+        (Value::Array(kept), Value::Array(given)) => {
+            kept.len() == given.len() && kept.iter().zip(given).all(|(stored, value)| covers(stored, value))
+        }
+        _ => kept == given,
+    }
 }
 
 pub fn reset_key(settings: &Settings, key: &str) -> Result<Settings, Failure> {
@@ -291,6 +303,15 @@ mod tests {
     #[test]
     fn writing_rejects_unknown_keys_and_wrong_types() {
         let settings = Settings::default();
+        let vault = json!([{ "id": "acme", "origin": "https://acme.test", "username": "ada@example.com", "totp": true }]);
+        let (changed, kept) = write(&settings, "page.vault", vault).unwrap();
+        assert_eq!(changed.page.vault.len(), 1);
+        assert_eq!(kept[0]["username"], json!("ada@example.com"));
+        assert!(kept[0].as_object().is_some_and(|entry| entry.contains_key("last_used_ms")), "{kept}");
+        assert!(matches!(
+            write(&settings, "page.vault", json!([{ "id": "acme", "origin": "https://acme.test", "colour": "red" }])),
+            Err(Failure::Usage(_))
+        ));
         assert!(matches!(write(&settings, "tabs.nope", json!(1)), Err(Failure::Command(_))));
         assert!(matches!(write(&settings, "tabs.sleep_after_minutes", json!("soon")), Err(Failure::Usage(_))));
         assert!(matches!(write(&settings, "tabs.sleep_after_minutes", json!(-4)), Err(Failure::Usage(_))));
