@@ -510,6 +510,65 @@ textarea {
   color: var(--text-secondary);
 }
 
+.update-pill {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--control-h);
+  margin-block-start: var(--space-1);
+  padding-inline: var(--space-3);
+  border-radius: var(--radius-full);
+  background: var(--control);
+  color: var(--text);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  transition: background-color var(--dur-row) ease;
+}
+
+.update-pill[hidden] {
+  display: none;
+}
+
+.update-pill:hover {
+  background: var(--control-hover);
+}
+
+.update-pill:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.update-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+}
+
+.update-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.update-pill[data-tone='amber'] {
+  color: var(--warn);
+}
+
+.update-pill[data-tone='amber'] .update-dot {
+  background: var(--warn);
+}
+
+.update-pill[data-tone='red'] {
+  color: var(--danger);
+}
+
+.update-pill[data-tone='red'] .update-dot {
+  background: var(--danger);
+}
+
 .sidebar-foot {
   display: flex;
   align-items: center;

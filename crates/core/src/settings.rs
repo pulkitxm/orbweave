@@ -38,7 +38,7 @@ impl Default for Settings {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
-#[serde(tag = "kind", content = "path", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum BackupTarget {
     #[default]
     Local,
@@ -46,7 +46,31 @@ pub enum BackupTarget {
     OneDrive,
     Dropbox,
     GoogleDrive,
-    Folder(String),
+    Box,
+    Folder {
+        path: String,
+    },
+    Github {
+        repo: String,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct NamedTarget {
+    pub id: String,
+    pub target: BackupTarget,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(default)]
+pub struct BackupSchedule {
+    pub id: String,
+    pub cron: String,
+    pub target: String,
+    pub os_job: Option<String>,
+    pub last_run_ms: Option<i64>,
+    pub last_backup: Option<String>,
+    pub last_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -61,6 +85,8 @@ pub struct BackupPolicy {
     pub encrypt: bool,
     pub sync_settings: bool,
     pub last_backup_ms: Option<i64>,
+    pub targets: Vec<NamedTarget>,
+    pub schedules: Vec<BackupSchedule>,
 }
 
 impl Default for BackupPolicy {
@@ -75,7 +101,20 @@ impl Default for BackupPolicy {
             encrypt: true,
             sync_settings: false,
             last_backup_ms: None,
+            targets: Vec::new(),
+            schedules: Vec::new(),
         }
+    }
+}
+
+impl BackupPolicy {
+    pub fn named(&self, id: &str) -> Option<&BackupTarget> {
+        self.targets.iter().find(|entry| entry.id == id).map(|entry| &entry.target)
+    }
+
+    pub fn next_schedule_id(&self) -> String {
+        let highest = self.schedules.iter().filter_map(|s| s.id.parse::<u32>().ok()).max().unwrap_or(0);
+        (highest + 1).to_string()
     }
 }
 
@@ -94,10 +133,38 @@ mod tests {
 
     #[test]
     fn backup_target_round_trips() {
-        let t = BackupTarget::Folder("/tmp/x".into());
+        let t = BackupTarget::Folder { path: "/tmp/x".into() };
         let json = serde_json::to_string(&t).unwrap();
         assert_eq!(json, r#"{"kind":"folder","path":"/tmp/x"}"#);
         assert_eq!(serde_json::from_str::<BackupTarget>(&json).unwrap(), t);
         assert_eq!(serde_json::to_string(&BackupTarget::Icloud).unwrap(), r#"{"kind":"icloud"}"#);
+        assert_eq!(serde_json::to_string(&BackupTarget::OneDrive).unwrap(), r#"{"kind":"one_drive"}"#);
+        assert_eq!(serde_json::to_string(&BackupTarget::Box).unwrap(), r#"{"kind":"box"}"#);
+        let github = BackupTarget::Github { repo: "ada/orbweave-backup".into() };
+        assert_eq!(serde_json::to_string(&github).unwrap(), r#"{"kind":"github","repo":"ada/orbweave-backup"}"#);
+    }
+
+    #[test]
+    fn backup_defaults_match_the_documented_settings() {
+        let json = serde_json::to_value(BackupPolicy::default()).unwrap();
+        assert_eq!(json["auto"], false);
+        assert_eq!(json["interval_hours"], 24);
+        assert_eq!(json["target"], serde_json::json!({ "kind": "local" }));
+        assert_eq!(json["keep"], 10);
+        assert_eq!(json["include_sessions"], true);
+        assert_eq!(json["include_history"], true);
+        assert_eq!(json["encrypt"], true);
+        assert_eq!(json["sync_settings"], false);
+    }
+
+    #[test]
+    fn schedule_ids_count_up_and_targets_are_named() {
+        let mut policy = BackupPolicy::default();
+        assert_eq!(policy.next_schedule_id(), "1");
+        policy.schedules.push(BackupSchedule { id: "4".into(), cron: "0 3 * * *".into(), target: "local".into(), ..Default::default() });
+        assert_eq!(policy.next_schedule_id(), "5");
+        policy.targets.push(NamedTarget { id: "nas".into(), target: BackupTarget::Folder { path: "/nas".into() } });
+        assert_eq!(policy.named("nas"), Some(&BackupTarget::Folder { path: "/nas".into() }));
+        assert_eq!(policy.named("cloud"), None);
     }
 }

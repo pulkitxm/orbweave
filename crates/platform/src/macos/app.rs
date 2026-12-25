@@ -84,7 +84,7 @@ impl App {
         self.next_id
     }
 
-    fn data_store(&mut self, store: Store) -> Retained<WKWebsiteDataStore> {
+    pub(super) fn data_store(&mut self, store: Store) -> Retained<WKWebsiteDataStore> {
         let mtm = self.mtm;
         self.stores
             .entry(store)

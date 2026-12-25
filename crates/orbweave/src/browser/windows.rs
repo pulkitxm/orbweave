@@ -554,6 +554,7 @@ pub fn state_json(browser: &Browser) -> Value {
         "downloads": browse::downloads::json(browser),
         "find": browse::find::json(browser),
         "archive": browse::lifecycle::archive_json(browser, 50),
+        "update": crate::commands::data::update::chrome_state(browser),
     })
 }
 

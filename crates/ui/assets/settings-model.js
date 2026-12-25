@@ -67,7 +67,7 @@
       icon: 'agent',
       fields: [
         toggle('agents.enabled', 'Allow agents', 'Agents connect through the CLI, MCP or HTTP.'),
-        select('agents.default_access', 'Default access', [option('full', 'Full'), option('readonly', 'Read only'), option('off', 'Off')]),
+        select('agents.default_access', 'Default access', [option('full', 'Full'), option('read_only', 'Read only'), option('off', 'Off')]),
         toggle('agents.confirm_sensitive', 'Ask before sensitive actions'),
         toggle('agents.show_activity', 'Show agent activity'),
         toggle('agents.background_tabs', 'Run agent tabs in the background'),
@@ -98,8 +98,11 @@
     option('one_drive', 'OneDrive'),
     option('dropbox', 'Dropbox'),
     option('google_drive', 'Google Drive'),
+    option('box', 'Box'),
     option('folder', 'Folder'),
   ];
+
+  const CHANNELS = [option('stable', 'Stable'), option('beta', 'Beta'), option('nightly', 'Nightly')];
 
   function get(object, key) {
     return key.split('.').reduce((value, part) => (value == null ? undefined : value[part]), object);
@@ -162,5 +165,5 @@
     return Math.round(hours / 24) + ' days ago';
   }
 
-  root.OrbSettingsModel = { SECTIONS, TARGETS, get, field, coerce, command, relativeTime };
+  root.OrbSettingsModel = { SECTIONS, TARGETS, CHANNELS, get, field, coerce, command, relativeTime };
 })(globalThis);

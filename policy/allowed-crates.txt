@@ -5,7 +5,6 @@ serde_core
 serde_derive
 serde_json
 itoa
-ryu
 memchr
 zmij
 proc-macro2

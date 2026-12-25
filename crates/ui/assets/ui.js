@@ -208,7 +208,13 @@
     ]);
     el.downloads = h('div', { class: 'downloads float', role: 'dialog', 'aria-label': 'Downloads', hidden: true });
     el.resizer = h('div', { class: 'resizer', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': 'Resize sidebar' });
-    el.sidebar = h('aside', { class: 'sidebar', 'aria-label': 'Sidebar' }, [el.top, el.url, el.prompts, el.favorites, el.treeWrap, el.newTab, el.agents, el.foot, el.downloads, el.resizer]);
+    el.update = h('button', { class: 'update-pill', type: 'button', hidden: true });
+    el.update.addEventListener('click', () => {
+      const command = el.update.dataset.command;
+      if (command === 'settings.show') fire('tab.open', { url: 'orbweave://settings#updates' });
+      else if (command) fire(command);
+    });
+    el.sidebar = h('aside', { class: 'sidebar', 'aria-label': 'Sidebar' }, [el.top, el.url, el.prompts, el.favorites, el.treeWrap, el.newTab, el.agents, el.update, el.foot, el.downloads, el.resizer]);
     el.agentBar = h('div', { class: 'agent-bar', role: 'status', hidden: true });
     el.findField = h('input', { type: 'search', class: 'find-field', placeholder: 'Find in page', 'aria-label': 'Find in page', spellcheck: 'false' });
     el.findCount = h('span', { class: 'find-count tabular', 'aria-live': 'polite' });
@@ -296,6 +302,7 @@
     renderAgents();
     renderSpaces();
     renderDownloads();
+    renderUpdate();
     renderFind();
     renderAgentBar();
     renderPeek();
@@ -860,6 +867,18 @@
     } else {
       el.downloadsButton.focus();
     }
+  }
+
+  function renderUpdate() {
+    const pill = ui.state && ui.state.update && ui.state.update.pill;
+    el.update.hidden = !pill;
+    if (!pill) return;
+    const key = [pill.label, pill.tone, pill.command].join('|');
+    if (el.update.dataset.key === key) return;
+    el.update.dataset.key = key;
+    el.update.dataset.tone = pill.tone || 'neutral';
+    el.update.dataset.command = pill.command || '';
+    el.update.replaceChildren(h('span', { class: 'update-dot', 'aria-hidden': 'true' }), h('span', { class: 'update-label', text: pill.label }));
   }
 
   function renderDownloads(forced) {

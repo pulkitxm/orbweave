@@ -10,9 +10,10 @@
     { id: 'search', title: 'Search engines', after: 'general' },
     { id: 'shortcuts', title: 'Shortcuts', after: 'privacy' },
     { id: 'boosts', title: 'Boosts', after: 'shortcuts' },
+    { id: 'updates', title: 'Updates', after: 'backups' },
   ];
 
-  const view = { settings: null, controls: new Map(), errors: new Map(), links: new Map(), engines: null, boosts: null, shortcuts: null, shortcutList: null, history: null };
+  const view = { settings: null, update: null, updates: null, controls: new Map(), errors: new Map(), links: new Map(), engines: null, boosts: null, shortcuts: null, shortcutList: null, history: null };
 
   function fill(node, list) {
     node.replaceChildren(...list.filter((child) => child != null && child !== false));
@@ -275,6 +276,55 @@
     fill(view.shortcuts, rows);
   }
 
+  function updatesSection(title) {
+    const version = h('span', { class: 'value' });
+    const channel = h('select', { 'aria-label': 'Update channel' }, Model.CHANNELS.map((o) => h('option', { value: o.value, text: o.label })));
+    channel.addEventListener('change', () => run('update.settings.set', { channel: channel.value }, result).catch(() => {}));
+    const warning = h('div', { class: 'field-hint', text: 'Nightly builds are untested and may break.' });
+    const automatic = h('input', { type: 'checkbox', role: 'switch', 'aria-label': 'Automatic updates' });
+    automatic.addEventListener('change', () => run('update.settings.set', { automatic: automatic.checked }, result).catch(() => {}));
+    const checked = h('span', { class: 'value' });
+    const result = h('span', { class: 'error', 'aria-live': 'polite' });
+    const check = h('button', { class: 'btn', type: 'button', text: 'Check now', onclick: () => run('update.check', {}, result).catch(() => {}) });
+    const relaunch = h('button', { class: 'btn', type: 'button', text: 'Relaunch to update', onclick: () => run('update.apply', {}, result).catch(() => {}) });
+    const row = (label, hint, control) =>
+      h('div', { class: 'field' }, [h('div', { class: 'field-text' }, [h('div', { class: 'field-label', text: label }), hint]), h('div', { class: 'field-control' }, control)]);
+    view.updates = { version, channel, warning, automatic, checked, result, check, relaunch };
+    return section('updates', title, [
+      h('div', { class: 'card' }, [
+        row('Version', null, [version]),
+        row('Channel', warning, [channel]),
+        row('Automatic updates', null, [h('label', { class: 'switch' }, [automatic, h('span', { class: 'knob' })])]),
+        row('Last checked', result, [h('span', { class: 'target' }, [checked, check, relaunch])]),
+      ]),
+    ]);
+  }
+
+  function renderUpdates() {
+    const u = view.updates;
+    const status = view.update;
+    if (!u) return;
+    if (!status) {
+      u.version.textContent = 'Unknown';
+      u.relaunch.hidden = true;
+      return;
+    }
+    const current = status.current || {};
+    u.version.textContent = (current.version || '') + (current.build ? ' (' + current.build + ')' : '');
+    if (doc.activeElement !== u.channel) u.channel.value = status.channel || 'stable';
+    u.warning.hidden = u.channel.value !== 'nightly';
+    u.automatic.checked = !!status.automatic;
+    const parsed = status.last_checked_at ? Date.parse(status.last_checked_at) : NaN;
+    const at = isNaN(parsed) ? null : parsed;
+    u.checked.textContent = status.state === 'checking' ? 'Checking...' : Model.relativeTime(at, Date.now());
+    u.checked.title = status.last_checked_at || '';
+    u.check.disabled = status.state === 'checking' || status.state === 'downloading';
+    u.relaunch.hidden = status.state !== 'ready';
+    const error = status.error;
+    const managed = status.install && status.install.self_update === false && status.install.command;
+    if (error || managed || status.available) u.result.textContent = error ? error.message : managed ? 'Update with: ' + status.install.command : status.available.version + ' is available';
+  }
+
   function build() {
     Icons.install(doc);
     const nav = h('nav', { class: 'section-nav', 'aria-label': 'Settings sections' });
@@ -295,6 +345,8 @@
       } else if (s.id === 'shortcuts') {
         view.shortcuts = h('div', { class: 'card', 'aria-busy': 'false' });
         main.appendChild(section('shortcuts', s.title, [view.shortcuts]));
+      } else if (s.id === 'updates') {
+        main.appendChild(updatesSection(s.title));
       } else if (s.id === 'boosts') {
         view.boosts = h('div', { class: 'card' });
         main.appendChild(section('boosts', s.title, [view.boosts]));
@@ -322,6 +374,7 @@
     });
     renderEngines();
     renderBoosts();
+    renderUpdates();
   }
 
   function start() {
@@ -330,6 +383,7 @@
       if (!message.state || !message.state.settings) return;
       const first = !view.settings;
       view.settings = message.state.settings;
+      view.update = (message.state.update && message.state.update.status) || null;
       render();
       if (first) {
         loadShortcuts();
