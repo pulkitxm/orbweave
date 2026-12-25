@@ -1,0 +1,315 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use orbweave_platform::App;
+use serde_json::{Value, json};
+
+use super::common::{Live, SETTLE_CAP, elapsed_ms, short_url, text};
+use super::engine;
+use crate::browser::Browser;
+use crate::command::Responder;
+use crate::error::{ErrorCode, Failure};
+
+const FIRST_LOOK: Duration = Duration::from_millis(120);
+const AFTER_LOAD: Duration = Duration::from_millis(100);
+const NETWORK_CAP: u64 = 5000;
+const DIFF_TOKENS: u64 = 2000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Settle {
+    None,
+    Auto,
+    Network,
+    Ms(u64),
+}
+
+pub fn parse_settle(raw: Option<&str>) -> Result<Settle, Failure> {
+    match raw.unwrap_or("auto") {
+        "auto" => Ok(Settle::Auto),
+        "none" => Ok(Settle::None),
+        "network" => Ok(Settle::Network),
+        other => other
+            .parse::<u64>()
+            .map(|ms| Settle::Ms(ms.min(60_000)))
+            .map_err(|_| Failure::Usage(format!("settle must be auto, none, network or milliseconds, got {other:?}"))),
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Marks {
+    pub navigations: u64,
+    pub dialogs: usize,
+    pub popups: usize,
+    pub downloads: usize,
+}
+
+pub fn marks(browser: &mut Browser, tab: &str) -> Marks {
+    let state = browser.page.tab(tab);
+    Marks { navigations: state.navigations, dialogs: state.dialogs.len(), popups: state.popups.len(), downloads: state.downloads.len() }
+}
+
+pub struct Action {
+    pub name: &'static str,
+    pub label: String,
+    pub input: &'static str,
+    pub settle: Settle,
+    pub quiet: bool,
+    pub started: Instant,
+    pub marks: Marks,
+    pub live: Live,
+}
+
+impl Action {
+    pub fn new(browser: &mut Browser, live: Live, name: &'static str, label: String, args: &Value) -> Result<Action, Failure> {
+        let settle = parse_settle(text(args, "settle"))?;
+        let quiet = args.get("quiet").and_then(Value::as_bool).unwrap_or(false);
+        let marks = marks(browser, &live.tab);
+        Ok(Action { name, label, input: "js", settle, quiet, started: Instant::now(), marks, live })
+    }
+
+    pub fn native(mut self, native: bool) -> Self {
+        if native {
+            self.input = "native";
+        }
+        self
+    }
+}
+
+type Settled = Box<dyn FnOnce(&mut Browser, &mut App, u64)>;
+
+struct Once(Rc<RefCell<Option<Settled>>>);
+
+impl Once {
+    fn new(then: Settled) -> Once {
+        Once(Rc::new(RefCell::new(Some(then))))
+    }
+
+    fn share(&self) -> Once {
+        Once(Rc::clone(&self.0))
+    }
+
+    fn fire(&self, browser: &mut Browser, app: &mut App, ms: u64) {
+        let then = self.0.borrow_mut().take();
+        if let Some(then) = then {
+            then(browser, app, ms);
+        }
+    }
+}
+
+fn navigated(browser: &mut Browser, tab: &str, marks: &Marks) -> bool {
+    browser.page.tab(tab).navigations != marks.navigations || browser.tabs.live(tab).is_some_and(|live| live.loading)
+}
+
+pub fn settle(browser: &mut Browser, app: &mut App, tab: &str, how: Settle, marks: Marks, then: Settled) {
+    let started = Instant::now();
+    let cap = match how {
+        Settle::None => return then(browser, app, 0),
+        Settle::Ms(ms) => {
+            browser.timers.after(Duration::from_millis(ms), Box::new(move |browser, app| then(browser, app, ms)));
+            return;
+        }
+        Settle::Auto => SETTLE_CAP,
+        Settle::Network => NETWORK_CAP,
+    };
+    let once = Once::new(then);
+    let fallback = once.share();
+    browser.timers.after(Duration::from_millis(cap + 2000), Box::new(move |browser, app| fallback.fire(browser, app, elapsed_ms(started))));
+    let tab = tab.to_owned();
+    browser.timers.after(
+        FIRST_LOOK,
+        Box::new(move |browser, app| {
+            if super::dialog_blocks(browser, &tab).is_some() {
+                return once.fire(browser, app, elapsed_ms(started));
+            }
+            if navigated(browser, &tab, &marks) {
+                let id = tab.clone();
+                browser.when_loaded(
+                    app,
+                    &tab,
+                    Box::new(move |browser, _app, _| {
+                        browser.timers.after(
+                            AFTER_LOAD,
+                            Box::new(move |browser, app| {
+                                quiet_network(browser, app, &id, cap.saturating_sub(elapsed_ms(started)).max(200), once, started)
+                            }),
+                        );
+                    }),
+                );
+                return;
+            }
+            quiet_network(browser, app, &tab, cap.saturating_sub(elapsed_ms(started)).max(100), once, started);
+        }),
+    );
+}
+
+fn quiet_network(browser: &mut Browser, app: &mut App, tab: &str, limit: u64, once: Once, started: Instant) {
+    let args = json!({ "network_idle": true, "idle_ms": 150, "timeout_ms": limit });
+    engine::call(browser, app, tab, "wait", args, Box::new(move |browser, app, _| once.fire(browser, app, elapsed_ms(started))));
+}
+
+pub type Diffed = Box<dyn FnOnce(&mut Browser, &mut App, Option<String>)>;
+
+pub fn diff(browser: &mut Browser, app: &mut App, tab: &str, marks: &Marks, then: Diffed) {
+    if super::dialog_blocks(browser, tab).is_some() {
+        return then(browser, app, None);
+    }
+    let moved = browser.page.tab(tab).navigations != marks.navigations;
+    let base = if moved { None } else { engine::base_for(browser, tab) };
+    let args = engine::snapshot_args(true, base, if base.is_some() { 0 } else { DIFF_TOKENS });
+    let id = tab.to_owned();
+    engine::call(
+        browser,
+        app,
+        tab,
+        "snapshot",
+        args,
+        Box::new(move |browser, app, result| match result {
+            Ok(value) => {
+                engine::remember(browser, &id, &value);
+                let body = engine::label_snapshot(value.get("text").and_then(Value::as_str).unwrap_or_default(), &id);
+                let text = if moved { format!("diff {id} full (navigated)\n{body}") } else { body };
+                then(browser, app, Some(text));
+            }
+            Err(_) => then(browser, app, None),
+        }),
+    );
+}
+
+fn event_lines(browser: &mut Browser, tab: &str, marks: &Marks) -> Vec<String> {
+    let state = browser.page.tab(tab);
+    let mut lines = Vec::new();
+    for dialog in state.dialogs.iter().skip(marks.dialogs) {
+        let field = |key: &str| dialog.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
+        lines.push(format!("dialog {} {:?} {}", field("kind"), field("message"), field("result")));
+    }
+    let popups: Vec<String> = state.popups.iter().skip(marks.popups).cloned().collect();
+    for download in state.downloads.iter().skip(marks.downloads) {
+        let field = |key: &str| download.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
+        lines.push(format!("download {} started {:?}", field("id"), field("name")));
+    }
+    for popup in popups {
+        let url = browser.tab_url(&popup);
+        lines.push(format!("popup {popup} {}", short_url(&url)));
+    }
+    lines
+}
+
+pub fn finish(browser: &mut Browser, app: &mut App, action: Action, outcome: Result<Value, Failure>, responder: Responder) {
+    let tab = action.live.tab.clone();
+    let outcome = match outcome {
+        Err(Failure::Command(error))
+            if error.code == ErrorCode::DialogOpen && browser.page.tab(&tab).dialogs.len() > action.marks.dialogs =>
+        {
+            Ok(json!({ "dialog": error.message }))
+        }
+        other => other,
+    };
+    let result = match outcome {
+        Ok(result) => result,
+        Err(failure) => return responder.send(Err(failure)),
+    };
+    let ms = elapsed_ms(action.started);
+    let marks = action.marks.clone();
+    let how = action.settle;
+    settle(
+        browser,
+        app,
+        &tab.clone(),
+        how,
+        marks,
+        Box::new(move |browser, app, settle_ms| {
+            let marks = action.marks.clone();
+            let mut envelope = json!({
+                "ok": true,
+                "action": action.name,
+                "tab": tab,
+                "target": action.label,
+                "input": action.input,
+                "ms": ms,
+                "settleMs": settle_ms,
+                "events": event_lines(browser, &tab, &marks),
+                "result": result,
+            });
+            if browser.page.tab(&tab).navigations != marks.navigations {
+                envelope["nav"] = json!(browser.tab_url(&tab));
+            }
+            if action.live.woke {
+                envelope["woke"] = json!(true);
+            }
+            if action.quiet {
+                return responder.ok(envelope);
+            }
+            diff(
+                browser,
+                app,
+                &tab,
+                &marks,
+                Box::new(move |_browser, _app, text| {
+                    if let Some(text) = text {
+                        envelope["diff"] = json!(text);
+                    }
+                    responder.ok(envelope);
+                }),
+            );
+        }),
+    );
+}
+
+pub fn envelope_text(value: &Value) -> String {
+    let field = |key: &str| value.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
+    let number = |key: &str| value.get(key).and_then(Value::as_u64).unwrap_or(0);
+    let target = field("target");
+    let mut head = format!("ok {}", field("action"));
+    if !target.is_empty() {
+        head.push(' ');
+        head.push_str(&target);
+    }
+    head.push_str(&format!(" {} {}ms settle {}ms", field("input"), number("ms"), number("settleMs")));
+    if value.get("woke").and_then(Value::as_bool) == Some(true) {
+        head.push_str(" (woke)");
+    }
+    let mut lines = vec![head];
+    if let Some(note) = value.get("result").and_then(|result| result.get("note")).and_then(Value::as_str) {
+        lines.push(note.to_owned());
+    }
+    let nav = field("nav");
+    if !nav.is_empty() {
+        lines.push(format!("nav {}", short_url(&nav)));
+    }
+    if let Some(events) = value.get("events").and_then(Value::as_array) {
+        lines.extend(events.iter().filter_map(Value::as_str).map(str::to_owned));
+    }
+    let diff = field("diff");
+    if !diff.is_empty() {
+        lines.push(diff);
+    }
+    lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settle_values_parse() {
+        assert_eq!(parse_settle(None).unwrap(), Settle::Auto);
+        assert_eq!(parse_settle(Some("none")).unwrap(), Settle::None);
+        assert_eq!(parse_settle(Some("network")).unwrap(), Settle::Network);
+        assert_eq!(parse_settle(Some("250")).unwrap(), Settle::Ms(250));
+        assert!(matches!(parse_settle(Some("soon")), Err(Failure::Usage(_))));
+    }
+
+    #[test]
+    fn envelopes_print_like_the_docs() {
+        let value = json!({
+            "action": "click", "target": "@e6", "input": "native", "ms": 41, "settleMs": 180,
+            "nav": "https://github.com/acme/app/compare", "events": ["download d3 started \"report.csv\""],
+            "diff": "diff t3 full (navigated)\npage t3 s1 \"C\" github.com/acme/app/compare",
+        });
+        assert_eq!(
+            envelope_text(&value),
+            "ok click @e6 native 41ms settle 180ms\nnav github.com/acme/app/compare\ndownload d3 started \"report.csv\"\ndiff t3 full (navigated)\npage t3 s1 \"C\" github.com/acme/app/compare"
+        );
+    }
+}

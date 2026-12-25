@@ -1,3 +1,3 @@
-fn main() {
-    println!("orbweave {}", env!("CARGO_PKG_VERSION"));
+fn main() -> std::process::ExitCode {
+    orbweave::main()
 }

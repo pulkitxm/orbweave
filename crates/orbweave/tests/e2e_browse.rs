@@ -1,0 +1,495 @@
+#![cfg(target_os = "macos")]
+
+mod browse;
+mod support;
+
+use std::time::Duration;
+
+use browse::{Pages, Session, eventually, ids, user_tabs};
+use orbweave::catalogue::{Catalogue, Slice};
+use orbweave_core::{AgentAccess, ArchivedTab, Section, State, Tab};
+use serde_json::json;
+
+fn url_of(session: &Session, tab: &str) -> String {
+    user_tabs(session).iter().find(|t| t["tab"] == json!(tab)).and_then(|t| t["url"].as_str()).unwrap_or_default().to_owned()
+}
+
+#[test]
+fn every_browse_command_is_in_the_catalogue_and_the_registry() {
+    let catalogue = Catalogue::load();
+    let browse: Vec<&str> = catalogue.owners.iter().filter(|(_, slice)| **slice == Slice::Browse).map(|(id, _)| *id).collect();
+    assert_eq!(browse.len(), 82);
+    for id in browse {
+        assert!(catalogue.registry.get(id).is_some(), "{id} has no handler");
+    }
+}
+
+#[test]
+fn tabs_pin_move_duplicate_archive_and_come_back() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let alpha = session.open(&pages.url("/page/alpha"));
+    let beta = session.open(&pages.url("/page/beta"));
+    let gamma = session.open(&pages.url("/page/gamma"));
+
+    assert_eq!(session.ok("tab.pin", json!({ "tab": alpha }))["pinned"], json!(true));
+    assert_eq!(session.ok("tab.unpin", json!({ "tab": alpha }))["pinned"], json!(false));
+    session.ok("tab.pin", json!({ "tab": alpha }));
+    assert_eq!(session.ok("tab.goto", json!({ "index": 1 }))["tab"], json!(alpha));
+    let next = session.ok("tab.next", json!({}));
+    assert_ne!(next["tab"], json!(alpha));
+    assert_eq!(session.ok("tab.previous", json!({}))["tab"], json!(alpha));
+
+    let copy = session.ok("tab.duplicate", json!({ "tab": beta }));
+    assert_ne!(copy["tab"], json!(beta));
+    assert!(copy["url"].as_str().unwrap_or_default().ends_with("/page/beta"), "{copy}");
+
+    let moved = session.ok("tab.move", json!({ "tab": gamma, "section": "today", "index": 0 }));
+    assert_eq!(moved["index"], json!(0));
+    assert_eq!(moved["section"], json!("today"));
+
+    assert_eq!(session.ok("mute", json!({ "tab": beta }))["muted"], json!(true));
+    assert_eq!(session.ok("mute", json!({ "tab": beta, "muted": false }))["muted"], json!(false));
+
+    let archived = session.ok("tab.archive", json!({ "tab": gamma }));
+    let entry = archived["entry"].as_str().expect("archive entry").to_owned();
+    assert!(!user_tabs(&session).iter().any(|t| t["tab"] == json!(gamma)), "the archived tab left the sidebar");
+    let found = session.ok("archive.search", json!({ "query": "gamma" }));
+    assert!(ids(&found, "entries", "entry").contains(&entry), "{found}");
+    let restored = session.ok("archive.restore", json!({ "entry": entry }));
+    assert!(restored["url"].as_str().unwrap_or_default().ends_with("/page/gamma"), "{restored}");
+
+    let cleared = session.ok("today.clear", json!({}));
+    assert!(cleared["count"].as_u64().unwrap_or(0) >= 2, "{cleared}");
+    let left: Vec<String> = user_tabs(&session).iter().filter_map(|t| t["tab"].as_str().map(str::to_owned)).collect();
+    assert!(left.contains(&alpha), "the pinned tab stays: {left:?}");
+
+    let reopened = session.ok("tab.reopen", json!({}));
+    assert!(reopened["tab"].is_string(), "{reopened}");
+
+    assert!(session.ok("tab.reset", json!({ "tab": alpha }))["url"].as_str().unwrap_or_default().ends_with("/page/alpha"));
+    session.ok("tab.stop", json!({ "tab": alpha }));
+}
+
+#[test]
+fn navigation_history_find_zoom_source_and_pdf() {
+    let pages = Pages::start();
+    let mut session = Session::launch();
+    let tab = session.open(&pages.url("/hop"));
+    eventually("the hop page to forward", || url_of(&session, &tab).ends_with("/page/landed").then_some(()));
+    session.open(&pages.url("/page/cover"));
+    assert_eq!(session.ok("tab.sleep", json!({ "tab": tab }))["state"], json!("asleep"));
+    session.ok("tab.wake", json!({ "tab": tab }));
+    eventually("the woken tab to keep its back history", || {
+        let listed = session.ok("tabs.list", json!({ "scope": "user" }));
+        let live = listed["tabs"].as_array().and_then(|tabs| tabs.iter().find(|t| t["tab"] == json!(tab)).cloned());
+        live.filter(|t| t["sleeping"] == json!(false) && t["url"].as_str().unwrap_or_default().ends_with("/page/landed")).map(|_| ())
+    });
+    std::thread::sleep(Duration::from_millis(500));
+
+    let back = session.ok("history.nav", json!({ "action": "back", "tab": tab }));
+    assert!(back["url"].as_str().unwrap_or_default().ends_with("/hop"), "{back}");
+    assert!(url_of(&session, &tab).ends_with("/hop"));
+    match session.call("history.nav", json!({ "action": "forward", "tab": tab })) {
+        Ok(forward) => assert!(forward["url"].as_str().unwrap_or_default().ends_with("/page/landed"), "{forward}"),
+        Err(error) => assert_eq!(error["code"], json!("not_actionable"), "{error}"),
+    }
+    let fresh = session.open(&pages.url("/page/fresh"));
+    assert_eq!(session.fails("history.nav", json!({ "action": "forward", "tab": fresh }))["code"], json!("not_actionable"));
+    assert_eq!(session.fails("history.nav", json!({ "action": "back", "tab": fresh }))["code"], json!("not_actionable"));
+    session.ok("history.nav", json!({ "action": "reload", "tab": fresh }));
+    session.ok("history.nav", json!({ "action": "hard_reload", "tab": fresh }));
+
+    let hits = eventually("history to record the visit", || {
+        let found = session.ok("history.search", json!({ "query": "landed" }));
+        (!ids(&found, "entries", "url").is_empty()).then_some(found)
+    });
+    assert!(ids(&hits, "entries", "url").iter().any(|url| url.ends_with("/page/landed")), "{hits}");
+    let from_cli = session.cli(&["history", "search", "landed"]);
+    assert!(from_cli["entries"].is_array(), "{from_cli}");
+
+    let found = session.ok("find.in.page", json!({ "tab": fresh, "text": "orb" }));
+    assert_eq!(found["matches"], json!(3), "{found}");
+    assert_eq!(found["current"], json!(1));
+    assert_eq!(session.ok("find.next", json!({ "tab": fresh }))["current"], json!(2));
+    assert_eq!(session.ok("find.previous", json!({ "tab": fresh }))["current"], json!(1));
+    assert_eq!(session.ok("find.close", json!({ "tab": fresh }))["closed"], json!(true));
+
+    let zoomed = session.ok("zoom.in", json!({ "tab": fresh }));
+    assert!(zoomed["zoom"].as_f64().unwrap_or(1.0) > 1.0, "{zoomed}");
+    let out = session.ok("zoom.out", json!({ "tab": fresh }));
+    assert!((out["zoom"].as_f64().unwrap_or(0.0) - 1.0).abs() < 1e-9, "{out}");
+    session.ok("zoom.in", json!({ "tab": fresh }));
+    assert_eq!(session.ok("zoom.reset", json!({ "tab": fresh }))["zoom"], json!(1.0));
+
+    let source = session.ok("tab.view.source", json!({ "tab": fresh, "maxChars": 40 }));
+    assert_eq!(source["truncated"], json!(true), "{source}");
+    assert!(
+        source["source"].as_str().unwrap_or_default().to_lowercase().contains("<html")
+            || source["source"].as_str().unwrap_or_default().starts_with('<')
+    );
+
+    let pdf = session.scratch("fresh.pdf");
+    let saved = session.ok("tab.save", json!({ "tab": fresh, "output": pdf.display().to_string() }));
+    assert!(saved["bytes"].as_u64().unwrap_or(0) > 0, "{saved}");
+    let bytes = std::fs::read(&pdf).expect("the PDF was written");
+    assert!(bytes.starts_with(b"%PDF"), "not a PDF");
+
+    let print = session.fails("tab.print", json!({ "tab": fresh }));
+    assert!(print.to_string().contains("hidden") || print.to_string().contains("window"), "{print}");
+
+    let removed = session.ok("history.clear", json!({}));
+    assert!(removed["removed"].as_u64().unwrap_or(0) >= 1, "{removed}");
+    assert!(ids(&session.ok("history.search", json!({ "query": "landed" })), "entries", "url").is_empty());
+
+    session.ok("app.quit", json!({}));
+    assert!(session.exited(Duration::from_secs(20)), "app.quit did not end the process");
+}
+
+#[test]
+fn shown_tabs_become_current_and_back_history_survives_a_restart() {
+    let pages = Pages::start();
+    let mut session = Session::launch();
+    let first = session.open(&pages.url("/page/first"));
+    session.ok("navigate", json!({ "tab": first, "url": pages.url("/page/second") }));
+    let other = session.open(&pages.url("/page/other"));
+    assert_eq!(session.ok("session.info", json!({}))["tab"], json!(other));
+    session.ok("tab.show", json!({ "tab": first }));
+    assert_eq!(session.ok("session.info", json!({}))["tab"], json!(first));
+    session.ok("tab.show", json!({ "tab": other }));
+    assert_eq!(session.ok("session.info", json!({}))["tab"], json!(other));
+
+    session.relaunch();
+    session.ok("tab.show", json!({ "tab": first }));
+    eventually("the restored tab to wake", || {
+        let listed = user_tabs(&session);
+        let live = listed.iter().find(|t| t["tab"] == json!(first)).cloned();
+        live.filter(|t| t["sleeping"] == json!(false) && t["url"].as_str().unwrap_or_default().ends_with("/page/second")).map(|_| ())
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    session.ok("history.nav", json!({ "action": "back", "tab": first }));
+    eventually("the restored tab to go back to the first page", || url_of(&session, &first).ends_with("/page/first").then_some(()));
+    assert!(session.data_file("tab-history.json").exists());
+}
+
+#[test]
+fn favorites_folders_groups_splits_and_peek() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let alpha = session.open(&pages.url("/page/alpha"));
+    let beta = session.open(&pages.url("/page/beta"));
+    let gamma = session.open(&pages.url("/page/gamma"));
+
+    let favorite = session.ok("favorite.add", json!({ "url": pages.url("/page/kept"), "title": "Kept" }));
+    let favorite_id = favorite["favorite"].as_str().expect("favorite id").to_owned();
+    assert!(favorite_id.starts_with('b'), "{favorite}");
+    session.ok("favorite.add", json!({ "tab": alpha }));
+    let listed = session.ok("favorites.list", json!({}));
+    assert_eq!(ids(&listed, "favorites", "favorite").len(), 2, "{listed}");
+    session.ok("favorite.remove", json!({ "favorite": favorite_id }));
+    assert_eq!(ids(&session.ok("favorites.list", json!({})), "favorites", "favorite").len(), 1);
+
+    let folder = session.ok("folder.create", json!({ "name": "Reading", "tabs": [alpha] }));
+    let folder_id = folder["folder"].as_str().expect("folder id").to_owned();
+    assert!(folder["tabs"].as_array().is_some_and(|tabs| tabs.contains(&json!(alpha))), "{folder}");
+    assert_eq!(session.ok("folder.rename", json!({ "folder": folder_id, "name": "Later" }))["name"], json!("Later"));
+    assert_eq!(session.ok("folder.color", json!({ "folder": folder_id, "color": "blue" }))["color"], json!("blue"));
+    assert_eq!(session.ok("folder.collapse", json!({ "folder": folder_id }))["collapsed"], json!(true));
+    let deleted = session.ok("folder.delete", json!({ "folder": folder_id, "keepTabs": true }));
+    assert_eq!(deleted["closed"], json!([]));
+    assert!(user_tabs(&session).iter().any(|t| t["tab"] == json!(alpha)));
+
+    let group = session.ok("group.create", json!({ "name": "Compare prices", "tabs": [beta] }));
+    let group_id = group["folder"].as_str().expect("group id").to_owned();
+    assert!(group_id.starts_with('g'), "{group}");
+    let closed = session.ok("group.close", json!({ "group": group_id, "archive": true }));
+    assert!(closed["closed"].as_array().is_some_and(|tabs| tabs.contains(&json!(beta))), "{closed}");
+
+    let split = session.ok("split.create", json!({ "tabs": [alpha, gamma], "layout": "columns" }));
+    let split_id = split["split"].as_str().expect("split id").to_owned();
+    assert_eq!(split["layout"], json!("columns"));
+    let delta = session.open(&pages.url("/page/delta"));
+    let grown = session.ok("split.add", json!({ "split": split_id, "tab": delta }));
+    assert_eq!(grown["tabs"].as_array().map(Vec::len), Some(3), "{grown}");
+    let first = grown["focused"].clone();
+    let moved = session.ok("split.focus.next", json!({}));
+    assert_ne!(moved["focused"], first, "{moved}");
+    assert_eq!(session.ok("split.focus.previous", json!({}))["focused"], first);
+    let shrunk = session.ok("split.remove", json!({ "split": split_id, "tab": delta }));
+    assert_eq!(shrunk["tabs"].as_array().map(Vec::len), Some(2), "{shrunk}");
+    let separated = session.ok("split.close", json!({ "split": split_id }));
+    assert_eq!(separated["tabs"].as_array().map(Vec::len), Some(2), "{separated}");
+
+    session.ok("tab.goto", json!({ "index": 1 }));
+    let paired = session.ok("split.add", json!({}));
+    assert_eq!(paired["tabs"].as_array().map(Vec::len), Some(2), "the shortcut form pairs the current tab with a new one: {paired}");
+    let paired_id = paired["split"].as_str().expect("split id").to_owned();
+    let widened = session.ok("split.add", json!({}));
+    assert_eq!(widened["split"], json!(paired_id), "{widened}");
+    assert_eq!(widened["tabs"].as_array().map(Vec::len), Some(3), "{widened}");
+    let narrowed = session.ok("split.remove", json!({}));
+    assert_eq!(narrowed["tabs"].as_array().map(Vec::len), Some(2), "the focused pane leaves: {narrowed}");
+    session.ok("split.close", json!({ "split": paired_id }));
+
+    let peeked = session.ok("peek", json!({ "url": pages.url("/page/peeked") }));
+    assert_eq!(peeked["mode"], json!("panel"));
+    let peek_tab = peeked["tab"].as_str().expect("peek tab").to_owned();
+    assert_eq!(session.ok("peek.close", json!({}))["closed"], json!(peek_tab));
+    session.ok("peek", json!({ "url": pages.url("/page/kept-open"), "mode": "pip" }));
+    let expanded = session.ok("peek.expand", json!({}));
+    let kept = expanded["tab"].as_str().expect("expanded tab").to_owned();
+    assert!(user_tabs(&session).iter().any(|t| t["tab"] == json!(kept)), "the expanded peek joins Today");
+}
+
+#[test]
+fn engines_boosts_and_shortcuts_round_trip() {
+    let session = Session::launch();
+    let engines = session.ok("engines.list", json!({}));
+    let original = engines["engines"]
+        .as_array()
+        .and_then(|list| list.iter().find(|e| e["default"] == json!(true)))
+        .and_then(|e| e["keyword"].as_str())
+        .expect("a default engine")
+        .to_owned();
+    session.ok("engine.add", json!({ "keyword": "fx", "name": "Fixture", "url": "http://127.0.0.1/search?q=%s" }));
+    let changed = session.ok("engine.set", json!({ "keyword": "fx", "newKeyword": "fy", "default": true }));
+    assert_eq!(changed["keyword"], json!("fy"));
+    assert_eq!(changed["default"], json!(true));
+    session.ok("engine.set", json!({ "keyword": original, "default": true }));
+    session.ok("engine.remove", json!({ "keyword": "fy" }));
+    assert!(!ids(&session.ok("engines.list", json!({})), "engines", "keyword").contains(&"fy".to_owned()));
+    let from_cli = session.cli(&["engines", "list"]);
+    assert!(ids(&from_cli, "engines", "keyword").contains(&original), "{from_cli}");
+
+    let boost = session.ok("boost.add", json!({ "name": "Calm", "domain": "127.0.0.1", "css": "body { background: #eeeeee; }" }));
+    let boost_id = boost["boost"].as_str().expect("boost id").to_owned();
+    assert_eq!(session.ok("boost.off", json!({ "boost": boost_id }))["enabled"], json!(false));
+    assert_eq!(session.ok("boost.on", json!({ "boost": "Calm" }))["enabled"], json!(true));
+    assert!(ids(&session.ok("boosts.list", json!({})), "boosts", "boost").contains(&boost_id));
+
+    let shortcuts = session.ok("shortcuts.list", json!({}));
+    assert!(ids(&shortcuts, "shortcuts", "key").contains(&"tab.reopen".to_owned()), "{shortcuts}");
+    let set = session.ok("shortcuts.set", json!({ "key": "tab.reset", "shortcut": "Cmd+Shift+Y" }));
+    assert_eq!(set["shortcut"], json!("Cmd+Shift+Y"));
+    session.ok("shortcuts.unset", json!({ "key": "tab.reset" }));
+    let reset = session.ok("shortcuts.reset", json!({ "all": true }));
+    assert!(reset["reset"].as_array().is_some_and(|keys| keys.contains(&json!("tab.reset"))), "{reset}");
+
+    let replies = session.mcp(
+        &["--profile", "full"],
+        &[
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "e2e", "version": "1" } } }),
+            json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+            json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {} }),
+            json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "engines_list", "arguments": {} } }),
+        ],
+    );
+    let names: Vec<&str> = replies[1]["result"]["tools"].as_array().expect("tools").iter().filter_map(|t| t["name"].as_str()).collect();
+    for name in ["history_search", "split_create", "peek", "tab_pin", "zoom_in", "find_in_page", "shortcuts_list"] {
+        assert!(names.contains(&name), "{name} missing from {names:?}");
+    }
+    assert_ne!(replies[2]["result"]["isError"], json!(true), "{}", replies[2]);
+}
+
+#[test]
+fn sleep_dialogs_downloads_windows_and_pages() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let sleepy = session.open(&pages.url("/page/sleepy"));
+    session.open(&pages.url("/page/awake"));
+    assert_eq!(session.ok("tab.sleep", json!({ "tab": sleepy }))["state"], json!("asleep"));
+    assert_ne!(session.ok("tab.wake", json!({ "tab": sleepy }))["state"], json!("asleep"));
+    assert_eq!(session.ok("tab.keep.awake", json!({ "tab": sleepy, "state": "on" }))["keepAwake"], json!(true));
+    let slept = session.ok("tabs.sleep.others", json!({}));
+    let slept_ids: Vec<String> =
+        slept["slept"].as_array().map(|list| list.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()).unwrap_or_default();
+    assert!(!slept_ids.contains(&sleepy), "a kept awake tab never sleeps: {slept}");
+
+    session.open(&pages.url("/alert"));
+    let answered = eventually("the alert to reach the user", || session.call("permission.respond", json!({ "allow": true })).ok());
+    assert_eq!(answered["kind"], json!("alert"), "{answered}");
+
+    let before = user_tabs(&session).len();
+    session.open(&pages.url("/popup"));
+    std::thread::sleep(Duration::from_millis(800));
+    assert_eq!(user_tabs(&session).len(), before + 1, "a pop-up without a click is blocked");
+
+    session.ok("tab.open", json!({ "url": pages.url("/report.txt"), "background": false, "waitUntil": "none" }));
+    let done = eventually("the download to finish", || {
+        let listed = session.ok("downloads.show", json!({}));
+        listed["downloads"]
+            .as_array()
+            .and_then(|list| list.iter().find(|d| d["name"] == json!("report.txt") && d["state"] == json!("done")).cloned())
+    });
+    let file = session.home().join("Downloads").join("report.txt");
+    assert_eq!(std::fs::read_to_string(&file).expect("the download landed in Downloads"), "synthetic report for the download test\n");
+    let download_id = done["download"].as_str().expect("download id").to_owned();
+    let finished = eventually("the download_done event", || {
+        let events = session.ok("events.read", json!({ "types": ["download_done"] }));
+        events["events"].as_array().filter(|list| !list.is_empty()).cloned()
+    });
+    assert_eq!(finished[0]["data"]["download"], json!(download_id), "{finished:?}");
+    session.ok("download.retry", json!({ "download": download_id }));
+    let cleared = eventually("the retried download to finish", || {
+        let listed = session.ok("downloads.show", json!({}));
+        let busy = listed["downloads"].as_array().is_some_and(|list| list.iter().any(|d| d["state"] == json!("in_progress")));
+        (!busy).then(|| session.ok("downloads.clear", json!({})))
+    });
+    assert!(cleared["cleared"].as_array().is_some_and(|list| list.contains(&json!(download_id))), "{cleared}");
+
+    let window = session.ok("window.new", json!({}));
+    assert!(window["window"].as_u64().unwrap_or(0) >= 2, "{window}");
+    let quick = session.ok("window.quick", json!({ "url": pages.url("/page/quick") }));
+    let quick_window = quick["window"].as_u64().expect("quick window");
+    session.ok("window.close", json!({ "window": quick_window }));
+
+    assert_eq!(session.ok("sidebar.toggle", json!({}))["hidden"], json!(true));
+    assert_eq!(session.ok("sidebar.toggle", json!({ "hidden": false }))["hidden"], json!(false));
+    session.ok("sidebar.focus", json!({}));
+    session.ok("palette.open", json!({ "mode": "current" }));
+
+    let settings = session.ok("settings.show", json!({ "section": "search" }));
+    assert!(settings["url"].as_str().unwrap_or_default().contains("settings"), "{settings}");
+    let library = session.ok("library.show", json!({}));
+    let history = session.ok("history.show", json!({}));
+    assert_eq!(library["tab"], history["tab"], "the library opens once");
+}
+
+#[test]
+fn a_dialog_in_a_users_tab_answers_page_tools_at_once() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let tab = session.open(&pages.url("/confirm"));
+    let started = std::time::Instant::now();
+    let clicked = session.ok("click", json!({ "tab": tab, "target": "text:Ask" }));
+    assert!(started.elapsed() < Duration::from_secs(10), "the click waited for the dialog: {clicked}");
+    let events = clicked["events"].as_array().cloned().unwrap_or_default();
+    assert!(events.iter().any(|line| line.as_str().is_some_and(|line| line.starts_with("dialog confirm"))), "{clicked}");
+    let blocked = session.fails("evaluate", json!({ "tab": tab, "js": "document.title" }));
+    assert_eq!(blocked["code"], json!("dialog_open"), "{blocked}");
+    assert!(blocked["hint"].as_str().is_some_and(|hint| hint.starts_with("permission_respond")), "{blocked}");
+    let answered = session.ok("permission.respond", json!({ "allow": true }));
+    assert_eq!(answered["kind"], json!("confirm"), "{answered}");
+    let title = eventually("the page to see the answer", || {
+        session.call("evaluate", json!({ "tab": tab, "js": "document.title" })).ok().filter(|value| value["value"] == json!("true"))
+    });
+    assert_eq!(title["value"], json!("true"));
+}
+
+#[test]
+fn boosts_follow_their_switch_across_reloads() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let tab = session.open(&pages.url("/page/boosted"));
+    let color = |session: &Session| {
+        session.ok("history.nav", json!({ "tab": tab, "action": "reload" }));
+        session.ok("evaluate", json!({ "tab": tab, "js": "getComputedStyle(document.querySelector('h1')).color" }))["value"].clone()
+    };
+    let plain = color(&session);
+    let boost = session.ok("boost.add", json!({ "name": "Red", "domain": "127.0.0.1", "css": "h1 { color: rgb(255, 0, 0); }" }));
+    assert_eq!(color(&session), json!("rgb(255, 0, 0)"), "a new Boost stays on after a reload");
+    session.ok("boost.off", json!({ "boost": boost["boost"] }));
+    assert_eq!(color(&session), plain, "a Boost that is off stays off after a reload");
+    session.ok("boost.on", json!({ "boost": "Red" }));
+    assert_eq!(color(&session), json!("rgb(255, 0, 0)"), "a Boost turned back on applies after a reload");
+}
+
+fn seed_vault(data: &std::path::Path, secret_url: &str) {
+    let mut state = State::default();
+    let vault = state.add_space("Vault", "v");
+    state.space_mut(&vault).expect("vault").policy.agent_access = Some(AgentAccess::Off);
+    let tab = Tab { id: "t1".into(), title: "secret".into(), ..Tab::new(secret_url) };
+    state.open_tab(&vault, tab, Section::Today, None, None).expect("vault tab");
+    state.create_folder(&vault, "Private", Section::Pinned, None).expect("vault folder");
+    state.archive.push(ArchivedTab {
+        id: "a1".into(),
+        url: secret_url.to_owned(),
+        title: "secret archived".into(),
+        space_id: vault,
+        archived_ms: orbweave_sys::now_ms(),
+        favicon: None,
+    });
+    orbweave_core::store::Store::new(data).save_state(&state).expect("seed the state");
+}
+
+fn denied(result: Result<serde_json::Value, serde_json::Value>) -> serde_json::Value {
+    match result {
+        Ok(value) => panic!("an agent got into the Vault: {value}"),
+        Err(error) => {
+            assert_eq!(error["code"], json!("denied_by_policy"), "{error}");
+            error
+        }
+    }
+}
+
+#[test]
+fn agents_stay_out_of_spaces_they_cannot_use() {
+    let pages = Pages::start();
+    let secret = pages.url("/page/secret");
+    let session = Session::launch_seeded(|data| seed_vault(data, &secret));
+    let user = session.open(&pages.url("/page/shared"));
+    let listed = user_tabs(&session);
+    assert!(listed.iter().any(|t| t["tab"] == json!("t1")), "the user sees the Vault tab: {listed:?}");
+    let home = listed.iter().find(|t| t["tab"] == json!(user)).and_then(|t| t["space"].as_str()).expect("home Space").to_owned();
+
+    assert!(ids(&session.ok("archive.search", json!({ "query": "secret" })), "entries", "entry").contains(&"a1".to_owned()));
+    let hidden = session.agent("archive.search", json!({ "query": "secret" })).expect("archive search");
+    assert!(ids(&hidden, "entries", "entry").is_empty(), "the agent read the Vault archive: {hidden}");
+    denied(session.agent("archive.restore", json!({ "entry": "a1" })));
+    denied(session.agent("tab.move", json!({ "tab": "t1", "space": home })));
+    denied(session.agent("tab.duplicate", json!({ "tab": "t1" })));
+    denied(session.agent("folder.rename", json!({ "folder": "f1", "name": "Open" })));
+    denied(session.agent("split.create", json!({ "tabs": [user, "t1"] })));
+    denied(session.agent("tab.view.source", json!({ "tab": user })));
+    denied(session.agent("find.in.page", json!({ "tab": user, "text": "orb" })));
+    let held = session.agent("tab.duplicate", json!({ "tab": user })).expect_err("duplicating a user tab needs approval");
+    assert_eq!(held["code"], json!("approval_required"), "a user tab raises Manage to Sensitive: {held}");
+    let approval = held["hint"].as_str().and_then(|hint| hint.strip_prefix("approval_wait id=")).expect("approval id").to_owned();
+    session.ok("approval.respond", json!({ "id": approval, "decision": "allow_once" }));
+    let copy = session.agent("tab.duplicate", json!({ "tab": user })).expect("duplicate a tab of a Space the agent may use");
+    let copy_id = copy["tab"].as_str().expect("copy id").to_owned();
+    assert!(!user_tabs(&session).iter().any(|t| t["tab"] == json!(copy_id)), "an agent copy stays out of the user's sidebar");
+
+    let found = eventually("the agent copy to load", || {
+        session.agent("find.in.page", json!({ "tab": copy_id, "text": "orb" })).ok().filter(|found| found["matches"] == json!(3))
+    });
+    assert_eq!(found["current"], json!(1));
+    assert_eq!(session.agent("find.next", json!({ "tab": copy_id })).expect("find next")["current"], json!(2));
+    assert_eq!(session.fails("find.next", json!({ "tab": copy_id }))["code"], json!("not_found"), "the user has no search open there");
+    assert_eq!(session.agent("find.close", json!({ "tab": copy_id })).expect("find close")["closed"], json!(true));
+}
+
+#[test]
+fn read_only_spaces_let_agents_open_read_clone_and_close_but_not_act() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let space =
+        session.ok("space.create", json!({ "name": "Research", "ephemeral": false }))["space"].as_str().expect("space id").to_owned();
+    session.ok("space.access", json!({ "space": space, "level": "read_only" }));
+    let user = session.ok("tab.open", json!({ "url": pages.url("/page/user"), "space": space, "background": false }))["tab"]
+        .as_str()
+        .expect("user tab")
+        .to_owned();
+
+    let opened = session.agent("tab.open", json!({ "url": pages.url("/page/agent"), "space": space })).expect("open a background tab");
+    let tab = opened["tab"].as_str().expect("agent tab").to_owned();
+    let text = eventually("the agent tab to load", || session.agent("text", json!({ "tab": tab })).ok());
+    assert!(text["text"].as_str().unwrap_or_default().contains("orb weaver"), "{text}");
+    let read = session.agent("read", json!({ "url": pages.url("/page/read"), "space": space })).expect("read a page");
+    assert!(read["content"].as_str().unwrap_or_default().contains("orb weaver"), "{read}");
+    let clone = session.agent("tab.clone", json!({ "tab": user })).expect("clone the user's tab to read it");
+    assert!(clone["tab"].as_str().is_some_and(|id| id != user), "{clone}");
+
+    let click = denied(session.agent("click", json!({ "tab": tab, "target": "text:agent" })));
+    assert!(click["message"].as_str().unwrap_or_default().contains("read only"), "{click}");
+    denied(session.agent("navigate", json!({ "tab": tab, "url": pages.url("/page/elsewhere") })));
+    denied(session.agent("tab.close", json!({ "tab": user })));
+    session.agent("tab.close", json!({ "tab": tab })).expect("close its own tab");
+    let closed = session.ok("events.read", json!({ "types": ["tab.closed"], "tabs": [tab] }));
+    assert_eq!(closed["events"].as_array().map(Vec::len), Some(1), "one tab.closed per close: {closed}");
+    assert!(
+        session.ok("tabs.list", json!({ "scope": "all" }))["tabs"]
+            .as_array()
+            .is_some_and(|tabs| !tabs.iter().any(|t| t["tab"] == json!(tab)))
+    );
+}

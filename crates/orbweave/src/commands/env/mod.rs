@@ -1,0 +1,383 @@
+pub mod downloads;
+pub mod emulate;
+pub mod headless;
+pub mod js;
+pub mod jsonpath;
+pub mod macros;
+pub mod netlog;
+pub mod network;
+pub mod record;
+pub mod rules;
+pub mod storage;
+pub mod trace;
+pub mod util;
+pub mod watch;
+pub mod yaml;
+
+use std::collections::{HashMap, HashSet};
+
+use orbweave_platform::slices::EnvEvent;
+use orbweave_platform::slices::env::NativeEmulation;
+use orbweave_platform::{App, Event, UserScript, WebViewId, World};
+use orbweave_registry::{CommandSpec, Effects, Example, Field, Group, Permission, Shape, Surfaces};
+use serde_json::{Value, json};
+
+use crate::browser::Browser;
+use crate::command::Command;
+
+pub const AGENT_HANDLER: &str = "agent";
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Route {
+    pub id: String,
+    pub pattern: String,
+    pub method: Option<String>,
+    pub response: Value,
+    pub abort: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TabConfig {
+    pub bodies: bool,
+    pub max_body: u64,
+    pub types: Vec<String>,
+    pub routes: Vec<Route>,
+    pub latency: u64,
+    pub offline: bool,
+    pub emulation: Option<Value>,
+    pub native: NativeEmulation,
+    pub viewport: Option<(f64, f64)>,
+    pub zoom: Option<f64>,
+}
+
+impl TabConfig {
+    pub fn page_value(&self) -> Value {
+        let routes: Vec<Value> = self
+            .routes
+            .iter()
+            .map(|route| json!({ "pattern": route.pattern, "method": route.method, "response": route.response, "abort": route.abort }))
+            .collect();
+        json!({
+            "bodies": self.bodies,
+            "maxBody": if self.max_body == 0 { 65_536 } else { self.max_body },
+            "types": self.types,
+            "routes": routes,
+            "latency": self.latency,
+            "offline": self.offline,
+            "emulation": self.emulation,
+        })
+    }
+
+    pub fn is_default(&self) -> bool {
+        *self == TabConfig::default()
+    }
+}
+
+#[derive(Debug)]
+pub struct State {
+    pub channel: String,
+    pub netlog: netlog::NetLog,
+    pub configs: HashMap<String, TabConfig>,
+    pub rules: Vec<rules::BlockRule>,
+    pub next_id: u64,
+    pub downloads: downloads::Downloads,
+    pub recordings: record::Recordings,
+    pub demo: record::Demo,
+    pub trace: trace::Tracing,
+    pub macros: macros::Recording,
+    pub watchers: watch::Watchers,
+    pub configured: HashSet<WebViewId>,
+    pub forks: HashMap<String, String>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        State {
+            channel: format!("ow-env-{:016x}", orbweave_sys::random_u64()),
+            netlog: netlog::NetLog::default(),
+            configs: HashMap::new(),
+            rules: Vec::new(),
+            next_id: 0,
+            downloads: downloads::Downloads::default(),
+            recordings: record::Recordings::default(),
+            demo: record::Demo::default(),
+            trace: trace::Tracing::default(),
+            macros: macros::Recording::default(),
+            watchers: watch::Watchers::default(),
+            configured: HashSet::new(),
+            forks: HashMap::new(),
+        }
+    }
+}
+
+impl State {
+    pub fn next(&mut self, prefix: &str) -> String {
+        self.next_id += 1;
+        format!("{prefix}{}", self.next_id)
+    }
+}
+
+pub fn groups() -> Vec<Group> {
+    vec![
+        Group { name: "network", title: "Network", summary: "Inspect, block, mock and replay the requests a tab makes" },
+        Group { name: "files", title: "Downloads and files", summary: "Wait for downloads and read the files agents saved" },
+        Group { name: "storage", title: "Cookies and storage", summary: "Read and move cookies, web storage and sessions between Spaces" },
+        Group { name: "emulation", title: "Emulation", summary: "Change viewport, color scheme, locale and other page conditions" },
+        Group { name: "recording", title: "Recording", summary: "Record demo videos, GIFs and step traces of agent tabs" },
+        Group { name: "macros", title: "Macros", summary: "Record flows from human actions and replay them as agents" },
+        Group { name: "watchers", title: "Watchers", summary: "Watch pages for changes and get notified" },
+    ]
+}
+
+pub fn commands() -> Vec<Command> {
+    let mut all = Vec::new();
+    all.extend(network::commands());
+    all.extend(downloads::commands());
+    all.extend(storage::commands());
+    all.extend(emulate::commands());
+    all.extend(record::commands());
+    all.extend(trace::commands());
+    all.extend(macros::commands());
+    all.extend(watch::commands());
+    all
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn spec(
+    id: &'static str,
+    title: &'static str,
+    summary: &'static str,
+    when_to_use: &'static str,
+    group: &'static str,
+    cli: &'static [&'static str],
+    positionals: &'static [&'static str],
+    params: Vec<Field>,
+    output: Shape,
+    permission: Permission,
+    effects: Effects,
+    examples: &'static [Example],
+) -> CommandSpec {
+    CommandSpec {
+        id,
+        title,
+        summary,
+        when_to_use,
+        group,
+        cli,
+        positionals,
+        params,
+        output,
+        permission,
+        effects,
+        surfaces: Surfaces::AGENT,
+        shortcut: None,
+        examples,
+    }
+}
+
+pub fn tab_param() -> Field {
+    Field::optional("tab", "Tab id; defaults to the caller's current tab", Shape::string())
+}
+
+pub fn ok_output() -> Shape {
+    Shape::object(vec![Field::required("ok", "The change was applied", Shape::Bool)])
+}
+
+pub fn captures_inputs(browser: &Browser, tab: &str) -> bool {
+    browser.env.macros.session.as_ref().is_some_and(|session| session.tab == tab)
+        || browser.env.recordings.items.values().any(|recording| recording.tab == tab && !recording.stopping)
+}
+
+fn page_settings(browser: &Browser, tab: &str) -> Value {
+    browser.env.configs.get(tab).cloned().unwrap_or_default().page_value()
+}
+
+pub fn user_scripts(browser: &Browser, tab: &str) -> Vec<UserScript> {
+    let channel = &browser.env.channel;
+    vec![
+        UserScript { source: js::page_script(channel, &page_settings(browser, tab)), world: World::Page, all_frames: true },
+        UserScript {
+            source: js::agent_script(channel, AGENT_HANDLER, captures_inputs(browser, tab)),
+            world: World::Agent,
+            all_frames: true,
+        },
+    ]
+}
+
+pub fn tab_scripts(browser: &Browser, tab: &str) -> Vec<UserScript> {
+    let chrome = browser.state.find_tab(tab).is_some_and(|(_, entry)| crate::browser::tabs::chrome_page(&entry.url).is_some());
+    if chrome {
+        return Vec::new();
+    }
+    let mut scripts = crate::commands::page::user_scripts(browser, tab);
+    scripts.extend(user_scripts(browser, tab));
+    scripts.extend(crate::commands::browse::engines::boost_scripts(&browser.settings));
+    scripts
+}
+
+pub fn push_config(browser: &mut Browser, app: &mut App, tab: &str) {
+    let Some(webview) = browser.tabs.webview(tab) else {
+        return;
+    };
+    app.env_replace_scripts(webview, tab_scripts(browser, tab));
+    let live = js::live_script(&browser.env.channel, captures_inputs(browser, tab), &page_settings(browser, tab));
+    util::eval(app, webview, World::Agent, &live, Box::new(|_, _, _| {}));
+}
+
+pub fn on_webview(browser: &mut Browser, app: &mut App, tab: &str, webview: WebViewId) {
+    browser.env.configured.insert(webview);
+    let owner = browser.state.find_tab(tab).map(|(_, entry)| (entry.owner.clone(), entry.background));
+    let directory = match owner {
+        Some((Some(agent), _)) => Some(util::agent_folder(browser, Some(&agent))),
+        Some((None, true)) => Some(util::agent_folder(browser, Some("background"))),
+        _ => std::env::var_os(util::DOWNLOADS_ENV).filter(|dir| !dir.is_empty()).map(std::path::PathBuf::from),
+    };
+    app.env_set_download_directory(webview, directory);
+    if let Some(config) = browser.env.configs.get(tab).cloned() {
+        let _ = app.env_emulate(webview, &config.native);
+        if let Some((width, height)) = config.viewport {
+            app.set_frame(webview, orbweave_platform::Rect::new(0.0, 0.0, width, height));
+        }
+        if let Some(zoom) = config.zoom {
+            app.set_zoom(webview, zoom);
+        }
+    }
+    network::refresh_rules(browser, app, tab, None);
+}
+
+pub fn on_start(browser: &mut Browser, app: &mut App) {
+    watch::on_start(browser, app);
+}
+
+fn on_message(browser: &mut Browser, app: &mut App, webview: WebViewId, json: &str) {
+    if !json.contains("\"ow\":\"env\"") {
+        return;
+    }
+    let Ok(record) = serde_json::from_str::<Value>(json) else {
+        return;
+    };
+    if record.get("ow").and_then(Value::as_str) != Some("env") {
+        return;
+    }
+    let Some(tab) = browser.tabs.tab_of(webview).map(str::to_owned) else {
+        return;
+    };
+    match record.get("k").and_then(Value::as_str) {
+        Some("input") => {
+            record::on_input(browser, app, &tab, &record);
+            macros::on_input(browser, &tab, &record);
+        }
+        Some("req" | "res" | "fail" | "body" | "ws" | "timing") => {
+            let space = util::space_of_tab(browser, &tab).unwrap_or_default();
+            browser.env.netlog.record(&tab, &space, &record);
+            if record.get("k").and_then(Value::as_str) == Some("fail") {
+                browser.events.emit("request_failed", json!({ "tab": tab, "error": record.get("error") }));
+            }
+        }
+        _ => {}
+    }
+}
+
+pub fn on_event(browser: &mut Browser, app: &mut App, event: &Event) {
+    match event {
+        Event::AgentMessage { webview, json } => on_message(browser, app, *webview, json),
+        Event::DownloadStarted { .. } | Event::DownloadProgress { .. } | Event::DownloadFinished { .. } => {
+            downloads::on_event(browser, app, event)
+        }
+        Event::LoadFinished { webview, url } => {
+            if let Some(tab) = browser.tabs.tab_of(*webview).map(str::to_owned) {
+                record::on_navigation(browser, &tab, url);
+                macros::on_navigation(browser, &tab, url);
+            }
+        }
+        _ => {}
+    }
+}
+
+pub fn on_platform(browser: &mut Browser, _app: &mut App, event: EnvEvent) {
+    match event {
+        EnvEvent::DocumentResponse { webview, response } => {
+            if let Some(tab) = browser.tabs.tab_of(webview).map(str::to_owned) {
+                let space = util::space_of_tab(browser, &tab).unwrap_or_default();
+                browser.env.netlog.document(
+                    &tab,
+                    &space,
+                    &response.url,
+                    response.status,
+                    &response.mime,
+                    response.headers,
+                    response.length,
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalogue::Catalogue;
+
+    #[test]
+    fn every_env_command_is_in_the_catalogue_with_its_permission() {
+        let expected = [
+            ("api.discover", Permission::Read),
+            ("block", Permission::Manage),
+            ("caption", Permission::Interact),
+            ("cookies.delete", Permission::Sensitive),
+            ("cookies.get", Permission::Sensitive),
+            ("cookies.set", Permission::Sensitive),
+            ("demo.mode", Permission::Manage),
+            ("download.cancel", Permission::Manage),
+            ("download.wait", Permission::Read),
+            ("downloads.keep", Permission::Sensitive),
+            ("downloads.list", Permission::Read),
+            ("emulate", Permission::Manage),
+            ("fetch", Permission::Sensitive),
+            ("file.read", Permission::Read),
+            ("har.export", Permission::Read),
+            ("indexeddb.dump", Permission::Sensitive),
+            ("macro.delete", Permission::Manage),
+            ("macro.list", Permission::Read),
+            ("macro.record.start", Permission::Manage),
+            ("macro.record.stop", Permission::Manage),
+            ("macro.run", Permission::Interact),
+            ("macro.save", Permission::Manage),
+            ("marker", Permission::Interact),
+            ("network.capture", Permission::Manage),
+            ("network.get", Permission::Read),
+            ("network.log", Permission::Read),
+            ("record.start", Permission::Sensitive),
+            ("record.stop", Permission::Read),
+            ("route", Permission::Manage),
+            ("session.fork", Permission::Sensitive),
+            ("storage.get", Permission::Sensitive),
+            ("storage.set", Permission::Sensitive),
+            ("storage.state.export", Permission::Sensitive),
+            ("storage.state.import", Permission::Sensitive),
+            ("throttle", Permission::Manage),
+            ("trace.start", Permission::Sensitive),
+            ("trace.stop", Permission::Read),
+            ("viewport.set", Permission::Interact),
+            ("watch.create", Permission::Manage),
+            ("watch.delete", Permission::Manage),
+            ("watch.list", Permission::Read),
+        ];
+        let ids: Vec<&str> = commands().iter().map(|command| command.spec.id).collect();
+        assert_eq!(ids.len(), expected.len());
+        let catalogue = Catalogue::load();
+        for (id, permission) in expected {
+            let spec = catalogue.registry.get(id).unwrap_or_else(|| panic!("{id} is missing"));
+            assert_eq!(spec.permission, permission, "{id}");
+            assert_eq!(spec.cli.join("."), id, "{id}");
+        }
+    }
+
+    #[test]
+    fn user_scripts_carry_the_shim_and_bridge() {
+        let config = TabConfig { bodies: true, ..TabConfig::default() };
+        assert!(!config.is_default());
+        assert_eq!(config.page_value()["bodies"], true);
+        assert_eq!(TabConfig::default().page_value()["maxBody"], 65_536);
+    }
+}

@@ -10,7 +10,7 @@ pub use unix::{IpcListener, IpcStream, current_uid};
 #[cfg(windows)]
 pub use windows::{IpcListener, IpcStream};
 
-pub const SOCKET_FILE: &str = "ipc.sock";
+pub const SOCKET_FILE: &str = "orbweave.sock";
 pub const MAX_SOCKET_PATH: usize = 100;
 
 fn short_digest(path: &Path) -> String {
@@ -25,9 +25,7 @@ pub fn endpoint_name(run_dir: &Path) -> String {
     if direct.len() <= MAX_SOCKET_PATH {
         return direct.into_owned();
     }
-    let base =
-        std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()).map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join(format!("orbweave-{}.sock", short_digest(run_dir))).to_string_lossy().into_owned()
+    std::env::temp_dir().join(format!("orbweave-{}.sock", short_digest(run_dir))).to_string_lossy().into_owned()
 }
 
 #[cfg(windows)]
@@ -50,7 +48,7 @@ mod tests {
     #[test]
     fn long_run_dirs_fall_back_to_a_short_socket_path() {
         let short = endpoint_name(Path::new("/tmp/run"));
-        assert_eq!(short, "/tmp/run/ipc.sock");
+        assert_eq!(short, "/tmp/run/orbweave.sock");
         let long = Path::new("/").join("x".repeat(150));
         let name = endpoint_name(&long);
         assert!(name.len() <= MAX_SOCKET_PATH + 64, "{name}");

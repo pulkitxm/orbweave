@@ -2,11 +2,13 @@
   'use strict';
 
   const APPROVAL_CHOICES = [
-    { decision: 'always_deny', label: 'Always Deny', allow: false },
+    { decision: 'always_deny', label: 'Always deny', allow: false },
     { decision: 'deny', label: 'Deny', allow: false },
-    { decision: 'allow_task', label: 'Allow for Task', allow: true },
-    { decision: 'allow_once', label: 'Allow Once', allow: true, primary: true },
+    { decision: 'allow_task', label: 'Allow for this task', allow: true },
+    { decision: 'allow_once', label: 'Allow once', allow: true, primary: true },
   ];
+
+  const AGENT_PROMPTS = ['approval', 'question', 'handoff'];
 
   function choice(decision) {
     return APPROVAL_CHOICES.find((c) => c.decision === decision) || null;
@@ -16,6 +18,10 @@
     const picked = choice(decision);
     if (!prompt || !picked) return null;
     return { id: prompt.id, decision: picked.decision, allow: picked.allow };
+  }
+
+  function fromAgent(prompt) {
+    return !!prompt && AGENT_PROMPTS.includes(prompt.kind);
   }
 
   function visible(state) {
@@ -32,41 +38,34 @@
       if (!list.includes(id)) list.push(id);
     };
     const runtime = (state && state.tabs) || {};
-    const walk = (nodes) => {
-      for (const node of nodes || []) {
-        if (node.type === 'folder') walk(node.children);
-        else add((runtime[node.id] && runtime[node.id].owner) || node.owner, node.id);
-      }
-    };
-    for (const space of (state && state.spaces) || []) {
-      walk(space.pinned);
-      walk(space.today);
-    }
     for (const id of Object.keys(runtime)) add(runtime[id] && runtime[id].owner, id);
+    for (const agent of (state && state.agents) || []) for (const id of agent.tabs || []) add(agent.id, id);
     return owned;
   }
 
-  function caption(agent) {
+  function caption(agent, tabs) {
     if (agent.paused) return 'Paused';
-    return typeof agent.status === 'string' && agent.status.trim() ? agent.status.trim() : 'Idle';
+    if (typeof agent.status === 'string' && agent.status.trim()) return agent.status.trim();
+    return tabs.length === 1 ? '1 tab' : tabs.length + ' tabs';
   }
 
   function summaries(state) {
     const owned = ownedTabs(state);
+    const runtime = (state && state.tabs) || {};
     return ((state && state.agents) || [])
       .filter((agent) => agent && typeof agent.id === 'string')
       .map((agent) => {
         const tabs = owned.get(agent.id) || [];
         const paused = !!agent.paused;
-        const working = !paused && typeof agent.status === 'string' && agent.status.trim() !== '';
+        const working = !paused && tabs.some((id) => runtime[id] && runtime[id].loading);
         return {
           key: agent.id,
           id: agent.id,
           name: agent.name || agent.id,
-          color: agent.color || null,
+          current: agent.current || agent.current_tab || null,
           paused,
           working,
-          caption: caption(agent),
+          caption: caption(agent, tabs),
           tabs,
         };
       });
@@ -76,12 +75,24 @@
     return ((state && state.agents) || []).find((a) => a && a.id === id) || null;
   }
 
+  function driver(state, tabId) {
+    if (!tabId) return null;
+    const live = state && state.tabs && state.tabs[tabId];
+    const owner = live && live.owner;
+    const agents = (state && state.agents) || [];
+    const byOwner = owner ? agents.find((a) => a.id === owner) : null;
+    const byCurrent = agents.find((a) => (a.current || a.current_tab) === tabId);
+    const agent = byOwner || byCurrent;
+    if (agent) return { id: agent.id, name: agent.name || agent.id, paused: !!agent.paused };
+    return owner ? { id: owner, name: owner, paused: false } : null;
+  }
+
   function takeoverItem(state, tabId, ownerId) {
     const agent = agentFor(state, ownerId);
     const name = (agent && agent.name) || ownerId;
-    if (agent && agent.paused) return { label: 'Resume ' + name, icon: 'play', command: 'agent.resume', args: { id: ownerId } };
-    return { label: 'Take Over from ' + name, icon: 'hand', command: 'agent.takeover', args: { tab: tabId } };
+    if (agent && agent.paused) return { label: 'Resume ' + name, icon: 'play', command: 'agents.resume', args: { id: ownerId } };
+    return { label: 'Take over from ' + name, icon: 'hand', command: 'agents.take.over', args: { tab: tabId } };
   }
 
-  root.OrbAgents = { APPROVAL_CHOICES, choice, approvalArgs, visible, ownedTabs, caption, summaries, agentFor, takeoverItem };
+  root.OrbAgents = { APPROVAL_CHOICES, choice, approvalArgs, fromAgent, visible, ownedTabs, caption, summaries, agentFor, driver, takeoverItem };
 })(globalThis);

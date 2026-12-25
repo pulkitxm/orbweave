@@ -1,8 +1,10 @@
 pub mod detect;
+pub mod devices;
 pub mod folder;
 pub mod github;
 
 pub use detect::{CloudFolder, Env, Os, Provider};
+pub use devices::{Device, DeviceFolder};
 pub use folder::FolderDestination;
 pub use github::{CommandOutput, GitHub, Runner, SystemRunner};
 
@@ -56,8 +58,27 @@ impl Target {
             BackupTarget::OneDrive => Target::Cloud(Provider::OneDrive),
             BackupTarget::Dropbox => Target::Cloud(Provider::Dropbox),
             BackupTarget::GoogleDrive => Target::Cloud(Provider::GoogleDrive),
-            BackupTarget::Folder(path) => Target::Folder(PathBuf::from(path)),
+            BackupTarget::Box => Target::Cloud(Provider::Box),
+            BackupTarget::Folder { path } => Target::Folder(PathBuf::from(path)),
+            BackupTarget::Github { repo } => Target::GitHub(repo.clone()),
         }
+    }
+
+    pub fn to_setting(&self) -> BackupTarget {
+        match self {
+            Target::Local => BackupTarget::Local,
+            Target::Folder(path) => BackupTarget::Folder { path: path.to_string_lossy().into_owned() },
+            Target::Cloud(Provider::ICloud) => BackupTarget::Icloud,
+            Target::Cloud(Provider::OneDrive) => BackupTarget::OneDrive,
+            Target::Cloud(Provider::Dropbox) => BackupTarget::Dropbox,
+            Target::Cloud(Provider::GoogleDrive) => BackupTarget::GoogleDrive,
+            Target::Cloud(Provider::Box) => BackupTarget::Box,
+            Target::GitHub(repo) => BackupTarget::Github { repo: repo.clone() },
+        }
+    }
+
+    pub fn always_sealed(&self) -> bool {
+        matches!(self, Target::GitHub(_))
     }
 }
 
@@ -102,6 +123,10 @@ pub trait Destination {
         Ok(expired)
     }
 
+    fn list_all(&self) -> Result<Vec<(String, RemoteBundle)>> {
+        Ok(self.list()?.into_iter().map(|bundle| (String::new(), bundle)).collect())
+    }
+
     fn latest(&self) -> Result<Option<RemoteBundle>> {
         Ok(self.list()?.into_iter().next())
     }
@@ -118,16 +143,17 @@ pub fn resolve(target: &Target, env: &Env) -> Result<Box<dyn Destination>> {
             if !path.is_absolute() {
                 return Err(Error::Target(format!("folder target {} must be an absolute path", path.display())));
             }
-            Ok(Box::new(FolderDestination::new(path.clone())))
+            Ok(Box::new(DeviceFolder::new(path.clone(), devices::this_device()?)))
         }
         Target::Cloud(provider) => {
             let found = detect::detect(*provider, env);
             let folder = found.first().ok_or_else(|| Error::Target(format!("{} was not found on this computer", provider.label())))?;
-            Ok(Box::new(FolderDestination::new(folder.path.join(APP_FOLDER))))
+            Ok(Box::new(DeviceFolder::new(folder.path.join(APP_FOLDER), devices::this_device()?)))
         }
         Target::GitHub(repo) => {
             let github = GitHub::new(repo, SystemRunner)?;
             github.check()?;
+            github.ensure_private()?;
             Ok(Box::new(github))
         }
     }
@@ -161,8 +187,16 @@ mod tests {
     #[test]
     fn settings_targets_map_over() {
         assert_eq!(Target::from_setting(&BackupTarget::Icloud), Target::Cloud(Provider::ICloud));
-        assert_eq!(Target::from_setting(&BackupTarget::Folder("/x".into())), Target::Folder("/x".into()));
+        assert_eq!(Target::from_setting(&BackupTarget::Folder { path: "/x".into() }), Target::Folder("/x".into()));
         assert_eq!(Target::from_setting(&BackupTarget::Local), Target::Local);
+        assert_eq!(Target::from_setting(&BackupTarget::Box), Target::Cloud(Provider::Box));
+        assert_eq!(Target::from_setting(&BackupTarget::Github { repo: "a/b".into() }), Target::GitHub("a/b".into()));
+        for text in ["local", "folder:/x", "icloud", "onedrive", "dropbox", "google-drive", "box", "github:a/b"] {
+            let target = Target::parse(text).unwrap();
+            assert_eq!(Target::from_setting(&target.to_setting()), target, "{text}");
+        }
+        assert!(Target::GitHub("a/b".into()).always_sealed());
+        assert!(!Target::Local.always_sealed());
     }
 
     #[test]

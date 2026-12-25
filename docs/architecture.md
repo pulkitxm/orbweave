@@ -13,12 +13,13 @@ This is the contract between crates. Each crate can be built and tested on its o
 
 ## Process model
 
-One binary, `orbweave`, with three roles chosen by its first argument:
+One binary, `orbweave`, with these roles chosen by its arguments (`docs/app.md` has the details):
 
 | Invocation | Role |
 |---|---|
-| `orbweave` or `orbweave open <url>` | The browser. If one is already running for this data directory, hand the URL to it and exit. |
-| `orbweave <command> ...` | A CLI client. Finds the running browser through the endpoint file, launching it if needed, sends one registry command, prints the result. |
+| `orbweave` or `orbweave <url> ...` | The browser. If one is already running for this data directory, hand the URLs to it and exit. |
+| `orbweave serve [--agents-only] [--headless]` | The browser started for agents, without a window until a human asks for one. |
+| `orbweave <command> ...` | A CLI client. Finds the running browser through the endpoint file, launching it if needed, sends one registry command, prints the result. `orbweave open <url>` is the alias of `orbweave tab open <url>`. |
 | `orbweave mcp` | An MCP stdio bridge: pipes newline-delimited JSON-RPC between stdin/stdout and the browser's local socket. |
 
 The browser listens on a local socket (Unix domain socket on macOS and Linux, named pipe on Windows) and, when enabled, on `127.0.0.1:<port>` for HTTP, MCP Streamable HTTP and the event stream. `<data_dir>/run/endpoint.json` names both, and `<data_dir>/run/token` (mode 0600) holds the bearer token. `<data_dir>/run/instance.lock` makes the browser a single instance.
@@ -35,7 +36,7 @@ The browser listens on a local socket (Unix domain socket on macOS and Linux, na
 | `orbweave-backup` | sys, core | backup bundles, encryption through `orbweave-sys`, targets (folder, iCloud Drive, OneDrive, Dropbox, Google Drive, GitHub via `gh`), cron schedules, browser import |
 | `orbweave-ui` | none | the chrome UI assets (HTML, CSS, JS) embedded with `include_str!` |
 | `orbweave-platform` | sys | windows, menus, webviews, data stores, snapshots, cookies, native input, on raw OS APIs |
-| `orbweave` | all | wiring: the app state machine, every registry command handler, tab sleeper, archiver, agent hosts, CLI and MCP entry points |
+| `orbweave` | all | wiring: the app state machine, every registry command handler, tab sleeper, archiver, agent hosts, CLI and MCP entry points (see `docs/app.md`) |
 
 ## Platform API (`orbweave-platform`)
 
@@ -278,6 +279,7 @@ pub struct CommandSpec {
 - `validate(shape, value)` checks arguments before any handler runs.
 - `cli::parse(registry, argv)` turns command-line words into `(id, args)` and produces help and completions.
 - `mcp::tools(registry)` produces MCP tool definitions; tool names are ids with dots replaced by underscores.
+- Ids are one or more dotted lowercase words (`read`, `tab.open`). Parameter names are lowerCamelCase (`waitUntil`) and become kebab-case CLI flags (`--wait-until`).
 - `docs::skill(registry)` produces `SKILL.md` and the reference pages.
 - `parity::check(registry)` fails when a command lacks a CLI path, a tool name, a summary, a `when_to_use` line, or an example, or when names collide.
 - `Permission` is `Read`, `Interact`, `Navigate`, `Manage`, `Sensitive` or `Admin`. Spaces set which classes agents may use; `Sensitive` may require approval.

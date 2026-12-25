@@ -127,6 +127,10 @@ fn manifests_use_etags_and_honor_retry_after() {
     let error = fetch_manifest(&transport, base, Channel::Beta, "orbweave/0.4.1", None, 0).unwrap_err();
     assert_eq!(error.error.code, "http_status");
     assert_eq!(error.retry_after, Some(120));
+    let no_release =
+        br#"{"error":{"code":"no_release","message":"No release has been published on the beta channel yet.","param":"channel"}}"#;
+    transport.serve(&url, Served { status: 503, body: no_release.to_vec(), headers: vec![("Retry-After".into(), "3600".into())] });
+    assert_eq!(fetch_manifest(&transport, base, Channel::Beta, "orbweave/0.4.1", None, 0).unwrap(), Fetched::NoRelease);
     transport.serve(&url, Served::ok(vec![b' '; 70_000]));
     let error = fetch_manifest(&transport, base, Channel::Beta, "orbweave/0.4.1", None, 0).unwrap_err();
     assert_eq!(error.error.code, "malformed_manifest");

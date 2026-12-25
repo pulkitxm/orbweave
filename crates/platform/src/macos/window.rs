@@ -55,6 +55,20 @@ define_class!(
     }
 );
 
+define_class!(
+    #[unsafe(super(NSWindow))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "OrbweaveHiddenWindow"]
+    pub(crate) struct HiddenWindow;
+
+    impl HiddenWindow {
+        #[unsafe(method(constrainFrameRect:toScreen:))]
+        fn constrain_frame_rect(&self, frame: NSRect, _screen: Option<&NSScreen>) -> NSRect {
+            frame
+        }
+    }
+);
+
 impl WindowDelegate {
     fn new(mtm: MainThreadMarker, id: WindowId) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(WindowDelegateIvars { id });
@@ -97,12 +111,22 @@ pub(crate) fn build_window(mtm: MainThreadMarker, id: WindowId, options: &Window
         | NSWindowStyleMask::Miniaturizable
         | NSWindowStyleMask::Resizable
         | NSWindowStyleMask::FullSizeContentView;
+    let hidden = crate::hidden::is_hidden();
     let rect = match options.frame {
+        Some(frame) if hidden => NSRect::new(NSPoint::new(HOST_ORIGIN, HOST_ORIGIN), NSSize::new(frame.width, frame.height)),
         Some(frame) => screen_rect(mtm, frame),
+        None if hidden => NSRect::new(NSPoint::new(HOST_ORIGIN, HOST_ORIGIN), NSSize::new(DEFAULT_SIZE.0, DEFAULT_SIZE.1)),
         None => NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(DEFAULT_SIZE.0, DEFAULT_SIZE.1)),
     };
-    let window = unsafe {
-        NSWindow::initWithContentRect_styleMask_backing_defer(NSWindow::alloc(mtm), rect, style, NSBackingStoreType::Buffered, false)
+    let window: Retained<NSWindow> = if hidden {
+        let window: Retained<HiddenWindow> = unsafe {
+            msg_send![HiddenWindow::alloc(mtm), initWithContentRect: rect, styleMask: style, backing: NSBackingStoreType::Buffered, defer: false]
+        };
+        Retained::into_super(window)
+    } else {
+        unsafe {
+            NSWindow::initWithContentRect_styleMask_backing_defer(NSWindow::alloc(mtm), rect, style, NSBackingStoreType::Buffered, false)
+        }
     };
     unsafe { window.setReleasedWhenClosed(false) };
     window.setTitlebarAppearsTransparent(true);
@@ -114,10 +138,20 @@ pub(crate) fn build_window(mtm: MainThreadMarker, id: WindowId, options: &Window
     window.setContentView(Some(&content));
     let delegate = WindowDelegate::new(mtm, id);
     window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
-    if options.frame.is_none() {
-        window.center();
+    if hidden {
+        window.setExcludedFromWindowsMenu(true);
+        window.setAnimationBehavior(NSWindowAnimationBehavior::None);
+        window.setCollectionBehavior(
+            NSWindowCollectionBehavior::Transient | NSWindowCollectionBehavior::IgnoresCycle | NSWindowCollectionBehavior::Stationary,
+        );
+        window.orderBack(None);
+        window.setFrameOrigin(NSPoint::new(HOST_ORIGIN, HOST_ORIGIN));
+    } else {
+        if options.frame.is_none() {
+            window.center();
+        }
+        window.makeKeyAndOrderFront(None);
     }
-    window.makeKeyAndOrderFront(None);
     WindowParts { window, content, _delegate: delegate }
 }
 

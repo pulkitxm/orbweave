@@ -4,6 +4,7 @@ pub use assets::{ASSETS, Asset};
 
 pub const CHROME_PAGE: &str = "index.html";
 pub const SETTINGS_PAGE: &str = "settings.html";
+pub const LIBRARY_PAGE: &str = "library.html";
 pub const SCHEME: &str = "orbweave";
 
 pub fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
@@ -26,6 +27,7 @@ fn page_for_host(host: &str) -> Option<&'static str> {
     match host {
         "" | "chrome" => Some(CHROME_PAGE),
         "settings" => Some(SETTINGS_PAGE),
+        "library" => Some(LIBRARY_PAGE),
         _ => None,
     }
 }
@@ -43,6 +45,7 @@ fn normalize(path: &str) -> Option<&str> {
     Some(match path {
         "" | "chrome" => CHROME_PAGE,
         "settings" => SETTINGS_PAGE,
+        "library" => LIBRARY_PAGE,
         other => other,
     })
 }
@@ -62,6 +65,7 @@ mod tests {
     #[test]
     fn urls_on_the_scheme_resolve() {
         assert_eq!(asset_for_url("orbweave://settings"), asset(SETTINGS_PAGE));
+        assert_eq!(asset_for_url("orbweave://library#history"), asset(LIBRARY_PAGE));
         assert_eq!(asset_for_url("orbweave://settings/settings.js"), asset("settings.js"));
         assert_eq!(asset_for_url("orbweave://chrome/"), asset(CHROME_PAGE));
         assert_eq!(asset_for_url("orbweave://chrome/ui.js#x"), asset("ui.js"));

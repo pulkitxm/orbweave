@@ -2,8 +2,6 @@
   'use strict';
 
   const FALLBACK = { color: '#7c6cf2', accent: '#f26c9c' };
-  const WHITE = [255, 255, 255];
-  const NIGHT = [18, 18, 24];
 
   function parseHex(value) {
     if (typeof value !== 'string') return null;
@@ -34,22 +32,9 @@
     return rgb ? toHex(rgb) : fallback;
   }
 
-  function themeVars(theme, dark) {
+  function themeVars(theme) {
     const base = parseHex(theme && theme.color) || parseHex(FALLBACK.color);
-    const accent = parseHex(theme && theme.accent) || base;
-    const ground = dark ? NIGHT : WHITE;
-    const strength = dark ? 0.72 : 0.62;
-    const start = mix(base, ground, strength);
-    const end = mix(accent, ground, strength + 0.06);
-    const middle = mix(start, end, 0.5);
-    return {
-      '--space-start': toHex(start),
-      '--space-end': toHex(end),
-      '--space-mid': toHex(middle),
-      '--space-color': toHex(base),
-      '--space-accent': toHex(accent),
-      '--space-ink': luminance(middle) > 0.45 ? '#1d1b22' : '#f4f2f8',
-    };
+    return { '--space-color': toHex(base) };
   }
 
   root.OrbTheme = { parseHex, toHex, mix, luminance, safeColor, themeVars };

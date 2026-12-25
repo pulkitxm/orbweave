@@ -17,6 +17,16 @@ mod registry;
 mod runtime;
 mod scheme;
 mod settle;
+#[path = "../unsupported/browse.rs"]
+mod slice_browse;
+#[path = "../unsupported/data.rs"]
+mod slice_data;
+#[path = "../unsupported/env.rs"]
+mod slice_env;
+#[path = "../unsupported/page.rs"]
+mod slice_page;
+#[path = "../unsupported/surfaces.rs"]
+mod slice_surfaces;
 mod theme;
 mod ui;
 mod webview;
@@ -25,6 +35,8 @@ mod window;
 use std::ffi::c_int;
 
 pub use app::App;
+
+const UNSUPPORTED: &str = "unsupported_on_platform: this feature is not built for this platform yet";
 pub use dispatch::Proxy;
 pub use scheme::set_chrome_resolver;
 

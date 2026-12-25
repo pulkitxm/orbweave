@@ -46,7 +46,7 @@ download d4 started "report.csv"</code></pre>
     state: css:.State@text
     reviewers: css:.reviewers a@text
   as: pr</code></pre>
-<pre data-lang="sh" data-title="Terminal"><code>$ orbweave parallel --urls prs.txt --steps extract.yaml --concurrency 6 --collect pr
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave parallel --urls prs.txt --steps extract.yaml --concurrency 6
 t21 ok {"title": "Fix race in sync worker", "state": "Open", "reviewers": "mira"}
 t22 ok {"title": "Bump tokio to 1.48", "state": "Merged", "reviewers": "ada"}
 t23 ok {"title": "Docs: snapshot format", "state": "Open", "reviewers": ""}
@@ -59,7 +59,7 @@ t24 error timeout "still loading 3 requests"</code></pre>
     "steps": [{ "tool": "extract", "fields": { "title": "css:h1@text", "state": "css:.State@text" }, "as": "pr" }],
     "concurrency": 6,
     "space": "work",
-    "collect": ["pr"]
+    "collect": "last"
   }
 }</code></pre>
 <p>Results are deliberately tabular: no snapshots unless a step asks for one. For a dozen pages that is a few hundred tokens instead of a dozen snapshot round trips.</p>

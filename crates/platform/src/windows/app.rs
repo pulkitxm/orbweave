@@ -556,10 +556,14 @@ impl App {
             }
         };
         self.webviews.insert(id, WebViewEntry::new(view, &options));
+        let session = options.session.clone();
         if self.restarting {
             self.waiting.push((id, options));
         } else {
             self.start_webview(id, options);
+        }
+        if let Some(state) = session {
+            self.restore_session_state(id, &state);
         }
         id
     }

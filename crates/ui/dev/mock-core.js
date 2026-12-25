@@ -14,40 +14,21 @@
   const log = [];
   const listeners = [];
 
-  const ACTIONS = [
-    { title: 'Toggle Sidebar', command: 'settings.set', args: { key: 'appearance.sidebar_hidden', value: true }, shortcut: '⌘S' },
-    { title: 'New Space', command: 'space.create', args: {} },
-    { title: 'Reopen Closed Tab', command: 'tab.reopen', args: {}, shortcut: '⇧⌘T' },
-    { title: 'Copy URL', command: 'tab.copy_url', args: {}, shortcut: '⇧⌘C' },
-    { title: 'Open Settings', command: 'tab.open', args: { url: 'orbweave://settings' }, shortcut: '⌘,' },
-    { title: 'Switch to Dark Mode', command: 'settings.set', args: { key: 'appearance.mode', value: 'dark' } },
-    { title: 'Find on Page', command: 'find.open', args: {}, shortcut: '⌘F' },
+  const COMMANDS = [
+    { id: 'sidebar.toggle', title: 'Toggle sidebar', summary: 'Hide or show the sidebar', shortcut: 'Cmd+S' },
+    { id: 'tab.reopen', title: 'Reopen closed tab', summary: 'Bring back the last closed tab', shortcut: 'Cmd+Shift+T' },
+    { id: 'tab.copy.url', title: 'Copy URL', summary: 'Copy the address of the current tab', shortcut: 'Cmd+Shift+C' },
+    { id: 'settings.show', title: 'Open settings', summary: 'Show the settings page', shortcut: 'Cmd+,' },
+    { id: 'library.show', title: 'Show library', summary: 'History, downloads and archived tabs', shortcut: 'Cmd+Y' },
+    { id: 'find.in.page', title: 'Find in page', summary: 'Search the text of this page', shortcut: 'Cmd+F' },
+    { id: 'tabs.sleep.others', title: 'Sleep other tabs', summary: 'Free memory from tabs you are not using' },
   ];
   const HISTORY = [
-    { title: 'Orb-weaver spider - Wiki', url: 'https://wiki.example.org/wiki/Orb-weaver_spider' },
-    { title: 'Rust 2024 edition guide', url: 'https://docs.example.dev/edition-guide' },
-    { title: 'WKWebView reference', url: 'https://developer.example.com/wkwebview' },
-    { title: 'Lisbon weather in March', url: 'https://weather.example.com/lisbon' },
+    { title: 'Orb-weaver spider - Wiki', url: 'https://wiki.example.org/wiki/Orb-weaver_spider', space: 's_personal', last_ms: Date.now() - 3600000, visits: 3 },
+    { title: 'Rust 2024 edition guide', url: 'https://docs.example.dev/edition-guide', space: 's_work', last_ms: Date.now() - 7200000, visits: 9 },
+    { title: 'WKWebView reference', url: 'https://developer.example.com/wkwebview', space: 's_work', last_ms: Date.now() - 86400000, visits: 2 },
+    { title: 'Lisbon weather in March', url: 'https://weather.example.com/lisbon', space: 's_trip', last_ms: Date.now() - 3 * 86400000, visits: 1 },
   ];
-
-  function fuzzy(text, query) {
-    const hay = text.toLowerCase();
-    const needle = query.toLowerCase().replace(/\s+/g, '');
-    if (!needle) return { score: 1, matches: [] };
-    const matches = [];
-    let at = 0;
-    let score = 0;
-    let streak = 0;
-    for (const ch of needle) {
-      const found = hay.indexOf(ch, at);
-      if (found === -1) return null;
-      streak = found === at ? streak + 1 : 0;
-      score += 10 + streak * 6 - Math.min(found - at, 8) + (found === 0 || hay[found - 1] === ' ' ? 12 : 0);
-      matches.push(found);
-      at = found + 1;
-    }
-    return { score, matches };
-  }
 
   function allTabs() {
     const out = [];
@@ -57,23 +38,6 @@
       walk(s.today, s);
     });
     return out;
-  }
-
-  function paletteQuery(args) {
-    const q = (args.query || '').trim();
-    const items = [];
-    const push = (kind, title, extra) => {
-      const hit = fuzzy(title, q);
-      if (!hit || (!q && kind !== 'tab' && kind !== 'action')) return;
-      items.push(Object.assign({ kind, title, score: hit.score, matches: hit.matches }, extra));
-    };
-    allTabs()
-      .slice(0, q ? 400 : 5)
-      .forEach(({ node, space }) => push('tab', node.title, { id: node.id, subtitle: space.name + ' · ' + root.OrbFormat.hostOf(node.url), favicon: node.favicon, command: 'tab.activate', args: { id: node.id } }));
-    HISTORY.forEach((h, i) => push('history', h.title, { id: 'h' + i, subtitle: root.OrbFormat.displayUrl(h.url), command: 'tab.open', args: { url: h.url } }));
-    state.favorites.forEach((f) => push('bookmark', f.title, { id: 'b' + f.id, subtitle: root.OrbFormat.hostOf(f.url), favicon: f.favicon, command: 'favorite.open', args: { id: f.id } }));
-    ACTIONS.slice(0, q ? ACTIONS.length : 3).forEach((a, i) => push('action', a.title, { id: 'a' + i, command: a.command, args: a.args, shortcut: a.shortcut }));
-    return { query: q, items };
   }
 
   function lists(space) {
@@ -134,91 +98,119 @@
     return state.spaces.find((s) => s.id === state.active_space);
   }
 
+  function toast(text) {
+    setTimeout(() => deliver({ type: 'toast', text }), 30);
+  }
+
   function handle(command, args) {
+    const s = active();
     switch (command) {
-      case 'palette.query':
-        return paletteQuery(args);
-      case 'find.query':
-        return args.text.length > 2 ? { count: 0, found: false } : { count: 7, index: args.backwards ? 6 : 2 };
-      case 'tab.activate': {
-        const hit = find(args.id);
+      case 'history.search': {
+        const q = (args.query || '').toLowerCase();
+        return { entries: HISTORY.filter((h) => !q || (h.title + ' ' + h.url).toLowerCase().includes(q)) };
+      }
+      case 'archive.search':
+        return { entries: state.archive };
+      case 'tab.show': {
+        const hit = find(args.tab);
         if (hit && hit.space) {
           state.active_space = hit.space.id;
-          hit.space.active_tab = args.id;
+          hit.space.active_tab = args.tab;
+          state.window.active_tab = args.tab;
+          state.window.shown = [args.tab];
         }
-        return { id: args.id };
+        return { tab: args.tab };
       }
       case 'tab.close': {
-        const taken = take(args.id);
-        if (taken && taken.space.active_tab === args.id) taken.space.active_tab = null;
+        const taken = take(args.tab);
+        if (taken && taken.space.active_tab === args.tab) taken.space.active_tab = null;
         return {};
       }
-      case 'tab.move':
-      case 'folder.move':
-        return { moved: move(args) };
-      case 'tab.pin': {
-        const s = active();
-        return { moved: move({ id: args.id, space: s.id, section: args.pinned ? 'pinned' : 'today', folder: null, index: args.pinned ? null : 0 }) };
+      case 'tab.move': {
+        const hit = find(args.tab);
+        const space = args.space || (hit && hit.space && hit.space.id) || s.id;
+        return { moved: move({ id: args.tab, space, section: args.section || 'today', folder: args.folder || null, index: args.index }) };
       }
-      case 'tab.mute': {
-        state.tabs[args.id] = Object.assign({}, state.tabs[args.id], { muted: args.muted });
+      case 'tab.pin':
+      case 'tab.unpin':
+        return { moved: move({ id: args.tab, space: s.id, section: command === 'tab.pin' ? 'pinned' : 'today', folder: null, index: command === 'tab.pin' ? null : 0 }) };
+      case 'mute':
+        state.tabs[args.tab] = Object.assign({}, state.tabs[args.tab], { muted: args.muted });
         return {};
-      }
-      case 'folder.collapse': {
-        find(args.id).node.collapsed = args.collapsed;
+      case 'folder.collapse':
+        find(args.folder).node.collapsed = args.collapsed;
         return {};
-      }
-      case 'folder.rename': {
-        find(args.id).node.name = args.name;
+      case 'folder.rename':
+        find(args.folder).node.name = args.name;
         return {};
-      }
+      case 'folder.color':
+        find(args.folder).node.color = args.color;
+        return {};
       case 'folder.create': {
-        const s = state.spaces.find((x) => x.id === args.space) || active();
-        const folder = { type: 'folder', id: 'f_' + Date.now(), name: 'New Folder', collapsed: false, children: [] };
-        (args.parent ? find(args.parent).node.children : s.pinned).push(folder);
-        return { id: folder.id };
+        const folder = { type: 'folder', id: 'f' + Date.now(), name: args.name || 'New folder', collapsed: false, children: [] };
+        s.pinned.push(folder);
+        return { folder: folder.id, name: folder.name, collapsed: false, tabs: [] };
       }
-      case 'space.activate':
-        state.active_space = args.id;
+      case 'space.switch':
+        state.active_space = args.space;
         return {};
       case 'settings.set':
         setPath(args.key, args.value);
         return {};
-      case 'tab.copy_url':
-        setTimeout(() => deliver({ type: 'toast', message: 'Copied link' }), 30);
+      case 'sidebar.toggle':
+        state.settings.appearance.sidebar_hidden = !state.settings.appearance.sidebar_hidden;
         return {};
-      case 'find.open':
-        setTimeout(() => deliver({ type: 'overlay', kind: 'find' }), 30);
+      case 'tab.copy.url':
+        toast('Link copied');
         return {};
-      case 'agent.pause':
-      case 'agent.resume': {
-        const agent = state.agents.find((a) => a.id === args.id);
-        if (agent) agent.paused = command === 'agent.pause';
+      case 'find.in.page':
+        state.find[args.tab] = { text: args.text, current: args.text.length > 6 ? 0 : 3, total: args.text.length > 6 ? 0 : 12 };
+        return {};
+      case 'find.next':
+      case 'find.previous': {
+        const f = state.find[args.tab];
+        if (f && f.total) f.current = command === 'find.next' ? (f.current % f.total) + 1 : ((f.current + f.total - 2) % f.total) + 1;
         return {};
       }
-      case 'agent.takeover': {
-        const owner = (find(args.tab) || {}).node;
-        const agent = owner && state.agents.find((a) => a.id === owner.owner);
+      case 'find.close':
+        delete state.find[args.tab];
+        return {};
+      case 'peek':
+        state.window.peek = args.tab || 't_peek';
+        state.window.peek_mode = args.mode || 'panel';
+        return {};
+      case 'peek.close':
+        state.window.peek = null;
+        return {};
+      case 'agents.pause':
+      case 'agents.resume': {
+        const agent = state.agents.find((a) => a.id === args.id);
+        if (agent) agent.paused = command === 'agents.pause';
+        return {};
+      }
+      case 'agents.take.over': {
+        const live = state.tabs[args.tab] || {};
+        const agent = state.agents.find((a) => a.id === live.owner);
         if (agent) agent.paused = true;
         return {};
       }
-      case 'agent.stop':
-        state.agents = state.agents.filter((a) => a.id !== args.id);
+      case 'agents.stop':
+        state.agents = args.all ? [] : state.agents.filter((a) => a.id !== args.id);
         return {};
-      case 'agents.stop_all':
-        state.agents = [];
-        return {};
-      case 'tab.peek': {
-        const found = find(args.id);
-        const tab = found ? Object.assign({}, found.node, state.tabs[args.id]) : {};
-        setTimeout(() => deliver({ type: 'overlay', kind: 'peek', tab: args.id, url: tab.url, title: tab.title }), 30);
-        return {};
-      }
-      case 'agent.approval':
-      case 'permission.respond':
+      case 'approval.respond':
+      case 'ask.respond':
+      case 'handoff.done':
         state.prompts = state.prompts.filter((p) => p.id !== args.id);
-        setTimeout(() => deliver({ type: 'toast', message: args.allow ? 'Allowed' : 'Denied' }), 30);
         return {};
+      case 'permission.respond':
+        state.prompts = state.prompts.filter((p) => p.id !== args.prompt);
+        toast(args.allow ? 'Allowed' : 'Blocked');
+        return {};
+      case 'downloads.clear':
+        state.downloads = state.downloads.filter((d) => d.state === 'in_progress');
+        return {};
+      case 'shortcuts.list':
+        return { shortcuts: COMMANDS.map((c) => ({ key: c.id, command: c.id, title: c.title, group: 'tabs', shortcut: c.shortcut || '', default: c.shortcut || '' })) };
       default:
         return { echoed: command };
     }
@@ -236,7 +228,10 @@
     const message = JSON.parse(text);
     log.push(message);
     listeners.forEach((fn) => fn(message));
-    if (message.type === 'ready') return setTimeout(pushState, 0);
+    if (message.type === 'ready') {
+      setTimeout(() => deliver({ type: 'commands', commands: COMMANDS }), 0);
+      return setTimeout(pushState, 0);
+    }
     if (message.type !== 'invoke') return;
     setTimeout(() => {
       let value;
@@ -246,7 +241,7 @@
         return deliver({ type: 'result', id: message.id, ok: false, error: { message: String(error) } });
       }
       deliver({ type: 'result', id: message.id, ok: true, value });
-      if (message.command !== 'palette.query' && message.command !== 'find.query') pushState();
+      if (!/\.(search|list)$/.test(message.command)) pushState();
     }, 0);
   }
 

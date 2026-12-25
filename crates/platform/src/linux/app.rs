@@ -255,6 +255,12 @@ impl App {
         let session = self.session(options.store);
         let (entry, loaded) = webview::build(Build { id, options: &options, session, container });
         self.webviews.insert(id, entry);
+        if let Some(state) = &options.session
+            && !self.restore_session_state(id, state)
+            && let Some(view) = self.view(id)
+        {
+            load_address(view, &webview::content_address(&options.content));
+        }
         self.refresh(options.parent);
         if !loaded && let crate::types::Content::Url(url) = &options.content {
             runtime::emit(Event::LoadFailed { webview: id, url: url.clone(), error: "invalid URL".to_string() });

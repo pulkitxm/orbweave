@@ -2,6 +2,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 use crate::App;
+use crate::slices::{BrowseEvent, DataEvent, EnvEvent, PageEvent, SurfacesEvent};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct WindowId(pub u32);
@@ -60,6 +61,7 @@ pub struct WebViewOptions {
     pub transparent: bool,
     pub agent: bool,
     pub user_agent: Option<String>,
+    pub session: Option<Vec<u8>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -195,6 +197,11 @@ pub enum Event {
     WebProcessTerminated { webview: WebViewId },
     RuntimeUpdateAvailable { version: String },
     QuitRequested,
+    Browse(BrowseEvent),
+    Data(DataEvent),
+    Surfaces(SurfacesEvent),
+    Page(PageEvent),
+    Env(EnvEvent),
 }
 
 impl fmt::Debug for Event {
@@ -273,6 +280,11 @@ impl fmt::Debug for Event {
             Event::WebProcessTerminated { webview } => f.debug_struct("WebProcessTerminated").field("webview", webview).finish(),
             Event::RuntimeUpdateAvailable { version } => f.debug_struct("RuntimeUpdateAvailable").field("version", version).finish(),
             Event::QuitRequested => f.write_str("QuitRequested"),
+            Event::Browse(event) => f.debug_tuple("Browse").field(event).finish(),
+            Event::Data(event) => f.debug_tuple("Data").field(event).finish(),
+            Event::Surfaces(event) => f.debug_tuple("Surfaces").field(event).finish(),
+            Event::Page(event) => f.debug_tuple("Page").field(event).finish(),
+            Event::Env(event) => f.debug_tuple("Env").field(event).finish(),
         }
     }
 }

@@ -138,7 +138,7 @@ pub(crate) fn build(build: Build<'_>) -> (WebViewEntry, bool) {
     layout::set_frame(view, options.frame);
     unsafe { gtk_widget_set_parent(view, build.container) };
     let entry = WebViewEntry { view, manager, find, parent: options.parent, chrome };
-    let loaded = load_address(view, &content_address(&options.content));
+    let loaded = options.session.is_some() || load_address(view, &content_address(&options.content));
     (entry, loaded)
 }
 

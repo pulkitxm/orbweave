@@ -35,13 +35,10 @@
     eq(Th.safeColor('#FFF', '#000000'), '#ffffff');
   });
 
-  test('theme vars differ between light and dark and pick readable ink', () => {
-    const light = Th.themeVars({ color: '#7c6cf2', accent: '#f26c9c' }, false);
-    const dark = Th.themeVars({ color: '#7c6cf2', accent: '#f26c9c' }, true);
-    ok(light['--space-start'] !== dark['--space-start']);
-    eq(light['--space-ink'], '#1d1b22');
-    eq(dark['--space-ink'], '#f4f2f8');
-    eq(Th.themeVars(null, false)['--space-color'], '#7c6cf2');
+  test('theme vars carry the Space color only', () => {
+    eq(Th.themeVars({ color: '#7C6CF2' }), { '--space-color': '#7c6cf2' });
+    eq(Th.themeVars(null)['--space-color'], '#7c6cf2');
+    eq(Th.themeVars({ color: 'url(x)' })['--space-color'], '#7c6cf2');
   });
 
   test('url display helpers', () => {
@@ -51,7 +48,7 @@
     eq(Fm.displayUrl('https://user@example.com:8080/'), 'example.com:8080');
     eq(Fm.displayUrl('https://example.com/a/b'), 'example.com/a/b');
     eq(Fm.displayTitle({ title: '  ', url: 'https://x.dev/' }), 'x.dev');
-    eq(Fm.displayTitle({ title: '', url: '' }), 'New Tab');
+    eq(Fm.displayTitle({ title: '', url: '' }), 'New tab');
   });
 
   test('url detection', () => {
@@ -66,19 +63,42 @@
 
   test('byte and download captions', () => {
     eq(Fm.bytes(0), '0 B');
-    eq(Fm.bytes(1536), '1.5 KB');
+    eq(Fm.bytes(1536), '1.50 KB');
     eq(Fm.bytes(250 * 1024 * 1024), '250 MB');
+    eq(Fm.bytes(1.24 * 1024 * 1024 * 1024), '1.24 GB');
     eq(Fm.bytes(-1), '');
     eq(Fm.fraction(5, 10), 0.5);
     eq(Fm.fraction(5, 0), null);
-    eq(Fm.downloadCaption({ state: 'active', received: 1024, total: 2048 }), '1.0 KB of 2.0 KB');
+    eq(Fm.downloadCaption({ state: 'in_progress', received: 1024, total: 2048 }), '1.00 KB of 2.00 KB');
+    eq(Fm.downloadCaption({ state: 'in_progress', received: 50, total: 100, started_ms: 0 }, 120000), '50 B of 100 B, About 2 minutes left');
     eq(Fm.downloadCaption({ state: 'failed', error: 'Disk full' }), 'Disk full');
+    eq(Fm.downloadCaption({ state: 'done', total: 2048 }), '2.00 KB');
     eq(Fm.initials('research agent'), 'RA');
     eq(Fm.initials(''), '?');
   });
 
+  test('names truncate in the middle and keep their extension', () => {
+    eq(Fm.middle('short.pdf', 20), 'short.pdf');
+    const cut = Fm.middle('a-very-long-report-name-for-the-quarter.pdf', 20);
+    eq(cut.length, 20);
+    ok(cut.endsWith('ter.pdf'));
+    ok(cut.includes('\u2026'));
+  });
+
+  test('counts and times round for reading', () => {
+    eq(Fm.count(999), '999');
+    eq(Fm.count(1234), '1.2K');
+    eq(Fm.count(12345), '12K');
+    eq(Fm.ago(0, 30 * 1000), 'Just now');
+    eq(Fm.ago(0, 3 * 3600 * 1000), '3 hours ago');
+    eq(Fm.ago(0, 30 * 3600 * 1000), 'Yesterday');
+    eq(Fm.timeLeft(10, 100, 1000), 'Less than a minute left');
+    eq(Fm.timeLeft(100, 100, 1000), '');
+  });
+
   test('settings fields are addressable by key', () => {
-    eq(S.field('appearance.page_inset').type, 'number');
+    eq(S.field('appearance.sidebar_width').type, 'number');
+    eq(S.field('appearance.mode'), null);
     eq(S.field('nope'), null);
     eq(S.get({ a: { b: { c: 3 } } }, 'a.b.c'), 3);
     eq(S.get({}, 'a.b'), undefined);
@@ -87,11 +107,11 @@
   });
 
   test('settings values are coerced before settings.set', () => {
-    eq(S.coerce(S.field('appearance.page_inset'), '12'), { ok: true, value: 12 });
-    eq(S.coerce(S.field('appearance.page_inset'), '99').ok, false);
-    eq(S.coerce(S.field('appearance.page_inset'), '').ok, false);
+    eq(S.coerce(S.field('appearance.sidebar_width'), '300'), { ok: true, value: 300 });
+    eq(S.coerce(S.field('appearance.sidebar_width'), '480').ok, false);
+    eq(S.coerce(S.field('appearance.sidebar_width'), '').ok, false);
     eq(S.coerce(S.field('tabs.archive_after_hours'), '168'), { ok: true, value: 168 });
-    eq(S.coerce(S.field('appearance.mode'), 'neon').ok, false);
+    eq(S.coerce(S.field('appearance.sidebar_side'), 'top').ok, false);
     eq(S.coerce(S.field('privacy.block_trackers'), true), { ok: true, value: true });
     eq(S.coerce(S.field('general.downloads_dir'), '  '), { ok: true, value: null });
     eq(S.coerce(S.field('general.new_tab_url'), ' x '), { ok: true, value: 'x' });
@@ -99,6 +119,15 @@
     eq(S.coerce(S.field('backup.target'), { kind: 'folder' }).ok, false);
     eq(S.coerce(S.field('backup.target'), { kind: 'icloud', path: 'x' }), { ok: true, value: { kind: 'icloud' } });
     eq(S.command('a.b', 1), { command: 'settings.set', args: { key: 'a.b', value: 1 } });
+  });
+
+  test('update notes keep install hints apart from errors', () => {
+    const managed = { state: 'up_to_date', install: { self_update: false, command: 'brew upgrade orbweave' } };
+    eq(S.updateNotes(managed), { error: '', note: 'Update with: brew upgrade orbweave' });
+    eq(S.updateNotes({ available: { version: '0.2.0' }, install: { self_update: true } }), { error: '', note: '0.2.0 is available' });
+    eq(S.updateNotes({ error: { message: 'offline' }, install: { self_update: true } }), { error: 'offline', note: '' });
+    eq(S.updateNotes({ state: 'up_to_date' }), { error: '', note: '' });
+    eq(S.updateNotes(null), { error: '', note: '' });
   });
 
   test('relative backup time', () => {

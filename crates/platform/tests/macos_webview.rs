@@ -57,6 +57,7 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
         chrome: Option<WebViewId>,
         page: Option<WebViewId>,
         restored: Option<WebViewId>,
+        fresh: Option<WebViewId>,
         extra: Option<WebViewId>,
         file_dir: Option<PathBuf>,
         server_port: u16,
@@ -232,6 +233,7 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
             transparent: false,
             agent: true,
             user_agent: None,
+            session: None,
         }
     }
 
@@ -262,6 +264,7 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
             transparent: true,
             agent: false,
             user_agent: None,
+            session: None,
         });
         let page = app.create_webview(page_options(Parent::Host(host), Content::Url(data_url(PAGE_A))));
         with_state(|state| {
@@ -579,9 +582,28 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
             let restored = id(|state| state.restored);
             expect_eval(app, restored, World::Page, "return document.title;", "Page B", "restored document");
         });
+        step("a view created with session state restores it instead of loading", |app| {
+            let host = STATE.with_borrow(|state| state.host).unwrap_or_else(|| fail("host missing"));
+            let mut options = page_options(Parent::Host(host), Content::Url(data_url(PAGE_B)));
+            options.user_scripts.clear();
+            options.session = Some(STATE.with_borrow(|state| state.session.clone()));
+            let fresh = app.create_webview(options);
+            with_state(|s| s.fresh = Some(fresh));
+            wait_until(app, "fresh view restored", move |app| {
+                loads(fresh) > 0 && app.can_go_back(fresh) && app.url(fresh).is_some_and(|url| url.contains("Page%20B"))
+            });
+        });
+        step("the restored view goes back to page A and no further", |app| {
+            let fresh = id(|state| state.fresh);
+            app.go_back(fresh);
+            wait_until(app, "page A with nothing before it", move |app| {
+                app.url(fresh).is_some_and(|url| url.contains("Page%20A")) && !app.can_go_back(fresh)
+            });
+        });
         step("destroy web views", |app| {
             let restored = id(|state| state.restored);
             app.destroy_webview(restored);
+            app.destroy_webview(id(|state| state.fresh));
             check(app.url(restored).is_none(), "destroyed view is gone");
             next(app);
         });

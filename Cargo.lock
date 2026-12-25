@@ -133,8 +133,17 @@ dependencies = [
 name = "orbweave"
 version = "0.1.0"
 dependencies = [
+ "orbweave-backup",
  "orbweave-core",
+ "orbweave-engine",
+ "orbweave-net",
+ "orbweave-platform",
+ "orbweave-registry",
  "orbweave-sys",
+ "orbweave-ui",
+ "orbweave-update",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

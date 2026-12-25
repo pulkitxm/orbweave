@@ -1,20 +1,25 @@
 mod app;
 mod app_delegate;
+mod browse;
 mod capture;
 mod cookies;
+mod data;
 mod dispatch;
 mod download;
+mod env;
 mod input;
 mod launch;
 mod menu;
 mod messages;
 mod navigation;
 mod observer;
+mod page;
 mod runtime;
 mod scheme;
 mod session;
 mod settle;
 mod strings;
+mod surfaces;
 mod ui_delegate;
 mod views;
 mod webview;
@@ -36,7 +41,11 @@ pub fn run(handler: impl FnMut(&mut App, Event) + 'static) -> ! {
         std::process::exit(70);
     };
     let application = NSApplication::sharedApplication(mtm);
-    application.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+    application.setActivationPolicy(if crate::hidden::is_hidden() {
+        NSApplicationActivationPolicy::Accessory
+    } else {
+        NSApplicationActivationPolicy::Regular
+    });
     runtime::install(App::new(mtm), Box::new(handler));
     let delegate = app_delegate::AppDelegate::new(mtm);
     application.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));

@@ -67,6 +67,10 @@ pub fn delete(service: &str, account: &str) -> Result<bool, KeychainError> {
     backend::delete(service, account)
 }
 
+pub fn allow_prompts(allowed: bool) {
+    backend::allow_prompts(allowed);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -76,6 +80,17 @@ mod tests {
         assert!(matches!(set("", "a", b"x"), Err(KeychainError::InvalidName(_))));
         assert!(matches!(get("s", "a\0b"), Err(KeychainError::InvalidName(_))));
         assert!(matches!(set("s", "a", &[0u8; MAX_SECRET_LEN + 1]), Err(KeychainError::TooLarge(_))));
+    }
+
+    #[test]
+    fn prompts_can_be_turned_off_without_breaking_lookups() {
+        allow_prompts(false);
+        let service = format!("orbweave-test-{}", crate::random_u64());
+        match get(&service, "missing") {
+            Err(KeychainError::Unsupported(_)) | Ok(None) => {}
+            other => panic!("a missing item without prompts gave {other:?}"),
+        }
+        allow_prompts(true);
     }
 
     #[test]

@@ -880,7 +880,7 @@
     }
     function collect(node, ctx) {
       if (node.nodeType === TEXT_NODE) {
-        if (ctx.options.interactive) return [];
+        if (ctx.options.interactive || ctx.options.outline) return [];
         const value = String(node.data).replace(/\s+/g, " ");
         if (!value) return [];
         const parent = node.parentElement;
@@ -908,6 +908,12 @@
       if (el.localName === "label" && labelsControl(el)) children = children.filter((child) => child.kind !== "text");
       if (visibility.hiddenSelf(el, ctx.styles)) return children;
       if (role === "presentation" || role === "none") return children;
+      if (ctx.options.outline) {
+        if (!(role && (LANDMARKS.has(role) || role === "heading" || role === "dialog" || role === "alertdialog"))) return children;
+        const made = makeNode(el, role, false, ctx);
+        made.children = children;
+        return [made];
+      }
       const interactive = isInteractive(el, role, ctx.styles);
       let keep = interactive || keepStructural(role, children, ctx.options);
       if (keep && ctx.options.viewport && (interactive || LEAVES.has(role) || role === "heading")) {
@@ -977,7 +983,7 @@
     function partsOf(node) {
       const parts = [node.label];
       if (node.name) parts.push(text.quote(node.name));
-      if (node.ref) parts.push("[" + node.ref + "]");
+      if (node.ref) parts.push("@" + node.ref);
       if (node.value != null) parts.push("=" + text.quote(node.value));
       for (const state of node.states) parts.push(state);
       for (const extra of node.extra) parts.push(extra);
@@ -1056,7 +1062,7 @@
     function anchorOf(entries, id) {
       const entry = entries.get(id);
       if (!entry) return null;
-      return entry.ref || entry.parts.slice(0, 2).join(" ");
+      return entry.ref ? "@" + entry.ref : entry.parts.slice(0, 2).join(" ");
     }
     function diff(previous, current) {
       const lines = [];
@@ -1091,7 +1097,7 @@
         if (current.has(id)) continue;
         if (entry.parent != null && previous.has(entry.parent) && !current.has(entry.parent)) continue;
         removed++;
-        lines.push("- " + (entry.ref || entry.parts.join(" ")));
+        lines.push("- " + entry.parts.join(" "));
       }
       return { lines, added, changed, removed };
     }
@@ -1099,17 +1105,53 @@
       store.set(id, entries);
       while (store.size > SNAPSHOT_KEEP) store.delete(store.keys().next().value);
     }
+    function shortUrl(raw) {
+      const value = String(raw || "");
+      const bare = value.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "");
+      const query = bare.indexOf("?");
+      if (query === -1) return bare;
+      const hash = bare.indexOf("#", query);
+      const search = hash === -1 ? bare.slice(query) : bare.slice(query, hash);
+      return search.length > 40 ? bare.slice(0, query) : bare;
+    }
     function header(id, doc, extra) {
       const view = doc.defaultView || host;
       const scrolling = doc.scrollingElement || doc.documentElement;
       const title = norm(doc.title);
-      const parts = ["# s" + id];
+      const parts = ["page", "s" + id];
       if (title) parts.push(text.quote(clip(title, 80)));
-      parts.push(String(doc.URL || (view.location && view.location.href) || ""));
+      parts.push(shortUrl(doc.URL || (view.location && view.location.href) || ""));
       parts.push(Math.round(view.innerWidth || 0) + "x" + Math.round(view.innerHeight || 0));
       if (scrolling) parts.push("y=" + Math.round(scrolling.scrollTop || 0) + "/" + Math.round(scrolling.scrollHeight || 0));
       if (extra) parts.push(extra);
       return parts.join(" ");
+    }
+    function budget(lines, maxTokens, built) {
+      if (!maxTokens) return { lines, folded: [] };
+      const limit = Math.max(40, maxTokens * 4);
+      let used = 0;
+      let cut = lines.length;
+      for (let index = 0; index < lines.length; index++) {
+        used += lines[index].length + 1;
+        if (used > limit) {
+          cut = index;
+          break;
+        }
+      }
+      if (cut >= lines.length) return { lines, folded: [] };
+      const folded = [];
+      const shown = new Set(lines.slice(0, cut).join("\n").match(/@(?:f\d+)?e\d+/g) || []);
+      const visit = (list) => {
+        for (const item of list) {
+          if (folded.length >= 5) return;
+          if (item.kind !== "el") continue;
+          const ref = item.ref ? "@" + item.ref : null;
+          if (ref && !shown.has(ref) && item.children.length) folded.push(ref);
+          else visit(item.children);
+        }
+      };
+      visit(built.nodes);
+      return { lines: lines.slice(0, cut), folded };
     }
     function options(input) {
       return {
@@ -1120,10 +1162,16 @@
         maxLines: Math.max(1, args.number(input, "max_lines", 1500)),
         repeat: Math.max(0, args.number(input, "repeat", 5)),
         textMax: Math.max(10, args.number(input, "text_max", TEXT_MAX)),
+        outline: args.flag(input, "outline", false),
+        maxTokens: Math.max(0, args.number(input, "max_tokens", 0)),
       };
     }
     function take(input) {
       const opts = options(input);
+      if (opts.outline) {
+        opts.interactive = true;
+        opts.refsAll = true;
+      }
       const root = targets.scope(input) || document.body || document.documentElement;
       const doc = dom.docOf(root);
       const built = build(root, opts);
@@ -1133,6 +1181,12 @@
       const footer = [];
       if (rendered.omitted) footer.push("# truncated: " + rendered.omitted + " more nodes, narrow with selector, ref, max_depth or viewport_only");
       if (opts.viewport && (built.above || built.below)) footer.push("# offscreen interactive: " + built.above + " above, " + built.below + " below");
+      const fitted = budget(rendered.lines, opts.maxTokens, built);
+      if (fitted.lines.length < rendered.lines.length) {
+        rendered.lines = fitted.lines;
+        footer.push("(collapsed to fit " + opts.maxTokens + " tokens" + (fitted.folded.length ? ": within " + fitted.folded.join(", ") + " to expand" : "") + ")");
+        rendered.omitted = Math.max(rendered.omitted, 1);
+      }
       remember(id, rendered.entries);
       const result = { id, url: String(doc.URL || ""), title: norm(doc.title), refs: rendered.refCount, lines: rendered.lines.length, truncated: rendered.omitted > 0, diff: false, base: null, text: "" };
       if (base != null) {
@@ -1144,7 +1198,7 @@
             const summary = delta.lines.length ? "(+" + delta.added + " ~" + delta.changed + " -" + delta.removed + ")" : "(no changes)";
             result.diff = true;
             result.base = base;
-            result.text = [header(id, doc, "diff from s" + base + " " + summary)].concat(delta.lines, footer).join("\n");
+            result.text = ["diff s" + base + "->s" + id + " " + summary].concat(delta.lines, footer).join("\n");
             return result;
           }
           result.text = [header(id, doc, "full (diff too large)")].concat(rendered.lines, footer).join("\n");
@@ -1177,33 +1231,145 @@
   })();
 
   const targets = (() => {
-    function resolve(input, label) {
-      const ref = args.string(input, "ref", null);
-      if (ref != null) return refs.deref(ref);
-      const selector = args.string(input, "selector", null);
+    const PREFIX = /^(role|label|text|placeholder|testid|css|xy):([\s\S]*)$/;
+    const REF = /^@?((?:f\d+)?e\d+)$/;
+    function unquote(value) {
+      const trimmed = String(value).trim();
+      if (trimmed.length >= 2 && (trimmed[0] === '"' || trimmed[0] === "'") && trimmed[trimmed.length - 1] === trimmed[0]) {
+        if (trimmed[0] === '"') {
+          try {
+            return JSON.parse(trimmed);
+          } catch (error) {
+            return trimmed.slice(1, -1);
+          }
+        }
+        return trimmed.slice(1, -1);
+      }
+      return trimmed;
+    }
+    function loose(value) {
+      const trimmed = String(value).trim();
+      if (trimmed[0] === "~") return { value: unquote(trimmed.slice(1)), exact: false };
+      return { value: unquote(trimmed), exact: true };
+    }
+    function parse(raw) {
+      let rest = String(raw == null ? "" : raw).trim();
+      if (!rest) throw fail("invalid_args", "target is empty");
+      const spec = { raw: rest, kind: "query", value: rest, name: null, exact: false, nth: null, within: null, x: null, y: null };
+      for (let changed = true; changed; ) {
+        changed = false;
+        const nth = /\s*>>\s*nth=(\d+)\s*$/.exec(rest);
+        if (nth) {
+          spec.nth = parseInt(nth[1], 10);
+          rest = rest.slice(0, nth.index).trim();
+          changed = true;
+        }
+        const scoped = /\s+within\s+@?((?:f\d+)?e\d+)\s*$/.exec(rest);
+        if (scoped) {
+          spec.within = scoped[1];
+          rest = rest.slice(0, scoped.index).trim();
+          changed = true;
+        }
+      }
+      const ref = REF.exec(rest);
+      if (ref) {
+        spec.kind = "ref";
+        spec.value = ref[1];
+        return spec;
+      }
+      const prefixed = PREFIX.exec(rest);
+      if (!prefixed) {
+        spec.value = unquote(rest);
+        return spec;
+      }
+      spec.kind = prefixed[1];
+      const body = prefixed[2].trim();
+      if (spec.kind === "role") {
+        const space = body.search(/\s/);
+        spec.value = (space === -1 ? body : body.slice(0, space)).toLowerCase();
+        if (!spec.value) throw fail("invalid_args", "role target needs a role such as role:button");
+        if (space !== -1) {
+          const named = loose(body.slice(space + 1));
+          spec.name = named.value;
+          spec.exact = named.exact;
+        }
+        return spec;
+      }
+      if (spec.kind === "xy") {
+        const parts = body.split(/[\s,]+/).map(Number);
+        if (parts.length !== 2 || !parts.every((part) => Number.isFinite(part))) throw fail("invalid_args", "xy target needs two numbers such as xy:420,318");
+        spec.x = parts[0];
+        spec.y = parts[1];
+        return spec;
+      }
+      if (spec.kind === "css") {
+        spec.value = body;
+        return spec;
+      }
+      const named = loose(body);
+      spec.value = named.value;
+      spec.exact = spec.kind === "testid" ? true : named.exact && spec.kind !== "text" && spec.kind !== "label";
+      spec.strict = named.exact;
+      return spec;
+    }
+    function given(source) {
+      return source.ref != null || source.selector != null || source.target != null;
+    }
+    function resolve(source, label) {
+      const ref = args.string(source, "ref", null);
+      if (ref != null) return refs.deref(ref.replace(/^@/, ""));
+      const selector = args.string(source, "selector", null);
       if (selector != null) {
-        const nth = args.number(input, "nth", 0);
+        const nth = args.number(source, "nth", 0);
         if (!Number.isInteger(nth) || nth < 0) throw fail("invalid_args", "nth must be a non-negative integer");
         const found = dom.queryAll(selector, document, nth + 1);
         if (!found.length) throw fail("not_found", "no element matches " + selector);
         if (nth >= found.length) throw fail("not_found", selector + " matched " + found.length + " elements, nth " + nth + " is out of range");
         return found[nth];
       }
-      throw fail("invalid_args", (label || "target") + " needs ref or selector");
+      const target = args.string(source, "target", null);
+      if (target != null) return locate(parse(target), source);
+      throw fail("invalid_args", (label || "target") + " needs a target such as @e12, label:Email or css:#id");
     }
-    function scope(input) {
-      if (input.ref == null && input.selector == null) return null;
-      return resolve(input);
+    function scopeOf(spec, source) {
+      if (spec.within) return refs.deref(spec.within);
+      if (source && source.within != null) return within(source);
+      return document.documentElement;
     }
-    function within(input) {
-      const value = args.string(input, "within", null);
+    function locate(spec, source) {
+      if (spec.kind === "ref") return refs.deref(spec.value);
+      if (spec.kind === "xy") {
+        const hit = input.hitAt(document, spec.x, spec.y);
+        if (!hit) throw fail("not_found", "nothing at " + spec.x + "," + spec.y);
+        const rect = hit.getBoundingClientRect();
+        if (source && source.position == null) source.position = { x: spec.x - rect.left, y: spec.y - rect.top };
+        return hit;
+      }
+      const found = finder.collect(spec, scopeOf(spec, source));
+      if (spec.nth != null) {
+        if (spec.nth >= found.length) throw fail("not_found", spec.raw + " matched " + found.length + " elements, nth=" + spec.nth + " is out of range");
+        return found[spec.nth];
+      }
+      if (!found.length) throw fail("not_found", "no element matches " + spec.raw + finder.nearby(spec, scopeOf(spec, source)));
+      if (found.length > 1) {
+        throw fail("ambiguous", spec.raw + " matched " + found.length + " elements: " + found.slice(0, 3).map((el) => snapshot.describe(el)).join("; ") + "; add >> nth=N or use a ref");
+      }
+      return found[0];
+    }
+    function scope(source) {
+      if (!given(source)) return null;
+      return resolve(source);
+    }
+    function within(source) {
+      const value = args.string(source, "within", null);
       if (value == null) return document.documentElement;
-      if (refs.isRef(value)) return refs.deref(value);
+      if (refs.isRef(value.replace(/^@/, ""))) return refs.deref(value.replace(/^@/, ""));
+      if (PREFIX.test(value)) return locate(parse(value), null);
       const found = dom.queryAll(value, document);
       if (!found.length) throw fail("not_found", "no element matches " + value);
       return found[0];
     }
-    return { resolve, scope, within };
+    return { resolve, scope, within, parse, given, locate };
   })();
 
   const finder = (() => {
@@ -1222,7 +1388,128 @@
       for (const label of names.labelsOf(el)) parts.push(label.textContent || "");
       return parts;
     }
+    function eachCandidate(scope, visit) {
+      dom.eachElement(scope, (el) => {
+        if (dom.own.has(el)) return;
+        const tag = el.localName;
+        if (tag === "script" || tag === "style" || tag === "head" || tag === "template") return;
+        return visit(el);
+      });
+    }
+    function bestOf(found, test, exactTest) {
+      if (!exactTest) return found;
+      const exact = found.filter(exactTest);
+      return exact.length ? exact : found;
+    }
+    function collect(spec, scope) {
+      const styles = new Map();
+      const visible = (el) => visibility.isVisible(el, styles);
+      const found = [];
+      if (spec.kind === "css") {
+        const all = dom.queryAll(spec.value, scope);
+        const shown = all.filter(visible);
+        return shown.length ? shown : all;
+      }
+      if (spec.kind === "query") return ranked(spec.value, scope, styles).map((hit) => hit.el);
+      const exactTest = spec.value == null ? null : text.matcher(spec.value, true);
+      const looseTest = spec.value == null ? null : text.matcher(spec.value, false);
+      eachCandidate(scope, (el) => {
+        if (!visible(el)) return;
+        if (spec.kind === "role") {
+          const role = roles.roleOf(el);
+          if (role !== spec.value) return;
+          if (spec.name != null && !text.matcher(spec.name, spec.exact)(names.accessibleName(el, role, styles))) return;
+          found.push(el);
+          return;
+        }
+        if (spec.kind === "label") {
+          if (!(CONTROLS.has(el.localName) || dom.isEditable(el))) return;
+          if (labelText(el, styles).some((value) => looseTest(value))) found.push(el);
+          return;
+        }
+        if (spec.kind === "text") {
+          if (ownTextMatches(el, looseTest)) found.push(el);
+          return;
+        }
+        if (spec.kind === "placeholder") {
+          if (looseTest(el.getAttribute("placeholder") || el.getAttribute("aria-placeholder") || "")) found.push(el);
+          return;
+        }
+        if (spec.kind === "testid") {
+          if (TEST_ATTRIBUTES.some((attribute) => el.getAttribute(attribute) === spec.value)) found.push(el);
+        }
+      });
+      if (spec.kind === "label") return bestOf(found, looseTest, (el) => labelText(el, styles).some((value) => exactTest(value)));
+      if (spec.kind === "text") return bestOf(found, looseTest, (el) => exactTest(el.textContent || ""));
+      if (spec.kind === "placeholder") return bestOf(found, looseTest, (el) => exactTest(el.getAttribute("placeholder") || ""));
+      return found;
+    }
+    function ranked(query, scope, styles) {
+      const exact = text.matcher(query, true);
+      const partial = text.matcher(query, false);
+      const tiers = [[], [], [], [], [], []];
+      const reasons = ["name", "name, partial", "label", "placeholder", "text", "text, partial"];
+      eachCandidate(scope, (el) => {
+        if (!visibility.isVisible(el, styles)) return;
+        const role = roles.roleOf(el);
+        const interactive = snapshot.isInteractive(el, role, styles);
+        if (interactive) {
+          const name = names.accessibleName(el, role, styles);
+          if (name && exact(name)) return void tiers[0].push(el);
+          if (name && partial(name)) return void tiers[1].push(el);
+          if ((CONTROLS.has(el.localName) || dom.isEditable(el)) && labelText(el, styles).some((value) => partial(value))) return void tiers[2].push(el);
+          if (partial(el.getAttribute("placeholder") || "")) return void tiers[3].push(el);
+          return;
+        }
+        if (ownTextMatches(el, exact)) tiers[4].push(el);
+        else if (ownTextMatches(el, partial)) tiers[5].push(el);
+      });
+      const out = [];
+      tiers.forEach((list, index) => {
+        for (const el of list) out.push({ el, why: reasons[index] });
+      });
+      return out;
+    }
+    function nearby(spec, scope) {
+      const wanted = norm(spec.name || spec.value || "").toLowerCase();
+      if (!wanted) return "";
+      const words = wanted.split(" ").filter((word) => word.length > 2);
+      if (!words.length) return "";
+      const styles = new Map();
+      const hits = [];
+      eachCandidate(scope, (el) => {
+        if (hits.length >= 3) return false;
+        const role = roles.roleOf(el);
+        if (!snapshot.isInteractive(el, role, styles) || !visibility.isVisible(el, styles)) return;
+        const name = norm(names.accessibleName(el, role, styles)).toLowerCase();
+        if (name && words.some((word) => name.includes(word))) hits.push(el);
+      });
+      if (!hits.length) return "";
+      return "; did you mean " + hits.map((el) => snapshot.describe(el)).join(" or ");
+    }
+    function findQuery(input) {
+      const query = args.string(input, "query", "");
+      const limit = Math.max(1, args.number(input, "limit", 5));
+      const scope = targets.within(input);
+      const spec = targets.parse(query);
+      if (spec.kind === "ref") {
+        const el = refs.deref(spec.value);
+        return { matches: [{ ref: refs.refFor(el), line: snapshot.describe(el), why: "ref" }], total: 1 };
+      }
+      if (spec.kind === "query") {
+        const hits = ranked(spec.value, spec.within ? refs.deref(spec.within) : scope, new Map());
+        return { matches: hits.slice(0, limit).map((hit) => ({ ref: refs.refFor(hit.el), line: snapshot.describe(hit.el), why: hit.why })), total: hits.length };
+      }
+      if (spec.kind === "xy") {
+        const el = targets.locate(spec, {});
+        return { matches: [{ ref: refs.refFor(el), line: snapshot.describe(el), why: "point" }], total: 1 };
+      }
+      const found = collect(spec, spec.within ? refs.deref(spec.within) : scope);
+      const picked = spec.nth != null ? found.slice(spec.nth, spec.nth + 1) : found;
+      return { matches: picked.slice(0, limit).map((el) => ({ ref: refs.refFor(el), line: snapshot.describe(el), why: spec.kind })), total: picked.length };
+    }
     function find(input) {
+      if (input.query != null) return findQuery(input);
       const role = args.string(input, "role", null);
       const name = args.string(input, "name", null);
       const textQuery = args.string(input, "text", null);
@@ -1270,7 +1557,7 @@
       const matches = found.slice(0, limit).map((el) => ({ ref: refs.refFor(el), line: snapshot.describe(el) }));
       return { matches, total: found.length };
     }
-    return { find };
+    return { find, collect, nearby, ranked };
   })();
 
   const input = (() => {
@@ -1784,14 +2071,19 @@
     async function wait(source, needs) {
       const timeout = Math.max(0, args.number(source, "timeout_ms", ACTION_TIMEOUT));
       const force = args.flag(source, "force", false);
-      const position = source.position == null ? null : args.object(source.position, "position");
-      if (position && (typeof position.x !== "number" || typeof position.y !== "number")) throw fail("invalid_args", "position needs numeric x and y");
+      const readPosition = () => {
+        const position = source.position == null ? null : args.object(source.position, "position");
+        if (position && (typeof position.x !== "number" || typeof position.y !== "number")) throw fail("invalid_args", "position needs numeric x and y");
+        return position;
+      };
+      readPosition();
       const started = clock.now();
       let last = null;
       for (let attempt = 0; ; attempt++) {
         let el = null;
         try {
           el = targets.resolve(source);
+          const position = readPosition();
           if (force) {
             if (!needs.point) return { el, target: el, point: null };
             const point = actionPoint(el, position);
@@ -1805,13 +2097,14 @@
           const normalized = errors.normalize(error, "internal");
           if (normalized.code === "invalid_args") throw normalized;
           if (normalized.code === "not_found" && source.ref != null) throw normalized;
+          if (normalized.code === "ambiguous") throw normalized;
           last = normalized;
         }
         if (clock.now() - started >= timeout) throw fail(last.code, last.message);
         await clock.sleep(BACKOFF[Math.min(attempt, BACKOFF.length - 1)]);
       }
     }
-    return { wait, actionPoint, scrollIntoView };
+    return { wait, actionPoint, scrollIntoView, check };
   })();
 
   const geometry = (() => {
@@ -2009,10 +2302,10 @@
       const list = [];
       const state = args.string(source, "state", null);
       if (state != null && !["attached", "detached", "visible", "hidden", "enabled", "disabled"].includes(state)) throw fail("invalid_args", "unknown state " + state);
-      if (source.ref != null || source.selector != null) {
+      if (targets.given(source)) {
         const wanted = state || "visible";
         list.push({
-          label: (source.ref || source.selector) + " " + wanted,
+          label: (source.ref || source.selector || source.target) + " " + wanted,
           test: (styles) => {
             const el = lookup(source);
             return elementState(el, wanted, styles) ? { ref: el ? refs.refFor(el) : null } : null;
@@ -2925,6 +3218,694 @@
     return { safe: (value) => safe(value, 0, []) };
   })();
 
+  const inspect = (() => {
+    const KEY_ATTRIBUTES = ["id", "name", "type", "href", "src", "alt", "title", "placeholder", "value", "for", "action", "method", "role", "aria-label", "aria-expanded", "aria-checked", "aria-selected", "aria-disabled", "aria-invalid", "autocomplete", "data-testid"];
+    const CLEAN_KEEP = new Set(["id", "name", "type", "href", "src", "alt", "title", "placeholder", "for", "action", "method", "role", "value", "checked", "selected", "disabled", "required", "colspan", "rowspan"]);
+    const CLEAN_DROP = new Set(["script", "style", "noscript", "template", "svg", "link", "meta"]);
+    function maskedValue(el) {
+      if (el.localName === "input" && (el.getAttribute("type") || "").toLowerCase() === "password") return el.value ? "***" : "";
+      return el.value == null ? null : clip(String(el.value), 200);
+    }
+    async function describe(source) {
+      const el = targets.resolve(source);
+      const styles = new Map();
+      const role = roles.roleOf(el);
+      const attributes = {};
+      for (const name of KEY_ATTRIBUTES) {
+        if (!el.hasAttribute || !el.hasAttribute(name)) continue;
+        attributes[name] = name === "value" ? maskedValue(el) : clip(String(el.getAttribute(name)), 200);
+      }
+      const visible = visibility.isVisible(el, styles);
+      const verdict = await actionability.check(el, { visible: true, enabled: true, point: true, hit: true }, { position: null });
+      return {
+        ref: refs.refFor(el),
+        line: snapshot.describe(el),
+        tag: el.localName,
+        role: role || null,
+        name: names.accessibleName(el, role, styles),
+        attributes,
+        rect: geometry.rectOf(el),
+        visible,
+        in_viewport: visibility.inViewport(el, 0) === "inside",
+        enabled: !states.isDisabled(el),
+        editable: input.isTextField(el) || dom.isEditable(el),
+        value: el.value == null ? null : maskedValue(el),
+        states: states.statesOf(el, role || null, dom.deepActive(dom.docOf(el))),
+        actionable: !!verdict.ok,
+        reason: verdict.ok ? null : verdict.message,
+      };
+    }
+    function searchText(source) {
+      const query = args.string(source, "query", null);
+      if (!query) throw fail("invalid_args", "search_text needs query");
+      const limit = Math.max(1, args.number(source, "limit", 10));
+      let pattern;
+      if (args.flag(source, "regex", false)) {
+        try {
+          pattern = new RegExp(query, "gi");
+        } catch (error) {
+          throw fail("invalid_args", "bad regex " + query + ": " + error.message);
+        }
+      } else pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
+      const root = targets.scope(source) || document.body || document.documentElement;
+      const styles = new Map();
+      const matches = [];
+      let total = 0;
+      const walker = document.createTreeWalker(root, 4);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const parent = node.parentElement;
+        if (!parent || dom.own.has(parent) || ["script", "style", "noscript", "template"].includes(parent.localName)) continue;
+        const data = String(node.data);
+        pattern.lastIndex = 0;
+        let found = pattern.exec(data);
+        if (!found) continue;
+        if (!visibility.isVisible(parent, styles)) continue;
+        while (found) {
+          total++;
+          if (matches.length < limit) {
+            const block = norm(parent.closest ? (parent.closest("p,li,td,th,dd,dt,h1,h2,h3,h4,h5,h6,label,button,a,div") || parent).textContent : data);
+            const at = Math.max(0, block.toLowerCase().indexOf(found[0].toLowerCase()));
+            const start = Math.max(0, at - 80);
+            const context = (start > 0 ? "..." : "") + block.slice(start, at + found[0].length + 80) + (at + found[0].length + 80 < block.length ? "..." : "");
+            let near = null;
+            for (let current = parent; current && current !== document.body; current = current.parentElement) {
+              if (snapshot.isInteractive(current, roles.roleOf(current), styles)) {
+                near = current;
+                break;
+              }
+            }
+            if (!near) {
+              const scopeEl = parent.closest ? parent.closest("li,tr,article,section,form,div") : null;
+              if (scopeEl) dom.eachElement(scopeEl, (el) => {
+                if (snapshot.isInteractive(el, roles.roleOf(el), styles) && visibility.isVisible(el, styles)) {
+                  near = el;
+                  return false;
+                }
+              });
+            }
+            matches.push({ match: found[0], context, ref: refs.refFor(parent), near: near ? snapshot.describe(near) : null });
+          }
+          if (!pattern.global) break;
+          found = pattern.exec(data);
+        }
+      }
+      return { matches, total };
+    }
+    function frames() {
+      const out = [];
+      let counter = 0;
+      const visit = (doc, parent, depth) => {
+        for (const frame of Array.from(doc.querySelectorAll("iframe,frame"))) {
+          counter++;
+          const id = "f" + counter;
+          const inner = dom.frameDocument(frame);
+          const rect = frame.getBoundingClientRect();
+          let url = frame.getAttribute("src") || "about:blank";
+          try {
+            url = new URL(url, doc.baseURI).href;
+          } catch (error) {
+            url = String(url);
+          }
+          let origin = null;
+          try {
+            origin = inner ? inner.location.origin : new URL(url).origin;
+          } catch (error) {
+            origin = null;
+          }
+          out.push({ id, parent, url: inner ? String(inner.URL) : url, origin, name: frame.getAttribute("name") || frame.getAttribute("title") || null, width: Math.round(rect.width), height: Math.round(rect.height), reachable: !!inner, ref: refs.refFor(frame) });
+          if (inner && depth < 5) visit(inner, id, depth + 1);
+        }
+      };
+      visit(document, null, 0);
+      return { main: { url: String(location.href), origin: String(location.origin) }, frames: out };
+    }
+    function cleanCopy(el) {
+      const copy = el.cloneNode(true);
+      const strip = (node) => {
+        for (const child of Array.from(node.childNodes)) {
+          if (child.nodeType === 8) {
+            child.remove();
+            continue;
+          }
+          if (child.nodeType !== ELEMENT_NODE) continue;
+          if (CLEAN_DROP.has(child.localName)) {
+            child.remove();
+            continue;
+          }
+          for (const attribute of Array.from(child.attributes)) {
+            if (!CLEAN_KEEP.has(attribute.name) && !attribute.name.startsWith("aria-")) child.removeAttribute(attribute.name);
+          }
+          if (child.localName === "input" && (child.getAttribute("type") || "").toLowerCase() === "password") child.removeAttribute("value");
+          strip(child);
+        }
+      };
+      if (copy.nodeType === ELEMENT_NODE && copy.localName === "input" && (copy.getAttribute("type") || "").toLowerCase() === "password") copy.removeAttribute("value");
+      strip(copy);
+      return copy;
+    }
+    function html(source) {
+      const el = targets.scope(source) || document.documentElement;
+      const maxChars = Math.max(100, args.number(source, "max_chars", 20000));
+      const clean = args.flag(source, "clean", false);
+      const markup = String((clean ? cleanCopy(el) : el).outerHTML || "");
+      const tidy = clean ? markup.replace(/>\s+</g, "><").replace(/\s{2,}/g, " ") : markup;
+      return { html: tidy.slice(0, maxChars), length: tidy.length, truncated: tidy.length > maxChars };
+    }
+    function pageInfo() {
+      const scrolling = document.scrollingElement || document.documentElement;
+      const active = dom.deepActive(document);
+      return {
+        url: String(location.href),
+        title: norm(document.title),
+        ready_state: document.readyState,
+        scroll: { x: Math.round(host.scrollX || 0), y: Math.round(host.scrollY || 0), width: scrolling ? scrolling.scrollWidth : 0, height: scrolling ? scrolling.scrollHeight : 0 },
+        viewport: { width: host.innerWidth || 0, height: host.innerHeight || 0, dpr: host.devicePixelRatio || 1 },
+        frames: document.querySelectorAll("iframe,frame").length,
+        focused: active && active !== document.body ? snapshot.describe(active) : null,
+        visibility: document.visibilityState || null,
+      };
+    }
+    function origin(source) {
+      const el = targets.resolve(source);
+      const doc = dom.docOf(el);
+      let value = null;
+      try {
+        value = doc.location.origin;
+      } catch (error) {
+        value = null;
+      }
+      return { ref: refs.refFor(el), origin: value, top: String(location.origin), secret: el.localName === "input" && (el.getAttribute("type") || "").toLowerCase() === "password" };
+    }
+    return { describe, searchText, frames, html, pageInfo, origin };
+  })();
+
+  const helpers = (() => {
+    const REJECT = /\b(reject( all)?|decline( all)?|deny|refuse|disagree|only (necessary|essential|required)|(necessary|essential|required) only|use necessary|continue without accepting|ablehnen|refuser|rechazar)\b/i;
+    const ACCEPT = /\b(accept( all)?|agree|allow( all)?|got it|i understand|ok(ay)?|consent|akzeptieren|accepter|aceptar)\b/i;
+    const CLOSE = /^(x|×|✕|✖|close|dismiss|no,? thanks|not now|maybe later|skip|cancel)$/i;
+    const COOKIE_SELECTORS = ["#onetrust-banner-sdk", "#onetrust-consent-sdk", "#CybotCookiebotDialog", ".cc-window", ".cookie-banner", "#cookie-banner", "#cookiebanner", ".fc-consent-root", "#truste-consent-track", "[id^=sp_message_container]", "#usercentrics-root", ".qc-cmp2-container", "[aria-label*=cookie i]", "[id*=cookie i]", "[class*=cookie i]", "[id*=consent i]", "[class*=consent i]", "[id*=gdpr i]", "[class*=gdpr i]"];
+    const NEWSLETTER = /newsletter|subscribe|sign up for|join our|mailing list|get \d+% off/i;
+    function clickables(scope, styles) {
+      const out = [];
+      dom.eachElement(scope, (el) => {
+        const role = roles.roleOf(el);
+        if ((role === "button" || role === "link" || el.localName === "button" || (el.localName === "input" && /^(button|submit)$/i.test(el.type || ""))) && visibility.isVisible(el, styles)) out.push(el);
+      });
+      return out;
+    }
+    function labelOf(el, styles) {
+      return norm(names.accessibleName(el, roles.roleOf(el), styles) || el.textContent || el.value || "");
+    }
+    function press(el) {
+      const point = actionability.actionPoint(el, null);
+      input.click(el, point.x, point.y, { button: 0, count: 1, mods: {} });
+    }
+    function covering(el, styles) {
+      const view = dom.viewOf(el);
+      const rect = el.getBoundingClientRect();
+      const style = dom.style(el, styles);
+      const area = rect.width * rect.height;
+      const screen = (view.innerWidth || 1) * (view.innerHeight || 1);
+      return (style.position === "fixed" || style.position === "sticky" || style.position === "absolute") && area > screen * 0.05;
+    }
+    function cookieBanners(styles) {
+      const seen = new Set();
+      const out = [];
+      for (const selector of COOKIE_SELECTORS) {
+        let found = [];
+        try {
+          found = Array.from(document.querySelectorAll(selector));
+        } catch (error) {
+          found = [];
+        }
+        for (const el of found) {
+          if (seen.has(el) || !visibility.isVisible(el, styles)) continue;
+          if (out.some((other) => other.contains(el) || el.contains(other))) continue;
+          if (!/cookie|consent|privacy|gdpr|tracking/i.test(el.textContent || "")) continue;
+          if (!clickables(el, styles).length) continue;
+          seen.add(el);
+          out.push(el);
+        }
+      }
+      return out;
+    }
+    function modals(styles) {
+      const out = [];
+      dom.eachElement(document.documentElement, (el) => {
+        if (dom.own.has(el)) return;
+        const role = roles.roleOf(el);
+        const modal = role === "dialog" || role === "alertdialog" || el.getAttribute("aria-modal") === "true" || (el.localName === "dialog" && el.hasAttribute("open"));
+        if (!modal || !visibility.isVisible(el, styles)) return;
+        if (out.some((other) => other.contains(el))) return;
+        out.push(el);
+      });
+      return out;
+    }
+    function closeButton(container, styles) {
+      const buttons = clickables(container, styles);
+      return buttons.find((el) => CLOSE.test(labelOf(el, styles)) || /close|dismiss/i.test(el.getAttribute("aria-label") || "") || /close|dismiss/i.test(String(el.className || ""))) || null;
+    }
+    async function overlays(source) {
+      const kinds = args.list(source, "kinds") || ["all"];
+      const consent = args.string(source, "consent", "reject");
+      const want = (kind) => kinds.includes("all") || kinds.includes(kind);
+      const closed = [];
+      const styles = new Map();
+      if (want("cookies")) {
+        for (const banner of cookieBanners(styles)) {
+          const buttons = clickables(banner, styles);
+          const preferred = consent === "accept" ? ACCEPT : REJECT;
+          let button = buttons.find((el) => preferred.test(labelOf(el, styles)));
+          let action = consent === "accept" ? "accepted" : "rejected";
+          if (!button) {
+            button = closeButton(banner, styles);
+            action = "closed";
+          }
+          if (!button) {
+            closed.push({ kind: "cookies", ref: refs.refFor(banner), action: "not_closed", reason: "no " + (consent === "accept" ? "accept" : "reject") + " or close button" });
+            continue;
+          }
+          press(button);
+          closed.push({ kind: "cookies", ref: refs.refFor(banner), action, button: labelOf(button, styles) });
+        }
+      }
+      if (want("modals") || want("newsletter")) {
+        await clock.frame();
+        const fresh = new Map();
+        for (const modal of modals(fresh)) {
+          const newsletter = NEWSLETTER.test(modal.textContent || "");
+          const kind = newsletter ? "newsletter" : "modals";
+          if (!want(kind)) continue;
+          if (closed.some((entry) => entry.ref === refs.existing(modal))) continue;
+          const button = closeButton(modal, fresh);
+          if (button) {
+            press(button);
+            closed.push({ kind, ref: refs.refFor(modal), action: "closed", button: labelOf(button, fresh) });
+            continue;
+          }
+          const target = dom.deepActive(document) || document.body;
+          input.press(target, "Escape");
+          await clock.frame();
+          closed.push({ kind, ref: refs.refFor(modal), action: modal.isConnected && visibility.isVisible(modal, new Map()) ? "not_closed" : "closed", button: "Escape" });
+        }
+      }
+      await clock.frame();
+      const left = new Map();
+      const remaining = (want("cookies") ? cookieBanners(left).length : 0) + (want("modals") ? modals(left).filter((el) => covering(el, left)).length : 0);
+      return { closed, remaining };
+    }
+    function annotate(source) {
+      const layerId = "__orbweave_marks";
+      const old = document.getElementById(layerId);
+      if (old) old.remove();
+      if (args.flag(source, "clear", false)) return { count: 0, cleared: true };
+      const root = document.body || document.documentElement;
+      const styles = new Map();
+      const layer = document.createElement("div");
+      layer.id = layerId;
+      layer.setAttribute("style", "position:fixed;left:0;top:0;width:0;height:0;z-index:2147483647;pointer-events:none;");
+      dom.own.add(layer);
+      let count = 0;
+      dom.eachElement(root, (el) => {
+        if (count >= 300) return false;
+        const role = roles.roleOf(el);
+        if (!snapshot.isInteractive(el, role, styles) || !visibility.isVisible(el, styles) || visibility.inViewport(el, 0) !== "inside") return;
+        const rect = el.getBoundingClientRect();
+        const badge = document.createElement("div");
+        badge.textContent = refs.refFor(el, { role, name: names.accessibleName(el, role, styles) });
+        badge.setAttribute("style", "position:fixed;left:" + Math.max(0, rect.left - 2) + "px;top:" + Math.max(0, rect.top - 2) + "px;font:700 11px/14px -apple-system,system-ui,sans-serif;color:#fff;background:#d6336c;border-radius:3px;padding:0 3px;box-shadow:0 0 0 1px #fff;");
+        const box = document.createElement("div");
+        box.setAttribute("style", "position:fixed;left:" + rect.left + "px;top:" + rect.top + "px;width:" + rect.width + "px;height:" + rect.height + "px;outline:2px solid #d6336c;outline-offset:-1px;");
+        dom.own.add(badge);
+        dom.own.add(box);
+        layer.appendChild(box);
+        layer.appendChild(badge);
+        count++;
+      });
+      (document.documentElement || root).appendChild(layer);
+      return { count, cleared: false };
+    }
+    async function paste(source) {
+      const el = targets.given(source) ? (await actionability.wait(source, { visible: true, enabled: true })).el : dom.deepActive(document) || document.body;
+      if (typeof el.focus === "function") el.focus({ preventScroll: true });
+      const plain = args.string(source, "text", null);
+      const rich = args.string(source, "html", null);
+      const files = args.list(source, "files") || [];
+      const view = dom.viewOf(el);
+      let data = null;
+      try {
+        data = new view.DataTransfer();
+        if (plain != null) data.setData("text/plain", plain);
+        if (rich != null) data.setData("text/html", rich);
+        for (const file of files) {
+          const bytes = Uint8Array.from(atob(String(file.base64 || "")), (c) => c.charCodeAt(0));
+          data.items.add(new view.File([bytes], String(file.name || "file"), { type: String(file.mime || "application/octet-stream") }));
+        }
+      } catch (error) {
+        data = null;
+      }
+      let handled = false;
+      try {
+        const event = new view.ClipboardEvent("paste", { bubbles: true, cancelable: true, composed: true, clipboardData: data });
+        handled = !el.dispatchEvent(event);
+      } catch (error) {
+        handled = false;
+      }
+      if (!handled && plain != null) {
+        if (input.isTextField(el)) {
+          const start = el.selectionStart == null ? String(el.value).length : el.selectionStart;
+          const end = el.selectionEnd == null ? start : el.selectionEnd;
+          const next = String(el.value).slice(0, start) + plain + String(el.value).slice(end);
+          input.setNative(el, "value", next);
+          attempt(() => el.setSelectionRange(start + plain.length, start + plain.length));
+          el.dispatchEvent(input.inputEvent(el, "input", "insertFromPaste", plain));
+          el.dispatchEvent(input.plainEvent(el, "change"));
+        } else if (dom.isEditable(el)) {
+          attempt(() => el.ownerDocument.execCommand("insertText", false, plain));
+        }
+      }
+      return { ref: refs.refFor(el), handled_by_page: handled, value: el.value == null ? clip(norm(el.textContent), 200) : el.localName === "input" && el.type === "password" ? "***" : String(el.value) };
+    }
+    function captchaPresent(styles) {
+      const frames = Array.from(document.querySelectorAll("iframe")).filter((frame) => /recaptcha|hcaptcha|turnstile|challenges\.cloudflare|arkoselabs|funcaptcha|captcha/i.test(frame.getAttribute("src") || "") && visibility.isVisible(frame, styles));
+      if (frames.length) return true;
+      return Array.from(document.querySelectorAll(".g-recaptcha,.h-captcha,.cf-turnstile,[data-sitekey],#captcha,[id*=captcha i],[class*=captcha i]")).some((el) => visibility.isVisible(el, styles));
+    }
+    function authProbe() {
+      const styles = new Map();
+      const fields = [];
+      dom.eachElement(document.documentElement, (el) => {
+        if (el.localName !== "input" || !visibility.isVisible(el, styles) || states.isDisabled(el)) return;
+        fields.push(el);
+      });
+      const type = (el) => (el.getAttribute("type") || "text").toLowerCase();
+      const auto = (el) => (el.getAttribute("autocomplete") || "").toLowerCase();
+      const hint = (el) => [el.getAttribute("name"), el.getAttribute("id"), el.getAttribute("placeholder"), el.getAttribute("aria-label"), names.accessibleName(el, roles.roleOf(el), styles)].join(" ").toLowerCase();
+      const password = fields.find((el) => type(el) === "password" && !/new-password/.test(auto(el))) || fields.find((el) => type(el) === "password") || null;
+      const username = fields.find((el) => /username|email/.test(auto(el))) || fields.find((el) => type(el) === "email") || fields.find((el) => ["text", "email", "tel"].includes(type(el)) && /user|email|login|account|phone|identifier/.test(hint(el))) || null;
+      const otpSingle = fields.find((el) => /one-time-code/.test(auto(el)) || (["text", "tel", "number"].includes(type(el)) && /otp|one.?time|2fa|two.?factor|totp|verification|security code|auth.?code|\bcode\b/.test(hint(el))));
+      const boxes = fields.filter((el) => ["text", "tel", "number"].includes(type(el)) && el.maxLength === 1);
+      const otp = boxes.length >= 4 ? boxes : otpSingle ? [otpSingle] : [];
+      let error = null;
+      dom.eachElement(document.body || document.documentElement, (el) => {
+        if (error) return false;
+        const role = roles.roleOf(el);
+        if (!(role === "alert" || /error|invalid|alert|danger/i.test(String(el.className || "") + " " + (el.id || "")))) return;
+        if (!visibility.isVisible(el, styles)) return;
+        const value = norm(el.textContent);
+        if (value && /incorrect|invalid|wrong|failed|doesn.?t match|not match|try again|unable to sign|not recognized/i.test(value)) error = clip(value, 200);
+      });
+      const exits = clickables(document.body || document.documentElement, styles).filter((el) => /^(log ?out|sign ?out|log off)$/i.test(labelOf(el, styles)));
+      const accountMenu = Array.from(document.querySelectorAll("[aria-label*=account i],[aria-label*=profile i],[data-testid*=avatar i],[class*=avatar i]")).some((el) => visibility.isVisible(el, styles));
+      const scope = password ? password.form || document.body : username ? username.form || document.body : otp.length ? otp[0].form || document.body : null;
+      let next = null;
+      if (scope) {
+        const buttons = clickables(scope, styles).filter((el) => !states.isDisabled(el));
+        next = buttons.find((el) => (el.type || "").toLowerCase() === "submit") || buttons.find((el) => /sign ?in|log ?in|continue|next|submit|verify/i.test(labelOf(el, styles))) || null;
+      }
+      return {
+        url: String(location.href),
+        origin: String(location.origin),
+        password: password ? refs.refFor(password) : null,
+        username: username ? refs.refFor(username) : null,
+        username_value: username && username.value ? String(username.value) : null,
+        otp: otp.map((el) => refs.refFor(el)),
+        captcha: captchaPresent(styles),
+        error,
+        signed_in: !password && !otp.length && (exits.length > 0 || accountMenu),
+        logout: exits.length ? refs.refFor(exits[0]) : null,
+        next: next ? refs.refFor(next) : null,
+      };
+    }
+    async function submit(source) {
+      const el = targets.resolve(source);
+      const form = el.localName === "form" ? el : el.form || (el.closest ? el.closest("form") : null);
+      const invalid = [];
+      if (form) {
+        for (const field of Array.from(form.elements || [])) {
+          if (field.willValidate && !field.checkValidity()) invalid.push({ ref: refs.refFor(field), label: names.accessibleName(field, roles.roleOf(field)) || field.name || null, message: field.validationMessage || "invalid" });
+        }
+      }
+      if (invalid.length && !(el.localName !== "form" && el.formNoValidate)) return { submitted: false, form: form ? refs.refFor(form) : null, invalid };
+      if (el.localName === "form") {
+        const button = Array.from(el.querySelectorAll("button,input[type=submit],input[type=image]")).find((candidate) => (candidate.getAttribute("type") || "submit").toLowerCase() === "submit") || null;
+        if (typeof el.requestSubmit === "function") el.requestSubmit(button || undefined);
+        else el.submit();
+        return { submitted: true, form: refs.refFor(el), invalid: [] };
+      }
+      const found = await actionability.wait(source, { visible: true, enabled: true, stable: true, point: true, hit: true });
+      input.click(found.target, found.point.x, found.point.y, { button: 0, count: 1, mods: {} });
+      return { submitted: true, form: form ? refs.refFor(form) : null, button: refs.refFor(el), invalid: [] };
+    }
+    function formErrors(source) {
+      const root = targets.scope(source) || document.body || document.documentElement;
+      const styles = new Map();
+      const out = [];
+      dom.eachElement(root, (el) => {
+        if (!extraction.isField(el)) return;
+        let message = null;
+        let invalid = el.getAttribute("aria-invalid") === "true";
+        try {
+          if (el.validity && !el.validity.valid && (el.value || el.matches(":user-invalid") || el.dataset.orbweaveTouched)) {
+            invalid = true;
+            message = el.validationMessage || null;
+          }
+        } catch (error) {
+          message = null;
+        }
+        const described = (el.getAttribute("aria-describedby") || el.getAttribute("aria-errormessage") || "").split(/\s+/).filter(Boolean).map((id) => document.getElementById(id)).filter((node) => node && visibility.isVisible(node, styles)).map((node) => norm(node.textContent)).filter(Boolean);
+        if (described.length && (invalid || el.getAttribute("aria-errormessage"))) message = described.join(" ");
+        if (!invalid) return;
+        out.push({ ref: refs.refFor(el), label: names.accessibleName(el, roles.roleOf(el), styles) || el.getAttribute("name") || null, message: message || "invalid" });
+      });
+      const alerts = [];
+      dom.eachElement(root, (el) => {
+        if (roles.roleOf(el) !== "alert" || !visibility.isVisible(el, styles)) return;
+        const value = norm(el.textContent);
+        if (value) alerts.push(clip(value, 200));
+      });
+      return { errors: out, alerts };
+    }
+    function lists(source) {
+      const root = targets.scope(source) || document.body || document.documentElement;
+      const limit = Math.max(1, args.number(source, "limit", 20));
+      const styles = new Map();
+      const groups = [];
+      dom.eachElement(root, (el) => {
+        const kids = Array.from(el.children || []).filter((child) => !SKIP_TAGS.has(child.localName) && visibility.isVisible(child, styles));
+        if (kids.length < 3) return;
+        const signature = (child) => child.localName + "." + String(child.className || "").split(/\s+/).filter(Boolean).sort().slice(0, 2).join(".");
+        const counts = new Map();
+        for (const child of kids) counts.set(signature(child), (counts.get(signature(child)) || 0) + 1);
+        let best = null;
+        for (const [key, count] of counts) if (!best || count > best[1]) best = [key, count];
+        if (!best || best[1] < 3) return;
+        const items = kids.filter((child) => signature(child) === best[0] && norm(child.textContent).length > 2);
+        if (items.length < 3) return;
+        const textSize = items.reduce((sum, item) => sum + Math.min(400, norm(item.textContent).length), 0);
+        groups.push({ el, items, score: items.length * Math.min(200, textSize / items.length) });
+      });
+      groups.sort((a, b) => b.score - a.score);
+      const picked = [];
+      for (const group of groups) {
+        if (picked.some((other) => other.el.contains(group.el) || group.el.contains(other.el))) continue;
+        picked.push(group);
+        if (picked.length >= 3) break;
+      }
+      return {
+        lists: picked.map((group) => ({
+          ref: refs.refFor(group.el),
+          count: group.items.length,
+          items: group.items.slice(0, limit).map((item) => {
+            const heading = item.querySelector("h1,h2,h3,h4,h5,h6,[role=heading]");
+            const link = item.querySelector("a[href]");
+            const image = item.querySelector("img[src]");
+            const record = { title: clip(norm((heading || link || item).textContent), 160) };
+            if (link) record.link = link.href;
+            if (image) record.image = image.src;
+            const body = clip(norm(item.textContent), 240);
+            if (body !== record.title) record.text = body;
+            return record;
+          }),
+        })),
+      };
+    }
+    const SKIP_TAGS = new Set(["script", "style", "template", "noscript", "link", "meta"]);
+    function perf() {
+      const perfApi = host.performance;
+      if (!perfApi || typeof perfApi.getEntriesByType !== "function") return { supported: false };
+      const nav = perfApi.getEntriesByType("navigation")[0] || null;
+      const paints = {};
+      for (const entry of perfApi.getEntriesByType("paint")) paints[entry.name] = Math.round(entry.startTime);
+      const resources = perfApi.getEntriesByType("resource");
+      let bytes = 0;
+      for (const entry of resources) bytes += entry.transferSize || 0;
+      const lcpEntries = typeof perfApi.getEntriesByType === "function" ? perfApi.getEntriesByType("largest-contentful-paint") : [];
+      const shifts = perfApi.getEntriesByType("layout-shift");
+      const unsupported = [];
+      const lcp = lcpEntries.length ? Math.round(lcpEntries[lcpEntries.length - 1].startTime) : null;
+      if (lcp == null) unsupported.push("lcp");
+      const cls = shifts.length ? shifts.reduce((sum, entry) => sum + (entry.hadRecentInput ? 0 : entry.value || 0), 0) : null;
+      if (cls == null) unsupported.push("cls");
+      unsupported.push("inp", "long_tasks");
+      const memory = perfApi.memory ? { used: perfApi.memory.usedJSHeapSize, total: perfApi.memory.totalJSHeapSize } : null;
+      if (!memory) unsupported.push("js_heap");
+      return {
+        supported: true,
+        navigation: nav ? { type: nav.type, ttfb: Math.round(nav.responseStart), dom_content_loaded: Math.round(nav.domContentLoadedEventEnd), load: Math.round(nav.loadEventEnd), duration: Math.round(nav.duration), status: nav.responseStatus || null, transfer_size: nav.transferSize || 0 } : null,
+        paint: { first_paint: paints["first-paint"] == null ? null : paints["first-paint"], first_contentful_paint: paints["first-contentful-paint"] == null ? null : paints["first-contentful-paint"] },
+        lcp,
+        cls,
+        js_heap: memory,
+        resources: { count: resources.length, transfer_bytes: bytes },
+        dom_nodes: document.getElementsByTagName("*").length,
+        unsupported,
+      };
+    }
+    function parseColor(value) {
+      const match = /rgba?\(([^)]+)\)/.exec(String(value || ""));
+      if (!match) return null;
+      const parts = match[1].split(/[\s,/]+/).filter(Boolean).map(Number);
+      return { r: parts[0], g: parts[1], b: parts[2], a: parts.length > 3 ? parts[3] : 1 };
+    }
+    function luminance(color) {
+      const channel = (value) => {
+        const c = value / 255;
+        return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+      };
+      return 0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b);
+    }
+    function background(el, styles) {
+      for (let node = el; node && node.nodeType === ELEMENT_NODE; node = node.parentElement) {
+        const style = dom.style(node, styles);
+        if (style.backgroundImage && style.backgroundImage !== "none") return null;
+        const color = parseColor(style.backgroundColor);
+        if (color && color.a > 0.95) return color;
+      }
+      return { r: 255, g: 255, b: 255, a: 1 };
+    }
+    function a11y(source) {
+      const root = targets.scope(source) || document.documentElement;
+      const only = args.list(source, "rules");
+      const styles = new Map();
+      const found = new Map();
+      const RULES = {
+        "image-alt": "serious", "button-name": "critical", "link-name": "serious", "label": "critical", "html-lang": "serious", "document-title": "serious",
+        "duplicate-id": "minor", "heading-order": "moderate", "color-contrast": "serious", "aria-hidden-focus": "serious", "tabindex": "serious", "frame-title": "serious",
+      };
+      const report = (rule, el) => {
+        if (only && !only.includes(rule)) return;
+        if (!found.has(rule)) found.set(rule, []);
+        found.get(rule).push(el);
+      };
+      if (!document.documentElement.getAttribute("lang")) report("html-lang", document.documentElement);
+      if (!norm(document.title)) report("document-title", document.documentElement);
+      const ids = new Map();
+      let lastLevel = 0;
+      dom.eachElement(root, (el) => {
+        if (dom.own.has(el)) return;
+        const tag = el.localName;
+        if (el.id) {
+          if (ids.has(el.id)) report("duplicate-id", el);
+          else ids.set(el.id, el);
+        }
+        const visible = visibility.isVisible(el, styles);
+        const role = roles.roleOf(el);
+        if (tag === "img" && !el.hasAttribute("alt") && role !== "presentation" && role !== "none" && visible) report("image-alt", el);
+        if ((tag === "iframe" || tag === "frame") && !norm(el.getAttribute("title")) && visible) report("frame-title", el);
+        if (role === "button" && visible && !names.accessibleName(el, role, styles)) report("button-name", el);
+        if (role === "link" && visible && !names.accessibleName(el, role, styles)) report("link-name", el);
+        if (extraction.isField(el) && visible && !(el.localName === "input" && /^(hidden|submit|button|reset|image)$/i.test(el.type || "")) && !names.accessibleName(el, role, styles)) report("label", el);
+        if (role === "heading" && visible) {
+          const level = roles.level(el);
+          if (lastLevel && level > lastLevel + 1) report("heading-order", el);
+          lastLevel = level;
+        }
+        const tabindex = Number(el.getAttribute("tabindex"));
+        if (Number.isFinite(tabindex) && tabindex > 0) report("tabindex", el);
+        if (el.getAttribute("aria-hidden") === "true") {
+          dom.eachElement(el, (inner) => {
+            if (roles.isFocusable(inner) && !states.isDisabled(inner)) {
+              report("aria-hidden-focus", inner);
+              return false;
+            }
+          });
+        }
+        if (visible && (!only || only.includes("color-contrast"))) {
+          const own = Array.from(el.childNodes || []).some((child) => child.nodeType === TEXT_NODE && norm(child.data));
+          if (own) {
+            const style = dom.style(el, styles);
+            const fore = parseColor(style.color);
+            const back = background(el, styles);
+            if (fore && back && fore.a > 0.5) {
+              const a = luminance(fore);
+              const b = luminance(back);
+              const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+              const size = parseFloat(style.fontSize) || 16;
+              const bold = Number(style.fontWeight) >= 700;
+              const large = size >= 24 || (bold && size >= 18.66);
+              if (ratio < (large ? 3 : 4.5)) report("color-contrast", el);
+            }
+          }
+        }
+      });
+      const violations = [];
+      for (const [rule, elements] of found) {
+        violations.push({ rule, impact: RULES[rule] || "moderate", count: elements.length, refs: elements.slice(0, 3).map((el) => refs.refFor(el)) });
+      }
+      const order = { critical: 0, serious: 1, moderate: 2, minor: 3 };
+      violations.sort((a, b) => order[a.impact] - order[b.impact] || b.count - a.count);
+      return { violations, rules: Object.keys(RULES).length };
+    }
+    async function scrollUntil(source) {
+      const until = args.string(source, "until", "end");
+      const max = Math.max(1, args.number(source, "max", 10));
+      const scroller = targets.given(source) ? targets.resolve(source) : document.scrollingElement || document.documentElement;
+      const page = scroller === document.scrollingElement || scroller === document.documentElement || scroller === document.body;
+      const countItems = () => (page ? document.body || document.documentElement : scroller).getElementsByTagName("*").length;
+      const startItems = countItems();
+      let steps = 0;
+      let stalled = 0;
+      let found = null;
+      while (steps < max) {
+        if (until !== "end") {
+          try {
+            const el = targets.locate(targets.parse(until), {});
+            if (el && visibility.isVisible(el, new Map())) {
+              actionability.scrollIntoView(el);
+              found = el;
+              break;
+            }
+          } catch (error) {
+            found = null;
+          }
+        }
+        const before = scroller.scrollHeight;
+        const top = page ? host.scrollY : scroller.scrollTop;
+        if (page) host.scrollTo(0, (document.scrollingElement || document.documentElement).scrollHeight);
+        else scroller.scrollTop = scroller.scrollHeight;
+        steps++;
+        await clock.sleep(250);
+        const started = clock.now();
+        while (clock.now() - started < 1500 && (telemetry.inflight() > 0 || telemetry.quietFor() < 200)) await clock.sleep(50);
+        const moved = (page ? host.scrollY : scroller.scrollTop) !== top;
+        if (scroller.scrollHeight === before && !moved) {
+          stalled++;
+          if (stalled >= 2 && until === "end") break;
+        } else stalled = 0;
+      }
+      return {
+        steps,
+        reached: until === "end" ? stalled >= 2 || steps < max : !!found,
+        target: found ? refs.refFor(found) : null,
+        items_loaded: Math.max(0, countItems() - startItems),
+        y: Math.round(page ? host.scrollY : scroller.scrollTop),
+        height: scroller.scrollHeight,
+      };
+    }
+    return { overlays, annotate, paste, authProbe, submit, formErrors, lists, perf, a11y, scrollUntil };
+  })();
+
   const operations = (() => {
     const POINTER = { visible: true, enabled: true, stable: true, point: true, hit: true };
     function mouseOptions(source) {
@@ -2979,7 +3960,7 @@
       if (value == null) throw fail("invalid_args", "type needs text");
       const delay = Math.max(0, args.number(source, "delay_ms", 0));
       let el;
-      if (source.ref != null || source.selector != null) {
+      if (targets.given(source)) {
         el = (await actionability.wait(source, { visible: true, enabled: true, editable: true })).el;
         if (dom.deepActive(el.ownerDocument) !== el && typeof el.focus === "function") el.focus({ preventScroll: true });
         if (input.isTextField(el)) attempt(() => el.setSelectionRange(String(el.value).length, String(el.value).length));
@@ -2996,7 +3977,7 @@
       const sequence = key.split(" ").filter(Boolean);
       if (!sequence.length) throw fail("invalid_args", "press needs a key name such as Enter, Space or Control+A");
       let el;
-      if (source.ref != null || source.selector != null) {
+      if (targets.given(source)) {
         el = (await actionability.wait(source, { visible: false, enabled: true })).el;
         if (dom.deepActive(el.ownerDocument) !== el && typeof el.focus === "function") el.focus({ preventScroll: true });
       }
@@ -3013,8 +3994,9 @@
       return wanted.some((item) => item === option.value || item === label) || wanted.some((item) => item.toLowerCase() === label.toLowerCase() || item.toLowerCase() === String(option.value).toLowerCase());
     }
     async function select(source) {
-      const raw = source.values != null ? args.list(source, "values") : source.value != null ? [args.string(source, "value", "")] : null;
-      if (!raw || !raw.length) throw fail("invalid_args", "select needs values or value");
+      const indices = args.list(source, "indices");
+      const raw = source.values != null ? args.list(source, "values") : source.value != null ? [args.string(source, "value", "")] : indices ? indices.map(String) : null;
+      if (!raw || !raw.length) throw fail("invalid_args", "select needs values, value or indices");
       const wanted = raw.map((item) => {
         if (typeof item !== "string") throw fail("invalid_args", "values must be strings");
         return item;
@@ -3024,8 +4006,9 @@
       if (el.localName === "select") {
         const options = Array.from(el.options || []);
         const chosen = [];
-        for (const option of options) {
-          const on = optionMatches(option, wanted) && !option.disabled && (el.multiple || !chosen.length);
+        for (const [position, option] of options.entries()) {
+          const hit = indices ? indices.some((index) => Number(index) === position) : optionMatches(option, wanted);
+          const on = hit && !option.disabled && (el.multiple || !chosen.length);
           if (el.multiple || on) option.selected = on;
           if (on) chosen.push(option);
         }
@@ -3121,7 +4104,7 @@
       const dy = args.number(source, "dy", 0);
       const to = args.string(source, "to", null);
       if (to != null && !["top", "bottom", "left", "right", "into_view"].includes(to)) throw fail("invalid_args", "to must be top, bottom, left, right or into_view");
-      const hasTarget = source.ref != null || source.selector != null;
+      const hasTarget = targets.given(source);
       const el = hasTarget ? targets.resolve(source) : null;
       const doc = el ? el.ownerDocument : document;
       if (el && (to === "into_view" || (!dx && !dy && to == null))) {
@@ -3263,10 +4246,18 @@
           throw fail("eval_error", "body does not compile: " + (error && error.message));
         }
       }
-      const resolve = (ref) => refs.deref(ref);
+      const resolve = (ref) => refs.deref(String(ref).replace(/^@/, ""));
+      const swap = (value, depth) => {
+        if (typeof value === "string" && /^@(f\d+)?e\d+$/.test(value)) return resolve(value);
+        if (depth > 3 || value == null || typeof value !== "object") return value;
+        if (Array.isArray(value)) return value.map((item) => swap(item, depth + 1));
+        const out = {};
+        for (const key of Object.keys(value)) out[key] = swap(value[key], depth + 1);
+        return out;
+      };
       let value;
       try {
-        value = await fn(source.args === undefined ? null : source.args, resolve);
+        value = await fn(source.args === undefined ? null : swap(source.args, 0), resolve);
       } catch (error) {
         const normalized = errors.normalize(error, "eval_error");
         throw fail(normalized.code === "eval_error" || !normalized.code ? "eval_error" : normalized.code, normalized.message);
@@ -3282,8 +4273,21 @@
       const rects = elements.map((el) => Object.assign({ ref: refs.refFor(el) }, geometry.rectOf(el)));
       return Object.assign({ rects }, geometry.viewportInfo(doc));
     }
+    const SECRET_AUTOCOMPLETE = /\b(current-password|new-password|cc-number|cc-csc|one-time-code)\b/;
+    function isSecret(field) {
+      return field.type === "password" || SECRET_AUTOCOMPLETE.test((field.autocomplete || "").toLowerCase());
+    }
+    function matchField(source) {
+      const key = args.string(source, "key", null);
+      if (key == null) throw fail("invalid_args", "match_field needs key");
+      const fields = [];
+      for (const form of extraction.forms(source).forms) for (const field of form.fields) fields.push(field);
+      const hits = smartFill.matchField(key.replace(/^@/, ""), fields);
+      return { key, field: hits.length ? Object.assign({ secret: isSecret(hits[0]) }, hits[0]) : null, candidates: hits.length };
+    }
     async function forms(source) {
       const values = source.values == null ? null : args.object(source.values, "values");
+      const secretsAllowed = args.list(source, "secrets_allowed") || [];
       const described = extraction.forms(source);
       if (!values) return described;
       const fields = [];
@@ -3291,9 +4295,13 @@
       const results = [];
       for (const key of Object.keys(values)) {
         const value = values[key];
-        const hits = smartFill.matchField(key, fields);
+        const hits = smartFill.matchField(key.replace(/^@/, ""), fields);
         if (!hits.length) {
           results.push({ key, status: "not_found" });
+          continue;
+        }
+        if (isSecret(hits[0]) && !secretsAllowed.includes(key)) {
+          results.push({ key, ref: hits[0].ref, status: "use_vault", message: "secret fields take a vault reference such as vault:example.com/password" });
           continue;
         }
         try {
@@ -3344,7 +4352,24 @@
       network: (source) => telemetry.readNetwork(source),
       dialogs: (source) => telemetry.dialogOp(source),
       forms,
+      match_field: matchField,
       highlight: (source) => highlight.show(source),
+      describe: (source) => inspect.describe(source),
+      search_text: (source) => inspect.searchText(source),
+      frames: () => inspect.frames(),
+      html: (source) => inspect.html(source),
+      page_info: () => inspect.pageInfo(),
+      origin: (source) => inspect.origin(source),
+      overlays: (source) => helpers.overlays(source),
+      annotate: (source) => helpers.annotate(source),
+      paste: (source) => helpers.paste(source),
+      auth_probe: () => helpers.authProbe(),
+      submit: (source) => helpers.submit(source),
+      form_errors: (source) => helpers.formErrors(source),
+      lists: (source) => helpers.lists(source),
+      perf: () => helpers.perf(),
+      a11y: (source) => helpers.a11y(source),
+      scroll_until: (source) => helpers.scrollUntil(source),
     };
   })();
 
@@ -3369,6 +4394,6 @@
   telemetry.install();
   return {
     run,
-    internals: { text, roles, names, states, snapshot, markdown, smartFill, telemetry, input, refs, dom, visibility, serialize },
+    internals: { text, roles, names, states, snapshot, markdown, smartFill, telemetry, input, refs, dom, visibility, serialize, targets },
   };
 })

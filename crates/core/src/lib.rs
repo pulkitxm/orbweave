@@ -1,8 +1,20 @@
+pub mod history;
 pub mod ids;
+pub mod lifecycle;
 pub mod settings;
+pub mod settings_agents;
+pub mod settings_browse;
+pub mod settings_env;
+pub mod settings_page;
+pub mod space_policy;
 pub mod state;
 pub mod store;
 
 pub use ids::{new_id, now_ms};
 pub use settings::*;
+pub use settings_agents::*;
+pub use settings_browse::*;
+pub use settings_env::*;
+pub use settings_page::*;
+pub use space_policy::*;
 pub use state::*;

@@ -6,6 +6,7 @@ pub mod crypto;
 mod dylib;
 pub mod fsx;
 pub mod hash;
+pub mod hmac;
 pub mod https;
 pub mod keychain;
 pub mod netcost;

@@ -32,7 +32,7 @@ $ orbweave settings set general.ask_where_to_save true</code></pre>
 <p>If a file with the same name already exists, orbweave adds a number rather than overwriting it.</p>
 
 <h2>Agent downloads</h2>
-<p>Files that agents download never land loose in your Downloads folder. Each agent task gets its own folder, by default <code>~/Downloads/orbweave-agents/&lt;agent&gt;/&lt;task&gt;/</code>, and the agent gets the file's path, size, type and SHA-256 hash back when the download finishes.</p>
+<p>Files that agents download never land loose in your Downloads folder. Each agent task gets its own folder, by default <code>~/Downloads/orbweave/&lt;agent&gt;/</code>, and the agent gets the file's path, size, type and SHA-256 hash back when the download finishes.</p>
 <ul>
 <li>An action that starts a download says so in its result, for example <code>download d3 started "report.csv"</code>, and <code>download_wait</code> returns when it completes.</li>
 <li>Executables and archives, and anything over 500 MB, need your approval before the agent can keep them.</li>
@@ -42,7 +42,7 @@ $ orbweave settings set general.ask_where_to_save true</code></pre>
 ok click @e12 native 38ms
 download d3 started "invoices-2026-12.csv"
 $ orbweave download wait --match "*.csv"
-d3 done ~/Downloads/orbweave-agents/claude-code-2/invoices/invoices-2026-12.csv 18 KB text/csv sha256:9f2c...</code></pre>
+d3 done ~/Downloads/orbweave/claude-code-2/invoices-2026-12.csv 18 KB text/csv sha256:9f2c...</code></pre>
 <p>See <a href="/docs/agents/recipes/">agent recipes</a> for complete examples.</p>
 
 <h2>History</h2>

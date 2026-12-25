@@ -39,6 +39,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSProcessInfo",
     "NSProgress",
     "NSRange",
+    "NSSet",
     "NSString",
     "NSURL",
     "NSURLError",
@@ -105,6 +106,7 @@ objc2-web-kit = { version = "0.3", default-features = false, features = [
     "WKUserScript",
     "WKWebView",
     "WKWebViewConfiguration",
+    "WKWebpagePreferences",
     "WKWebsiteDataRecord",
     "WKWebsiteDataStore",
     "WKWindowFeatures",
@@ -138,6 +140,11 @@ windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Diag
 [[test]]
 name = "macos_webview"
 path = "tests/macos_webview.rs"
+harness = false
+
+[[test]]
+name = "macos_hidden_window"
+path = "tests/macos_hidden_window.rs"
 harness = false
 
 [[test]]

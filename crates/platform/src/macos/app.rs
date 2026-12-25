@@ -67,12 +67,24 @@ impl App {
         }
     }
 
+    pub(crate) fn main_thread(&self) -> MainThreadMarker {
+        self.mtm
+    }
+
+    pub(crate) fn web_view(&self, id: WebViewId) -> Option<Retained<objc2_web_kit::WKWebView>> {
+        self.webviews.get(&id).map(|entry| entry.view.clone())
+    }
+
+    pub(crate) fn ns_window(&self, id: WindowId) -> Option<Retained<objc2_app_kit::NSWindow>> {
+        self.windows.get(&id).map(|parts| parts.window.clone())
+    }
+
     fn allocate(&mut self) -> u32 {
         self.next_id += 1;
         self.next_id
     }
 
-    fn data_store(&mut self, store: Store) -> Retained<WKWebsiteDataStore> {
+    pub(super) fn data_store(&mut self, store: Store) -> Retained<WKWebsiteDataStore> {
         let mtm = self.mtm;
         self.stores
             .entry(store)
@@ -86,12 +98,28 @@ impl App {
             .clone()
     }
 
+    pub(crate) fn entry(&self, id: WebViewId) -> Option<&WebViewEntry> {
+        self.webviews.get(&id)
+    }
+
+    pub(crate) fn website_data_store(&mut self, store: Store) -> Retained<WKWebsiteDataStore> {
+        self.data_store(store)
+    }
+
+    pub(crate) fn content_world(&self, world: World) -> Retained<WKContentWorld> {
+        self.worlds.world(self.mtm, world)
+    }
+
     fn parent_view(&self, parent: Parent) -> Option<Retained<NSView>> {
         let content: &Retained<FlippedView> = match parent {
             Parent::Window(id) => &self.windows.get(&id)?.content,
             Parent::Host(id) => &self.hosts.get(&id)?.content,
         };
         Some(Retained::into_super(content.clone()))
+    }
+
+    pub(crate) fn web_view_entry(&self, id: WebViewId) -> Option<&WebViewEntry> {
+        self.webviews.get(&id)
     }
 
     pub fn proxy(&self) -> Proxy {
@@ -137,6 +165,9 @@ impl App {
     }
 
     pub fn focus_window(&mut self, id: WindowId) {
+        if crate::hidden::is_hidden() {
+            return;
+        }
         if let Some(parts) = self.windows.get(&id) {
             NSApplication::sharedApplication(self.mtm).activate();
             parts.window.makeKeyAndOrderFront(None);
@@ -144,6 +175,9 @@ impl App {
     }
 
     pub fn set_fullscreen(&mut self, id: WindowId, on: bool) {
+        if crate::hidden::is_hidden() {
+            return;
+        }
         if let Some(parts) = self.windows.get(&id) {
             let fullscreen = parts.window.styleMask().contains(NSWindowStyleMask::FullScreen);
             if fullscreen != on {
@@ -201,6 +235,11 @@ impl App {
         });
         if !loaded && let Content::Url(url) = &options.content {
             runtime::emit(Event::LoadFailed { webview: id, url: url.clone(), error: "invalid URL".to_string() });
+        }
+        if let Some(state) = &options.session
+            && !session::restore(&entry.view, state)
+        {
+            webview::load_content(&entry.view, &options.content);
         }
         let needs_polling = !entry.chrome && !supports_audio_state(&entry.view);
         self.webviews.insert(id, entry);

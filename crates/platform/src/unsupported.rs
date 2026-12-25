@@ -1,3 +1,9 @@
+mod browse;
+mod data;
+mod env;
+mod page;
+mod surfaces;
+
 use std::path::Path;
 
 use crate::types::{

@@ -1,10 +1,10 @@
 title: HTTP API and event stream
 description: orbweave's local HTTP API for agents and scripts: endpoint.json discovery, bearer tokens, commands over HTTP and JSON-RPC, SSE and WebSocket events, the IPC socket.
-status: planned
+status: building
 ---
 <p>Everything the CLI and MCP server can do is also available over a local HTTP API, for your own programs, test runners and agents that prefer plain HTTP. It is the same command registry with the same schemas, plus an event stream so you can react to what happens in the browser instead of polling.</p>
 
-<div class="callout"><p>orbweave is in development. This documents the designed API; it does not run yet. The HTTP server, WebSocket and MCP code will be written in the project on top of the standard library, with no web framework.</p></div>
+<div class="callout"><p>orbweave is in development and has no release yet. The routes on this page run in development builds. The HTTP server, WebSocket and MCP code are written in the project on top of the standard library, with no web framework.</p></div>
 
 <h2>Endpoint discovery</h2>
 <p>When the browser starts, it writes its run files into the <code>run</code> folder of its data directory on every OS: <code>endpoint.json</code>, <code>token</code> and <code>instance.lock</code>, plus the IPC socket on macOS and Linux. Clients read them instead of guessing ports.</p>
@@ -13,7 +13,7 @@ status: planned
   "version": "0.1.0",
   "ipc_protocol": 1,
   "started_ms": 1766592000000,
-  "ipc": "/Users/ada/Library/Application Support/orbweave/run/ipc.sock",
+  "ipc": "/Users/ada/Library/Application Support/orbweave/run/orbweave.sock",
   "http": "http://127.0.0.1:53211",
   "mcp_url": "http://127.0.0.1:53211/mcp"
 }</code></pre>
@@ -90,7 +90,7 @@ $ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: applicatio
 <p><code>GET /api/v1/events</code> keeps a connection open and sends one SSE event per browser event. Filter with <code>types</code> and <code>tabs</code> query parameters.</p>
 <pre data-lang="sh" data-title="Terminal"><code>$ curl -sN -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/events?types=download_done,watcher_fired,approval_requested"
 event: download_done
-data: {"tab": "t7", "id": "d3", "path": "/Users/ada/Downloads/orbweave-agents/cli-1/invoices-2026-12.csv", "size": 18234}
+data: {"tab": "t7", "id": "d3", "path": "/Users/ada/Downloads/orbweave/cli-1/invoices-2026-12.csv", "size": 18234}
 
 event: watcher_fired
 data: {"watcher": "w2", "url": "https://status.example.com", "old": "Degraded", "new": "Operational"}</code></pre>
@@ -122,9 +122,10 @@ data: {"watcher": "w2", "url": "https://status.example.com", "old": "Degraded", 
   <thead><tr><th>Method</th><th>Purpose</th></tr></thead>
   <tbody>
     <tr><td>Any MCP method</td><td>The agent path, such as <code>tools/call</code></td></tr>
-    <tr><td><code>orbweave/hello</code></td><td>Version handshake: returns version, IPC protocol, process id and profile</td></tr>
-    <tr><td><code>orbweave/invoke</code></td><td>The CLI path: run a command by id with parameters, with progress notifications</td></tr>
-    <tr><td><code>orbweave/activate</code></td><td>A second launch hands its URLs to the running browser</td></tr>
+    <tr><td><code>orbweave/hello</code></td><td>The first line on a connection, a notification naming the client, the agent identity, the MCP profile and packs</td></tr>
+    <tr><td><code>orbweave/run</code></td><td>The CLI path: run a command by id with parameters; the result is <code>{"ok": ...}</code>, <code>{"error": ...}</code> or <code>{"usage": ...}</code></td></tr>
+    <tr><td><code>orbweave/open</code></td><td>A second launch hands its URLs to the running browser</td></tr>
+    <tr><td><code>orbweave/ping</code></td><td>Returns the process id and version</td></tr>
     <tr><td><code>notifications/cancelled</code></td><td>Cancel one request</td></tr>
   </tbody>
 </table>

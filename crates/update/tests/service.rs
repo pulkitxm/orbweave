@@ -145,6 +145,26 @@ fn check_download_stage_apply_and_roll_back() {
 }
 
 #[test]
+fn a_channel_with_nothing_published_is_up_to_date() {
+    let world = World::new("no-release");
+    let url = format!("{BASE}manifest/stable.json");
+    let body = br#"{"error":{"code":"no_release","message":"No release has been published on the stable channel yet.","param":"channel"}}"#;
+    world.transport.serve(&url, Served { status: 503, body: body.to_vec(), headers: vec![("Retry-After".into(), "3600".into())] });
+    let mut core = world.core();
+    let status = core.check(CheckKind::Manual);
+    assert_eq!(status.state, Phase::UpToDate, "{:?}", status.error);
+    assert_eq!(status.error, None);
+    assert_eq!(status.available, None);
+    assert_eq!(core.persisted.failures, 0);
+    world
+        .transport
+        .serve(&url, Served { status: 503, body: br#"{"error":{"code":"manifest_unavailable"}}"#.to_vec(), headers: Vec::new() });
+    let status = core.check(CheckKind::Manual);
+    assert_eq!(status.state, Phase::Error);
+    assert_eq!(status.error.map(|error| error.code), Some("http_status".to_string()));
+}
+
+#[test]
 fn a_not_modified_answer_reuses_the_stored_envelope() {
     let world = World::new("etag");
     let mut core = world.core();
@@ -350,6 +370,8 @@ fn the_updater_thread_answers_commands() {
     assert_eq!(checked["available"]["build"], 42);
     let ready = updater.call(Call::Download { wait: true }).unwrap();
     assert_eq!(ready["state"], "ready", "{ready}");
+    let again = updater.call(Call::Download { wait: true }).unwrap();
+    assert_eq!(again["state"], "ready", "{again}");
     let refused = updater.call(Call::Apply { force: false, relaunch: false, caller: Some("other".into()) }).unwrap_err();
     assert!(refused.contains("agent tasks"), "{refused}");
     let settings = updater.call(Call::SettingsSet { channel: None, automatic: Some(false) }).unwrap();

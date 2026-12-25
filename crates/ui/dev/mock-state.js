@@ -80,10 +80,11 @@
     const tabs = {};
     tabs[docs.id] = { id: docs.id, url: docs.url, title: docs.title, loading: false, progress: 1, can_go_back: true, can_go_forward: false };
     tabs[news.id] = { id: news.id, loading: true, progress: 0.55 };
+    tabs[shop.id] = { id: shop.id, owner: 'a_trip', loading: true };
     tabs[music.id] = { id: music.id, audible: true };
     tabs[video.id] = { id: video.id, audible: true, muted: true };
-    tabs[recipe.id] = { id: recipe.id, sleeping: true };
-    tabs[blog.id] = { id: blog.id, sleeping: true };
+    tabs[recipe.id] = { id: recipe.id, sleeping: true, state: 'asleep' };
+    tabs[blog.id] = { id: blog.id, sleeping: true, state: 'asleep' };
     tabs[paper.id] = { id: paper.id, sleeping: true };
     const favorites = ['mail', 'calendar', 'chat', 'music', 'maps', 'notes', 'shop', 'news'].map((site, i) => ({
       id: 'fav_' + site,
@@ -100,30 +101,33 @@
       favorites,
       tabs,
       agents: [
-        { id: 'a_trip', name: 'Trip planner', color: '#f08c00', status: 'Comparing fares' },
-        { id: 'a_research', name: 'Research agent', color: '#22a06b', status: '' },
+        { id: 'a_trip', name: 'Trip planner', tabs: [flights.id, shop.id], current: shop.id },
       ],
       prompts: opts.prompts
         ? [
-            { id: 'p_1', kind: 'approval', agent: 'a_trip', summary: 'Place an order for $412.80', detail: 'click "Place order" on shop.example.com/cart' },
-            { id: 'p_2', kind: 'permission', origin: 'https://maps.example.com', permission: 'location' },
+            { id: 'p1', tab: docs.id, kind: 'permission', origin: 'https://docs.example.com', message: 'camera', label: 'Camera' },
+            { id: 'p2', tab: docs.id, kind: 'confirm', origin: 'https://docs.example.com', message: 'Discard the draft you started?' },
           ]
         : [],
       downloads: [
-        { id: 1, name: 'orbweave-0.1.0-arm64.dmg', state: 'active', received: 31457280, total: 52428800 },
-        { id: 2, name: 'quarterly-report.pdf', state: 'done', received: 2411724, total: 2411724 },
-        { id: 3, name: 'dataset.zip', state: 'failed', error: 'Network error' },
+        { download: 'd1', name: 'orbweave-0.1.0-arm64.dmg', state: 'in_progress', received: 31457280, total: 52428800, started_ms: Date.now() - 60000 },
+        { download: 'd2', name: 'quarterly-report-for-the-board-final.pdf', state: 'done', received: 2411724, total: 2411724 },
+        { download: 'd3', name: 'dataset.zip', state: 'failed', error: 'Network error', received: 0 },
       ],
+      find: {},
+      archive: [
+        { entry: 'a1', title: 'Ten minute miso soup', url: SITES.recipe.url, space: 's_personal', archived_ms: Date.now() - 86400000 },
+        { entry: 'a2', title: 'Flights to Lisbon', url: SITES.flights.url, space: 's_trip', archived_ms: Date.now() - 4 * 86400000 },
+      ],
+      window: { id: 1, kind: 'main', active_tab: docs.id, shown: [docs.id], peek: null, peek_mode: 'panel', focused: true, fullscreen: false },
       settings: {
         general: { default_search: 'ddg', restore_session: true, new_tab_url: '', downloads_dir: null, ask_where_to_save: false },
         tabs: { sleep_enabled: true, sleep_after_minutes: 15, max_awake_tabs: 10, never_sleep_audible: true, never_sleep_pinned: false, archive_enabled: true, archive_after_hours: 12, archive_keep_days: 30, lazy_restore: true },
         appearance: {
-          mode: opts.dark ? 'dark' : opts.light ? 'light' : 'system',
           sidebar_side: opts.right ? 'right' : 'left',
-          sidebar_width: 264,
+          sidebar_width: 240,
           sidebar_hidden: !!opts.hidden,
           show_url_bar: true,
-          page_inset: 8,
           reduce_motion: false,
         },
         privacy: { https_upgrade: true, block_trackers: true, send_do_not_track: false, record_history: true, clear_history_on_exit: false },

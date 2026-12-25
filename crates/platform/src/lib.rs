@@ -16,11 +16,14 @@ mod keymap;
 mod launch;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod script;
+pub mod slices;
 mod types;
 #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 mod uuid;
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 mod vkeys;
+
+mod hidden;
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -42,6 +45,7 @@ use unsupported as backend;
 
 pub use backend::{App, Proxy, run, set_chrome_resolver};
 pub use chrome_url::{CHROME_HOST, CHROME_SCHEME, chrome_url};
+pub use hidden::{is_hidden, set_hidden};
 pub use types::{
     ChromeResolver, Content, Cookie, DialogKind, Event, HostId, Image, Key, Menu, MenuEntry, MenuItem, Modifiers, Parent, Rect, Reply,
     Shortcut, StandardItem, Store, UserScript, WebViewId, WebViewOptions, WindowId, WindowOptions, World,

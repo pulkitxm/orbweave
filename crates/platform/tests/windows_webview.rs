@@ -252,6 +252,7 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
             transparent: false,
             agent: true,
             user_agent: None,
+            session: None,
         }
     }
 
@@ -308,6 +309,7 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
             transparent: true,
             agent: false,
             user_agent: None,
+            session: None,
         });
         let page = app.create_webview(page_options(Parent::Host(host), Content::Url(data_url(PAGE_A))));
         with_state(|state| {

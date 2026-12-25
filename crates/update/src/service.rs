@@ -223,16 +223,17 @@ impl Core {
         self.next_check_ms = Some(schedule::after_success(now, &mut *self.random));
     }
 
-    fn manifest_bytes(&mut self, channel: Channel) -> Result<Fetch, FetchFailure> {
+    fn manifest_bytes(&mut self, channel: Channel) -> Result<Option<Fetch>, FetchFailure> {
         let memory = self.persisted.memory(channel);
         let stored = self.config.store.load_envelope(channel);
         let etag = if stored.is_some() { memory.etag.as_deref() } else { None };
         let ua = self.config.running.user_agent(channel);
         let now = self.now().secs();
         match download::fetch_manifest(&*self.transport, &self.config.base_url, channel, &ua, etag, now) {
-            Ok(Fetched::Body { bytes, etag }) => Ok((bytes, etag)),
+            Ok(Fetched::Body { bytes, etag }) => Ok(Some((bytes, etag))),
+            Ok(Fetched::NoRelease) => Ok(None),
             Ok(Fetched::NotModified) => match stored {
-                Some(bytes) => Ok((bytes, memory.etag.clone())),
+                Some(bytes) => Ok(Some((bytes, memory.etag.clone()))),
                 None => Err((ErrorInfo::new("http_status", "the server answered 304 without a stored manifest"), None)),
             },
             Err(e) => Err((e.error, e.retry_after)),
@@ -248,7 +249,13 @@ impl Core {
         self.persisted.last_checked_at = Some(now);
         let channel = self.persisted.settings.channel;
         let (bytes, etag) = match self.manifest_bytes(channel) {
-            Ok(fetched) => fetched,
+            Ok(Some(fetched)) => fetched,
+            Ok(None) => {
+                self.succeed();
+                let _ = self.machine.apply(Event::CheckFinished(CheckOutcome::UpToDate));
+                let _ = self.save();
+                return self.status();
+            }
             Err((error, retry_after)) => {
                 self.fail(error, retry_after, background);
                 return self.status();
@@ -325,6 +332,10 @@ impl Core {
             && self.machine.blocked.is_none()
             && self.machine.phase == Phase::Available
             && self.machine.can_download()
+    }
+
+    pub fn has_latest_staged(&self) -> bool {
+        self.machine.phase == Phase::Ready && !self.machine.can_download()
     }
 
     pub fn begin_download(&mut self) -> Result<Job, ErrorInfo> {
@@ -595,7 +606,7 @@ impl Worker {
     }
 
     fn start_download(&mut self) -> Result<(), ErrorInfo> {
-        if self.cancel.is_some() {
+        if self.cancel.is_some() || self.core.has_latest_staged() {
             return Ok(());
         }
         let job = self.core.begin_download()?;

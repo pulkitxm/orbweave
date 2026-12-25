@@ -134,13 +134,13 @@ pub(crate) fn build(build: Build<'_>) -> (WebViewEntry, bool) {
         view.setInspectable(cfg!(debug_assertions));
     }
     let observer = WebViewObserver::attach(mtm, build.id, &view);
-    if matches!(options.parent, Parent::Host(_)) {
+    if matches!(options.parent, Parent::Host(_)) || crate::hidden::is_hidden() {
         set_occlusion_detection(&view, false);
     }
     build.parent_view.addSubview(&view);
     let entry =
         WebViewEntry { view, parent: options.parent, controller, _navigation: navigation, _ui: ui, observer, chrome, audible: false };
-    let loaded = load_content(&entry.view, &options.content);
+    let loaded = options.session.is_some() || load_content(&entry.view, &options.content);
     (entry, loaded)
 }
 

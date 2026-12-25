@@ -19,6 +19,7 @@ pub struct Job {
     pub program: PathBuf,
     pub target: Target,
     pub schedule: Schedule,
+    pub data_dir: Option<PathBuf>,
 }
 
 impl Job {
@@ -28,11 +29,21 @@ impl Job {
         if !program.is_absolute() {
             return Err(Error::Schedule(format!("program path {} must be absolute", program.display())));
         }
-        Ok(Job { name: name.to_owned(), program, target, schedule })
+        Ok(Job { name: name.to_owned(), program, target, schedule, data_dir: None })
+    }
+
+    pub fn with_data_dir(mut self, data_dir: Option<PathBuf>) -> Self {
+        self.data_dir = data_dir;
+        self
     }
 
     pub fn arguments(&self) -> Vec<String> {
-        vec!["backup".into(), "run".into(), "--target".into(), self.target.to_string()]
+        let mut argv = Vec::new();
+        if let Some(dir) = &self.data_dir {
+            argv.extend(["--data-dir".to_owned(), dir.to_string_lossy().into_owned()]);
+        }
+        argv.extend(["backup".into(), "run".into(), "--target".into(), self.target.to_string(), "--schedule".into(), self.name.clone()]);
+        argv
     }
 
     pub fn command_line(&self) -> Vec<String> {
@@ -289,6 +300,7 @@ pub(crate) mod tests {
             program: PathBuf::from("/Applications/Orb Weave/orbweave"),
             target: Target::parse("folder:/backups/50% off").unwrap(),
             schedule: Schedule::parse(expr).unwrap(),
+            data_dir: None,
         }
     }
 
@@ -298,7 +310,21 @@ pub(crate) mod tests {
         assert!(Job::new("Nightly", "/bin/x", Target::Local, schedule.clone()).is_err());
         assert!(Job::new("a b", "/bin/x", Target::Local, schedule.clone()).is_err());
         assert!(Job::new("ok-1", "relative/x", Target::Local, schedule.clone()).is_err());
-        assert_eq!(job("@daily").arguments(), vec!["backup", "run", "--target", "folder:/backups/50% off"]);
+        assert_eq!(job("@daily").arguments(), vec!["backup", "run", "--target", "folder:/backups/50% off", "--schedule", "nightly"]);
+        let elsewhere = job("@daily").with_data_dir(Some(PathBuf::from("/srv/orbweave/instances/work")));
+        assert_eq!(
+            elsewhere.arguments(),
+            vec![
+                "--data-dir",
+                "/srv/orbweave/instances/work",
+                "backup",
+                "run",
+                "--target",
+                "folder:/backups/50% off",
+                "--schedule",
+                "nightly"
+            ]
+        );
     }
 
     #[test]

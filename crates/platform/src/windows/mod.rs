@@ -12,6 +12,16 @@ mod runtime;
 mod scheme;
 mod scripting;
 mod settle;
+#[path = "../unsupported/browse.rs"]
+mod slice_browse;
+#[path = "../unsupported/data.rs"]
+mod slice_data;
+#[path = "../unsupported/env.rs"]
+mod slice_env;
+#[path = "../unsupported/page.rs"]
+mod slice_page;
+#[path = "../unsupported/surfaces.rs"]
+mod slice_surfaces;
 mod strings;
 mod system;
 mod webview;
@@ -27,6 +37,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 pub use app::App;
+
+const UNSUPPORTED: &str = "unsupported_on_platform: this feature is not built for this platform yet";
 pub use dispatch::Proxy;
 pub use scheme::set_chrome_resolver;
 

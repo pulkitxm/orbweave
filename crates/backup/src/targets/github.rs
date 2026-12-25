@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 pub const GH: &str = "gh";
-const RELEASE_NOTES: &str = "orbweave backup bundle";
+const RELEASE_KIND: &str = "orbweave backup bundle";
+const SHA_LINE: &str = "sha256: ";
 const REPO_DESCRIPTION: &str = "orbweave browser backups";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,15 +24,41 @@ pub trait Runner {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SystemRunner;
 
+const EXTRA_DIRS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/home/linuxbrew/.linuxbrew/bin", "/snap/bin"];
+
+fn executable_names(program: &str) -> Vec<String> {
+    if cfg!(windows) { vec![format!("{program}.exe"), program.to_owned()] } else { vec![program.to_owned()] }
+}
+
+pub fn locate_in(program: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
+    dirs.iter().flat_map(|dir| executable_names(program).into_iter().map(move |name| dir.join(name))).find(|path| path.is_file())
+}
+
+pub fn locate(program: &str) -> Option<PathBuf> {
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|path| std::env::split_paths(&path).collect()).unwrap_or_default();
+    dirs.extend(EXTRA_DIRS.iter().map(PathBuf::from));
+    if cfg!(windows) {
+        dirs.extend(
+            ["ProgramFiles", "LOCALAPPDATA"].iter().filter_map(std::env::var_os).map(|base| PathBuf::from(base).join("GitHub CLI")),
+        );
+    }
+    locate_in(program, &dirs)
+}
+
 impl Runner for SystemRunner {
     fn run(&self, program: &str, args: &[String]) -> io::Result<CommandOutput> {
-        let output = Command::new(program).args(args).stdin(Stdio::null()).output()?;
+        let resolved = locate(program).unwrap_or_else(|| PathBuf::from(program));
+        let output = Command::new(resolved).args(args).stdin(Stdio::null()).output()?;
         Ok(CommandOutput {
             success: output.status.success(),
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
             stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
         })
     }
+}
+
+pub fn default_repo(login: &str) -> String {
+    format!("{login}/orbweave-backup")
 }
 
 pub fn validate_repo(repo: &str) -> Result<()> {
@@ -45,6 +72,19 @@ pub fn validate_repo(repo: &str) -> Result<()> {
 
 fn tag_of(name: &str) -> &str {
     name.strip_suffix(&format!(".{EXTENSION}")).unwrap_or(name)
+}
+
+pub fn release_notes(name: &str, size: u64, sha256: &str) -> String {
+    let time = tag_of(name).strip_prefix("orbweave-").unwrap_or(tag_of(name));
+    format!("time: {time}\nkind: {RELEASE_KIND}\nsize: {size} bytes\n{SHA_LINE}{sha256}\n")
+}
+
+pub fn notes_sha256(notes: &str) -> Option<String> {
+    notes
+        .lines()
+        .find_map(|line| line.trim().strip_prefix(SHA_LINE))
+        .map(|hex| hex.trim().to_ascii_lowercase())
+        .filter(|hex| hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 fn looks_logged_out(stderr: &str) -> bool {
@@ -95,6 +135,36 @@ impl<R: Runner> GitHub<R> {
         Ok(())
     }
 
+    pub fn login(&self) -> Result<String> {
+        let login = self.gh(&["api", "user", "--jq", ".login"])?.trim().to_owned();
+        if login.is_empty() {
+            return Err(Error::Gh("gh api user returned no login".into()));
+        }
+        Ok(login)
+    }
+
+    pub fn ensure_private(&self) -> Result<()> {
+        let view = self.raw(&["repo", "view", &self.repo, "--json", "visibility", "--jq", ".visibility"])?;
+        if !view.success {
+            let lower = view.stderr.to_ascii_lowercase();
+            if looks_logged_out(&lower) {
+                return Err(Error::GhNotLoggedIn(view.stderr.trim().to_owned()));
+            }
+            if lower.contains("could not resolve") || lower.contains("not found") {
+                return Ok(());
+            }
+            return Err(Error::Gh(format!("could not look up {}: {}", self.repo, view.stderr.trim())));
+        }
+        match view.stdout.trim().to_ascii_lowercase().as_str() {
+            "private" => Ok(()),
+            other => Err(Error::Target(format!(
+                "refusing to upload: repository {} is {}",
+                self.repo,
+                if other.is_empty() { "not private" } else { other }
+            ))),
+        }
+    }
+
     pub fn ensure_repo(&self) -> Result<bool> {
         let view = self.raw(&["repo", "view", &self.repo, "--json", "name"])?;
         if view.success {
@@ -120,10 +190,15 @@ impl<R: Runner> Destination for GitHub<R> {
     fn upload(&self, bundle: &Path) -> Result<String> {
         let name = bundle.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         check_bundle_name(&name)?;
-        self.ensure_repo()?;
+        if !self.ensure_repo()? {
+            self.ensure_private()?;
+        }
+        let size = std::fs::metadata(bundle)?.len();
+        let sha256 = orbweave_sys::hash::hex(&orbweave_sys::hash::sha256_file(bundle)?);
+        let notes = release_notes(&name, size, &sha256);
         let tag = tag_of(&name);
         let path = bundle.to_string_lossy();
-        self.gh(&["release", "create", tag, &path, "--repo", &self.repo, "--title", tag, "--notes", RELEASE_NOTES])?;
+        self.gh(&["release", "create", tag, &path, "--repo", &self.repo, "--title", tag, "--notes", &notes])?;
         Ok(name)
     }
 
@@ -145,12 +220,24 @@ impl<R: Runner> Destination for GitHub<R> {
 
     fn download(&self, name: &str, into_dir: &Path) -> Result<PathBuf> {
         check_bundle_name(name)?;
+        let tag = tag_of(name);
+        let view = self.gh(&["release", "view", tag, "--repo", &self.repo, "--json", "body"])?;
+        let body = serde_json::from_str::<serde_json::Value>(view.trim())
+            .ok()
+            .and_then(|value| value.get("body").and_then(serde_json::Value::as_str).map(str::to_owned))
+            .ok_or_else(|| Error::Gh(format!("unexpected release view output for {tag}")))?;
+        let expected = notes_sha256(&body).ok_or_else(|| Error::Gh(format!("release {tag} has no SHA-256 in its notes")))?;
         std::fs::create_dir_all(into_dir)?;
         let dir = into_dir.to_string_lossy();
-        self.gh(&["release", "download", tag_of(name), "--repo", &self.repo, "--dir", &dir, "--pattern", name, "--clobber"])?;
+        self.gh(&["release", "download", tag, "--repo", &self.repo, "--dir", &dir, "--pattern", name, "--clobber"])?;
         let path = into_dir.join(name);
         if !path.is_file() {
-            return Err(Error::Gh(format!("release {} has no asset named {name}", tag_of(name))));
+            return Err(Error::Gh(format!("release {tag} has no asset named {name}")));
+        }
+        let actual = orbweave_sys::hash::hex(&orbweave_sys::hash::sha256_file(&path)?);
+        if actual != expected {
+            let _ = std::fs::remove_file(&path);
+            return Err(Error::Gh(format!("{name} does not match the SHA-256 in its release notes")));
         }
         Ok(path)
     }
@@ -200,6 +287,36 @@ mod tests {
     }
 
     #[test]
+    fn private_repos_are_required() {
+        let fake = Fake::default().reply(&["repo", "view"], true, "PUBLIC\n", "");
+        let err = GitHub::new("me/b", &fake).unwrap().ensure_private().unwrap_err();
+        assert!(err.to_string().contains("refusing to upload"), "{err}");
+        let fake = Fake::default().reply(&["repo", "view"], true, "PRIVATE\n", "");
+        assert!(GitHub::new("me/b", &fake).unwrap().ensure_private().is_ok());
+        let fake = Fake::default().reply(&["repo", "view"], false, "", "GraphQL: Could not resolve to a Repository");
+        assert!(GitHub::new("me/b", &fake).unwrap().ensure_private().is_ok());
+    }
+
+    #[test]
+    fn the_login_names_the_default_repository() {
+        let fake = Fake::default().reply(&["api", "user"], true, "ada\n", "");
+        let login = GitHub::new("x/y", &fake).unwrap().login().unwrap();
+        assert_eq!(default_repo(&login), "ada/orbweave-backup");
+        assert!(validate_repo(&default_repo(&login)).is_ok());
+    }
+
+    #[test]
+    fn programs_are_found_in_the_given_folders() {
+        let dir = std::env::temp_dir().join(format!("ow-locate-gh-{}", orbweave_sys::random_u64()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let name = if cfg!(windows) { "gh.exe" } else { "gh" };
+        assert_eq!(locate_in("gh", std::slice::from_ref(&dir)), None);
+        std::fs::write(dir.join(name), b"").unwrap();
+        assert_eq!(locate_in("gh", std::slice::from_ref(&dir)), Some(dir.join(name)));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn missing_gh_and_logged_out_are_reported() {
         let fake = Fake::default().missing();
         assert!(matches!(GitHub::new("me/b", &fake).unwrap().check(), Err(Error::GhMissing)));
@@ -213,14 +330,30 @@ mod tests {
         let fake = Fake::default().reply(&["repo", "view"], false, "", "GraphQL: Could not resolve to a Repository with the name 'me/b'.");
         let gh = GitHub::new("me/b", &fake).unwrap();
         let name = bundle_file_name(1_798_118_130_042);
-        let path = std::env::temp_dir().join(&name);
+        let dir = std::env::temp_dir().join(format!("ow-gh-up-{}", orbweave_sys::random_u64()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(&name);
+        std::fs::write(&path, b"sealed bytes").unwrap();
         assert_eq!(gh.upload(&path).unwrap(), name);
+        std::fs::remove_dir_all(&dir).unwrap();
         let calls = fake.calls.borrow();
         assert_eq!(calls[1], ["repo", "create", "me/b", "--private", "--add-readme", "--description", REPO_DESCRIPTION]);
         let tag = "orbweave-20261224T131530.042Z";
         assert_eq!(calls[2][..3], ["release", "create", tag]);
         assert_eq!(calls[2][3], path.to_string_lossy());
         assert!(calls[2].windows(2).any(|w| w == ["--repo", "me/b"]));
+        let notes = calls[2].windows(2).find(|w| w[0] == "--notes").map(|w| w[1].clone()).expect("notes");
+        let sha = orbweave_sys::hash::hex(&orbweave_sys::hash::sha256(b"sealed bytes"));
+        assert_eq!(notes, format!("time: 20261224T131530.042Z\nkind: orbweave backup bundle\nsize: 12 bytes\nsha256: {sha}\n"));
+        assert_eq!(notes_sha256(&notes), Some(sha));
+    }
+
+    #[test]
+    fn notes_without_a_valid_sha_are_rejected() {
+        assert_eq!(notes_sha256("orbweave backup bundle"), None);
+        assert_eq!(notes_sha256("sha256: abc"), None);
+        let sha = "AB".repeat(32);
+        assert_eq!(notes_sha256(&format!("size: 1 bytes\r\n  sha256: {sha}  \r\n")), Some(sha.to_ascii_lowercase()));
     }
 
     #[test]
@@ -233,7 +366,7 @@ mod tests {
 
     #[test]
     fn list_prune_and_remove() {
-        let tags: Vec<String> = (1..=4).map(|d| tag_of(&bundle_file_name(d * 86_400_000)).to_owned()).collect();
+        let tags: Vec<String> = (1..=4).map(|d| tag_of(&bundle_file_name(d * 3_600_000)).to_owned()).collect();
         let json = serde_json::to_string(
             &tags.iter().map(|t| serde_json::json!({ "tagName": t })).chain([serde_json::json!({ "tagName": "v1.0" })]).collect::<Vec<_>>(),
         )
@@ -247,16 +380,36 @@ mod tests {
         assert_eq!(calls.len(), 3);
     }
 
+    fn viewed(sha: &str) -> String {
+        serde_json::json!({ "body": release_notes("x", 1, sha) }).to_string()
+    }
+
     #[test]
-    fn download_checks_the_asset_arrived() {
-        let fake = Fake::default();
-        let gh = GitHub::new("me/b", &fake).unwrap();
-        let dir = std::env::temp_dir().join(format!("ow-gh-{}", orbweave_sys::random_u64()));
+    fn download_checks_the_asset_arrived_and_matches_its_sha() {
         let name = bundle_file_name(86_400_000);
+        let good = orbweave_sys::hash::hex(&orbweave_sys::hash::sha256(b"x"));
+        let dir = std::env::temp_dir().join(format!("ow-gh-{}", orbweave_sys::random_u64()));
+        let fake = Fake::default().reply(&["release", "view"], true, &viewed(&good), "");
+        let gh = GitHub::new("me/b", &fake).unwrap();
         assert!(matches!(gh.download(&name, &dir), Err(Error::Gh(_))));
+
         std::fs::write(dir.join(&name), b"x").unwrap();
+        let fake = Fake::default().reply(&["release", "view"], true, &viewed(&good), "");
+        let gh = GitHub::new("me/b", &fake).unwrap();
         assert_eq!(gh.download(&name, &dir).unwrap(), dir.join(&name));
-        assert!(fake.calls.borrow()[0].windows(2).any(|w| w == ["--pattern", name.as_str()]));
+        assert_eq!(fake.calls.borrow()[0][..2], ["release", "view"]);
+        assert!(fake.calls.borrow()[1].windows(2).any(|w| w == ["--pattern", name.as_str()]));
+
+        let fake = Fake::default().reply(&["release", "view"], true, &viewed(&"0".repeat(64)), "");
+        let gh = GitHub::new("me/b", &fake).unwrap();
+        let err = gh.download(&name, &dir).unwrap_err();
+        assert!(err.to_string().contains("SHA-256"), "{err}");
+        assert!(!dir.join(&name).exists(), "a mismatched download is removed");
+
+        std::fs::write(dir.join(&name), b"x").unwrap();
+        let fake = Fake::default().reply(&["release", "view"], true, r#"{"body":"orbweave backup bundle"}"#, "");
+        let gh = GitHub::new("me/b", &fake).unwrap();
+        assert!(gh.download(&name, &dir).unwrap_err().to_string().contains("no SHA-256"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

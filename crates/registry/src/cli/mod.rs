@@ -11,13 +11,34 @@ use crate::command::CommandSpec;
 use crate::registry::Registry;
 use crate::text::edit_distance;
 
-pub use args::{JSON_ARGS_FLAG, coerce};
+pub use args::{JSON_ARGS_FLAG, PARAMS_FLAG, coerce};
 pub use complete::{COMPLETE_COMMAND, COMPLETIONS_COMMAND, Shell, complete, script};
 pub use words::split_words;
 
 pub const HELP_COMMAND: &str = "help";
 
 pub const RESERVED_WORDS: &[&str] = &[HELP_COMMAND, COMPLETIONS_COMMAND, COMPLETE_COMMAND, "mcp", "open", "version"];
+
+pub const ALIASES: &[(&str, &[&str])] = &[
+    ("open", &["tab", "open"]),
+    ("snap", &["snapshot"]),
+    ("close", &["tab", "close"]),
+    ("tabs", &["tabs", "list"]),
+    ("ask", &["ask", "human"]),
+    ("events", &["events", "read"]),
+];
+
+pub fn expand_alias<S: AsRef<str>>(registry: &Registry, words: &[S]) -> Option<Vec<String>> {
+    let first = words.first()?.as_ref();
+    let (_, path) = ALIASES.iter().find(|(alias, _)| *alias == first)?;
+    if registry.by_cli_path(words).is_some() {
+        return None;
+    }
+    registry.by_cli_path(path).filter(|spec| spec.cli == *path)?;
+    let mut expanded: Vec<String> = path.iter().map(|word| (*word).to_owned()).collect();
+    expanded.extend(words[1..].iter().map(|word| word.as_ref().to_owned()));
+    Some(expanded)
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Invocation {
@@ -54,8 +75,15 @@ impl fmt::Display for UsageError {
 impl std::error::Error for UsageError {}
 
 pub fn parse<S: AsRef<str>>(registry: &Registry, argv: &[S]) -> Result<Invocation, UsageError> {
-    let words: Vec<&str> = argv.iter().map(AsRef::as_ref).collect();
+    let expanded = expand_alias(registry, argv);
+    let words: Vec<&str> = match &expanded {
+        Some(expanded) => expanded.iter().map(String::as_str).collect(),
+        None => argv.iter().map(AsRef::as_ref).collect(),
+    };
     let program = registry.program();
+    if words.first() == Some(&HELP_COMMAND) {
+        return help_topic(registry, &words[1..]);
+    }
     if let Some(spec) = registry.by_cli_path(&words) {
         let rest = &words[spec.cli.len()..];
         if args::wants_help(rest) {
@@ -66,7 +94,6 @@ pub fn parse<S: AsRef<str>>(registry: &Registry, argv: &[S]) -> Result<Invocatio
     }
     match words.first().copied() {
         None | Some("-h" | "--help") => Ok(Invocation::Print(help::root(registry))),
-        Some(HELP_COMMAND) => help_topic(registry, &words[1..]),
         Some(COMPLETE_COMMAND) => Ok(Invocation::Print(complete_request(registry, &words[1..]))),
         Some(COMPLETIONS_COMMAND) => completions_script(program, &words[1..]),
         Some(_) => path_help(registry, &words),
@@ -240,6 +267,25 @@ mod tests {
     fn usage_errors_point_at_help() {
         let error = failed(&["tab", "screenshot"]);
         assert_eq!(error.to_string(), "<tab-id> is required\nRun 'orbweave tab screenshot --help' for usage.");
+    }
+
+    #[test]
+    fn aliases_expand_to_their_commands() {
+        let invocation = parse(&sample(), &["open", "https://a.test"]).unwrap();
+        assert!(matches!(invocation, Invocation::Run { id: "tab.open", .. }), "{invocation:?}");
+        assert_eq!(expand_alias(&sample(), &["snap"]), None);
+        assert_eq!(expand_alias(&sample(), &["tab", "open"]), None);
+    }
+
+    #[test]
+    fn the_help_word_always_prints_help_even_with_a_help_command() {
+        let mut registry = sample();
+        let mut spec = registry.get("space.list").unwrap().clone();
+        spec.id = "help";
+        spec.cli = &["help"];
+        registry.add(spec).unwrap();
+        assert!(matches!(parse(&registry, &["help"]).unwrap(), Invocation::Print(_)));
+        assert!(matches!(parse(&registry, &["help", "tab", "open"]).unwrap(), Invocation::Print(_)));
     }
 
     #[test]
