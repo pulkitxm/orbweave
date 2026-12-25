@@ -611,17 +611,18 @@ mod tests {
     #[test]
     fn every_browser_gets_a_profile_inside_the_work_directory() {
         let profile = Path::new("/work/p1");
+        let inside = |name: &str| profile.join(name).display().to_string();
         let urls = ["http://127.0.0.1:9/a".to_string()];
         for browser in [Browser::Chromium, Browser::Chrome, Browser::Brave, Browser::Firefox, Browser::Epiphany] {
             let launched = launch_args(browser, profile, &urls);
-            assert!(launched.iter().any(|arg| arg.ends_with("/work/p1/browser")), "{launched:?}");
+            assert!(launched.iter().any(|arg| arg.ends_with(&inside("browser"))), "{launched:?}");
             assert_eq!(launched.last(), urls.last());
             if browser.tab_handoff().is_ok() {
                 let handed = handoff_args(browser, profile, &urls[0]);
-                assert!(handed.iter().any(|arg| arg.ends_with("/work/p1/browser")), "{handed:?}");
+                assert!(handed.iter().any(|arg| arg.ends_with(&inside("browser"))), "{handed:?}");
             }
         }
-        assert_eq!(launch_args(Browser::Orbweave, profile, &urls), ["--bench-log", "/work/p1/bench.jsonl", &urls[0]]);
+        assert_eq!(launch_args(Browser::Orbweave, profile, &urls), ["--bench-log", &inside("bench.jsonl"), &urls[0]]);
     }
 
     #[test]
@@ -629,7 +630,7 @@ mod tests {
         let env = home_env(Path::new("/work/p1"), |key| (key == "HOME").then(|| "/home/someone".to_string()));
         let get = |key: &str| env.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str());
         for key in ["HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"] {
-            assert!(get(key).is_some_and(|value| value.starts_with("/work/p1/")), "{key}");
+            assert!(get(key).is_some_and(|value| Path::new(value).starts_with("/work/p1")), "{key}");
         }
         assert_eq!(get("XAUTHORITY"), Some("/home/someone/.Xauthority"));
         let env = home_env(Path::new("/work/p1"), |key| Some(format!("set {key}")));
