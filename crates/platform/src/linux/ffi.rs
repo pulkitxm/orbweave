@@ -497,6 +497,25 @@ api! {
     fn webkit_download_get_received_data_length(download: Ptr) -> u64;
     fn webkit_download_get_web_view(download: Ptr) -> Ptr;
     fn webkit_download_cancel(download: Ptr);
+
+    fn g_menu_new() -> Ptr;
+    fn g_menu_append(menu: Ptr, label: *const c_char, action: *const c_char);
+    fn g_menu_append_section(menu: Ptr, label: *const c_char, section: Ptr);
+    fn g_menu_append_submenu(menu: Ptr, label: *const c_char, submenu: Ptr);
+    fn g_simple_action_new(name: *const c_char, parameter: Ptr) -> Ptr;
+    fn g_simple_action_set_enabled(action: Ptr, enabled: c_int);
+    fn g_simple_action_group_new() -> Ptr;
+    fn g_action_map_add_action(map: Ptr, action: Ptr);
+    fn gtk_widget_insert_action_group(widget: Ptr, name: *const c_char, group: Ptr);
+    fn gtk_widget_get_mapped(widget: Ptr) -> c_int;
+    fn gtk_widget_get_native(widget: Ptr) -> Ptr;
+    fn gtk_widget_set_halign(widget: Ptr, align: c_int);
+    fn gtk_widget_compute_point(widget: Ptr, target: Ptr, point: *const GraphenePoint, out: *mut GraphenePoint) -> c_int;
+    fn gtk_native_get_surface_transform(native: Ptr, x: *mut c_double, y: *mut c_double);
+    fn gtk_popover_menu_new_from_model_full(model: Ptr, flags: c_int) -> Ptr;
+    fn gtk_popover_set_has_arrow(popover: Ptr, arrow: c_int);
+    fn gtk_popover_set_pointing_to(popover: Ptr, rectangle: *const GdkRectangle);
+    fn gtk_popover_popup(popover: Ptr);
 }
 
 pub(crate) fn cstring(text: &str) -> CString {
@@ -561,4 +580,11 @@ pub(crate) fn bytes_vec(bytes: Ptr) -> Vec<u8> {
 
 pub(crate) fn instance_is(instance: Ptr, kind: GType) -> bool {
     !instance.is_null() && unsafe { g_type_check_instance_is_a(instance, kind) } != FALSE
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct GraphenePoint {
+    pub x: f32,
+    pub y: f32,
 }

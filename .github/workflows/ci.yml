@@ -84,15 +84,40 @@ jobs:
       - name: test under xvfb
         if: runner.os == 'Linux'
         run: dbus-run-session -- xvfb-run -a -s "-screen 0 1920x1080x24" cargo test --workspace
-      - name: platform tests under wayland
+      - name: platform and app tests under wayland
         if: runner.os == 'Linux'
-        timeout-minutes: 15
+        timeout-minutes: 30
         run: |
           export XDG_RUNTIME_DIR="$RUNNER_TEMP/wayland"
           mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
           weston --backend=headless --renderer=pixman --socket=wayland-ci --width=1920 --height=1080 --idle-time=0 &
           for attempt in $(seq 1 100); do [ -S "$XDG_RUNTIME_DIR/wayland-ci" ] && break; sleep 0.1; done
-          WAYLAND_DISPLAY=wayland-ci GDK_BACKEND=wayland dbus-run-session -- cargo test --package orbweave-platform --test linux_webview --test linux_hidden_host
+          export WAYLAND_DISPLAY=wayland-ci GDK_BACKEND=wayland
+          unset DISPLAY
+          dbus-run-session -- cargo test --package orbweave-platform --test linux_webview --test linux_hidden_host
+          dbus-run-session -- cargo test --package orbweave --test 'e2e_*'
+
+  container:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y libglib2.0-dev pkg-config jq
+      - uses: Swatinem/rust-cache@v2
+      - name: build
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+        run: cargo build --release --locked --package orbweave
+      - name: image
+        run: |
+          mkdir -p context/linux-amd64
+          cp target/release/orbweave context/linux-amd64/orbweave
+          cp packaging/docker/vnc.sh context/vnc.sh
+          docker build --target latest --build-arg TARGETARCH=amd64 --file packaging/docker/Dockerfile --tag orbweave:ci context
+      - name: headless end to end in the container
+        timeout-minutes: 10
+        run: sh packaging/test/container-e2e.sh orbweave:ci
 
   msrv:
     runs-on: ubuntu-24.04

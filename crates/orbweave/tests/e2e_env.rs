@@ -1,4 +1,4 @@
-#![cfg(target_os = "macos")]
+#![cfg(any(target_os = "macos", target_os = "linux"))]
 
 mod env;
 mod support;
@@ -48,6 +48,7 @@ fn the_env_slice_is_part_of_the_catalogue() {
 }
 
 #[test]
+#[cfg_attr(target_os = "linux", ignore = "document responses are not reported on Linux yet")]
 fn the_network_log_discovers_apis_fetches_mocks_and_exports() {
     let fixture = Fixture::start();
     let env = Env::launch();
@@ -138,6 +139,7 @@ fn the_network_log_discovers_apis_fetches_mocks_and_exports() {
 }
 
 #[test]
+#[cfg_attr(target_os = "linux", ignore = "color scheme emulation is not built for Linux yet")]
 fn blocking_rules_and_emulation_change_what_the_page_sees() {
     let fixture = Fixture::start();
     let env = Env::launch();
@@ -192,6 +194,7 @@ fn blocking_rules_and_emulation_change_what_the_page_sees() {
 }
 
 #[test]
+#[cfg_attr(target_os = "linux", ignore = "agent download folders are not built for Linux yet")]
 fn downloads_land_in_the_agent_folder_and_risky_files_are_held() {
     let fixture = Fixture::start();
     let env = Env::launch();
@@ -238,6 +241,7 @@ fn downloads_land_in_the_agent_folder_and_risky_files_are_held() {
 }
 
 #[test]
+#[cfg_attr(target_os = "linux", ignore = "deleting single cookies is not built for Linux yet")]
 fn cookies_storage_sessions_and_indexeddb_round_trip() {
     let fixture = Fixture::start();
     let env = Env::launch();
@@ -344,6 +348,7 @@ fn signup_steps() -> Value {
 }
 
 #[test]
+#[cfg_attr(target_os = "linux", ignore = "recording is not built for Linux yet")]
 fn recordings_write_video_gif_and_traces() {
     let fixture = Fixture::start();
     let env = Env::launch();

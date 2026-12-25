@@ -133,6 +133,18 @@ pub fn command(data_dir: &Path) -> Command {
     command
 }
 
+pub fn terminal(args: &[&str]) -> Command {
+    let mut command = Command::new("script");
+    if cfg!(target_os = "linux") {
+        let line: Vec<String> =
+            std::iter::once(BINARY).chain(args.iter().copied()).map(|word| format!("'{}'", word.replace('\'', "'\\''"))).collect();
+        command.args(["-q", "-e", "-c", &line.join(" "), "/dev/null"]);
+    } else {
+        command.args(["-q", "/dev/null", BINARY]).args(args);
+    }
+    command
+}
+
 impl Browser {
     pub fn launch() -> Browser {
         Browser::launch_with(&[])

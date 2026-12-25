@@ -1,0 +1,73 @@
+use std::ffi::{CStr, c_char, c_int};
+use std::sync::OnceLock;
+
+use super::ffi::{AsyncReady, GError, Ptr};
+
+const RTLD_NOW: c_int = 2;
+const LIBRARIES: [&CStr; 2] = [c"libwebkitgtk-6.0.so.4", c"libwebkitgtk-6.0.so"];
+
+#[cfg_attr(target_env = "gnu", link(name = "dl"))]
+unsafe extern "C" {
+    fn dlopen(filename: *const c_char, flags: c_int) -> Ptr;
+    fn dlsym(handle: Ptr, symbol: *const c_char) -> Ptr;
+}
+
+fn symbol(name: &'static str) -> Ptr {
+    let library = LIBRARIES.iter().map(|library| unsafe { dlopen(library.as_ptr(), RTLD_NOW) }).find(|handle| !handle.is_null());
+    let pointer = library.map_or(std::ptr::null_mut(), |handle| unsafe { dlsym(handle, name.as_ptr().cast()) });
+    if pointer.is_null() {
+        eprintln!("orbweave-platform: the installed WebKitGTK has no symbol {}", name.trim_end_matches('\0'));
+        std::process::abort()
+    }
+    pointer
+}
+
+macro_rules! api {
+    ($(fn $name:ident($($arg:ident: $kind:ty),* $(,)?) $(-> $ret:ty)?;)*) => {
+        $(
+            pub(crate) unsafe fn $name($($arg: $kind),*) $(-> $ret)? {
+                type Function = unsafe extern "C" fn($($kind),*) $(-> $ret)?;
+                static FUNCTION: OnceLock<Function> = OnceLock::new();
+                let function = FUNCTION
+                    .get_or_init(|| unsafe { std::mem::transmute::<Ptr, Function>(symbol(concat!(stringify!($name), "\0"))) });
+                unsafe { function($($arg),*) }
+            }
+        )*
+    };
+}
+
+api! {
+    fn g_strfreev(strings: *mut *mut c_char);
+    fn webkit_user_content_filter_store_new(path: *const c_char) -> Ptr;
+    fn webkit_user_content_filter_store_load(
+        store: Ptr,
+        id: *const c_char,
+        cancellable: Ptr,
+        callback: Option<AsyncReady>,
+        data: Ptr,
+    );
+    fn webkit_user_content_filter_store_load_finish(store: Ptr, result: Ptr, error: *mut *mut GError) -> Ptr;
+    fn webkit_user_content_filter_store_save(
+        store: Ptr,
+        id: *const c_char,
+        source: Ptr,
+        cancellable: Ptr,
+        callback: Option<AsyncReady>,
+        data: Ptr,
+    );
+    fn webkit_user_content_filter_store_save_finish(store: Ptr, result: Ptr, error: *mut *mut GError) -> Ptr;
+    fn webkit_user_content_filter_store_remove(
+        store: Ptr,
+        id: *const c_char,
+        cancellable: Ptr,
+        callback: Option<AsyncReady>,
+        data: Ptr,
+    );
+    fn webkit_user_content_filter_store_fetch_identifiers(store: Ptr, cancellable: Ptr, callback: Option<AsyncReady>, data: Ptr);
+    fn webkit_user_content_filter_store_fetch_identifiers_finish(store: Ptr, result: Ptr) -> *mut *mut c_char;
+    fn webkit_user_content_filter_unref(filter: Ptr);
+    fn webkit_user_content_manager_add_filter(manager: Ptr, filter: Ptr);
+    fn webkit_user_content_manager_remove_filter_by_id(manager: Ptr, id: *const c_char);
+    fn webkit_user_content_manager_remove_all_filters(manager: Ptr);
+    fn webkit_network_session_set_itp_enabled(session: Ptr, enabled: c_int);
+}

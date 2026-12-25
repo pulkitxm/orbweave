@@ -208,7 +208,7 @@ if (detail === 1 && button === 0) {{ const focusable = target.closest(\"input,te
 pointer(\"pointerup\", 0, detail); mouse(\"mouseup\", 0, detail); \
 if (button === 0) mouse(\"click\", 0, detail); else if (button === 1) mouse(\"auxclick\", 0, detail); }} \
 if (button === 0 && count >= 2) mouse(\"dblclick\", 0, 2); \
-if (button === 2) mouse(\"contextmenu\", 0, 1); }})(); void 0;"
+if (button === 2) {{ window.__orbweaveInput = true; try {{ mouse(\"contextmenu\", 0, 1); }} finally {{ window.__orbweaveInput = false; }} }} }})(); void 0;"
     )
 }
 

@@ -158,6 +158,7 @@ fn stale(dir: &Path, lists: &[FilterList], hours: u32) -> bool {
 const GLOBAL_PRIVACY_CONTROL: &str = "(() => { try { Object.defineProperty(Navigator.prototype, \"globalPrivacyControl\", { get() { return true; }, configurable: true, enumerable: true }); } catch (_) {} })();";
 
 const FARBLE: &str = include_str!("js/farble.js");
+const LINKS: &str = include_str!("js/links.js");
 
 fn session_key() -> u64 {
     static KEY: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
@@ -172,6 +173,10 @@ pub fn page_scripts(settings: &Settings) -> Vec<UserScript> {
     }
     if settings.privacy.global_privacy_control {
         scripts.push(UserScript { source: GLOBAL_PRIVACY_CONTROL.into(), world: World::Page, all_frames: true });
+    }
+    if cfg!(target_os = "linux") && settings.privacy.clean_links {
+        let config = json!({ "names": orbweave_platform::TRACKING_PARAMETERS, "prefixes": orbweave_platform::TRACKING_PREFIXES });
+        scripts.push(UserScript { source: super::js::installer(LINKS, &config), world: World::Agent, all_frames: true });
     }
     scripts
 }
@@ -327,7 +332,7 @@ fn status_value(browser: &Browser, site: Option<String>) -> Value {
     json!({
         "enabled": browser.settings.privacy.block_trackers,
         "ready": ready(browser),
-        "supported": cfg!(target_os = "macos"),
+        "supported": cfg!(any(target_os = "macos", target_os = "linux")),
         "updating": browser.env.shields.updating,
         "cosmetic": browser.settings.privacy.cosmetic_filtering,
         "lists": lists,

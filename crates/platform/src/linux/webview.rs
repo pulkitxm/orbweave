@@ -2,7 +2,7 @@ use std::ffi::{CString, c_char, c_int};
 
 use super::capture;
 use super::ffi::{
-    GValue, GdkRgba, Ptr, cstring, disconnect_data, g_object_new_with_properties, g_object_ref, g_object_ref_sink, g_object_unref,
+    GValue, GdkRgba, Ptr, TRUE, cstring, disconnect_data, g_object_new_with_properties, g_object_ref, g_object_ref_sink, g_object_unref,
     g_value_init, g_value_set_object, g_value_unset, gbool, gtk_widget_set_parent, gtk_widget_unparent, webkit_network_session_get_type,
     webkit_settings_get_type, webkit_settings_new, webkit_settings_set_enable_back_forward_navigation_gestures,
     webkit_settings_set_enable_developer_extras, webkit_settings_set_user_agent, webkit_user_content_manager_add_script,
@@ -12,6 +12,8 @@ use super::ffi::{
     webkit_user_script_unref, webkit_web_view_get_find_controller, webkit_web_view_get_type, webkit_web_view_load_uri,
     webkit_web_view_set_background_color, webkit_web_view_stop_loading,
 };
+use super::ffi_filters::webkit_network_session_set_itp_enabled;
+use super::filters;
 use super::fullscreen;
 use super::layout;
 use super::messages;
@@ -57,6 +59,13 @@ fn add_user_script(manager: Ptr, script: &UserScript) {
     unsafe {
         webkit_user_content_manager_add_script(manager, native);
         webkit_user_script_unref(native);
+    }
+}
+
+pub(crate) fn replace_scripts(manager: Ptr, scripts: &[UserScript]) {
+    unsafe { webkit_user_content_manager_remove_all_scripts(manager) };
+    for script in scripts {
+        add_user_script(manager, script);
     }
 }
 
@@ -122,6 +131,8 @@ pub(crate) fn build(build: Build<'_>) -> (WebViewEntry, bool) {
         add_user_script(manager, script);
     }
     register_handlers(manager, chrome, data);
+    filters::attach(build.id, manager);
+    unsafe { webkit_network_session_set_itp_enabled(build.session, TRUE) };
     let settings = settings(options, chrome);
     let view = new_view(build.session, manager, settings);
     unsafe { g_object_unref(settings) };
@@ -153,7 +164,8 @@ pub(crate) fn load_address(view: Ptr, address: &str) -> bool {
     if !has_scheme(address) {
         return false;
     }
-    let address = cstring(address);
+    let clean = if crate::link_cleaning() { crate::clean_url(address) } else { None };
+    let address = cstring(clean.as_deref().unwrap_or(address));
     unsafe { webkit_web_view_load_uri(view, address.as_ptr()) };
     true
 }
@@ -175,6 +187,7 @@ impl WebViewEntry {
         disconnect_data(self.manager, data);
         disconnect_data(self.find, data);
         registry::unregister(id);
+        filters::detach(id);
         unsafe {
             webkit_web_view_stop_loading(self.view);
             if self.chrome {
