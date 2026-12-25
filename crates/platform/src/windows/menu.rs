@@ -157,7 +157,7 @@ fn append(menu: HMENU, flags: windows::Win32::UI::WindowsAndMessaging::MENU_ITEM
     let _ = unsafe { AppendMenuW(menu, flags, id, PCWSTR(text.as_ptr())) };
 }
 
-fn build(entries: &[MenuEntry]) -> Option<HMENU> {
+pub(crate) fn build(entries: &[MenuEntry]) -> Option<HMENU> {
     let menu = unsafe { CreatePopupMenu() }.ok()?;
     for entry in entries {
         match entry {
@@ -186,6 +186,20 @@ fn build(entries: &[MenuEntry]) -> Option<HMENU> {
         }
     }
     Some(menu)
+}
+
+pub(crate) fn popup(hwnd: HWND, entries: &[MenuEntry]) -> Option<Action> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        DestroyMenu, GetCursorPos, SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
+    };
+    let menu = build(entries)?;
+    let mut cursor = POINT::default();
+    let _ = unsafe { GetCursorPos(&mut cursor) };
+    let _ = unsafe { SetForegroundWindow(hwnd) };
+    let chosen = unsafe { TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, cursor.x, cursor.y, Some(0), hwnd, None) };
+    let _ = unsafe { DestroyMenu(menu) };
+    usize::try_from(chosen.0).ok().filter(|code| *code != 0).and_then(decode)
 }
 
 pub(crate) fn attach(hwnd: HWND) {

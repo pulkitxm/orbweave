@@ -28,6 +28,7 @@ pub const TYPES: &[&str] = &[
     "kill_switch",
     "tab_slept",
     "tab_woke",
+    "context_menu",
 ];
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

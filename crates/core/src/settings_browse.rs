@@ -12,6 +12,7 @@ pub struct General {
     pub user_agent: Option<String>,
     pub ask_where_to_save: bool,
     pub auto_peek: bool,
+    pub system_context_menu: bool,
     pub shortcuts: BTreeMap<String, Option<String>>,
 }
 
@@ -25,6 +26,7 @@ impl Default for General {
             user_agent: None,
             ask_where_to_save: false,
             auto_peek: true,
+            system_context_menu: false,
             shortcuts: BTreeMap::new(),
         }
     }
