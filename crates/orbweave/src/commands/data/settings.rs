@@ -40,7 +40,7 @@ pub fn commands() -> Vec<Command> {
                 id: "settings.set",
                 title: "Change setting",
                 summary: "Change one setting by its dotted name",
-                when_to_use: "Use from your own terminal or the settings page; settings are for the user only",
+                when_to_use: "Use to change how the browser behaves; agents need the user's approval, and the agents, backup, page and env sections are for the user only",
                 group: "settings",
                 cli: &["settings", "set"],
                 positionals: &["key", "value"],
@@ -53,7 +53,7 @@ pub fn commands() -> Vec<Command> {
                     Field::required("value", "Its new value", Shape::Any),
                     Field::required("previous", "Its value before", Shape::Any),
                 ]),
-                permission: Permission::Admin,
+                permission: Permission::Sensitive,
                 effects: Effects { idempotent: true, ..Effects::WRITE },
                 examples: &[
                     Example {
@@ -86,7 +86,7 @@ pub fn commands() -> Vec<Command> {
                     Field::required("key", "The setting reset, empty for all settings", Shape::string()),
                     Field::required("value", "The default value now in place", Shape::Any),
                 ]),
-                permission: Permission::Admin,
+                permission: Permission::Sensitive,
                 effects: Effects { idempotent: true, destructive: true, ..Effects::WRITE },
                 examples: &[
                     Example { summary: "Reset the tab settings", args: r#"{"key":"tabs"}"#, cli: "settings reset tabs" },
@@ -101,6 +101,21 @@ pub fn commands() -> Vec<Command> {
             if key.is_empty() { "ok settings reset".to_owned() } else { format!("ok {key} reset") }
         }),
     ]
+}
+
+const USER_ONLY: &[&str] = &["agents", "backup", "page", "env"];
+
+pub fn agent_refusal(id: &str, args: &Value) -> Option<CommandError> {
+    if id != "settings.set" && id != "settings.reset" {
+        return None;
+    }
+    let key = text(args, "key").unwrap_or_default();
+    let section = key.split('.').next().unwrap_or_default();
+    if key.is_empty() || USER_ONLY.contains(&section) {
+        let what = if key.is_empty() { "every setting".to_owned() } else { format!("the {section} settings") };
+        return Some(CommandError::denied(format!("{what} can only be changed by the user")).with_hint("ask_human"));
+    }
+    None
 }
 
 fn pointer(key: &str) -> String {

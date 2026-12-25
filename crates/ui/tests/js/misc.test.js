@@ -49,6 +49,25 @@
     eq(Th.themeVars({ color: 'url(x)' })['--space-color'], '#7c6cf2');
   });
 
+  test('motion follows the setting first and the OS for system', () => {
+    eq(Th.motion('system', false), 'full');
+    eq(Th.motion('system', true), 'reduce');
+    eq(Th.motion(undefined, true), 'reduce');
+    eq(Th.motion('full', true), 'full');
+    eq(Th.motion('reduced', false), 'reduce');
+    eq(Th.motion('off', false), 'off');
+    const doc = { documentElement: { dataset: {} } };
+    let setting = 'off';
+    const apply = Th.watchMotion(doc, () => setting);
+    apply();
+    eq(doc.documentElement.dataset.motion, 'off');
+    eq(Th.animates(doc), false);
+    setting = 'full';
+    apply();
+    eq(doc.documentElement.dataset.motion, 'full');
+    eq(Th.animates(doc), true);
+  });
+
   test('url display helpers', () => {
     eq(Fm.hostOf('https://www.example.com/a?b'), 'example.com');
     eq(Fm.hostOf('orbweave://settings'), 'settings');

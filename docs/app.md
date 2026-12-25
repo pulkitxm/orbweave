@@ -348,8 +348,8 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `import.list` | Read | `orbweave import list` | `import_list` | full | import |
 | `import.safari` | Admin | `orbweave import safari` | `import_safari` | full | import |
 | `settings.get` | Read | `orbweave settings get` | `settings_get` | full | tab-lifecycle |
-| `settings.reset` | Admin | `orbweave settings reset` | `settings_reset` | full | tab-lifecycle |
-| `settings.set` | Admin | `orbweave settings set` | `settings_set` | full | tab-lifecycle |
+| `settings.reset` | Sensitive | `orbweave settings reset` | `settings_reset` | full | tab-lifecycle |
+| `settings.set` | Sensitive | `orbweave settings set` | `settings_set` | full | tab-lifecycle |
 | `site.data.clear` | Sensitive | `orbweave site data clear` | `site_data_clear` | storage | tools L P2 |
 | `site.permissions` | Read | `orbweave site permissions` | `site_permissions` | full | privacy |
 | `site.permissions.reset` | Admin | `orbweave site permissions reset` | `site_permissions_reset` | full | privacy |

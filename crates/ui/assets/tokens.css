@@ -399,18 +399,23 @@ textarea {
   font-variant-numeric: tabular-nums;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .btn,
-  .icon-btn {
-    transition: background-color var(--dur-fade) ease, color var(--dur-fade) ease;
-  }
-  .btn:active,
-  .icon-btn:active {
-    transform: none;
-  }
-  .switch .knob::after {
-    transition: none;
-  }
+[data-motion="reduce"] .btn,
+[data-motion="reduce"] .icon-btn {
+  transition: background-color var(--dur-fade) ease, color var(--dur-fade) ease;
+}
+[data-motion="reduce"] .btn:active,
+[data-motion="reduce"] .icon-btn:active {
+  transform: none;
+}
+[data-motion="reduce"] .switch .knob::after {
+  transition: none;
+}
+
+[data-motion="off"] *,
+[data-motion="off"] *::before,
+[data-motion="off"] *::after {
+  transition: none !important;
+  animation: none !important;
 }
 
 @media (forced-colors: active) {

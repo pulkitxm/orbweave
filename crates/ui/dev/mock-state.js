@@ -128,7 +128,7 @@
           sidebar_width: 240,
           sidebar_hidden: !!opts.hidden,
           show_url_bar: true,
-          reduce_motion: false,
+          motion: 'system',
         },
         privacy: { https_upgrade: true, block_trackers: true, global_privacy_control: true, clean_links: true, fingerprint_protection: true, record_history: true, clear_history_on_exit: false, cosmetic_filtering: true, filter_update_hours: 24, shields_off: [], filter_lists: [{ name: "easylist", url: "https://easylist.to/easylist/easylist.txt", enabled: true }, { name: "easyprivacy", url: "https://easylist.to/easylist/easyprivacy.txt", enabled: true }] },
         agents: { enabled: true, port: 0, default_access: 'full', confirm_sensitive: true, show_activity: true, background_tabs: true },

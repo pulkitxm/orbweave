@@ -73,6 +73,16 @@ pub enum ThemeMode {
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
+pub enum Motion {
+    #[default]
+    System,
+    Full,
+    Reduced,
+    Off,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
 pub enum SidebarSide {
     #[default]
     Left,
@@ -88,7 +98,7 @@ pub struct Appearance {
     pub sidebar_hidden: bool,
     pub show_url_bar: bool,
     pub page_inset: u32,
-    pub reduce_motion: bool,
+    pub motion: Motion,
 }
 
 impl Default for Appearance {
@@ -100,7 +110,7 @@ impl Default for Appearance {
             sidebar_hidden: false,
             show_url_bar: true,
             page_inset: 8,
-            reduce_motion: false,
+            motion: Motion::System,
         }
     }
 }

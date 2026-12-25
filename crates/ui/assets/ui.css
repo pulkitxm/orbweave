@@ -1221,38 +1221,34 @@ textarea {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .sidebar,
-  #app[data-sidebar="hidden"] .sidebar,
-  #app[data-sidebar="overlay"] .sidebar {
-    transition: opacity var(--dur-fade) ease, visibility 0s;
-  }
-  #app[data-sidebar="hidden"] .sidebar {
+[data-motion="reduce"] .sidebar,
+[data-motion="reduce"] #app[data-sidebar="hidden"] .sidebar,
+[data-motion="reduce"] #app[data-sidebar="overlay"] .sidebar {
+  transition: opacity var(--dur-fade) ease, visibility 0s;
+}
+[data-motion="reduce"] #app[data-sidebar="hidden"] .sidebar {
+  transform: none;
+  opacity: 0;
+}
+[data-motion="reduce"] .prompt,
+[data-motion="reduce"] .downloads,
+[data-motion="reduce"] .menu,
+[data-motion="reduce"] .peek-card,
+[data-motion="reduce"] .toast {
+  transition: opacity var(--dur-fade) ease;
+}
+
+@starting-style {
+  [data-motion="reduce"] .prompt,
+  [data-motion="reduce"] .downloads,
+  [data-motion="reduce"] .menu,
+  [data-motion="reduce"] .peek-card,
+  [data-motion="reduce"] .toast {
     transform: none;
-    opacity: 0;
-  }
-  .prompt,
-  .downloads,
-  .menu,
-  .peek-card,
-  .toast {
-    transition: opacity var(--dur-fade) ease;
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  @starting-style {
-    .prompt,
-    .downloads,
-    .menu,
-    .peek-card,
-    .toast {
-      transform: none;
-    }
-  }
-}
-
-#app[data-motion="reduce"] * {
+[data-motion="reduce"] * {
   transition-property: opacity, background-color, color !important;
 }
 
