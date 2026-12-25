@@ -110,13 +110,13 @@ $ rustup default stable-msvc</code></pre>
 
 <h2>Verify the install</h2>
 <pre data-lang="sh" data-title="Terminal"><code>$ orbweave --version
-orbweave 0.1.1
+orbweave 0.1.2
 # open the browser, then ask it for its status
 $ orbweave
 $ orbweave session info</code></pre>
 <p>Release assets are published on GitHub Releases as <code>orbweave-&lt;version&gt;-&lt;target&gt;</code> with a <code>SHA256SUMS</code> file and GitHub artifact attestations. The install scripts and the npm and Python packages check the checksum for you; to check a manual download before you run it:</p>
 <pre data-lang="sh" data-title="Terminal"><code>$ shasum -a 256 -c SHA256SUMS --ignore-missing
-$ gh attestation verify orbweave-0.1.1-macos-universal.dmg --repo pulkitxm/orbweave</code></pre>
+$ gh attestation verify orbweave-0.1.2-macos-universal.dmg --repo pulkitxm/orbweave</code></pre>
 <table>
 <thead><tr><th>Target</th><th>Files</th></tr></thead>
 <tbody>
