@@ -3,7 +3,7 @@ description: How orbweave is put together: one Rust binary with three roles, nin
 ---
 <p>orbweave is a small Rust program wrapped around the web engine your operating system already ships. This page describes the design that the crates are being built against: how the processes fit together, what each crate owns, how the chrome UI and agents reach the core, and what happens on disk.</p>
 
-<div class="callout"><p>orbweave is in development and nothing is released yet. Everything here is the design the code is being written to. See <a href="/docs/status/">project status</a> for what exists today.</p></div>
+<div class="callout"><p>This is the architecture of the current early release and the contract new code is written to. See <a href="/docs/status/">project status</a> for what works on each OS.</p></div>
 
 <h2>One binary, three roles</h2>
 <p>There is a single executable, <code>orbweave</code>. Its first argument decides what it does:</p>

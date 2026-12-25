@@ -1,10 +1,10 @@
 title: Background tabs for AI agents
 description: How orbweave agent tabs run in hidden host windows with your logged-in Space sessions, at full speed, without focus, cursor or clipboard changes, plus peek and take over.
-status: planned
+status: shipped
 ---
 <p>Background agent tabs are the core of orbweave's agent design. An agent opens a site with your logged-in session, works on it at full speed, and you never see a tab switch, a focus change or the cursor move. When you want to watch, you peek. When you want to step in, you take over.</p>
 
-<div class="callout"><p>orbweave is in development. The hosting approach on this page has been checked with prototype probes on macOS. It is not shipped, and the Windows and Linux parts still depend on spikes.</p></div>
+<div class="callout"><p>Background agent tabs ship in the current early release. On macOS they were checked end to end: agent tabs reused the Space's sign-in while your tab, your Space and the frontmost app stayed the same.</p></div>
 
 <h2>The model: same Space, different window</h2>
 <p>Each <a href="/docs/spaces/">Space</a> owns a data store: cookies, local storage, IndexedDB, service workers. Your tabs and the agent's tabs in that Space use the same store, live. If you are signed in to the issue tracker in your Work Space, an agent tab in Work is signed in too, with no copying and no password.</p>

@@ -1,10 +1,10 @@
 title: Sessions and sign-in vault
 description: How orbweave keeps logins per Space and stores passwords, passkeys and 2FA codes in the OS keychain, so agents can sign in without ever seeing a secret.
-status: planned
+status: building
 ---
 <p>orbweave keeps two kinds of sign-in state apart. <strong>Sessions</strong> are the cookies and site storage a website leaves behind after you log in, kept separately for each Space by the OS web engine. The <strong>vault</strong> holds the secrets you log in with: passwords, one-time code seeds and, where the OS allows it, passkeys. Sessions let you and your agents stay logged in. The vault lets orbweave log you back in when a session expires, without handing any secret to an agent.</p>
 
-<div class="callout"><p>orbweave is in development. This page describes the design for the first release. Nothing here ships yet; see <a href="/docs/status/">project status</a>.</p></div>
+<div class="callout"><p>Sessions and vault sign-in ship in the current early release on macOS, including one-time codes. Adding vault entries, importing from other password managers and the save-after-sign-in offer are not built yet; see <a href="/docs/status/">project status</a>.</p></div>
 
 <h2>Logged-in sessions per Space</h2>
 <p>Every Space has its own data store in the system web engine. Cookies, localStorage, IndexedDB and service workers in one Space are invisible to every other Space, so you can be logged in to two GitHub accounts, one in <code>work</code> and one in <code>home</code>, at the same time.</p>
