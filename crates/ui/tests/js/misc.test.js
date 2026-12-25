@@ -5,6 +5,14 @@
   const Fm = globalThis.OrbFormat;
   const S = globalThis.OrbSettingsModel;
 
+  test('site keys match the browser for Shields', () => {
+    eq(Fm.siteKey('https://www.Example.com:8443/a?b#c'), 'example.com');
+    eq(Fm.siteKey('http://user:pw@shop.test/'), 'shop.test');
+    eq(Fm.siteKey('http://[::1]:8080/'), '[::1]');
+    eq(Fm.siteKey('orbweave://settings'), '');
+    eq(Fm.siteKey('about:blank'), '');
+  });
+
   test('swipe fires once per gesture past the threshold', () => {
     const swipe = G.createSwipe({ threshold: 100, idle: 200 });
     eq(swipe.feed(40, 0, 0), 0);

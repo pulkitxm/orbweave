@@ -192,7 +192,8 @@
     el.urlInput = h('input', { class: 'url-input', type: 'text', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Address' });
     el.urlProgress = h('span', { class: 'url-progress', 'aria-hidden': 'true' });
     el.urlSecurity = h('span', { class: 'url-security' });
-    el.url = h('div', { class: 'url-pill' }, [el.urlIcon, el.urlSecurity, el.urlInput, el.urlProgress]);
+    el.shields = iconButton('shield', 'Shields', openShields, { props: { class: 'icon-btn url-shields' } });
+    el.url = h('div', { class: 'url-pill' }, [el.urlIcon, el.urlSecurity, el.urlInput, el.shields, el.urlProgress]);
     el.prompts = h('div', { class: 'prompts', 'aria-live': 'polite' });
     el.favorites = h('div', { class: 'favorites', role: 'list', 'aria-label': 'Favorites' });
     el.tree = h('div', { class: 'tree', role: 'tree', 'aria-label': 'Tabs' });
@@ -350,11 +351,46 @@
     el.urlIcon.setAttribute('aria-label', insecure ? 'Not secure' : /^https:/i.test(url) ? 'Secure connection' : 'Page');
     el.urlSecurity.textContent = insecure ? 'Not secure' : '';
     el.urlSecurity.hidden = !insecure;
+    const site = Format.siteKey(url);
+    el.shields.hidden = !site;
+    el.shields.dataset.state = shieldsUp(site) ? 'up' : 'down';
+    el.shields.setAttribute('aria-label', (shieldsUp(site) ? 'Shields up on ' : 'Shields down on ') + site);
     if (!ui.urlEditing) el.urlInput.value = url ? Format.hostOf(url) : '';
     el.urlInput.placeholder = 'Search or enter address';
     const progress = tab && tab.loading ? Math.max(0.08, tab.progress || 0) : 0;
     el.urlProgress.style.transform = 'scaleX(' + progress + ')';
     el.urlProgress.dataset.active = tab && tab.loading ? 'true' : 'false';
+  }
+
+  function shieldsUp(site) {
+    const privacy = settings().privacy || {};
+    return privacy.block_trackers !== false && !(privacy.shields_off || []).includes(site);
+  }
+
+  function openShields(event) {
+    const tab = activeTab();
+    const site = Format.siteKey((tab && tab.url) || '');
+    if (!site) return;
+    const up = shieldsUp(site);
+    const blocking = (settings().privacy || {}).block_trackers !== false;
+    const rect = el.shields.getBoundingClientRect();
+    openMenu(
+      rect.left,
+      rect.bottom + 4,
+      [
+        {
+          label: up ? 'Shields up on ' + site : 'Shields down on ' + site,
+          icon: 'shield',
+          checked: up,
+          disabled: !blocking,
+          run: () => run('shields.site', { site, state: up ? 'down' : 'up' }).then(() => fire('history.nav', { tab: tab.id, action: 'reload' })).catch(() => {}),
+        },
+        blocking ? null : { label: 'Tracker blocking is off in settings', icon: 'warning', disabled: true, run: () => {} },
+        null,
+        { label: 'Privacy settings', icon: 'gear', run: () => fire('settings.show', { section: 'privacy' }) },
+      ],
+      event && event.currentTarget,
+    );
   }
 
   function beginUrlEdit() {

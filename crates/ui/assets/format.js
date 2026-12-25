@@ -129,5 +129,13 @@
     return (words[0][0] + words[1][0]).toUpperCase();
   }
 
-  root.OrbFormat = { splitUrl, hostOf, displayUrl, displayTitle, bytes, middle, timeLeft, count, ago, fraction, downloadCaption, looksLikeUrl, toUrl, initials };
+  function siteKey(url) {
+    const match = /^(https?):\/\/([^\/?#]*)/i.exec(String(url || ''));
+    if (!match) return '';
+    const authority = match[2].slice(match[2].lastIndexOf('@') + 1);
+    const host = authority.startsWith('[') ? authority.slice(0, authority.indexOf(']') + 1) : authority.split(':')[0];
+    return host.replace(/^(www\.)+/i, '').toLowerCase();
+  }
+
+  root.OrbFormat = { siteKey, splitUrl, hostOf, displayUrl, displayTitle, bytes, middle, timeLeft, count, ago, fraction, downloadCaption, looksLikeUrl, toUrl, initials };
 })(globalThis);
