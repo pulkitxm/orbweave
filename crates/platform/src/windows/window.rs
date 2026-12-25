@@ -31,8 +31,8 @@ use crate::types::{Event, Rect, WindowId, WindowOptions};
 pub(crate) const HOST_ORIGIN: i32 = -30000;
 const DEFAULT_SIZE: (f64, f64) = (1280.0, 800.0);
 const BASE_DPI: f64 = 96.0;
-const DARK_BACKGROUND: u32 = 0x0020_2020;
-const LIGHT_BACKGROUND: u32 = 0x00F3_F3F3;
+const DARK_BACKGROUND: u32 = 0x0013_1111;
+const LIGHT_BACKGROUND: u32 = 0x00FF_FFFF;
 
 thread_local! {
     static DARK: Cell<Option<bool>> = const { Cell::new(None) };
