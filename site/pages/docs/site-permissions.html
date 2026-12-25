@@ -1,0 +1,68 @@
+title: Site permissions
+description: What a site can ask for in orbweave on macOS, Windows and Linux, how the prompt works, how to remember an answer, and why agent tabs never ask.
+status: building
+---
+<p>A site has to ask before it can use your camera, microphone or location. orbweave shows the question in the sidebar. The page waits until you answer.</p>
+
+<h2>The prompt</h2>
+<p>A card in the sidebar names the site and what it wants, with two buttons: <strong>Block</strong> and <strong>Allow</strong>. <kbd>Esc</kbd> blocks. Closing the tab blocks too.</p>
+<p>An answer in the sidebar counts once. The next time the site asks, you see the card again.</p>
+<p>Alerts, confirmations and other dialogs from your own tabs appear in the same place, and so do offers to save a password.</p>
+
+<h2>What a site can ask for</h2>
+<p>The web engine decides which requests reach orbweave.</p>
+<table>
+<thead><tr><th>Request</th><th>macOS</th><th>Windows</th><th>Linux</th></tr></thead>
+<tbody>
+<tr><td>Camera and microphone</td><td class="yes">Asks</td><td class="yes">Asks</td><td class="yes">Asks</td></tr>
+<tr><td>Location</td><td class="no">No prompt</td><td class="yes">Asks</td><td class="yes">Asks</td></tr>
+<tr><td>Notifications</td><td class="no">No prompt</td><td class="yes">Asks</td><td class="yes">Asks</td></tr>
+<tr><td>Reading the clipboard</td><td class="no">No prompt</td><td class="yes">Asks</td><td class="no">No prompt</td></tr>
+<tr><td>Screen sharing</td><td class="no">No prompt</td><td class="no">No prompt</td><td class="yes">Asks</td></tr>
+<tr><td>Other requests that ask</td><td>None</td><td>Sensors, several downloads in a row, file system, autoplay, local fonts, MIDI, window placement</td><td>Mouse lock, device list, protected media, storage access for embedded sites</td></tr>
+</tbody>
+</table>
+<p>Your OS can ask as well, for example the first time orbweave itself uses the camera on macOS.</p>
+
+<h2>Remember an answer</h2>
+<p>From a terminal you can answer the waiting prompt and store the answer for that site in that Space:</p>
+<pre data-lang="sh" data-title="Terminal"><code># allow the waiting request, and do not ask again
+$ orbweave permission respond --allow --remember
+p1 allowed
+
+# block it for good
+$ orbweave permission respond --no-allow --remember</code></pre>
+<p>A stored answer covers one kind of request from one exact origin, so <code>https://example.com</code> and <code>https://www.example.com</code> are separate. It does not carry over to other Spaces.</p>
+
+<h2 id="stored-decisions-and-reset">List and reset</h2>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave site permissions meet.example.com --space work
+$ orbweave site permissions reset meet.example.com --space work</code></pre>
+<div class="callout warn"><p>In this release these two commands do not see answers stored with <code>--remember</code>. The list shows <code>ask</code> for them, and reset leaves them in place. Use <code>--remember</code> only for answers you want to keep.</p></div>
+
+<h2>Agent tabs</h2>
+<p>Tabs that belong to an agent never show you a prompt. Requests are refused unless a permission was set for the site first:</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave permission set https://example.com --permission geolocation --state granted</code></pre>
+<ul>
+<li>The kinds are <code>geolocation</code>, <code>camera</code>, <code>microphone</code>, <code>notifications</code> and <code>clipboard-read</code>. The states are <code>granted</code>, <code>denied</code> and <code>prompt</code>.</li>
+<li>When an agent calls it, you are asked to approve.</li>
+<li>It applies to agent tabs in every Space until orbweave quits. It does not change your own tabs.</li>
+<li>A refused or granted request appears in the event stream as <code>permission.requested</code>.</li>
+</ul>
+
+<h2>CLI and MCP equivalents</h2>
+<table>
+<thead><tr><th>Do</th><th>CLI</th><th>MCP tool</th></tr></thead>
+<tbody>
+<tr><td>Answer a prompt</td><td><code>orbweave permission respond --allow</code></td><td>People only</td></tr>
+<tr><td>Set a permission for agent tabs</td><td><code>orbweave permission set https://example.com --permission camera --state denied</code></td><td><code>permission_set</code></td></tr>
+<tr><td>List a site's permissions</td><td><code>orbweave site permissions example.com</code></td><td><code>site_permissions</code></td></tr>
+<tr><td>Reset them</td><td><code>orbweave site permissions reset example.com</code></td><td>People only</td></tr>
+</tbody>
+</table>
+
+<h2>Related</h2>
+<div class="cards">
+<a class="card" href="/docs/privacy/"><b>Privacy</b><span>Tracking protection and stored data.</span></a>
+<a class="card" href="/docs/agents/safety/"><b>Agent safety</b><span>What agents may do, and what waits for you.</span></a>
+<a class="card" href="/docs/spaces/"><b>Spaces</b><span>Separate data per Space.</span></a>
+</div>

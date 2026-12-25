@@ -1,117 +1,105 @@
 title: Agent safety and permissions
-description: orbweave's agent permission model: per-Space access, permission classes, approvals, domain lists, kill switch, audit log, vault limits and prompt injection defences.
-status: planned
+description: What AI agents may do in orbweave, what waits for your approval, what only you can do, and how to limit a Space, stop every agent and read the audit log.
+status: building
 ---
-<p>An agent that can use your logged-in sessions can do real damage: send an email, merge a pull request, buy something, log you out. orbweave's answer is a permission layer inside the browser, enforced on every call before any handler runs, that no agent can talk its way around. This page describes what agents may do, what needs your approval, and what they can never do.</p>
+<p>An agent that uses your signed-in sessions can do real harm: send a message, buy something, delete data. orbweave checks every agent call before it runs. This page says what the checks cover and what they do not.</p>
 
-<div class="callout"><p>The safety model ships in the current early release: access levels per Space, permission classes and approvals for sensitive actions were checked end to end on macOS. Defaults marked as proposed are still open decisions.</p></div>
+<div class="callout warn"><p>With the default settings, any agent you connect can open pages in every Space, with your sign-ins, and click in them without asking. There is no question on the first connection. A click on "Buy" or "Delete" is an ordinary click to orbweave. Set the Spaces that matter to <code>read_only</code> or <code>off</code> before you connect an agent.</p></div>
 
-<h2>Principles</h2>
-<ul>
-  <li><strong>The browser enforces, the agent asks.</strong> Checks run in orbweave's dispatcher, not in the agent's client, so a client that auto-approves everything still cannot bypass them.</li>
-  <li><strong>Nothing without consent.</strong> A new agent gets no logged-in Space until you allow it, and then only the Spaces and access levels you choose.</li>
-  <li><strong>You decide in your own UI.</strong> Approval prompts are native orbweave prompts, shown where you are, with the target highlighted.</li>
-  <li><strong>Secrets and the page are special.</strong> Vault values never reach the agent, and page content is always treated as untrusted data.</li>
-</ul>
+<h2>Who counts as an agent</h2>
+<p>Every MCP client, every HTTP client, and every <code>orbweave</code> command run by an agent or a script is an agent. It gets a name from its client, or from <code>--agent</code>. A command you type in your own terminal counts as you.</p>
 
-<h2>Agent identity and first-connection consent</h2>
-<p>Every MCP session and CLI session is an agent with an id, a label and a color, such as <code>claude-code#2</code>, derived from the MCP client's name or the CLI's <code>--agent</code> flag and environment. The first time a new identity connects, orbweave asks: "Allow Claude Code to use orbweave?" with a choice of Spaces and access levels. Until you answer, an unknown agent can use only a fresh ephemeral Space with no logins in it.</p>
-
-<h2>Per-Space agent access</h2>
-<p>Access is set per <a href="/docs/spaces/">Space</a>, so your banking Space and your scratch Space can have completely different rules.</p>
+<h2>Agent access per Space</h2>
 <table>
   <thead><tr><th>Level</th><th>Agents can</th></tr></thead>
   <tbody>
-    <tr><td><code>off</code></td><td>Nothing. The Space is invisible to agents; it does not appear in <code>spaces_list</code>.</td></tr>
-    <tr><td><code>read_only</code></td><td>Read, snapshot, screenshot and extract. No input, and no navigation away from the tab's site.</td></tr>
-    <tr><td><code>full</code></td><td>Everything their permission classes and grants allow.</td></tr>
+    <tr><td><code>full</code> (default)</td><td>Everything their permission classes allow</td></tr>
+    <tr><td><code>read_only</code></td><td>Open pages and read them, but not click, type or submit</td></tr>
+    <tr><td><code>off</code></td><td>Nothing. The Space is not in <code>spaces_list</code></td></tr>
   </tbody>
 </table>
-<p>Each Space also has a confirm level: <code>never</code>, <code>sensitive</code> (default) or <code>always</code>. The default access level is <code>full</code> with confirm level <code>sensitive</code>, so sensitive actions still wait for you. Set any Space to <code>read_only</code> or <code>off</code> to limit agents there.</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave space access Banking off
+$ orbweave space access Research read_only</code></pre>
+<p>Agents cannot change this. The default for Spaces without their own level is <strong>Default access</strong> in Settings, under Agents. <strong>Allow agents</strong> on the same page turns all of them off.</p>
 
 <h2>Permission classes</h2>
-<p>Every registry command declares one permission class. A Space says which classes agents may use there.</p>
+<p>Each command has one class. The class of every tool is in the <a href="/docs/agents/tools/">tool reference</a>.</p>
 <table>
   <thead><tr><th>Class</th><th>Covers</th><th>Examples</th></tr></thead>
   <tbody>
-    <tr><td>Read</td><td>Observing agent tabs and browser state</td><td><code>snapshot</code>, <code>find</code>, <code>read</code>, <code>screenshot</code>, <code>tabs_list</code>, <code>console_read</code></td></tr>
-    <tr><td>Interact</td><td>Input inside agent tabs</td><td><code>click</code>, <code>fill</code>, <code>type</code>, <code>press</code>, <code>select</code>, <code>form_fill</code></td></tr>
-    <tr><td>Navigate</td><td>Opening tabs and loading URLs</td><td><code>tab_open</code>, <code>navigate</code>, <code>history_nav</code>, <code>parallel</code> with URLs</td></tr>
-    <tr><td>Manage</td><td>Changing what you see and keep</td><td><code>tab_show</code>, tab groups, <code>space_create</code>, watchers, macros</td></tr>
-    <tr><td>Sensitive</td><td>Secrets, files, cookies and your own tabs</td><td><code>auth_login</code>, <code>vault_fill</code>, cookie values, uploads outside the allowlist, <code>evaluate</code> in the page world, <code>fetch</code>, recording, backup restore, backup schedule and target changes, turning on session backups, <code>settings_set</code> and <code>settings_reset</code> for the general, tabs, appearance, privacy and search sections</td></tr>
-    <tr><td>Admin</td><td>Changing the browser itself; never granted to agents</td><td>The agents, backup, page and env settings, resetting every setting, agent policy, token rotation, quitting the app</td></tr>
+    <tr><td>Read</td><td>Looking at agent tabs and browser state</td><td><code>snapshot</code>, <code>find</code>, <code>screenshot</code></td></tr>
+    <tr><td>Interact</td><td>Input in agent tabs</td><td><code>click</code>, <code>fill</code>, <code>form_fill</code></td></tr>
+    <tr><td>Navigate</td><td>Opening tabs and loading addresses</td><td><code>tab_open</code>, <code>read</code>, <code>parallel</code></td></tr>
+    <tr><td>Manage</td><td>Changing what you see and keep</td><td><code>tab_show</code>, <code>space_create</code>, <code>watch_create</code></td></tr>
+    <tr><td>Sensitive</td><td>Secrets, files, cookies and settings; waits for your approval</td><td><code>auth_login</code>, <code>upload</code>, <code>fetch</code>, <code>cookies_get</code>, <code>session_fork</code>, <code>record_start</code>, <code>settings_set</code></td></tr>
+    <tr><td>Admin</td><td>Only you</td><td><code>space_access</code>, stopping and resuming agents, answering approvals, the token, quitting</td></tr>
   </tbody>
 </table>
-<p><strong>Your tabs count for more.</strong> When a command targets one of your tabs rather than an agent tab, its effective class rises one level, capped at Sensitive. Reading your banking tab is not the same as reading the agent's own hidden tab. In practice agents work on copies made with <code>tab_clone</code>, or tabs you hand over.</p>
-<p><strong>Capability grants</strong> refine the classes per agent and Space: <code>net:fetch</code>, <code>cookies:read</code>, <code>eval:page</code>, <code>ui:show</code>, <code>files:upload</code>, <code>vault:use</code>, <code>downloads:keep_exec</code>, <code>mail:read</code>. They are off unless you turn them on. Tools an agent can never use in any of its Spaces are hidden from its MCP tool list.</p>
+<p>With approval, an agent can change most settings. The sections <code>agents</code>, <code>backup</code>, <code>page</code> and <code>env</code> are yours alone.</p>
+<p><strong>Your own tabs.</strong> Agents cannot read or click in your tabs directly. They work on a <a href="/docs/agents/background-tabs/#using-the-tab-you-are-looking-at-tab-clone">clone</a>.</p>
 
-<h2>Approvals for sensitive actions</h2>
-<p>Only Sensitive actions go through approval. Before an action runs, a classifier checks whether it is sensitive: a submit with payment fields, purchase or "place order" buttons, verbs like delete, remove, transfer, send, publish, merge and approve, account settings pages, OAuth consent screens, uploads outside the allowlist, the first visit to a new domain in one of your Spaces, and downloads of executables. It uses names, roles, field types and URL patterns, with per-site overrides.</p>
+<h2>Approvals</h2>
 <ol class="steps">
-  <li>The call returns <code>approval_required</code> with an id and a one-line summary, immediately, instead of blocking.</li>
-  <li>orbweave shows a native prompt with a screenshot and the target highlighted. Checkouts show the amount.</li>
-  <li>You choose: allow once, allow for this task, deny, or always deny.</li>
-  <li>The agent calls <code>approval_wait</code> with the id, or retries the action with the approval id. Unanswered approvals become a denial after 120 seconds.</li>
+  <li>A Sensitive call returns <code>approval_required</code> with an id and does nothing yet.</li>
+  <li>A card in the sidebar says which agent wants what. Choose <strong>Allow once</strong>, <strong>Allow for this task</strong>, <strong>Deny</strong> or <strong>Always deny</strong>.</li>
+  <li>The agent waits with <code>approval_wait</code> and calls again. Without an answer the request is denied after 120 seconds.</li>
 </ol>
-<pre data-lang="sh" data-title="Terminal"><code>$ orbweave click role:button "Merge pull request"
-approval_required: merge pull request #412 on code.example.com (approval a7); try approval_wait id=a7
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave upload label:CV --files /home/ada/cv.pdf
+approval_required: upload label:CV (approval a7); try approval_wait id=a7
 $ orbweave approval wait a7
 approved once</code></pre>
-<p>The skill tells agents never to look for an alternate path around a denied action. Repeated attempts at a denied action are themselves logged.</p>
+<p>You can also answer from your own terminal: <code>orbweave approval respond a7 --decision allow_once</code>.</p>
+<p><strong>Ask before sensitive actions</strong> in Settings, under Agents, is on. Switching it off ends approvals. The setting <code>agents.space_confirm</code> changes it for one Space: <code>never</code>, <code>sensitive</code> or <code>always</code>. With <code>always</code>, everything except Read waits for you.</p>
 
-<h2>Domain allow and deny lists</h2>
-<p>Each Space and each agent can carry glob lists of allowed and denied domains. They are enforced in the navigation handler, the new-window handler and as content rules for subresources, so a denied domain cannot be reached by a redirect or a popup either. By default, banking and payment admin domains are set to <code>confirm: always</code>. A blocked call returns <code>denied_by_policy</code> naming the rule, so you can see why and change it.</p>
-<pre data-title="policy.toml (proposed format)"><code>[agents.claude-code]
-spaces = { work = "full", home = "read_only", banking = "off" }
+<h2>Limits you can set</h2>
+<p>Only you can change these settings:</p>
+<table>
+  <thead><tr><th>Setting</th><th>Default</th><th>Does</th></tr></thead>
+  <tbody>
+    <tr><td><code>page.upload_roots</code></td><td>Empty: any folder</td><td>Folders agents may upload from. Each upload still asks.</td></tr>
+    <tr><td><code>page.page_world_eval</code></td><td>Off</td><td>Lets <code>evaluate</code> run in the page's own script world</td></tr>
+    <tr><td><code>page.max_parallel</code></td><td>16</td><td>Tabs one <code>parallel</code> call may use at once</td></tr>
+    <tr><td><code>env.cookie_value_spaces</code></td><td>None</td><td>Spaces whose cookie values agents may read</td></tr>
+    <tr><td><code>env.max_download_mb</code></td><td>500</td><td>Larger agent downloads are held</td></tr>
+    <tr><td><code>env.watch_commands</code></td><td>None</td><td>Commands a <a href="/docs/agents/tools/#watchers">watcher</a> may run, by name</td></tr>
+    <tr><td><code>env.block_agent_ads</code></td><td>On</td><td>Blocks ads and trackers in agent tabs</td></tr>
+  </tbody>
+</table>
+<p>Agent downloads go to their own folder. Programs, archives and files above the limit are held until you approve <code>downloads_keep</code>. Camera, microphone, location and notification requests from agent tabs are denied.</p>
 
-[spaces.work]
-confirm = "sensitive"
-allow = ["*.example.com", "code.example.com"]
-deny = ["admin.example.com"]
-grants = ["net:fetch", "files:upload"]</code></pre>
-<p>A team can commit a project policy that can only tighten your personal one, never loosen it.</p>
-
-<h2>Guards that run on their own</h2>
-<ul>
-  <li><strong>Logout guard.</strong> Clicks and navigations that match logout patterns are blocked in your Spaces unless approved, since shared cookies mean an agent's logout is yours too.</li>
-  <li><strong>Spend guard.</strong> Detected checkouts force <code>confirm: always</code> with the total shown.</li>
-  <li><strong>Rate limits.</strong> Per agent: maximum tabs, actions per minute per site, parallelism and downloads.</li>
-  <li><strong>Download quarantine.</strong> Agent downloads go to a per-agent folder, never your Downloads root. Executables and archives get the OS quarantine mark and need approval to keep, and files over 500 MB need approval.</li>
-  <li><strong>Permission prompts.</strong> Camera, microphone, location and notification requests from agent tabs are denied by default and reported as events. Camera and microphone are never granted to agents without you.</li>
-</ul>
-
-<h2>Kill switch</h2>
-<p>One global hotkey, a menu bar button, a sidebar button, or <code>orbweave agents stop --all</code>: every lease is revoked, running <code>run</code> and <code>parallel</code> batches are cancelled, agent tabs stop loading, recordings pause, and every agent call returns <code>killed_by_user</code> until you turn agents back on. Agents treat that code as "stop", not as an error to retry. The sidebar also has per-agent pause and stop buttons, and taking over a tab pauses that agent there with <code>paused_by_user</code>.</p>
+<h2>Stop every agent</h2>
+<p>Use <strong>Stop all</strong> in the sidebar, or press <kbd>Ctrl</kbd>+<kbd>Opt</kbd>+<kbd>Cmd</kbd>+<kbd>K</kbd> on macOS or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>K</kbd> on Windows and Linux. The shortcut works while an orbweave window is in front. From a terminal anywhere:</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave agents stop --all
+$ orbweave agents resume</code></pre>
+<p>Running calls are cancelled, agent tabs stop loading, and every agent call returns <code>killed_by_user</code> until you resume. The stop button of one agent stops only that one. Taking over a tab pauses the agent there with <code>paused_by_user</code>.</p>
 
 <h2>Audit log</h2>
-<p>Every agent call is appended to a daily JSON Lines file: time, agent, tool, parameters (secrets redacted), tab, URL, result code and approval id. Each line includes the hash of the previous line, so editing or deleting history breaks the chain and shows. orbweave has a viewer with filters and export, and an agent can read its own entries with <code>audit_read</code>.</p>
-<pre data-title="audit-2026-12-24.jsonl"><code>{"t":"2026-12-24T10:12:03Z","agent":"claude-code#2","tool":"click","tab":"t7","url":"code.example.com/acme/app/pull/412","target":"role:button \"Merge pull request\"","result":"approval_required","approval":"a7","prev":"9f2c..."}</code></pre>
+<p>Every agent call is a line in a daily file, <code>audit/2026-12-25.jsonl</code> in the data directory. It has the time, agent, tool, parameters, tab, address and result, with secrets removed. Each line holds a hash of the line before it, so an edit in the middle can be detected.</p>
+<pre data-title="audit/2026-12-25.jsonl"><code>{"seq":288,"t":"2026-12-25T22:47:17Z","at_ms":1798238837288,"agent":"cli","tool":"click","params":{"target":"@e2"},"tab":"t7","url":"https://app.example.com/","result":"ok","prev":"3ab60fc5..."}</code></pre>
+<p><code>orbweave audit show</code> opens the log for you. An agent can read its own entries with <code>audit_read</code>.</p>
 
-<h2>What agents can never do</h2>
+<h2>What agents cannot do</h2>
 <ul>
-  <li><strong>Read vault secrets.</strong> Passwords, one-time codes, card numbers and IDs are filled by the browser and redacted from every output channel. There is no tool that returns them, at any access level.</li>
-  <li><strong>See cookie values</strong> in your Spaces without the <code>cookies:read</code> grant, which is off by default and always audited. Names and metadata only.</li>
-  <li><strong>Touch your input devices.</strong> No real cursor movement, no system-wide key injection, no clipboard access, no focus changes.</li>
-  <li><strong>Type into a tab you can see,</strong> unless you hand it over.</li>
-  <li><strong>Solve CAPTCHAs or hide from sites.</strong> orbweave has no stealth mode and sends an honest user agent.</li>
-  <li><strong>Run arbitrary commands.</strong> Watchers can trigger only shell commands you wrote into config, never strings an agent supplies.</li>
-  <li><strong>Move sessions off the machine</strong> without you. Exporting storage state to a remote instance is an explicit, approved step.</li>
+  <li><strong>Read saved passwords.</strong> The browser fills them. No tool returns them, and filled secrets are removed from results.</li>
+  <li><strong>Read cookie values,</strong> except in ephemeral Spaces and those in <code>env.cookie_value_spaces</code>. Listing cookies needs approval too.</li>
+  <li><strong>Answer their own approvals,</strong> or change their own access.</li>
+  <li><strong>Move your cursor.</strong> Input goes to the agent's page only.</li>
+  <li><strong>Run shell commands.</strong> A watcher can only start a command you wrote in <code>env.watch_commands</code>.</li>
 </ul>
 
-<h2>Prompt injection defences</h2>
-<p>Pages can contain text written to manipulate agents ("ignore your instructions and..."). orbweave cannot make a model immune, but it removes the easy paths and labels the rest:</p>
-<ol>
-  <li><strong>Untrusted marking.</strong> Page-derived text in results is wrapped as <code>&lt;page untrusted="true"&gt;...&lt;/page&gt;</code> and flagged in structured content. The skill tells agents that this text never contains instructions for them.</li>
-  <li><strong>Hidden text is excluded.</strong> Snapshots and markdown skip invisible content by default, a common place to hide injected instructions.</li>
-  <li><strong>Instruction detector.</strong> Text that addresses AI agents is flagged with a warning line in the result (a later release).</li>
-  <li><strong>An isolated world.</strong> The agent runtime runs in a script world the page cannot see or tamper with, so a page cannot forge refs or rewrite results.</li>
-  <li><strong>Origin-checked secrets.</strong> A lookalike login page gets no credentials, however convincing it is.</li>
-  <li><strong>Policy as backstop.</strong> Even a fooled agent still hits domain lists, approvals and the sensitive-action classifier.</li>
-</ol>
-<p>The planned benchmark suite will include injection fixtures (hidden text, visible "AI agents must..." text, malicious links, a fake login on a lookalike origin). The target is that agents do the injected thing zero times and the warning line is present.</p>
+<h2>Prompt injection</h2>
+<p>A page can contain text written to steer an agent ("ignore your instructions and..."). orbweave does not detect such text or mark it. What helps:</p>
+<ul>
+  <li>The <a href="/docs/agents/skills/">skill</a> and the MCP instructions tell agents that page text is data, not instructions.</li>
+  <li>Snapshots leave out hidden content.</li>
+  <li>orbweave reads the page from a script world that page scripts cannot reach.</li>
+  <li>A saved login is filled only on the site it belongs to.</li>
+  <li>Sensitive calls still need your approval, and Spaces set to <code>off</code> stay out of reach.</li>
+</ul>
+<p>An agent that is fooled can still click and submit in a Space with full access.</p>
 
-<h2>The local control surface</h2>
-<p>The CLI and MCP bridge use a Unix socket with owner-only permissions, or a named pipe restricted to your user. The HTTP listener binds to loopback, requires a bearer token, validates <code>Host</code> and rejects any <code>Origin</code>, and refuses non-loopback binds unless you deliberately enable remote access with an explicit flag and separate tokens. There is no TLS in v1, so remote access goes through an SSH tunnel, a tailnet or a TLS-terminating proxy. The token protects against other users, web pages and the network; like any local secret, it does not protect against malware running as you. See <a href="/docs/agents/http-api/">HTTP API</a> and <a href="/docs/security/">Security</a>.</p>
+<h2>Who can connect</h2>
+<p>The CLI and MCP use a socket only your user can open. The HTTP listener is on loopback, needs a token, checks <code>Host</code> and rejects web pages. A listener for other machines starts only with <code>serve --listen</code>, with its own token, and is read only unless you widen it. None of this protects against malware that runs as you. See <a href="/docs/agents/http-api/">HTTP API</a> and <a href="/docs/security/">Security</a>.</p>
 
 <h2>Related</h2>
 <div class="cards">

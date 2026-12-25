@@ -11,21 +11,21 @@ description: Where orbweave is today: what works in the current release on each 
 <thead><tr><th>Area</th><th>Notes</th></tr></thead>
 <tbody>
 <tr><td>Browsing: tabs, back and forward, search, history, favorites, find, zoom, downloads, dialogs, session restore</td><td>Works</td></tr>
-<tr><td>Print and save as PDF</td><td>Save as PDF checked on macOS and Linux; printing needs a visible window. Both are built on Windows, with the Windows checks pending</td></tr>
+<tr><td>Print and save as PDF</td><td>Save as PDF checked on macOS, Linux and Windows; printing needs a visible window</td></tr>
 <tr><td>Spaces with separate website data and per-Space agent access</td><td>Works</td></tr>
 <tr><td>Agent background tabs that reuse your sign-ins without moving your tab or focus</td><td>Works</td></tr>
 <tr><td>Parallel agent work across tabs</td><td>5 tabs at once took 1.06 times as long as one</td></tr>
 <tr><td>Form filling by labels</td><td>Works</td></tr>
-<tr><td>Vault sign-in with passwords and one-time codes</td><td>Passkeys for people are not built yet</td></tr>
-<tr><td>Demo recording</td><td>H.264 MP4 with the cursor on macOS; on Linux H.264 MP4, or WebM when no H.264 encoder is installed; built on Windows as H.264 MP4 through Media Foundation, with its Windows checks pending</td></tr>
+<tr><td>Vault sign-in with passwords and one-time codes</td><td>Works; agents can also register and use passkeys of their own. Passkeys for people are not built yet</td></tr>
+<tr><td>Demo recording</td><td>H.264 MP4 with the cursor on macOS; on Linux H.264 MP4, or WebM when no H.264 encoder is installed; H.264 MP4 through Media Foundation on Windows</td></tr>
 <tr><td>Tab sleeping and auto-archive</td><td>Works</td></tr>
 <tr><td>Reader view for articles</td><td>Works</td></tr>
 <tr><td>Reading list, per Space</td><td>Works</td></tr>
-<tr><td>Shields: EasyList and EasyPrivacy blocking, hidden ad placeholders, per-site control, link cleaning, Global Privacy Control, fingerprinting protection</td><td>macOS and Linux; built for Windows, Windows checks pending</td></tr>
+<tr><td>Shields: EasyList and EasyPrivacy blocking, hidden ad placeholders, per-site control, link cleaning, Global Privacy Control, fingerprinting protection</td><td>macOS, Linux and Windows</td></tr>
 <tr><td>Right-click menu drawn by orbweave from registry commands</td><td>macOS, Windows and Linux; the system menu is one setting away</td></tr>
 <tr><td>Animation levels: match system, full, reduced or off</td><td>Works</td></tr>
 <tr><td>Agents changing settings after you approve, never their own permissions</td><td>Works</td></tr>
-<tr><td><code>orbweave term</code>: the browser inside a terminal</td><td>Kitty, iTerm2, sixel and text modes; Windows console is still to come</td></tr>
+<tr><td><code>orbweave term</code>: the browser inside a terminal</td><td>Kitty, iTerm2, sixel and text modes, in Unix terminals and Windows consoles</td></tr>
 <tr><td>Backups to a folder, iCloud Drive and GitHub, restore, scheduled backups</td><td>Works</td></tr>
 <tr><td>Automatic updates with signed manifests</td><td>Checked from 0.1.1 to 0.1.2: the app downloaded, applied and relaunched into the new version</td></tr>
 <tr><td>CLI, MCP (stdio and HTTP), HTTP API, events stream, skills, <code>orbweave setup</code></td><td>Works</td></tr>
@@ -40,7 +40,7 @@ description: Where orbweave is today: what works in the current release on each 
 <ul>
 <li><strong>Windows and Linux:</strong> reading text from PDF files returns <code>unsupported</code>. The full end-to-end test suites run on macOS and Linux.</li>
 <li><strong>Linux:</strong> <code>emulate</code> sets the user agent and turns page scripts off, but reports the color scheme, print media and device pixel ratio as unsupported, because WebKitGTK has no setting for them on a single tab. Page archives are MHTML, and the console command opens the inspector without switching to its Console tab.</li>
-<li><strong>Windows, built with its Windows checks pending:</strong> Shields and user scripts, demo recording, <code>emulate</code> and the device pixel ratio, notifications, the print dialog, PDF paper options, JPEG screenshots, page archives (MHTML), opening, retrying and cancelling downloads, agent download folders, marking held downloads as coming from the internet, request headers, HTTP sign-in, the inspector (without switching to its Console tab), page memory and CPU, deleting single cookies and clearing site data.</li>
+<li><strong>Windows:</strong> warnings about dangerous sites, HTTPS upgrades and the spell checking switch are missing. The inspector opens without switching to its Console tab, and the print dialog has not been tried by hand.</li>
 <li><strong>Site data on Windows:</strong> WebView2 cannot list every site with data. The list comes from cookies, databases and open pages, so a site that only kept local storage is missing from it. Clearing a whole Space still removes everything. Clearing one site covers the site itself on its standard ports, plus the subdomains and other ports in that list, and clearing one site's cache empties the HTTP cache of the whole Space.</li>
 <li><strong>Camera and location prompts</strong> need the bundled app; the bare binary denies them.</li>
 <li><strong>Benchmarks:</strong> the harness exists, but no measured results are published yet. Numbers on the <a href="/benchmarks/">benchmarks</a> page are targets.</li>

@@ -1,578 +1,654 @@
 title: Agent tool reference
-description: Every orbweave agent tool grouped by area, with parameters, return values, the matching CLI command and release phase, plus the full error code table.
+description: Every orbweave tool an agent can call, grouped by area, with its parameters, CLI command, permission class and MCP pack, plus the error codes.
 ---
-<p>This page lists every tool in the orbweave agent catalogue, from session basics to escape hatches. Each tool is one command in the registry, so the same name, parameters and results are available as an MCP tool, a CLI command, an HTTP endpoint and a section of the generated skill. Use it as a lookup table: the guides elsewhere in this section explain when to reach for each tool and how to keep token costs down.</p>
+<p>This page lists the 247 tools an agent can call. Each one is a command in the registry, so the same name, parameters and result work as an MCP tool, a CLI command and an HTTP endpoint. Use it as a lookup table. The other guides in this section explain when to reach for which tool.</p>
 
-<div class="callout warn"><p><strong>Early release.</strong> Every tool in this catalogue is registered and answers on macOS. Some return <code>unsupported</code> on Windows and Linux for now, and names and defaults can still change between early releases.</p></div>
+<div class="callout warn"><p><strong>Early release.</strong> Names and defaults can still change. Every tool answers on every platform, but some return <code>unsupported_on_platform</code> on Windows and Linux. The <a href="/docs/status/">status page</a> lists the known gaps.</p></div>
 
 <h2 id="how-to-read">How to read this reference</h2>
-<p>Every area has one table with five columns:</p>
 <ul>
-<li><strong>Tool</strong>: the MCP tool name, in snake_case.</li>
-<li><strong>Params</strong>: the parameters. A trailing <code>?</code> means optional. Values in parentheses are defaults.</li>
-<li><strong>Returns</strong>: what comes back, in the compact text form agents read by default. MCP clients also get the same data as <code>structuredContent</code>.</li>
-<li><strong>CLI</strong>: the matching <code>orbweave</code> command.</li>
-<li><strong>Phase</strong>: when the tool is planned to land.</li>
+<li><strong>Tool</strong>: the name on MCP and in <code>run</code> steps.</li>
+<li><strong>Params</strong>: <code>name</code> is required and <code>name?</code> is optional. <code>a|b</code> lists the allowed values and <code>= x</code> is the default.</li>
+<li><strong>CLI</strong>: the words after <code>orbweave</code>. Every parameter is also a flag: <code>maxChars</code> is <code>--max-chars</code>.</li>
+<li><strong>Class</strong>: Read, Interact, Navigate, Manage or Sensitive. Sensitive tools wait for the user's approval by default. See <a href="/docs/agents/safety/">safety</a>.</li>
+<li><strong>Pack</strong>: <code>core</code> is listed by default on MCP. A pack name means <code>tools_enable</code> can add it. <code>full</code> means it is listed only in the full profile.</li>
 </ul>
-
-<table>
-<thead><tr><th>Phase</th><th>Meaning</th></tr></thead>
-<tbody>
-<tr><td>P0</td><td>Required for the first release. Without it orbweave is not credibly agent-first.</td></tr>
-<tr><td>P1</td><td>The next release. High value, more work or more risk.</td></tr>
-<tr><td>P2</td><td>Later, or only if a spike shows it is cheap to build.</td></tr>
-</tbody>
-</table>
 
 <h3 id="identifiers">Identifiers</h3>
 <ul>
-<li><strong>Tabs</strong>: short ids such as <code>t7</code>, stable for the life of the tab.</li>
-<li><strong>Spaces</strong>: by name (<code>work</code>) or by id.</li>
-<li><strong>Snapshots</strong>: <code>s41</code>, incrementing per tab. A snapshot id is the base for a diff.</li>
-<li><strong>Element refs</strong>: <code>@e12</code>. Refs inside a child frame carry the frame: <code>@f2e7</code>. A ref stays the same for the same element across snapshots and dies when the page navigates.</li>
-<li><strong>Agents</strong>: an id like <code>claude-code#2</code>, taken from the MCP client name plus a counter, or from <code>--agent</code> on the CLI.</li>
+<li><strong>Tabs</strong>: short ids such as <code>t7</code>.</li>
+<li><strong>Spaces</strong>: a name such as <code>Work</code>, or an id such as <code>s_vpbqqg06</code>.</li>
+<li><strong>Snapshots</strong>: <code>s4</code>, counted per tab and starting again when the page navigates. A snapshot id is the base for a diff.</li>
+<li><strong>Element refs</strong>: <code>@e12</code>. The same element keeps its ref across snapshots. Refs die when the page navigates.</li>
+<li><strong>Agents</strong>: <code>claude-code#2</code> for MCP, made from the client name and a counter. On the CLI it is the name given with <code>--agent</code>, the client the CLI detects, or <code>cli</code>.</li>
 </ul>
 
 <h3 id="targets">Targets</h3>
-<p>Every tool that acts on an element takes one <code>target</code> string. One string keeps schemas small and lets the CLI use the same syntax as MCP.</p>
+<p>Every tool that acts on an element takes one <code>target</code> string.</p>
 <table>
 <thead><tr><th>Form</th><th>Example</th><th>Meaning</th></tr></thead>
 <tbody>
 <tr><td>ref</td><td><code>@e12</code></td><td>Element from the last snapshot or <code>find</code></td></tr>
-<tr><td>role</td><td><code>role:button "Save"</code></td><td>ARIA role plus accessible name, exact, or <code>~"sav"</code> for a substring</td></tr>
+<tr><td>role</td><td><code>role:button "Save"</code></td><td>ARIA role plus the exact accessible name, or <code>~"Sav"</code> for a part of it</td></tr>
 <tr><td>label</td><td><code>label:Email</code></td><td>Form control by its label</td></tr>
-<tr><td>text</td><td><code>text:"Sign in"</code></td><td>Smallest visible element containing the text</td></tr>
+<tr><td>text</td><td><code>text:"Sign in"</code></td><td>Element containing the text</td></tr>
 <tr><td>placeholder</td><td><code>placeholder:Search</code></td><td>Input by placeholder</td></tr>
-<tr><td>testid</td><td><code>testid:submit</code></td><td><code>data-testid</code>, <code>data-test</code> or <code>data-qa</code></td></tr>
-<tr><td>css</td><td><code>css:form#login input[type=password]</code></td><td>CSS selector, pierces open shadow roots</td></tr>
-<tr><td>xy</td><td><code>xy:420,318</code></td><td>Viewport CSS pixels, for vision-driven agents</td></tr>
+<tr><td>testid</td><td><code>testid:submit</code></td><td>Element by test id attribute</td></tr>
+<tr><td>css</td><td><code>css:form#login input[type=password]</code></td><td>CSS selector, also looks inside open shadow roots</td></tr>
+<tr><td>xy</td><td><code>xy:420,318</code></td><td>Viewport CSS pixels</td></tr>
 </tbody>
 </table>
-<p>Any target can add <code>&gt;&gt; nth=2</code> or <code>within @e5</code> to pick one match among several.</p>
+<p>If several elements match you get <code>ambiguous</code> with the candidates. Add <code>&gt;&gt; nth=1</code> to pick one, counted from 0, or <code>within @e5</code> to search inside an element. In a shell, quote the whole target: <code>'role:button "Save"'</code>.</p>
 
 <h3 id="common-params">Common parameters</h3>
-<p>Every tab-scoped tool also accepts these, so they are not repeated in the tables:</p>
+<p>These are left out of the tables:</p>
 <ul>
-<li><code>tab</code>: which tab. Default: the agent's current tab, which is per agent and never the user's view.</li>
-<li><code>timeout</code>: milliseconds. Default 5000 for actions and 15000 for navigation. Short on purpose, because a fast failure with a reason beats a long hang.</li>
-<li><code>settle</code>: <code>auto</code> (default), <code>none</code>, <code>network</code> or a number of milliseconds to wait after an action.</li>
-<li><code>quiet</code>: boolean, suppresses the diff in the response.</li>
+<li><code>tab</code>: which tab. The default is your own current tab, not the one the user is looking at.</li>
+<li><code>timeout</code>: milliseconds, 5000 for most tools. The tables show it when the default differs.</li>
+<li><code>settle</code>: on actions, <code>auto</code> (default), <code>none</code>, <code>network</code> or a number of milliseconds to wait afterwards.</li>
+<li><code>quiet</code>: on actions, leaves the page diff out of the response.</li>
 </ul>
 
 <h3 id="naming">Naming across surfaces</h3>
-<p>The CLI form is the tool name split into words: the MCP tool <code>tab_open</code> is <code>orbweave tab open</code>, with the same parameters. Parameter names become kebab-case flags, so <code>maxChars</code> is <code>--max-chars</code>. The most common commands also have short aliases: <code>open</code>, <code>snap</code>, <code>close</code>, <code>tabs</code>, <code>ask</code> and <code>events</code>. Global flags <code>--tab</code>, <code>--space</code>, <code>--json</code> and <code>--timeout</code> work on every command. See the <a href="/docs/agents/cli/">CLI guide</a> for the grammar and exit codes.</p>
+<p>The MCP tool <code>tab_open</code> is <code>orbweave tab open &lt;url&gt;</code> on the CLI and <code>POST /api/v1/commands/tab_open</code> over HTTP. Common commands have short aliases: <code>open</code>, <code>snap</code>, <code>close</code>, <code>tabs</code>, <code>ask</code> and <code>events</code>. The grammar and exit codes are in the <a href="/docs/agents/cli/">CLI guide</a>.</p>
 
 <h3 id="profiles">Profiles and packs</h3>
-<p>Tool schemas cost context tokens on every turn, so the MCP server does not list everything by default. The <code>core</code> profile exposes 20 tools: <code>session_info</code>, <code>tabs_list</code>, <code>tab_open</code>, <code>tab_close</code>, <code>navigate</code>, <code>read</code>, <code>snapshot</code>, <code>find</code>, <code>act</code>, <code>form_fill</code>, <code>auth_login</code>, <code>screenshot</code>, <code>wait_for</code>, <code>run</code>, <code>parallel</code>, <code>ask_human</code>, <code>handoff</code>, <code>events_wait</code>, <code>evaluate</code> and <code>tools_enable</code>. The <code>full</code> profile exposes the whole catalogue. Packs (<code>forms</code>, <code>network</code>, <code>recording</code>, <code>macros</code>, <code>watchers</code>, <code>storage</code>, <code>dev</code>, <code>multiagent</code>, <code>vault</code>) can be switched on mid-session with <code>tools_enable</code>. The CLI always has every command. Details are on the <a href="/docs/agents/mcp/">MCP server</a> page.</p>
-
-<h2 id="sessions">A. Sessions and background work</h2>
+<p>Tool schemas cost context tokens, so the MCP server lists 20 core tools by default: <code>ask_human</code>, <code>events_wait</code>, <code>handoff</code>, <code>tools_enable</code>, <code>act</code>, <code>auth_login</code>, <code>evaluate</code>, <code>find</code>, <code>form_fill</code>, <code>navigate</code>, <code>parallel</code>, <code>read</code>, <code>run</code>, <code>screenshot</code>, <code>session_info</code>, <code>snapshot</code>, <code>tab_close</code>, <code>tab_open</code>, <code>tabs_list</code>, <code>wait_for</code>. The <code>full</code> profile lists all 247. Packs add the tools for one kind of work, at start-up or during a session with <code>tools_enable</code>:</p>
 <table>
-<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<thead><tr><th>Pack</th><th>Adds</th></tr></thead>
 <tbody>
-<tr><td><code>session_info</code></td><td>none</td><td>Agent id, current tab, Spaces visible to this agent with access levels, platform, capability flags, limits</td><td><code>orbweave session info</code></td><td>P0</td></tr>
-<tr><td><code>read</code></td><td><code>url</code>, <code>space?</code>, <code>mode</code> (<code>markdown</code>, <code>text</code>, <code>snapshot</code>, <code>extract</code>), <code>schema?</code>, <code>waitFor?</code>, <code>maxChars</code> (8000), <code>keep</code> (false)</td><td>Content in the chosen mode, final URL, title, <code>tab</code> if kept</td><td><code>orbweave read URL --max 3000</code></td><td>P0</td></tr>
-<tr><td><code>tab_clone</code></td><td><code>tab</code> (a user tab), <code>sessionStorage</code> (bool), <code>scroll</code> (bool)</td><td>New agent tab id, URL</td><td><code>orbweave tab clone t3 --session-storage</code></td><td>P0</td></tr>
-<tr><td><code>space_resolve</code></td><td><code>url</code></td><td>Spaces ranked by how likely the user is signed in to that site</td><td><code>orbweave space resolve &lt;url&gt;</code></td><td>P1</td></tr>
-<tr><td><code>session_fork</code></td><td><code>space</code>, <code>origins?</code>, <code>ephemeral</code> (true)</td><td>New Space id</td><td><code>orbweave session fork work</code></td><td>P1</td></tr>
-<tr><td><code>storage_state_export</code></td><td><code>space</code>, <code>origins?</code>, <code>path</code></td><td>File path (cookies plus localStorage, Playwright-compatible JSON)</td><td><code>orbweave storage state export --space work --path state.json</code></td><td>P1</td></tr>
-<tr><td><code>storage_state_import</code></td><td><code>path</code>, <code>space</code> (new ephemeral by default)</td><td>Space id, counts</td><td><code>orbweave storage state import --path state.json</code></td><td>P1</td></tr>
-<tr><td><code>peek</code></td><td><code>tab</code>, <code>mode</code> (<code>panel</code> or <code>pip</code>)</td><td>ok</td><td><code>orbweave peek t7</code></td><td>P1</td></tr>
+<tr><td><code>storage</code></td><td><code>site_data_clear</code>, <code>cookies_delete</code>, <code>cookies_get</code>, <code>cookies_set</code>, <code>indexeddb_dump</code>, <code>session_fork</code>, <code>storage_get</code>, <code>storage_set</code>, <code>storage_state_export</code>, <code>storage_state_import</code></td></tr>
+<tr><td><code>multiagent</code></td><td><code>agents_list</code>, <code>tab_claim</code>, <code>tab_release</code>, <code>tab_transfer</code></td></tr>
+<tr><td><code>watchers</code></td><td><code>events_read</code>, <code>watch_create</code></td></tr>
+<tr><td><code>dev</code></td><td><code>a11y_audit</code>, <code>ax_native</code>, <code>console_read</code>, <code>devtools_open</code>, <code>errors_read</code>, <code>frames_list</code>, <code>html</code>, <code>init_script</code>, <code>perf_metrics</code></td></tr>
+<tr><td><code>vault</code></td><td><code>auth_status</code>, <code>card_fill</code>, <code>cards_list</code>, <code>http_auth</code>, <code>passkey_agent</code>, <code>vault_fill</code>, <code>vault_list</code>, <code>vault_request</code>, <code>vault_save</code></td></tr>
+<tr><td><code>forms</code></td><td><code>fill</code>, <code>form_describe</code>, <code>form_errors</code>, <code>form_submit</code>, <code>profile_remove</code>, <code>profile_set</code>, <code>profiles_list</code>, <code>select</code>, <code>set_checked</code>, <code>upload</code></td></tr>
+<tr><td><code>network</code></td><td><code>api_discover</code>, <code>block</code>, <code>fetch</code>, <code>har_export</code>, <code>network_capture</code>, <code>network_get</code>, <code>network_log</code>, <code>route</code>, <code>throttle</code></td></tr>
+<tr><td><code>recording</code></td><td><code>caption</code>, <code>demo_mode</code>, <code>marker</code>, <code>record_start</code>, <code>record_stop</code></td></tr>
+<tr><td><code>macros</code></td><td><code>macro_record_start</code>, <code>macro_record_stop</code>, <code>macro_run</code>, <code>macro_save</code></td></tr>
+</tbody>
+</table>
+<p>Setup is on the <a href="/docs/agents/mcp/">MCP server</a> page.</p>
+
+<h2 id="sessions">Sessions and one-call reads</h2>
+<table>
+<thead><tr><th>Tool</th><th>What it does</th><th>Params</th><th>CLI</th><th>Class</th><th>Pack</th></tr></thead>
+<tbody>
+<tr><td><code>session_info</code></td><td>Show the agent id, current tab, visible Spaces, platform, capabilities and limits</td><td>none</td><td><code>session info</code></td><td>Read</td><td>core</td></tr>
+<tr><td><code>read</code></td><td>Open a URL in a background tab, read it and close it in one call</td><td><code>url</code>, <code>keep? = false</code>, <code>maxChars? = 8000</code>, <code>mode?: markdown|text|snapshot|extract = markdown</code>, <code>schema?</code>, <code>space?</code>, <code>waitFor?</code></td><td><code>read &lt;url&gt;</code></td><td>Navigate</td><td>core</td></tr>
+<tr><td><code>tab_clone</code></td><td>Copy a tab's URL, history and optionally sessionStorage and scroll into a new agent tab</td><td><code>tab</code>, <code>scroll? = true</code>, <code>sessionStorage? = false</code></td><td><code>tab clone &lt;tab&gt;</code></td><td>Navigate</td><td>full</td></tr>
+<tr><td><code>space_resolve</code></td><td>Rank Spaces by how likely the user is signed in to a site</td><td><code>url</code></td><td><code>space resolve &lt;url&gt;</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>agents_list</code></td><td>List connected agents with their tabs, status and what they are waiting on</td><td>none</td><td><code>agents list</code></td><td>Read</td><td>multiagent</td></tr>
 </tbody>
 </table>
 <ul>
-<li><code>read</code> is the cheapest way to look at a page with the user's login: it opens a background tab in the right Space, waits for load, extracts and closes, in one call with no refs. Pass <code>keep: true</code> to get the tab id back for follow-up actions.</li>
-<li><code>tab_clone</code> copies URL, back and forward history, and optionally <code>sessionStorage</code> and scroll position into a new agent tab, so an agent can work on "the tab the user is looking at" without touching it.</li>
-<li><code>space_resolve</code> scores cookie names that look like sessions plus recent history. No cookie values leave the browser process.</li>
-<li><code>session_fork</code> copies cookies and per-origin localStorage into an ephemeral Space. It isolates browser state, not server state: the site still sees the same account. See <a href="/docs/agents/parallel/">parallel work</a>.</li>
-<li><code>peek</code> shows a live agent tab in a floating panel without giving it focus. More on <a href="/docs/agents/background-tabs/">background tabs</a>.</li>
+<li><code>read</code> is the cheapest way to look at a page with the user's sign-ins. It opens a background tab, waits for load, reads and closes, in one call. Pass <code>keep: true</code> to get the tab id back.</li>
+<li><code>tab_clone</code> copies the URL, the back and forward history, the scroll position and, if asked, <code>sessionStorage</code> into a new agent tab. The user's tab is not touched.</li>
+<li><code>space_resolve</code> scores Spaces by the names of their cookies for the site and by open tabs. No cookie values leave the browser process.</li>
+<li>Leave out <code>space</code> and a tool uses the active Space, the one the user has open.</li>
 </ul>
 
-<h2 id="tabs-spaces">B. Tabs, groups and Spaces</h2>
+<h2 id="tabs-spaces">Tabs, groups and Spaces</h2>
 <table>
-<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<thead><tr><th>Tool</th><th>What it does</th><th>Params</th><th>CLI</th><th>Class</th><th>Pack</th></tr></thead>
 <tbody>
-<tr><td><code>tabs_list</code></td><td><code>space?</code>, <code>scope</code> (<code>mine</code>, <code>user</code>, <code>all</code>), <code>query?</code>, <code>fields?</code></td><td>Compact lines: <code>t4 [mine] "Title" url (sleeping)</code></td><td><code>orbweave tabs</code></td><td>P0</td></tr>
-<tr><td><code>tab_find</code></td><td><code>url</code> glob, <code>title?</code> regex, <code>scope</code></td><td>Matching tabs</td><td><code>orbweave tab find "*.example.com/*"</code></td><td>P0</td></tr>
-<tr><td><code>tab_open</code></td><td><code>url</code>, <code>space?</code>, <code>background</code> (true), <code>group?</code>, <code>reuse</code> (<code>never</code>, <code>if_exists</code>), <code>waitUntil</code> (<code>load</code>), <code>dialogs?</code></td><td>Tab id, final URL, title, first snapshot if <code>snapshot: true</code></td><td><code>orbweave open URL --space work --bg</code></td><td>P0</td></tr>
-<tr><td><code>tab_close</code></td><td><code>tab</code> or <code>tabs[]</code></td><td>Closed ids</td><td><code>orbweave close t7</code></td><td>P0</td></tr>
-<tr><td><code>tab_select</code></td><td><code>tab</code></td><td>ok (moves the agent's current tab pointer only)</td><td><code>orbweave tab select t7</code></td><td>P0</td></tr>
-<tr><td><code>navigate</code></td><td><code>url</code>, <code>waitUntil</code>, <code>referrer?</code>, <code>headers?</code></td><td>Final URL, status, title, compact snapshot or diff</td><td><code>orbweave navigate &lt;url&gt; --tab t7</code></td><td>P0</td></tr>
-<tr><td><code>history_nav</code></td><td><code>action</code> (<code>back</code>, <code>forward</code>, <code>reload</code>, <code>hard_reload</code>)</td><td>URL, status</td><td><code>orbweave history nav back</code></td><td>P0</td></tr>
-<tr><td><code>spaces_list</code></td><td>none</td><td>Spaces with id, name, access level for this agent, ephemeral flag</td><td><code>orbweave spaces list</code></td><td>P0</td></tr>
-<tr><td><code>tab_show</code></td><td><code>tab</code></td><td>ok (brings a tab into the user's view)</td><td><code>orbweave tab show t7</code></td><td>P1</td></tr>
-<tr><td><code>tab_sleep</code> / <code>tab_wake</code></td><td><code>tab</code></td><td>State</td><td><code>orbweave tab sleep t7</code></td><td>P1</td></tr>
-<tr><td><code>group_create</code></td><td><code>name</code>, <code>space?</code>, <code>color?</code></td><td>Group id (a sidebar folder owned by the agent)</td><td><code>orbweave group create "Invoices"</code></td><td>P1</td></tr>
-<tr><td><code>group_add</code> / <code>group_close</code></td><td><code>group</code>, <code>tabs[]</code> / <code>archive</code> (bool)</td><td>ok</td><td><code>orbweave group close g2 --archive</code></td><td>P1</td></tr>
-<tr><td><code>space_create</code></td><td><code>name</code>, <code>ephemeral</code> (true for agents), <code>from?</code></td><td>Space id</td><td><code>orbweave space create scratch</code></td><td>P1</td></tr>
-<tr><td><code>history_search</code></td><td><code>query</code>, <code>since?</code>, <code>limit</code></td><td>Visits: title, URL, time</td><td><code>orbweave history search "invoice"</code></td><td>P1</td></tr>
-<tr><td><code>space_delete</code></td><td><code>space</code></td><td>ok (agent-created ephemeral Spaces only; others need approval)</td><td><code>orbweave space delete scratch</code></td><td>P2</td></tr>
-<tr><td><code>tab_move</code></td><td><code>tab</code>, <code>space?</code>, <code>group?</code>, <code>pinned?</code></td><td>ok</td><td><code>orbweave tab move t7 --space home</code></td><td>P2</td></tr>
-<tr><td><code>archive_search</code></td><td><code>query</code>, <code>since?</code></td><td>Archived tabs</td><td><code>orbweave archive search "flights"</code></td><td>P2</td></tr>
+<tr><td><code>tabs_list</code></td><td>List open tabs with their ids, owners and URLs</td><td><code>query?</code>, <code>scope?: mine|user|all = all</code>, <code>space?</code></td><td><code>tabs list</code></td><td>Read</td><td>core</td></tr>
+<tr><td><code>tab_find</code></td><td>Find open tabs by URL glob or title</td><td><code>scope?: mine|user|all = all</code>, <code>title?</code>, <code>url?</code></td><td><code>tab find [url]</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>tab_open</code></td><td>Open a URL in a new tab that shares the Space's logins</td><td><code>url</code>, <code>background? = true</code>, <code>dialogs?</code>, <code>group?</code>, <code>reuse?: never|if_exists = never</code>, <code>snapshot? = false</code>, <code>space?</code>, <code>timeout? = 15000</code>, <code>waitUntil?: load|commit|none = load</code></td><td><code>tab open &lt;url&gt;</code></td><td>Navigate</td><td>core</td></tr>
+<tr><td><code>navigate</code></td><td>Load a URL in a tab and wait for it</td><td><code>url</code>, <code>headers?</code>, <code>referrer?</code>, <code>snapshot? = true</code>, <code>timeout? = 15000</code>, <code>waitUntil?: load|commit|none = load</code></td><td><code>navigate &lt;url&gt;</code></td><td>Navigate</td><td>core</td></tr>
+<tr><td><code>history_nav</code></td><td>Go back or forward in a tab's history, or reload it, optionally bypassing the cache</td><td><code>action: back|forward|reload|hard_reload</code>, <code>wait? = true</code></td><td><code>history nav &lt;action&gt;</code></td><td>Navigate</td><td>full</td></tr>
+<tr><td><code>tab_select</code></td><td>Move the agent's current tab pointer; the user's view does not change</td><td><code>tab</code></td><td><code>tab select &lt;tab&gt;</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>tab_show</code></td><td>Bring a tab into the user's window</td><td>none</td><td><code>tab show [tab]</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>tab_close</code></td><td>Close one or more of the agent's tabs</td><td><code>tabs?</code></td><td><code>tab close [tab]</code></td><td>Manage</td><td>core</td></tr>
+<tr><td><code>tab_stop</code></td><td>Stop loading the page in a tab</td><td>none</td><td><code>tab stop [tab]</code></td><td>Interact</td><td>full</td></tr>
+<tr><td><code>tab_duplicate</code></td><td>Open a copy of a tab right after it</td><td>none</td><td><code>tab duplicate [tab]</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>tab_reopen</code></td><td>Bring back the tab that was closed most recently</td><td>none</td><td><code>tab reopen</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>tab_move</code></td><td>Reorder a tab, move it into a folder or section, or move it to another Space</td><td><code>folder?</code>, <code>group?</code>, <code>index?</code>, <code>offset?</code>, <code>pinned?</code>, <code>section?: pinned|today</code>, <code>space?</code></td><td><code>tab move [tab]</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>tab_pin</code></td><td>Pin a tab so it stays in the Space and never auto-archives</td><td>none</td><td><code>tab pin [tab]</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>tab_unpin</code></td><td>Move a pinned tab back to Today</td><td>none</td><td><code>tab unpin [tab]</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>tab_reset</code></td><td>Send a pinned tab back to the URL it was pinned at</td><td>none</td><td><code>tab reset [tab]</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>tab_goto</code></td><td>Show the tab at a sidebar position</td><td><code>index</code>, <code>space?</code></td><td><code>tab goto &lt;index&gt;</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>tab_next</code></td><td>Show the next tab in the sidebar, wrapping at the end</td><td>none</td><td><code>tab next</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>tab_previous</code></td><td>Show the previous tab in the sidebar, wrapping at the start</td><td>none</td><td><code>tab previous</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>tab_sleep</code></td><td>Release a tab's live page to free memory while keeping it in the sidebar</td><td>none</td><td><code>tab sleep [tab]</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>tab_wake</code></td><td>Load a sleeping or lazy tab again without showing it</td><td>none</td><td><code>tab wake [tab]</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>tab_keep_awake</code></td><td>Stop a tab from sleeping or auto-archiving on a timer</td><td><code>state?: on|off = on</code></td><td><code>tab keep awake [tab] [state]</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>tabs_sleep_others</code></td><td>Put every hidden tab in a Space to sleep</td><td><code>space?</code></td><td><code>tabs sleep others</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>mute</code></td><td>Mute or unmute the sound of a tab</td><td><code>muted?</code></td><td><code>mute [tab]</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>tab_archive</code></td><td>Move a Today tab out of the sidebar into the searchable archive</td><td>none</td><td><code>tab archive [tab]</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>today_clear</code></td><td>Archive every Today tab in a Space in one step</td><td><code>space?</code></td><td><code>today clear</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>archive_search</code></td><td>Find tabs that were archived from Today or closed</td><td><code>limit? = 20</code>, <code>query?</code>, <code>since?</code></td><td><code>archive search [query]</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>archive_restore</code></td><td>Bring an archived tab back to Today in the Space it came from</td><td><code>entry</code></td><td><code>archive restore &lt;entry&gt;</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>group_create</code></td><td>Create a group in Today for the tabs of one task, so the user can watch and close them together</td><td><code>name</code>, <code>color?: gray|red|orange|yellow|green|teal|blue|purple|pink</code>, <code>space?</code>, <code>tabs?</code></td><td><code>group create &lt;name&gt;</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>group_close</code></td><td>Close a group and every tab in it</td><td><code>group</code>, <code>archive? = true</code></td><td><code>group close &lt;group&gt;</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>spaces_list</code></td><td>List the Spaces with their ids, themes, agent access and tab counts</td><td>none</td><td><code>spaces list</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>space_create</code></td><td>Create a Space with its own website data store</td><td><code>name</code>, <code>accent?</code>, <code>color?</code>, <code>ephemeral?</code>, <code>from?</code>, <code>icon?</code>, <code>switch? = false</code></td><td><code>space create &lt;name&gt;</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>space_set</code></td><td>Rename a Space or change its icon, color or accent</td><td><code>space</code>, <code>accent?</code>, <code>color?</code>, <code>icon?</code>, <code>name?</code></td><td><code>space set &lt;space&gt;</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>space_switch</code></td><td>Show another Space in the window</td><td><code>space</code></td><td><code>space switch &lt;space&gt;</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>space_next</code></td><td>Show the next Space in sidebar order, wrapping around</td><td>none</td><td><code>space next</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>space_previous</code></td><td>Show the previous Space in sidebar order, wrapping around</td><td>none</td><td><code>space previous</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>space_reorder</code></td><td>Move a Space to another position in the Space switcher</td><td><code>index</code>, <code>space</code></td><td><code>space reorder &lt;space&gt; &lt;index&gt;</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>space_delete</code></td><td>Close a Space's tabs, delete it and clear its website data store</td><td><code>space</code></td><td><code>space delete &lt;space&gt;</code></td><td>Manage</td><td>full</td></tr>
 </tbody>
 </table>
 <ul>
-<li><code>tab_open</code> defaults to a background agent tab. <code>background: false</code> opens in the user's window and needs the show permission.</li>
-<li>Moving a tab between Spaces changes its data store, so the tab reloads.</li>
-<li>Any call on a sleeping tab wakes it and the response says <code>woke: true</code>. The page reloaded, so refs are new.</li>
-<li>Open one group per task and close it with <code>archive: true</code> at the end, so the sidebar never fills with agent tabs. Idle agent tabs auto-archive after 30 minutes by default.</li>
+<li><code>tab_open</code> makes a background tab. <code>background: false</code> opens it in the user's window, and is denied when the <code>agents.background_tabs</code> setting is off.</li>
+<li><code>space_create</code> called by an agent makes an ephemeral Space unless you pass <code>ephemeral: false</code>. An ephemeral Space is deleted on quit.</li>
+<li>A sleeping tab wakes when a tool uses it, and the result carries <code>woke: true</code>. The page reloaded, so take new refs.</li>
+<li>Agent tabs do not go to sleep or move to the archive on a timer. Close them when the task is done, one by one or with <code>group_close</code>.</li>
 </ul>
 
-<h2 id="page-understanding">C. Page understanding</h2>
+<h2 id="browser-ui">Windows, sidebar and split view</h2>
 <table>
-<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<thead><tr><th>Tool</th><th>What it does</th><th>Params</th><th>CLI</th><th>Class</th><th>Pack</th></tr></thead>
 <tbody>
-<tr><td><code>snapshot</code></td><td><code>mode</code> (<code>interactive</code>, <code>full</code>, <code>outline</code>), <code>within?</code>, <code>depth?</code>, <code>viewport</code> (bool), <code>frames</code> (true), <code>diff</code> (<code>auto</code>, <code>full</code>, <code>since:s41</code>), <code>maxTokens?</code></td><td>Snapshot text with a snapshot id</td><td><code>orbweave snap -i</code></td><td>P0</td></tr>
-<tr><td><code>find</code></td><td><code>query</code> (target syntax or plain words), <code>limit</code> (5), <code>within?</code></td><td>Ranked refs, one line each, with why they matched</td><td><code>orbweave find "New issue"</code></td><td>P0</td></tr>
-<tr><td><code>text</code></td><td><code>target?</code>, <code>maxChars</code> (4000)</td><td>Visible text of an element or the page</td><td><code>orbweave text @e30</code></td><td>P0</td></tr>
-<tr><td><code>markdown</code></td><td><code>readability</code> (<code>auto</code>, <code>on</code>, <code>off</code>), <code>within?</code>, <code>links</code> (<code>inline</code>, <code>refs</code>, <code>none</code>), <code>images</code> (<code>alt</code>, <code>none</code>), <code>maxChars</code>, <code>page</code></td><td>Markdown, chunk info, <code>truncated</code></td><td><code>orbweave markdown --links refs</code></td><td>P0</td></tr>
-<tr><td><code>page_info</code></td><td>none</td><td>URL, title, ready state, scroll, viewport, open dialog, frame count, sleeping, lease, last navigation status</td><td><code>orbweave page info</code></td><td>P0</td></tr>
-<tr><td><code>describe</code></td><td><code>target</code></td><td>Tag, role, name, key attributes, rect, visibility and actionability verdict, computed state</td><td><code>orbweave describe @e12</code></td><td>P1</td></tr>
-<tr><td><code>extract</code></td><td><code>schema</code> (JSON Schema) or <code>fields</code> map, <code>list?</code>, <code>limit</code></td><td>JSON array or object, or <code>needs_mapping</code> with candidates</td><td><code>orbweave extract --fields @fields.json</code></td><td>P1</td></tr>
-<tr><td><code>extract_auto</code></td><td><code>kind</code> (<code>tables</code>, <code>lists</code>, <code>jsonld</code>, <code>meta</code>, <code>all</code>)</td><td>Tables as rows, repeated cards as objects, JSON-LD, OpenGraph, microdata</td><td><code>orbweave extract auto --kind jsonld</code></td><td>P1</td></tr>
-<tr><td><code>links</code></td><td><code>within?</code>, <code>filter?</code> (regex), <code>unique</code></td><td><code>text -&gt; href</code> lines with refs</td><td><code>orbweave links --filter invoice</code></td><td>P1</td></tr>
-<tr><td><code>search_text</code></td><td><code>query</code>, <code>regex</code> (bool), <code>limit</code></td><td>Matches with 80 characters of context and the nearest actionable ref</td><td><code>orbweave search text "Total due"</code></td><td>P1</td></tr>
-<tr><td><code>frames_list</code></td><td>none</td><td>Frame tree: id, origin, URL, size, reachable</td><td><code>orbweave frames list</code></td><td>P1</td></tr>
-<tr><td><code>html</code></td><td><code>target?</code>, <code>clean</code>, <code>maxChars</code></td><td>HTML</td><td><code>orbweave html @e5 --clean</code></td><td>P1</td></tr>
-<tr><td><code>ax_native</code></td><td><code>target?</code></td><td>The OS accessibility tree for the web area</td><td><code>orbweave ax native</code></td><td>P2</td></tr>
+<tr><td><code>sidebar_toggle</code></td><td>Show or hide the sidebar</td><td><code>hidden?</code></td><td><code>sidebar toggle</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>sidebar_focus</code></td><td>Move keyboard focus to the sidebar</td><td>none</td><td><code>sidebar focus</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>palette_open</code></td><td>Open the command bar to search, go to an address or run a command</td><td><code>mode?: new_tab|current|move = new_tab</code>, <code>query?</code></td><td><code>palette open</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>peek</code></td><td>Show a tab or a link in a floating card over the current page without adding it to the sidebar</td><td><code>mode?: panel|pip = panel</code>, <code>url?</code></td><td><code>peek [tab]</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>peek_expand</code></td><td>Turn the page in the peek or quick window into a normal Today tab in the main window</td><td>none</td><td><code>peek expand</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>peek_close</code></td><td>Close the floating peek; a peeked link is thrown away, a watched tab goes back where it was</td><td>none</td><td><code>peek close</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>split_create</code></td><td>Show two to four tabs side by side in the window as one sidebar item</td><td><code>tabs</code>, <code>layout?: columns|rows|grid = columns</code></td><td><code>split create &lt;tabs&gt;...</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>split_add</code></td><td>Add a tab to a split as a new pane, up to four</td><td><code>split?</code></td><td><code>split add [split] [tab]</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>split_remove</code></td><td>Take a tab out of a split; it stays in the sidebar</td><td><code>split?</code></td><td><code>split remove [split] [tab]</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>split_focus_next</code></td><td>Move focus to the next pane of the split</td><td>none</td><td><code>split focus next</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>split_focus_previous</code></td><td>Move focus to the previous pane of the split</td><td>none</td><td><code>split focus previous</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>split_close</code></td><td>Break a split apart; every pane becomes a tab again</td><td><code>split</code></td><td><code>split close &lt;split&gt;</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>window_new</code></td><td>Open another browser window with a new tab</td><td>none</td><td><code>window new</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>window_quick</code></td><td>Open a small window for a quick look that leaves no tab behind when closed</td><td><code>url?</code></td><td><code>window quick [url]</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>window_fullscreen</code></td><td>Enter or leave full screen for the current window</td><td><code>on?</code></td><td><code>window fullscreen</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>window_close</code></td><td>Close a browser window; its tabs stay in the sidebar</td><td><code>window?</code></td><td><code>window close</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>zoom_in</code></td><td>Make the page in a tab larger; the level is remembered for the site in this Space</td><td>none</td><td><code>zoom in [tab]</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>zoom_out</code></td><td>Make the page in a tab smaller; the level is remembered for the site in this Space</td><td>none</td><td><code>zoom out [tab]</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>zoom_reset</code></td><td>Return a tab to 100 percent zoom and forget the site's level</td><td>none</td><td><code>zoom reset [tab]</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>find_in_page</code></td><td>Count and highlight the places where some text appears on the page</td><td><code>text</code>, <code>snippets? = 5</code></td><td><code>find in page &lt;text&gt;</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>find_next</code></td><td>Highlight the next match of the current search</td><td>none</td><td><code>find next [tab]</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>find_previous</code></td><td>Highlight the previous match of the current search</td><td>none</td><td><code>find previous [tab]</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>find_close</code></td><td>Close the find bar and clear the highlight</td><td>none</td><td><code>find close [tab]</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>folder_create</code></td><td>Create a sidebar folder, optionally moving tabs into it</td><td><code>name</code>, <code>color?: gray|red|orange|yellow|green|teal|blue|purple|pink</code>, <code>section?: pinned|today = pinned</code>, <code>space?</code>, <code>tabs?</code></td><td><code>folder create &lt;name&gt;</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>folder_rename</code></td><td>Give a sidebar folder a new name</td><td><code>folder</code>, <code>name</code></td><td><code>folder rename &lt;folder&gt; &lt;name&gt;</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>folder_color</code></td><td>Set the color of a sidebar folder's icon</td><td><code>color: gray|red|orange|yellow|green|teal|blue|purple|pink</code>, <code>folder</code></td><td><code>folder color &lt;folder&gt; &lt;color&gt;</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>folder_collapse</code></td><td>Collapse or expand a sidebar folder</td><td><code>folder</code>, <code>collapsed?</code></td><td><code>folder collapse &lt;folder&gt;</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>folder_delete</code></td><td>Remove a sidebar folder, keeping or closing the tabs inside</td><td><code>folder</code>, <code>keepTabs? = true</code></td><td><code>folder delete &lt;folder&gt;</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>favorites_list</code></td><td>List the sites in the favorites row</td><td>none</td><td><code>favorites list</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>favorite_add</code></td><td>Keep a site in the favorites row at the top of the sidebar, shared by every Space</td><td><code>title?</code>, <code>url?</code></td><td><code>favorite add [url]</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>favorite_remove</code></td><td>Take a site out of the favorites row</td><td><code>favorite</code></td><td><code>favorite remove &lt;favorite&gt;</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>settings_show</code></td><td>Open the settings page in a tab</td><td><code>section?: general|appearance|tabs|search|privacy|passwords|autofill|agents|shortcuts|boosts|backups|updates</code></td><td><code>settings show [section]</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>history_show</code></td><td>Open the history page in a tab</td><td>none</td><td><code>history show</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>library_show</code></td><td>Open the library page with history, downloads, the reading list and the archive</td><td>none</td><td><code>library show</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>downloads_show</code></td><td>Open the downloads list in the toolbar</td><td>none</td><td><code>downloads show</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>tasks_show</code></td><td>Open the task manager page, which lists open tabs with their state and memory</td><td>none</td><td><code>tasks show</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>shortcuts_list</code></td><td>List keyboard shortcuts and the commands they run</td><td><code>group?: tabs|spaces|navigation|palette|split|find|window|devtools|agents</code></td><td><code>shortcuts list</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>tab_view_source</code></td><td>Show the HTML of the page in a tab</td><td><code>maxChars? = 20000</code>, <code>open?</code></td><td><code>tab view source [tab]</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>tab_reader</code></td><td>Show the page's article alone in a clean, readable column, or go back to the page</td><td><code>state?: toggle|on|off = toggle</code></td><td><code>tab reader [tab]</code></td><td>Interact</td><td>full</td></tr>
 </tbody>
 </table>
 <ul>
-<li>Snapshots are computed by a script in an isolated world the page cannot see. They include open shadow roots and frames, skip hidden nodes, and collapse repeated siblings after the first five.</li>
-<li><code>find</code> is estimated at 30 to 80 tokens, against 1,500 to 4,000 for an interactive snapshot (design estimates, to be replaced by benchmark results). Use it when you already know what you want.</li>
-<li>Markdown extraction picks the main content with an in-house, Readability-style scorer when the page looks like an article. <code>links: refs</code> prints <code>[text][3]</code> with a link table, which is shorter on link-heavy pages.</li>
-<li><code>extract</code> is deterministic and needs no model or API key. Field accessors: <code>@text</code>, <code>@href</code>, <code>@src</code>, <code>@value</code>, <code>@number</code>, <code>@date</code>, <code>@attr:name</code>. When it cannot map a schema with confidence it returns <code>needs_mapping</code> so the calling agent writes the map.</li>
-<li>The snapshot format, refs, diffs and token tips are covered in <a href="/docs/agents/snapshots/">snapshots and page reading</a>.</li>
+<li>These change what the user sees. Use them when the user asked for it, not as steps of a background task.</li>
 </ul>
 
-<h2 id="visual-capture">D. Visual capture</h2>
+<h2 id="page-understanding">Page understanding</h2>
 <table>
-<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<thead><tr><th>Tool</th><th>What it does</th><th>Params</th><th>CLI</th><th>Class</th><th>Pack</th></tr></thead>
 <tbody>
-<tr><td><code>screenshot</code></td><td><code>target?</code>, <code>fullPage</code> (bool), <code>format</code> (<code>jpeg</code>, <code>png</code>, <code>webp</code>), <code>quality</code> (70), <code>maxWidth</code> (1280), <code>scale</code> (<code>css</code>, <code>device</code>), <code>annotate</code> (bool), <code>clip?</code>, <code>output</code> (<code>image</code>, <code>path</code>, <code>both</code>)</td><td>Image or file path, size, scale factor</td><td><code>orbweave screenshot --target @e6 --output shot.jpg</code></td><td>P0</td></tr>
-<tr><td><code>pdf</code></td><td><code>paginated</code> (true), <code>paper</code>, <code>landscape</code>, <code>margins</code>, <code>background</code> (bool), <code>path</code></td><td>File path, page count</td><td><code>orbweave pdf --path invoice.pdf</code></td><td>P1</td></tr>
-<tr><td><code>viewport_set</code></td><td><code>width</code>, <code>height</code>, <code>dpr?</code></td><td>ok</td><td><code>orbweave viewport set --width 1280 --height 800</code></td><td>P1</td></tr>
-<tr><td><code>highlight</code></td><td><code>target</code>, <code>label?</code>, <code>color?</code>, <code>duration?</code></td><td>ok (draws a box for people watching or for demos)</td><td><code>orbweave highlight @e12 --label "Export"</code></td><td>P1</td></tr>
-<tr><td><code>visual_diff</code></td><td><code>baseline</code> (path or snapshot id), <code>target?</code>, <code>threshold</code></td><td>Changed-pixel ratio, diff image path, bounding boxes</td><td><code>orbweave visual diff --baseline before.png</code></td><td>P2</td></tr>
-<tr><td><code>archive_page</code></td><td><code>format</code> (<code>webarchive</code>, <code>mhtml</code>), <code>path</code></td><td>File path</td><td><code>orbweave archive page --format mhtml --path page.mhtml</code></td><td>P2</td></tr>
+<tr><td><code>snapshot</code></td><td>Outline the page with refs such as @e12 on everything you can act on</td><td><code>depth?</code>, <code>diff? = auto</code>, <code>frames? = true</code>, <code>maxTokens?</code>, <code>mode?: interactive|full|outline = interactive</code>, <code>viewport? = false</code>, <code>within?</code></td><td><code>snapshot</code></td><td>Read</td><td>core</td></tr>
+<tr><td><code>find</code></td><td>Find elements by target syntax or plain words, ranked</td><td><code>query</code>, <code>limit? = 5</code>, <code>within?</code></td><td><code>find &lt;query&gt;</code></td><td>Read</td><td>core</td></tr>
+<tr><td><code>search_text</code></td><td>Search visible text and return context plus the nearest actionable ref</td><td><code>query</code>, <code>limit? = 10</code>, <code>regex? = false</code>, <code>within?</code></td><td><code>search text &lt;query&gt;</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>markdown</code></td><td>Read the page or a region as markdown</td><td><code>images?: alt|none = alt</code>, <code>links?: inline|refs|none = inline</code>, <code>maxChars? = 8000</code>, <code>page? = 1</code>, <code>readability?: auto|on|off = auto</code>, <code>within?</code></td><td><code>markdown</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>text</code></td><td>Read the visible text of an element or the page</td><td><code>maxChars? = 4000</code>, <code>page? = 1</code>, <code>target?</code></td><td><code>text [target]</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>links</code></td><td>List links as text and URL with refs</td><td><code>filter?</code>, <code>limit? = 200</code>, <code>unique? = true</code>, <code>within?</code></td><td><code>links</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>extract</code></td><td>Pull structured data with a field map, deterministically</td><td><code>fields?</code>, <code>limit? = 100</code>, <code>list?</code>, <code>schema?</code>, <code>within?</code></td><td><code>extract</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>extract_auto</code></td><td>Pull tables, repeated lists, JSON-LD and meta tags with no field map</td><td><code>kind?: tables|lists|jsonld|meta|all = all</code></td><td><code>extract auto</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>page_info</code></td><td>Report URL, title, ready state, scroll, viewport, dialogs and frames</td><td>none</td><td><code>page info</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>describe</code></td><td>Describe one element: tag, role, name, attributes, box and actionability</td><td><code>target</code></td><td><code>describe &lt;target&gt;</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>html</code></td><td>Read the HTML of an element or the page</td><td><code>clean? = false</code>, <code>maxChars? = 20000</code>, <code>target?</code></td><td><code>html [target]</code></td><td>Read</td><td>dev</td></tr>
+<tr><td><code>frames_list</code></td><td>List frames with id, origin, URL, size and whether they are reachable</td><td>none</td><td><code>frames list</code></td><td>Read</td><td>dev</td></tr>
+<tr><td><code>ax_native</code></td><td>Read the operating system accessibility tree of the web area</td><td><code>target?</code></td><td><code>ax native [target]</code></td><td>Read</td><td>dev</td></tr>
 </tbody>
 </table>
 <ul>
-<li>Viewport and element captures use each engine's native snapshot API, so they work in hidden agent tabs and need no screen recording permission.</li>
-<li>Full-page capture is native on Linux and Windows. On macOS it renders the page content to an image, with a frame-growing fallback for pages that do not cooperate.</li>
-<li><code>annotate: true</code> draws numbered ref badges on interactive elements, so a vision model can answer with <code>click @e12</code>.</li>
-<li>The defaults (JPEG, quality 70, at most 1280 px wide) keep an image around 1,000 to 1,600 tokens. <code>output: path</code> costs about 20 tokens. Never screenshot to read text: use <code>read</code> or <code>markdown</code>.</li>
+<li>Snapshots are made by a script in an isolated world the page cannot see. They include open shadow roots and same-origin frames, skip hidden nodes and fold repeated siblings after the first five.</li>
+<li><code>find</code> matches words in names, labels, placeholders and ids. The page must contain the phrase as you wrote it: <code>free trial</code> finds "Start free trial", <code>start trial</code> does not.</li>
+<li><code>extract</code> uses no model. A field is a <code>css:</code> target with an accessor: <code>@text</code>, <code>@href</code>, <code>@src</code>, <code>@value</code>, <code>@number</code>, <code>@html</code>, <code>@exists</code> or <code>@attr:name</code>. Pass only a <code>schema</code> and the result has <code>needsMapping: true</code> with candidates, so you can write the field map.</li>
+<li>The format is described in <a href="/docs/agents/snapshots/">snapshots and page reading</a>.</li>
 </ul>
 
-<h2 id="interaction">E. Interaction</h2>
+<h2 id="visual-capture">Visual capture</h2>
 <table>
-<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<thead><tr><th>Tool</th><th>What it does</th><th>Params</th><th>CLI</th><th>Class</th><th>Pack</th></tr></thead>
 <tbody>
-<tr><td><code>click</code></td><td><code>target</code>, <code>button</code> (left), <code>count</code> (1), <code>modifiers[]</code>, <code>offset?</code>, <code>input</code> (<code>auto</code>, <code>native</code>, <code>js</code>), <code>force</code></td><td>Action envelope: diff, navigation, popups, dialogs, downloads</td><td><code>orbweave click @e14</code></td><td>P0</td></tr>
-<tr><td><code>hover</code></td><td><code>target</code>, <code>input</code></td><td>Envelope</td><td><code>orbweave hover @e9</code></td><td>P0</td></tr>
-<tr><td><code>fill</code></td><td><code>target</code>, <code>value</code>, <code>submit</code> (bool)</td><td>Envelope with the field's new value (masked for passwords)</td><td><code>orbweave fill label:Title "Crash on resume"</code></td><td>P0</td></tr>
-<tr><td><code>type</code></td><td><code>target?</code>, <code>text</code>, <code>delay?</code>, <code>input</code></td><td>Envelope</td><td><code>orbweave type @e2 "usb c hub" --delay 30</code></td><td>P0</td></tr>
-<tr><td><code>press</code></td><td><code>keys</code> (<code>"Enter"</code>, <code>"Meta+A"</code>, <code>"Shift+Tab Tab Enter"</code>), <code>target?</code></td><td>Envelope</td><td><code>orbweave press Enter</code></td><td>P0</td></tr>
-<tr><td><code>select</code></td><td><code>target</code>, <code>values?</code> / <code>labels?</code> / <code>indices?</code></td><td>Selected options</td><td><code>orbweave select @e4 --labels India</code></td><td>P0</td></tr>
-<tr><td><code>set_checked</code></td><td><code>target</code>, <code>checked</code></td><td>State</td><td><code>orbweave set checked @e5 --checked</code></td><td>P0</td></tr>
-<tr><td><code>scroll</code></td><td><code>target?</code>, <code>direction?</code>, <code>amount?</code>, <code>to?</code> (<code>top</code>, <code>bottom</code>), <code>until?</code> (target, or <code>end</code> with <code>max</code>)</td><td>New scroll position, items loaded, envelope</td><td><code>orbweave scroll --until end --max 10</code></td><td>P0</td></tr>
-<tr><td><code>upload</code></td><td><code>target</code>, <code>files[]</code> or <code>blobs[]</code>, <code>mode</code> (<code>auto</code>, <code>input</code>, <code>drop</code>, <code>chooser</code>)</td><td>File names accepted, envelope</td><td><code>orbweave upload @e17 --files ./cv.pdf</code></td><td>P0</td></tr>
-<tr><td><code>act</code></td><td><code>action</code> (<code>click</code>, <code>fill</code>, <code>type</code>, <code>press</code>, <code>select</code>, <code>check</code>, <code>hover</code>, <code>scroll</code>, <code>upload</code>, <code>drag</code>) plus that action's params</td><td>Envelope</td><td><code>orbweave act click @e14</code></td><td>P0</td></tr>
-<tr><td><code>drag</code></td><td><code>from</code>, <code>to</code>, <code>mode</code> (<code>auto</code>, <code>html5</code>, <code>pointer</code>, <code>native</code>), <code>steps</code> (10)</td><td>Envelope</td><td><code>orbweave drag @e14 @e20</code></td><td>P1</td></tr>
-<tr><td><code>focus</code> / <code>blur</code> / <code>clear</code></td><td><code>target</code></td><td>Envelope</td><td><code>orbweave clear @e3</code></td><td>P1</td></tr>
-<tr><td><code>paste</code></td><td><code>target</code>, <code>text?</code> / <code>html?</code> / <code>files?</code></td><td>Envelope (system clipboard untouched)</td><td><code>orbweave paste @e3 --text "hello"</code></td><td>P1</td></tr>
-<tr><td><code>dismiss_overlays</code></td><td><code>kinds</code> (<code>cookies</code>, <code>modals</code>, <code>newsletter</code>, <code>all</code>), <code>consent</code> (<code>reject</code>, <code>accept</code>)</td><td>What was closed</td><td><code>orbweave dismiss overlays --kinds cookies</code></td><td>P1</td></tr>
+<tr><td><code>screenshot</code></td><td>Capture the viewport, an element or the full page as a small JPEG</td><td><code>annotate? = false</code>, <code>clip?</code>, <code>format?: jpeg|png|webp = jpeg</code>, <code>fullPage? = false</code>, <code>maxWidth? = 1280</code>, <code>output?</code>, <code>quality? = 70</code>, <code>scale?: css|device = css</code>, <code>target?</code></td><td><code>screenshot</code></td><td>Read</td><td>core</td></tr>
+<tr><td><code>highlight</code></td><td>Draw a box around an element for people watching or for demos</td><td><code>target</code>, <code>color?</code>, <code>duration? = 1500</code>, <code>label?</code></td><td><code>highlight &lt;target&gt;</code></td><td>Interact</td><td>full</td></tr>
+<tr><td><code>visual_diff</code></td><td>Compare the page with a baseline image</td><td><code>baseline</code>, <code>output?</code>, <code>target?</code>, <code>threshold? = 0.1</code></td><td><code>visual diff</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>pdf</code></td><td>Save the page as a PDF file</td><td><code>path</code>, <code>background? = true</code>, <code>landscape? = false</code>, <code>margins? = 36</code>, <code>paginated? = true</code>, <code>paper?: letter|a4|legal = letter</code></td><td><code>pdf</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>archive_page</code></td><td>Save the page with its resources as one file</td><td><code>path</code>, <code>format?: webarchive|mhtml = mhtml</code></td><td><code>archive page</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>tab_save</code></td><td>Save the page in a tab as a PDF file</td><td><code>output?</code></td><td><code>tab save [tab]</code></td><td>Sensitive</td><td>full</td></tr>
+<tr><td><code>tab_print</code></td><td>Open the system print dialog for a tab</td><td>none</td><td><code>tab print [tab]</code></td><td>Sensitive</td><td>full</td></tr>
 </tbody>
 </table>
 <ul>
-<li>Every action first checks actionability: attached, visible, stable across two frames, enabled, editable for fills, and not covered. If something covers the target, the error names it, for example <code>not_actionable: covered by @e88 dialog "We use cookies"</code>.</li>
-<li><code>input: js</code> dispatches DOM events from the isolated world: fast and works in any tab, but events are not trusted. <code>native</code> sends OS-level input to the hidden agent window only, never moving the real cursor. <code>auto</code> picks native when it is needed (file inputs, popups) and retries natively when a DOM click changed nothing.</li>
-<li>Native trusted input is planned on macOS and Windows. GTK 4 has no public API to synthesize input events, so on Linux actions currently use DOM input only.</li>
-<li><code>act</code> exists to keep the core profile small: one schema instead of ten. The full profile exposes the separate tools.</li>
-<li>Upload paths are limited to an allowlist (the working directory, the agent download folder, and paths the user approves). Forms, uploads and sign-in are covered in <a href="/docs/agents/forms-sign-in/">forms and sign-in</a>.</li>
+<li>Capture works in hidden tabs and needs no screen recording permission.</li>
+<li><code>annotate: true</code> draws a numbered ref on each interactive element, so a vision model can answer with <code>@e12</code>.</li>
+<li>Without <code>output</code> the image comes back inline on MCP. With <code>output</code> it is written to that file and only the path comes back.</li>
 </ul>
 
-<h2 id="forms">F. Forms</h2>
+<h2 id="interaction">Interaction</h2>
 <table>
-<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<thead><tr><th>Tool</th><th>What it does</th><th>Params</th><th>CLI</th><th>Class</th><th>Pack</th></tr></thead>
 <tbody>
-<tr><td><code>form_describe</code></td><td><code>target?</code> (default: the form containing focus, else the largest form)</td><td>Fields: ref, label, type, name, autocomplete token, required, current value (masked for secrets), options, validation message; submit buttons</td><td><code>orbweave form describe</code></td><td>P0</td></tr>
-<tr><td><code>form_fill</code></td><td><code>values</code> (map from label, name, autocomplete token or ref to value), <code>profile?</code>, <code>target?</code>, <code>submit</code> (false), <code>strict</code> (false)</td><td>Per-field status (<code>filled</code>, <code>skipped</code>, <code>not_found</code>, <code>invalid: message</code>), remaining required fields, suggested next button</td><td><code>orbweave form fill --values @answers.json</code></td><td>P0</td></tr>
-<tr><td><code>form_submit</code></td><td><code>target</code> (form or button)</td><td>Envelope plus validation errors or navigation</td><td><code>orbweave form submit @e6</code></td><td>P1</td></tr>
-<tr><td><code>form_errors</code></td><td><code>target?</code></td><td>Invalid fields with messages</td><td><code>orbweave form errors</code></td><td>P1</td></tr>
-<tr><td><code>profiles_list</code></td><td>none</td><td>Profile names and which fields they carry, no secret values</td><td><code>orbweave profiles list</code></td><td>P1</td></tr>
-<tr><td><code>profile_set</code></td><td><code>name</code>, <code>fields</code> (non-secret only)</td><td>ok</td><td><code>orbweave profile set personal --fields @me.json</code></td><td>P1</td></tr>
-<tr><td><code>profile_remove</code></td><td><code>name</code></td><td>The removed name</td><td><code>orbweave profile remove personal</code></td><td>P1</td></tr>
+<tr><td><code>act</code></td><td>Run any page action through one tool: click, fill, type, press, select, check, hover, scroll, upload or drag</td><td><code>action: click|fill|type|press|select|check|hover|scroll|upload|drag</code>, <code>checked?</code>, <code>count?</code>, <code>direction?: up|down|left|right</code>, <code>files?</code>, <code>input?: auto|native|js = auto</code>, <code>keys?</code>, <code>target?</code>, <code>text?</code>, <code>to?</code>, <code>until?</code>, <code>value?</code>, <code>values?</code></td><td><code>act &lt;action&gt; [target]</code></td><td>Interact</td><td>core</td></tr>
+<tr><td><code>click</code></td><td>Click, double click or right click an element once it is actionable</td><td><code>target</code>, <code>button?: left|right|middle = left</code>, <code>count? = 1</code>, <code>force? = false</code>, <code>input?: auto|native|js = auto</code>, <code>modifiers?</code>, <code>offset?</code></td><td><code>click &lt;target&gt;</code></td><td>Interact</td><td>full</td></tr>
+<tr><td><code>fill</code></td><td>Set a field's value the way frameworks notice, optionally pressing Enter</td><td><code>target</code>, <code>value</code>, <code>submit? = false</code></td><td><code>fill &lt;target&gt; &lt;value&gt;</code></td><td>Interact</td><td>forms</td></tr>
+<tr><td><code>type</code></td><td>Type text key by key into a field</td><td><code>text</code>, <code>delay?</code>, <code>input?: auto|native|js = auto</code>, <code>target?</code></td><td><code>type &lt;text&gt;</code></td><td>Interact</td><td>full</td></tr>
+<tr><td><code>press</code></td><td>Press keys or chords on the focused element or a target</td><td><code>keys</code>, <code>input?: auto|native|js = auto</code>, <code>target?</code></td><td><code>press &lt;keys&gt;</code></td><td>Interact</td><td>full</td></tr>
+<tr><td><code>select</code></td><td>Choose options in a native select or a custom listbox</td><td><code>target</code>, <code>indices?</code>, <code>labels?</code>, <code>values?</code></td><td><code>select &lt;target&gt;</code></td><td>Interact</td><td>forms</td></tr>
+<tr><td><code>set_checked</code></td><td>Check or uncheck a checkbox, radio or switch</td><td><code>target</code>, <code>checked? = true</code>, <code>input?: auto|native|js = auto</code></td><td><code>set checked &lt;target&gt;</code></td><td>Interact</td><td>forms</td></tr>
+<tr><td><code>hover</code></td><td>Move the pointer over an element</td><td><code>target</code>, <code>input?: auto|native|js = auto</code></td><td><code>hover &lt;target&gt;</code></td><td>Interact</td><td>full</td></tr>
+<tr><td><code>scroll</code></td><td>Scroll the page or a container, to a target, or until a list ends</td><td><code>amount? = 600</code>, <code>direction?: up|down|left|right</code>, <code>max? = 10</code>, <code>target?</code>, <code>to?: top|bottom</code>, <code>until?</code></td><td><code>scroll</code></td><td>Interact</td><td>full</td></tr>
+<tr><td><code>drag</code></td><td>Drag one element onto another with HTML5 or pointer events</td><td><code>from</code>, <code>to</code>, <code>mode?: auto|html5|pointer|native = auto</code>, <code>steps? = 10</code></td><td><code>drag &lt;from&gt; &lt;to&gt;</code></td><td>Interact</td><td>full</td></tr>
+<tr><td><code>paste</code></td><td>Paste text, HTML or files into an element without touching the system clipboard</td><td><code>target</code>, <code>files?</code>, <code>html?</code>, <code>text?</code></td><td><code>paste &lt;target&gt;</code></td><td>Interact</td><td>full</td></tr>
+<tr><td><code>upload</code></td><td>Put files into a file input, a dropzone or the native file chooser</td><td><code>files</code>, <code>target</code>, <code>mode?: auto|input|drop|chooser = auto</code></td><td><code>upload &lt;target&gt;</code></td><td>Sensitive</td><td>forms</td></tr>
+<tr><td><code>mouse_click</code></td><td>Send a trusted OS click at a point in the viewport</td><td><code>x</code>, <code>y</code>, <code>button?: left|right|middle = left</code>, <code>count? = 1</code></td><td><code>mouse click</code></td><td>Interact</td><td>full</td></tr>
+<tr><td><code>mouse_wheel</code></td><td>Send a trusted OS scroll wheel event at a point in the viewport</td><td><code>x</code>, <code>y</code>, <code>dx? = 0</code>, <code>dy? = 0</code></td><td><code>mouse wheel</code></td><td>Interact</td><td>full</td></tr>
+<tr><td><code>keyboard_type</code></td><td>Send characters as trusted OS key presses to whatever has focus</td><td><code>text</code></td><td><code>keyboard type &lt;text&gt;</code></td><td>Interact</td><td>full</td></tr>
+<tr><td><code>dismiss_overlays</code></td><td>Close cookie banners, modals and newsletter popups that cover the page</td><td><code>consent?: reject|accept = reject</code>, <code>kinds?: cookies|modals|newsletter|all</code></td><td><code>dismiss overlays</code></td><td>Interact</td><td>full</td></tr>
 </tbody>
 </table>
 <ul>
-<li>Keys are matched in order: exact ref, autocomplete token (<code>given-name</code>, <code>email</code>, <code>postal-code</code> and the rest), name or id, label, placeholder, then a close fuzzy match. Unmatched keys are reported, never guessed silently.</li>
-<li>Secret fields (password, card number, CVC, one-time code) are refused unless the value is a vault reference such as <code>vault:github.com/password</code>.</li>
-<li>After filling, the browser reads back validation state and visible error text, so the agent can fix errors without another snapshot.</li>
+<li>Actions wait until the target is visible, enabled, still and not covered, up to <code>timeout</code>. If something covers it, the error names it: <code>not_actionable: covered by dialog "We use cookies" @e3 at (44,94)</code>.</li>
+<li><code>input: js</code> sends DOM events. They work in any tab but the page can see they are not trusted. <code>native</code> sends trusted input to the hidden page on macOS and Windows. On Linux it falls back to DOM events. The <code>nativeInput</code> field of <code>session_info</code> is true on macOS only for now.</li>
+<li><code>act</code> keeps the core profile small: one schema for click, fill, type, press, select, check, hover, scroll, upload and drag.</li>
+<li><code>upload</code> takes absolute paths and always waits for the user's approval while sensitive actions are confirmed. The user can also limit uploads to certain folders.</li>
 </ul>
 
-<h2 id="auth-vault">G. Authentication and the vault</h2>
+<h2 id="forms">Forms</h2>
 <table>
-<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<thead><tr><th>Tool</th><th>What it does</th><th>Params</th><th>CLI</th><th>Class</th><th>Pack</th></tr></thead>
 <tbody>
-<tr><td><code>vault_list</code></td><td><code>origin?</code></td><td>Entries: id, origin, username (shown or masked by policy), has TOTP, has passkey, last used. Never secrets</td><td><code>orbweave vault list --origin github.com</code></td><td>P0</td></tr>
-<tr><td><code>auth_login</code></td><td><code>credential?</code> (id, or <code>auto</code> by origin), <code>submit</code> (true), <code>totp</code> (<code>auto</code>)</td><td>State: <code>logged_in</code>, <code>needs_2fa</code>, <code>captcha</code>, <code>wrong_credentials</code>, <code>needs_human</code> with a reason; envelope</td><td><code>orbweave auth login</code></td><td>P0</td></tr>
-<tr><td><code>vault_fill</code></td><td><code>target</code>, <code>credential</code>, <code>field</code> (<code>username</code>, <code>password</code>, <code>totp</code>, <code>card_number</code>, <code>card_cvc</code>, <code>card_expiry</code>, custom)</td><td><code>filled</code> (the value is never returned)</td><td><code>orbweave vault fill label:Password --credential acme</code></td><td>P0</td></tr>
-<tr><td><code>cards_list</code></td><td>none</td><td>Saved cards: id, name, last four digits, expiry. Never the number</td><td><code>orbweave cards list</code></td><td>P1</td></tr>
-<tr><td><code>card_fill</code></td><td><code>target</code>, <code>id</code>, <code>field</code> (<code>number</code>, <code>name</code>, <code>expiry</code>, <code>expiry_month</code>, <code>expiry_year</code>)</td><td><code>filled</code> after your approval, on <code>https</code> pages only (the number is never returned)</td><td><code>orbweave card fill "label:Card number" --id card_1</code></td><td>P1</td></tr>
-<tr><td><code>vault_request</code></td><td><code>origin</code>, <code>reason</code></td><td>Asks the user to add or pick a credential; returns the entry id</td><td><code>orbweave vault request example.com --reason "export invoices"</code></td><td>P1</td></tr>
-<tr><td><code>auth_status</code></td><td>none</td><td>Heuristic signed-in state for the current site</td><td><code>orbweave auth status</code></td><td>P1</td></tr>
-<tr><td><code>http_auth</code></td><td><code>credential</code></td><td>ok (answers Basic, Digest or NTLM challenges for the tab)</td><td><code>orbweave http auth --credential intranet</code></td><td>P1</td></tr>
-<tr><td><code>passkey_agent</code></td><td><code>action</code> (<code>register</code>, <code>use</code>), <code>rp</code></td><td>ok, tab, action, rp, expiresMs. Arms the agent's own tab for one registration or sign-in within 60 seconds, after your approval</td><td><code>orbweave passkey agent use --rp example.com</code></td><td>P2</td></tr>
+<tr><td><code>form_describe</code></td><td>List a form's fields with refs, labels, types, autocomplete tokens, values and submit buttons</td><td><code>all? = false</code>, <code>target?</code></td><td><code>form describe [target]</code></td><td>Read</td><td>forms</td></tr>
+<tr><td><code>form_fill</code></td><td>Fill a whole form from a map of values and report each field</td><td><code>values</code>, <code>profile?</code>, <code>strict? = false</code>, <code>submit? = false</code>, <code>target?</code></td><td><code>form fill</code></td><td>Interact</td><td>core</td></tr>
+<tr><td><code>form_errors</code></td><td>List invalid fields and visible error messages</td><td><code>target?</code></td><td><code>form errors [target]</code></td><td>Read</td><td>forms</td></tr>
+<tr><td><code>form_submit</code></td><td>Submit a form, reporting validation errors or the navigation</td><td><code>target</code></td><td><code>form submit &lt;target&gt;</code></td><td>Interact</td><td>forms</td></tr>
+<tr><td><code>profiles_list</code></td><td>List fill profiles and which fields they carry, without values</td><td>none</td><td><code>profiles list</code></td><td>Read</td><td>forms</td></tr>
+<tr><td><code>profile_set</code></td><td>Store a fill profile of non-secret identity fields</td><td><code>fields</code>, <code>name</code></td><td><code>profile set &lt;name&gt;</code></td><td>Manage</td><td>forms</td></tr>
+<tr><td><code>profile_remove</code></td><td>Delete a fill profile</td><td><code>name</code></td><td><code>profile remove &lt;name&gt;</code></td><td>Manage</td><td>forms</td></tr>
 </tbody>
 </table>
 <ul>
-<li>Secrets live in the OS keychain (macOS Keychain, Windows Credential Manager, Linux Secret Service). The browser fills them inside the page and never returns them to the agent.</li>
-<li>Before filling, both the tab's top-level origin and the target frame's origin must match the credential's origin. A lookalike domain gets nothing.</li>
-<li>Every filled secret is redacted from snapshots, text, network logs, console output, traces and recordings.</li>
-<li>One-time codes are generated inside the browser from a stored TOTP secret and typed straight into the field. The agent never sees the code.</li>
+<li><code>form_fill</code> matches a key by ref, autocomplete token, name or id, label, then placeholder. Keys that match nothing are reported as <code>not_found</code>.</li>
+<li>It does not type secrets. A password or card field needs a vault reference such as <code>vault:example.com/password</code>.</li>
+<li>More in <a href="/docs/agents/forms-sign-in/">forms and sign-in</a>.</li>
+</ul>
+
+<h2 id="auth-vault">Authentication and the vault</h2>
+<table>
+<thead><tr><th>Tool</th><th>What it does</th><th>Params</th><th>CLI</th><th>Class</th><th>Pack</th></tr></thead>
+<tbody>
+<tr><td><code>auth_login</code></td><td>Sign in on the current page with a vault credential, including multi-step and TOTP forms</td><td><code>credential?</code>, <code>submit? = true</code>, <code>totp?: auto|skip = auto</code></td><td><code>auth login</code></td><td>Sensitive</td><td>core</td></tr>
+<tr><td><code>auth_status</code></td><td>Guess whether the current site is signed in</td><td>none</td><td><code>auth status</code></td><td>Read</td><td>vault</td></tr>
+<tr><td><code>vault_list</code></td><td>List saved credentials: id, origin, username, TOTP and last use, never secrets</td><td><code>origin?</code></td><td><code>vault list</code></td><td>Read</td><td>vault</td></tr>
+<tr><td><code>vault_fill</code></td><td>Fill one field from the vault; the value never comes back</td><td><code>credential</code>, <code>target</code>, <code>field?: username|password|totp|card_number|card_cvc|card_expiry|custom = password</code></td><td><code>vault fill &lt;target&gt;</code></td><td>Sensitive</td><td>vault</td></tr>
+<tr><td><code>vault_request</code></td><td>Ask the user to add or pick a credential for a site</td><td><code>origin</code>, <code>reason?</code></td><td><code>vault request &lt;origin&gt;</code></td><td>Sensitive</td><td>vault</td></tr>
+<tr><td><code>vault_save</code></td><td>Save a user name and password for a site in the system keychain</td><td><code>origin</code>, <code>password</code>, <code>totp?</code>, <code>username?</code></td><td><code>vault save &lt;origin&gt;</code></td><td>Sensitive</td><td>vault</td></tr>
+<tr><td><code>http_auth</code></td><td>Answer Basic, Digest or NTLM challenges for the tab from the vault</td><td><code>credential</code></td><td><code>http auth</code></td><td>Sensitive</td><td>vault</td></tr>
+<tr><td><code>passkey_agent</code></td><td>Arms the agent's own tab so the page's next passkey request is answered from the vault, once, within 60 seconds</td><td><code>action: register|use</code>, <code>rp</code></td><td><code>passkey agent &lt;action&gt;</code></td><td>Sensitive</td><td>vault</td></tr>
+<tr><td><code>cards_list</code></td><td>List saved payment cards: id, name, last four digits and expiry, never the number</td><td>none</td><td><code>cards list</code></td><td>Read</td><td>vault</td></tr>
+<tr><td><code>card_fill</code></td><td>Fill one field from a saved payment card; the number never comes back</td><td><code>id</code>, <code>target</code>, <code>field?: number|name|expiry|expiry_month|expiry_year = number</code></td><td><code>card fill &lt;target&gt;</code></td><td>Sensitive</td><td>vault</td></tr>
+</tbody>
+</table>
+<ul>
+<li>Secrets live in the OS keychain. The browser fills them inside the page and does not return them to the agent.</li>
+<li>Before filling, the address of the tab and of the frame that holds the field must both match the entry. A lookalike domain gets nothing.</li>
+<li>A filled secret is replaced with a label such as <code>[vault:example.com/password]</code> in later results from that tab.</li>
+<li>One-time codes are made in the browser from the stored TOTP secret and typed straight into the field.</li>
 <li>CAPTCHAs are never solved. Detection returns <code>captcha</code> and the agent hands off to the user. Platform passkeys always need the human.</li>
 <li>Agent passkeys work only in a tab the agent owns and on the site's own domain. The private key stays in the vault and never enters the page. See <a href="/docs/agents/forms-sign-in/#agent-passkeys">agent passkeys</a>.</li>
 </ul>
 
-<h2 id="waiting">H. Waiting and synchronization</h2>
+<h2 id="waiting">Waiting</h2>
 <table>
-<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<thead><tr><th>Tool</th><th>What it does</th><th>Params</th><th>CLI</th><th>Class</th><th>Pack</th></tr></thead>
 <tbody>
-<tr><td><code>wait_for</code></td><td>One of: <code>text</code>, <code>target</code> plus <code>state</code> (<code>visible</code>, <code>hidden</code>, <code>attached</code>, <code>detached</code>, <code>enabled</code>), <code>url</code> glob, <code>load</code> (<code>domcontentloaded</code>, <code>load</code>, <code>network</code>), <code>js</code> predicate, <code>event</code> (<code>download</code>, <code>popup</code>, <code>dialog</code>, <code>navigation</code>); <code>timeout</code></td><td>Which condition fired, elapsed ms, envelope</td><td><code>orbweave wait for --text "Order placed"</code></td><td>P0</td></tr>
-<tr><td><code>wait_any</code></td><td><code>conditions[]</code></td><td>Index of the first condition that fired</td><td><code>orbweave wait any --conditions @conds.json</code></td><td>P1</td></tr>
-<tr><td>auto-wait</td><td>built into every action</td><td>Actionability, then settle</td><td>implicit</td><td>P0</td></tr>
+<tr><td><code>wait_for</code></td><td>Wait for text, an element state, a URL, a load state, a predicate or an event</td><td><code>event?: download|popup|dialog|navigation</code>, <code>js?</code>, <code>load?: domcontentloaded|load|network</code>, <code>state?: visible|hidden|attached|detached|enabled</code>, <code>target?</code>, <code>text?</code>, <code>url?</code></td><td><code>wait for</code></td><td>Read</td><td>core</td></tr>
+<tr><td><code>wait_any</code></td><td>Wait until the first of several conditions fires and say which</td><td><code>conditions</code></td><td><code>wait any</code></td><td>Read</td><td>full</td></tr>
 </tbody>
 </table>
 <ul>
-<li>After an action, <code>settle: auto</code> waits for navigation and a short quiet period, or for DOM mutations to stop for 150 ms with no fetch or XHR in flight, capped at 1.5 s. The response then carries the diff, which removes most explicit waits.</li>
-<li>Text waits use a mutation observer, not polling, so they fire within a frame of the change.</li>
-<li>Never sleep for fixed times. Wait for text, a URL or an element state.</li>
+<li>Actions already wait. <code>settle: auto</code> waits for navigation and for the page to go quiet, for at most 1.5 seconds, and the response then carries the diff.</li>
+<li>Do not sleep for a fixed time. Wait for text, a URL or an element state.</li>
 </ul>
 
-<h2 id="network">I. Network</h2>
+<h2 id="network">Network</h2>
 <table>
-<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<thead><tr><th>Tool</th><th>What it does</th><th>Params</th><th>CLI</th><th>Class</th><th>Pack</th></tr></thead>
 <tbody>
-<tr><td><code>network_log</code></td><td><code>since?</code>, <code>filter</code> (URL substring or glob, <code>method</code>, <code>status</code> range, <code>type</code>), <code>limit</code> (30), <code>fields?</code></td><td>One line per request: id, method, status, type, short URL, size, ms</td><td><code>orbweave network log --filter /api/</code></td><td>P0</td></tr>
-<tr><td><code>block</code></td><td><code>patterns[]</code>, <code>types[]</code>, <code>scope</code> (<code>tab</code>, <code>space</code>, <code>agent</code>), <code>lists</code> (<code>ads</code>, <code>trackers</code>, <code>fonts</code>, <code>media</code>)</td><td>Rule ids</td><td><code>orbweave block --lists fonts,media</code></td><td>P0 lists, P1 custom</td></tr>
-<tr><td><code>network_get</code></td><td><code>id</code>, <code>body</code> (bool), <code>maxBytes</code> (8 KB), <code>jsonPath?</code></td><td>Headers, timing, request and response body (redacted), pruned JSON</td><td><code>orbweave network get r41 --body</code></td><td>P1</td></tr>
-<tr><td><code>network_capture</code></td><td><code>bodies</code> (bool), <code>types[]</code>, <code>maxBodyBytes</code>, <code>tabs</code> or <code>space</code></td><td>ok (body capture is off by default)</td><td><code>orbweave network capture --bodies</code></td><td>P1</td></tr>
-<tr><td><code>fetch</code></td><td><code>url</code>, <code>method</code>, <code>headers?</code>, <code>body?</code>, <code>as</code> (<code>json</code>, <code>text</code>, <code>file</code>), <code>jsonPath?</code>, <code>maxBytes</code></td><td>Status, headers subset, body</td><td><code>orbweave fetch &lt;url&gt; --json-path "$.items[*].id"</code></td><td>P1</td></tr>
-<tr><td><code>api_discover</code></td><td><code>filter?</code></td><td>Observed JSON endpoints grouped by URL template, with method, query keys and response shape</td><td><code>orbweave api discover</code></td><td>P1</td></tr>
-<tr><td><code>route</code></td><td><code>pattern</code>, <code>response</code> (status, headers, body or file) or <code>abort</code></td><td>Rule id</td><td><code>orbweave route "*/api/flags" --response @mock.json</code></td><td>P2</td></tr>
-<tr><td><code>har_export</code></td><td><code>path</code></td><td>HAR file</td><td><code>orbweave har export --path run.har</code></td><td>P2</td></tr>
-<tr><td><code>throttle</code></td><td><code>profile</code> (<code>offline</code>, <code>3g</code>, ...)</td><td>ok</td><td><code>orbweave throttle 3g</code></td><td>P2</td></tr>
+<tr><td><code>network_log</code></td><td>List the requests tabs made, one line each</td><td><code>all? = false</code>, <code>fields?: id|tab|method|url|status|type|size|ms|source|mocked|error</code>, <code>filter?</code>, <code>limit? = 30</code>, <code>method?</code>, <code>since?</code>, <code>status?</code>, <code>type?</code></td><td><code>network log</code></td><td>Read</td><td>network</td></tr>
+<tr><td><code>network_get</code></td><td>Show one request's headers, timing, body and pruned JSON</td><td><code>id</code>, <code>body? = false</code>, <code>jsonPath?</code>, <code>maxBytes? = 8192</code></td><td><code>network get &lt;id&gt;</code></td><td>Read</td><td>network</td></tr>
+<tr><td><code>network_capture</code></td><td>Choose what the network log records for a tab, including bodies</td><td><code>bodies? = false</code>, <code>maxBodyBytes? = 65536</code>, <code>space?</code>, <code>tabs?</code>, <code>types?</code></td><td><code>network capture</code></td><td>Manage</td><td>network</td></tr>
+<tr><td><code>api_discover</code></td><td>Group the JSON endpoints a page called by URL template</td><td><code>all? = false</code>, <code>filter?</code></td><td><code>api discover</code></td><td>Read</td><td>network</td></tr>
+<tr><td><code>fetch</code></td><td>Call a URL from a tab of its origin, with the Space's cookies</td><td><code>url</code>, <code>as?: json|text|file = json</code>, <code>body?</code>, <code>headers?</code>, <code>jsonPath?</code>, <code>maxBytes? = 8192</code>, <code>method?: GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS = GET</code>, <code>path?</code>, <code>space?</code></td><td><code>fetch &lt;url&gt;</code></td><td>Sensitive</td><td>network</td></tr>
+<tr><td><code>route</code></td><td>Answer matching fetch and XHR requests with a canned response, or abort them</td><td><code>pattern</code>, <code>abort? = false</code>, <code>method?: GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS</code>, <code>off? = false</code>, <code>response?</code></td><td><code>route &lt;pattern&gt;</code></td><td>Manage</td><td>network</td></tr>
+<tr><td><code>block</code></td><td>Block URL patterns, resource types or built-in lists such as ads and fonts</td><td><code>clear? = false</code>, <code>lists?: ads|trackers|fonts|media</code>, <code>patterns?</code>, <code>scope?: tab|space|agent = tab</code>, <code>types?</code></td><td><code>block</code></td><td>Manage</td><td>network</td></tr>
+<tr><td><code>throttle</code></td><td>Slow a tab's requests down or take it offline</td><td><code>profile: none|offline|slow-3g|3g|4g</code></td><td><code>throttle &lt;profile&gt;</code></td><td>Manage</td><td>network</td></tr>
+<tr><td><code>har_export</code></td><td>Write the network log as a HAR 1.2 file</td><td><code>all? = false</code>, <code>filter?</code>, <code>path?</code></td><td><code>har export</code></td><td>Read</td><td>network</td></tr>
+<tr><td><code>shields_status</code></td><td>Show tracker and ad blocking: filter lists, rule counts and whether Shields are up on a site</td><td><code>site?</code></td><td><code>shields status</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>shields_site</code></td><td>Turn tracker and ad blocking off or back on for one site</td><td><code>state: up|down</code>, <code>site?</code></td><td><code>shields site [site]</code></td><td>Sensitive</td><td>full</td></tr>
+<tr><td><code>shields_update</code></td><td>Download the filter lists again and apply the new rules</td><td>none</td><td><code>shields update</code></td><td>Manage</td><td>full</td></tr>
 </tbody>
 </table>
 <ul>
-<li>Coverage differs by engine. On macOS, WKWebView has no public request observer, so the log combines a page shim for fetch, XHR and WebSocket with timing entries and document responses; worker traffic and subresource bodies are not visible. On Windows, WebView2 reports every request with bodies. On Linux, WebKitGTK resource-load signals report each resource. Entries say where they came from, so agents know what they see.</li>
-<li><code>fetch</code> runs inside an agent tab of the right origin, so it carries the user's cookies as a same-origin request. Paired with <code>api_discover</code>, it is the biggest token saving in the catalogue: call the JSON endpoint the page uses instead of scrolling and snapshotting. It needs a per-Space grant and is audited.</li>
-<li>Agent tabs block ads and trackers by default, which means faster loads, fewer overlays and smaller snapshots.</li>
-<li><code>route</code> can mock only fetch and XHR on macOS and Linux, and everything on Windows.</li>
+<li>Each entry has a <code>source</code> field: <code>page</code> for fetch and XHR calls, <code>timing</code> or <code>document</code> for what the engine reported, and <code>route</code> for a mocked answer. Bodies exist only for some of them.</li>
+<li><code>fetch</code> runs in a tab of the right origin, so it carries the user's cookies. It is Sensitive, so it waits for approval. With <code>api_discover</code> you can call the JSON endpoint a page uses instead of reading the page.</li>
+<li>Agent tabs block ads and trackers by default.</li>
 </ul>
 
-<h2 id="console-dialogs">J. Console, errors and dialogs</h2>
+<h2 id="console-dialogs">Console, errors and dialogs</h2>
 <table>
-<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<thead><tr><th>Tool</th><th>What it does</th><th>Params</th><th>CLI</th><th>Class</th><th>Pack</th></tr></thead>
 <tbody>
-<tr><td><code>console_read</code></td><td><code>since?</code>, <code>levels[]</code> (<code>error</code>, <code>warn</code>), <code>pattern?</code>, <code>limit</code> (20)</td><td>Entries: level, time, message (cut at 300 characters), source location, repeat count</td><td><code>orbweave console read --levels error</code></td><td>P0</td></tr>
-<tr><td><code>errors_read</code></td><td><code>since?</code></td><td>Uncaught errors and unhandled rejections with the first 5 stack frames</td><td><code>orbweave errors read</code></td><td>P0</td></tr>
-<tr><td><code>dialog_handle</code></td><td><code>action</code> (<code>accept</code>, <code>dismiss</code>), <code>text?</code></td><td>The dialog's type and message</td><td><code>orbweave dialog handle accept</code></td><td>P0</td></tr>
-<tr><td><code>dialog_policy</code></td><td><code>alert</code>, <code>confirm</code>, <code>prompt</code>, <code>beforeunload</code>, each <code>accept</code>, <code>dismiss</code> or <code>ask</code></td><td>ok</td><td><code>orbweave dialog policy --confirm ask</code></td><td>P0</td></tr>
-<tr><td><code>permission_set</code></td><td><code>origin</code>, <code>permission</code> (<code>geolocation</code>, <code>camera</code>, <code>microphone</code>, <code>notifications</code>, <code>clipboard-read</code>), <code>state</code></td><td>ok</td><td><code>orbweave permission set example.com --permission geolocation --state granted</code></td><td>P1</td></tr>
+<tr><td><code>console_read</code></td><td>Read the page console, folding repeats and cutting long messages</td><td><code>levels?: error|warn|info|log|debug</code>, <code>limit? = 20</code>, <code>pattern?</code>, <code>since?</code></td><td><code>console read</code></td><td>Read</td><td>dev</td></tr>
+<tr><td><code>errors_read</code></td><td>List uncaught errors and unhandled promise rejections</td><td><code>since?</code></td><td><code>errors read</code></td><td>Read</td><td>dev</td></tr>
+<tr><td><code>dialog_handle</code></td><td>Accept or dismiss the open JavaScript dialog</td><td><code>action: accept|dismiss</code>, <code>text?</code></td><td><code>dialog handle &lt;action&gt;</code></td><td>Interact</td><td>full</td></tr>
+<tr><td><code>dialog_policy</code></td><td>Choose how the tab answers alerts, confirms, prompts and leave-page dialogs</td><td><code>alert?: accept|dismiss|ask</code>, <code>beforeunload?: accept|dismiss|ask</code>, <code>confirm?: accept|dismiss|ask</code>, <code>prompt?: accept|dismiss|ask</code>, <code>promptText?</code></td><td><code>dialog policy</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>permission_set</code></td><td>Grant or deny a site permission for agent tabs</td><td><code>origin</code>, <code>permission: geolocation|camera|microphone|notifications|clipboard-read</code>, <code>state: granted|denied|prompt</code></td><td><code>permission set &lt;origin&gt;</code></td><td>Sensitive</td><td>full</td></tr>
+<tr><td><code>site_permissions</code></td><td>Show the remembered camera, microphone, location and other decisions for a site in a Space</td><td><code>site</code>, <code>space?</code></td><td><code>site permissions &lt;site&gt;</code></td><td>Read</td><td>full</td></tr>
 </tbody>
 </table>
 <ul>
-<li>The console buffer keeps 1,000 entries per tab and folds identical messages with a count. Windows adds browser-generated entries such as CSP violations.</li>
-<li>Dialogs are handled natively, so a blocking <code>alert()</code> never hangs a tool call: you get <code>dialog_open: confirm "Delete 3 items?"</code> straight away. The agent-tab default accepts alerts, asks on confirm and prompt (dismissed after 30 s), and accepts <code>beforeunload</code>.</li>
-<li>Permission prompts in agent tabs are denied by default and reported as events. Camera and microphone are never granted to agents without the user's approval.</li>
+<li>The console buffer keeps the last 1,000 entries of a tab.</li>
+<li>A dialog never hangs a call. In an agent tab, alerts and <code>beforeunload</code> are accepted, while <code>confirm</code> and <code>prompt</code> stay open for you and are dismissed after 30 seconds. Until then other calls on the tab return <code>dialog_open</code>.</li>
+<li>Site permission requests in agent tabs are denied unless you set them with <code>permission_set</code>, which needs approval.</li>
 </ul>
 
-<h2 id="downloads">K. Downloads and files</h2>
+<h2 id="downloads">Downloads and files</h2>
 <table>
-<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<thead><tr><th>Tool</th><th>What it does</th><th>Params</th><th>CLI</th><th>Class</th><th>Pack</th></tr></thead>
 <tbody>
-<tr><td><code>downloads_list</code></td><td><code>since?</code>, <code>state?</code></td><td>Id, file name, path, size, MIME, state, source URL, tab</td><td><code>orbweave downloads list</code></td><td>P0</td></tr>
-<tr><td><code>download_wait</code></td><td><code>match?</code> (name glob or URL), <code>timeout</code> (30 s)</td><td>Path, size, MIME, SHA-256</td><td><code>orbweave download wait --match "*.csv"</code></td><td>P0</td></tr>
-<tr><td><code>download_cancel</code></td><td><code>id</code></td><td>ok</td><td><code>orbweave download cancel d3</code></td><td>P2</td></tr>
-<tr><td><code>file_read</code></td><td><code>path</code> (agent download folder only), <code>as</code> (<code>text</code>, <code>markdown</code>, <code>meta</code>)</td><td>Content, capped</td><td><code>orbweave file read d3.pdf --as markdown</code></td><td>P2</td></tr>
+<tr><td><code>downloads_list</code></td><td>List downloads with their state, size and path</td><td><code>since?</code>, <code>state?: in_progress|complete|held|failed|cancelled</code></td><td><code>downloads list</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>download_wait</code></td><td>Wait until a download finishes and return its path, size and SHA-256</td><td><code>match?</code>, <code>timeout? = 30000</code></td><td><code>download wait</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>download_cancel</code></td><td>Stop a download that is still in progress</td><td><code>id</code></td><td><code>download cancel &lt;id&gt;</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>download_retry</code></td><td>Start a failed download again from its address</td><td><code>download</code></td><td><code>download retry &lt;download&gt;</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>downloads_keep</code></td><td>Approve a quarantined executable, archive or large download, or discard it</td><td><code>id</code>, <code>discard? = false</code></td><td><code>downloads keep &lt;id&gt;</code></td><td>Sensitive</td><td>full</td></tr>
+<tr><td><code>download_reveal</code></td><td>Show a downloaded file in the file manager</td><td><code>download</code></td><td><code>download reveal &lt;download&gt;</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>downloads_clear</code></td><td>Remove finished and failed downloads from the list; files stay on disk</td><td>none</td><td><code>downloads clear</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>file_read</code></td><td>Read a file from the agent's download folder as text, markdown or metadata</td><td><code>path</code>, <code>as?: text|markdown|meta = text</code>, <code>maxChars? = 20000</code></td><td><code>file read &lt;path&gt;</code></td><td>Read</td><td>full</td></tr>
 </tbody>
 </table>
 <ul>
-<li>Agent downloads go to a per-agent, per-task folder inside the Downloads folder, never the Downloads root.</li>
-<li>Executables and archives get the OS quarantine mark and need approval to keep. Downloads above 500 MB need approval too.</li>
-<li>A click that starts a download reports <code>download: d3 started "report.csv"</code> in its envelope. Follow it with <code>download_wait</code>.</li>
+<li>Agent downloads go to <code>Downloads/orbweave/&lt;agent&gt;/</code>.</li>
+<li>Programs, installers, scripts, archives and files over 500 MB are held until <code>downloads_keep</code>, which needs approval.</li>
+<li>A click that starts a download says so: <code>download d1 started "invoices-2026-12.csv"</code>. Follow it with <code>download_wait</code>.</li>
+<li>Reading text from a PDF with <code>file_read</code> works on macOS only.</li>
 </ul>
 
-<h2 id="cookies-storage">L. Cookies and storage</h2>
+<h2 id="cookies-storage">Cookies and storage</h2>
 <table>
-<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<thead><tr><th>Tool</th><th>What it does</th><th>Params</th><th>CLI</th><th>Class</th><th>Pack</th></tr></thead>
 <tbody>
-<tr><td><code>cookies_get</code></td><td><code>url</code> or <code>domain</code>, <code>names?</code>, <code>values</code> (false)</td><td>Name, domain, path, expiry, flags; values only with the cookie read grant</td><td><code>orbweave cookies get --domain example.com</code></td><td>P1</td></tr>
-<tr><td><code>cookies_set</code></td><td><code>cookies[]</code></td><td>ok</td><td><code>orbweave cookies set --cookies @c.json</code></td><td>P1</td></tr>
-<tr><td><code>cookies_delete</code></td><td><code>url</code> or <code>domain</code>, <code>names?</code></td><td>Count</td><td><code>orbweave cookies delete --domain example.com</code></td><td>P1</td></tr>
-<tr><td><code>storage_get</code></td><td><code>type</code> (<code>local</code>, <code>session</code>), <code>keys?</code>, <code>maxChars</code></td><td>Key and value pairs, values truncated</td><td><code>orbweave storage get local</code></td><td>P1</td></tr>
-<tr><td><code>storage_set</code></td><td><code>type</code>, <code>entries</code></td><td>ok</td><td><code>orbweave storage set local --entries @e.json</code></td><td>P1</td></tr>
-<tr><td><code>site_data_clear</code></td><td><code>origin</code>, <code>types[]</code></td><td>ok (approval outside ephemeral Spaces)</td><td><code>orbweave site data clear example.com</code></td><td>P2</td></tr>
-<tr><td><code>indexeddb_dump</code></td><td><code>origin</code>, <code>db</code>, <code>store</code>, <code>limit</code></td><td>Rows</td><td><code>orbweave indexeddb dump example.com --db app --store items</code></td><td>P2</td></tr>
+<tr><td><code>cookies_get</code></td><td>List a site's cookies with their flags; values need a grant</td><td><code>domain?</code>, <code>names?</code>, <code>space?</code>, <code>url?</code>, <code>values? = false</code></td><td><code>cookies get</code></td><td>Sensitive</td><td>storage</td></tr>
+<tr><td><code>cookies_set</code></td><td>Add or replace cookies in a Space</td><td><code>cookies</code>, <code>space?</code></td><td><code>cookies set</code></td><td>Sensitive</td><td>storage</td></tr>
+<tr><td><code>cookies_delete</code></td><td>Delete a site's cookies, or only the named ones</td><td><code>domain?</code>, <code>names?</code>, <code>space?</code>, <code>url?</code></td><td><code>cookies delete</code></td><td>Sensitive</td><td>storage</td></tr>
+<tr><td><code>storage_get</code></td><td>Read localStorage or sessionStorage of a page, values truncated</td><td><code>type: local|session</code>, <code>keys?</code>, <code>maxChars? = 2000</code>, <code>origin?</code>, <code>space?</code></td><td><code>storage get &lt;type&gt;</code></td><td>Sensitive</td><td>storage</td></tr>
+<tr><td><code>storage_set</code></td><td>Write or remove localStorage or sessionStorage entries of a page</td><td><code>entries</code>, <code>type: local|session</code>, <code>clear? = false</code>, <code>origin?</code>, <code>space?</code></td><td><code>storage set &lt;type&gt;</code></td><td>Sensitive</td><td>storage</td></tr>
+<tr><td><code>indexeddb_dump</code></td><td>Read rows from one IndexedDB object store of a site</td><td><code>db</code>, <code>origin</code>, <code>store</code>, <code>limit? = 50</code>, <code>space?</code></td><td><code>indexeddb dump &lt;origin&gt;</code></td><td>Sensitive</td><td>storage</td></tr>
+<tr><td><code>storage_state_export</code></td><td>Save a Space's cookies and localStorage as Playwright-compatible JSON</td><td><code>origins?</code>, <code>path?</code>, <code>space?</code></td><td><code>storage state export</code></td><td>Sensitive</td><td>storage</td></tr>
+<tr><td><code>storage_state_import</code></td><td>Load cookies and localStorage from a storage state file into a Space</td><td><code>path</code>, <code>name?</code>, <code>space?</code></td><td><code>storage state import</code></td><td>Sensitive</td><td>storage</td></tr>
+<tr><td><code>session_fork</code></td><td>Copy a Space's cookies and localStorage into a new temporary Space</td><td><code>space</code>, <code>ephemeral? = true</code>, <code>name?</code>, <code>origins?</code></td><td><code>session fork &lt;space&gt;</code></td><td>Sensitive</td><td>storage</td></tr>
+<tr><td><code>site_data_clear</code></td><td>Forget one site's cookies, storage, cache and permissions in a Space</td><td><code>origin</code>, <code>space?</code>, <code>types?</code></td><td><code>site data clear &lt;origin&gt;</code></td><td>Sensitive</td><td>storage</td></tr>
 </tbody>
 </table>
 <ul>
-<li>Cookie values in user Spaces are session credentials. By default agents see names and metadata only. Reading values needs an explicit grant, which is off for non-ephemeral Spaces and always audited. A <code>session_fork</code> copy keeps the grant of the Space it came from, and <code>storage_state_export</code> needs the same grant because the file holds the values.</li>
-<li>localStorage and sessionStorage are read through an agent tab of the origin.</li>
+<li>All of these need approval, even to list cookie names.</li>
+<li>Cookie values can be read only in ephemeral Spaces and in Spaces the user added to the <code>env.cookie_value_spaces</code> setting. <code>storage_state_export</code> follows the same rule because the file holds the values.</li>
+<li><code>session_fork</code> copies cookies and localStorage into a new ephemeral Space. The site still sees the same account. A fork does not gain access to values its source did not have.</li>
 </ul>
 
-<h2 id="emulation">M. Emulation and environment</h2>
+<h2 id="emulation">Emulation</h2>
 <table>
-<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<thead><tr><th>Tool</th><th>What it does</th><th>Params</th><th>CLI</th><th>Class</th><th>Pack</th></tr></thead>
 <tbody>
-<tr><td><code>emulate</code></td><td><code>colorScheme</code> (<code>light</code>, <code>dark</code>), <code>userAgent?</code>, <code>media</code> (<code>screen</code>, <code>print</code>), <code>reducedMotion?</code>, <code>geolocation?</code>, <code>locale?</code>, <code>timezone?</code>, <code>javascript</code> (bool), <code>zoom?</code></td><td>Which settings applied and which are unsupported here</td><td><code>orbweave emulate --color-scheme dark</code></td><td>P1</td></tr>
-<tr><td><code>mute</code></td><td><code>tab</code>, <code>muted</code></td><td>State</td><td><code>orbweave mute t7 --muted</code></td><td>P1</td></tr>
+<tr><td><code>emulate</code></td><td>Change a tab's color scheme, media, user agent, motion, locale, timezone, location or zoom</td><td><code>colorScheme?: light|dark</code>, <code>geolocation?</code>, <code>javascript?</code>, <code>locale?</code>, <code>media?: screen|print</code>, <code>reducedMotion?: reduce|no-preference</code>, <code>reset? = false</code>, <code>timezone?</code>, <code>userAgent?</code>, <code>zoom?</code></td><td><code>emulate</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>viewport_set</code></td><td>Resize a tab's viewport and optionally its device pixel ratio</td><td><code>height</code>, <code>width</code>, <code>dpr?</code></td><td><code>viewport set</code></td><td>Interact</td><td>full</td></tr>
 </tbody>
 </table>
 <ul>
-<li>Color scheme, print media, user agent and JavaScript on or off work on every engine. Geolocation, locale, timezone and reduced motion are full on Windows and partial on macOS and Linux, where they rely on page-level overrides.</li>
-<li>Agent tabs are muted by default. System webviews already present as Safari or Edge, so agents rarely need a custom user agent.</li>
+<li>The result lists what this engine could not apply under <code>unsupported</code>. On Linux that is the color scheme, print media and the device pixel ratio.</li>
 </ul>
 
-<h2 id="batching">N. Batching and parallelism</h2>
+<h2 id="batching">Batching and parallel work</h2>
 <table>
-<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<thead><tr><th>Tool</th><th>What it does</th><th>Params</th><th>CLI</th><th>Class</th><th>Pack</th></tr></thead>
 <tbody>
-<tr><td><code>run</code></td><td><code>steps[]</code> (each <code>{tool, ...params}</code>, optional <code>as</code> name), <code>stopOnError</code> (true), <code>settle</code>, <code>return</code> (<code>last</code>, <code>each</code>, <code>none</code>, <code>final_snapshot</code>)</td><td>One status line per step plus the final diff or chosen outputs</td><td><code>orbweave run steps.yaml --tab t7</code></td><td>P0</td></tr>
-<tr><td><code>parallel</code></td><td><code>tabs[]</code> or <code>urls[]</code>, <code>steps[]</code>, <code>concurrency</code> (4), <code>space?</code>, <code>close</code> (true with urls), <code>collect</code></td><td>One compact result per tab, in input order, failures isolated</td><td><code>orbweave parallel --urls urls.txt --steps extract.yaml --concurrency 6</code></td><td>P0</td></tr>
-<tr><td><code>map</code></td><td><code>list</code> (target matching repeated items), <code>steps[]</code> (with <code>$item</code>), <code>limit</code>, <code>concurrency</code></td><td>Per-item results</td><td><code>orbweave map --list css:.result --steps open-item.yaml</code></td><td>P2</td></tr>
+<tr><td><code>run</code></td><td>Run several tool calls in one round trip and get one status line per step</td><td><code>steps</code>, <code>return?: last|each|none|final_snapshot = last</code>, <code>stopOnError? = true</code></td><td><code>run</code></td><td>Interact</td><td>core</td></tr>
+<tr><td><code>parallel</code></td><td>Run the same steps on many pages at once in background tabs, failures isolated</td><td><code>steps</code>, <code>close? = true</code>, <code>collect?: last|each = last</code>, <code>concurrency? = 4</code>, <code>space?</code>, <code>stopOnError? = true</code>, <code>tabs?</code>, <code>urls?</code></td><td><code>parallel</code></td><td>Navigate</td><td>core</td></tr>
+<tr><td><code>map</code></td><td>Run steps once for every item a target matches, with $item as the item's ref</td><td><code>list</code>, <code>steps</code>, <code>concurrency? = 1</code>, <code>limit? = 20</code>, <code>stopOnError? = true</code></td><td><code>map</code></td><td>Navigate</td><td>full</td></tr>
 </tbody>
 </table>
 <ul>
-<li>Steps in <code>run</code> can reference earlier results: <code>{tool: "find", query: "Export", as: "btn"}</code> then <code>{tool: "click", target: "$btn"}</code>. The only control flow is <code>if: "exists:&lt;target&gt;"</code> and <code>optional: true</code>; anything more complex is the agent's job.</li>
-<li><code>parallel</code> returns tabular lines such as <code>t21 ok {"title": "...", "state": "open"}</code>, with no snapshots unless asked.</li>
-<li>Default concurrency is 4 and the maximum is 16. The browser refuses new tabs with <code>resource_limit</code> when free memory runs low. See <a href="/docs/agents/parallel/">parallel tabs</a>.</li>
+<li>A step is <code>{"tool": "click", "target": "@e4"}</code> plus three optional keys: <code>as</code> names the result, <code>if: "exists:&lt;target&gt;"</code> skips the step when the target is missing, and <code>optional: true</code> lets it fail.</li>
+<li>A later step can use a named result: <code>"$btn"</code> is the ref that step returned.</li>
+<li><code>parallel</code> runs 4 tabs at a time by default and 16 at most. See <a href="/docs/agents/parallel/">parallel tabs</a>.</li>
 </ul>
 
-<h2 id="recording">O. Recording: video, GIF and traces</h2>
+<h2 id="recording">Recording and traces</h2>
 <table>
-<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<thead><tr><th>Tool</th><th>What it does</th><th>Params</th><th>CLI</th><th>Class</th><th>Pack</th></tr></thead>
 <tbody>
-<tr><td><code>record_start</code></td><td><code>tab</code> or <code>tabs[]</code>, <code>format</code> (<code>mp4</code>, <code>webm</code>, <code>gif</code>), <code>fps</code> (15), <code>size?</code>, <code>cursor</code> (true), <code>ripples</code> (true), <code>keys</code> (false), <code>captions</code> (<code>auto</code>, <code>manual</code>, <code>off</code>), <code>compressIdle</code> (true), <code>chrome</code> (<code>none</code>, <code>minimal</code>, <code>window</code>), <code>path?</code></td><td>Recording id, path and real container (<code>format</code>)</td><td><code>orbweave record start</code></td><td>P1</td></tr>
-<tr><td><code>record_stop</code></td><td><code>id</code></td><td>Path, real container, duration, size, poster frame path, chapter list</td><td><code>orbweave record stop</code></td><td>P1</td></tr>
-<tr><td><code>caption</code></td><td><code>text</code>, <code>duration?</code>, <code>position?</code></td><td>ok</td><td><code>orbweave caption "Creating the project"</code></td><td>P1</td></tr>
-<tr><td><code>demo_mode</code></td><td><code>pace</code> (<code>human</code>, <code>fast</code>), <code>cursorPath</code> (<code>eased</code>, <code>direct</code>), <code>typingSpeed</code></td><td>ok (actions animate at human pace)</td><td><code>orbweave demo mode --pace human</code></td><td>P1</td></tr>
-<tr><td><code>trace_start</code> / <code>trace_stop</code></td><td><code>tabs</code>, <code>screenshots</code> (<code>each_action</code>, <code>on_error</code>), <code>snapshots</code> (bool), <code>network</code> (bool)</td><td>Trace file path: one self-contained HTML viewer plus a JSON trace</td><td><code>orbweave trace start</code></td><td>P1</td></tr>
-<tr><td><code>marker</code></td><td><code>label</code></td><td>ok (chapter marker)</td><td><code>orbweave marker "Checkout"</code></td><td>P2</td></tr>
+<tr><td><code>record_start</code></td><td>Record a tab as an MP4 or GIF with the agent cursor, click ripples and captions drawn on</td><td><code>captions?: auto|manual|off = auto</code>, <code>chrome?: none|minimal|window = none</code>, <code>compressIdle? = true</code>, <code>cursor? = true</code>, <code>format?: mp4|webm|gif = mp4</code>, <code>fps? = 15</code>, <code>keys? = false</code>, <code>path?</code>, <code>ripples? = true</code>, <code>size?</code>, <code>tabs?</code></td><td><code>record start</code></td><td>Sensitive</td><td>recording</td></tr>
+<tr><td><code>record_stop</code></td><td>Finish a recording and return the file, duration, poster frame and chapters</td><td><code>id?</code></td><td><code>record stop</code></td><td>Read</td><td>recording</td></tr>
+<tr><td><code>caption</code></td><td>Draw a caption onto the recording of a tab</td><td><code>text</code>, <code>duration? = 2500</code>, <code>position?: bottom|top = bottom</code></td><td><code>caption &lt;text&gt;</code></td><td>Interact</td><td>recording</td></tr>
+<tr><td><code>marker</code></td><td>Mark the current moment of a recording or trace as a chapter</td><td><code>label</code></td><td><code>marker &lt;label&gt;</code></td><td>Interact</td><td>recording</td></tr>
+<tr><td><code>demo_mode</code></td><td>Slow agent actions to human pace with eased cursor moves, for recordings</td><td><code>cursorPath?: eased|direct = eased</code>, <code>pace?: human|fast = human</code>, <code>typingSpeed? = 60</code></td><td><code>demo mode</code></td><td>Manage</td><td>recording</td></tr>
+<tr><td><code>trace_start</code></td><td>Record every command you run with timing, results, screenshots and network</td><td><code>network? = true</code>, <code>path?</code>, <code>screenshots?: each_action|on_error|off = each_action</code>, <code>snapshots? = false</code>, <code>tabs?</code></td><td><code>trace start</code></td><td>Sensitive</td><td>full</td></tr>
+<tr><td><code>trace_stop</code></td><td>Finish the trace and write a self-contained HTML viewer and a JSON trace</td><td>none</td><td><code>trace stop</code></td><td>Read</td><td>full</td></tr>
 </tbody>
 </table>
 <ul>
-<li>Frames come from the engine's own snapshot API, so recording needs no screen recording permission, works for hidden agent tabs and never captures anything outside the page.</li>
-<li>The cursor, click ripples, keystrokes and captions are drawn onto frames by orbweave, not injected into the page, so the page cannot see them and takes stay deterministic.</li>
-<li><code>compressIdle</code> trims the pauses while the agent thinks to about 400 ms, so a long session becomes a short demo with no editing.</li>
-<li>MP4 is encoded with the OS: AVAssetWriter on macOS, Media Foundation on Windows, GStreamer on Linux. No FFmpeg is bundled. Recipes are on the <a href="/docs/agents/recording/">recording</a> page.</li>
+<li>Recording works in hidden tabs and captures only the page.</li>
+<li>More on the <a href="/docs/agents/recording/">recording</a> page.</li>
 </ul>
 
-<h2 id="macros">P. Macros recorded from human actions</h2>
+<h2 id="macros">Macros</h2>
 <table>
-<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<thead><tr><th>Tool</th><th>What it does</th><th>Params</th><th>CLI</th><th>Class</th><th>Pack</th></tr></thead>
 <tbody>
-<tr><td><code>macro_record_start</code></td><td><code>tab</code>, <code>name</code></td><td>ok; the user then performs the flow</td><td><code>orbweave macro record start expense</code></td><td>P1</td></tr>
-<tr><td><code>macro_record_stop</code></td><td>none</td><td>Macro file path, the steps as YAML, detected parameters</td><td><code>orbweave macro record stop</code></td><td>P1</td></tr>
-<tr><td><code>macro_list</code> / <code>macro_show</code></td><td><code>name?</code></td><td>Macros with params, or one macro's steps</td><td><code>orbweave macro list</code></td><td>P1</td></tr>
-<tr><td><code>macro_run</code></td><td><code>name</code>, <code>params</code>, <code>tab?</code> or <code>tabs[]</code>, <code>demo</code> (bool)</td><td>Per-step status, final envelope</td><td><code>orbweave macro run expense --params @p.json</code></td><td>P1</td></tr>
-<tr><td><code>macro_save</code></td><td><code>name</code>, <code>steps</code></td><td>Path</td><td><code>orbweave macro save signup --steps steps.yaml</code></td><td>P1</td></tr>
+<tr><td><code>macro_record_start</code></td><td>Start recording the person's clicks and typing in a tab as a macro</td><td><code>name</code></td><td><code>macro record start &lt;name&gt;</code></td><td>Manage</td><td>macros</td></tr>
+<tr><td><code>macro_record_stop</code></td><td>Stop recording and save the macro as YAML with its detected parameters</td><td><code>discard? = false</code></td><td><code>macro record stop</code></td><td>Manage</td><td>macros</td></tr>
+<tr><td><code>macro_save</code></td><td>Write a macro from steps given as a list, YAML text or a YAML file</td><td><code>name</code>, <code>steps</code>, <code>description?</code>, <code>params?</code></td><td><code>macro save &lt;name&gt;</code></td><td>Manage</td><td>macros</td></tr>
+<tr><td><code>macro_run</code></td><td>Replay a saved macro in a tab and report which locator matched at each step</td><td><code>name</code>, <code>demo? = false</code>, <code>params?</code>, <code>tabs?</code></td><td><code>macro run &lt;name&gt;</code></td><td>Interact</td><td>macros</td></tr>
+<tr><td><code>macro_list</code></td><td>List saved macros with their parameters, or show one macro's steps</td><td><code>name?</code></td><td><code>macro list</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>macro_delete</code></td><td>Delete a saved macro file</td><td><code>name</code></td><td><code>macro delete &lt;name&gt;</code></td><td>Manage</td><td>full</td></tr>
 </tbody>
 </table>
 <ul>
-<li>Macros use the same step language as <code>run</code>. Each element keeps several locators ranked by robustness (role and name, label, test id, text, CSS path), and replay reports which one matched.</li>
-<li>Typed values become parameters like <code>{{email}}</code>. Passwords become vault references, never literal secrets.</li>
-<li>Macros are plain YAML files in the user config folder or a project folder, so skills can ship them and agents can edit them.</li>
+<li>A macro is a YAML file in <code>~/.config/orbweave/macros/</code>, or in <code>macros/</code> under the data directory when <code>ORBWEAVE_DATA_DIR</code> is set.</li>
+<li>Typed values become parameters such as <code>{{email}}</code>. Passwords are not saved.</li>
+<li>Steps use the same form as <code>run</code>. Replay reports which locator matched at each step.</li>
 </ul>
 
-<h2 id="watchers">Q. Watchers and monitors</h2>
+<h2 id="watchers">Watchers</h2>
 <table>
-<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<thead><tr><th>Tool</th><th>What it does</th><th>Params</th><th>CLI</th><th>Class</th><th>Pack</th></tr></thead>
 <tbody>
-<tr><td><code>watch_create</code></td><td><code>url</code> or <code>tab</code>; what (<code>target</code>, <code>text</code>, <code>selector</code>, <code>region</code>, <code>js</code>, <code>request</code>); <code>condition</code> (<code>changed</code>, <code>appears</code>, <code>disappears</code>, <code>matches</code>, <code>number_below</code>, <code>number_above</code>); <code>mode</code> (<code>live</code>, <code>poll</code> with <code>every</code>); <code>space?</code>; <code>notify[]</code> (<code>event</code>, <code>os</code>, <code>webhook</code>, <code>command</code>); <code>expires?</code></td><td>Watcher id</td><td><code>orbweave watch create &lt;url&gt; --text "Deployed" --condition appears</code></td><td>P1</td></tr>
-<tr><td><code>watch_list</code> / <code>watch_delete</code></td><td><code>id?</code></td><td>Watchers with last check and last value</td><td><code>orbweave watch list</code></td><td>P1</td></tr>
+<tr><td><code>watch_create</code></td><td>Watch a page or tab for text, an element, a number or a request and get notified</td><td><code>command?</code>, <code>condition?: changed|appears|disappears|matches|number_below|number_above = changed</code>, <code>every? = 5m</code>, <code>expires?</code>, <code>js?</code>, <code>mode?: poll|live = poll</code>, <code>name?</code>, <code>notify?: event|os|webhook|command</code>, <code>region?</code>, <code>request?</code>, <code>selector?</code>, <code>space?</code>, <code>target?</code>, <code>text?</code>, <code>url?</code>, <code>value?</code>, <code>webhook?</code></td><td><code>watch create [url]</code></td><td>Manage</td><td>watchers</td></tr>
+<tr><td><code>watch_list</code></td><td>List watchers with their last check and last value</td><td><code>id?</code></td><td><code>watch list</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>watch_delete</code></td><td>Stop and remove a watcher</td><td><code>id</code></td><td><code>watch delete &lt;id&gt;</code></td><td>Manage</td><td>full</td></tr>
 </tbody>
 </table>
 <ul>
-<li><code>live</code> watchers keep a tab exempt from sleeping and observe changes as they happen. <code>poll</code> watchers open or wake a tab on schedule and close it again, so many watchers cost almost nothing between checks.</li>
-<li>Values are stored, so <code>changed</code> compares against the last value and the event carries <code>old</code> and <code>new</code>.</li>
-<li><code>notify: command</code> runs only commands the user wrote into config, never strings an agent supplies. Watchers persist across restarts and show in the UI.</li>
+<li>A <code>poll</code> watcher opens the page on a schedule, at least 5 seconds apart. A <code>live</code> watcher keeps checking an open tab.</li>
+<li>Watchers are saved and start again with the browser.</li>
+<li><code>notify</code> is <code>event</code>, <code>os</code>, <code>webhook</code> or <code>command</code>. A command must be one the user listed in the <code>env.watch_commands</code> setting.</li>
 </ul>
 
-<h2 id="events">R. Event streams</h2>
+<h2 id="events">Events</h2>
 <table>
-<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<thead><tr><th>Tool</th><th>What it does</th><th>Params</th><th>CLI</th><th>Class</th><th>Pack</th></tr></thead>
 <tbody>
-<tr><td><code>events_wait</code></td><td><code>types[]</code>, <code>tabs?</code>, <code>since</code> (cursor), <code>timeout</code> (at most 120 s)</td><td>First matching events and a new cursor</td><td><code>orbweave events wait --types watcher_fired</code></td><td>P0</td></tr>
-<tr><td><code>events_read</code></td><td><code>since</code>, <code>types[]</code>, <code>limit</code></td><td>Events and cursor</td><td><code>orbweave events read --since c12</code></td><td>P1</td></tr>
-<tr><td>stream</td><td>transport</td><td>MCP resource updates, NDJSON on the CLI, server-sent events over HTTP</td><td><code>orbweave events --follow</code></td><td>P1</td></tr>
+<tr><td><code>events_wait</code></td><td>Wait until a matching browser event happens and return it</td><td><code>since?</code>, <code>tabs?</code>, <code>timeout? = 30000</code>, <code>types?</code></td><td><code>events wait</code></td><td>Read</td><td>core</td></tr>
+<tr><td><code>events_read</code></td><td>Read recent browser events such as navigations, loads, new tabs and approvals</td><td><code>limit? = 100</code>, <code>since?</code>, <code>tabs?</code>, <code>types?</code></td><td><code>events read</code></td><td>Read</td><td>watchers</td></tr>
 </tbody>
 </table>
-<p>Event types: <code>navigation</code>, <code>load</code>, <code>tab_created</code>, <code>tab_closed</code>, <code>popup</code>, <code>dialog</code>, <code>download_started</code>, <code>download_done</code>, <code>console_error</code>, <code>request_failed</code>, <code>watcher_fired</code>, <code>approval_requested</code>, <code>approval_resolved</code>, <code>human_answered</code>, <code>takeover</code>, <code>resumed</code>, <code>lease_expired</code>, <code>kill_switch</code>, <code>tab_slept</code>, <code>tab_woke</code>.</p>
 <ul>
-<li>Many MCP clients do not show server notifications to the model, so the long-poll <code>events_wait</code> tool is the reliable path.</li>
-<li>Agents with a shell can run <code>orbweave events --follow --json</code> in the background and tail it. The HTTP stream is described in the <a href="/docs/agents/http-api/">HTTP API</a> guide.</li>
+<li>Kinds you can wait for include <code>navigation</code>, <code>load</code>, <code>load_failed</code>, <code>tab_created</code>, <code>tab_closed</code>, <code>popup</code>, <code>dialog</code>, <code>download_started</code>, <code>download_done</code>, <code>console_error</code>, <code>request_failed</code>, <code>watcher_fired</code>, <code>approval_requested</code>, <code>approval_resolved</code>, <code>human_answered</code>, <code>takeover</code>, <code>resumed</code>, <code>lease_expired</code>, <code>tab_slept</code> and <code>tab_woke</code>.</li>
+<li>The browser keeps the last 1,000 events. Pass the <code>cursor</code> you got as <code>since</code> to miss none of them.</li>
+<li>With a shell, run <code>orbweave events --follow --json</code>. The stream is described in the <a href="/docs/agents/http-api/">HTTP API</a> guide.</li>
 </ul>
 
-<h2 id="permissions">S. Permissions and safety</h2>
-<p>Most of the safety layer is enforced by the browser, not called by the agent. The tools an agent can call:</p>
+<h2 id="permissions">Permissions and audit</h2>
 <table>
-<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<thead><tr><th>Tool</th><th>What it does</th><th>Params</th><th>CLI</th><th>Class</th><th>Pack</th></tr></thead>
 <tbody>
-<tr><td><code>permissions_get</code></td><td>none</td><td>Per-Space access levels, confirm levels, capability grants, domain allow and deny lists for this agent</td><td><code>orbweave permissions get</code></td><td>P0</td></tr>
-<tr><td><code>approval_wait</code></td><td><code>id</code></td><td>Allowed or denied, with the user's choice</td><td><code>orbweave approval wait a7</code></td><td>P0</td></tr>
-<tr><td><code>audit_read</code></td><td><code>since?</code>, <code>limit</code></td><td>This agent's own audit entries</td><td><code>orbweave audit read</code></td><td>P0</td></tr>
-</tbody>
-</table>
-<p>Browser-enforced capabilities:</p>
-<table>
-<thead><tr><th>Capability</th><th>What it does</th><th>CLI</th><th>Phase</th></tr></thead>
-<tbody>
-<tr><td>Agent connect consent</td><td>The first connection of a new agent asks the user which access to grant. Unknown agents start with a fresh ephemeral Space only</td><td>UI only</td><td>P0</td></tr>
-<tr><td>Per-Space access</td><td><code>off</code>, <code>read_only</code> or <code>full</code> (default <code>full</code>), plus a confirm level of <code>never</code>, <code>sensitive</code> (default) or <code>always</code></td><td>UI only</td><td>P0</td></tr>
-<tr><td>Capability grants</td><td>Per agent and Space: page fetch, cookie values, page-world eval, showing tabs, uploads, vault use, keeping executables, mail access</td><td>UI only</td><td>P0</td></tr>
-<tr><td>Sensitive action classifier</td><td>Holds purchases, payment submits, delete, transfer, send, publish, merge and approve actions, account settings, OAuth consent, first visits to new domains in a user Space</td><td>implicit</td><td>P0</td></tr>
-<tr><td>Approval prompts</td><td>A held action returns <code>approval_required</code> and shows a native prompt with the target highlighted: allow once, allow for this task, deny, always deny</td><td>implicit</td><td>P0</td></tr>
-<tr><td>Domain allow and deny lists</td><td>Enforced on navigation, new windows and subresources. Banking and payment admin domains default to confirm always</td><td>implicit</td><td>P0</td></tr>
-<tr><td>Kill switch</td><td>Revokes leases, cancels batches, stops agent tabs and recordings. Every agent call returns <code>killed_by_user</code> until re-enabled</td><td><code>orbweave agents stop --all</code></td><td>P0</td></tr>
-<tr><td>Audit log</td><td>Append-only daily log with a hash chain for tamper evidence: time, agent, tool, redacted params, tab, URL, result, approval id</td><td>UI viewer</td><td>P0</td></tr>
-<tr><td>Untrusted content marking</td><td>Page text in results is wrapped as untrusted. Hidden text is left out of snapshots by default</td><td>implicit</td><td>P0</td></tr>
-<tr><td>Injection detector</td><td>Flags page text that addresses AI agents with a warning line</td><td>implicit</td><td>P1</td></tr>
-<tr><td>Secret redaction</td><td>Vault values never appear in any output channel</td><td>implicit</td><td>P0</td></tr>
-<tr><td>Read-only user tabs</td><td>Agents read a user tab only through <code>tab_clone</code> or an explicit share, and never type into a visible user tab</td><td>implicit</td><td>P0</td></tr>
-<tr><td>Logout guard</td><td>Blocks logout clicks and URLs in non-ephemeral Spaces unless approved</td><td>implicit</td><td>P1</td></tr>
-<tr><td>Rate limits and quotas</td><td>Per agent: max tabs, actions per minute per site, parallelism, downloads</td><td>shown in <code>session_info</code></td><td>P1</td></tr>
-<tr><td>Spend guard</td><td>Checkout detection forces confirm always, with the amount in the prompt</td><td>implicit</td><td>P1</td></tr>
+<tr><td><code>permissions_get</code></td><td>Show what you may do in a Space: access level, which classes need approval and whether you are paused</td><td><code>space?</code></td><td><code>permissions get</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>approval_wait</code></td><td>Wait until the user allows or denies a held action</td><td><code>id</code>, <code>timeout? = 120000</code></td><td><code>approval wait &lt;id&gt;</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>audit_read</code></td><td>Read your own recent calls from the audit log with their results</td><td><code>agent?</code>, <code>limit? = 50</code>, <code>since? = 0</code></td><td><code>audit read</code></td><td>Read</td><td>full</td></tr>
 </tbody>
 </table>
 <ul>
-<li>On <code>approval_required</code>, call <code>approval_wait</code>. Never route around a denied action.</li>
-<li>The local socket is user-only. HTTP binds to 127.0.0.1, needs a bearer token and checks <code>Origin</code> and <code>Host</code>. The full model is on the <a href="/docs/agents/safety/">safety</a> page.</li>
+<li>On <code>approval_required</code>, call <code>approval_wait</code> with the id, then send the same call again.</li>
+<li>The rules are on the <a href="/docs/agents/safety/">safety</a> page.</li>
 </ul>
 
-<h2 id="human">T. Human collaboration</h2>
+<h2 id="human">Working with the user</h2>
 <table>
-<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<thead><tr><th>Tool</th><th>What it does</th><th>Params</th><th>CLI</th><th>Class</th><th>Pack</th></tr></thead>
 <tbody>
-<tr><td><code>ask_human</code></td><td><code>question</code>, <code>options?[]</code>, <code>tab?</code>, <code>timeout</code> (300 s), <code>kind</code> (<code>question</code>, <code>choice</code>, <code>confirm</code>, <code>input</code>)</td><td>The answer, or <code>timeout</code></td><td><code>orbweave ask "Which account should I use?"</code></td><td>P0</td></tr>
-<tr><td><code>handoff</code></td><td><code>tab</code>, <code>reason</code> (<code>captcha</code>, <code>2fa</code>, <code>login</code>, <code>consent</code>, <code>other</code>), <code>instructions?</code>, <code>until</code> (manual Done, <code>url</code> glob, <code>text</code>, <code>target</code>), <code>timeout</code></td><td><code>completed</code> with the new URL, or <code>timeout</code> or <code>declined</code></td><td><code>orbweave handoff --reason captcha</code></td><td>P0</td></tr>
-<tr><td><code>status_set</code></td><td><code>text</code>, <code>progress?</code> (0 to 1)</td><td>ok (shown in the sidebar Agents section and on the tab)</td><td><code>orbweave status set "Exporting 3 of 12"</code></td><td>P1</td></tr>
-<tr><td><code>notify</code></td><td><code>message</code>, <code>level</code></td><td>ok (in-app toast, OS notification if the app is in the background)</td><td><code>orbweave notify "Export finished"</code></td><td>P1</td></tr>
-<tr><td><code>wait_resume</code></td><td><code>timeout</code></td><td><code>resumed</code> after a user takeover ends</td><td><code>orbweave wait resume</code></td><td>P1</td></tr>
-</tbody>
-</table>
-<table>
-<thead><tr><th>UI feature</th><th>What it does</th><th>CLI</th><th>Phase</th></tr></thead>
-<tbody>
-<tr><td>Activity indicator</td><td>Agent tabs show the agent's color ring and a live caption. The sidebar lists active agents with pause and stop buttons</td><td>UI only</td><td>P0</td></tr>
-<tr><td>Take over</td><td>The user takes over an agent tab. Agent write calls return <code>paused_by_user</code> until the user resumes the agent</td><td>UI only</td><td>P0</td></tr>
-<tr><td>Hand a tab to an agent</td><td>"Let the agent use this tab" on a user tab creates a lease and an event the agent can pick up</td><td>UI only</td><td>P1</td></tr>
+<tr><td><code>ask_human</code></td><td>Ask the user a question in the browser and wait for the answer</td><td><code>question</code>, <code>kind?: question|choice|confirm|input = question</code>, <code>options?</code>, <code>timeout? = 300000</code></td><td><code>ask human &lt;question&gt;</code></td><td>Read</td><td>core</td></tr>
+<tr><td><code>handoff</code></td><td>Show an agent tab to the user with a banner and wait until they finish</td><td><code>instructions?</code>, <code>reason?: captcha|2fa|login|consent|other = other</code>, <code>timeout? = 600000</code>, <code>until?</code>, <code>untilUrl?</code></td><td><code>handoff</code></td><td>Read</td><td>core</td></tr>
+<tr><td><code>notify</code></td><td>Show a short message to the user as a toast in the browser</td><td><code>message</code>, <code>level?: info|success|warning|error = info</code></td><td><code>notify &lt;message&gt;</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>status_set</code></td><td>Show a short caption about what you are doing in the sidebar and on your tabs</td><td><code>text</code>, <code>progress?</code></td><td><code>status set &lt;text&gt;</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>wait_resume</code></td><td>Wait until the user resumes you after a pause or takes their hands off your tab</td><td><code>timeout? = 300000</code></td><td><code>wait resume</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>agents_show</code></td><td>Open the browser window with the sidebar's Agents section</td><td>none</td><td><code>agents show</code></td><td>Manage</td><td>full</td></tr>
 </tbody>
 </table>
 <ul>
-<li><code>handoff</code> moves the agent tab into a visible panel with a banner explaining what is needed. The call blocks until the condition is met, then the tab goes back to the agent window with its state intact.</li>
-<li>Escalate early: on <code>captcha</code>, <code>needs_human</code>, or two failed attempts at the same step, call <code>handoff</code> or <code>ask_human</code> instead of guessing.</li>
+<li><code>handoff</code> shows the agent tab to the user with a banner. The call returns when the condition is met or the user is done, and the tab goes back to the background.</li>
+<li>Hand off on <code>captcha</code>, on <code>needs_human</code>, or after two failed tries at the same step.</li>
 </ul>
 
-<h2 id="multi-agent">U. Multi-agent</h2>
+<h2 id="multi-agent">Several agents</h2>
 <table>
-<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<thead><tr><th>Tool</th><th>What it does</th><th>Params</th><th>CLI</th><th>Class</th><th>Pack</th></tr></thead>
 <tbody>
-<tr><td><code>tab_claim</code></td><td><code>tab</code>, <code>mode</code> (<code>read</code>, <code>write</code>), <code>ttl</code></td><td>Lease id and expiry</td><td><code>orbweave tab claim t9 --mode write</code></td><td>P1</td></tr>
-<tr><td><code>tab_release</code></td><td><code>tab</code></td><td>ok</td><td><code>orbweave tab release t9</code></td><td>P1</td></tr>
-<tr><td><code>tab_transfer</code></td><td><code>tab</code>, <code>to_agent</code></td><td>ok (hands a tab to another agent)</td><td><code>orbweave tab transfer t9 --to-agent codex#1</code></td><td>P2</td></tr>
-<tr><td><code>agents_list</code></td><td>none</td><td>Each agent's tabs and current action, for orchestrators</td><td><code>orbweave agents list</code></td><td>P2</td></tr>
-</tbody>
-</table>
-<table>
-<thead><tr><th>Capability</th><th>What it does</th><th>CLI</th><th>Phase</th></tr></thead>
-<tbody>
-<tr><td>Agent identity</td><td>Each MCP or CLI session is an agent with an id, label and color, detected from the client name and environment</td><td><code>--agent</code> flag</td><td>P0</td></tr>
-<tr><td>Tab ownership</td><td>Tabs an agent opens belong to it. Others see them with <code>scope: all</code> but cannot act without a lease</td><td>implicit</td><td>P0</td></tr>
-<tr><td>Isolation choice</td><td><code>tab_open</code> with <code>isolation</code>: <code>shared</code> (the user's Space store), <code>forked</code> (a <code>session_fork</code> copy) or <code>ephemeral</code> (clean)</td><td><code>orbweave open &lt;url&gt; --isolation forked</code></td><td>P1</td></tr>
-<tr><td>Per-agent quotas</td><td>Tabs, parallelism and memory share per agent</td><td>shown in <code>session_info</code></td><td>P1</td></tr>
+<tr><td><code>tab_claim</code></td><td>Take a read or write lease on a tab so other agents cannot change it while you work</td><td><code>tab</code>, <code>mode?: read|write = write</code>, <code>ttl? = 60000</code></td><td><code>tab claim &lt;tab&gt;</code></td><td>Manage</td><td>multiagent</td></tr>
+<tr><td><code>tab_release</code></td><td>Give up your lease on a tab, or let other agents use a tab you own</td><td><code>tab</code></td><td><code>tab release &lt;tab&gt;</code></td><td>Manage</td><td>multiagent</td></tr>
+<tr><td><code>tab_transfer</code></td><td>Hand a tab you own to another agent; it becomes that agent's tab</td><td><code>tab</code>, <code>toAgent</code></td><td><code>tab transfer &lt;tab&gt;</code></td><td>Manage</td><td>multiagent</td></tr>
 </tbody>
 </table>
 <ul>
-<li>Write leases are exclusive and read leases are shared. Any call renews the lease; expiry emits <code>lease_expired</code>. User tabs need the user's approval or a hand-over.</li>
-<li>Each agent has its own current-tab pointer, so two sessions never fight over a single selected page.</li>
+<li>A write lease is exclusive and read leases are shared. A call on the tab renews your lease, and a lease that runs out emits <code>lease_expired</code>.</li>
+<li>A tab belongs to the agent that opened it. Other agents get <code>lease_conflict</code> until it is released or transferred.</li>
+<li>Each agent has its own current tab.</li>
 </ul>
 
-<h2 id="remote">V. Remote and headless instances</h2>
+<h2 id="library">History, reading list and backups</h2>
 <table>
-<thead><tr><th>Capability</th><th>What it does</th><th>CLI</th><th>Phase</th></tr></thead>
+<thead><tr><th>Tool</th><th>What it does</th><th>Params</th><th>CLI</th><th>Class</th><th>Pack</th></tr></thead>
 <tbody>
-<tr><td>Agent-only desktop mode</td><td>The app runs with no visible window, only a menu bar or tray icon</td><td><code>orbweave serve --agents-only</code></td><td>P0</td></tr>
-<tr><td>Named instances</td><td>Separate data folders and sockets for isolated browsers side by side</td><td><code>orbweave serve --instance work</code></td><td>P1</td></tr>
-<tr><td>Docker and Linux headless</td><td>WebKitGTK on a virtual display, MCP over Streamable HTTP with a token, a volume for data</td><td><code>docker run --rm -it ghcr.io/pulkitxm/orbweave --headless</code></td><td>P1</td></tr>
-<tr><td>Remote connect</td><td>The CLI and MCP clients talk to a remote instance with the same tools</td><td><code>orbweave --remote https://host:port --token-file PATH</code></td><td>P1</td></tr>
-<tr><td>Session transfer</td><td>An explicit, user-approved move of logins to a remote box, never automatic</td><td><code>storage_state_export</code> locally, <code>storage_state_import</code> remotely</td><td>P1</td></tr>
-<tr><td>Remote live view and handoff</td><td>Streams a tab's frames over WebSocket and forwards a person's clicks and keys, so CAPTCHA and 2FA handoff work on servers</td><td>browser URL with a token</td><td>P2</td></tr>
-<tr><td>macOS headless in CI</td><td>Agent-only mode on macOS runners that have a logged-in GUI session</td><td><code>orbweave serve --agents-only</code></td><td>P2</td></tr>
+<tr><td><code>history_search</code></td><td>Find pages visited before by words in their title or URL, ranked by match, frequency and recency</td><td><code>limit? = 20</code>, <code>query?</code>, <code>since?</code>, <code>space?</code></td><td><code>history search [query]</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>history_clear</code></td><td>Remove visits from history, everything or only a time span, Space or page</td><td><code>since?</code>, <code>space?</code>, <code>url?</code></td><td><code>history clear</code></td><td>Sensitive</td><td>full</td></tr>
+<tr><td><code>reading_list</code></td><td>List pages saved to read later</td><td><code>limit? = 50</code>, <code>query?</code>, <code>space?</code>, <code>unread? = false</code></td><td><code>reading list [query]</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>reading_add</code></td><td>Save a page to read later; saving it again moves it to the top as unread</td><td><code>space?</code>, <code>title?</code>, <code>url?</code></td><td><code>reading add [url]</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>reading_mark</code></td><td>Mark a page in the reading list as read or unread</td><td><code>item</code>, <code>state?: read|unread = read</code></td><td><code>reading mark &lt;item&gt;</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>reading_remove</code></td><td>Take a page out of the reading list</td><td><code>item</code></td><td><code>reading remove &lt;item&gt;</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>reading_show</code></td><td>Open the reading list in the library page</td><td>none</td><td><code>reading show</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>data_clear</code></td><td>Clear cookies, storage, cache or site permissions of a whole Space</td><td><code>space?</code>, <code>types?</code></td><td><code>data clear</code></td><td>Sensitive</td><td>full</td></tr>
+<tr><td><code>import_list</code></td><td>List the browsers and profiles on this computer that orbweave can import from</td><td>none</td><td><code>import list</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>backup_list</code></td><td>List the backup bundles on a target, newest first</td><td><code>allDevices? = false</code>, <code>target?</code></td><td><code>backup list</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>backup_run</code></td><td>Write an encrypted backup bundle to a target and prune old bundles there</td><td><code>exclude?</code>, <code>include?</code>, <code>password?</code>, <code>schedule?</code>, <code>space?</code>, <code>target?</code></td><td><code>backup run</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>backup_verify</code></td><td>Decrypt a bundle and check every entry against its manifest without restoring</td><td><code>bundle</code>, <code>password?</code>, <code>target?</code></td><td><code>backup verify &lt;bundle&gt;</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>backup_restore</code></td><td>Restore the whole browser or one Space from a bundle, after a pre-restore backup</td><td><code>bundle</code>, <code>asNew? = false</code>, <code>dryRun? = false</code>, <code>password?</code>, <code>replace? = false</code>, <code>space?</code>, <code>target?</code></td><td><code>backup restore &lt;bundle&gt;</code></td><td>Sensitive</td><td>full</td></tr>
+<tr><td><code>backup_prune</code></td><td>Delete old bundles on a target beyond the retention count</td><td><code>dryRun? = false</code>, <code>keep?</code>, <code>target?</code></td><td><code>backup prune</code></td><td>Sensitive</td><td>full</td></tr>
+<tr><td><code>backup_targets</code></td><td>List configured backup targets and the cloud folders found on this computer</td><td>none</td><td><code>backup targets</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>backup_target_add</code></td><td>Add a folder, cloud drive or private GitHub repository as a backup target</td><td><code>kind: local|folder|icloud|onedrive|dropbox|google-drive|box|github</code>, <code>default?</code>, <code>id?</code>, <code>path?</code>, <code>repo?</code></td><td><code>backup target add &lt;kind&gt; [path]</code></td><td>Sensitive</td><td>full</td></tr>
+<tr><td><code>backup_target_remove</code></td><td>Forget a backup target; bundles already there are left alone</td><td><code>id</code></td><td><code>backup target remove &lt;id&gt;</code></td><td>Sensitive</td><td>full</td></tr>
+<tr><td><code>backup_schedule_list</code></td><td>List backup schedules with their next run, last run and last error</td><td>none</td><td><code>backup schedule list</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>backup_schedule_set</code></td><td>Add or change a cron backup schedule and install it as an OS scheduler job</td><td><code>cron</code>, <code>id?</code>, <code>target?</code></td><td><code>backup schedule set &lt;cron&gt;</code></td><td>Sensitive</td><td>full</td></tr>
+<tr><td><code>backup_schedule_remove</code></td><td>Remove a backup schedule and its OS scheduler job</td><td><code>id</code></td><td><code>backup schedule remove &lt;id&gt;</code></td><td>Sensitive</td><td>full</td></tr>
+</tbody>
+</table>
+
+<h2 id="settings">Settings and updates</h2>
+<table>
+<thead><tr><th>Tool</th><th>What it does</th><th>Params</th><th>CLI</th><th>Class</th><th>Pack</th></tr></thead>
+<tbody>
+<tr><td><code>settings_get</code></td><td>Read one setting, a section of settings or all of them</td><td><code>key?</code></td><td><code>settings get [key]</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>settings_set</code></td><td>Change one setting by its dotted name</td><td><code>key</code>, <code>value</code></td><td><code>settings set &lt;key&gt; &lt;value&gt;</code></td><td>Sensitive</td><td>full</td></tr>
+<tr><td><code>settings_reset</code></td><td>Put one setting, a section or every setting back to its default</td><td><code>key?</code></td><td><code>settings reset [key]</code></td><td>Sensitive</td><td>full</td></tr>
+<tr><td><code>engines_list</code></td><td>List the search engines and their keywords</td><td><code>space?</code></td><td><code>engines list</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>boosts_list</code></td><td>List the per-site CSS and JavaScript tweaks</td><td>none</td><td><code>boosts list</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>update_status</code></td><td>Show the running version, the update channel and where the updater is</td><td>none</td><td><code>update status</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>update_check</code></td><td>Ask the update server now whether a newer build exists and verify its signed manifest</td><td>none</td><td><code>update check</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>update_download</code></td><td>Download and verify the available build so it is ready to apply</td><td><code>wait? = false</code></td><td><code>update download</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>update_settings_get</code></td><td>Show the update channel and whether automatic updates are on</td><td>none</td><td><code>update settings get</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>update_settings_set</code></td><td>Switch the release channel or turn automatic updates on or off</td><td><code>automatic?</code>, <code>channel?: stable|beta|nightly</code></td><td><code>update settings set</code></td><td>Manage</td><td>full</td></tr>
 </tbody>
 </table>
 <ul>
-<li>WKWebView needs a window server, so macOS "headless" still needs a logged-in GUI session. Linux runs on a virtual display.</li>
-<li>Container, CI and remote setups are covered in <a href="/docs/agents/headless/">headless and CI</a>.</li>
+<li><code>settings_set</code> and <code>settings_reset</code> need approval, and an agent can never change the <code>agents</code>, <code>backup</code>, <code>page</code> or <code>env</code> settings.</li>
 </ul>
 
-<h2 id="escape-hatches">W. Escape hatches and developer tools</h2>
+<h2 id="escape-hatches">JavaScript and developer tools</h2>
 <table>
-<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<thead><tr><th>Tool</th><th>What it does</th><th>Params</th><th>CLI</th><th>Class</th><th>Pack</th></tr></thead>
 <tbody>
-<tr><td><code>evaluate</code></td><td><code>js</code> (expression or function body), <code>args</code> (JSON; refs like <code>"@e12"</code> arrive as elements), <code>world</code> (<code>isolated</code>, or <code>page</code> with a grant), <code>await</code> (true), <code>maxBytes</code> (4 KB)</td><td>JSON result (truncated with a notice), or an error with stack</td><td><code>orbweave evaluate "document.title"</code></td><td>P0</td></tr>
-<tr><td><code>devtools_open</code></td><td><code>tab</code></td><td>Opens the native inspector for a person</td><td><code>orbweave devtools open t7</code></td><td>P1</td></tr>
-<tr><td><code>init_script</code></td><td><code>js</code>, <code>scope</code> (<code>tab</code>, <code>space</code>, <code>agent</code>), <code>world</code></td><td>Id (runs at every document start)</td><td><code>orbweave init script --js @setup.js</code></td><td>P2</td></tr>
-<tr><td><code>perf_metrics</code></td><td><code>tab</code></td><td>Navigation timing, LCP, CLS, INP, long tasks, JS heap where available, resource totals</td><td><code>orbweave perf metrics</code></td><td>P2</td></tr>
-<tr><td><code>a11y_audit</code></td><td><code>within?</code>, <code>rules?</code></td><td>Accessibility violations, compact: rule, impact, count, first 3 refs</td><td><code>orbweave a11y audit</code></td><td>P2</td></tr>
-<tr><td><code>find_in_page</code></td><td><code>text</code></td><td>Native find, match count, highlights</td><td><code>orbweave find in page "refund"</code></td><td>P2</td></tr>
+<tr><td><code>evaluate</code></td><td>Run JavaScript in the page's isolated agent world and return JSON</td><td><code>js</code>, <code>args?</code>, <code>await? = true</code>, <code>maxBytes? = 4096</code>, <code>world?: isolated|page = isolated</code></td><td><code>evaluate &lt;js&gt;</code></td><td>Interact</td><td>core</td></tr>
+<tr><td><code>init_script</code></td><td>Add a script that runs at the start of every document in a tab, Space or the agent's tabs</td><td><code>js</code>, <code>scope?: tab|space|agent = tab</code>, <code>world?: isolated|page = isolated</code></td><td><code>init script</code></td><td>Sensitive</td><td>dev</td></tr>
+<tr><td><code>a11y_audit</code></td><td>Check the page for common accessibility problems</td><td><code>rules?</code>, <code>within?</code></td><td><code>a11y audit</code></td><td>Read</td><td>dev</td></tr>
+<tr><td><code>perf_metrics</code></td><td>Read navigation timing, paints, LCP, CLS, long tasks, heap and resource totals</td><td>none</td><td><code>perf metrics</code></td><td>Read</td><td>dev</td></tr>
+<tr><td><code>devtools_open</code></td><td>Open the native web inspector on a tab for a person</td><td>none</td><td><code>devtools open [tab]</code></td><td>Manage</td><td>dev</td></tr>
+<tr><td><code>devtools_console</code></td><td>Open the web inspector's console on a tab</td><td>none</td><td><code>devtools console [tab]</code></td><td>Manage</td><td>full</td></tr>
 </tbody>
 </table>
 <ul>
-<li><code>evaluate</code> runs in the isolated world by default: it has full DOM access and the page cannot tamper with it. The page world is only needed to read page JavaScript state such as framework stores.</li>
-<li>Results are capped so an accidental dump does not flood the context.</li>
-<li><code>a11y_audit</code> runs an accessibility rule engine injected on demand.</li>
+<li><code>evaluate</code> runs in an isolated world by default. It sees the DOM but not the page's JavaScript variables. <code>world: page</code> is denied unless the user turned on the <code>page.page_world_eval</code> setting.</li>
 </ul>
 
-<h2 id="meta">X. Meta tools</h2>
+<h2 id="meta">Meta tools</h2>
 <table>
-<thead><tr><th>Tool</th><th>Params</th><th>Returns</th><th>CLI</th><th>Phase</th></tr></thead>
+<thead><tr><th>Tool</th><th>What it does</th><th>Params</th><th>CLI</th><th>Class</th><th>Pack</th></tr></thead>
 <tbody>
-<tr><td><code>capabilities</code></td><td><code>area?</code></td><td>What works on this OS and engine version, per tool and mode</td><td><code>orbweave capabilities</code></td><td>P0</td></tr>
-<tr><td><code>tools_enable</code></td><td><code>packs[]</code> (<code>forms</code>, <code>network</code>, <code>recording</code>, <code>macros</code>, <code>watchers</code>, <code>storage</code>, <code>dev</code>, <code>multiagent</code>, <code>vault</code>)</td><td>Enabled tools; the server announces that the tool list changed</td><td><code>orbweave tools enable --packs recording</code></td><td>P1</td></tr>
-<tr><td><code>help</code></td><td><code>tool?</code></td><td>One paragraph of usage with an example, for agents without the skill</td><td><code>orbweave help tab open</code></td><td>P1</td></tr>
-<tr><td><code>doctor</code></td><td>none (CLI only)</td><td>Engine versions, permissions, socket health, policy summary</td><td><code>orbweave doctor</code></td><td>P1</td></tr>
+<tr><td><code>tools_enable</code></td><td>Turn on extra MCP tool packs for this connection, such as forms, network or multiagent</td><td><code>packs: forms|network|recording|macros|watchers|storage|dev|multiagent|vault</code></td><td><code>tools enable</code></td><td>Read</td><td>core</td></tr>
+<tr><td><code>help</code></td><td>Explain a command, tool or group, or give the decision guide for choosing tools</td><td><code>topic?</code></td><td><code>help</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>capabilities</code></td><td>Describe this browser: version, engine, command groups, MCP packs, endpoints and error codes</td><td><code>area?</code></td><td><code>capabilities [area]</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>doctor</code></td><td>Check the browser's engine, socket, HTTP listener, token, policy and installed skills</td><td>none</td><td><code>doctor</code></td><td>Read</td><td>full</td></tr>
 </tbody>
 </table>
 <ul>
-<li>Call <code>capabilities</code> before relying on a platform-specific feature such as native input or network bodies. A tool that cannot work here returns <code>unsupported_on_platform</code> with the nearest alternative, never a silent half result.</li>
+<li><code>tools_enable</code> adds packs to an MCP session. The CLI always has every command.</li>
+<li>A tool that cannot work here returns <code>unsupported_on_platform</code> with an alternative when there is one.</li>
 </ul>
+
+<h2 id="remote">Remote and headless instances</h2>
+<p>There is no tool for this. An agent on another machine uses the same tools through a remote listener, which the user starts with <code>orbweave serve --listen</code>. See <a href="/docs/agents/headless/">headless and CI</a>.</p>
+
+<h2 id="user-only">Commands only the user can run</h2>
+<p>These 43 commands are Admin. MCP does not list them and an agent that calls one gets <code>denied_by_policy</code>. They work from the user's own terminal or in the app: <code>app_quit</code>, <code>boost_add</code>, <code>boost_off</code>, <code>boost_on</code>, <code>clipboard_copy</code>, <code>download_open</code>, <code>engine_add</code>, <code>engine_remove</code>, <code>engine_set</code>, <code>permission_respond</code>, <code>shortcuts_reset</code>, <code>shortcuts_set</code>, <code>shortcuts_unset</code>, <code>tab_copy_markdown</code>, <code>tab_copy_url</code>, <code>import_arc</code>, <code>import_brave</code>, <code>import_chrome</code>, <code>import_edge</code>, <code>import_firefox</code>, <code>import_safari</code>, <code>site_permissions_reset</code>, <code>space_access</code>, <code>update_apply</code>, <code>update_rollback</code>, <code>agents_pause</code>, <code>agents_resume</code>, <code>agents_stop</code>, <code>agents_take_over</code>, <code>agents_token_rotate</code>, <code>approval_respond</code>, <code>ask_respond</code>, <code>audit_show</code>, <code>handoff_done</code>, <code>skills_install</code>, <code>skills_uninstall</code>, <code>card_remove</code>, <code>card_reveal</code>, <code>card_save</code>, <code>vault_export</code>, <code>vault_import</code>, <code>vault_remove</code>, <code>vault_reveal</code>.</p>
 
 <h2 id="error-codes">Error codes</h2>
-<p>Every error has a stable code, a one-line reason and a hint that names the next tool to call. Agents should branch on the code, not the prose.</p>
+<p>Every error has a code, a one-line reason and a hint. Branch on the code, not on the text.</p>
 <table>
-<thead><tr><th>Code</th><th>Meaning</th><th>Hint example</th></tr></thead>
+<thead><tr><th>Code</th><th>Meaning</th><th>What to do</th></tr></thead>
 <tbody>
-<tr><td><code>not_found</code></td><td>The target matched nothing</td><td>The top 3 near matches with refs: <code>did you mean @e12 button "Sign in"</code></td></tr>
-<tr><td><code>ambiguous</code></td><td>The target matched several elements</td><td>The candidates with refs; add <code>&gt;&gt; nth=</code> or use a ref</td></tr>
-<tr><td><code>not_actionable</code></td><td>Hidden, disabled, covered, moving or not editable</td><td><code>covered by @e88 dialog "Cookies"; try dismiss_overlays</code></td></tr>
-<tr><td><code>stale_ref</code></td><td>The ref belongs to a previous document</td><td><code>page navigated; run snapshot or find</code></td></tr>
-<tr><td><code>timeout</code></td><td>The condition was not met in time</td><td>What was last observed: <code>still loading 3 requests</code></td></tr>
-<tr><td><code>dialog_open</code></td><td>A JavaScript dialog blocks the page</td><td><code>dialog_handle accept or dismiss</code></td></tr>
-<tr><td><code>captcha</code></td><td>A CAPTCHA was detected</td><td><code>handoff reason=captcha</code></td></tr>
-<tr><td><code>needs_human</code></td><td>2FA push, SMS code or a consent step</td><td><code>handoff</code></td></tr>
-<tr><td><code>approval_required</code></td><td>A sensitive action is held for the user</td><td><code>approval_wait id=a7</code></td></tr>
-<tr><td><code>denied_by_policy</code></td><td>Access level, domain list or a missing grant</td><td>Which rule applied; the user can change it</td></tr>
-<tr><td><code>paused_by_user</code></td><td>The user took over the tab</td><td><code>wait_resume</code></td></tr>
-<tr><td><code>killed_by_user</code></td><td>The kill switch is active</td><td>Stop</td></tr>
-<tr><td><code>lease_conflict</code></td><td>Another agent holds the tab</td><td><code>tab_clone</code> or wait</td></tr>
-<tr><td><code>unsupported_on_platform</code></td><td>The engine cannot do this here</td><td>The nearest alternative, for example <code>network bodies on macOS: fetch/xhr only; enable network_capture</code></td></tr>
-<tr><td><code>resource_limit</code></td><td>Too many tabs or low memory</td><td>Close or sleep tabs</td></tr>
-<tr><td><code>navigation_failed</code></td><td>DNS, TLS or HTTP error</td><td>The status and error text</td></tr>
+<tr><td><code>not_found</code></td><td>The target, tab, Space or file does not exist</td><td><code>find</code> or <code>snapshot</code></td></tr>
+<tr><td><code>ambiguous</code></td><td>The target matched several elements, listed with refs</td><td>Use a ref or add <code>&gt;&gt; nth=</code></td></tr>
+<tr><td><code>not_actionable</code></td><td>Hidden, disabled, covered or not editable</td><td>Follow the hint, for example <code>dismiss_overlays</code></td></tr>
+<tr><td><code>stale_ref</code></td><td>The page changed and the ref is gone</td><td><code>snapshot</code> or <code>find</code></td></tr>
+<tr><td><code>timeout</code></td><td>The condition was not met in time</td><td><code>snapshot</code>, then try again with a longer timeout</td></tr>
+<tr><td><code>dialog_open</code></td><td>A JavaScript dialog blocks the page</td><td><code>dialog_handle</code></td></tr>
+<tr><td><code>captcha</code></td><td>A CAPTCHA was detected</td><td><code>handoff</code></td></tr>
+<tr><td><code>needs_human</code></td><td>Only the user can do this step</td><td><code>handoff</code> or <code>ask_human</code></td></tr>
+<tr><td><code>approval_required</code></td><td>The call waits for the user</td><td><code>approval_wait</code>, then the same call again</td></tr>
+<tr><td><code>denied_by_policy</code></td><td>Access level, a user setting or the user said no</td><td>Tell the user. Do not work around it</td></tr>
+<tr><td><code>paused_by_user</code></td><td>The user paused you or took over the tab</td><td><code>wait_resume</code></td></tr>
+<tr><td><code>killed_by_user</code></td><td>The user stopped agents</td><td>Stop</td></tr>
+<tr><td><code>lease_conflict</code></td><td>Another agent has the tab</td><td><code>tab_clone</code> or wait</td></tr>
+<tr><td><code>unsupported_on_platform</code></td><td>The engine cannot do this here</td><td>Use the alternative in the hint</td></tr>
+<tr><td><code>resource_limit</code></td><td>A file or a split view is over its limit</td><td>Use less</td></tr>
+<tr><td><code>navigation_failed</code></td><td>The page could not be loaded</td><td>Check the address</td></tr>
 </tbody>
 </table>
-<p>On MCP, these are tool execution errors with <code>isError: true</code>, so the model can read the hint and recover. On the CLI they map to exit codes, listed in the <a href="/docs/agents/cli/">CLI guide</a>.</p>
+<p>On MCP these come back as tool results with <code>isError: true</code>. On the CLI they map to exit codes, listed in the <a href="/docs/agents/cli/">CLI guide</a>, and on HTTP to status codes.</p>
 
 <h2 id="related">Related</h2>
 <div class="cards">

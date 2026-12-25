@@ -226,6 +226,7 @@ fn keep_saved(mut reset: Settings, saved: &Settings, key: &str) -> Settings {
     }
     if !key.starts_with("page.") {
         reset.page.vault = saved.page.vault.clone();
+        reset.page.passkeys = saved.page.passkeys.clone();
         reset.page.profiles = saved.page.profiles.clone();
         reset.page.cards = saved.page.cards.clone();
     }
@@ -435,6 +436,7 @@ mod tests {
     fn a_wide_reset_keeps_what_the_user_saved() {
         let mut settings = Settings::default();
         settings.page.vault.push(orbweave_core::settings_page::VaultEntry { id: "acme".into(), ..Default::default() });
+        settings.page.passkeys.push(orbweave_core::PasskeyEntry { id: "pk1".into(), ..Default::default() });
         settings.page.profiles.insert("home".into(), Default::default());
         settings.page.cards.push(orbweave_core::settings_page::CardEntry { id: "blue".into(), ..Default::default() });
         settings.boosts = serde_json::from_value(json!([{ "id": "x1", "name": "Quiet", "domain": "a.test", "enabled": true }])).unwrap();
@@ -443,6 +445,7 @@ mod tests {
         for key in ["", "page", "backup"] {
             let reset = reset_key(&settings, key).unwrap();
             assert_eq!(reset.page.vault, settings.page.vault, "{key:?}");
+            assert_eq!(reset.page.passkeys, settings.page.passkeys, "{key:?}");
             assert_eq!(reset.page.profiles, settings.page.profiles, "{key:?}");
             assert_eq!(reset.page.cards, settings.page.cards, "{key:?}");
             assert_eq!(reset.boosts, settings.boosts, "{key:?}");

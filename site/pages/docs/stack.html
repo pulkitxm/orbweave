@@ -3,14 +3,12 @@ description: The orbweave stack and the reasons behind it: Rust, the OS web engi
 ---
 <p>orbweave is a Rust browser on the web engine your operating system already ships: WebKit on macOS and Linux, WebView2 on Windows. Almost everything above the engine is written in the project, and the few things that should never be home-made (cryptography, codecs, the engine itself) come from the OS. This page explains each choice and the trade-offs that come with it.</p>
 
-<div class="callout"><p>orbweave is in development. The stack below is the design the code is being written against, not a description of a shipped product.</p></div>
-
 <h2>The layers at a glance</h2>
 <table>
 <thead><tr><th>Layer</th><th>What it is</th><th>Who writes it</th></tr></thead>
 <tbody>
-<tr><td>Interfaces</td><td>Arc-style chrome in HTML, CSS and JS; CLI; MCP server; HTTP API and event stream; generated skills</td><td>orbweave</td></tr>
-<tr><td>Core</td><td>Command registry, Spaces and tab lifecycle, agent engine, HTTP, WebSocket and MCP, backup format and schedules</td><td>orbweave, in Rust</td></tr>
+<tr><td>Interfaces</td><td>Arc-style chrome in HTML, CSS and JS; CLI, MCP server, HTTP API and event stream, generated skills</td><td>orbweave</td></tr>
+<tr><td>Core</td><td>Command registry, Spaces and tab lifecycle, agent engine, HTTP, WebSocket and MCP, backups, updater</td><td>orbweave, in Rust</td></tr>
 <tr><td>Platform layer</td><td>Windows, menus, web views, data stores, snapshots, cookies, native input</td><td>orbweave, on raw OS APIs</td></tr>
 <tr><td>From the OS</td><td>Web engine, crypto and randomness, keychain, compression, video encoding</td><td>Apple, Microsoft, the Linux desktop stack</td></tr>
 </tbody>
@@ -18,9 +16,9 @@ description: The orbweave stack and the reasons behind it: Rust, the OS web engi
 
 <h2>Why Rust</h2>
 <ul>
-<li><strong>Small, fast native binaries.</strong> A browser shell should start in milliseconds and cost almost nothing at idle. Rust gives a native executable with no runtime or garbage collector, and a release profile tuned for size (see <a href="/docs/performance/">performance</a>).</li>
-<li><strong>Memory safety at the boundaries.</strong> The core parses untrusted input all day: HTTP requests, JSON-RPC, CLI arguments, backup files, cookies exported from engines. Doing that in a memory-safe language removes a whole class of bugs.</li>
-<li><strong>Thin, direct OS bindings.</strong> The objc2 family, the <code>windows</code> crate and the GTK <code>-sys</code> crates expose the native APIs one to one, so the platform layer can call exactly what each OS documents.</li>
+<li><strong>Small native binaries.</strong> Rust gives a native executable with no runtime or garbage collector, and a release profile with link-time optimization (see <a href="/docs/performance/">performance</a>).</li>
+<li><strong>Memory safety at the boundaries.</strong> The core parses untrusted input all day: HTTP requests, JSON-RPC, CLI arguments, backup files. A memory-safe language removes a whole class of bugs there.</li>
+<li><strong>Thin, direct OS bindings.</strong> The objc2 family and the <code>windows</code> crate expose the native APIs one to one. On Linux orbweave declares the functions it calls itself.</li>
 <li><strong>One codebase, three OSes.</strong> The same core, registry and agent engine run everywhere; only <code>orbweave-platform</code> and parts of <code>orbweave-sys</code> differ per OS.</li>
 </ul>
 
@@ -28,48 +26,44 @@ description: The orbweave stack and the reasons behind it: Rust, the OS web engi
 <p>orbweave renders pages with WKWebView on macOS, WebView2 on Windows and WebKitGTK 6.0 on Linux. It does not download or ship its own engine.</p>
 <h3>What you gain</h3>
 <ul>
-<li><strong>Size.</strong> Chromium-based browsers ship engines measured in hundreds of megabytes. orbweave's v1 target is a 6 MB stripped macOS binary, with CI failing above 10 MB. These are targets, published on the <a href="/benchmarks/">benchmark plan</a>.</li>
-<li><strong>Memory and battery.</strong> The system engine is shared with the OS and tuned by the OS vendor for its hardware. On macOS, WebKit is the engine Apple optimises for Apple silicon battery life.</li>
+<li><strong>Size.</strong> Chromium-based browsers ship engines measured in hundreds of megabytes. orbweave's target is a 6 MB macOS binary, and CI fails above 10 MB. See <a href="/benchmarks/">benchmarks</a>.</li>
+<li><strong>Memory and battery.</strong> The system engine is shared with other apps and tuned by the OS vendor for its hardware.</li>
 <li><strong>Security updates from the OS.</strong> Engine fixes arrive through macOS updates, the WebView2 Evergreen runtime and your distribution's WebKitGTK packages. orbweave does not have to ship a new release every time the engine gets a security patch.</li>
-<li><strong>No rebase treadmill.</strong> Browsers that fork an engine spend constant effort rebasing on upstream. Using the engine as a library avoids that.</li>
 </ul>
 <h3>What you give up</h3>
 <ul>
 <li><strong>Engine differences.</strong> macOS and Linux use WebKit; Windows uses Chromium through WebView2. A site that behaves differently in Safari will behave differently in orbweave on macOS. A few sites block or degrade non-Chromium engines.</li>
-<li><strong>No Chrome extensions.</strong> WebKit cannot run Chrome extensions. WebView2 can load some, but that would only work on one OS, so extensions are out of scope for now.</li>
-<li><strong>No DevTools Protocol on macOS and Linux.</strong> Automation has to be built in the page (an isolated script world) rather than over CDP. On Windows, WebView2 exposes CDP in process, with no debugging port.</li>
-<li><strong>Uneven APIs.</strong> Each engine exposes a different set of features. Network bodies, for example, are fully observable on Windows and Linux but only for <code>fetch</code> and XHR on macOS. The <a href="/docs/platforms/">platforms</a> page lists the gaps.</li>
+<li><strong>No Chrome extensions.</strong> orbweave has no extension support on any OS.</li>
+<li><strong>No DevTools Protocol on macOS and Linux.</strong> Automation has to be built in the page (an isolated script world) rather than over CDP. On Windows, orbweave uses it inside its own process, with no debugging port.</li>
+<li><strong>Uneven APIs.</strong> Each engine exposes a different set of features, so a few orbweave features are missing on one OS or another. The <a href="/docs/platforms/">platforms</a> page lists the gaps.</li>
 </ul>
-<p>Engines that were considered and rejected for now: Servo and Ladybird are not ready to be a daily engine as of late 2026, and embedding Gecko is heavy.</p>
-
 <h2>Our own platform layer instead of wry and tao</h2>
-<p>The usual way to put a system web view in a Rust app is <a href="https://github.com/tauri-apps/wry">wry</a> (web views) and tao (windows and the event loop). They are excellent for app shells. A browser that runs agents in background tabs needs things they do not expose, so orbweave talks to the OS directly. The concrete reasons, checked against their source as of the wry and tao releases in late 2026:</p>
+<p>The usual way to put a system web view in a Rust app is <a href="https://github.com/tauri-apps/wry">wry</a> (web views) and tao (windows and the event loop). They are good for app shells. A browser with agents in background tabs needs more control, so orbweave talks to the OS directly:</p>
 <ul>
-<li><strong>Background throttling control.</strong> wry's background throttling switch is supported only on macOS. On Windows a hidden web view gets the normal hidden-page throttling, and Linux has no switch at all. Keeping agent tabs at full speed needs per-OS host windows (an off-screen host with occlusion detection off on macOS, an off-screen non-activating host with <code>IsVisible</code> kept true on Windows), which means owning window creation.</li>
-<li><strong>Cookie domain fidelity.</strong> wry passes cookies through a cookie type whose domain accessor strips the leading dot. Restoring a <code>.github.com</code> cookie gives back a host-only <code>github.com</code> cookie, which breaks logins that span subdomains, and partitioned cookies are not represented. Backups and session forks need the native cookie objects (<code>NSHTTPCookie</code>, <code>ICoreWebView2Cookie</code>, libsoup cookies).</li>
-<li><strong>Windows accelerator keys.</strong> While a page has focus, keystrokes go to WebView2's own windows, so a Win32 accelerator table never sees Ctrl+T, Ctrl+L or Ctrl+W. orbweave matches its keymap in WebView2's <code>AcceleratorKeyPressed</code> event and turns off the built-in browser shortcuts, which wry does not wire up.</li>
-<li><strong>No nested run loops.</strong> wry implements some blocking calls (cookies, Windows controller creation) by pumping the run loop while it waits. Re-entering from agent requests in that state can deadlock or panic. orbweave's platform layer never blocks the main thread; every engine call is asynchronous with its own timeout.</li>
+<li><strong>Background tabs.</strong> Engines slow down pages they consider hidden. Keeping agent tabs at full speed needs special hosts on each OS, which means owning window creation.</li>
+<li><strong>Cookies.</strong> Backups need every cookie with its exact domain, so orbweave uses each engine's own cookie objects.</li>
+<li><strong>Keys on Windows.</strong> While a page has focus, keys go to WebView2 and not to the app. orbweave matches its shortcuts in WebView2's <code>AcceleratorKeyPressed</code> event and turns off the built-in ones.</li>
+<li><strong>No nested run loops.</strong> Engine calls answer through callbacks. The main thread does not pump events while it waits.</li>
 </ul>
-<p>Other gaps pointed the same way: JS dialogs (<code>alert</code>, <code>confirm</code>, <code>prompt</code>) are silently dropped on macOS through wry, there are no download progress events, promises are not awaited by its script evaluation, and its Linux child web views are X11-only. Each is fixable, but together they add up to writing the layer.</p>
 
 <h2>Chrome UI in plain HTML, CSS and JS</h2>
-<p>The sidebar, command bar, peek, find bar and prompts are one web view per window running plain HTML, CSS and JavaScript, embedded in the binary. There is no UI framework and no build step.</p>
+<p>The sidebar, command bar, peek, find bar and prompts are one web view per window running plain HTML, CSS and JavaScript, embedded in the binary. The Settings page, the library and the start page work the same way. There is no UI framework and no build step.</p>
 <ul>
-<li><strong>The engine is already there.</strong> A browser has a fast HTML renderer by definition, so drawing the chrome with it costs no extra toolkit.</li>
+<li><strong>The engine is already there.</strong> A browser has an HTML renderer by definition, so drawing the chrome with it costs no extra toolkit.</li>
 <li><strong>Same look on every OS.</strong> One chrome codebase gives the same Arc-style sidebar on macOS, Windows and Linux.</li>
-<li><strong>No framework weight.</strong> The chrome only renders state it receives and sends commands back (see the <a href="/docs/architecture/#chrome-ui-protocol">chrome UI protocol</a>). That is a few views and a message loop, which plain DOM code handles without a virtual DOM or bundler.</li>
-<li><strong>It cannot drift from agents.</strong> The chrome invokes registry commands, the same ones the CLI and MCP use, so the UI cannot do anything an agent cannot.</li>
+<li><strong>No framework weight.</strong> The chrome only renders state it receives and sends commands back (see the <a href="/docs/architecture/#chrome-ui-protocol">chrome UI protocol</a>). Plain DOM code is enough for that.</li>
+<li><strong>It cannot drift from agents.</strong> The chrome invokes registry commands, the same ones the CLI and MCP use.</li>
 </ul>
-<p>Native pieces stay native where users expect them: the macOS menu bar, traffic lights, Windows caption buttons with Snap Layouts, and OS file dialogs.</p>
+<p>Native pieces stay native: the window frame, menus and OS file dialogs.</p>
 
 <h2>Written in the project</h2>
 <p>The protocol stack is small and specific, so it is written here instead of pulled from large general-purpose libraries:</p>
 <ul>
 <li><strong>HTTP/1.1 server and client</strong> on <code>std::net</code>, with SSE and WebSocket (RFC 6455).</li>
-<li><strong>MCP server</strong>, dual era, with stdio through the <code>orbweave mcp</code> bridge and Streamable HTTP at <code>/mcp</code>.</li>
+<li><strong>MCP server</strong> with stdio through the <code>orbweave mcp</code> bridge and Streamable HTTP at <code>/mcp</code>.</li>
 <li><strong>CLI parser</strong>, help and shell completions, all generated from the command registry.</li>
 <li><strong>IPC</strong> over a Unix socket or named pipe, and endpoint discovery.</li>
-<li><strong>Backup format</strong>, cron parser, history store and fuzzy matching.</li>
+<li><strong>Backup format</strong>, cron parser, history store, fuzzy matching and the updater.</li>
 <li><strong>Agent engine</strong> (<code>agent.js</code>) for snapshots, refs, actions, waits and extraction.</li>
 </ul>
 <p>The full list, and the allowlist of crates that are used, is on the <a href="/docs/dependencies/">dependency policy</a> page.</p>
@@ -83,13 +77,13 @@ description: The orbweave stack and the reasons behind it: Rust, the OS web engi
 <tbody>
 <tr><td>Web engine</td><td>WKWebView, <code>WKWebsiteDataStore</code> per Space, <code>WKContentWorld</code> for the agent world, <code>WKURLSchemeHandler</code> for the chrome</td></tr>
 <tr><td>App, windows, menus</td><td>AppKit (<code>NSApplication</code>, <code>NSWindow</code>, <code>NSMenu</code>), main queue through libdispatch</td></tr>
-<tr><td>Randomness</td><td><code>SecRandomCopyBytes</code>, <code>CCRandomGenerateBytes</code></td></tr>
+<tr><td>Randomness</td><td><code>CCRandomGenerateBytes</code></td></tr>
 <tr><td>Hashing</td><td>CommonCrypto (<code>CC_SHA256</code>, <code>CCHmac</code>)</td></tr>
-<tr><td>Encrypted bundles</td><td>Apple Encrypted Archive (<code>AEAContext</code>, libAppleArchive)</td></tr>
-<tr><td>Secrets</td><td>Keychain (<code>SecItemAdd</code>, <code>SecItemCopyMatching</code>)</td></tr>
-<tr><td>Compression</td><td>Compression framework (LZFSE and others), system zlib for gzip</td></tr>
+<tr><td>Encrypted bundles</td><td>Apple Encrypted Archive (libAppleArchive)</td></tr>
+<tr><td>Secrets</td><td>Keychain (Security framework)</td></tr>
+<tr><td>Compression</td><td>Compression framework (deflate)</td></tr>
 <tr><td>Video</td><td>AVFoundation (<code>AVAssetWriter</code>, H.264), frames from WebKit snapshots</td></tr>
-<tr><td>Default browser</td><td><code>NSWorkspace setDefaultApplicationAtURL:toOpenURLsWithScheme:</code></td></tr>
+<tr><td>Update checks</td><td><code>SecKeyVerifySignature</code> and code signature checks</td></tr>
 </tbody>
 </table>
 
@@ -98,13 +92,14 @@ description: The orbweave stack and the reasons behind it: Rust, the OS web engi
 <thead><tr><th>Need</th><th>API</th></tr></thead>
 <tbody>
 <tr><td>Web engine</td><td>WebView2 (one environment, one profile per Space), <code>CallDevToolsProtocolMethod</code> in process</td></tr>
-<tr><td>App, windows</td><td>Win32 message loop, custom title bar, per-monitor DPI</td></tr>
+<tr><td>App, windows</td><td>Win32</td></tr>
 <tr><td>Randomness</td><td><code>BCryptGenRandom</code></td></tr>
 <tr><td>Hashing and encryption</td><td>CNG: SHA-256, HMAC, AES-256-GCM, PBKDF2</td></tr>
-<tr><td>Secrets</td><td>Credential Manager (<code>CredWriteW</code>), DPAPI</td></tr>
-<tr><td>Compression</td><td>Compression API (<code>cabinet.dll</code>)</td></tr>
-<tr><td>Video</td><td>Windows.Graphics.Capture and Media Foundation (<code>IMFSinkWriter</code>, H.264 in MP4)</td></tr>
-<tr><td>Images</td><td>WIC for PNG and JPEG encoding</td></tr>
+<tr><td>Secrets</td><td>Credential Manager (<code>CredWriteW</code>)</td></tr>
+<tr><td>Compression</td><td>Compression API (<code>cabinet.dll</code>, XPRESS with Huffman)</td></tr>
+<tr><td>HTTPS client</td><td>WinHTTP</td></tr>
+<tr><td>Update checks</td><td>CNG and WinTrust</td></tr>
+<tr><td>Video, image encoding</td><td class="part">Not built yet</td></tr>
 </tbody>
 </table>
 
@@ -112,25 +107,27 @@ description: The orbweave stack and the reasons behind it: Rust, the OS web engi
 <table>
 <thead><tr><th>Need</th><th>API</th></tr></thead>
 <tbody>
-<tr><td>Web engine</td><td>WebKitGTK 6.0 (<code>WebKitNetworkSession</code> per Space, script worlds)</td></tr>
+<tr><td>Web engine</td><td>WebKitGTK 6.0, loaded when the browser starts (<code>WebKitNetworkSession</code> per Space, script worlds)</td></tr>
 <tr><td>App, windows</td><td>GTK 4 and GLib main loop</td></tr>
 <tr><td>Randomness</td><td><code>getrandom(2)</code></td></tr>
 <tr><td>Hashing</td><td>GLib <code>GChecksum</code> and <code>GHmac</code></td></tr>
-<tr><td>Encryption</td><td>libgcrypt AES-256-GCM (the library WebKitGTK links), with kernel <code>AF_ALG</code> as a fallback</td></tr>
-<tr><td>Secrets</td><td>Secret Service over D-Bus; the secret portal under Flatpak</td></tr>
-<tr><td>Compression</td><td>GIO <code>GZlibCompressor</code></td></tr>
-<tr><td>Video</td><td>GStreamer (already required by WebKitGTK), loaded at runtime</td></tr>
+<tr><td>Encryption</td><td>AES-256-GCM from libgcrypt</td></tr>
+<tr><td>Secrets</td><td>Secret Service through libsecret</td></tr>
+<tr><td>Compression</td><td>zlib</td></tr>
+<tr><td>Video</td><td>GStreamer, loaded when a recording starts</td></tr>
+<tr><td>HTTPS client</td><td>libsoup 3</td></tr>
+<tr><td>Update checks</td><td>libgcrypt, or OpenSSL when it is missing</td></tr>
 </tbody>
 </table>
 
 <h2>What is deliberately not built in-house</h2>
 <ul>
 <li><strong>The web engine.</strong> No fork, no patches. orbweave works with what each OS ships.</li>
-<li><strong>Cryptographic algorithms.</strong> Always OS calls, with known-answer self-tests where a library is loaded at runtime.</li>
-<li><strong>Codecs and compressors.</strong> H.264 encoders and compression come from the OS.</li>
+<li><strong>Cryptographic algorithms.</strong> Always OS calls.</li>
+<li><strong>Codecs and compressors.</strong> Video encoders and compression come from the OS.</li>
 <li><strong>Secret storage.</strong> The OS keychain owns secrets and their access control.</li>
 <li><strong>JSON serialization.</strong> serde and serde_json, the one general-purpose dependency.</li>
-<li><strong>OS bindings.</strong> objc2, <code>windows</code>, <code>webview2-com</code> and the GTK <code>-sys</code> crates are generated declarations of OS functions, not logic.</li>
+<li><strong>OS bindings.</strong> objc2, <code>windows</code> and <code>webview2-com</code> are generated declarations of OS functions, not logic.</li>
 <li><strong>TLS and HTTP/2 for the local API.</strong> The API listens on loopback only. For remote access, use an SSH tunnel, a tailnet or a TLS-terminating proxy rather than a home-made TLS stack.</li>
 <li><strong>An AI model.</strong> orbweave ships no assistant. You bring your own agent.</li>
 </ul>

@@ -1,0 +1,47 @@
+title: Start page
+description: What the orbweave start page shows, when it appears, how to replace it with your own page, and how agents reach the same lists.
+status: building
+---
+<p>The start page is what you see in a tab that has nowhere to go yet. It has a search field and three short lists. It is built in and loads nothing from the network.</p>
+
+<h2>What it shows</h2>
+<ul>
+<li><strong>Search or enter address.</strong> Type an address or a search and press <kbd>Enter</kbd>. It opens in the same tab. Search keywords such as <code>gh tokio</code> work here too.</li>
+<li><strong>Favorites.</strong> The same favorites as in the sidebar.</li>
+<li><strong>Reading list.</strong> Up to eight unread pages from this Space. Opening one marks it as read. See <a href="/docs/reader/">Reader view and reading list</a>.</li>
+<li><strong>Recently closed.</strong> Up to eight tabs from this Space's archive. Click one to bring the tab back.</li>
+</ul>
+<p>A list with nothing in it is hidden, so on the first launch you see only the search field.</p>
+
+<h2>When it opens</h2>
+<ul>
+<li>When orbweave starts and there is no tab to restore.</li>
+<li>In a new window, <kbd>Cmd+N</kbd> (<kbd>Ctrl+N</kbd> on Windows and Linux).</li>
+<li>In a <a href="/docs/split-view/#quick-windows">quick window</a> opened without an address.</li>
+<li>In the new pane when you add one to a <a href="/docs/split-view/">split</a>.</li>
+</ul>
+<p><kbd>Cmd+T</kbd> (<kbd>Ctrl+T</kbd>) does not open it. That opens the <a href="/docs/command-bar/">command bar</a>. To open the start page yourself, go to <code>orbweave://start</code>.</p>
+
+<h2>Use your own page instead</h2>
+<p>In Settings, General, put an address in <strong>New tab page</strong>. Leave it empty to get the start page back. From a terminal:</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave settings set general.new_tab_url https://example.com/
+$ orbweave settings reset general.new_tab_url</code></pre>
+
+<h2>For agents</h2>
+<p>The page is for people. Agents get the same lists as tools:</p>
+<table>
+<thead><tr><th>List</th><th>CLI</th><th>MCP tool</th></tr></thead>
+<tbody>
+<tr><td>Favorites</td><td><code>orbweave favorites list</code></td><td><code>favorites_list</code></td></tr>
+<tr><td>Reading list</td><td><code>orbweave reading list --unread</code></td><td><code>reading_list</code></td></tr>
+<tr><td>Recently closed</td><td><code>orbweave archive search --limit 8</code></td><td><code>archive_search</code></td></tr>
+</tbody>
+</table>
+<p>An agent can change these settings with <code>settings_set</code>, after you approve.</p>
+
+<h2>Related</h2>
+<div class="cards">
+<a class="card" href="/docs/command-bar/"><b>Command bar</b><span>Find tabs, history and commands.</span></a>
+<a class="card" href="/docs/reader/"><b>Reader view and reading list</b><span>Save pages and read them without clutter.</span></a>
+<a class="card" href="/docs/tab-lifecycle/"><b>Tab lifecycle</b><span>How closed tabs reach the archive.</span></a>
+</div>

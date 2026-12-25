@@ -1,0 +1,57 @@
+title: Task manager
+description: The orbweave task manager lists every open tab with its state, memory and CPU where the OS reports them, and can put tabs to sleep or close them.
+status: building
+---
+<p>The task manager is a page that shows which tabs are awake. Use it to find what is using memory and to put it to sleep.</p>
+
+<h2>Open it</h2>
+<p>Type <code>task manager</code> in the <a href="/docs/command-bar/">command bar</a>, or go to <code>orbweave://tasks</code>. It has no default shortcut, but you can <a href="/docs/shortcuts/#customise-shortcuts">give it one</a>. From a terminal:</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave tasks show</code></pre>
+
+<h2>What it lists</h2>
+<p>Every open tab in every Space has a row. That includes tabs that belong to agents, marked with the agent's name.</p>
+<table>
+<thead><tr><th>Column</th><th>What it says</th></tr></thead>
+<tbody>
+<tr><td>Tab</td><td>Title and site</td></tr>
+<tr><td>Space</td><td>The Space the tab is in</td></tr>
+<tr><td>State</td><td><strong>Awake</strong> or <strong>Asleep</strong></td></tr>
+<tr><td>Memory</td><td>Memory of the process behind the page</td></tr>
+<tr><td>CPU</td><td>How busy that process is right now</td></tr>
+</tbody>
+</table>
+<p>Click a column heading to sort, and again to turn the order around. A line above the table counts the tabs and how many are awake. The page refreshes every two seconds while you can see it.</p>
+
+<h2>Sleep or close a tab</h2>
+<ul>
+<li><strong>Sleep</strong> frees the page and keeps the tab. The <a href="/docs/tab-lifecycle/#tabs-that-never-sleep">tabs that never sleep</a> refuse, and the page says why.</li>
+<li><strong>Close</strong> does what closing in the sidebar does. A Today tab goes to the archive.</li>
+</ul>
+
+<h2>Memory and CPU on each OS</h2>
+<table>
+<thead><tr><th>OS</th><th>Memory and CPU</th></tr></thead>
+<tbody>
+<tr><td>macOS</td><td class="yes">Shown per page process. Pages of one site can share a process, and then both rows show the same numbers</td></tr>
+<tr><td>Windows</td><td class="no">Not measured. The two columns are hidden</td></tr>
+<tr><td>Linux</td><td class="no">Not measured. The two columns are hidden</td></tr>
+</tbody>
+</table>
+
+<h2>For agents</h2>
+<p><code>tasks_show</code> opens the page for you to look at. An agent that wants the facts itself uses these instead:</p>
+<table>
+<thead><tr><th>Do</th><th>CLI</th><th>MCP tool</th></tr></thead>
+<tbody>
+<tr><td>List tabs and their state</td><td><code>orbweave tabs list --json</code></td><td><code>tabs_list</code></td></tr>
+<tr><td>Read one tab's numbers</td><td><code>orbweave perf metrics --tab t7</code></td><td><code>perf_metrics</code></td></tr>
+<tr><td>Put a tab to sleep</td><td><code>orbweave tab sleep t4</code></td><td><code>tab_sleep</code></td></tr>
+</tbody>
+</table>
+<p>In <code>perf metrics</code>, <code>memory_bytes</code> and <code>cpu_ms</code> have values on macOS only.</p>
+
+<h2>Related</h2>
+<div class="cards">
+<a class="card" href="/docs/tab-lifecycle/"><b>Tab lifecycle</b><span>When tabs sleep on their own.</span></a>
+<a class="card" href="/docs/performance/"><b>Performance</b><span>Where a browser's cost really is.</span></a>
+</div>

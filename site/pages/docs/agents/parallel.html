@@ -1,129 +1,96 @@
 title: Parallel agent tabs
-description: Run many orbweave agent tabs at once: the parallel tool, batched run steps, concurrency and memory limits, isolation with shared or forked Spaces, scaling targets.
+description: Run many orbweave agent tabs at once: run for a sequence, parallel for many pages, map for lists, the limits, and shared, forked or ephemeral sessions.
 status: shipped
 ---
-<p>Agents spend most of their time waiting on round trips. Every tool call means the model rereads the conversation, so ten sequential calls cost far more than one call that does ten things. orbweave gives agents two batching tools, <code>run</code> for sequences and <code>parallel</code> for fan-out, and runs background tabs truly in parallel, each in the engine's own content process.</p>
-
-<div class="callout"><p>Parallel runs ship in the current early release. On macOS, five tabs at once took 1.06 times as long as one. Numbers marked as targets are v1 goals from the benchmark plan, not measurements.</p></div>
+<p>Each tool call costs an agent a round trip, so one call that does ten things is cheaper than ten calls. orbweave has three tools for that: <code>run</code> for a sequence, <code>parallel</code> for many pages and <code>map</code> for the items of a list.</p>
 
 <h2>run: a sequence in one call</h2>
-<p>Use <code>run</code> whenever the steps are known in advance: sign in, fill a multi-field form, "open menu, click item", export then wait for the download. Steps are the same tools with the same parameters, in a list.</p>
-<pre data-title="login.yaml"><code>- tool: fill
-  target: label:Email
-  value: ada@example.com
-- tool: vault_fill
-  target: label:Password
-  credential: acme
-- tool: click
-  target: role:button "Sign in"
-- tool: wait_for
-  url: "**/dashboard"
-- tool: find
-  query: Export
-  as: btn
-- tool: click
-  target: $btn</code></pre>
-<pre data-lang="sh" data-title="Terminal"><code>$ orbweave run login.yaml --tab t7
-1 ok fill label:Email
-2 ok vault_fill label:Password (filled)
-3 ok click role:button "Sign in"
-4 ok wait_for url **/dashboard 820ms
-5 ok find Export -&gt; @e31 button "Export"
-6 ok click @e31
-download d4 started "report.csv"</code></pre>
+<p>Use <code>run</code> when the steps are known in advance. A step is a tool name with the tool's own parameters.</p>
+<pre data-title="steps.json"><code>{
+  "steps": [
+    {"tool": "fill", "target": "label:Email", "value": "ada@example.com"},
+    {"tool": "find", "query": "Continue", "as": "btn"},
+    {"tool": "click", "target": "$btn"},
+    {"tool": "wait_for", "url": "**/welcome"}
+  ]
+}</code></pre>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave run --json-args @steps.json --tab t7</code></pre>
+<p>The answer has one line per step and the full result of the last one. You can also pass steps one by one with <code>--steps '{"tool":"click","target":"@e6"}'</code>.</p>
 <ul>
-  <li><strong>References.</strong> A step can name its result with <code>as</code>, and later steps use it as <code>$btn</code>.</li>
-  <li><strong>Light control flow.</strong> <code>if: "exists:&lt;target&gt;"</code> runs a step only when the target is present, and <code>optional: true</code> lets a step fail without stopping the batch. There are no loops; anything more complex is the agent's job.</li>
-  <li><strong>Stop on error</strong> is on by default; the response shows which step failed with its error code and hint.</li>
-  <li><strong>Return shape.</strong> <code>return</code> picks <code>last</code> (default), <code>each</code>, <code>none</code> or <code>final_snapshot</code>, so the agent pays only for what it reads.</li>
+  <li><strong>References.</strong> <code>as</code> names a result. Later steps use it as <code>$btn</code>, or <code>$btn.path</code> for one value in it.</li>
+  <li><strong>Conditions.</strong> <code>"if": "exists:&lt;target&gt;"</code> runs a step only when the target is there. <code>"optional": true</code> lets a step fail. There are no loops.</li>
+  <li><strong>Errors.</strong> The batch stops at the first error, unless you pass <code>--no-stop-on-error</code>.</li>
+  <li><strong>What comes back.</strong> <code>return</code> is <code>last</code> (default), <code>each</code>, <code>none</code> or <code>final_snapshot</code>.</li>
 </ul>
+<p>A batch has at most 100 steps. <code>run</code>, <code>parallel</code> and <code>map</code> cannot be steps themselves.</p>
 
 <h2>parallel: the same steps on many tabs</h2>
-<p><code>parallel</code> takes a list of URLs (it opens agent tabs) or existing tabs, a list of steps, and a concurrency. It returns one compact line per tab, in input order, with failures isolated so one bad page does not sink the batch. Tabs it opened are closed at the end unless you ask to keep them.</p>
+<p><code>parallel</code> opens a background tab for each URL, runs the steps in each and returns one line per tab, in input order. One bad page does not stop the others. The tabs are closed at the end unless you pass <code>--no-close</code>. On the command line, <code>--urls</code> takes a file with one address per line, and <code>--steps</code> takes a YAML or JSON file.</p>
 <pre data-title="extract.yaml"><code>- tool: extract
   fields:
-    title: css:h1@text
-    state: css:.State@text
-    reviewers: css:.reviewers a@text
-  as: pr</code></pre>
-<pre data-lang="sh" data-title="Terminal"><code>$ orbweave parallel --urls prs.txt --steps extract.yaml --concurrency 6
-t21 ok {"title": "Fix race in sync worker", "state": "Open", "reviewers": "mira"}
-t22 ok {"title": "Bump tokio to 1.48", "state": "Merged", "reviewers": "ada"}
-t23 ok {"title": "Docs: snapshot format", "state": "Open", "reviewers": ""}
-t24 error timeout "still loading 3 requests"</code></pre>
-<p>The same call over MCP:</p>
+    title: "css:h1@text"
+    state: "css:.State@text"</code></pre>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave parallel --urls pages.txt --steps extract.yaml --concurrency 8
+t14 ok {"record":{"state":"In stock","title":"Hub 7"},"tab":"t14"}
+t15 ok {"record":{"state":null,"title":"Hub 9"},"tab":"t15"}</code></pre>
+<p>A field that is not on the page is <code>null</code>. The same call over MCP:</p>
 <pre data-title="tools/call"><code>{
   "name": "parallel",
   "arguments": {
-    "urls": ["https://code.example.com/acme/app/pull/412", "https://code.example.com/acme/app/pull/411"],
-    "steps": [{ "tool": "extract", "fields": { "title": "css:h1@text", "state": "css:.State@text" }, "as": "pr" }],
-    "concurrency": 6,
-    "space": "work",
-    "collect": "last"
+    "urls": ["https://shop.example.com/hub-7", "https://shop.example.com/hub-9"],
+    "steps": [{"tool": "extract", "fields": {"title": "css:h1@text", "state": "css:.State@text"}}],
+    "concurrency": 8,
+    "space": "Work"
   }
 }</code></pre>
-<p>Results are deliberately tabular: no snapshots unless a step asks for one. For a dozen pages that is a few hundred tokens instead of a dozen snapshot round trips.</p>
+<p>To use tabs that are already open, pass <code>tabs</code> in place of <code>urls</code>. <code>collect: each</code> returns every step's output, not only the last.</p>
 
-<h2>Concurrency and resource limits</h2>
+<h2>map: the same steps for each item</h2>
+<p><code>map</code> runs steps once for every element a target matches in one tab. <code>$item</code> is the element.</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave map --list css:.result --steps '{"tool":"text","target":"$item"}' --limit 5</code></pre>
+
+<h2>Limits</h2>
 <table>
-  <thead><tr><th>Limit</th><th>Default</th><th>Notes</th></tr></thead>
+  <thead><tr><th>Limit</th><th>Default</th><th>Most</th></tr></thead>
   <tbody>
-    <tr><td><code>parallel</code> concurrency</td><td>4</td><td>Maximum 16 per call.</td></tr>
-    <tr><td>Concurrent calls per agent</td><td>32</td><td>Beyond that, calls fail fast with "too many concurrent calls".</td></tr>
-    <tr><td>Live agent tabs</td><td>8 on macOS, configurable</td><td>Each non-coalesced tab has its own content process; idle ones sleep.</td></tr>
-    <tr><td>Free memory floor</td><td>Engine decides</td><td>New tabs are refused with <code>resource_limit</code> and the current count, so the agent can close or sleep tabs.</td></tr>
-    <tr><td>Per-agent quotas</td><td>Policy</td><td>Max tabs, actions per minute per site, parallelism and downloads, shown in <code>session_info</code>.</td></tr>
-    <tr><td>Instance memory cap</td><td><code>--max-pss</code> on headless servers</td><td>Least recently used, unleased tabs sleep first, then new tabs are refused.</td></tr>
+    <tr><td><code>parallel</code> tabs at once</td><td>4</td><td>16, or the lower number you set in <code>page.max_parallel</code></td></tr>
+    <tr><td><code>parallel</code> URLs or tabs per call</td><td></td><td>200</td></tr>
+    <tr><td><code>map</code> items</td><td>20</td><td>200</td></tr>
+    <tr><td><code>map</code> items at once</td><td>1</td><td>16</td></tr>
+    <tr><td>Steps per call</td><td></td><td>100</td></tr>
   </tbody>
 </table>
-<p><strong>Native input is serialized per window.</strong> OS-level input goes to one window at a time, so when concurrent tabs need trusted input, orbweave gives each its own hidden host window. Windows are cheap and invisible, and DOM-level actions never need this.</p>
-<p><strong>The main thread only dispatches.</strong> Web view calls must run on the UI thread, but they are short: start a script, start a snapshot, return. The heavy work happens in the content processes, which is what lets many tabs run at once.</p>
-
-<h2>Tab sleeping exemptions</h2>
-<p>orbweave sleeps idle tabs to save memory, but never a tab an agent owns while it is in use, never a tab with a live watcher, never one playing audio, and never one with unsaved form input. If an agent touches a tab that did sleep (for example one it left idle past the timeout), the tab wakes transparently and the response carries <code>woke: true</code>, because the page reloaded and old refs are gone. See <a href="/docs/tab-lifecycle/">Tab lifecycle</a>.</p>
+<p>orbweave does not limit how many tabs an agent opens or how much memory they use. Heavy sites use a lot of memory, so start low and close tabs you no longer need.</p>
 
 <h2>Isolation: shared, forked or ephemeral</h2>
-<p>Parallel agents can share your session or be kept apart. Choose per tab with <code>tab_open {isolation}</code>, or per agent in policy:</p>
+<p>Choose by the Space the tabs open in:</p>
 <table>
-  <thead><tr><th>Isolation</th><th>Store</th><th>Use for</th><th>Cost</th></tr></thead>
+  <thead><tr><th>Choice</th><th>How</th><th>Use for</th></tr></thead>
   <tbody>
-    <tr><td><code>shared</code></td><td>The Space's live store</td><td>Read-mostly tasks with your login: research, exports, dashboards</td><td>One content process per site</td></tr>
-    <tr><td><code>forked</code></td><td><code>session_fork</code>: an ephemeral copy of the Space's cookies and chosen origins' local storage</td><td>Risky flows, parallel agents that must not share client-side state</td><td>One extra network process per fork</td></tr>
-    <tr><td><code>ephemeral</code></td><td>A clean, in-memory store</td><td>Public sites, QA of your own app, untrusted pages</td><td>Same as forked, no login</td></tr>
-    <tr><td>Separate instance</td><td><code>--instance</code> or a container</td><td>Crash or resource isolation, many tenants</td><td>A whole browser process tree</td></tr>
+    <tr><td>Shared</td><td>Open tabs in a normal Space</td><td>Work that needs your sign-in: research, exports, dashboards</td></tr>
+    <tr><td>Forked</td><td><code>orbweave session fork Work</code></td><td>A temporary Space with a copy of the cookies and <code>localStorage</code>, so agents do not disturb your browser state</td></tr>
+    <tr><td>Ephemeral</td><td><code>orbweave space create qa --ephemeral</code></td><td>A clean start with no sign-ins: public sites, tests of your own app</td></tr>
+    <tr><td>Separate browser</td><td><code>--instance NAME</code> or a <a href="/docs/agents/headless/">container</a></td><td>Its own data, processes and settings</td></tr>
   </tbody>
 </table>
-<div class="callout warn"><p>A fork copies cookies, not the account. The server still sees the same user, so a destructive action in a forked Space is still real. Use forks to keep agents from stepping on each other's client state, not as a sandbox for your account.</p></div>
-<pre data-lang="sh" data-title="Terminal"><code># ephemeral copy of the Work Space's logins for one origin
-$ orbweave session fork work --origins https://crm.example.com
-space s_eph4 (ephemeral, forked from work)
-
-# run eight agents against it without touching your live store
-$ orbweave parallel --urls accounts.txt --steps audit.yaml --space s_eph4 --concurrency 8</code></pre>
+<p><code>session_fork</code> waits for your approval. By default it copies the origins of the Space's open tabs; <code>--origins</code> names others.</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave session fork Work --origins https://crm.example.com --name scratch
+approval_required: fork a session Work (approval a2); try approval_wait id=a2
+$ orbweave approval wait a2
+approved once
+$ orbweave session fork Work --origins https://crm.example.com --name scratch
+forked into s_np5utcc6 with 4 cookies and 1 origins
+$ orbweave parallel --urls accounts.txt --steps extract.yaml --space scratch</code></pre>
+<div class="callout warn"><p>A fork copies the sign-in, not the account. The server sees the same user, so deleting something in a fork deletes it for real.</p></div>
 
 <h2>Many agents at once</h2>
-<p>Separate agent sessions, for example two Claude Code windows and a Codex run, are separate identities with their own colors, current-tab pointers and tabs. They see each other's tabs in <code>tabs_list scope: all</code> but need a lease to act on them, so they cannot collide. An orchestrator agent can hand a tab to a sub-agent with <code>tab_transfer</code> (a later release).</p>
-
-<h2>Scaling targets</h2>
-<p>These are v1 targets from the benchmark plan, measured with deterministic agent loops on local fixture pages (navigate, snapshot, fill five fields, submit, verify). No results exist yet.</p>
-<table>
-  <thead><tr><th>Metric</th><th>v1 target</th></tr></thead>
-  <tbody>
-    <tr><td>Scaling efficiency with 8 tabs on an 8-core machine</td><td>At least 0.75 (throughput at 8 divided by 8 times throughput at 1)</td></tr>
-    <tr><td>Scaling efficiency with 16 tabs</td><td>At least 0.6</td></tr>
-    <tr><td>Your visible tab while 8 agents run</td><td>p95 frame time at most 1.1x the no-agent baseline, zero focus steals</td></tr>
-    <tr><td>Rendering in agent tabs</td><td>At least 30 Hz <code>requestAnimationFrame</code> when the agent needs rendering</td></tr>
-    <tr><td>Failed iterations under load</td><td>Zero</td></tr>
-  </tbody>
-</table>
-<p>Results will be published on the <a href="/benchmarks/">benchmarks page</a> with the fixtures, so anyone can reproduce them.</p>
+<p>Each agent session has its own name, tabs and current tab. Agents can list each other's tabs with <code>tabs_list</code> and <code>scope: all</code>, but cannot read or act on them until the owner releases them. See <a href="/docs/agents/background-tabs/#ownership-and-leases">ownership and leases</a>.</p>
 
 <h2>Tips for agents</h2>
 <ul>
-  <li>Same steps on many pages: one <code>parallel</code> call, never a loop of single calls.</li>
-  <li>Start at concurrency 4 to 8; raise it only for light pages. Heavy apps hit memory before CPU.</li>
-  <li>Put a <code>wait_for</code> in the steps for app-specific readiness instead of raising timeouts.</li>
-  <li>For lists behind a UI, <code>api_discover</code> plus <code>fetch</code> often beats opening many tabs at all.</li>
+  <li>Same steps on many pages: one <code>parallel</code> call, not a loop.</li>
+  <li>Add a <code>wait_for</code> step when an app loads its data late.</li>
+  <li>If a page gets its data from a JSON API, <code>api_discover</code> and <code>fetch</code> can replace opening many tabs.</li>
 </ul>
 
 <h2>Related</h2>

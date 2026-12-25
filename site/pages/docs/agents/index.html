@@ -1,122 +1,119 @@
 title: Browser for AI agents
-description: How AI agents use orbweave: one command registry behind a CLI, an MCP server and skills, background tabs with your sessions, parallel work and a safety model.
+description: How AI agents use orbweave: a CLI, an MCP server and skills over one set of commands, background tabs with your sign-ins, parallel work and limits you control.
 status: building
 ---
-<p>orbweave is a browser for AI agents and for people: built from the first line to be driven by agents, and still a daily browser for you. Claude Code, Codex, Cursor, VS Code, Zed, Goose or your own scripts can open pages with your logged-in sessions, read them cheaply, fill forms, work in many tabs at once and record demos, all in background tabs that never touch the window you are using.</p>
+<p>orbweave is a browser that people and AI agents can use at the same time. Claude Code, Codex, Cursor, VS Code, Zed or your own scripts can open pages with your sign-ins, read them, fill forms, work in many tabs at once and record demos. They do it in background tabs, so your window stays as you left it.</p>
 
-<div class="callout"><p>The CLI, MCP server, HTTP API and skills ship in the current early release and were checked end to end on macOS. Some commands still return <code>unsupported</code> on Windows and Linux; see <a href="/docs/status/">project status</a>. Names may still change between early releases.</p></div>
+<div class="callout"><p>The CLI, MCP server, HTTP API and skills are in the current early release. Some commands return <code>unsupported_on_platform</code> on Windows and Linux. The <a href="/docs/status/">project status</a> page lists the gaps. Names may still change between early releases.</p></div>
 
 <h2>Why a browser built for AI agents</h2>
-<p>Most agent browser tools start a separate Chromium, attach to a debugging port, or drive the tabs you are looking at. That forces a bad trade: either the agent works in a clean browser with none of your logins, or it shares your browser and fights you for focus, the mouse and the active tab.</p>
-<p>orbweave removes the trade. Agents get their own tabs inside your browser. Those tabs share the cookies and storage of a <a href="/docs/spaces/">Space</a>, so they are signed in wherever you are, but they live in hidden host windows. Your window, your cursor, your clipboard and your focus stay yours.</p>
+<p>Most agent browser tools start a separate browser with none of your sign-ins, or drive the tabs you are looking at. orbweave gives agents their own tabs inside your browser. Those tabs share the cookies and storage of a <a href="/docs/spaces/">Space</a>, so they are signed in wherever you are, but they live in hidden host windows.</p>
 <ul>
-  <li><strong>Your sessions, in the background.</strong> No copying profiles, no re-entering passwords, no visible tab switching.</li>
-  <li><strong>Built for tokens.</strong> Compact snapshots with stable refs, a diff after every action, one-call page reads, and batches that turn ten round trips into one.</li>
-  <li><strong>Built for scale.</strong> Each tab runs in the engine's own content process, so a dozen tabs can work at once.</li>
-  <li><strong>Built for trust.</strong> Per-Space access, approvals for sensitive steps, a vault agents can use but never read, an audit log and a kill switch.</li>
+  <li><strong>Your sign-ins, in the background.</strong> No copied profiles and no visible tab switching.</li>
+  <li><strong>Few tokens.</strong> Short snapshots with refs, a diff after each action, one-call page reads and batches.</li>
+  <li><strong>Many tabs.</strong> One call can work through a list of pages in parallel.</li>
+  <li><strong>Limits you set.</strong> Access per Space, approvals for sensitive steps, a vault agents can use but not read, an audit log and a stop button.</li>
 </ul>
 
 <h2>One command registry, parity by design</h2>
-<p>Every action in orbweave, whether a person or an agent triggers it, is one entry in a command registry. An entry is data: an id such as <code>tab.open</code>, a summary, a "when to use" line, typed parameters, an output shape, a permission class, effect hints and examples. Everything else is generated from it:</p>
+<p>Every action in orbweave is one entry in a command registry: an id such as <code>tab.open</code>, a summary, typed parameters, an output shape, a permission class and examples. The surfaces are made from it:</p>
 <table>
   <thead><tr><th>Surface</th><th>Generated as</th><th>Example for <code>tab.open</code></th></tr></thead>
   <tbody>
-    <tr><td>Menus, shortcuts, command bar</td><td>UI entries</td><td>New Tab, <kbd>Cmd</kbd>+<kbd>T</kbd></td></tr>
-    <tr><td>CLI</td><td>Subcommand, flags, help, completions</td><td><code>orbweave tab open https://example.com --bg</code></td></tr>
+    <tr><td>Command bar</td><td>UI entries</td><td>Open tab</td></tr>
+    <tr><td>CLI</td><td>Subcommand, flags, help, completions</td><td><code>orbweave tab open https://example.com</code></td></tr>
     <tr><td>MCP</td><td>Tool with JSON Schema input and output</td><td><code>tab_open</code></td></tr>
     <tr><td>HTTP</td><td>Route with the same schema</td><td><code>POST /api/v1/commands/tab.open</code></td></tr>
-    <tr><td>Skill</td><td>A section in the generated <code>SKILL.md</code></td><td>Usage line, parameters, examples</td></tr>
+    <tr><td>Skill</td><td>An entry in the generated <code>reference/commands.md</code></td><td>Usage line and parameters</td></tr>
   </tbody>
 </table>
-<p>A parity check in CI is designed to fail the build when any command lacks a CLI path, an MCP tool name, a summary, a "when to use" line or an example, or when a human-facing command has no agent surface. If you can click it, your agent can call it. Validation, defaults and error messages are shared too, so a bad parameter fails the same way on every surface.</p>
+<p>A test fails when a command lacks a CLI path, a tool name, a summary, a "when to use" line or an example. Validation and defaults are shared, so a bad parameter fails on every surface. A small set of commands, such as answering an approval, is for the user only. They are listed in the <a href="/docs/agents/tools/#user-only">tool reference</a>.</p>
 
 <h2>The surfaces: CLI, MCP, skills, HTTP and events</h2>
-<p>One binary, <code>orbweave</code>, is the browser, the CLI client and the MCP bridge. Every surface is a thin client of the same local control socket.</p>
+<p>One binary, <code>orbweave</code>, is the browser, the CLI client and the MCP bridge. The browser does the work and the other roles are thin clients of it.</p>
 <div class="cards">
   <a class="card" href="/docs/agents/cli/"><b>CLI</b><span>Terse text output, shell composition, no tool schemas in context.</span></a>
   <a class="card" href="/docs/agents/mcp/"><b>MCP server</b><span>stdio bridge or Streamable HTTP, core and full profiles.</span></a>
   <a class="card" href="/docs/agents/skills/"><b>Skills</b><span>A generated SKILL.md that teaches the fastest path for each task.</span></a>
   <a class="card" href="/docs/agents/http-api/"><b>HTTP API and events</b><span>JSON-RPC over HTTP, SSE and WebSocket event streams.</span></a>
 </div>
-<pre data-lang="sh" data-title="Terminal"><code># read a page with your logins, as markdown, in one call
-$ orbweave read https://app.example.com/billing --max 3000
+<pre data-lang="sh" data-title="Terminal"><code># read a page with your sign-ins, as markdown, in one call
+$ orbweave read https://app.example.com/billing --max-chars 3000
 
 # or act on it: open in the background, find, click
-$ orbweave open https://app.example.com/billing --space work --bg
-t7 "Billing · Acme"
-$ orbweave find "Export CSV" --tab t7
-@e12 button "Export CSV"
-$ orbweave click @e12 --tab t7
-ok click @e12 native 38ms settle 140ms
-download d3 started "invoices-2026-12.csv"</code></pre>
+$ orbweave open https://app.example.com/billing --space Work
+t7 "Billing" https://app.example.com/billing
+$ orbweave find "Export CSV"
+@e12 button "Export CSV" (name)
+$ orbweave click @e12
+ok click @e12 js 18ms settle 128ms
+download d1 started "invoices-2026-12.csv"</code></pre>
 
 <h2>Which surface should my agent use?</h2>
 <p>Short answer: <strong>use the CLI when your agent has a shell, and MCP when it does not.</strong> Install the skill either way, because it teaches the agent which commands to reach for.</p>
 <table>
   <thead><tr><th>Your agent</th><th>Use</th><th>Why</th></tr></thead>
   <tbody>
-    <tr><td>Claude Code, Codex, Goose, any agent that runs shell commands</td><td>CLI plus skill</td><td>No tool schemas in context on every turn, plain text output, and pipes, loops and files for free.</td></tr>
-    <tr><td>Cursor, VS Code, Windsurf, Zed agents that prefer tools</td><td>MCP (core profile) plus rules or skill</td><td>Native tool calling and structured results; the core profile keeps schemas small.</td></tr>
-    <tr><td>Claude Desktop chat and other chat-style clients with no shell</td><td>MCP over stdio</td><td>Only tools are available; the skill text is also served as an MCP resource.</td></tr>
-    <tr><td>Your own program, a test runner, CI</td><td>HTTP API or the CLI with <code>--json</code></td><td>Typed JSON, an event stream, and remote instances over a token.</td></tr>
-    <tr><td>A remote or containerised instance</td><td>MCP Streamable HTTP or <code>--remote</code></td><td>Same tools, over loopback or an SSH tunnel with a bearer token.</td></tr>
+    <tr><td>Claude Code, Codex, any agent that runs shell commands</td><td>CLI plus skill</td><td>No tool schemas in context on every turn, plain text output, and pipes, loops and files for free.</td></tr>
+    <tr><td>Cursor, VS Code, Zed and other agents that prefer tools</td><td>MCP (core profile) plus rules or skill</td><td>Native tool calling and structured results; the core profile keeps schemas small.</td></tr>
+    <tr><td>Claude Desktop chat and other clients with no shell</td><td>MCP over stdio</td><td>Only tools are available; the skill text is also served as an MCP resource.</td></tr>
+    <tr><td>Your own program, a test runner, CI</td><td>HTTP API or the CLI with <code>--json</code></td><td>JSON in and out, and an event stream.</td></tr>
+    <tr><td>A remote or containerised instance</td><td>MCP Streamable HTTP or <code>--remote</code></td><td>Same tools, with a bearer token.</td></tr>
   </tbody>
 </table>
-<p>The CLI and MCP are not competing designs. They call the same commands with the same parameters, so an agent can mix them, and the skill shows both forms.</p>
+<p>The CLI and MCP call the same commands with the same parameters, so an agent can mix them.</p>
 
 <h2>Background tabs with real sessions</h2>
-<p>Agent tabs belong to a Space and use its data store, so cookies, local storage and IndexedDB are shared live with your own tabs in that Space. They render in hidden host windows that are never shown, never focused and never receive your mouse. On macOS the host keeps WebKit from treating the page as occluded, so timers, <code>requestAnimationFrame</code> and screenshots keep running at full speed. Agent tabs are muted, their dialogs and permission prompts become events instead of OS popups, and they are exempt from tab sleeping while an agent owns them.</p>
-<p>You still see everything. The sidebar lists agent tabs with an agent badge and a live caption of the current action. You can peek at one, or take it over with a click. Read the full design in <a href="/docs/agents/background-tabs/">Background agent tabs</a>.</p>
+<p>Agent tabs belong to a Space and use its data store, so cookies, local storage and IndexedDB are shared with your own tabs in that Space. They render in hidden host windows that are not focused and do not get your mouse. JavaScript dialogs and permission requests in them become events for the agent. Agent tabs do not go to sleep on a timer.</p>
+<p>You can still see everything. The sidebar has an Agents section with each agent, what it is doing, and buttons to peek at its tab, pause it or stop it. See <a href="/docs/agents/background-tabs/">Background agent tabs</a>.</p>
 
 <h2>Parallel work</h2>
-<p>Two tools remove most round trips. <code>run</code> executes a known sequence of steps in one call, such as fill, sign in, click and wait. <code>parallel</code> runs the same steps across many tabs at once and returns one line per tab, in input order, with failures isolated. Concurrency defaults to 4 and is capped at 16, and the engine refuses new tabs with <code>resource_limit</code> when memory runs low. See <a href="/docs/agents/parallel/">Parallel tabs</a>.</p>
-<pre data-lang="sh" data-title="Terminal"><code>$ orbweave parallel --urls prs.txt --steps extract.yaml --concurrency 6
-t21 ok {"title": "Fix race in sync worker", "state": "open"}
-t22 ok {"title": "Bump tokio to 1.48", "state": "merged"}
-t23 error not_found "role:link \"Reviewers\""</code></pre>
+<p><code>run</code> executes a known sequence of steps in one tab in one call. <code>parallel</code> runs the same steps for a list of pages and returns one line per page, in input order. A page that fails does not stop the others. It opens 4 tabs at a time by default and 16 at most. See <a href="/docs/agents/parallel/">Parallel tabs</a>.</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave parallel --urls items.txt --steps extract.yaml --concurrency 6
+t21 ok {"record":{"state":"In stock","title":"Hub 7"},"tab":"t21"}
+t22 ok {"record":{"state":"Sold out","title":"Hub 9"},"tab":"t22"}</code></pre>
 
 <h2>The safety model in one screen</h2>
-<p>An agent that can use your logins needs limits that the agent cannot talk its way around. orbweave enforces them inside the browser, not in the agent:</p>
+<p>orbweave enforces these limits inside the browser, so an agent cannot talk its way around them:</p>
 <ul>
-  <li><strong>Consent per agent.</strong> The first connection from a new agent identity asks you what it may touch. Unknown agents start in a fresh ephemeral Space.</li>
-  <li><strong>Per-Space access.</strong> Each Space is off, read only, or full for agents, and sets which permission classes (Read, Interact, Navigate, Manage, Sensitive) are allowed. Admin is never granted to agents.</li>
-  <li><strong>Approvals.</strong> Sensitive actions such as purchases, deletes, sends, OAuth consent and first visits to a new domain pause with <code>approval_required</code> and show a native prompt.</li>
-  <li><strong>Secrets never reach the agent.</strong> The vault fills passwords and one-time codes inside the browser and redacts them from every output.</li>
-  <li><strong>Page text is untrusted.</strong> Content from pages is marked as untrusted data, and hidden text is left out of snapshots.</li>
-  <li><strong>Kill switch and audit log.</strong> One hotkey stops every agent; every call is written to a tamper-evident log.</li>
+  <li><strong>Per-Space access.</strong> Each Space is full, read only or off for agents. The default is full, and you can change it in Settings.</li>
+  <li><strong>Permission classes.</strong> Every command is Read, Interact, Navigate, Manage, Sensitive or Admin. Agents never get Admin.</li>
+  <li><strong>Approvals.</strong> Sensitive commands, such as uploads, vault sign-ins, cookies and page requests with your session, wait for your answer. Clicks do not, whatever the button says.</li>
+  <li><strong>Secrets stay in the browser.</strong> The vault fills passwords and one-time codes and hides them from later output of that tab.</li>
+  <li><strong>Stop and audit.</strong> <kbd>Ctrl</kbd>+<kbd>Opt</kbd>+<kbd>Cmd</kbd>+<kbd>K</kbd> on macOS, or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>K</kbd> on Windows and Linux, stops every agent while an orbweave window is in front. Agent calls are written to a log.</li>
 </ul>
 <p>Details are in <a href="/docs/agents/safety/">Agent safety and permissions</a>.</p>
 
 <h2>Token-efficient by default</h2>
-<p>The design target is the fewest tokens per finished task, not per call. A few rules carry most of the savings, and the skill teaches all of them:</p>
+<p>A few habits save most of the tokens, and the skill teaches them:</p>
 <ol>
-  <li><strong>Read, do not look.</strong> <code>read</code> returns markdown for a page in one call. Never screenshot to read text.</li>
-  <li><strong>Find before you snapshot.</strong> <code>find "Export"</code> is designed to return one ref in tens of tokens; a snapshot costs thousands.</li>
-  <li><strong>Trust the diff.</strong> Every action returns what changed. Do not snapshot again.</li>
+  <li><strong>Read, do not look.</strong> <code>read</code> returns markdown for a page in one call. Do not screenshot to read text.</li>
+  <li><strong>Find before you snapshot.</strong> <code>find "Export"</code> returns one short line with a ref. A snapshot lists the whole page.</li>
+  <li><strong>Trust the diff.</strong> Every action returns what changed, so you rarely need another snapshot.</li>
   <li><strong>Batch and parallelize.</strong> One <code>run</code> or <code>parallel</code> call instead of many.</li>
-  <li><strong>Use the page's own API.</strong> <code>api_discover</code> then <code>fetch</code> with a JSON path for tables and dashboards.</li>
+  <li><strong>Use the page's own API.</strong> <code>api_discover</code>, then <code>fetch</code> with a JSON path. <code>fetch</code> needs your approval.</li>
 </ol>
-<p>See <a href="/docs/agents/snapshots/">Snapshots and page reading</a> for a worked comparison.</p>
+<p>See <a href="/docs/agents/snapshots/">Snapshots and page reading</a> for the formats.</p>
 
 <h2>Everything in this section</h2>
 <div class="cards">
-  <a class="card" href="/docs/agents/setup/"><b>Connect your agent</b><span>Claude Code, Codex, Cursor, VS Code, Windsurf, Zed, Goose and more.</span></a>
+  <a class="card" href="/docs/agents/setup/"><b>Connect your agent</b><span>Claude Code, Codex, Cursor, VS Code, Zed and Claude Desktop.</span></a>
   <a class="card" href="/docs/agents/cli/"><b>CLI</b><span>Grammar, global flags, output, exit codes, completions.</span></a>
-  <a class="card" href="/docs/agents/mcp/"><b>MCP server</b><span>Transports, protocol versions, profiles, resources, annotations.</span></a>
+  <a class="card" href="/docs/agents/mcp/"><b>MCP server</b><span>Transports, protocol versions, profiles and resources.</span></a>
   <a class="card" href="/docs/agents/skills/"><b>Skills</b><span>The generated SKILL.md, sub-skills and install paths.</span></a>
   <a class="card" href="/docs/agents/background-tabs/"><b>Background tabs</b><span>Hidden hosts, shared sessions, peek, take over, leases.</span></a>
-  <a class="card" href="/docs/agents/parallel/"><b>Parallel tabs</b><span>run, parallel, concurrency, isolation and limits.</span></a>
+  <a class="card" href="/docs/agents/parallel/"><b>Parallel tabs</b><span>run, parallel, map, concurrency and isolation.</span></a>
   <a class="card" href="/docs/agents/snapshots/"><b>Snapshots and reading</b><span>Refs, diffs, outline mode, find, read, extract.</span></a>
   <a class="card" href="/docs/agents/forms-sign-in/"><b>Forms and sign-in</b><span>Actions, actionability, form_fill, vault login, 2FA.</span></a>
   <a class="card" href="/docs/agents/recording/"><b>Demo recording</b><span>MP4 and GIF with cursor, ripples, captions and traces.</span></a>
-  <a class="card" href="/docs/agents/safety/"><b>Safety and permissions</b><span>Access levels, approvals, domain lists, audit, injection.</span></a>
+  <a class="card" href="/docs/agents/safety/"><b>Safety and permissions</b><span>Access levels, approvals, stopping agents and the audit log.</span></a>
   <a class="card" href="/docs/agents/headless/"><b>Headless and CI</b><span>Containers, VMs, Docker, GitHub Actions, remote instances.</span></a>
-  <a class="card" href="/docs/agents/http-api/"><b>HTTP API and events</b><span>Endpoint discovery, auth, JSON-RPC, SSE, WebSocket.</span></a>
-  <a class="card" href="/docs/agents/tools/"><b>Tool reference</b><span>Every tool, its params, returns and CLI form.</span></a>
+  <a class="card" href="/docs/agents/http-api/"><b>HTTP API and events</b><span>Endpoint discovery, auth, routes, SSE and WebSocket.</span></a>
+  <a class="card" href="/docs/agents/tools/"><b>Tool reference</b><span>Every tool with its params, class and CLI form.</span></a>
   <a class="card" href="/docs/agents/recipes/"><b>Recipes</b><span>End-to-end flows for research, forms, QA, demos and CI.</span></a>
 </div>
 
 <h2>Common questions</h2>
-<details><summary>Does orbweave embed its own AI model?</summary><p>No. orbweave is a browser your agent drives. It needs no API key and sends page content to no model. Your agent, from any vendor, decides what to do; orbweave executes deterministically.</p></details>
-<details><summary>Can an agent see my passwords?</summary><p>No. Agents ask the vault to fill a credential by name. The browser checks the origin, fills the field itself and redacts the value from snapshots, logs, traces and recordings.</p></details>
-<details><summary>Will an agent move my mouse or switch my tabs?</summary><p>No. Agent input is delivered to the hidden agent window only, never to the real cursor, and showing a tab in your window needs explicit permission.</p></details>
+<details><summary>Does orbweave contain an AI model?</summary><p>No. Your agent decides what to do and orbweave does it. orbweave needs no API key and sends page content to no model.</p></details>
+<details><summary>Can an agent see my passwords?</summary><p>Agents have no command that returns a saved password. They ask the vault to fill a credential. The browser checks the site, fills the field itself and replaces the value in later output of that tab. A cookie is as good as a password, so reading cookies needs your approval and, in a normal Space, a setting only you can change.</p></details>
+<details><summary>Will an agent move my mouse or switch my tabs?</summary><p>It cannot move your mouse. By default an agent works in background tabs. It can show one of its tabs in your window with <code>tab_show</code> or a handoff, and the skill tells it to do that only when you ask or when it needs you.</p></details>

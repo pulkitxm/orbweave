@@ -1,0 +1,46 @@
+title: Reader view and reading list
+description: Read an article without clutter in orbweave's reader view, save pages to a reading list per Space, and use both from the CLI or as MCP tools.
+status: building
+---
+<p>Reader view shows the text of an article without menus, ads and sidebars. The reading list keeps pages you want to come back to.</p>
+
+<h2>Reader view</h2>
+<p>Press <kbd>Cmd+Opt+R</kbd> (<kbd>Ctrl+Alt+R</kbd> on Windows and Linux), or right-click the page and choose <strong>Reader View</strong>. Press the shortcut again, <kbd>Esc</kbd> or <strong>Exit Reader</strong> to go back to the page.</p>
+<p>It needs a page with an article in it. On a page with too little text, orbweave says there is no article to show.</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave tab reader t4 --state on
+$ orbweave tab reader t4 --state off</code></pre>
+<p>The MCP tool is <code>tab_reader</code>. It changes what a person sees. An agent that wants the text itself should call <code>markdown</code> on its tab, or <code>read</code> with an address.</p>
+
+<h2>Reading list</h2>
+<p>Each Space has its own reading list. To save a page:</p>
+<ul>
+<li>Press <kbd>Cmd+Shift+D</kbd> (<kbd>Ctrl+Shift+D</kbd>) to save the current page.</li>
+<li>Right-click a page and choose <strong>Add to Reading List</strong>, or right-click a link and choose <strong>Add Link to Reading List</strong>.</li>
+</ul>
+<p>The list stores the address and title, not a copy of the page. Saving a page again moves it to the top as unread. Only <code>http</code> and <code>https</code> pages can be saved.</p>
+
+<h2>Read what you saved</h2>
+<p>The library, <kbd>Cmd+Shift+L</kbd> (<kbd>Ctrl+Shift+L</kbd>), has a Reading list tab where you can search, mark pages as read or unread, and remove them. Unread pages come first. The <a href="/docs/start-page/">start page</a> shows up to eight unread pages, and opening one there marks it as read.</p>
+
+<h2>CLI and MCP equivalents</h2>
+<table>
+<thead><tr><th>Do</th><th>CLI</th><th>MCP tool</th></tr></thead>
+<tbody>
+<tr><td>Save a page</td><td><code>orbweave reading add https://example.com/ --title Example</code></td><td><code>reading_add</code></td></tr>
+<tr><td>Save an open tab</td><td><code>orbweave reading add --tab t4</code></td><td><code>reading_add</code></td></tr>
+<tr><td>List or search</td><td><code>orbweave reading list spider --unread</code></td><td><code>reading_list</code></td></tr>
+<tr><td>Mark as read or unread</td><td><code>orbweave reading mark r2 --state read</code></td><td><code>reading_mark</code></td></tr>
+<tr><td>Remove</td><td><code>orbweave reading remove r2</code></td><td><code>reading_remove</code></td></tr>
+<tr><td>Open the list in a tab</td><td><code>orbweave reading show</code></td><td><code>reading_show</code></td></tr>
+</tbody>
+</table>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave reading list
+r1 unread "Test" http://127.0.0.1:8123/</code></pre>
+<p>Add <code>--space Work</code> to <code>add</code> or <code>list</code> to use another Space's list.</p>
+
+<h2>Related</h2>
+<div class="cards">
+<a class="card" href="/docs/downloads-history/"><b>Downloads and history</b><span>The other parts of the library.</span></a>
+<a class="card" href="/docs/start-page/"><b>Start page</b><span>Where unread pages show up.</span></a>
+<a class="card" href="/docs/shortcuts/"><b>Keyboard shortcuts</b><span>Every default, and how to change them.</span></a>
+</div>

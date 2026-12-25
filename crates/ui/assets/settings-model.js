@@ -217,11 +217,12 @@
   }
 
   function savedLogins(settings, query) {
-    const all = get(settings, 'page.vault') || [];
+    const passkeys = (get(settings, 'page.passkeys') || []).map((entry) => ({ id: entry.id, origin: entry.rp, username: entry.username, last_used_ms: entry.last_used_ms, passkey: true }));
+    const all = (get(settings, 'page.vault') || []).concat(passkeys);
     const searchable = all.length > SEARCH_ABOVE;
     const wanted = searchable ? String(query || '').trim().toLowerCase() : '';
     const logins = all
-      .map((entry) => ({ id: entry.id, site: siteName(entry.origin), username: entry.username || '', used: entry.last_used_ms }))
+      .map((entry) => ({ id: entry.id, site: siteName(entry.origin), username: entry.username || '', used: entry.last_used_ms, passkey: !!entry.passkey }))
       .filter((login) => (login.site + '\n' + login.username).toLowerCase().includes(wanted))
       .sort((a, b) => compare(a.site, b.site) || compare(a.username, b.username));
     return { total: all.length, searchable, logins };

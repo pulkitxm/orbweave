@@ -6,6 +6,7 @@ use orbweave_core::Settings;
 use serde_json::{Value, json};
 
 const NEVER_EDITED_BY_HAND: &[&str] = &["backup.schedules", "backup.targets"];
+const LISTED_WITH_THE_LOGINS: &str = "page.passkeys";
 const CONTROLS: &[&str] = &["toggle", "number", "select", "text", "engine", "target", "time", "panel", "list"];
 const WRITE_DOCS: &str = "ORBWEAVE_WRITE_DOCS";
 
@@ -29,7 +30,7 @@ fn keys() -> BTreeSet<String> {
 }
 
 fn without_control(prefix: &str, value: &Value, known: &BTreeSet<String>, missing: &mut Vec<String>) {
-    if known.contains(prefix) || NEVER_EDITED_BY_HAND.contains(&prefix) {
+    if known.contains(prefix) || NEVER_EDITED_BY_HAND.contains(&prefix) || prefix == LISTED_WITH_THE_LOGINS {
         return;
     }
     match value.as_object().filter(|entries| !entries.is_empty()) {

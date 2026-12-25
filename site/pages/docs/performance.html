@@ -1,63 +1,49 @@
 title: Lightweight by design: performance
-description: How orbweave is designed to stay light: lazy and sleeping tabs, archived tabs as plain data, few idle wakeups, a lean startup path, size discipline and fast agent calls.
+description: How orbweave stays light: tabs as plain data, sleeping and archived tabs, one timer thread, a release build tuned for size, fast agent calls, and how to measure it.
 ---
-<p>"Tiny and light" is a promise that only means something if it is designed in and measured. This page explains how orbweave is designed to be a lightweight browser: what costs memory and CPU in a browser, and how each cost is avoided or bounded. The numbers quoted are v1 targets from the <a href="/benchmarks/">benchmark plan</a>, not measurements.</p>
+<p>orbweave uses the web engine of your system and keeps its own part small. This page explains what costs memory and CPU in a browser, and what orbweave does about each cost.</p>
 
-<div class="callout"><p>orbweave is in development. Targets become results only when release builds exist and the benchmark suite runs against them.</p></div>
+<div class="callout"><p>There are no published measurements yet. The <a href="/benchmarks/">benchmarks</a> page has the plan, and <a href="#how-performance-is-measured">below</a> is how to measure on your own machine.</p></div>
 
 <h2>Where a browser's cost really is</h2>
-<p>In a browser built on a system engine, almost all memory and CPU belongs to the engine's helper processes: WebKit's WebContent and network processes, or WebView2's renderers. orbweave's own process holds state, the chrome UI and the agent server. So the biggest lever is simple: <strong>keep as few live web views as possible</strong>, and make each one cheap when it is not in use. The second lever is to make orbweave's own process do nothing when nothing is happening.</p>
+<p>Almost all memory and CPU belongs to the helper processes of the web engine, not to orbweave's own process. So the main rule is: <strong>keep as few live web views as possible</strong>. The second is that orbweave's own process does nothing when nothing happens.</p>
 
 <h2>The tab is data, the web view is optional</h2>
-<p>Every tab is a small record (URL, title, favicon, Space, position, timestamps). A live web view is an expensive attachment that the record gets only when it needs one. This separation, used by the browsers that handle many tabs well, makes sleeping, restore, archive and agent ownership cheap. Tabs move between lazy, awake, asleep and archived; the states, their defaults and the tabs that never sleep are on <a href="/docs/tab-lifecycle/#the-four-states">tab lifecycle</a>.</p>
-
-<h2>Lazy tabs and restore</h2>
+<p>Every tab is a small record: address, title, icon, Space and position. A live web view is attached only when the tab needs one. Tabs move between lazy, awake, asleep and archived; the states and their settings are on <a href="/docs/tab-lifecycle/#the-four-states">tab lifecycle</a>.</p>
 <ul>
-<li>At startup only the selected tab of each visible Space gets a web view. Everything else is a record, so a session with hundreds of tabs is targeted to open within 30 ms of one with ten.</li>
-<li>Background warm-up is budgeted: a few tabs at a time, paused while you are navigating, and skipped when memory is low.</li>
-<li>Opening a sleeping tab shows its saved snapshot immediately while the real page loads behind it.</li>
+<li><strong>Lazy.</strong> After a start, a restored tab stays a record until you open it.</li>
+<li><strong>Asleep.</strong> A tab you have not looked at for 15 minutes, or one beyond the 10 most recent, saves its state and gives up its web view. It loads again when you open it.</li>
+<li><strong>Archived.</strong> A Today tab unused for 12 hours leaves the sidebar and becomes an entry in a list. It has no process.</li>
 </ul>
-<p>Target: restoring a profile with 500 tabs across 5 Spaces adds at most 30 ms to a warm start compared with a fresh profile (ceiling 80 ms).</p>
-
-<h2>Sleeping tabs on each engine</h2>
-<p>System engines have no "discard tab but keep state" API, so sleeping means: save what the engine can serialize, take a snapshot image, destroy the web view, and rebuild on select. Per-OS details are on <a href="/docs/tab-lifecycle/#what-sleeping-does-on-each-os">tab lifecycle</a>.</p>
-<p>Targets: sleeping a tab frees at least 90% of what it cost, a sleeping tab costs about 0.5 MB, memory comes back within 3 seconds, and the URL is restored 100% of the time with scroll position at least 95% of the time.</p>
-
-<h2>Archived tabs are just data</h2>
-<p>Arc's habit of clearing old Today tabs kept the sidebar short. In orbweave the archive is a list of records, not hidden tabs, so even a long archive costs about as much as a list of URLs and titles, and no processes. Archived tabs are searchable from the command bar and reopen like any lazy tab.</p>
+<p>To free memory now, put a tab to sleep from its right-click menu, or run <code>orbweave tab sleep t5</code>.</p>
 
 <h2>Idle: doing nothing, cheaply</h2>
-<p>A browser left open all day should not drain the battery when you are not using it. orbweave's own process is designed to wake as rarely as possible:</p>
 <ul>
-<li>The main loop waits for events. It never polls.</li>
-<li>Periodic work (the tab sleeper, the archive sweep, scheduled backups) shares one coalesced timer with a period of at least 60 seconds and generous leeway, using each OS's timer coalescing (<code>NSTimer</code> tolerance, <code>timerfd</code> slack, <code>SetCoalescableTimer</code>).</li>
-<li>There is no async runtime spinning worker threads. Socket and HTTP threads block in the kernel until a request arrives.</li>
-<li>State updates to the chrome are coalesced to one message per frame, and the chrome renders only when something changed.</li>
-<li>An idle agent server adds nothing: the target is zero extra wakeups per second with the MCP endpoint listening and a client connected.</li>
+<li>The main loop waits for events and does not poll.</li>
+<li>One thread serves all timers. The regular work is a check every 30 seconds for tabs to put to sleep or archive. Update checks are hours apart.</li>
+<li>There is no async runtime. Connection threads wait in the OS until a request arrives.</li>
+<li>The interface gets a new state only when something changed, and saving is delayed so that several changes become one write.</li>
 </ul>
-<p>Targets on the reference Mac with one blank window focused: orbweave's process at 0.05% CPU and 0.5 wakeups per second, and the whole process tree (including WebKit helpers) at 0.2% CPU and 3 wakeups per second.</p>
 
 <h2>The startup path</h2>
 <ol class="steps">
-<li><strong>Single instance check.</strong> Take <code>run/instance.lock</code> in the data directory. If another browser holds it, hand over the URL through the local socket and exit.</li>
-<li><strong>Load state.</strong> Read Spaces, tabs and settings. The target is under 2 ms to deserialize a state with 5 Spaces, 500 tabs and 1,000 archived entries.</li>
-<li><strong>Create the window and the chrome web view.</strong> The chrome assets are compiled into the binary and served from memory on a private scheme, so there is no file or network I/O.</li>
-<li><strong>Attach the selected tab.</strong> Only one page web view per visible Space is created. Everything else stays lazy.</li>
-<li><strong>Start listeners.</strong> Write <code>run/endpoint.json</code> and <code>run/token</code>, open the IPC socket (a Unix socket on macOS and Linux, a named pipe on Windows), and start the HTTP listener if enabled.</li>
+<li><strong>Single instance check.</strong> If another browser holds <code>run/instance.lock</code>, the new process hands over its URLs and exits.</li>
+<li><strong>Load state.</strong> Read Spaces, tabs and settings from the data directory.</li>
+<li><strong>Create the window.</strong> The interface is compiled into the binary and served from memory, with no file or network access.</li>
+<li><strong>Open the selected tab.</strong> The others stay records.</li>
+<li><strong>Start the listeners</strong> for the command line and agents.</li>
 </ol>
-<p>Warm targets on the reference Mac: <code>main</code> entered within 10 ms, chrome painted within 100 ms, and a local new tab page painted within 200 ms. The CLI is the same binary, so <code>orbweave --version</code> targets 3 ms and a full CLI round trip to the running browser 10 ms.</p>
 
 <h2>Memory per Space</h2>
-<p>Spaces have real storage isolation: each has its own cookies, local storage and cache. That isolation is designed not to multiply processes:</p>
+<p>Each Space has its own cookies, storage and cache, without a browser of its own:</p>
 <ul>
-<li>On macOS, every tab of a Space (yours and the agents') uses the same <code>WKWebsiteDataStore</code> object, so they share one network session.</li>
-<li>On Windows, all Spaces are profiles of one WebView2 environment, so they share one browser process.</li>
-<li>On Linux, all Spaces share one web context, with one network session per Space.</li>
+<li>On macOS, all tabs of a Space, yours and the agents', use one <code>WKWebsiteDataStore</code>.</li>
+<li>On Windows, all Spaces are profiles of one WebView2 environment.</li>
+<li>On Linux, there is one network session per Space.</li>
 </ul>
-<p>Target: each extra Space costs about 8 MB on macOS (ceiling 20 MB), 10 MB on Linux and 15 MB on Windows. One blank window targets 110 MB for the whole process tree on macOS, at most 0.8x Safari and 0.4x Chrome measured on the same machine.</p>
 
 <h2>Binary size discipline</h2>
-<p>No bundled engine, a short dependency list, and a release profile tuned for size and speed:</p>
+<p>There is no bundled engine, the <a href="/docs/dependencies/">dependency list</a> is short, and the release build is tuned:</p>
 <pre data-title="Cargo.toml"><code>[profile.release]
 opt-level = 3
 lto = "fat"
@@ -65,34 +51,38 @@ codegen-units = 1
 panic = "abort"
 strip = true
 debug = false</code></pre>
-<ul>
-<li><strong>Fat LTO and one codegen unit</strong> let the optimizer see the whole program and remove code nothing calls.</li>
-<li><strong><code>panic = "abort"</code></strong> drops the unwinding machinery. It also means a panic inside a web engine callback never unwinds through OS frames.</li>
-<li><strong><code>strip = true</code></strong> removes symbols from the shipped binary.</li>
-<li><strong>The <a href="/docs/dependencies/">dependency policy</a></strong> keeps general-purpose libraries out entirely.</li>
-</ul>
-<p>CI builds the release binary on macOS and reports its size on every change. Targets: a 6 MB stripped macOS arm64 binary (ceiling 10 MB), a 14 MB universal app (ceiling 22 MB), and a 7 MB Windows x64 executable (ceiling 12 MB). For comparison, Chrome's macOS disk image is about 250 MB.</p>
+<p>The repository holds a size target and a ceiling for each platform:</p>
+<table>
+<thead><tr><th>Build</th><th>Target</th><th>Ceiling</th></tr></thead>
+<tbody>
+<tr><td>macOS binary, Apple silicon</td><td>6 MB</td><td>10 MB, checked by CI</td></tr>
+<tr><td>macOS universal app</td><td>14 MB</td><td>22 MB</td></tr>
+<tr><td>Windows x64 program</td><td>7 MB</td><td>12 MB</td></tr>
+<tr><td>Linux x64 binary</td><td>7 MB</td><td>12 MB</td></tr>
+</tbody>
+</table>
 
 <h2>Agent speed</h2>
-<p>Agents are only as fast as their slowest round trip, and every token they read costs time and money. The agent layer is designed around both:</p>
+<p>Agents are as fast as their round trips, and every token they read costs time and money.</p>
 <ul>
-<li><strong>Snapshots computed in the page.</strong> <code>agent.js</code> runs in an isolated content world inside the engine's own process, builds the accessibility-style outline there and returns compact text. There is no protocol hop per DOM node.</li>
-<li><strong>Stable refs.</strong> Refs like <code>@e12</code> are kept in a WeakMap, so an element keeps its ref across snapshots and actions do not need a fresh snapshot first.</li>
-<li><strong>Diffs instead of snapshots.</strong> Every action returns what changed, keyed by ref, so a typical step costs a few lines instead of a full page.</li>
-<li><strong>Batching.</strong> <code>run</code> executes a list of steps in one call, and <code>parallel</code> runs the same steps across many tabs. Each avoided round trip saves a model turn.</li>
-<li><strong>One call to read a page.</strong> <code>read</code> opens a background tab in the right Space, waits for it, extracts markdown and closes it.</li>
-<li><strong>Real parallelism.</strong> Page scripts run in engine processes, so many tabs execute at once while the main thread only dispatches.</li>
-<li><strong>Background tabs at full speed.</strong> Agent tabs live in hidden hosts that the engine treats as visible, so timers and rendering are not throttled. See <a href="/docs/agents/background-tabs/">background tabs</a>.</li>
-<li><strong>Low overhead for your browsing.</strong> The injected scripts target under 2 ms of main-thread time per navigation, and heavier helpers load only when an agent needs them.</li>
+<li><strong>Snapshots are made in the page.</strong> <code>agent.js</code> builds the outline inside the engine and returns compact text.</li>
+<li><strong>Stable refs.</strong> An element keeps its ref, such as <code>@e12</code>, across snapshots, so an action does not need a new snapshot first.</li>
+<li><strong>Diffs.</strong> Every action returns only what changed.</li>
+<li><strong>Batching.</strong> <code>run</code> does a list of steps in one call, and <code>parallel</code> runs the same steps in many tabs, at most 16 at once by default.</li>
+<li><strong>One call to read a page.</strong> <code>read</code> opens a page in the background, returns its text and closes it.</li>
+<li><strong>Background tabs at full speed</strong> where the OS allows it. See <a href="/docs/platforms/#known-gaps">known gaps</a> for Linux.</li>
 </ul>
-<p>Targets, measured over MCP stdio: a snapshot of a typical page (about 1,500 nodes) in 25 ms at the median, a click in 8 ms, a 20-character fill in 10 ms, and a first command in 100 ms when the browser is already running. Relative targets include at most half of Playwright MCP's snapshot latency and at most 0.6x its snapshot tokens, and a scaling efficiency of at least 0.75 with 8 agents in parallel with zero focus steals.</p>
 
 <h2>How performance is measured</h2>
-<p>Every claim on this page has a benchmark, a target, a ceiling that fails CI, and a method for comparing against other browsers on the same machine in the same run. The full plan, including reference machines, metric definitions and the competitor list, is on the <a href="/benchmarks/">benchmarks</a> page.</p>
+<p>The repository has a benchmark harness that runs orbweave next to other installed browsers on the same machine. It covers startup, opening a tab, page loads, idle CPU, memory, tab sleep, agent commands and size, on macOS and Linux:</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ cargo build --release -p orbweave
+$ cargo run --release -p orbweave-bench -- preflight
+$ cargo run --release -p orbweave-bench -- load --runs 1 --pages 2</code></pre>
+<p>Every launch uses a temporary profile, and the results keep each raw sample. <code>docs/benchmarks.md</code> in the repository explains each number.</p>
 
 <h2>Related</h2>
 <div class="cards">
-<a class="card" href="/benchmarks/"><b>Benchmark plan</b><span>Targets, ceilings and how they are measured.</span></a>
+<a class="card" href="/benchmarks/"><b>Benchmarks</b><span>What is measured and how.</span></a>
 <a class="card" href="/docs/tab-lifecycle/"><b>Tab lifecycle</b><span>Lazy, awake, asleep and archived tabs.</span></a>
 <a class="card" href="/docs/agents/parallel/"><b>Parallel agents</b><span>Many tabs at once with batching.</span></a>
 <a class="card" href="/docs/stack/"><b>The stack</b><span>Why a system engine keeps things small.</span></a>

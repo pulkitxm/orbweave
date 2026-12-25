@@ -2,115 +2,104 @@ title: Spaces: separate logins in one window
 description: Spaces in orbweave: a separate website data store per Space, themes, pinned and Today sections, ephemeral Spaces, per-Space agent access, and CLI commands.
 status: building
 ---
-<p>A Space is a named context in orbweave: Work, Personal, a client, a side project. Each Space has its own sidebar (pinned tabs, folders and Today tabs), its own theme and icon, and, most importantly, its own website data store. Being signed in to a site in one Space says nothing about any other Space.</p>
-<p>Spaces are also how you tell agents what they may touch. Every Space has an agent access level, so you can let an agent work with your Work logins while your banking Space stays invisible to it.</p>
+<p>A Space is a named context: Work, Personal, a client, a side project. Each one has its own sidebar, color, icon and website data. Being signed in to a site in one Space says nothing about any other Space.</p>
+<p>Spaces are also how you tell agents what they may touch. Every Space has an agent access level.</p>
 
 <h2>One data store per Space</h2>
-<p>Every Space owns a separate store for cookies, local storage, IndexedDB, service workers, permissions and HTTP cache. orbweave uses each engine's native isolation, so the separation is enforced by the web engine itself, not by orbweave rewriting requests.</p>
+<p>Every Space has its own cookies, local storage, IndexedDB, service workers and cache. The web engine enforces the separation.</p>
 <table>
-<thead><tr><th>OS</th><th>How a Space's store is created</th><th>Notes</th></tr></thead>
+<thead><tr><th>OS</th><th>What holds a Space's data</th></tr></thead>
 <tbody>
-<tr><td>macOS</td><td><code>WKWebsiteDataStore</code> created with a per-Space identifier (<code>dataStoreForIdentifier:</code>)</td><td>Each Space has a UUID; the same UUID always returns the same store, so every tab of the Space, including agent tabs, shares it live</td></tr>
-<tr><td>Windows</td><td>One WebView2 environment with one <strong>profile</strong> per Space (<code>ProfileName</code> in the controller options)</td><td>Profiles are fully separate cookie jars, storage, cache and permissions, while sharing one browser process, which keeps memory down</td></tr>
-<tr><td>Linux</td><td>One <code>WebKitNetworkSession</code> per Space, with its own data and cache directories</td><td>Many sessions share one web context; each tab picks its Space's session when it is created</td></tr>
+<tr><td>macOS</td><td>A <code>WKWebsiteDataStore</code> with the Space's own identifier</td></tr>
+<tr><td>Windows</td><td>A WebView2 profile per Space, in one shared environment</td></tr>
+<tr><td>Linux</td><td>A <code>WebKitNetworkSession</code> per Space, with its own data and cache folders</td></tr>
 </tbody>
 </table>
-<p>Tabs in the same Space share state the way tabs in one browser always do: sign in once and every tab in that Space is signed in. Agent background tabs of a Space use the same store object, which is how agents reuse your logins without ever seeing a password or a cookie value.</p>
-<p>Because the store belongs to the Space, moving a tab to another Space means recreating its web view in the new store. The page reloads and is signed in (or not) according to the destination Space.</p>
+<p>Sign in once and every tab in that Space is signed in. Agent tabs in the Space use the same store, which is how agents reuse your logins without seeing a password.</p>
 
 <h2>Themes and icons</h2>
-<p>Each Space has a color and an optional accent, used for the sidebar tint, the window background and the dot in the Space switcher, plus an icon (a symbol or emoji). The light, dark or system appearance applies to all Spaces. Themes make it obvious which context you are in before you type anything into a page.</p>
-<pre data-lang="sh" data-title="Terminal"><code>$ orbweave space set work --color "#2f9e8f" --accent "#5ab0f0" --icon "●"</code></pre>
+<p>A Space has a color, an optional accent, and an icon such as an emoji. Set them with <code>space set</code>. Put hex colors in quotes, because a shell reads a bare <code>#</code> as a comment.</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave space set Work --name "Day job" --color "#2f9e8f" --accent "#5ab0f0" --icon "●"</code></pre>
 
 <h2>Pinned and Today sections</h2>
-<p>Each Space's sidebar has two sections separated by a divider:</p>
 <ul>
-<li><strong>Pinned</strong> holds tabs and folders you keep. A pinned tab remembers its pinned URL; navigate away and a reset mark appears, click it to return. Pinned tabs are never auto-archived.</li>
-<li><strong>Today</strong> holds everything else. New tabs open here. Today tabs that you have not used for 12 hours move to the archive (configurable per Space, or off). The archive is searchable from the command bar for 30 days.</li>
+<li><strong>Pinned</strong> holds tabs and folders you keep. A pinned tab remembers its address, and is never archived on its own.</li>
+<li><strong>Today</strong> holds everything else. Tabs you have not used for 12 hours move to the archive, where they stay for 30 days. Both times are settings for the whole browser, see <a href="/docs/tab-lifecycle/">Tab lifecycle</a>.</li>
 </ul>
-<p>The <strong>Favorites</strong> grid at the top of the sidebar is shared by all Spaces, but each favorite opens in the Space you are in, with that Space's logins. See <a href="/docs/sidebar/">Sidebar</a> and <a href="/docs/tab-lifecycle/">Tab lifecycle</a>.</p>
+<p>The <strong>favorites</strong> row at the top of the sidebar is shared by all Spaces. A favorite opens in the Space you are in, with that Space's logins. See <a href="/docs/sidebar/">Sidebar</a>.</p>
 
 <h2>Ephemeral Spaces</h2>
-<p>An ephemeral Space uses an in-memory store (WebKit's non-persistent store on macOS and Linux, WebView2's private mode on Windows). Nothing it collects, cookies, history, cache or storage, is written to disk, and all of it is gone when the Space closes. Use one for a demo, a site you do not trust, a second account you only need once, or an agent experiment.</p>
+<p>An ephemeral Space keeps its site data in memory. Its tabs, history and cookies are never written to disk, and all of it is gone when you delete the Space or quit. Press <kbd>Cmd+Shift+N</kbd> (<kbd>Ctrl+Shift+N</kbd> on Windows and Linux) to open one.</p>
 <ul>
-<li>Ephemeral Spaces are excluded from <a href="/docs/backups/">backups</a>.</li>
-<li>Tabs in an ephemeral Space never sleep, because sleeping would throw away the only copy of their state.</li>
-<li>Agents that you have not approved yet only ever see a fresh ephemeral Space.</li>
+<li>It is left out of <a href="/docs/backups/">backups</a>.</li>
+<li>Its tabs never sleep, because sleeping could lose the only copy of their state.</li>
+<li>When an agent creates a Space, it is ephemeral unless the agent asks for a lasting one.</li>
 </ul>
-<pre data-lang="sh" data-title="Terminal"><code>$ orbweave space create scratch --ephemeral
-scratch "scratch" ephemeral</code></pre>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave space create scratch --ephemeral</code></pre>
 
 <h2>Agent access per Space</h2>
-<p>Each Space has one of three access levels for agents. You set it in the Space's settings or from the first-connect prompt when a new agent asks to use orbweave.</p>
 <table>
-<thead><tr><th>Level</th><th>Agents can</th><th>Agents cannot</th></tr></thead>
+<thead><tr><th>Level</th><th>What agents can do</th></tr></thead>
 <tbody>
-<tr><td><code>full</code></td><td>Open background tabs, read, snapshot, click, type, fill forms, navigate, download</td><td>Bypass approvals for sensitive actions, see vault secrets, or read cookie values without an extra grant</td></tr>
-<tr><td><code>read_only</code></td><td>Open background tabs, read, snapshot, screenshot, extract</td><td>Type, click, submit, or navigate away from the tab's site</td></tr>
-<tr><td><code>off</code></td><td>Nothing. The Space does not appear in <code>spaces_list</code></td><td>Anything at all</td></tr>
+<tr><td><code>full</code></td><td>Open background tabs, read, click, type, fill forms, navigate and download. Sensitive actions wait for your approval</td></tr>
+<tr><td><code>read_only</code></td><td>Open, read and close tabs of their own. No clicking, typing or changing anything</td></tr>
+<tr><td><code>off</code></td><td>Nothing. The Space does not appear to them at all</td></tr>
 </tbody>
 </table>
-<p>Within <code>full</code>, sensitive actions (payments, deleting things, sending, publishing, account settings, OAuth consent) still stop for your approval. Agents can read their own access with <code>permissions_get</code>; they can never change it, because changing access is an Admin command that is never granted to agents. See <a href="/docs/agents/safety/">Agent safety</a>.</p>
-<pre data-lang="sh" data-title="Terminal"><code># from your own terminal
-$ orbweave space access banking off
-$ orbweave space access work full
-$ orbweave space access research read_only</code></pre>
+<p>New Spaces use the default from Settings, Agents, which is <code>full</code>. Change one Space with <code>space access</code>. Agents can read their own access with <code>permissions_get</code> but never change it. See <a href="/docs/agents/safety/">Agent safety</a>.</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave space access Work read_only
+$ orbweave permissions get --space Work</code></pre>
 
 <h2>Switching Spaces</h2>
 <ul>
-<li><strong>Swipe:</strong> two fingers sideways on the sidebar slides to the next or previous Space.</li>
-<li><strong>Keyboard:</strong> <kbd>Ctrl+1</kbd> to <kbd>Ctrl+9</kbd> on macOS, <kbd>Alt+1</kbd> to <kbd>Alt+9</kbd> on Windows and Linux, jump to Space 1 to 9. <kbd>Cmd+Opt+Left</kbd> and <kbd>Cmd+Opt+Right</kbd> (<kbd>Ctrl+Alt+Left</kbd> and <kbd>Ctrl+Alt+Right</kbd>) move to the previous or next Space.</li>
-<li><strong>Switcher:</strong> click a dot in the strip at the bottom of the sidebar.</li>
-<li><strong>Command bar:</strong> type the Space name.</li>
+<li>Click a Space button at the bottom of the sidebar. <strong>+</strong> adds a new Space.</li>
+<li>Swipe sideways with two fingers on the sidebar.</li>
+<li>Press <kbd>Ctrl+1</kbd> to <kbd>Ctrl+9</kbd> on macOS, or <kbd>Alt+1</kbd> to <kbd>Alt+9</kbd> on Windows and Linux.</li>
+<li>Press <kbd>Cmd+Opt+Right</kbd> or <kbd>Cmd+Opt+Left</kbd> (<kbd>Ctrl+Alt+Right</kbd> or <kbd>Ctrl+Alt+Left</kbd>) for the next or previous one.</li>
+<li>Type its name in the <a href="/docs/command-bar/">command bar</a>.</li>
 </ul>
-<p>Switching is instant: orbweave hides one Space's web views and shows the other's. Pages in the Space you left keep running until they qualify for sleep under the normal <a href="/docs/tab-lifecycle/">tab lifecycle</a> rules.</p>
 
 <h2>Moving tabs between Spaces</h2>
-<p>Drag a tab onto a Space's dot in the switcher, choose <strong>Move to Space</strong> from its context menu, or use the command bar. The tab reloads in the destination Space's store (see <a href="#one-data-store-per-space">One data store per Space</a>). Folders move with all their tabs.</p>
-<pre data-lang="sh" data-title="Terminal"><code>$ orbweave tab move t7 --space personal
-$ orbweave tab move t7 --space work --pinned</code></pre>
+<p>Drag the tab onto a Space button, right-click it and choose the <strong>Move to</strong> entry for that Space, or press <kbd>Cmd+Shift+O</kbd> (<kbd>Ctrl+Shift+O</kbd>) and pick a Space. The page reloads, signed in or out according to the Space it is in now.</p>
 
 <h2>Spaces compared with browser profiles</h2>
-<p>Chrome and Edge profiles also separate cookies, so why Spaces?</p>
 <table>
-<thead><tr><th></th><th>Browser profiles (Chrome, Edge)</th><th>orbweave Spaces</th></tr></thead>
+<thead><tr><th></th><th>Profiles in other browsers</th><th>orbweave Spaces</th></tr></thead>
 <tbody>
-<tr><td>Separate cookies and storage</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
-<tr><td>Same window</td><td class="no">No, each profile opens its own windows</td><td class="yes">Yes, swipe between Spaces in one window</td></tr>
-<tr><td>Own pinned tabs, folders and theme</td><td class="part">Theme per profile, tabs per window</td><td class="yes">Yes</td></tr>
-<tr><td>Throwaway variant</td><td class="part">Guest or incognito window</td><td class="yes">Ephemeral Space, with its own sidebar</td></tr>
-<tr><td>Agent access control</td><td class="no">No</td><td class="yes"><code>full</code>, <code>read_only</code> or <code>off</code> per Space</td></tr>
+<tr><td>Separate logins</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
+<tr><td>Where they live</td><td>Usually one window per profile</td><td>All in one sidebar</td></tr>
+<tr><td>History</td><td>Separate per profile</td><td>One history that remembers the Space of each visit</td></tr>
+<tr><td>Settings, saved passwords and favorites</td><td>Separate per profile</td><td>Shared by all Spaces</td></tr>
+<tr><td>Agent access</td><td>Not part of profiles</td><td>Set per Space</td></tr>
 </tbody>
 </table>
-<p>Arc let several Spaces share one profile. orbweave keeps it simple: one Space, one store. If you want two Spaces with the same logins, sign in to both.</p>
+
+<h2>Deleting a Space</h2>
+<p>Deleting a Space closes its tabs and clears its website data. The last Space cannot be deleted. An agent can delete only ephemeral Spaces it created.</p>
 
 <h2>CLI and MCP equivalents</h2>
-<p>Every Space action is a registry command, available as a CLI command and an MCP tool with the same parameters. Commands that change what you see (switching your Space) need the <code>ui:show</code> grant when an agent calls them.</p>
 <table>
-<thead><tr><th>Action</th><th>CLI</th><th>MCP tool</th></tr></thead>
+<thead><tr><th>Do</th><th>CLI</th><th>MCP tool</th></tr></thead>
 <tbody>
 <tr><td>List Spaces</td><td><code>orbweave spaces list</code></td><td><code>spaces_list</code></td></tr>
-<tr><td>Create a Space</td><td><code>orbweave space create Research [--ephemeral]</code></td><td><code>space_create</code></td></tr>
-<tr><td>Rename, theme, icon</td><td><code>orbweave space set research --name Reading --color "#c084fc"</code></td><td><code>space_set</code></td></tr>
-<tr><td>Switch Space</td><td><code>orbweave space switch work</code></td><td><code>space_switch</code></td></tr>
-<tr><td>Set agent access</td><td><code>orbweave space access work read_only</code></td><td>Not available to agents</td></tr>
-<tr><td>Read agent access</td><td><code>orbweave permissions get --space work</code></td><td><code>permissions_get</code></td></tr>
-<tr><td>Move a tab</td><td><code>orbweave tab move t7 --space work</code></td><td><code>tab_move</code></td></tr>
-<tr><td>Which Space is signed in to a site</td><td><code>orbweave space resolve https://app.example.com</code></td><td><code>space_resolve</code></td></tr>
-<tr><td>Clear a Space's site data</td><td><code>orbweave data clear --space research</code></td><td><code>data_clear</code></td></tr>
-<tr><td>Delete a Space</td><td><code>orbweave space delete research</code></td><td><code>space_delete</code></td></tr>
+<tr><td>Create</td><td><code>orbweave space create Research</code></td><td><code>space_create</code></td></tr>
+<tr><td>Change name, color or icon</td><td><code>orbweave space set Work --icon "●"</code></td><td><code>space_set</code></td></tr>
+<tr><td>Switch</td><td><code>orbweave space switch Work</code></td><td><code>space_switch</code></td></tr>
+<tr><td>Reorder</td><td><code>orbweave space reorder Work 0</code></td><td><code>space_reorder</code></td></tr>
+<tr><td>Find the Space signed in to a site</td><td><code>orbweave space resolve https://example.com</code></td><td><code>space_resolve</code></td></tr>
+<tr><td>Move a tab</td><td><code>orbweave tab move t7 --space Work</code></td><td><code>tab_move</code></td></tr>
+<tr><td>Set agent access</td><td><code>orbweave space access Work off</code></td><td>People only</td></tr>
+<tr><td>Delete</td><td><code>orbweave space delete Research</code></td><td><code>space_delete</code></td></tr>
 </tbody>
 </table>
-<p>Agents can delete only ephemeral Spaces they created themselves; anything else needs your approval. Deleting a Space removes its store from disk once no tab is using it.</p>
+<p>Commands take a Space's name or its id. Names ignore case.</p>
 <pre data-lang="sh" data-title="Terminal"><code>$ orbweave spaces list
-personal  "Personal"  full     12 tabs
-work      "Work"      full     31 tabs
-banking   "Banking"   off       4 tabs
-scratch   "scratch"   full      1 tab  ephemeral</code></pre>
+s_ibo9o4tp "Personal"     full        3 tabs  (active)
+s_gnnxc1uj "Work"         read_only   0 tabs</code></pre>
 
 <h2>Related</h2>
 <div class="cards">
-<a class="card" href="/docs/sidebar/"><b>Sidebar</b><span>Pinned, Today, folders, favorites and the Space switcher.</span></a>
-<a class="card" href="/docs/privacy/"><b>Privacy</b><span>Isolation, ephemeral Spaces and what agents can see.</span></a>
-<a class="card" href="/docs/agents/background-tabs/"><b>Background tabs</b><span>How agents use a Space's logins without disturbing you.</span></a>
+<a class="card" href="/docs/sidebar/"><b>Sidebar</b><span>Pinned tabs, folders and favorites.</span></a>
+<a class="card" href="/docs/privacy/"><b>Privacy</b><span>Tracking protection and where data is stored.</span></a>
+<a class="card" href="/docs/agents/safety/"><b>Agent safety</b><span>What each permission class covers.</span></a>
 </div>

@@ -9,7 +9,7 @@ globalThis.OrbSettingsFields = [
       { "key": "general.system_context_menu", "type": "toggle", "label": "Use the system right-click menu", "hint": "Show the web engine menu instead of the orbweave menu. Shift and right-click always shows it." },
       { "key": "general.new_tab_url", "type": "text", "label": "New tab page", "placeholder": "Start page", "hint": "Address a new window opens. Leave empty for the start page." },
       { "key": "general.ask_where_to_save", "type": "toggle", "label": "Ask where to save downloads", "hint": "Choose a folder for every file.", "on": [] },
-      { "key": "general.downloads_dir", "type": "text", "nullable": true, "label": "Downloads folder", "placeholder": "System Downloads folder", "hint": "Where your downloads and saved pages go.", "notes": { "windows": "On Windows only saved pages go there." } },
+      { "key": "general.downloads_dir", "type": "text", "nullable": true, "label": "Downloads folder", "placeholder": "System Downloads folder", "hint": "Where your downloads and saved pages go." },
       { "key": "general.spell_check", "type": "toggle", "label": "Check spelling as you type", "hint": "Underline misspelled words in text fields.", "on": ["macos", "linux"] },
       { "key": "general.user_agent", "type": "text", "nullable": true, "label": "User agent", "placeholder": "Web engine default", "hint": "How the browser names itself to sites. Applies to tabs opened or woken after the change." }
     ]
@@ -53,8 +53,8 @@ globalThis.OrbSettingsFields = [
     "title": "Privacy",
     "fields": [
       { "key": "privacy.https_upgrade", "type": "toggle", "label": "Upgrade to HTTPS", "hint": "Use HTTPS on sites known to support it. Applies to tabs opened or woken after the change.", "on": ["macos"] },
-      { "key": "privacy.block_trackers", "type": "toggle", "label": "Block trackers and ads", "hint": "Shields: use the filter lists below on every tab.", "on": ["macos", "linux"] },
-      { "key": "privacy.cosmetic_filtering", "type": "toggle", "label": "Hide ad placeholders", "hint": "Hide the empty boxes left where ads were blocked.", "on": ["macos", "linux"] },
+      { "key": "privacy.block_trackers", "type": "toggle", "label": "Block trackers and ads", "hint": "Shields: use the filter lists below on every tab." },
+      { "key": "privacy.cosmetic_filtering", "type": "toggle", "label": "Hide ad placeholders", "hint": "Hide the empty boxes left where ads were blocked." },
       {
         "key": "privacy.filter_lists",
         "type": "list",
@@ -66,10 +66,9 @@ globalThis.OrbSettingsFields = [
         "columns": [
           { "name": "name", "label": "List name", "kind": "text", "pattern": "^[A-Za-z0-9_-]{1,40}$", "error": "Use letters, digits, - and _ in the name" },
           { "name": "url", "label": "List address", "kind": "text", "pattern": "^https:/{2}\\S+$", "error": "Use an address that starts with https" }
-        ],
-        "on": ["macos", "linux"]
+        ]
       },
-      { "key": "privacy.filter_update_hours", "type": "number", "label": "Update filter lists every", "min": 1, "max": 720, "unit": "hours", "hint": "Lists older than this are downloaded again.", "on": ["macos", "linux"] },
+      { "key": "privacy.filter_update_hours", "type": "number", "label": "Update filter lists every", "min": 1, "max": 720, "unit": "hours", "hint": "Lists older than this are downloaded again." },
       {
         "key": "privacy.shields_off",
         "type": "list",
@@ -77,14 +76,13 @@ globalThis.OrbSettingsFields = [
         "label": "Sites without Shields",
         "hint": "Ads and trackers are allowed on these sites.",
         "add": "Add site",
-        "columns": [{ "name": "site", "label": "Site without Shields", "kind": "site", "placeholder": "example.com", "error": "Enter a site such as example.com" }],
-        "on": ["macos", "linux"]
+        "columns": [{ "name": "site", "label": "Site without Shields", "kind": "site", "placeholder": "example.com", "error": "Enter a site such as example.com" }]
       },
-      { "key": "privacy.clean_links", "type": "toggle", "label": "Remove tracking from links", "hint": "Strip click IDs such as utm_ and fbclid, and skip known tracking redirects.", "on": ["macos", "linux"] },
+      { "key": "privacy.clean_links", "type": "toggle", "label": "Remove tracking from links", "hint": "Strip click IDs such as utm_ and fbclid, and skip known tracking redirects." },
       { "key": "privacy.fingerprint_protection", "type": "toggle", "label": "Block fingerprinting", "hint": "Give each site slightly different canvas, WebGL and audio readouts so they cannot track you across sites." },
       { "key": "privacy.global_privacy_control", "type": "toggle", "label": "Send Global Privacy Control", "hint": "Tell sites not to sell or share your data." },
-      { "key": "privacy.trim_referrer", "type": "toggle", "label": "Trim the referrer", "hint": "Tell other sites which site you came from, never the full address.", "on": ["macos", "linux"] },
-      { "key": "privacy.block_third_party_cookies", "type": "toggle", "label": "Block third-party cookies", "hint": "Stop sites embedded in a page from tracking you with cookies.", "on": ["linux"], "notes": { "macos": "Always on in macOS." } },
+      { "key": "privacy.trim_referrer", "type": "toggle", "label": "Trim the referrer", "hint": "Tell other sites which site you came from, never the full address." },
+      { "key": "privacy.block_third_party_cookies", "type": "toggle", "label": "Block third-party cookies", "hint": "Stop sites embedded in a page from tracking you with cookies.", "on": ["linux", "windows"], "notes": { "macos": "Always on in macOS." } },
       { "key": "privacy.safe_browsing", "type": "toggle", "label": "Warn about dangerous sites", "hint": "Show a warning before a reported phishing or malware site opens.", "on": ["macos"] },
       { "key": "privacy.record_history", "type": "toggle", "label": "Record history", "hint": "Remember the pages you visit so you can search them." },
       { "key": "privacy.clear_history_on_exit", "type": "toggle", "label": "Clear history on quit", "hint": "Delete every visit in every Space each time orbweave quits." }
@@ -174,8 +172,8 @@ globalThis.OrbSettingsFields = [
         "add": "Add Space",
         "columns": [{ "name": "space", "label": "Space with readable cookies", "kind": "space", "error": "Pick a Space" }]
       },
-      { "key": "env.block_agent_ads", "type": "toggle", "label": "Block ads in agent tabs", "hint": "Block ads and trackers for agents even when Shields are off.", "on": ["macos", "linux"] },
-      { "key": "env.downloads_dir", "type": "text", "nullable": true, "label": "Agent files folder", "placeholder": "System Downloads folder", "hint": "Each agent saves its files in its own folder in here.", "notes": { "windows": "On Windows, files that a page downloads go to the system Downloads folder." } },
+      { "key": "env.block_agent_ads", "type": "toggle", "label": "Block ads in agent tabs", "hint": "Block ads and trackers for agents even when Shields are off." },
+      { "key": "env.downloads_dir", "type": "text", "nullable": true, "label": "Agent files folder", "placeholder": "System Downloads folder", "hint": "Each agent saves its files in its own folder in here." },
       { "key": "env.recordings_dir", "type": "text", "nullable": true, "label": "Recordings folder", "placeholder": "Agent files folder", "hint": "Where recordings go when an agent does not name a full path." },
       { "key": "env.max_download_mb", "type": "number", "label": "Hold agent downloads above", "min": 1, "max": 100000, "unit": "MB", "hint": "Larger files wait until you agree to keep them." },
       {

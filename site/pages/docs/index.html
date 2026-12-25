@@ -3,15 +3,15 @@ description: What orbweave is, who it is for, the three ideas behind it, and how
 ---
 <p>orbweave is an open source desktop browser written in Rust. It runs on the web engine your operating system already ships (WKWebView on macOS, WebView2 on Windows, WebKitGTK 6.0 on Linux), wraps it in an Arc-style interface with Spaces and a vertical sidebar, and exposes every action to agents through a command line tool, an MCP server (Model Context Protocol, the standard way agent apps call tools) and generated skills (instruction files that teach an agent how to use orbweave).</p>
 <p>It is one binary. Run <code>orbweave</code> and you get the browser. Run <code>orbweave &lt;command&gt;</code> and you get a CLI that talks to the running browser. Run <code>orbweave mcp</code> and you get an MCP server for agent clients such as Claude Code, Codex, Cursor or VS Code.</p>
-<div class="callout warn"><p><strong>orbweave is an early build and not ready for personal use yet.</strong> These docs describe the current release, and the design where a feature has not shipped; each page carries a status badge. The <a href="/docs/status/">project status</a> page lists what works today.</p></div>
+<div class="callout warn"><p><strong>orbweave is an early build and not ready for personal use yet.</strong> These docs describe the current code. The <a href="/docs/status/">project status</a> page lists what works today on each OS.</p></div>
 
 <h2>Who orbweave is for</h2>
 <p>orbweave is built for two kinds of people, and often they are the same person.</p>
 <h3>People who want a lightweight, open source Arc alternative</h3>
 <p>Arc changed how many people browse: a sidebar instead of a tab strip, Spaces that separate work from home, pinned tabs that remember where they started, and Today tabs that tidy themselves away. Arc stopped getting new features in 2025 and was shut down in December 2026, and most of its open source successors are built on Firefox or Chromium, which means shipping and updating a full browser engine.</p>
-<p>orbweave keeps the parts of that model that matter day to day and drops the bundled engine. The result is designed to be a small download, low memory with one window open, and tabs that sleep when you stop looking at them. See <a href="/docs/spaces/">Spaces</a>, the <a href="/docs/sidebar/">sidebar</a> and the <a href="/docs/command-bar/">command bar</a>.</p>
+<p>orbweave keeps the parts of that model that matter day to day and drops the bundled engine. The result is a small program, and tabs that sleep when you stop looking at them. See <a href="/docs/spaces/">Spaces</a>, the <a href="/docs/sidebar/">sidebar</a> and the <a href="/docs/command-bar/">command bar</a>.</p>
 <h3>People who run coding and browsing agents</h3>
-<p>If you use an agent that can run shell commands or call MCP tools, you have probably watched it struggle with a browser: a separate Chromium with no logins, a debugging port that takes over a window, screenshots where text would do. orbweave is designed so that agents work in hidden background tabs that share the logged-in sessions of a Space you choose, in parallel, without moving your cursor or stealing focus. They get compact page snapshots with stable element refs like <code>@e12</code>, a diff after every action, and batch tools that cut round trips. See <a href="/docs/agents/">agents</a>.</p>
+<p>If you use an agent that can run shell commands or call MCP tools, you have probably watched it struggle with a browser: a separate Chromium with no logins, a debugging port that takes over a window, screenshots where text would do. In orbweave, agents work in hidden background tabs that share the logged-in sessions of a Space you choose, in parallel, without moving your cursor or stealing focus. They get compact page snapshots with stable element refs like <code>@e12</code>, a diff after every action, and batch tools that cut round trips. See <a href="/docs/agents/">agents</a>.</p>
 
 <h2>The three ideas</h2>
 <p>Almost every design decision in orbweave follows from one of these.</p>
@@ -25,12 +25,12 @@ description: What orbweave is, who it is for, the three ideas behind it, and how
 <tr><td>Linux</td><td>WebKitGTK 6.0</td><td>GTK 4</td></tr>
 </tbody>
 </table>
-<p>The engine updates with your OS, so security fixes arrive without an orbweave release. The binary stays small because it contains the browser shell, not the engine. Crypto, the keychain, compression and video encoding also come from the OS. The <a href="/docs/stack/">stack</a> and <a href="/docs/dependencies/">dependency policy</a> pages explain the trade-offs.</p>
+<p>The engine updates with your OS, so security fixes arrive without an orbweave release. The binary stays small because it contains the browser shell, not the engine. Crypto, the keychain and compression also come from the OS. The <a href="/docs/stack/">stack</a> and <a href="/docs/dependencies/">dependency policy</a> pages explain the trade-offs.</p>
 <h3>2. Spaces</h3>
 <p>A Space is a named context with its own theme, icon, pinned tabs, folders and Today tabs, and its own website data store: cookies, local storage, IndexedDB and cache. Logging into a site in your Work Space does not log you in at home. Spaces are also the unit of agent access: each Space is set to <code>full</code>, <code>read_only</code> or <code>off</code> for agents, so you decide which accounts an agent can touch. See <a href="/docs/spaces/">Spaces</a>.</p>
 <h3>3. One command registry for humans and agents</h3>
-<p>Every action in orbweave, from "pin this tab" to "take a snapshot", is described once in a command registry: its parameters, its output, its permission class and its examples. The menus, keyboard shortcuts and command bar call registry commands. The CLI, the MCP tools, the HTTP API and the skill documentation are generated from the same registry. A parity check in the build fails if any command lacks a CLI path, a tool name, a summary or an example.</p>
-<p>The practical effect: anything you can do with a click, your agent can do with a call, and the docs for both stay in step.</p>
+<p>Every action in orbweave, from "pin this tab" to "take a snapshot", is described once in a command registry: its parameters, its output, its permission class and its examples. The menus, keyboard shortcuts and command bar call registry commands. The CLI, the MCP tools, the HTTP API and the skill documentation are generated from the same registry. A test fails if any command lacks a CLI path, a tool name, a summary or an example.</p>
+<p>The effect: nearly everything you can do with a click, your agent can do with a call. A few commands, such as showing a saved password, are for people only.</p>
 <pre data-lang="sh" data-title="Terminal"><code># the same registry command, three ways
 # keyboard: Cmd+D (macOS) or Ctrl+D (Windows and Linux)
 $ orbweave tab pin t7
@@ -40,24 +40,25 @@ $ orbweave tab pin t7
 <p>The docs navigation groups pages by what you are trying to do.</p>
 <div class="cards">
 <a class="card" href="/docs/install/"><b>Getting started</b><span>Install, first run, importing from another browser, and project status.</span></a>
-<a class="card" href="/docs/spaces/"><b>Browsing</b><span>Spaces, sidebar, command bar, split view, tab sleep, shortcuts, search and privacy.</span></a>
-<a class="card" href="/docs/sessions-vault/"><b>Your data</b><span>The sign-in vault, encrypted backups to folders, clouds and GitHub, and restore.</span></a>
+<a class="card" href="/docs/spaces/"><b>Browsing</b><span>Spaces, sidebar, command bar, split view, tab sleep, shortcuts, search, privacy and settings.</span></a>
+<a class="card" href="/docs/sessions-vault/"><b>Your data</b><span>Passwords, cards and addresses, encrypted backups to folders, clouds and GitHub, and restore.</span></a>
 <a class="card" href="/docs/agents/"><b>Agents</b><span>CLI, MCP, skills, background tabs, snapshots, parallel work, safety and recipes.</span></a>
-<a class="card" href="/docs/architecture/"><b>Under the hood</b><span>Architecture, stack, dependencies, performance targets, security and platforms.</span></a>
+<a class="card" href="/docs/architecture/"><b>Under the hood</b><span>Architecture, stack, dependencies, performance, security and platforms.</span></a>
 <a class="card" href="/docs/contributing/"><b>Project</b><span>How to contribute and the MIT license.</span></a>
 </div>
 
 <h2>Where to start</h2>
 <ul>
 <li><strong>You want to try the browser:</strong> read <a href="/docs/install/">Install</a>, then the <a href="/docs/quickstart/">Quickstart</a>. Coming from Arc, Chrome, Safari or Firefox? See <a href="/docs/import/">Import</a>.</li>
-<li><strong>You want to connect an agent:</strong> the second half of the <a href="/docs/quickstart/">Quickstart</a> shows how Claude Code, Codex or Cursor will connect. Then read <a href="/docs/agents/setup/">agent setup</a> and the <a href="/docs/agents/cli/">CLI</a> reference.</li>
+<li><strong>You want to connect an agent:</strong> the second half of the <a href="/docs/quickstart/">Quickstart</a> shows how Claude Code, Codex or Cursor connect. Then read <a href="/docs/agents/setup/">agent setup</a> and the <a href="/docs/agents/cli/">CLI</a> reference.</li>
+<li><strong>You want to change something:</strong> see <a href="/docs/configuration/">Configuration</a> for every setting and <a href="/docs/updates/">Updates</a> for channels.</li>
 <li><strong>You want to know how it works:</strong> start with <a href="/docs/architecture/">Architecture</a>.</li>
-<li><strong>You want to compare:</strong> see <a href="/compare/">Compare browsers</a> and the <a href="/benchmarks/">benchmark plan</a>.</li>
+<li><strong>You want to compare:</strong> see <a href="/compare/">Compare browsers</a> and the <a href="/benchmarks/">benchmarks</a>.</li>
 </ul>
 
 <h2>Current status</h2>
 <p>orbweave is being built in the open, as its author's personal daily browser first. Early builds are released for macOS, Windows and Linux, with the browser, the agent stack, backups and automatic updates. macOS is the most complete. See <a href="/docs/status/">project status</a> for what works today and <a href="/docs/install/">install</a> to try it.</p>
-<p>The <a href="/docs/status/">project status</a> page shows what exists in the repository today. The <a href="/roadmap/#phases">roadmap</a> has the full phase plan, ordered but not dated.</p>
+<p>The <a href="/roadmap/#phases">roadmap</a> has what comes next, ordered but not dated.</p>
 
 <h2>Related</h2>
 <div class="cards">

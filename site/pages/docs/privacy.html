@@ -1,118 +1,103 @@
-title: Privacy
-description: Privacy by design in orbweave: no telemetry, per-Space isolation, tracking protection, site permissions, ephemeral Spaces, agent limits and data locations.
-status: planned
+title: Privacy: Shields, data and agents
+description: What orbweave blocks and sends, every privacy setting with its default and where it works on macOS, Windows and Linux, and where your data is stored.
+status: building
 ---
-<p>orbweave is a local program. It has no account, no server of its own, and no analytics. Your Spaces, history and settings live on your disk, website data lives in the OS web engine's stores, and secrets live in the OS keychain. This page explains what that means in detail, including what agents can and cannot see.</p>
+<p>orbweave has no account and no telemetry. It blocks trackers and ads where the web engine allows it, and it keeps your data on your machine.</p>
 
 <h2>No telemetry</h2>
-<p>orbweave does not collect usage data, crash reports or identifiers, and has no code path that sends them. Concretely:</p>
+<p>orbweave does not collect usage data, crash reports or identifiers. The requests it makes for itself are:</p>
 <ul>
-<li>No analytics, no "anonymous" usage pings, no experiment flags fetched from a server.</li>
-<li>No crash reporter that uploads anything. Crash logs stay on disk, and you can attach one to a bug report yourself.</li>
-<li>No remote configuration or kill switch controlled by anyone but you.</li>
+<li>Downloading the two filter lists for Shields from <code>easylist.to</code>.</li>
+<li>Checking for updates, and downloading one.</li>
+<li>Uploading <a href="/docs/backups/">backups</a> to a place you set up.</li>
 </ul>
-<p>The network requests orbweave makes on its own behalf are ones you turn on or start: downloading an update when you run <code>orbweave update</code>, uploading backups to a target you configured, and remote search suggestions if you enabled them for an engine. Pages you visit make their own requests, of course, and the protections on this page apply to those.</p>
-<p>The web engines are your OS's own, and their behaviour is set by Apple, Microsoft or your distribution. On Windows, WebView2 is part of Microsoft Edge's runtime, and orbweave turns off the Edge features it can that check URLs with a remote service, such as SmartScreen, when it creates the engine.</p>
+<p>The web engine belongs to your OS and can make requests of its own. On Windows, orbweave turns off SmartScreen, which would send addresses to Microsoft.</p>
 
 <h2>Isolation per Space</h2>
-<p>Every Space has its own website data store: cookies, local storage, IndexedDB, service workers, cache and site permissions. A tracker that sees you in your Personal Space cannot link that to your Work Space through cookies or storage, because the stores never meet. See <a href="/docs/spaces/">Spaces</a> for how each engine enforces this.</p>
-<p>Inside a Space, the engines add their own protections. WebKit (macOS and Linux) partitions third-party storage and applies Intelligent Tracking Prevention. WebView2 applies Edge's tracking prevention, which orbweave sets to strict.</p>
+<p>Every Space has its own cookies, storage and cache, so a tracker cannot use them to link what you do in two Spaces. See <a href="/docs/spaces/">Spaces</a>.</p>
 
-<h2>Tracking protection</h2>
-<p>On top of what the engines already do, orbweave adds Shields, on by default. They run on macOS and Linux today; Windows follows.</p>
+<h2 id="tracking-protection">Privacy settings</h2>
+<p>All of these are in Settings, Privacy, unless noted. Everything here is on by default.</p>
 <table>
-<thead><tr><th>Protection</th><th>How</th><th>Setting</th></tr></thead>
+<thead><tr><th>Setting</th><th>What it does</th><th>macOS</th><th>Windows</th><th>Linux</th></tr></thead>
 <tbody>
-<tr><td>Ad and tracker blocking</td><td>EasyList and EasyPrivacy, downloaded in the background, converted to content rule lists and compiled once by the engine, which then checks requests with no per-request cost. The lists refresh every day.</td><td><code>privacy.block_trackers</code>, <code>privacy.filter_lists</code>, <code>privacy.filter_update_hours</code></td></tr>
-<tr><td>Hiding ad placeholders</td><td>Element hiding rules from the same lists remove the empty boxes ads leave behind</td><td><code>privacy.cosmetic_filtering</code></td></tr>
-<tr><td>Shields per site</td><td>Put Shields down on a site that breaks, and back up later</td><td><code>privacy.shields_off</code>, <code>orbweave shields site</code></td></tr>
-<tr><td>HTTPS upgrade</td><td>Requests to hosts known to support HTTPS are upgraded by the engine. An HTTPS-only mode that tries every site over HTTPS first is planned. Changes apply to tabs opened or woken after the change. macOS only for now.</td><td><code>privacy.https_upgrade</code></td></tr>
-<tr><td>Link cleaning</td><td>Click IDs such as <code>utm_</code>, <code>fbclid</code> and <code>gclid</code> are removed from a page's address before it opens. On Linux this covers addresses you open and links you click, not redirects or addresses a page's script sets.</td><td><code>privacy.clean_links</code></td></tr>
-<tr><td>Bounce tracking</td><td>Some sites send outgoing links through a redirector that records the click. When its address carries the real destination, orbweave opens the destination directly. It keeps a short list of known redirectors and only follows <code>http</code> and <code>https</code> destinations. On Linux the same limits as link cleaning apply.</td><td><code>privacy.clean_links</code></td></tr>
-<tr><td>Third-party cookies</td><td>WebKit's Intelligent Tracking Prevention stops sites embedded in a page from using cookies. On macOS it is always on, because WebKit has no public switch for it, so the setting only has an effect on Linux.</td><td><code>privacy.block_third_party_cookies</code></td></tr>
-<tr><td>Referrer trimming</td><td>Other sites see only the origin of the page you came from, such as <code>https://example.com/</code>, even when that page asks for its full address to be sent. A page's stricter policy is kept. On Linux, images and frames that a page loads from other sites rely on third-party cookie blocking being on as well.</td><td><code>privacy.trim_referrer</code></td></tr>
-<tr><td>Fraudulent website warnings</td><td>WebKit warns before a page reported as phishing or malware opens. macOS only: WebKitGTK has no such service, so the setting has no effect on Linux.</td><td><code>privacy.safe_browsing</code></td></tr>
-<tr><td>Fingerprinting protection</td><td>Canvas, WebGL and audio readouts get tiny noise that differs per site and per launch, and the CPU core count varies, so a fingerprint taken on one site does not match another</td><td><code>privacy.fingerprint_protection</code></td></tr>
-<tr><td>Global Privacy Control</td><td>Pages see <code>navigator.globalPrivacyControl</code>, which asks sites not to sell or share your data where the law backs it</td><td><code>privacy.global_privacy_control</code></td></tr>
+<tr><td>Block trackers and ads<br><code>privacy.block_trackers</code></td><td>Blocks requests on the EasyList and EasyPrivacy lists</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
+<tr><td>Hide ad placeholders<br><code>privacy.cosmetic_filtering</code></td><td>Hides the empty boxes that blocked ads leave</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
+<tr><td>Upgrade to HTTPS<br><code>privacy.https_upgrade</code></td><td>Uses HTTPS for sites the engine knows support it</td><td class="yes">Yes</td><td class="no">No</td><td class="no">No</td></tr>
+<tr><td>Remove tracking from links<br><code>privacy.clean_links</code></td><td>Removes click IDs such as <code>utm_</code>, <code>fbclid</code> and <code>gclid</code>, and skips known redirect pages that record the click</td><td class="yes">Yes</td><td class="part">Partly</td><td class="part">Partly</td></tr>
+<tr><td>Block third-party cookies<br><code>privacy.block_third_party_cookies</code></td><td>Stops sites embedded in a page from using cookies to track you</td><td class="yes">Always on</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
+<tr><td>Trim the referrer<br><code>privacy.trim_referrer</code></td><td>Tells other sites which site you came from, not the full address</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
+<tr><td>Warn about dangerous sites<br><code>privacy.safe_browsing</code></td><td>Warns before a reported phishing or malware page opens</td><td class="yes">Yes</td><td class="no">No</td><td class="no">No</td></tr>
+<tr><td>Block fingerprinting<br><code>privacy.fingerprint_protection</code></td><td>Adds small changes to canvas, WebGL and audio readouts and the reported number of CPU cores, different per site and per launch</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
+<tr><td>Send Global Privacy Control<br><code>privacy.global_privacy_control</code></td><td>Tells sites not to sell or share your data</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
+<tr><td>Record history<br><code>privacy.record_history</code></td><td>Keeps the pages you visit in your <a href="/docs/downloads-history/#history">history</a></td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
 </tbody>
 </table>
-<pre data-lang="sh" data-title="Terminal"><code>$ orbweave shields status
-shields on (lists applied)
-example.com: shields up
-easylist 82406 of 85212 rules
-easyprivacy 57107 of 57205 rules
-privacy.block_third_party_cookies: always on
-privacy.safe_browsing: on
-privacy.trim_referrer: on
-general.spell_check: on
-$ orbweave shields site example.com --state down</code></pre>
-<p>The last lines show what your platform does with each setting: <code>on</code> or <code>off</code> as you set it, <code>always on</code> when the engine cannot turn it off, and <code>unsupported</code> when the engine does not have it. The example is from macOS. Changes apply to open pages at their next load.</p>
-<p>Spell checking in text fields is a setting too, <code>general.spell_check</code>, on by default. On Linux it uses the installed dictionary for your locale.</p>
-<p>orbweave does not try to make every user look identical the way Tor Browser does. That needs changes inside the engine that a system web engine does not allow. If you need that level of anonymity, use Tor Browser.</p>
+<p>Good to know:</p>
+<ul>
+<li><strong>When a change applies.</strong> Most changes apply when a page next loads. The HTTPS upgrade applies to tabs opened or woken after it.</li>
+<li><strong>Links on Linux and Windows.</strong> Cleaning covers addresses you open and links you click, not redirects or addresses set by a page's script.</li>
+<li><strong>Fingerprinting.</strong> The noise makes it harder to follow you from site to site. It does not make everyone look the same, as Tor Browser does.</li>
+<li><strong>Spell checking</strong> is <code>general.spell_check</code> in Settings, General, on by default. orbweave controls it on macOS and Linux.</li>
+<li><strong>Clear history on quit</strong> (<code>privacy.clear_history_on_exit</code>) is off by default. Turn it on to start with an empty history each time.</li>
+</ul>
+
+<h2>Shields</h2>
+<p>Shields is the name for blocking by filter lists, on macOS and Linux. If a site breaks, click the shield in the address pill to put Shields down for that site. The page reloads. Click it again to put them back up.</p>
+<p>The lists are downloaded on the first launch, so nothing is blocked until that finishes. After that, orbweave looks for new lists when it starts, if the ones it has are older than 24 hours.</p>
+<table>
+<thead><tr><th>Setting</th><th>Default</th><th>What it holds</th></tr></thead>
+<tbody>
+<tr><td><code>privacy.filter_lists</code></td><td>EasyList and EasyPrivacy</td><td>The lists to use, with an <code>https</code> address each</td></tr>
+<tr><td><code>privacy.filter_update_hours</code></td><td>24</td><td>How old a list may get</td></tr>
+<tr><td><code>privacy.shields_off</code></td><td>Empty</td><td>Sites where Shields are down</td></tr>
+</tbody>
+</table>
+<table>
+<thead><tr><th>Do</th><th>CLI</th><th>MCP tool</th></tr></thead>
+<tbody>
+<tr><td>See what is on</td><td><code>orbweave shields status</code></td><td><code>shields_status</code></td></tr>
+<tr><td>Turn Shields off for a site</td><td><code>orbweave shields site example.com --state down</code></td><td><code>shields_site</code></td></tr>
+<tr><td>Download the lists now</td><td><code>orbweave shields update</code></td><td><code>shields_update</code></td></tr>
+<tr><td>Change a setting</td><td><code>orbweave settings set privacy.clean_links false</code></td><td><code>settings_set</code>, after you approve</td></tr>
+</tbody>
+</table>
+<p>For four settings that depend on the engine, <code>shields status</code> also prints what your OS does with them: <code>on</code>, <code>off</code>, <code>always on</code> or <code>unsupported</code>. When an agent wants to put Shields down, you are asked first.</p>
 
 <h2>Site permissions</h2>
-<p>Camera, microphone, location, notifications, clipboard reading and similar permissions are asked for per site, per Space. orbweave shows its own prompt in the sidebar, remembers your answer for that site in that Space, and lists every decision in the site settings panel behind the URL pill.</p>
-<ul>
-<li>Choices: allow, allow once, block.</li>
-<li>A permission granted in Work does not carry over to Personal.</li>
-<li>Agent tabs never show permission prompts; camera, microphone, location and notifications are denied for agent tabs by default.</li>
-</ul>
-<pre data-lang="sh" data-title="Terminal"><code>$ orbweave site permissions meet.example.com --space work
-camera      allow
-microphone  allow
-location    ask
-$ orbweave site permissions reset meet.example.com --space work</code></pre>
+<p>Camera, microphone, location and similar requests appear as a card in the sidebar. Agent tabs never ask. See <a href="/docs/site-permissions/">Site permissions</a>.</p>
 
 <h2>Private browsing with ephemeral Spaces</h2>
-<p>Instead of a separate private window mode, orbweave has ephemeral Spaces. An ephemeral Space has an in-memory store: nothing it collects is written to disk, it is never included in backups, it records no history, and closing it erases everything. Because it is a Space, it gets its own sidebar and theme, so you can see at a glance that you are in it. Press <kbd>Cmd+Shift+N</kbd> (<kbd>Ctrl+Shift+N</kbd>) for a new one.</p>
-<p>Ephemeral is about what stays on your machine. Sites still see your IP address and can fingerprint your device, as in any private mode.</p>
+<p>An ephemeral Space is orbweave's private mode. Its site data stays in memory, it records no history, it is left out of backups, and deleting it or quitting erases it. Press <kbd>Cmd+Shift+N</kbd> (<kbd>Ctrl+Shift+N</kbd> on Windows and Linux) for a new one. Sites still see your IP address, as in any private mode.</p>
 
 <h2>What agents can and cannot see</h2>
-<p>Agents are powerful because they can use your logged-in sessions, so orbweave puts a hard boundary around what they get.</p>
 <table>
 <thead><tr><th>Agents can</th><th>Agents cannot</th></tr></thead>
 <tbody>
-<tr><td>Use Spaces you set to <code>full</code> or <code>read_only</code>, in their own background tabs</td><td>See Spaces you set to <code>off</code>; they do not even appear in the list</td></tr>
-<tr><td>Read pages they open, as text, snapshots or screenshots</td><td>Read your own tabs, unless you hand one over or let them clone it</td></tr>
-<tr><td>Act on pages, within the Space's access level</td><td>Complete sensitive actions (payment, delete, send, publish, account changes) without your approval</td></tr>
-<tr><td>Sign in through the vault by naming a login</td><td>See any password, one-time code or vault secret; values are redacted from every output, log and recording</td></tr>
-<tr><td>See cookie names and metadata</td><td>Read cookie values in your Spaces, unless you grant <code>cookies:read</code> for that Space</td></tr>
-<tr><td>Read their own entries in the audit log</td><td>Change their access, settings or the audit log</td></tr>
+<tr><td>Work in Spaces set to <code>full</code>, and read in Spaces set to <code>read_only</code>, in tabs of their own</td><td>See Spaces set to <code>off</code></td></tr>
+<tr><td>See the titles and addresses of your tabs in those Spaces, and search their history</td><td>Read the content of your own tabs. They can open a copy with <code>tab_clone</code></td></tr>
+<tr><td>Sign in through the vault by naming a login</td><td>See passwords, one-time codes or other vault secrets</td></tr>
+<tr><td>Ask for the cookies of a site, which waits for your approval</td><td>Read cookie values, unless you add the Space to <code>env.cookie_value_spaces</code> or the Space is ephemeral</td></tr>
+<tr><td>Read their own access level</td><td>Change their access or any setting</td></tr>
 </tbody>
 </table>
-<p>A few more rules apply to every agent:</p>
-<ul>
-<li>A new agent must be approved by you in a native prompt the first time it connects. Until then it sees only a fresh ephemeral Space.</li>
-<li>Agents never touch the system clipboard, never move your cursor, never take focus, and agent tabs are muted.</li>
-<li>Text from web pages is marked as untrusted in everything returned to the agent, and hidden text is left out of snapshots, which blunts prompt injection through pages.</li>
-<li>Every agent action is written to an append-only audit log with a hash chain, so tampering is detectable.</li>
-<li>The kill switch stops every agent at once.</li>
-</ul>
-<p>The control socket is readable only by your user account, and the optional HTTP endpoint listens on <code>127.0.0.1</code> only (a listener on any other address needs an explicit flag and its own tokens), requires a bearer token, and checks the <code>Host</code> and <code>Origin</code> headers. See <a href="/docs/agents/safety/">Agent safety</a> and <a href="/docs/security/">Security</a>.</p>
-
-<h2>History settings</h2>
-<ul>
-<li><code>privacy.record_history</code> (on): turn off to stop recording history in all Spaces.</li>
-<li><code>privacy.clear_history_on_exit</code> (off): turn on to clear history every time orbweave quits.</li>
-<li>Clear history and site data for the last hour, day, or everything, per Space or for all Spaces. See <a href="/docs/downloads-history/">Downloads and history</a>.</li>
-</ul>
+<p>Agents have <code>full</code> access to every Space until you change it, and a new agent can connect without asking. Set the default in Settings, Agents, or each Space with <a href="/docs/spaces/#agent-access-per-space">space access</a>. What agents do is written to an audit log. See <a href="/docs/agents/safety/">Agent safety</a> and <a href="/docs/security/">Security</a>.</p>
 
 <h2>Where your data is stored</h2>
 <table>
 <thead><tr><th>Data</th><th>macOS</th><th>Windows</th><th>Linux</th></tr></thead>
 <tbody>
-<tr><td>Spaces, tabs, settings, history</td><td><code>~/Library/Application Support/orbweave/</code></td><td><code>%LOCALAPPDATA%\orbweave\</code></td><td><code>~/.local/share/orbweave/</code> (<code>$XDG_DATA_HOME</code>)</td></tr>
-<tr><td>Website data per Space</td><td>WebKit's data stores under <code>~/Library/WebKit/</code>, one per Space identifier</td><td>One WebView2 profile per Space, under <code>%LOCALAPPDATA%\orbweave\WebView2\</code></td><td><code>~/.local/share/orbweave/spaces/&lt;id&gt;/</code>, with cache in <code>~/.cache/orbweave/</code></td></tr>
-<tr><td>Passwords and vault secrets</td><td>Keychain</td><td>Credential Manager</td><td>Secret Service (GNOME Keyring, KWallet)</td></tr>
-<tr><td>Control socket and token</td><td><code>run/</code> inside the data folder</td><td>A named pipe, and <code>run\</code> inside the data folder</td><td><code>run/</code> inside the data folder</td></tr>
-<tr><td>Backups</td><td colspan="3">Only where you point them: a folder, a cloud folder or a private GitHub repository. See <a href="/docs/backups/">Backups</a></td></tr>
+<tr><td>Spaces, tabs, settings, history</td><td><code>~/Library/Application Support/orbweave/</code></td><td><code>%APPDATA%\orbweave\</code></td><td><code>~/.local/share/orbweave/</code>, or under <code>$XDG_DATA_HOME</code></td></tr>
+<tr><td>Website data</td><td>WebKit's data stores under <code>~/Library/WebKit/</code></td><td><code>webview2\</code> in the data folder</td><td><code>webkit/</code> in the data folder</td></tr>
+<tr><td>Passwords and vault secrets</td><td>Keychain</td><td>Credential Manager</td><td>Secret Service, such as GNOME Keyring or KWallet</td></tr>
+<tr><td>Local connection and its token</td><td><code>run/</code> in the data folder</td><td><code>run\</code> in the data folder, and a named pipe</td><td><code>run/</code> in the data folder</td></tr>
 </tbody>
 </table>
-<p>Set <code>ORBWEAVE_DATA_DIR</code> to keep everything in another folder, for example on an encrypted volume or to run a second, separate instance.</p>
+<p>Set <code>ORBWEAVE_DATA_DIR</code>, or start orbweave with <code>--data-dir</code> and a full path, to use another folder. To delete history, cookies or a site's data, see <a href="/docs/downloads-history/#clearing-browsing-data">Clearing browsing data</a>.</p>
 
 <h2>Related</h2>
 <div class="cards">
-<a class="card" href="/docs/spaces/"><b>Spaces</b><span>Separate stores and agent access per Space.</span></a>
-<a class="card" href="/docs/agents/safety/"><b>Agent safety</b><span>Approvals, audit log and the kill switch.</span></a>
-<a class="card" href="/docs/security/"><b>Security</b><span>Threat model, sandboxing and the control socket.</span></a>
+<a class="card" href="/docs/site-permissions/"><b>Site permissions</b><span>Camera, microphone, location and more.</span></a>
+<a class="card" href="/docs/downloads-history/"><b>Downloads and history</b><span>What is recorded and how to clear it.</span></a>
+<a class="card" href="/docs/agents/safety/"><b>Agent safety</b><span>Access levels, approvals and the kill switch.</span></a>
 </div>

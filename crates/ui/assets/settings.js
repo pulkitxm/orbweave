@@ -496,16 +496,16 @@
     return { node, update, hide };
   }
 
-  function loginRow(id) {
+  function loginRow(id, { passkey }) {
     return savedRow({
       noun: 'login',
-      secret: 'password',
+      secret: passkey ? null : 'password',
       copied: 'Password copied',
       reveal: (error) => run('vault.reveal', { id }, error).then((value) => value.password),
       remove: (error) => run('vault.remove', { id }, error),
       describe: (login) => {
         const name = login.username || 'No user name';
-        return { subject: 'for ' + name + ' on ' + login.site, title: login.site, detail: name + ', ' + Model.lastUsed(login.used, Date.now()) };
+        return { subject: 'for ' + name + ' on ' + login.site, title: login.site, detail: (passkey ? 'Agent passkey for ' : '') + name + ', ' + Model.lastUsed(login.used, Date.now()) };
       },
     });
   }
@@ -761,7 +761,7 @@
       list.rows.delete(id);
     });
     const nodes = entries.map((entry) => {
-      if (!list.rows.has(entry.id)) list.rows.set(entry.id, rowFor(entry.id));
+      if (!list.rows.has(entry.id)) list.rows.set(entry.id, rowFor(entry.id, entry));
       const row = list.rows.get(entry.id);
       row.update(entry);
       return row.node;

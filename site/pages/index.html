@@ -1,10 +1,10 @@
 title: orbweave
-description: orbweave is a tiny, open source, agent-first browser with Spaces. Rust on the system web engine, with a CLI, MCP server and skills for agents.
+description: orbweave is a small, open source, agent-first browser with Spaces. Rust on the system web engine, with a CLI, MCP server and skills for agents.
 ---
 <section class="hero wrap">
   <p class="eyebrow"><a href="/docs/status/">Open source, in development</a></p>
   <h1>The browser agents can use</h1>
-  <p class="sub">A small, fast browser with Spaces for you, and a CLI, MCP server and skills for your agents.</p>
+  <p class="sub">A small browser with Spaces for you, and a CLI, MCP server and skills for your agents.</p>
   <div class="cta">
     <a class="btn primary lg" href="/docs/">Read the docs</a>
     <a class="more" href="/docs/agents/">See how agents use it<span aria-hidden="true">→</span></a>
@@ -55,13 +55,13 @@ description: orbweave is a tiny, open source, agent-first browser with Spaces. R
       <path class="s-cursor" d="M424 350v18l5-5 4 9 3-1-4-9h7z" stroke-width="1"/>
       <rect class="s-well" x="712" y="188" width="356" height="190" rx="12"/>
       <g class="mono" font-size="12">
-        <text class="s-com" x="730" y="214">$ orbweave snap -i --tab t4</text>
-        <text class="s-kw" x="730" y="238">heading "Sign in" h1</text>
+        <text class="s-com" x="730" y="214">$ orbweave snap --tab t4</text>
+        <text class="s-kw" x="730" y="238">h1 "Sign in"</text>
         <text class="s-text" x="730" y="260">textbox "Email" @e2</text>
         <text class="s-text" x="730" y="282">textbox "Password" @e3</text>
         <text class="s-text" x="730" y="304">button "Sign in" @e4</text>
         <text class="s-com" x="730" y="334">$ orbweave click @e4 --tab t4</text>
-        <text class="s-str" x="730" y="356">ok click @e4, nav /dashboard</text>
+        <text class="s-str" x="730" y="356">ok click @e4 js 22ms</text>
       </g>
       <line class="s-line" x1="302" y1="406" x2="1068" y2="406"/>
       <g class="s-ctl"><rect x="302" y="430" width="244" height="150" rx="12"/><rect x="563" y="430" width="244" height="150" rx="12"/><rect x="824" y="430" width="244" height="150" rx="12"/></g>
@@ -77,19 +77,19 @@ description: orbweave is a tiny, open source, agent-first browser with Spaces. R
   <div class="wrap">
     <div class="band-head">
       <p class="eyebrow">Why orbweave</p>
-      <h2>A browser for people, built so agents can do everything people can.</h2>
-      <p>Most browsers bolt agents on through a debugging port. orbweave starts from one command registry, so every click, shortcut and menu item is also a typed tool.</p>
+      <h2>A browser for people, built so agents can use it too.</h2>
+      <p>Most browsers let agents in through a debugging port. orbweave starts from one command registry, so what you do with a click or a shortcut is also a typed tool.</p>
     </div>
     <div class="features">
-      <a class="card feature" href="/docs/performance/"><span class="ico" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg></span><h3>Tiny and light</h3><p>Uses the web engine your OS already ships. No bundled Chromium, a binary measured in megabytes, and tabs that sleep when you stop using them.</p></a>
-      <a class="card feature" href="/docs/spaces/"><span class="ico" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg></span><h3>Spaces, not profiles</h3><p>Each Space has its own cookies, storage, theme, pinned tabs and folders. Switch between work and home with a swipe.</p></a>
-      <a class="card feature" href="/docs/sidebar/"><span class="ico" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h10M4 12h16M4 18h7"/></svg></span><h3>Vertical sidebar</h3><p>Vertical tabs, favorites, nested folders, a command bar, split view and peek. Keyboard first, never cluttered.</p></a>
+      <a class="card feature" href="/docs/performance/"><span class="ico" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg></span><h3>Small on disk</h3><p>Uses the web engine your OS already ships. No bundled Chromium, a binary measured in megabytes, and tabs that sleep when you stop using them.</p></a>
+      <a class="card feature" href="/docs/spaces/"><span class="ico" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg></span><h3>Spaces, not profiles</h3><p>Each Space has its own cookies, storage, theme, pinned tabs and folders. Switch between work and home with a swipe or a shortcut.</p></a>
+      <a class="card feature" href="/docs/sidebar/"><span class="ico" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h10M4 12h16M4 18h7"/></svg></span><h3>Vertical sidebar</h3><p>Vertical tabs, favorites, nested folders, a command bar, split view and peek. Every shortcut can be changed.</p></a>
       <a class="card feature" href="/docs/agents/"><span class="ico" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 17l6-5-6-5M12 19h8"/></svg></span><h3>CLI, MCP and skills</h3><p>One binary is the browser, a CLI and an MCP server. Generated skills teach agents which tool to use and when.</p></a>
-      <a class="card feature" href="/docs/agents/background-tabs/"><span class="ico" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="7" width="14" height="12" rx="2"/><path d="M7 3h12a2 2 0 0 1 2 2v10"/></svg></span><h3>Background agent tabs</h3><p>Agents work in hidden tabs that share your logged-in sessions and run at full speed, without stealing focus.</p></a>
-      <a class="card feature" href="/docs/agents/parallel/"><span class="ico" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="1.5"/><circle cx="14" cy="12" r="1.5"/><circle cx="10" cy="18" r="1.5"/></svg></span><h3>Many tabs in parallel</h3><p>Fill forms, click and extract across dozens of tabs at once, with batching that cuts round trips.</p></a>
-      <a class="card feature" href="/docs/sessions-vault/"><span class="ico" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></span><h3>Sign-in vault</h3><p>Passwords and one-time codes live in the OS keychain. Agents can sign in without ever seeing the secret.</p></a>
-      <a class="card feature" href="/docs/agents/recording/"><span class="ico" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg></span><h3>Demo recording</h3><p>Record any tab to video with a visible cursor, click ripples and captions. Great for demos and PR evidence.</p></a>
-      <a class="card feature" href="/docs/backups/"><span class="ico" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 18a4 4 0 0 1-.5-8A6 6 0 0 1 18 9a4.5 4.5 0 0 1-1 9z"/><path d="M12 11v6M9.5 14.5 12 17l2.5-2.5"/></svg></span><h3>Encrypted backups</h3><p>Settings, Spaces and eligible sessions, sealed with OS crypto, on a schedule to iCloud Drive, a folder or a private GitHub repo.</p></a>
+      <a class="card feature" href="/docs/agents/background-tabs/"><span class="ico" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="7" width="14" height="12" rx="2"/><path d="M7 3h12a2 2 0 0 1 2 2v10"/></svg></span><h3>Background agent tabs</h3><p>Agents work in hidden tabs that share your logged-in sessions without taking focus.</p></a>
+      <a class="card feature" href="/docs/agents/parallel/"><span class="ico" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="1.5"/><circle cx="14" cy="12" r="1.5"/><circle cx="10" cy="18" r="1.5"/></svg></span><h3>Many tabs in parallel</h3><p>Fill forms, click and extract across many tabs at once, and send several steps in one call.</p></a>
+      <a class="card feature" href="/docs/sessions-vault/"><span class="ico" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></span><h3>Sign-in vault</h3><p>Passwords and one-time codes live in the OS keychain. Agents can sign in without seeing the password.</p></a>
+      <a class="card feature" href="/docs/agents/recording/"><span class="ico" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg></span><h3>Demo recording</h3><p>Record any tab to video with a visible cursor, click ripples and captions. macOS and Linux.</p></a>
+      <a class="card feature" href="/docs/backups/"><span class="ico" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 18a4 4 0 0 1-.5-8A6 6 0 0 1 18 9a4.5 4.5 0 0 1-1 9z"/><path d="M12 11v6M9.5 14.5 12 17l2.5-2.5"/></svg></span><h3>Encrypted backups</h3><p>Settings, Spaces and sessions, encrypted by the OS, on a schedule to iCloud Drive, a folder or a private GitHub repo.</p></a>
     </div>
   </div>
 </section>
@@ -98,13 +98,13 @@ description: orbweave is a tiny, open source, agent-first browser with Spaces. R
   <div class="wrap split">
     <div class="band-head">
       <p class="eyebrow">Agent-first</p>
-      <h2>Everything you can do, your agent can do.</h2>
-      <p>Every action is described once in a command registry. The CLI, the MCP tools, the HTTP API and the skill docs are generated from it, and a parity check fails the build if anything is missing.</p>
+      <h2>One set of commands for you and your agent.</h2>
+      <p>Every action is described once in a command registry. The CLI, the MCP tools, the HTTP API and the skill are generated from it.</p>
       <ul>
-        <li><b>Your sessions, safely.</b> Agents reuse your logins in background tabs. Spaces decide which agents can touch which accounts.</li>
+        <li><b>Your sessions, safely.</b> Agents reuse your logins in background tabs. Each Space sets what agents may do in it.</li>
         <li><b>Token efficient.</b> Compact snapshots with stable refs like <code>@e12</code>, diffs after each action, and batches of many steps in one call.</li>
-        <li><b>Human in the loop.</b> Sensitive steps ask for approval. Watch any agent tab live, or take over with one click.</li>
-        <li><b>Runs anywhere.</b> Headless in containers and VMs, with the same tools on every OS.</li>
+        <li><b>Human in the loop.</b> Sensitive steps ask for approval. Watch an agent tab, or take it over.</li>
+        <li><b>Runs headless.</b> In Linux containers and in VMs, with the same commands.</li>
       </ul>
     </div>
     <div class="term" data-tabs>
@@ -117,18 +117,17 @@ description: orbweave is a tiny, open source, agent-first browser with Spaces. R
       <div role="tabpanel" id="panel-cli" aria-labelledby="tab-cli">
 <pre data-lang="sh"><code># open a background tab with the Work Space's logins
 $ orbweave open https://app.example.com/billing --space work --bg
-t7 "Billing · Acme"
+t7 "Billing · Acme" https://app.example.com/billing
 
 # compact snapshot of what can be clicked or typed
-$ orbweave snap -i --tab t7
+$ orbweave snap --tab t7
 page t7 s1 "Billing · Acme" app.example.com/billing
 main
   link "Invoices" @e7
   button "Export CSV" @e12
 
 $ orbweave click @e12 --tab t7
-ok click @e12 native 38ms
-download invoices-2026-12.csv</code></pre>
+ok click @e12 js 22ms settle 122ms</code></pre>
       </div>
       <div role="tabpanel" id="panel-mcp" aria-labelledby="tab-mcp" hidden>
 <pre><code>{
@@ -144,11 +143,11 @@ download invoices-2026-12.csv</code></pre>
 <pre data-lang="sh"><code># install the generated skill for your agent client
 $ orbweave skills install
 
-# what the agent reads first
-Use background tabs for anything the user did not ask to see.
-Prefer read for "look at this page": one call, no refs.
-Snapshot with -i, act on @refs, read the diff it returns.
-Use run or parallel to batch steps and save round trips.</code></pre>
+# some of the rules the agent reads
+Read, do not look. Use read or extract for information.
+Find before you snapshot. find returns one ref in tens of tokens.
+Trust the diff. Actions return what changed.
+Stay in the background. Never show tabs unless asked.</code></pre>
       </div>
       </div>
     </div>
@@ -176,16 +175,16 @@ Use run or parallel to batch steps and save round trips.</code></pre>
   <div class="wrap">
     <div class="band-head">
       <p class="eyebrow">Benchmarks</p>
-      <h2>Measured, not promised.</h2>
-      <p>Every performance claim gets a reproducible benchmark and a CI gate. These are the v1 targets on the reference Mac. Results are published as builds land.</p>
+      <h2>No numbers until they are measured.</h2>
+      <p>The repository has a harness that compares orbweave with other browsers on your machine. No results are published yet. These are the rules it follows.</p>
     </div>
     <div class="stats">
-      <div class="stat"><b>6 MB</b><span>stripped macOS binary</span><small>Target. CI fails above 10 MB.</small></div>
-      <div class="stat"><b>110 MB</b><span>memory with one blank window</span><small>Target. At most 0.8x Safari, 0.4x Chrome.</small></div>
-      <div class="stat"><b>25 ms</b><span>median page snapshot for agents</span><small>Target. At most half of Playwright MCP.</small></div>
-      <div class="stat"><b>0.75</b><span>scaling efficiency with 8 agents</span><small>Target. Zero focus steals.</small></div>
+      <div class="stat"><b>10 MB</b><span>limit for the macOS arm64 binary</span><small>The build fails above it.</small></div>
+      <div class="stat"><b>8</b><span>benchmark suites</span><small>Startup, tabs, load, idle, memory, sleep, agent and size.</small></div>
+      <div class="stat"><b>10</b><span>local test pages</span><small>In the repository, no other hosts.</small></div>
+      <div class="stat"><b>All</b><span>processes counted</span><small>Including the helpers of the web engine.</small></div>
     </div>
-    <p class="more-row"><a class="more" href="/benchmarks/">See the benchmark plan<span aria-hidden="true">→</span></a><a class="more" href="/compare/">Compare browsers<span aria-hidden="true">→</span></a></p>
+    <p class="more-row"><a class="more" href="/benchmarks/">See the benchmarks<span aria-hidden="true">→</span></a><a class="more" href="/compare/">Compare browsers<span aria-hidden="true">→</span></a></p>
   </div>
 </section>
 
@@ -193,8 +192,8 @@ Use run or parallel to batch steps and save round trips.</code></pre>
   <div class="wrap">
     <div class="band-head">
       <p class="eyebrow">Install</p>
-      <h2>Every channel you already use.</h2>
-      <p>Early builds are out for macOS, Windows and Linux. Installed copies update themselves.</p>
+      <h2>Install it your way.</h2>
+      <p>Early builds are out for macOS, Windows and Linux. Copies from the scripts and the macOS app update themselves.</p>
     </div>
     <div class="channels">
       <div class="channel"><b>Homebrew</b><code>brew install --cask pulkitxm/tap/orbweave</code></div>

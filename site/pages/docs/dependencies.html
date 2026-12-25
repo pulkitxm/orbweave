@@ -1,12 +1,10 @@
 title: Dependency policy
 description: orbweave's near-zero dependency policy: the crate allowlist, why each crate is allowed, what is written in-house, and how cargo xtask policy enforces it in CI.
 ---
-<p>orbweave depends on almost nothing. The only third-party crates allowed are serde for JSON and thin crates that declare OS functions. Everything else, from the HTTP server to the CLI parser to the window layer, is to be written in the project, and cryptography comes from the operating system. A CI check reads <code>Cargo.lock</code> and fails the build if anything else sneaks in.</p>
-
-<div class="callout"><p>orbweave is in development. The policy check exists today; most of the in-house code it protects is still to be written.</p></div>
+<p>orbweave depends on almost nothing. The only third-party crates allowed are serde for JSON and thin crates that declare OS functions. Everything else, from the HTTP server to the CLI parser to the window layer, is written in the project, and cryptography comes from the operating system. A CI check reads <code>Cargo.lock</code> and fails the build if anything else sneaks in.</p>
 
 <h2>The policy in one paragraph</h2>
-<p>A crate may be a dependency only if it matches a pattern in <code>policy/allowed-crates.txt</code>. The allowed set is: serde and serde_json (plus what they need to build), the objc2 family on Apple platforms, <code>windows</code> and <code>webview2-com</code> on Windows, the GTK 4 and WebKitGTK 6.0 <code>-sys</code> crates on Linux, and the build-time helpers those binding crates require. Crypto, randomness, compression, secret storage and video encoding are OS calls. No cryptographic algorithm is ever implemented in the project.</p>
+<p>A crate may be a dependency only if it matches a pattern in <code>policy/allowed-crates.txt</code>. The allowed set is: serde and serde_json (plus what they need to build), the objc2 family on Apple platforms, <code>windows</code> and <code>webview2-com</code> on Windows, and the crates those need. The list also has room for the GTK 4 and WebKitGTK 6.0 <code>-sys</code> crates and their build helpers, but orbweave uses none of them today. Crypto, randomness, compression, secret storage and video encoding are OS calls. No cryptographic algorithm is ever implemented in the project.</p>
 
 <h2>Why near-zero dependencies</h2>
 <ul>
@@ -25,7 +23,6 @@ serde_core
 serde_derive
 serde_json
 itoa
-ryu
 memchr
 zmij
 proc-macro2
@@ -42,6 +39,8 @@ find-msvc-tools
 shlex
 windows*
 webview2-com*
+thiserror
+thiserror-impl
 glib-sys
 gobject-sys
 gio-sys
@@ -76,14 +75,12 @@ equivalent</code></pre>
 <tr><td><code>orbweave*</code>, <code>xtask</code></td><td>The project's own crates and its build tasks.</td></tr>
 <tr><td><code>serde</code>, <code>serde_core</code>, <code>serde_derive</code>, <code>serde_json</code></td><td>JSON is everywhere in orbweave: the chrome protocol, JSON-RPC, MCP, the HTTP API, saved state. serde is the most reviewed serialization code in the Rust ecosystem, it has no runtime cost beyond what it is asked to do, and getting JSON edge cases right by hand is not a good use of time.</td></tr>
 <tr><td><code>itoa</code>, <code>zmij</code>, <code>memchr</code></td><td>Number formatting and byte search helpers that serde_json depends on.</td></tr>
-<tr><td><code>ryu</code></td><td>A legacy entry: older serde_json releases used it for float formatting. The current serde_json no longer depends on it, so it is not in <code>Cargo.lock</code>. It is licensed Apache-2.0 OR BSL-1.0.</td></tr>
-<tr><td><code>proc-macro2</code>, <code>quote</code>, <code>syn</code>, <code>unicode-ident</code></td><td>Build-time only, for <code>serde_derive</code>. They do not end up in the binary.</td></tr>
+<tr><td><code>proc-macro2</code>, <code>quote</code>, <code>syn</code>, <code>unicode-ident</code></td><td>Build-time only, for derive macros such as <code>serde_derive</code>. They do not end up in the binary.</td></tr>
 <tr><td><code>objc2*</code>, <code>block2</code>, <code>dispatch2</code>, <code>bitflags</code></td><td>Generated bindings to AppKit, Foundation, WebKit and the other Apple frameworks, plus Objective-C blocks and libdispatch. They are declarations of OS functions with no logic of their own.</td></tr>
 <tr><td><code>windows*</code>, <code>webview2-com*</code></td><td>Microsoft's generated Win32 and WinRT bindings, and the WebView2 COM interfaces. <code>webview2-com-sys</code> also links Microsoft's static WebView2 loader, so no extra DLL ships.</td></tr>
-<tr><td><code>glib-sys</code>, <code>gobject-sys</code>, <code>gio-sys</code>, <code>gtk4-sys</code>, <code>gdk4-sys</code>, <code>gsk4-sys</code>, <code>gdk-pixbuf-sys</code>, <code>graphene-sys</code>, <code>pango-sys</code>, <code>cairo-sys-rs</code>, <code>webkit6-sys</code>, <code>javascriptcore6-sys</code>, <code>soup3-sys</code></td><td>Raw C declarations for GTK 4, WebKitGTK 6.0 and the libraries they are built on. Only the <code>-sys</code> layer is allowed; the safe wrapper crates bring an async executor and many more crates, so orbweave writes its own thin wrapper over the functions it calls.</td></tr>
-<tr><td><code>libc</code></td><td>Declarations for system calls such as <code>getrandom</code> and <code>dlopen</code>. Already required by every <code>-sys</code> crate.</td></tr>
-<tr><td><code>system-deps</code>, <code>pkg-config</code>, <code>cfg-expr</code>, <code>heck</code>, <code>toml*</code>, <code>serde_spanned</code>, <code>winnow</code>, <code>version-compare</code>, <code>target-lexicon</code>, <code>smallvec</code>, <code>hashbrown</code>, <code>indexmap</code>, <code>equivalent</code></td><td>Build-time helpers used by the GTK <code>-sys</code> crates to find system libraries through pkg-config.</td></tr>
-<tr><td><code>cc</code>, <code>find-msvc-tools</code>, <code>shlex</code></td><td>Build-time helpers some binding crates use to compile or locate small native pieces.</td></tr>
+<tr><td><code>thiserror</code>, <code>thiserror-impl</code></td><td>Needed by <code>webview2-com</code>. orbweave's own code does not use them.</td></tr>
+<tr><td><code>glib-sys</code> to <code>soup3-sys</code></td><td>Raw C declarations for GTK 4, WebKitGTK 6.0 and their libraries. Allowed, but not in <code>Cargo.lock</code>: orbweave declares the functions it calls itself and loads WebKitGTK when the browser starts.</td></tr>
+<tr><td><code>libc</code>, <code>system-deps</code>, <code>pkg-config</code>, <code>cc</code> and the rest</td><td>What those <code>-sys</code> crates would need to build. Not in <code>Cargo.lock</code> today either.</td></tr>
 </tbody>
 </table>
 <p>The check reads every package in <code>Cargo.lock</code>, and the lock file lists dependencies for every target, so a Windows-only or Linux-only crate is caught even when CI runs the check on another OS.</p>
@@ -94,7 +91,7 @@ equivalent</code></pre>
 <tbody>
 <tr><td>Window, menu and web view layer for three OSes</td><td>wry, tao, muda</td><td><code>orbweave-platform</code></td></tr>
 <tr><td>HTTP/1.1 server and client, SSE, WebSocket</td><td>hyper, axum, tungstenite</td><td><code>orbweave-net</code></td></tr>
-<tr><td>JSON-RPC 2.0 and the MCP server (dual era)</td><td>an MCP SDK</td><td><code>orbweave-net</code></td></tr>
+<tr><td>JSON-RPC 2.0 and the MCP server</td><td>an MCP SDK</td><td><code>orbweave-net</code></td></tr>
 <tr><td>Local IPC (Unix socket, named pipe) and endpoint discovery</td><td>interprocess</td><td><code>orbweave-net</code></td></tr>
 <tr><td>Threading and scheduling</td><td>tokio</td><td>std threads, channels and the platform main loop</td></tr>
 <tr><td>CLI parsing, help and shell completions</td><td>clap</td><td><code>orbweave-registry</code></td></tr>
@@ -102,9 +99,11 @@ equivalent</code></pre>
 <tr><td>Skill docs and reference pages</td><td>handwritten docs</td><td><code>orbweave-registry</code></td></tr>
 <tr><td>Agent runtime: snapshots, refs, actions, waits, extraction</td><td>Playwright, Puppeteer, CDP clients</td><td><code>orbweave-engine</code></td></tr>
 <tr><td>State model, persistence, atomic writes, history store, fuzzy matching</td><td>SQLite wrappers, fuzzy finders</td><td><code>orbweave-core</code>, <code>orbweave-sys</code></td></tr>
+<tr><td>Updater: signed manifest, download, install, rollback</td><td>an update framework</td><td><code>orbweave-update</code></td></tr>
+<tr><td>Benchmarks against other browsers</td><td>a benchmark framework</td><td><code>orbweave-bench</code></td></tr>
 <tr><td>Backup container, cron parser, cloud targets, browser import</td><td>tar, zip, cron crates</td><td><code>orbweave-backup</code></td></tr>
 <tr><td>Base64, ids, paths</td><td>base64, uuid, dirs</td><td><code>orbweave-sys</code></td></tr>
-<tr><td>Randomness, hashing, AEAD, keychain, compression</td><td>rand, ring, keyring, zstd</td><td>OS APIs through <code>orbweave-sys</code></td></tr>
+<tr><td>Randomness, hashing, encryption, keychain, compression, HTTPS client</td><td>rand, ring, keyring, zstd, reqwest</td><td>OS APIs through <code>orbweave-sys</code></td></tr>
 <tr><td>Errors</td><td>anyhow, thiserror</td><td>plain enums and <code>String</code> messages</td></tr>
 <tr><td>Chrome UI</td><td>a JS framework and bundler</td><td><code>orbweave-ui</code>, plain HTML, CSS and JS</td></tr>
 <tr><td>Site generator for this website</td><td>a static site framework</td><td><code>xtask</code></td></tr>
@@ -115,14 +114,14 @@ equivalent</code></pre>
 <p><code>cargo xtask policy</code> runs three checks over the repository and prints one line per problem:</p>
 <ul>
 <li><strong>Dependencies.</strong> Every package name in <code>Cargo.lock</code> must match the allowlist.</li>
-<li><strong>No comments.</strong> Source files (Rust, JS, CSS, HTML) contain no comments. Names and structure carry the meaning; a few functional directives such as <code>/*!</code> license headers are allowed.</li>
+<li><strong>No comments.</strong> Source files (Rust, JavaScript, CSS, HTML) contain no comments. Names and structure carry the meaning; a few functional directives such as <code>/*!</code> license headers are allowed.</li>
 <li><strong>No em-dash character</strong> anywhere in tracked files.</li>
 </ul>
 <pre data-lang="sh" data-title="Terminal"><code>$ cargo xtask policy
 Cargo.lock: crate `tokio` is not in policy/allowed-crates.txt
 Cargo.lock: crate `mio` is not in policy/allowed-crates.txt
 # exits non-zero, so the CI job fails</code></pre>
-<p>The <code>policy</code> job in CI runs <code>cargo fmt --check</code>, the xtask unit tests (which cover the allowlist matcher itself, for example that <code>objc2-web-kit</code> matches and <code>serde_yaml</code> and <code>tokio</code> do not) and then <code>cargo xtask policy</code>. A failing policy job fails the pull request's checks. You can run the same command locally before pushing.</p>
+<p>The <code>policy</code> job in CI runs <code>cargo fmt --all --check</code>, the xtask unit tests (which cover the allowlist matcher itself, for example that <code>objc2-web-kit</code> matches and <code>serde_yaml</code> and <code>tokio</code> do not) and then <code>cargo xtask policy</code>. A failing policy job fails the pull request's checks. You can run the same command locally before pushing.</p>
 
 <h2>Proposing an exception</h2>
 <p>The allowlist is meant to change rarely, but it can change. To propose a crate:</p>
@@ -136,9 +135,9 @@ Cargo.lock: crate `mio` is not in policy/allowed-crates.txt
 
 <h2>Supply chain benefits</h2>
 <ul>
-<li><strong>A short audit.</strong> The full list above fits on one screen, and most of it is generated OS bindings published by the OS vendors or the Rust projects that track them.</li>
-<li><strong>No network code from third parties.</strong> The HTTP, WebSocket and MCP code that faces agents will be the project's own, reviewed and tested with the rest of the codebase.</li>
-<li><strong>No home-made crypto, no third-party crypto.</strong> Encryption, hashing and randomness come from Apple, Microsoft and the Linux kernel and system libraries, which are audited and patched with the OS.</li>
+<li><strong>A short audit.</strong> Most of the crates in <code>Cargo.lock</code> are generated OS bindings.</li>
+<li><strong>No network code from third parties.</strong> The HTTP, WebSocket and MCP code that faces agents is the project's own.</li>
+<li><strong>No home-made crypto, no third-party crypto.</strong> Encryption, hashing and randomness come from Apple, Microsoft and Linux system libraries, which are patched with the OS.</li>
 <li><strong>Engine patches from the OS.</strong> The largest and most attacked component, the web engine, is updated by the OS vendor, not by orbweave releases.</li>
 <li><strong>Reproducible checks.</strong> The policy is a file in the repository and a command anyone can run, not a convention.</li>
 </ul>

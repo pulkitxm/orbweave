@@ -1,6 +1,6 @@
 [
-  { "title": "Getting started", "pages": ["docs", "docs/install", "docs/quickstart", "docs/import", "docs/status"] },
-  { "title": "Browsing", "pages": ["docs/spaces", "docs/sidebar", "docs/command-bar", "docs/split-view", "docs/tab-lifecycle", "docs/shortcuts", "docs/settings", "docs/search-engines", "docs/privacy", "docs/downloads-history", "docs/terminal"] },
+  { "title": "Getting started", "pages": ["docs", "docs/install", "docs/quickstart", "docs/import", "docs/configuration", "docs/updates", "docs/status"] },
+  { "title": "Browsing", "pages": ["docs/spaces", "docs/sidebar", "docs/start-page", "docs/command-bar", "docs/split-view", "docs/tab-lifecycle", "docs/shortcuts", "docs/settings", "docs/search-engines", "docs/privacy", "docs/site-permissions", "docs/downloads-history", "docs/reader", "docs/task-manager", "docs/terminal"] },
   { "title": "Your data", "pages": ["docs/sessions-vault", "docs/backups", "docs/cloud-backups", "docs/github-backups", "docs/restore"] },
   { "title": "Agents", "pages": ["docs/agents", "docs/agents/setup", "docs/agents/cli", "docs/agents/mcp", "docs/agents/skills", "docs/agents/background-tabs", "docs/agents/parallel", "docs/agents/snapshots", "docs/agents/forms-sign-in", "docs/agents/recording", "docs/agents/safety", "docs/agents/headless", "docs/agents/http-api", "docs/agents/tools", "docs/agents/recipes"] },
   { "title": "Under the hood", "pages": ["docs/architecture", "docs/stack", "docs/dependencies", "docs/performance", "docs/security", "docs/platforms"] },

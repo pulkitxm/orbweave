@@ -38,6 +38,18 @@
     eq(S.savedLogins({}, ''), { total: 0, searchable: false, logins: [] });
   });
 
+  test('agent passkeys are listed with the logins and can only be removed', () => {
+    const passkey = { id: 'pk1', rp: 'example.com', username: 'grace', credential: 'AAAA', last_used_ms: null };
+    withPage({ vault: [ADA], passkeys: [passkey] }, (page) => {
+      const text = page.section().textContent;
+      ok(text.includes('Agent passkey for grace, never used'));
+      ok(!text.includes('AAAA'));
+      eq(page.by('saved-login').length, 2);
+      ok(page.find(SHOW));
+      eq(page.doc.body.all((node) => (node.attributes['aria-label'] || '') === 'Show for grace on example.com').length, 0);
+    });
+  });
+
   test('password notes read well', () => {
     eq(S.lastUsed(null, 0), 'never used');
     eq(S.lastUsed(0, 5 * 60 * 1000), 'last used 5 min ago');
