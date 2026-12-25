@@ -86,7 +86,7 @@ pub fn secret_value(entry: &VaultEntry, field: &str) -> Result<String, CommandEr
     stored_secret(&entry.id, field)?.ok_or_else(missing)
 }
 
-fn remember_secret(browser: &mut Browser, tab: &str, value: &str, label: String) {
+pub fn remember_secret(browser: &mut Browser, tab: &str, value: &str, label: String) {
     if value.chars().count() < 4 {
         return;
     }
@@ -97,7 +97,7 @@ fn remember_secret(browser: &mut Browser, tab: &str, value: &str, label: String)
     }
 }
 
-fn touch(browser: &mut Browser, id: &str) {
+pub fn touch(browser: &mut Browser, id: &str) {
     if let Some(entry) = browser.settings.page.vault.iter_mut().find(|entry| entry.id == id) {
         entry.last_used_ms = Some(orbweave_sys::now_ms());
         browser.changed();
