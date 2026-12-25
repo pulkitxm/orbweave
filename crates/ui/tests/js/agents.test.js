@@ -57,6 +57,6 @@
     const resume = A.takeoverItem(state, 't_agent', 'a_1');
     eq(resume.command, 'agents.resume');
     eq(resume.args, { id: 'a_1' });
-    eq(A.takeoverItem(state, 't_x', 'a_gone').label, 'Take Over from a_gone');
+    eq(A.takeoverItem(state, 't_x', 'a_gone').label, 'Take over from a_gone');
   });
 })();

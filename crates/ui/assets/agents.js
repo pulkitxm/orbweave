@@ -2,10 +2,10 @@
   'use strict';
 
   const APPROVAL_CHOICES = [
-    { decision: 'always_deny', label: 'Always Deny', allow: false },
+    { decision: 'always_deny', label: 'Always deny', allow: false },
     { decision: 'deny', label: 'Deny', allow: false },
-    { decision: 'allow_task', label: 'Allow for Task', allow: true },
-    { decision: 'allow_once', label: 'Allow Once', allow: true, primary: true },
+    { decision: 'allow_task', label: 'Allow for this task', allow: true },
+    { decision: 'allow_once', label: 'Allow once', allow: true, primary: true },
   ];
 
   function choice(decision) {
@@ -80,7 +80,7 @@
     const agent = agentFor(state, ownerId);
     const name = (agent && agent.name) || ownerId;
     if (agent && agent.paused) return { label: 'Resume ' + name, icon: 'play', command: 'agents.resume', args: { id: ownerId } };
-    return { label: 'Take Over from ' + name, icon: 'hand', command: 'agents.take.over', args: { tab: tabId } };
+    return { label: 'Take over from ' + name, icon: 'hand', command: 'agents.take.over', args: { tab: tabId } };
   }
 
   root.OrbAgents = { APPROVAL_CHOICES, choice, approvalArgs, visible, ownedTabs, caption, summaries, agentFor, takeoverItem };

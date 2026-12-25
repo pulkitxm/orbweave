@@ -365,14 +365,37 @@ input:focus-visible {
 
 .prompt-detail {
   margin-top: 4px;
-  font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
   color: var(--surface-soft);
+}
+
+.prompt-detail summary {
+  cursor: default;
+  width: fit-content;
+  border-radius: 4px;
+}
+
+.prompt-detail summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.prompt-detail code {
+  display: block;
+  margin-top: 4px;
+  font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   background: var(--surface-hover);
   border-radius: 6px;
   padding: 5px 7px;
   overflow-wrap: anywhere;
   -webkit-user-select: text;
   user-select: text;
+}
+
+.prompt-expired {
+  flex: 1;
+  color: var(--surface-soft);
+  align-self: center;
 }
 
 .prompt-actions {

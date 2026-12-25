@@ -1047,6 +1047,19 @@
     );
   }
 
+  function expiredActions(prompt) {
+    return h('div', { class: 'prompt-actions' }, [
+      h('span', { class: 'prompt-expired', text: 'Expired, nothing was allowed' }),
+      h('button', { class: 'btn', type: 'button', text: 'Dismiss', onclick: () => dismissPrompt(prompt) }),
+    ]);
+  }
+
+  function dismissPrompt(prompt) {
+    ui.answered.add(prompt.id);
+    renderPrompts();
+    renderLane();
+  }
+
   function humanActions(prompt) {
     if (prompt.kind === 'handoff') {
       return h('div', { class: 'prompt-actions' }, [
@@ -1097,9 +1110,9 @@
           h('span', { class: 'prompt-who', text: agent.name + ' wants to' }),
         ]),
         h('div', { class: 'prompt-title', text: prompt.summary || prompt.title || 'perform a sensitive action' }),
-        prompt.detail && !compact ? h('div', { class: 'prompt-detail', text: prompt.detail }) : null,
+        prompt.detail && !compact ? h('details', { class: 'prompt-detail' }, [h('summary', { text: 'Show command' }), h('code', { text: prompt.detail })]) : null,
         image,
-        actions,
+        prompt.expired ? expiredActions(prompt) : actions,
       ]);
       card.style.setProperty('--agent', Theme.safeColor(agent.color, '#3b82f6'));
       return card;
@@ -1118,7 +1131,7 @@
 
   function renderPrompts() {
     const list = prompts();
-    const key = JSON.stringify(list.map((p) => p.id)) + sidebarShown();
+    const key = JSON.stringify(list.map((p) => p.id + (p.expired ? ':expired' : ''))) + sidebarShown();
     if (key === el.prompts.dataset.key) return;
     el.prompts.dataset.key = key;
     el.prompts.replaceChildren.apply(el.prompts, list.map((p) => promptCard(p, false)));
@@ -1189,7 +1202,7 @@
       return entry;
     });
     el.agents.replaceChildren(
-      h('div', { class: 'agents-head' }, [h('span', { text: 'Agents' }), h('button', { class: 'link-btn', type: 'button', text: 'Stop All', onclick: () => fire('agents.stop', { all: true }) })]),
+      h('div', { class: 'agents-head' }, [h('span', { text: 'Agents' }), h('button', { class: 'link-btn', type: 'button', text: 'Stop all', onclick: () => fire('agents.stop', { all: true }) })]),
       ...rows,
     );
   }
