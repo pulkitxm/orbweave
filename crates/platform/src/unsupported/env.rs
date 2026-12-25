@@ -9,6 +9,11 @@ impl super::App {
         drop(scripts);
     }
 
+    pub fn env_prepare_rules(&mut self, lists: Vec<(String, String)>, reply: Reply<()>) {
+        drop(lists);
+        reply(self, Err(UNSUPPORTED.to_string()));
+    }
+
     pub fn env_apply_rules(&mut self, _webview: WebViewId, lists: Vec<(String, String)>, reply: Reply<()>) {
         drop(lists);
         reply(self, Err(UNSUPPORTED.to_string()));

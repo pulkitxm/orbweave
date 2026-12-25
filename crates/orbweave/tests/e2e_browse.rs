@@ -493,3 +493,37 @@ fn read_only_spaces_let_agents_open_read_clone_and_close_but_not_act() {
             .is_some_and(|tabs| !tabs.iter().any(|t| t["tab"] == json!(tab)))
     );
 }
+
+#[test]
+fn shields_block_filter_list_matches_until_the_site_is_allowed() {
+    let pages = Pages::start();
+    let session = Session::launch_seeded(|data| {
+        let filters = data.join("filters");
+        std::fs::create_dir_all(&filters).expect("filters folder");
+        std::fs::write(filters.join("easylist.txt"), "! synthetic list\n/ad-asset.js\n##.sponsor-box\n").expect("list");
+        std::fs::write(filters.join("easyprivacy.txt"), "||tracker.invalid^\n").expect("list");
+    });
+    let ready = eventually("the filter lists to be applied", || {
+        let status = session.ok("shields.status", json!({}));
+        (status["ready"] == json!(true)).then_some(status)
+    });
+    let easylist = ready["lists"]
+        .as_array()
+        .and_then(|lists| lists.iter().find(|list| list["name"] == json!("easylist")).cloned())
+        .unwrap_or_default();
+    assert_eq!((easylist["rules"].clone(), easylist["converted"].clone()), (json!(2), json!(2)), "{ready}");
+
+    let tab = session.open(&pages.url("/shielded"));
+    let probe = |js: &str| session.ok("evaluate", json!({ "tab": tab, "js": js }))["value"].clone();
+    assert_eq!(probe("document.documentElement.dataset.ad === 'loaded'"), json!(false), "the matching script is blocked");
+    assert_eq!(probe("getComputedStyle(document.querySelector('.sponsor-box')).display"), json!("none"), "the element is hidden");
+
+    let site = session.ok("shields.site", json!({ "tab": tab, "state": "down" }));
+    assert_eq!(site["siteEnabled"], json!(false), "{site}");
+    session.ok("history.nav", json!({ "tab": tab, "action": "reload" }));
+    eventually("the script to load with Shields down", || {
+        (probe("document.documentElement.dataset.ad === 'loaded'") == json!(true)).then_some(true)
+    });
+    assert_eq!(probe("getComputedStyle(document.querySelector('.sponsor-box')).display"), json!("block"));
+    assert_eq!(session.ok("shields.status", json!({ "tab": tab }))["sitesOff"], json!([site["site"].clone()]));
+}

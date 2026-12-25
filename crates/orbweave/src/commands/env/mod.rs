@@ -8,6 +8,7 @@ pub mod netlog;
 pub mod network;
 pub mod record;
 pub mod rules;
+pub mod shields;
 pub mod storage;
 pub mod trace;
 pub mod util;
@@ -88,6 +89,7 @@ pub struct State {
     pub watchers: watch::Watchers,
     pub configured: HashSet<WebViewId>,
     pub forks: HashMap<String, String>,
+    pub shields: shields::Shields,
 }
 
 impl Default for State {
@@ -106,6 +108,7 @@ impl Default for State {
             watchers: watch::Watchers::default(),
             configured: HashSet::new(),
             forks: HashMap::new(),
+            shields: shields::Shields::default(),
         }
     }
 }
@@ -139,6 +142,7 @@ pub fn commands() -> Vec<Command> {
     all.extend(trace::commands());
     all.extend(macros::commands());
     all.extend(watch::commands());
+    all.extend(shields::commands());
     all
 }
 
@@ -247,6 +251,7 @@ pub fn on_webview(browser: &mut Browser, app: &mut App, tab: &str, webview: WebV
 
 pub fn on_start(browser: &mut Browser, app: &mut App) {
     watch::on_start(browser, app);
+    shields::on_start(browser, app);
 }
 
 fn on_message(browser: &mut Browser, app: &mut App, webview: WebViewId, json: &str) {
@@ -288,6 +293,11 @@ pub fn on_event(browser: &mut Browser, app: &mut App, event: &Event) {
             if let Some(tab) = browser.tabs.tab_of(*webview).map(str::to_owned) {
                 record::on_navigation(browser, &tab, url);
                 macros::on_navigation(browser, &tab, url);
+            }
+        }
+        Event::NavigationCommitted { webview, url } => {
+            if let Some(tab) = browser.tabs.tab_of(*webview).map(str::to_owned) {
+                shields::on_navigation(browser, app, &tab, url);
             }
         }
         _ => {}
@@ -352,6 +362,9 @@ mod tests {
             ("route", Permission::Manage),
             ("session.fork", Permission::Sensitive),
             ("storage.get", Permission::Sensitive),
+            ("shields.site", Permission::Sensitive),
+            ("shields.status", Permission::Read),
+            ("shields.update", Permission::Manage),
             ("storage.set", Permission::Sensitive),
             ("storage.state.export", Permission::Sensitive),
             ("storage.state.import", Permission::Sensitive),

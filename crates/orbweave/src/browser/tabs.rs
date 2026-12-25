@@ -109,6 +109,12 @@ impl Tabs {
         self.live.contains_key(tab)
     }
 
+    pub fn live_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self.live.keys().cloned().collect();
+        ids.sort();
+        ids
+    }
+
     fn insert(&mut self, tab: String, live: LiveTab) {
         self.by_webview.insert(live.webview, tab.clone());
         self.live.insert(tab, live);

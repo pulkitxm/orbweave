@@ -200,9 +200,18 @@ fn get(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
 
 fn applied(ctx: &mut Ctx<'_>, settings: Settings) {
     let backup_changed = ctx.browser.settings.backup != settings.backup;
+    let (old, new) = (&ctx.browser.settings.privacy, &settings.privacy);
+    let shields_changed = old.block_trackers != new.block_trackers || old.filter_lists != new.filter_lists;
+    let shields_scope = shields_changed || old.cosmetic_filtering != new.cosmetic_filtering || old.shields_off != new.shields_off;
     ctx.browser.settings = settings;
     if backup_changed {
         super::schedule::reschedule(ctx.browser);
+    }
+    if shields_changed {
+        crate::commands::env::shields::on_start(ctx.browser, ctx.app);
+    }
+    if shields_scope {
+        crate::commands::env::shields::refresh_all(ctx.browser, ctx.app);
     }
     ctx.browser.changed();
 }

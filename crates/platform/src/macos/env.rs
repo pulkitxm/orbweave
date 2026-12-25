@@ -112,6 +112,10 @@ impl super::App {
         }
     }
 
+    pub fn env_prepare_rules(&mut self, lists: Vec<(String, String)>, reply: Reply<()>) {
+        rules::prepare(self.main_thread(), lists, reply);
+    }
+
     pub fn env_apply_rules(&mut self, webview: WebViewId, lists: Vec<(String, String)>, reply: Reply<()>) {
         let mtm = self.main_thread();
         match self.entry(webview) {

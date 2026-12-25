@@ -233,8 +233,8 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | data | 41 |
 | surfaces | 30 |
 | page | 71 |
-| env | 41 |
-| total | 265 |
+| env | 44 |
+| total | 268 |
 
 ### browse (82 commands)
 
@@ -480,7 +480,7 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `wait.any` | Read | `orbweave wait any` | `wait_any` | full | tools H P1 |
 | `wait.for` | Read | `orbweave wait for` | `wait_for` | core | tools H P0 |
 
-### env (41 commands)
+### env (44 commands)
 
 | Registry id | Permission | CLI | MCP tool | Profile | Source |
 |---|---|---|---|---|---|
@@ -514,6 +514,9 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `record.stop` | Read | `orbweave record stop` | `record_stop` | recording | tools O P1 |
 | `route` | Manage | `orbweave route` | `route` | network | tools I P2 |
 | `session.fork` | Sensitive | `orbweave session fork` | `session_fork` | storage | tools A P1 |
+| `shields.site` | Sensitive | `orbweave shields site` | `shields_site` | full | privacy |
+| `shields.status` | Read | `orbweave shields status` | `shields_status` | full | privacy |
+| `shields.update` | Manage | `orbweave shields update` | `shields_update` | full | privacy |
 | `storage.get` | Sensitive | `orbweave storage get` | `storage_get` | storage | tools L P1 |
 | `storage.set` | Sensitive | `orbweave storage set` | `storage_set` | storage | tools L P1 |
 | `storage.state.export` | Sensitive | `orbweave storage state export` | `storage_state_export` | storage | tools A P1 |

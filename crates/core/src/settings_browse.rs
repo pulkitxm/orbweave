@@ -111,11 +111,44 @@ pub struct Privacy {
     pub send_do_not_track: bool,
     pub record_history: bool,
     pub clear_history_on_exit: bool,
+    pub filter_lists: Vec<FilterList>,
+    pub cosmetic_filtering: bool,
+    pub filter_update_hours: u32,
+    pub shields_off: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FilterList {
+    pub name: String,
+    pub url: String,
+    #[serde(default = "enabled")]
+    pub enabled: bool,
+}
+
+fn enabled() -> bool {
+    true
+}
+
+pub fn default_filter_lists() -> Vec<FilterList> {
+    [("easylist", "https://easylist.to/easylist/easylist.txt"), ("easyprivacy", "https://easylist.to/easylist/easyprivacy.txt")]
+        .into_iter()
+        .map(|(name, url)| FilterList { name: name.into(), url: url.into(), enabled: true })
+        .collect()
 }
 
 impl Default for Privacy {
     fn default() -> Self {
-        Self { https_upgrade: true, block_trackers: true, send_do_not_track: false, record_history: true, clear_history_on_exit: false }
+        Self {
+            https_upgrade: true,
+            block_trackers: true,
+            send_do_not_track: false,
+            record_history: true,
+            clear_history_on_exit: false,
+            filter_lists: default_filter_lists(),
+            cosmetic_filtering: true,
+            filter_update_hours: 24,
+            shields_off: Vec::new(),
+        }
     }
 }
 

@@ -1,0 +1,507 @@
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use orbweave_core::filters;
+use orbweave_core::settings_browse::FilterList;
+use orbweave_platform::App;
+use orbweave_registry::{Effects, Example, Field, Permission, Shape};
+use serde_json::{Value, json};
+
+use super::util::text;
+use super::{spec, tab_param};
+use crate::browser::Browser;
+use crate::command::{Command, Ctx};
+use crate::commands::browse::zoom::site_key;
+use crate::error::{CommandError, ErrorCode};
+
+const FOLDER: &str = "filters";
+const MAX_LIST_BYTES: u64 = 16 * 1024 * 1024;
+const FETCH_TIMEOUT: Duration = Duration::from_secs(60);
+const HOUR_MS: i64 = 3_600_000;
+
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct ListStat {
+    pub name: String,
+    pub rules: usize,
+    pub converted: usize,
+    pub skipped: usize,
+    pub updated_ms: Option<i64>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Default)]
+pub struct Shields {
+    pub ids: Vec<String>,
+    pub cosmetic_ids: Vec<String>,
+    pub stats: Vec<ListStat>,
+    pub updating: bool,
+    pub sites: HashMap<String, Option<String>>,
+}
+
+pub fn commands() -> Vec<Command> {
+    vec![shields_status(), shields_site(), shields_update()]
+}
+
+fn folder(browser: &Browser) -> PathBuf {
+    browser.persist.dir().join(FOLDER)
+}
+
+fn list_path(dir: &Path, name: &str) -> PathBuf {
+    dir.join(format!("{name}.txt"))
+}
+
+fn valid_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 40 && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+}
+
+pub fn site_enabled(browser: &Browser, site: Option<&str>) -> bool {
+    browser.settings.privacy.block_trackers && site.is_none_or(|site| !browser.settings.privacy.shields_off.iter().any(|off| off == site))
+}
+
+pub fn tab_lists(browser: &Browser, tab: &str) -> Vec<(String, String)> {
+    let site = site_key(&browser.tab_url(tab));
+    if !site_enabled(browser, site.as_deref()) {
+        return Vec::new();
+    }
+    let shields = &browser.env.shields;
+    let mut out: Vec<(String, String)> = shields.ids.iter().map(|id| (id.clone(), String::new())).collect();
+    if browser.settings.privacy.cosmetic_filtering {
+        out.extend(shields.cosmetic_ids.iter().map(|id| (id.clone(), String::new())));
+    }
+    out
+}
+
+pub fn ready(browser: &Browser) -> bool {
+    !browser.env.shields.ids.is_empty()
+}
+
+struct Prepared {
+    network: Vec<(String, String)>,
+    cosmetic: Vec<(String, String)>,
+    stats: Vec<ListStat>,
+}
+
+fn list_id(name: &str, kind: &str, index: usize, json: &str) -> String {
+    let digest = orbweave_sys::sha256(json.as_bytes());
+    let short: String = digest.iter().take(8).map(|byte| format!("{byte:02x}")).collect();
+    format!("shields-{name}-{kind}{index}-{short}")
+}
+
+fn prepare_lists(dir: &Path, lists: &[FilterList], updated: &HashMap<String, i64>) -> Prepared {
+    let mut prepared = Prepared { network: Vec::new(), cosmetic: Vec::new(), stats: Vec::new() };
+    for list in lists.iter().filter(|list| list.enabled && valid_name(&list.name)) {
+        let mut stat = ListStat { name: list.name.clone(), updated_ms: updated.get(&list.name).copied(), ..ListStat::default() };
+        match std::fs::read_to_string(list_path(dir, &list.name)) {
+            Ok(text) => {
+                let converted = filters::convert(&text);
+                stat.rules = converted.total;
+                stat.converted = converted.converted();
+                stat.skipped = converted.skipped;
+                for (index, rules) in converted.network_lists().iter().enumerate() {
+                    let json = serde_json::to_string(rules).unwrap_or_else(|_| "[]".into());
+                    prepared.network.push((list_id(&list.name, "n", index, &json), json));
+                }
+                for (index, rules) in converted.cosmetic_lists().iter().enumerate() {
+                    let json = serde_json::to_string(rules).unwrap_or_else(|_| "[]".into());
+                    prepared.cosmetic.push((list_id(&list.name, "c", index, &json), json));
+                }
+            }
+            Err(_) => stat.error = Some("not downloaded yet".into()),
+        }
+        prepared.stats.push(stat);
+    }
+    prepared
+}
+
+fn modified_ms(path: &Path) -> Option<i64> {
+    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+    let since = modified.duration_since(std::time::UNIX_EPOCH).ok()?;
+    i64::try_from(since.as_millis()).ok()
+}
+
+fn download(dir: &Path, list: &FilterList) -> Result<(), String> {
+    if !list.url.starts_with("https://") {
+        return Err("filter lists must use https".into());
+    }
+    let mut request = orbweave_sys::https::Request::new(list.url.clone());
+    request.timeout = FETCH_TIMEOUT;
+    let response = orbweave_sys::https::get(&request, MAX_LIST_BYTES).map_err(|error| format!("{error:?}"))?;
+    if response.status != 200 {
+        return Err(format!("the list server answered {}", response.status));
+    }
+    let text = String::from_utf8(response.body).map_err(|_| "the list is not text".to_string())?;
+    if filters::convert(&text).converted() == 0 {
+        return Err("the list has no rules orbweave can use".into());
+    }
+    std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+    let path = list_path(dir, &list.name);
+    let partial = path.with_extension("part");
+    std::fs::write(&partial, text).map_err(|error| error.to_string())?;
+    std::fs::rename(&partial, &path).map_err(|error| error.to_string())
+}
+
+fn stale(dir: &Path, lists: &[FilterList], hours: u32) -> bool {
+    let now = orbweave_core::now_ms();
+    lists
+        .iter()
+        .filter(|list| list.enabled)
+        .any(|list| modified_ms(&list_path(dir, &list.name)).is_none_or(|at| now - at > i64::from(hours.max(1)) * HOUR_MS))
+}
+
+pub fn on_start(browser: &mut Browser, app: &mut App) {
+    if !browser.settings.privacy.block_trackers {
+        return;
+    }
+    let dir = folder(browser);
+    let lists = browser.settings.privacy.filter_lists.clone();
+    let refresh = stale(&dir, &lists, browser.settings.privacy.filter_update_hours);
+    load(browser, app, refresh);
+}
+
+fn load(browser: &mut Browser, _app: &mut App, then_update: bool) {
+    let dir = folder(browser);
+    let lists = browser.settings.privacy.filter_lists.clone();
+    let proxy = browser.proxy();
+    std::thread::spawn(move || {
+        let updated: HashMap<String, i64> =
+            lists.iter().filter_map(|list| modified_ms(&list_path(&dir, &list.name)).map(|at| (list.name.clone(), at))).collect();
+        let prepared = prepare_lists(&dir, &lists, &updated);
+        proxy.send(Box::new(move |app| {
+            crate::browser::with(app, move |browser, app| install(browser, app, prepared, then_update));
+        }));
+    });
+}
+
+fn install(browser: &mut Browser, app: &mut App, prepared: Prepared, then_update: bool) {
+    let errors: HashMap<String, Option<String>> =
+        browser.env.shields.stats.iter().map(|stat| (stat.name.clone(), stat.error.clone())).collect();
+    let mut stats = prepared.stats;
+    for stat in &mut stats {
+        if stat.error.is_none() {
+            stat.error = errors.get(&stat.name).cloned().flatten().filter(|error| error != "not downloaded yet");
+        }
+    }
+    browser.env.shields.stats = stats;
+    let network_ids: Vec<String> = prepared.network.iter().map(|(id, _)| id.clone()).collect();
+    let cosmetic_ids: Vec<String> = prepared.cosmetic.iter().map(|(id, _)| id.clone()).collect();
+    let mut all = prepared.network;
+    all.extend(prepared.cosmetic);
+    if all.is_empty() {
+        if then_update {
+            update(browser, app);
+        }
+        return;
+    }
+    app.env_prepare_rules(
+        all,
+        Box::new(move |app, result| {
+            crate::browser::with(app, move |browser, app| {
+                match result {
+                    Ok(()) => {
+                        browser.env.shields.ids = network_ids;
+                        browser.env.shields.cosmetic_ids = cosmetic_ids;
+                        refresh_all(browser, app);
+                    }
+                    Err(error) => {
+                        for stat in &mut browser.env.shields.stats {
+                            stat.error = Some(format!("the engine rejected the list: {error}"));
+                        }
+                    }
+                }
+                if then_update {
+                    update(browser, app);
+                }
+            });
+        }),
+    );
+}
+
+pub fn refresh_all(browser: &mut Browser, app: &mut App) {
+    for tab in browser.tabs.live_ids() {
+        super::network::refresh_rules(browser, app, &tab, None);
+    }
+}
+
+pub fn update(browser: &mut Browser, _app: &mut App) {
+    if browser.env.shields.updating {
+        return;
+    }
+    browser.env.shields.updating = true;
+    let dir = folder(browser);
+    let lists: Vec<FilterList> =
+        browser.settings.privacy.filter_lists.iter().filter(|list| list.enabled && valid_name(&list.name)).cloned().collect();
+    let proxy = browser.proxy();
+    std::thread::spawn(move || {
+        let results: Vec<(String, Option<String>)> = lists.iter().map(|list| (list.name.clone(), download(&dir, list).err())).collect();
+        proxy.send(Box::new(move |app| {
+            crate::browser::with(app, move |browser, app| {
+                browser.env.shields.updating = false;
+                for (name, error) in &results {
+                    if let Some(stat) = browser.env.shields.stats.iter_mut().find(|stat| &stat.name == name) {
+                        stat.error = error.clone();
+                    } else {
+                        browser.env.shields.stats.push(ListStat { name: name.clone(), error: error.clone(), ..ListStat::default() });
+                    }
+                }
+                browser.events.emit(
+                    "shields_updated",
+                    json!({ "lists": results.iter().map(|(name, error)| json!({ "name": name, "error": error })).collect::<Vec<_>>() }),
+                );
+                if results.iter().any(|(_, error)| error.is_none()) {
+                    load(browser, app, false);
+                }
+            });
+        }));
+    });
+}
+
+pub fn on_navigation(browser: &mut Browser, app: &mut App, tab: &str, url: &str) {
+    let site = site_key(url);
+    let previous = browser.env.shields.sites.insert(tab.to_owned(), site.clone());
+    let Some(previous) = previous else {
+        return;
+    };
+    if previous == site {
+        return;
+    }
+    let off = &browser.settings.privacy.shields_off;
+    let touched = |site: &Option<String>| site.as_ref().is_some_and(|site| off.contains(site));
+    if touched(&previous) || touched(&site) {
+        super::network::refresh_rules(browser, app, tab, None);
+    }
+}
+
+fn stat_json(stat: &ListStat, list: Option<&FilterList>) -> Value {
+    json!({
+        "name": stat.name,
+        "url": list.map(|list| list.url.clone()),
+        "rules": stat.rules,
+        "converted": stat.converted,
+        "skipped": stat.skipped,
+        "updated": stat.updated_ms,
+        "error": stat.error,
+    })
+}
+
+fn status_value(browser: &Browser, site: Option<String>) -> Value {
+    let lists: Vec<Value> = browser
+        .env
+        .shields
+        .stats
+        .iter()
+        .map(|stat| stat_json(stat, browser.settings.privacy.filter_lists.iter().find(|list| list.name == stat.name)))
+        .collect();
+    json!({
+        "enabled": browser.settings.privacy.block_trackers,
+        "ready": ready(browser),
+        "supported": cfg!(target_os = "macos"),
+        "updating": browser.env.shields.updating,
+        "cosmetic": browser.settings.privacy.cosmetic_filtering,
+        "lists": lists,
+        "site": site,
+        "siteEnabled": site_enabled(browser, site.as_deref()),
+        "sitesOff": browser.settings.privacy.shields_off,
+    })
+}
+
+fn site_arg(ctx: &Ctx<'_>, args: &Value) -> Result<Option<String>, CommandError> {
+    if let Some(site) = text(args, "site") {
+        return Ok(Some(site_key(&format!("https://{site}/")).unwrap_or_else(|| site.to_ascii_lowercase())));
+    }
+    let tab = match text(args, "tab") {
+        Some(tab) => Some(tab.to_owned()),
+        None => super::util::caller_tab(ctx.browser, ctx.caller),
+    };
+    Ok(tab.and_then(|tab| site_key(&ctx.browser.tab_url(&tab))))
+}
+
+fn status_shape() -> Shape {
+    Shape::object(vec![
+        Field::required("enabled", "Tracker and ad blocking is on", Shape::Bool),
+        Field::required("ready", "Filter lists are compiled and applied to tabs", Shape::Bool),
+        Field::required("supported", "This platform can apply filter lists", Shape::Bool),
+        Field::required("updating", "Lists are being downloaded", Shape::Bool),
+        Field::required("cosmetic", "Element hiding rules are applied", Shape::Bool),
+        Field::required(
+            "lists",
+            "Filter lists with their rule counts",
+            Shape::array(Shape::object(vec![
+                Field::required("name", "List name", Shape::string()),
+                Field::optional("url", "Where the list is downloaded from", Shape::string()),
+                Field::required("rules", "Rules in the list", Shape::integer()),
+                Field::required("converted", "Rules the engine applies", Shape::integer()),
+                Field::required("skipped", "Rules the engine cannot express", Shape::integer()),
+                Field::optional("updated", "When the list was downloaded, in Unix milliseconds", Shape::integer()),
+                Field::optional("error", "Why the list is not applied", Shape::string()),
+            ])),
+        ),
+        Field::optional("site", "Site of the tab or the site asked about", Shape::string()),
+        Field::required("siteEnabled", "Shields are up on that site", Shape::Bool),
+        Field::required("sitesOff", "Sites with Shields down", Shape::array(Shape::string())),
+    ])
+}
+
+fn shields_status() -> Command {
+    let spec = spec(
+        "shields.status",
+        "Shields status",
+        "Show tracker and ad blocking: filter lists, rule counts and whether Shields are up on a site",
+        "Use to explain why a page element or request is blocked, or to check that blocking works",
+        "network",
+        &["shields", "status"],
+        &[],
+        vec![tab_param(), Field::optional("site", "Site such as example.com instead of a tab", Shape::string())],
+        status_shape(),
+        Permission::Read,
+        Effects::READ,
+        &[
+            Example { summary: "Shields for the current tab", args: "{}", cli: "shields status" },
+            Example { summary: "Shields for a site", args: r#"{"site":"example.com"}"#, cli: "shields status --site example.com" },
+        ],
+    );
+    Command::new(spec, |ctx, args, responder| match site_arg(ctx, &args) {
+        Ok(site) => responder.ok(status_value(ctx.browser, site)),
+        Err(error) => responder.fail(error),
+    })
+    .with_text(status_text)
+}
+
+fn status_text(value: &Value) -> String {
+    let mut lines = vec![format!(
+        "shields {} ({})",
+        if value["enabled"] == json!(true) { "on" } else { "off" },
+        if value["ready"] == json!(true) { "lists applied" } else { "lists not applied yet" }
+    )];
+    if let Some(site) = value["site"].as_str() {
+        lines.push(format!("{site}: {}", if value["siteEnabled"] == json!(true) { "shields up" } else { "shields down" }));
+    }
+    for list in value["lists"].as_array().into_iter().flatten() {
+        let mut line = format!("{} {} of {} rules", list["name"].as_str().unwrap_or_default(), list["converted"], list["rules"]);
+        if let Some(error) = list["error"].as_str() {
+            line.push_str(&format!(" ({error})"));
+        }
+        lines.push(line);
+    }
+    lines.join("\n")
+}
+
+fn shields_site() -> Command {
+    let spec = spec(
+        "shields.site",
+        "Shields for a site",
+        "Turn tracker and ad blocking off or back on for one site",
+        "Use when a site breaks with blocking on and the user wants it allowed, or to restore Shields",
+        "network",
+        &["shields", "site"],
+        &["site"],
+        vec![
+            Field::optional("site", "Site such as example.com; defaults to the current tab's site", Shape::string()),
+            tab_param(),
+            Field::required("state", "down allows trackers and ads on the site, up blocks them again", Shape::one_of(&["up", "down"])),
+        ],
+        status_shape(),
+        Permission::Sensitive,
+        Effects::WRITE,
+        &[
+            Example {
+                summary: "Allow ads on a site",
+                args: r#"{"site":"example.com","state":"down"}"#,
+                cli: "shields site example.com --state down",
+            },
+            Example {
+                summary: "Block them again",
+                args: r#"{"site":"example.com","state":"up"}"#,
+                cli: "shields site example.com --state up",
+            },
+        ],
+    );
+    Command::new(spec, |ctx, args, responder| {
+        let site = match site_arg(ctx, &args) {
+            Ok(Some(site)) => site,
+            Ok(None) => return responder.fail(CommandError::new(ErrorCode::NotFound, "name a site or a tab with a web page")),
+            Err(error) => return responder.fail(error),
+        };
+        let enabled = text(&args, "state") != Some("down");
+        let mut settings = ctx.browser.settings.clone();
+        settings.privacy.shields_off.retain(|off| off != &site);
+        if !enabled {
+            settings.privacy.shields_off.push(site.clone());
+            settings.privacy.shields_off.sort();
+        }
+        ctx.browser.settings = settings;
+        ctx.browser.changed();
+        ctx.browser.events.emit("settings.changed", json!({ "key": "privacy.shields_off" }));
+        refresh_all(ctx.browser, ctx.app);
+        responder.ok(status_value(ctx.browser, Some(site)));
+    })
+    .with_text(status_text)
+}
+
+fn shields_update() -> Command {
+    let spec = spec(
+        "shields.update",
+        "Update filter lists",
+        "Download the filter lists again and apply the new rules",
+        "Use when blocking misses something new, or after adding a filter list in settings",
+        "network",
+        &["shields", "update"],
+        &[],
+        Vec::new(),
+        Shape::object(vec![Field::required("updating", "A download is running", Shape::Bool)]),
+        Permission::Manage,
+        Effects::WRITE,
+        &[Example { summary: "Refresh the lists", args: "{}", cli: "shields update" }],
+    );
+    Command::new(spec, |ctx, _args, responder| {
+        update(ctx.browser, ctx.app);
+        responder.ok(json!({ "updating": ctx.browser.env.shields.updating }));
+    })
+    .with_text(|value| if value["updating"] == json!(true) { "updating filter lists".into() } else { "filter lists are up to date".into() })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn list_names_are_safe_file_names() {
+        assert!(valid_name("easylist"));
+        assert!(valid_name("my-list_2"));
+        assert!(!valid_name("../etc"));
+        assert!(!valid_name(""));
+    }
+
+    #[test]
+    fn lists_are_prepared_from_downloaded_files_with_stable_ids() {
+        let dir = std::env::temp_dir().join(format!("ow-shields-{}", orbweave_sys::random_u64()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        std::fs::write(list_path(&dir, "easylist"), "||ads.test^\n##.ad\n/regex[0-9]/\n").expect("write");
+        let lists = vec![
+            FilterList { name: "easylist".into(), url: "https://a.test/l.txt".into(), enabled: true },
+            FilterList { name: "missing".into(), url: "https://a.test/m.txt".into(), enabled: true },
+            FilterList { name: "off".into(), url: "https://a.test/o.txt".into(), enabled: false },
+        ];
+        let first = prepare_lists(&dir, &lists, &HashMap::new());
+        let again = prepare_lists(&dir, &lists, &HashMap::new());
+        assert_eq!(first.network.len(), 1);
+        assert_eq!(first.cosmetic.len(), 1);
+        assert_eq!(first.network[0].0, again.network[0].0);
+        assert!(first.network[0].0.starts_with("shields-easylist-n0-"));
+        assert_eq!(first.stats.len(), 2);
+        assert_eq!((first.stats[0].rules, first.stats[0].converted, first.stats[0].skipped), (3, 2, 1));
+        assert_eq!(first.stats[1].error.as_deref(), Some("not downloaded yet"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lists_older_than_the_update_interval_are_stale() {
+        let dir = std::env::temp_dir().join(format!("ow-shields-{}", orbweave_sys::random_u64()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let lists = vec![FilterList { name: "easylist".into(), url: "https://a.test/l.txt".into(), enabled: true }];
+        assert!(stale(&dir, &lists, 24));
+        std::fs::write(list_path(&dir, "easylist"), "||ads.test^\n").expect("write");
+        assert!(!stale(&dir, &lists, 24));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

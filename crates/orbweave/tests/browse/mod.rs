@@ -43,6 +43,12 @@ impl Pages {
             .get("/confirm", |_req: Request, ex: &mut Exchange<'_>| {
                 ex.respond(html("confirm", "<button onclick=\"document.title = String(confirm('sure?'))\">Ask</button>"))
             })
+            .get("/shielded", |_req: Request, ex: &mut Exchange<'_>| {
+                ex.respond(html("shielded", "<div class=\"sponsor-box\">sponsored</div><script src=\"/ad-asset.js\"></script>"))
+            })
+            .get("/ad-asset.js", |_req: Request, ex: &mut Exchange<'_>| {
+                ex.respond(Response::new(200).header("Content-Type", "text/javascript").body(b"document.documentElement.dataset.ad = 'loaded';".to_vec()))
+            })
             .get("/popup", |_req: Request, ex: &mut Exchange<'_>| {
                 ex.respond(html("popup", "<p>popup</p><script>setTimeout(function () { window.open('/page/popped'); }, 50);</script>"))
             })

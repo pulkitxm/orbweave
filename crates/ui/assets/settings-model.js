@@ -55,7 +55,8 @@
       icon: 'shield',
       fields: [
         toggle('privacy.https_upgrade', 'Upgrade to HTTPS'),
-        toggle('privacy.block_trackers', 'Block trackers'),
+        toggle('privacy.block_trackers', 'Block trackers and ads', 'Shields: EasyList and EasyPrivacy filter lists on every tab.'),
+        toggle('privacy.cosmetic_filtering', 'Hide ad placeholders', 'Hide the empty boxes left where ads were blocked.'),
         toggle('privacy.send_do_not_track', 'Send Do Not Track'),
         toggle('privacy.record_history', 'Record history'),
         toggle('privacy.clear_history_on_exit', 'Clear history on quit'),
