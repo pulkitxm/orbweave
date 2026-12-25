@@ -186,6 +186,8 @@ pub struct Space {
     pub archive_after_hours: Option<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub splits: Vec<Split>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub site_permissions: BTreeMap<String, BTreeMap<String, bool>>,
 }
 
 impl Space {
@@ -204,7 +206,16 @@ impl Space {
             zoom: BTreeMap::new(),
             archive_after_hours: None,
             splits: Vec::new(),
+            site_permissions: BTreeMap::new(),
         }
+    }
+
+    pub fn site_permission(&self, origin: &str, kind: &str) -> Option<bool> {
+        self.site_permissions.get(origin).and_then(|kinds| kinds.get(kind)).copied()
+    }
+
+    pub fn remember_permission(&mut self, origin: &str, kind: &str, allow: bool) {
+        self.site_permissions.entry(origin.to_owned()).or_default().insert(kind.to_owned(), allow);
     }
 
     pub fn split_of(&self, tab: &str) -> Option<&Split> {
@@ -1088,6 +1099,19 @@ mod tests {
         let json = serde_json::to_string(&s).unwrap();
         let back: State = serde_json::from_str(&json).unwrap();
         assert_eq!(back.spaces, s.spaces);
+    }
+
+    #[test]
+    fn remembered_site_permissions_survive_a_round_trip() {
+        let mut s = State::default();
+        let space = s.spaces[0].id.clone();
+        s.space_mut(&space).unwrap().remember_permission("https://meet.test", "camera", true);
+        s.space_mut(&space).unwrap().remember_permission("https://meet.test", "microphone", false);
+        let back: State = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        let restored = back.space(&space).unwrap();
+        assert_eq!(restored.site_permission("https://meet.test", "camera"), Some(true));
+        assert_eq!(restored.site_permission("https://meet.test", "microphone"), Some(false));
+        assert_eq!(restored.site_permission("https://other.test", "camera"), None);
     }
 
     #[test]

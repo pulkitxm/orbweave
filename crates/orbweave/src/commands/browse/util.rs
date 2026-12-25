@@ -114,6 +114,27 @@ pub fn target_tab(ctx: &Ctx<'_>, args: &Value, permission: Permission) -> Result
     Ok(tab)
 }
 
+pub fn content_tab(ctx: &Ctx<'_>, args: &Value, permission: Permission) -> Result<String, CommandError> {
+    let tab = target_tab(ctx, args, permission)?;
+    content_allowed(ctx.browser, ctx.caller, &tab)?;
+    Ok(tab)
+}
+
+pub fn content_allowed(browser: &Browser, caller: &Caller, tab: &str) -> Result<(), CommandError> {
+    let Some(agent) = caller.agent_id() else {
+        return Ok(());
+    };
+    let Some((_, entry)) = browser.state.find_tab(tab) else {
+        return Ok(());
+    };
+    let own = entry.owner.as_deref() == Some(agent);
+    let held = browser.agents.get(agent).is_some_and(|session| session.tabs.iter().any(|id| id == tab));
+    if own || held {
+        return Ok(());
+    }
+    Err(CommandError::denied(format!("{tab} is not one of your tabs; agents read pages in their own tabs")).with_hint("tab_clone"))
+}
+
 pub fn guard_space(browser: &Browser, caller: &Caller, space: &str, permission: Permission) -> Result<(), CommandError> {
     space_allows(&browser.state, &browser.settings.agents, caller, space, permission)
 }

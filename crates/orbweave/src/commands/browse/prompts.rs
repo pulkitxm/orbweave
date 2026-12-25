@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::path::PathBuf;
 
 use orbweave_platform::{App, DialogKind, WebViewId};
@@ -28,7 +27,6 @@ pub struct Prompt {
 #[derive(Default)]
 pub struct Prompts {
     pub open: Vec<Prompt>,
-    pub decisions: HashMap<(String, String, String), bool>,
     next: u64,
 }
 
@@ -100,9 +98,9 @@ pub fn permission(browser: &mut Browser, _app: &mut App, webview: WebViewId, ori
     let Some(tab) = tab_of(browser, webview) else {
         return reply(false);
     };
-    let space = super::util::space_of(browser, &tab).unwrap_or_default();
-    if let Some(decision) = browser.browse.prompts.decisions.get(&(space, origin.to_owned(), kind.to_owned())) {
-        return reply(*decision);
+    let remembered = browser.state.find_tab(&tab).and_then(|(space, _)| space.site_permission(origin, kind));
+    if let Some(decision) = remembered {
+        return reply(decision);
     }
     let id = browser.browse.prompts.next_id();
     push(
@@ -179,7 +177,7 @@ fn respond() -> Command {
             Field::optional("prompt", "Prompt id such as p3; defaults to the oldest open prompt", Shape::string()),
             Field::required("allow", "Allow the permission or accept the dialog; false blocks or cancels", Shape::Bool),
             Field::optional("text", "Answer for a prompt() dialog", Shape::string()),
-            Field::optional("remember", "Remember a permission answer for this site in this Space until quit", Shape::Bool),
+            Field::optional("remember", "Remember a permission answer for this site in this Space", Shape::Bool),
         ],
         output: Shape::object(vec![
             Field::required("prompt", "Prompt id that was answered", Shape::string()),
@@ -221,7 +219,10 @@ fn run_respond(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let (id, kind) = (prompt.id.clone(), prompt.kind.clone());
     if kind == "permission" && flag(&args, "remember") == Some(true) {
         let space = super::util::space_of(ctx.browser, &prompt.tab).unwrap_or_default();
-        ctx.browser.browse.prompts.decisions.insert((space, prompt.origin.clone(), prompt.message.clone()), allow);
+        if let Some(record) = ctx.browser.state.space_mut(&space) {
+            record.remember_permission(&prompt.origin, &prompt.message, allow);
+            ctx.browser.changed();
+        }
     }
     settle(prompt, allow, text(&args, "text").map(str::to_owned));
     ctx.browser.events.emit("prompt_answered", json!({ "prompt": id, "allow": allow }));

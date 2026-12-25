@@ -6,8 +6,8 @@ mod support;
 use std::time::Duration;
 
 use browse::{Pages, Session, eventually, ids, user_tabs};
-use orbweave_core::{AgentAccess, ArchivedTab, Section, State, Tab};
 use orbweave::catalogue::{Catalogue, Slice};
+use orbweave_core::{AgentAccess, ArchivedTab, Section, State, Tab};
 use serde_json::json;
 
 fn url_of(session: &Session, tab: &str) -> String {
@@ -361,6 +361,8 @@ fn agents_stay_out_of_spaces_they_cannot_use() {
     denied(session.agent("tab.duplicate", json!({ "tab": "t1" })));
     denied(session.agent("folder.rename", json!({ "folder": "f1", "name": "Open" })));
     denied(session.agent("split.create", json!({ "tabs": [user, "t1"] })));
+    denied(session.agent("tab.view.source", json!({ "tab": user })));
+    denied(session.agent("find.in.page", json!({ "tab": user, "text": "orb" })));
     let copy = session.agent("tab.duplicate", json!({ "tab": user })).expect("duplicate a tab of a Space the agent may use");
     let copy_id = copy["tab"].as_str().expect("copy id").to_owned();
     assert!(!user_tabs(&session).iter().any(|t| t["tab"] == json!(copy_id)), "an agent copy stays out of the user's sidebar");

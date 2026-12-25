@@ -162,7 +162,7 @@ fn print() -> Command {
         )
     };
     Command::new(spec, |ctx, args, responder| {
-        let tab = match target_tab(ctx, &args, Permission::Sensitive) {
+        let tab = match super::util::content_tab(ctx, &args, Permission::Sensitive) {
             Ok(tab) => tab,
             Err(error) => return responder.fail(error),
         };
@@ -245,7 +245,7 @@ fn save() -> Command {
 }
 
 fn run_save(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
-    let tab = match target_tab(ctx, &args, Permission::Sensitive) {
+    let tab = match super::util::content_tab(ctx, &args, Permission::Sensitive) {
         Ok(tab) => tab,
         Err(error) => return responder.fail(error),
     };

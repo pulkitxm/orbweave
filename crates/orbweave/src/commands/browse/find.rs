@@ -147,7 +147,7 @@ fn find_in_page() -> Command {
 }
 
 fn run_find(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
-    let tab = match target_tab(ctx, &args, Permission::Read) {
+    let tab = match super::util::content_tab(ctx, &args, Permission::Read) {
         Ok(tab) => tab,
         Err(error) => return responder.fail(error),
     };
@@ -226,7 +226,7 @@ fn find_previous() -> Command {
 }
 
 fn step(ctx: &mut Ctx<'_>, args: &Value, responder: Responder, backwards: bool) {
-    let tab = match target_tab(ctx, args, Permission::Read) {
+    let tab = match super::util::content_tab(ctx, args, Permission::Read) {
         Ok(tab) => tab,
         Err(error) => return responder.fail(error),
     };

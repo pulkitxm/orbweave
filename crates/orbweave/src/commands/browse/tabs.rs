@@ -658,7 +658,7 @@ pub fn source_data_url(source: &str) -> String {
 }
 
 fn run_view_source(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
-    let tab = match target_tab(ctx, &args, Permission::Read) {
+    let tab = match super::util::content_tab(ctx, &args, Permission::Read) {
         Ok(tab) => tab,
         Err(error) => return responder.fail(error),
     };
