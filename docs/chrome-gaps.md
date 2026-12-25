@@ -21,7 +21,7 @@ This list compares orbweave with the features people use in Chrome. Every gap is
 | Memory Saver | Built | `tab.sleep`, `tabs.sleep.others`, `tab.keep.awake`, `tabs.sleep_after_minutes` |
 | Split view | Built | `split.*`, up to four panes |
 | New window, full screen | Built | `window.new`, `window.fullscreen`, plus `window.quick` and `peek` |
-| Incognito window | Planned | A private Space with a throwaway website data store, wiped on close |
+| Incognito window | Built | Ephemeral Spaces (Cmd+Shift+N, `space.create` with `ephemeral`): a website data store kept only in memory, never saved, and left out of history and backups |
 | Profiles | Built | Spaces, each with its own website data store (`space.*`) |
 | Session restore | Built | `general.restore_session`, `tabs.lazy_restore` |
 | Right-click menu | Built | Drawn by orbweave from registry commands; `general.system_context_menu` brings back the system menu. Linux GTK menu planned |
