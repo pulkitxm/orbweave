@@ -754,6 +754,7 @@ jobs:
             $report = winget validate --manifest release/channels/winget | Out-String
             Write-Host $report
             if ($LASTEXITCODE -ne 0 -and $report -notmatch 'Manifest validation succeeded') { throw "winget validate failed" }
+            exit 0
           } else {
             Write-Host "winget is not on this runner, skipping validation"
           }
