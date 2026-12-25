@@ -212,7 +212,7 @@
     el.update = h('button', { class: 'update-pill', type: 'button', hidden: true });
     el.update.addEventListener('click', () => {
       const command = el.update.dataset.command;
-      if (command === 'settings.show') fire('tab.open', { url: 'orbweave://settings#updates' });
+      if (command === 'settings.show') fire('settings.show', { section: 'updates' });
       else if (command) fire(command);
     });
     el.sidebar = h('aside', { class: 'sidebar', 'aria-label': 'Sidebar' }, [el.top, el.url, el.prompts, el.favorites, el.treeWrap, el.newTab, el.agents, el.update, el.foot, el.downloads, el.resizer]);

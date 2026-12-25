@@ -121,6 +121,15 @@
     eq(S.command('a.b', 1), { command: 'settings.set', args: { key: 'a.b', value: 1 } });
   });
 
+  test('update notes keep install hints apart from errors', () => {
+    const managed = { state: 'up_to_date', install: { self_update: false, command: 'brew upgrade orbweave' } };
+    eq(S.updateNotes(managed), { error: '', note: 'Update with: brew upgrade orbweave' });
+    eq(S.updateNotes({ available: { version: '0.2.0' }, install: { self_update: true } }), { error: '', note: '0.2.0 is available' });
+    eq(S.updateNotes({ error: { message: 'offline' }, install: { self_update: true } }), { error: 'offline', note: '' });
+    eq(S.updateNotes({ state: 'up_to_date' }), { error: '', note: '' });
+    eq(S.updateNotes(null), { error: '', note: '' });
+  });
+
   test('relative backup time', () => {
     eq(S.relativeTime(null, 0), 'Never');
     eq(S.relativeTime(0, 30 * 1000), 'Just now');

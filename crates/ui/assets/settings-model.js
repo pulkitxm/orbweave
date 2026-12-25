@@ -165,5 +165,13 @@
     return Math.round(hours / 24) + ' days ago';
   }
 
-  root.OrbSettingsModel = { SECTIONS, TARGETS, CHANNELS, get, field, coerce, command, relativeTime };
+  function updateNotes(status) {
+    const error = status && status.error ? status.error.message : '';
+    const install = (status && status.install) || {};
+    const managed = install.self_update === false && install.command;
+    const note = managed ? 'Update with: ' + install.command : status && status.available ? status.available.version + ' is available' : '';
+    return { error, note };
+  }
+
+  root.OrbSettingsModel = { SECTIONS, TARGETS, CHANNELS, get, field, coerce, command, relativeTime, updateNotes };
 })(globalThis);

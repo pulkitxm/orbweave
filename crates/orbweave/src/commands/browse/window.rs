@@ -13,7 +13,8 @@ use crate::command::{Command, Ctx, Responder};
 use crate::error::CommandError;
 
 pub const QUIT_DELAY: Duration = Duration::from_millis(150);
-pub const SETTINGS_SECTIONS: &[&str] = &["general", "appearance", "tabs", "search", "privacy", "agents", "shortcuts", "boosts", "backups"];
+pub const SETTINGS_SECTIONS: &[&str] =
+    &["general", "appearance", "tabs", "search", "privacy", "agents", "shortcuts", "boosts", "backups", "updates"];
 const PALETTE_MODES: &[&str] = &["new_tab", "current", "move"];
 
 pub fn post(browser: &Browser, app: &mut App, window: Option<WindowId>, message: &Value) {
@@ -402,5 +403,29 @@ pub fn popup(browser: &mut Browser, app: &mut App, opener: WebViewId, url: &str,
             browser.changed();
         }
         Err(error) => eprintln!("orbweave: {}", error.line()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn section_ids(asset: &str, marker: &str) -> Vec<String> {
+        let (_, body) = orbweave_ui::asset(asset).expect("settings asset");
+        let text = std::str::from_utf8(body).expect("utf-8");
+        text.match_indices(marker).filter_map(|(at, _)| text[at + marker.len()..].split('\'').next().map(str::to_owned)).collect()
+    }
+
+    #[test]
+    fn every_settings_page_section_can_be_opened_by_name() {
+        let mut pages = section_ids("settings-model.js", "\n      id: '");
+        pages.extend(section_ids("settings.js", "\n    { id: '"));
+        assert!(pages.len() >= SETTINGS_SECTIONS.len(), "{pages:?}");
+        for section in &pages {
+            assert!(SETTINGS_SECTIONS.contains(&section.as_str()), "settings show cannot open {section}");
+        }
+        for section in SETTINGS_SECTIONS {
+            assert!(pages.iter().any(|page| page == section), "{section} is not a settings page section");
+        }
     }
 }

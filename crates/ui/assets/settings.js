@@ -285,17 +285,18 @@
     automatic.addEventListener('change', () => run('update.settings.set', { automatic: automatic.checked }, result).catch(() => {}));
     const checked = h('span', { class: 'value' });
     const result = h('span', { class: 'error', 'aria-live': 'polite' });
+    const note = h('div', { class: 'field-hint', 'aria-live': 'polite' });
     const check = h('button', { class: 'btn', type: 'button', text: 'Check now', onclick: () => run('update.check', {}, result).catch(() => {}) });
     const relaunch = h('button', { class: 'btn', type: 'button', text: 'Relaunch to update', onclick: () => run('update.apply', {}, result).catch(() => {}) });
     const row = (label, hint, control) =>
       h('div', { class: 'field' }, [h('div', { class: 'field-text' }, [h('div', { class: 'field-label', text: label }), hint]), h('div', { class: 'field-control' }, control)]);
-    view.updates = { version, channel, warning, automatic, checked, result, check, relaunch };
+    view.updates = { version, channel, warning, automatic, checked, result, note, check, relaunch };
     return section('updates', title, [
       h('div', { class: 'card' }, [
         row('Version', null, [version]),
         row('Channel', warning, [channel]),
         row('Automatic updates', null, [h('label', { class: 'switch' }, [automatic, h('span', { class: 'knob' })])]),
-        row('Last checked', result, [h('span', { class: 'target' }, [checked, check, relaunch])]),
+        row('Last checked', h('div', {}, [note, result]), [h('span', { class: 'target' }, [checked, check, relaunch])]),
       ]),
     ]);
   }
@@ -320,9 +321,9 @@
     u.checked.title = status.last_checked_at || '';
     u.check.disabled = status.state === 'checking' || status.state === 'downloading';
     u.relaunch.hidden = status.state !== 'ready';
-    const error = status.error;
-    const managed = status.install && status.install.self_update === false && status.install.command;
-    if (error || managed || status.available) u.result.textContent = error ? error.message : managed ? 'Update with: ' + status.install.command : status.available.version + ' is available';
+    const notes = Model.updateNotes(status);
+    u.note.textContent = notes.note;
+    if (notes.error) u.result.textContent = notes.error;
   }
 
   function build() {
