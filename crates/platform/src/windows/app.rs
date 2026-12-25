@@ -94,7 +94,10 @@ impl App {
 
     pub(crate) fn environment_ready(&mut self, result: Result<ICoreWebView2Environment, String>) {
         match result {
-            Ok(environment) => self.environment = Some(environment),
+            Ok(environment) => {
+                environment::watch_updates(&environment);
+                self.environment = Some(environment);
+            }
             Err(error) => {
                 eprintln!("orbweave-platform: {error}");
                 self.environment_error = Some(error);
@@ -137,6 +140,7 @@ impl App {
         self.restarting = false;
         match result {
             Ok(environment) => {
+                environment::watch_updates(&environment);
                 self.environment = Some(environment);
                 self.environment_error = None;
             }

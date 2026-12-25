@@ -193,6 +193,7 @@ pub enum Event {
     Dialog { webview: WebViewId, kind: DialogKind, message: String, default: Option<String>, reply: Box<dyn FnOnce(Option<String>)> },
     FileChooser { webview: WebViewId, multiple: bool, reply: Box<dyn FnOnce(Vec<PathBuf>)> },
     WebProcessTerminated { webview: WebViewId },
+    RuntimeUpdateAvailable { version: String },
     QuitRequested,
 }
 
@@ -270,6 +271,7 @@ impl fmt::Debug for Event {
                 f.debug_struct("FileChooser").field("webview", webview).field("multiple", multiple).finish_non_exhaustive()
             }
             Event::WebProcessTerminated { webview } => f.debug_struct("WebProcessTerminated").field("webview", webview).finish(),
+            Event::RuntimeUpdateAvailable { version } => f.debug_struct("RuntimeUpdateAvailable").field("version", version).finish(),
             Event::QuitRequested => f.write_str("QuitRequested"),
         }
     }

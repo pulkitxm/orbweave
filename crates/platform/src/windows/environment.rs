@@ -4,12 +4,17 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     CreateCoreWebView2EnvironmentWithOptions, GetAvailableCoreWebView2BrowserVersionString, ICoreWebView2CustomSchemeRegistration,
     ICoreWebView2Environment, ICoreWebView2EnvironmentOptions,
 };
-use webview2_com::{CoreWebView2CustomSchemeRegistration, CoreWebView2EnvironmentOptions, CreateCoreWebView2EnvironmentCompletedHandler};
+use webview2_com::{
+    CoreWebView2CustomSchemeRegistration, CoreWebView2EnvironmentOptions, CreateCoreWebView2EnvironmentCompletedHandler,
+    NewBrowserVersionAvailableEventHandler,
+};
 use windows::core::PCWSTR;
 
+use super::runtime;
 use super::strings::{error_text, hstring, read};
 use crate::chrome_url::CHROME_SCHEME;
 use crate::formats::major_version;
+use crate::types::Event;
 
 pub(crate) const BROWSER_ARGUMENTS: &str = "--disable-features=CalculateNativeWinOcclusion,msSmartScreenProtection,msWebOOUI,msPdfOOUI --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
 
@@ -41,6 +46,19 @@ pub(crate) fn outdated(version: &str) -> Option<String> {
     (major < MINIMUM_RUNTIME_MAJOR).then(|| {
         format!("WebView2 runtime {version} is older than the minimum version {MINIMUM_RUNTIME_MAJOR}; update the Microsoft Edge WebView2 Runtime")
     })
+}
+
+pub(crate) fn watch_updates(environment: &ICoreWebView2Environment) {
+    let handler = NewBrowserVersionAvailableEventHandler::create(Box::new(|_, _| {
+        if let Some(version) = runtime_version() {
+            runtime::emit(Event::RuntimeUpdateAvailable { version });
+        }
+        Ok(())
+    }));
+    let mut token = 0i64;
+    if let Err(error) = unsafe { environment.add_NewBrowserVersionAvailable(&handler, &mut token) } {
+        eprintln!("orbweave-platform: runtime updates are not reported: {}", error_text(&error));
+    }
 }
 
 pub(crate) fn create(done: impl FnOnce(Result<ICoreWebView2Environment, String>) + 'static) {
