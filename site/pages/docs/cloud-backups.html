@@ -4,7 +4,7 @@ status: building
 ---
 <p>orbweave backs up to the cloud by writing encrypted <a href="/docs/backups/">bundles</a> into a folder that your cloud provider already syncs. It finds iCloud Drive, OneDrive, Dropbox, Google Drive and Box on their standard paths, and any other folder works too: a Nextcloud or Syncthing folder, a NAS share, an external disk.</p>
 
-<div class="callout"><p>Backups are designed, and their settings exist in the core model; the bundle and target code is not written yet. Nothing is released. Paths and commands describe the planned behavior.</p></div>
+<div class="callout"><p>Cloud folder backups ship in the current early release. iCloud Drive was checked end to end on macOS; OneDrive, Dropbox, Google Drive and Box are covered by tests but have not been run against the real apps yet.</p></div>
 
 <h2>Why files in a synced folder, not a sync protocol</h2>
 <p>orbweave never talks to a cloud provider's API. It writes files to a local folder and lets the provider's own client upload them. That choice is deliberate:</p>

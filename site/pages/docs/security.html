@@ -34,7 +34,7 @@ $ curl -s -o /dev/null -w "%{http_code}\n" -H "Origin: https://evil.example" htt
 403
 $ curl -s -o /dev/null -w "%{http_code}\n" -H "Host: rebind.example:53211" http://127.0.0.1:53211/mcp
 421</code></pre>
-<p>A non-loopback listener needs an explicit flag and its own tokens, which are read only by default and stored only as hashes. orbweave does not implement TLS in the first release; for remote agents, use an SSH tunnel, a tailnet or a TLS-terminating proxy. See <a href="/docs/agents/http-api/">HTTP API</a> and <a href="/docs/agents/headless/">headless</a>.</p>
+<p>A non-loopback listener needs an explicit flag and its own tokens, which are read only by default and stored only as hashes. orbweave does not implement TLS yet; for remote agents, use an SSH tunnel, a tailnet or a TLS-terminating proxy. See <a href="/docs/agents/http-api/">HTTP API</a> and <a href="/docs/agents/headless/">headless</a>.</p>
 
 <h2>Agent permissions and approvals</h2>
 <p>Every registry command has a permission class: <code>Read</code>, <code>Interact</code>, <code>Navigate</code>, <code>Manage</code>, <code>Sensitive</code> or <code>Admin</code>. Each Space sets an access level for agents: <code>off</code> (the Space is invisible to agents), <code>read_only</code> or <code>full</code>, which is the default. Admin is never granted to agents. On top of that:</p>

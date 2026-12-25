@@ -1,7 +1,7 @@
 title: Frequently asked questions
 description: Answers about orbweave: is it Chromium, extensions, offline use, agents and passwords, Docker, how it compares with Arc, Playwright and browser-use, and release timing.
 ---
-<p>Short answers to the questions people ask most about orbweave. orbweave is in development and nothing is released yet, so answers describe the design for the first release. The <a href="/docs/">docs</a> go into detail.</p>
+<p>Short answers to the questions people ask most about orbweave. orbweave is an early build and not ready for personal use yet; answers describe the current release, and the design where a feature has not shipped. The <a href="/docs/">docs</a> go into detail.</p>
 
 <h2>General</h2>
 
@@ -26,7 +26,7 @@ description: Answers about orbweave: is it Chromium, extensions, offline use, ag
 <h2>Browsing</h2>
 
 <details><summary>Will browser extensions work?</summary>
-<p>Not in the first release. Extension support differs per engine: WKWebView on macOS can run Safari Web Extensions (from macOS 15.4, through <code>WKWebExtensionController</code>), WebView2 on Windows can load unpacked Chromium extensions but has no web store, and WebKitGTK on Linux has no WebExtensions API orbweave can use. There is no single extension model that works on all three. Safari Web Extensions on macOS may come later. Common needs such as content blocking are planned as built-in features instead. Per-site Boosts, small CSS and JavaScript tweaks applied on every visit, cover many jobs people install extensions for; see <a href="/docs/search-engines/#boosts-per-site-css-and-javascript">Boosts</a>.</p></details>
+<p>Not yet. Extension support differs per engine: WKWebView on macOS can run Safari Web Extensions (from macOS 15.4, through <code>WKWebExtensionController</code>), WebView2 on Windows can load unpacked Chromium extensions but has no web store, and WebKitGTK on Linux has no WebExtensions API orbweave can use. There is no single extension model that works on all three. Safari Web Extensions on macOS may come later. Common needs such as content blocking are planned as built-in features instead. Per-site Boosts, small CSS and JavaScript tweaks applied on every visit, cover many jobs people install extensions for; see <a href="/docs/search-engines/#boosts-per-site-css-and-javascript">Boosts</a>.</p></details>
 
 <details><summary>Will every website work?</summary>
 <p>Most will. On macOS and Linux, sites see a WebKit browser, the same engine family as Safari, so sites that work in Safari generally work in orbweave. A few sites degrade or block engines other than Chrome. On Windows the engine is Chromium-based, so compatibility matches Edge. See <a href="/docs/platforms/#feature-parity-across-oses">feature parity across OSes</a>.</p></details>
@@ -41,7 +41,7 @@ description: Answers about orbweave: is it Chromium, extensions, offline use, ag
 <p>orbweave needs no account and no server of its own. The browser, the CLI and the MCP server all run on your machine and talk over a local socket, so nothing about orbweave depends on a connection. Websites still need the network, of course. Backups to a local folder work offline; backups to a cloud folder are written locally and upload when your provider's client is back online.</p></details>
 
 <details><summary>Will it use less memory than Chrome?</summary>
-<p>That is a design goal: no bundled engine, tabs that load lazily, sleep after 15 minutes idle and keep at most 10 awake by default. There are no measurements yet, because there is no release yet. Targets and the method for measuring them are on the <a href="/benchmarks/">benchmarks page</a>, and results will be published there once they exist.</p></details>
+<p>That is a design goal: no bundled engine, tabs that load lazily, sleep after 15 minutes idle and keep at most 10 awake by default. No measured results are published yet. Targets and the method for measuring them are on the <a href="/benchmarks/">benchmarks page</a>, and results will be published there.</p></details>
 
 <details><summary>Can I make it my default browser?</summary>
 <p>Yes, once it is released. orbweave is designed to register itself as a web browser with each OS so you can pick it in system settings, and links from other apps open in the right window.</p></details>
@@ -64,7 +64,7 @@ description: Answers about orbweave: is it Chromium, extensions, offline use, ag
 <p>They are designed not to. Agents work in hidden background tabs that are meant to run at full speed without taking focus or moving your window. Full-speed hidden tabs on Linux are still an open design. Agent tabs are marked in the sidebar, and you can watch one live with peek or take it over with one click. See <a href="/docs/agents/background-tabs/">background tabs</a>.</p></details>
 
 <details><summary>Can I run it headless in Docker?</summary>
-<p>That is planned for Linux. The image is designed to run WebKitGTK under a virtual display with no window manager, and exposes MCP over Streamable HTTP for remote agents: <code>docker run --rm -it ghcr.io/pulkitxm/orbweave --headless</code> (the image is published with the first release). macOS has no truly headless web view, so orbweave's headless mode there needs a logged-in user session, for example in a macOS VM. Windows containers are not supported in the first release. See <a href="/docs/agents/headless/">headless mode</a>.</p></details>
+<p>Yes, on Linux. The image runs WebKitGTK under a virtual display with no window manager, and exposes MCP over Streamable HTTP for remote agents: <code>docker run --rm -it ghcr.io/pulkitxm/orbweave --headless</code>. macOS has no truly headless web view, so orbweave's headless mode there needs a logged-in user session, for example in a macOS VM. Windows containers are not supported. See <a href="/docs/agents/headless/">headless mode</a>.</p></details>
 
 <details><summary>How do I stop an agent?</summary>
 <p>Use the kill switch: a global shortcut, a button in the sidebar or menu bar, or <code>orbweave agents stop --all</code>. It cancels running work, stops loading in agent tabs, and every agent call returns <code>killed_by_user</code> until you turn agents back on. You can also turn agent access off per Space. See <a href="/docs/agents/safety/">agent safety</a>.</p></details>
@@ -88,8 +88,8 @@ description: Answers about orbweave: is it Chromium, extensions, offline use, ag
 
 <h2>Project</h2>
 
-<details><summary>When is the first release?</summary>
-<p>There is no date yet. The project is in active development, and packages for Homebrew, winget, npm, PyPI, crates.io, Docker and the Linux channels ship with the first release. Follow the <a href="/roadmap/">roadmap</a> and <a href="/docs/status/">project status</a>, or watch the <a href="https://github.com/pulkitxm/orbweave">GitHub repository</a> for releases.</p></details>
+<details><summary>Is there a release?</summary>
+<p>Yes, early builds for macOS, Windows and Linux are on <a href="https://github.com/pulkitxm/orbweave/releases">GitHub Releases</a> and in Homebrew, Scoop, Cargo, Snap, Docker and Nix. They are not ready for personal use yet. Follow the <a href="/roadmap/">roadmap</a> and <a href="/docs/status/">project status</a>, or watch the <a href="https://github.com/pulkitxm/orbweave">GitHub repository</a> for releases.</p></details>
 
 <details><summary>Can I use it today?</summary>
 <p>Not as a daily browser. You can build it from source to follow along (<code>git clone https://github.com/pulkitxm/orbweave &amp;&amp; cd orbweave &amp;&amp; cargo build --release</code>), but it is not a usable browser yet: the binary currently prints its version and exits, and data formats may change.</p></details>
