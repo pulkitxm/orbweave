@@ -3,7 +3,7 @@ description: What orbweave is, who it is for, the three ideas behind it, and how
 ---
 <p>orbweave is an open source desktop browser written in Rust. It runs on the web engine your operating system already ships (WKWebView on macOS, WebView2 on Windows, WebKitGTK 6.0 on Linux), wraps it in an Arc-style interface with Spaces and a vertical sidebar, and exposes every action to agents through a command line tool, an MCP server (Model Context Protocol, the standard way agent apps call tools) and generated skills (instruction files that teach an agent how to use orbweave).</p>
 <p>It is one binary. Run <code>orbweave</code> and you get the browser. Run <code>orbweave &lt;command&gt;</code> and you get a CLI that talks to the running browser. Run <code>orbweave mcp</code> and you get an MCP server for agent clients such as Claude Code, Codex, Cursor or VS Code.</p>
-<div class="callout warn"><p><strong>orbweave is in development and nothing is released yet.</strong> These docs describe the design that the code is being built against. Where a page says a feature does something, read it as "is designed to do". The <a href="/docs/status/">project status</a> page lists what exists today.</p></div>
+<div class="callout warn"><p><strong>orbweave is an early build and not ready for personal use yet.</strong> These docs describe the current release, and the design where a feature has not shipped; each page carries a status badge. The <a href="/docs/status/">project status</a> page lists what works today.</p></div>
 
 <h2>Who orbweave is for</h2>
 <p>orbweave is built for two kinds of people, and often they are the same person.</p>
@@ -56,7 +56,7 @@ $ orbweave tab pin t7
 </ul>
 
 <h2>Current status</h2>
-<p>orbweave is being built in the open, as its author's personal daily browser first. Work is in phase 1 of six: the core state model and the macOS platform layer. The Arc-style UI, the agent stack, the vault and backups, Windows and Linux, and the install channels follow in later phases. Packages for every channel ship with the first release; until then you can build from source.</p>
+<p>orbweave is being built in the open, as its author's personal daily browser first. Early builds are released for macOS, Windows and Linux, with the browser, the agent stack, backups and automatic updates. macOS is the most complete. See <a href="/docs/status/">project status</a> for what works today and <a href="/docs/install/">install</a> to try it.</p>
 <p>The <a href="/docs/status/">project status</a> page shows what exists in the repository today. The <a href="/roadmap/#phases">roadmap</a> has the full phase plan, ordered but not dated.</p>
 
 <h2>Related</h2>

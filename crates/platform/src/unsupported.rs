@@ -90,6 +90,8 @@ impl App {
 
     pub fn set_frame(&mut self, _id: WebViewId, _frame: Rect) {}
 
+    pub fn slide_frame(&mut self, _id: WebViewId, _frame: Rect, _seconds: f64) {}
+
     pub fn set_visible(&mut self, _id: WebViewId, _visible: bool) {}
 
     pub fn reparent(&mut self, _id: WebViewId, _parent: Parent) {}

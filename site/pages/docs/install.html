@@ -1,8 +1,8 @@
 title: Install on macOS, Windows and Linux
 description: Install orbweave on macOS, Windows or Linux with Homebrew, winget, npm, uv, Cargo, Docker and more, or build it from source with Rust.
-status: planned
+status: building
 ---
-<div class="callout warn"><p><strong>Packages ship with the first release.</strong> orbweave is in development and none of the package channels on this page are published yet. The commands are the ones each channel will use. Until the first release, <a href="#build-from-source">build from source</a>.</p></div>
+<div class="callout warn"><p><strong>Early builds.</strong> orbweave is in development and not ready for personal use yet. Published today: GitHub Releases, the shell and PowerShell scripts, Homebrew (macOS), Scoop, Cargo, Snap, Docker and Nix. Channels marked <span class="badge planned">Not yet</span> are prepared but not published.</p></div>
 <p>orbweave is a single binary that is the browser, the CLI and the MCP server. Every channel installs the same build from the same GitHub Release. On macOS, channels that install apps (Homebrew, the shell script) install <code>Orbweave.app</code> and put the <code>orbweave</code> command on your <code>PATH</code>. Channels aimed at developers (npm, uv, Cargo, Nix, mise) install the binary only.</p>
 
 <h2>System requirements</h2>
@@ -21,11 +21,11 @@ status: planned
 <table>
 <thead><tr><th>Channel</th><th>Command</th><th>Installs</th></tr></thead>
 <tbody>
-<tr><td>Homebrew</td><td><code>brew install pulkitxm/tap/orbweave</code></td><td>App and CLI</td></tr>
+<tr><td>Homebrew</td><td><code>brew install --cask pulkitxm/tap/orbweave</code></td><td>App and CLI</td></tr>
 <tr><td>Shell script</td><td><code>curl -LsSf https://orbweave.pulkit.page/install.sh | sh</code></td><td>App and CLI</td></tr>
-<tr><td>npm</td><td><code>npm i -g @pulkitxm/orbweave</code></td><td>CLI binary</td></tr>
-<tr><td>uv</td><td><code>uvx orbweave</code></td><td>Runs without installing</td></tr>
-<tr><td>pipx</td><td><code>pipx install orbweave</code></td><td>CLI binary</td></tr>
+<tr><td>npm</td><td><code>npm i -g @pulkitxm/orbweave</code> <span class="badge planned">Not yet</span></td><td>CLI binary</td></tr>
+<tr><td>uv</td><td><code>uvx orbweave</code> <span class="badge planned">Not yet</span></td><td>Runs without installing</td></tr>
+<tr><td>pipx</td><td><code>pipx install orbweave</code> <span class="badge planned">Not yet</span></td><td>CLI binary</td></tr>
 <tr><td>Cargo (build)</td><td><code>cargo install orbweave --locked</code></td><td>CLI binary, built locally</td></tr>
 <tr><td>Cargo (prebuilt)</td><td><code>cargo binstall orbweave</code></td><td>CLI binary</td></tr>
 <tr><td>Nix</td><td><code>nix profile install github:pulkitxm/orbweave</code></td><td>CLI binary</td></tr>
@@ -48,31 +48,31 @@ status: planned
 <table>
 <thead><tr><th>Channel</th><th>Command</th></tr></thead>
 <tbody>
-<tr><td>winget</td><td><code>winget install Pulkitxm.Orbweave</code></td></tr>
+<tr><td>winget</td><td><code>winget install Pulkitxm.Orbweave</code> <span class="badge planned">Not yet</span></td></tr>
 <tr><td>PowerShell script</td><td><code>powershell -c "irm https://orbweave.pulkit.page/install.ps1 | iex"</code></td></tr>
 <tr><td>Scoop</td><td><code>scoop bucket add pulkitxm https://github.com/pulkitxm/scoop-bucket &amp;&amp; scoop install orbweave</code></td></tr>
-<tr><td>Chocolatey</td><td><code>choco install orbweave</code></td></tr>
-<tr><td>npm</td><td><code>npm i -g @pulkitxm/orbweave</code></td></tr>
-<tr><td>uv or pipx</td><td><code>uvx orbweave</code> or <code>pipx install orbweave</code></td></tr>
+<tr><td>Chocolatey</td><td><code>choco install orbweave</code> <span class="badge planned">Not yet</span></td></tr>
+<tr><td>npm</td><td><code>npm i -g @pulkitxm/orbweave</code> <span class="badge planned">Not yet</span></td></tr>
+<tr><td>uv or pipx</td><td><code>uvx orbweave</code> or <code>pipx install orbweave</code> <span class="badge planned">Not yet</span></td></tr>
 <tr><td>Cargo</td><td><code>cargo install orbweave --locked</code> or <code>cargo binstall orbweave</code></td></tr>
 <tr><td>mise</td><td><code>mise use -g github:pulkitxm/orbweave</code></td></tr>
 </tbody>
 </table>
-<p>Installers are per user, under <code>%LOCALAPPDATA%\Programs\Orbweave</code>, so they need no administrator prompt. The MSI (used by winget) and the PowerShell script add that folder to your user <code>PATH</code> and add Orbweave to the Start menu. The script takes <code>-Version</code> when run as a file, or <code>ORBWEAVE_VERSION</code> and <code>ORBWEAVE_INSTALL_DIR</code> from the environment. WebView2 ships with Windows 11; if it has been removed, the script prints Microsoft's download link.</p>
+<p>Installers are per user, under <code>%LOCALAPPDATA%\Programs\Orbweave</code>, so they need no administrator prompt. The MSI and the PowerShell script add that folder to your user <code>PATH</code> and add Orbweave to the Start menu. The script takes <code>-Version</code> when run as a file, or <code>ORBWEAVE_VERSION</code> and <code>ORBWEAVE_INSTALL_DIR</code> from the environment. WebView2 ships with Windows 11; if it has been removed, the script prints Microsoft's download link.</p>
 
 <h2>Linux</h2>
 <table>
 <thead><tr><th>Channel</th><th>Command</th></tr></thead>
 <tbody>
 <tr><td>Shell script</td><td><code>curl -LsSf https://orbweave.pulkit.page/install.sh | sh</code></td></tr>
-<tr><td>Homebrew on Linux</td><td><code>brew install pulkitxm/tap/orbweave</code></td></tr>
-<tr><td>Ubuntu PPA</td><td><code>sudo add-apt-repository ppa:pulkitxm/orbweave &amp;&amp; sudo apt install orbweave</code></td></tr>
-<tr><td>Arch (AUR)</td><td><code>yay -S orbweave-bin</code></td></tr>
+<tr><td>Homebrew on Linux</td><td><code>brew install pulkitxm/tap/orbweave</code> <span class="badge planned">Not yet</span></td></tr>
+<tr><td>Ubuntu PPA</td><td><code>sudo add-apt-repository ppa:pulkitxm/orbweave &amp;&amp; sudo apt install orbweave</code> <span class="badge planned">Not yet</span></td></tr>
+<tr><td>Arch (AUR)</td><td><code>yay -S orbweave-bin</code> <span class="badge planned">Not yet</span></td></tr>
 <tr><td>Snap</td><td><code>sudo snap install orbweave</code></td></tr>
 <tr><td>Nix</td><td><code>nix profile install github:pulkitxm/orbweave</code></td></tr>
 <tr><td>mise</td><td><code>mise use -g github:pulkitxm/orbweave</code></td></tr>
-<tr><td>npm</td><td><code>npm i -g @pulkitxm/orbweave</code></td></tr>
-<tr><td>uv or pipx</td><td><code>uvx orbweave</code> or <code>pipx install orbweave</code></td></tr>
+<tr><td>npm</td><td><code>npm i -g @pulkitxm/orbweave</code> <span class="badge planned">Not yet</span></td></tr>
+<tr><td>uv or pipx</td><td><code>uvx orbweave</code> or <code>pipx install orbweave</code> <span class="badge planned">Not yet</span></td></tr>
 <tr><td>Cargo</td><td><code>cargo install orbweave --locked</code> or <code>cargo binstall orbweave</code></td></tr>
 <tr><td>Docker (headless)</td><td><code>docker run --rm -it ghcr.io/pulkitxm/orbweave --headless</code></td></tr>
 <tr><td>ubi</td><td><code>ubi --project pulkitxm/orbweave --matching linux-x64.tar.gz --in ~/.local/bin</code></td></tr>
@@ -82,7 +82,7 @@ status: planned
 <p>The Docker image runs orbweave headless for agents in containers and CI. See <a href="/docs/agents/headless/">headless mode</a>.</p>
 
 <h2>Build from source</h2>
-<p>Building from source lets you follow development before the first release. Today the binary only prints its version; the browser, CLI and MCP server are not implemented yet. You need Rust 1.92 or newer (install it with <a href="https://rustup.rs">rustup</a>) and the prerequisites for your platform, listed in the next sections.</p>
+<p>Build from source to follow development between releases. You need Rust 1.92 or newer (install it with <a href="https://rustup.rs">rustup</a>) and the prerequisites for your platform, listed in the next sections.</p>
 <pre data-lang="sh" data-title="Terminal"><code>$ git clone https://github.com/pulkitxm/orbweave &amp;&amp; cd orbweave &amp;&amp; cargo build --release
 # the binary is at target/release/orbweave</code></pre>
 <h3>macOS prerequisites</h3>
@@ -110,13 +110,13 @@ $ rustup default stable-msvc</code></pre>
 
 <h2>Verify the install</h2>
 <pre data-lang="sh" data-title="Terminal"><code>$ orbweave --version
-orbweave 0.1.0
-# from the first release: open the browser, then ask it for its status
+orbweave 0.1.1
+# open the browser, then ask it for its status
 $ orbweave
 $ orbweave session info</code></pre>
 <p>Release assets are published on GitHub Releases as <code>orbweave-&lt;version&gt;-&lt;target&gt;</code> with a <code>SHA256SUMS</code> file and GitHub artifact attestations. The install scripts and the npm and Python packages check the checksum for you; to check a manual download before you run it:</p>
 <pre data-lang="sh" data-title="Terminal"><code>$ shasum -a 256 -c SHA256SUMS --ignore-missing
-$ gh attestation verify orbweave-0.1.0-macos-universal.dmg --repo pulkitxm/orbweave</code></pre>
+$ gh attestation verify orbweave-0.1.1-macos-universal.dmg --repo pulkitxm/orbweave</code></pre>
 <table>
 <thead><tr><th>Target</th><th>Files</th></tr></thead>
 <tbody>
@@ -132,15 +132,15 @@ $ gh attestation verify orbweave-0.1.0-macos-universal.dmg --repo pulkitxm/orbwe
 <table>
 <thead><tr><th>Installed with</th><th>Update with</th></tr></thead>
 <tbody>
-<tr><td>Shell or PowerShell script, direct download</td><td><code>orbweave update</code></td></tr>
-<tr><td>Homebrew</td><td><code>brew upgrade orbweave</code></td></tr>
+<tr><td>Shell or PowerShell script, direct download</td><td>Automatic, or <code>orbweave update check</code> then <code>orbweave update apply</code></td></tr>
+<tr><td>Homebrew</td><td><code>brew upgrade --cask orbweave</code></td></tr>
 <tr><td>winget</td><td><code>winget upgrade Pulkitxm.Orbweave</code></td></tr>
 <tr><td>Scoop, Chocolatey</td><td><code>scoop update orbweave</code>, <code>choco upgrade orbweave</code></td></tr>
 <tr><td>npm, pipx, Cargo</td><td><code>npm i -g @pulkitxm/orbweave</code>, <code>pipx upgrade orbweave</code>, <code>cargo install orbweave --locked</code></td></tr>
 <tr><td>apt, AUR, Snap, Nix, mise</td><td>Your package manager's normal upgrade</td></tr>
 </tbody>
 </table>
-<p><code>orbweave update</code> detects installs owned by a package manager and prints the right command instead of overwriting files that manager tracks. The web engine itself updates with your OS: macOS updates WebKit, Windows updates WebView2, and your distribution updates WebKitGTK.</p>
+<p><code>orbweave update check</code> detects installs owned by a package manager and prints the right command instead of overwriting files that manager tracks. The web engine itself updates with your OS: macOS updates WebKit, Windows updates WebView2, and your distribution updates WebKitGTK.</p>
 
 <h2>Uninstall</h2>
 <p>Remove the program with the channel you installed it with (<code>brew uninstall orbweave</code>, <code>winget uninstall Pulkitxm.Orbweave</code>, <code>sudo apt remove orbweave</code>, <code>npm rm -g @pulkitxm/orbweave</code>, and so on). For the shell script install, delete the binary and the desktop file it added.</p>

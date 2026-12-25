@@ -1,10 +1,10 @@
 title: Connect your agent
 description: Connect Claude Code, Codex, Cursor, VS Code, Windsurf, Zed, Goose or Claude Desktop to orbweave over MCP, install the skill, and verify the connection.
-status: planned
+status: shipped
 ---
 <p>orbweave registers the same server entry everywhere: a stdio MCP server started with <code>orbweave mcp</code>. Only the config file format differs between clients. One command can write all of them for you, or you can add the entry by hand using the snippets on this page.</p>
 
-<div class="callout"><p>Packages ship with the first release, so none of these commands work yet. The config shapes below follow each client's documented format as of late 2026. Client config paths change often; <code>orbweave skills install --mcp</code> keeps the table of paths as data so it can be updated without code changes.</p></div>
+<div class="callout"><p>These commands work with the current early release. The config shapes below follow each client's documented format as of late 2026. Client config paths change often; <code>orbweave skills install --mcp</code> keeps the table of paths as data so it can be updated without code changes.</p></div>
 
 <h2>The fastest path: one command for every client</h2>
 <pre data-lang="sh" data-title="Terminal"><code># install orbweave (any channel works, see the install page)

@@ -134,6 +134,7 @@ mod scenario {
             agent: true,
             user_agent: None,
             session: None,
+            https_upgrade: false,
         });
         STATE.with_borrow_mut(|state| {
             state.host = Some(host);

@@ -1,10 +1,10 @@
 title: Browser automation CLI for agents
 description: Drive a real, logged-in browser from the shell with the orbweave CLI: command grammar, global flags, plain text and JSON output, exit codes, piping and examples.
-status: building
+status: shipped
 ---
 <p>The CLI is the cheapest way for an agent with a shell to drive orbweave. There are no tool schemas sitting in the context window, output is terse plain text, and the shell gives you <code>&amp;&amp;</code>, loops, files and pipes for free. Every CLI command is the same registry command an MCP client calls, with the same parameters, defaults and errors.</p>
 
-<div class="callout"><p>orbweave is in development. This page documents the designed CLI; nothing here runs yet. Output samples show the documented formats, not captured results.</p></div>
+<div class="callout"><p>The CLI ships in the current early release and was checked end to end on macOS, including JSON output and the one-line error format. Output samples show the documented formats.</p></div>
 
 <h2>How the CLI reaches the browser</h2>
 <p><code>orbweave &lt;command&gt;</code> is a small client. It reads <a href="/docs/agents/http-api/#endpoint-discovery"><code>endpoint.json</code></a> in the data directory to find the running browser's local socket (a Unix domain socket on macOS and Linux, a named pipe on Windows), sends one command as JSON-RPC, prints the result and exits. If the browser is not running it launches it in agent-only mode, detached from your terminal so it outlives the shell, and waits for it to be ready. Pass <code>--no-launch</code> to fail instead.</p>

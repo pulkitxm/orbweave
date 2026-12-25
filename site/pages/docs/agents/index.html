@@ -4,7 +4,7 @@ status: building
 ---
 <p>orbweave is a browser for AI agents and for people: built from the first line to be driven by agents, and still a daily browser for you. Claude Code, Codex, Cursor, VS Code, Zed, Goose or your own scripts can open pages with your logged-in sessions, read them cheaply, fill forms, work in many tabs at once and record demos, all in background tabs that never touch the window you are using.</p>
 
-<div class="callout"><p>orbweave is in development and nothing has shipped yet. This section documents the agent design that the code is being built against. Commands, tool names and formats are the current design and may change before the first release. None of it runs today. See <a href="/docs/status/">project status</a>.</p></div>
+<div class="callout"><p>The CLI, MCP server, HTTP API and skills ship in the current early release and were checked end to end on macOS. Some commands still return <code>unsupported</code> on Windows and Linux; see <a href="/docs/status/">project status</a>. Names may still change between early releases.</p></div>
 
 <h2>Why a browser built for AI agents</h2>
 <p>Most agent browser tools start a separate Chromium, attach to a debugging port, or drive the tabs you are looking at. That forces a bad trade: either the agent works in a clean browser with none of your logins, or it shares your browser and fights you for focus, the mouse and the active tab.</p>

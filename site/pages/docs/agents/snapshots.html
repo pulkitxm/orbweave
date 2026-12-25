@@ -4,7 +4,7 @@ status: building
 ---
 <p>An agent can only act on what it can see, and everything it sees costs tokens. orbweave gives agents several ways to look at a page, from a one-line <code>find</code> to a full snapshot, and each action returns a diff so the agent rarely needs to look again. This page explains the formats and when to use which.</p>
 
-<div class="callout"><p>orbweave is in development. Formats here are the design. Token figures are rough estimates from the design and will be replaced by benchmark measurements.</p></div>
+<div class="callout"><p>Snapshots ship in the current early release. Token figures are rough estimates and will be replaced by benchmark measurements.</p></div>
 
 <h2>The snapshot text format</h2>
 <p>A snapshot is an accessibility-style outline of the page: one node per line, indentation for structure, refs only on things you can act on, and states as bare words. It is built inside the page by orbweave's agent runtime, which computes roles and accessible names the way assistive technology does, and walks open shadow roots and frames.</p>

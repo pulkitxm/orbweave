@@ -1,10 +1,10 @@
 title: MCP server for browser automation
 description: Connect Claude Code, Codex, Cursor or any MCP client to a real, logged-in browser: stdio or Streamable HTTP, a 20-tool core profile, typed results and errors with hints.
-status: building
+status: shipped
 ---
 <p>orbweave's built-in MCP server is designed to let Claude Code, Codex, Cursor, VS Code and any other MCP client drive your real browser in background tabs, over stdio with <code>orbweave mcp</code> or over Streamable HTTP. The Model Context Protocol server will be written in the project like the rest of its networking stack. Every MCP tool is a registry command, so the tools, their schemas and their errors match the CLI and the HTTP API exactly. This page covers how to connect, which protocol versions are spoken, how to keep the tool list small, and what results look like.</p>
 
-<div class="callout"><p>orbweave is in development. This describes the designed server; it does not run yet.</p></div>
+<div class="callout"><p>The MCP server ships in the current early release, over stdio and Streamable HTTP, in both protocol versions. It was checked end to end on macOS.</p></div>
 
 <h2>Transports: stdio bridge and Streamable HTTP</h2>
 <table>

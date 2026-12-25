@@ -201,9 +201,16 @@ fn get(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
 fn applied(ctx: &mut Ctx<'_>, settings: Settings) {
     let menu_changed = ctx.browser.settings.general.system_context_menu != settings.general.system_context_menu;
     let backup_changed = ctx.browser.settings.backup != settings.backup;
+    let blocking_changed = ctx.browser.settings.privacy.block_trackers != settings.privacy.block_trackers;
     ctx.browser.settings = settings;
     if backup_changed {
         super::schedule::reschedule(ctx.browser);
+    }
+    if blocking_changed {
+        let live: Vec<String> = ctx.browser.tabs.live_ids();
+        for tab in live {
+            crate::commands::env::network::refresh_rules(ctx.browser, ctx.app, &tab, None);
+        }
     }
     ctx.browser.changed();
     if menu_changed {

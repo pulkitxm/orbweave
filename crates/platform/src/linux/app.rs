@@ -280,6 +280,10 @@ impl App {
         }
     }
 
+    pub fn slide_frame(&mut self, id: WebViewId, frame: Rect, _seconds: f64) {
+        self.set_frame(id, frame);
+    }
+
     pub fn set_frame(&mut self, id: WebViewId, frame: Rect) {
         if let Some(entry) = self.webviews.get(&id) {
             layout::set_frame(entry.view, frame);

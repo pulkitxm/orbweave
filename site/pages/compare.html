@@ -3,7 +3,7 @@ description: An open source Arc alternative with an agent API, compared with Arc
 ---
 <p>orbweave is an open source, Arc-style browser on your operating system's own web engine, with a CLI and an MCP server built in. Unlike Arc, it is MIT-licensed and targets Linux as well as macOS and Windows. Unlike Playwright, it is designed to let agents use your everyday browser and its logins, in background tabs. Where another browser or tool is the better choice, it says so below, and the last section covers when not to use orbweave at all.</p>
 
-<div class="callout warn"><p>orbweave is in development and has not been released. Its column describes the design, not a shipped product. Facts about other products are as of late 2026, change often, and are kept conservative; check each vendor for the current state.</p></div>
+<div class="callout warn"><p>orbweave is an early build and not ready for personal use yet. Its column describes the current release where it ships and the design where it does not. Facts about other products are as of late 2026, change often, and are kept conservative; check each vendor for the current state.</p></div>
 
 <h2>orbweave vs Arc, Chrome, Safari and Firefox</h2>
 <table>
@@ -28,7 +28,7 @@ description: An open source Arc alternative with an agent API, compared with Arc
 </ul>
 <h3>Where these browsers are better today</h3>
 <ul>
-<li>Apart from Arc, which has shut down, they are released, mature and used by millions. orbweave is not released.</li>
+<li>Apart from Arc, which has shut down, they are mature and used by millions. orbweave is an early build.</li>
 <li>Chrome, Brave and Vivaldi run Chrome extensions, Firefox and Zen run Firefox add-ons, Safari runs Safari extensions, and Orion supports many Chrome and Firefox extensions. orbweave supports no extensions.</li>
 <li>They sync bookmarks, passwords and tabs through accounts. orbweave relies on encrypted backups to folders you choose instead.</li>
 <li>They have mobile apps. orbweave is desktop only.</li>
@@ -99,8 +99,8 @@ description: An open source Arc alternative with an agent API, compared with Arc
 
 <h2>When not to use orbweave</h2>
 <ul>
-<li><strong>You need it today.</strong> orbweave is not released. Use one of the browsers or tools on this page until it is.</li>
-<li><strong>You need Chrome extensions.</strong> orbweave runs none, and has no plans to in the first release.</li>
+<li><strong>You need a dependable daily browser today.</strong> orbweave is an early build. Use one of the browsers or tools on this page until it matures.</li>
+<li><strong>You need Chrome extensions.</strong> orbweave runs none, and has no plans to in early releases.</li>
 <li><strong>You need Chromium behaviour on macOS or Linux.</strong> orbweave uses WebKit there. If a site only works in Chromium, or you are testing Chromium specifically, use Chrome or Playwright.</li>
 <li><strong>You are scraping at scale.</strong> orbweave is a desktop browser for one person and their agents. Production crawling across thousands of pages belongs in a headless fleet or a hosted service.</li>
 <li><strong>You need cross-browser test runs.</strong> Use Playwright.</li>
