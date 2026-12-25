@@ -15,6 +15,7 @@ mod navigation;
 mod private;
 mod registry;
 mod runtime;
+mod sandbox;
 mod scheme;
 mod settle;
 #[path = "../unsupported/browse.rs"]
@@ -77,6 +78,7 @@ fn launch_urls() -> Vec<String> {
 }
 
 pub fn run(handler: impl FnMut(&mut App, Event) + 'static) -> ! {
+    sandbox::prepare();
     if let Err(error) = ffi::load() {
         eprintln!("orbweave-platform: {error}");
         std::process::exit(1);
