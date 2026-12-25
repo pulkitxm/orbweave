@@ -34,6 +34,7 @@ use serde_json::{Value, json};
 use crate::browser::Browser;
 use crate::browser::tabs::OpenTab;
 use crate::command::Command;
+use crate::commands::browse::prompts::{Answer, Prompt};
 use crate::error::{CommandError, ErrorCode};
 
 pub const DIALOG_ASK_TIMEOUT: Duration = Duration::from_secs(30);
@@ -357,8 +358,8 @@ pub fn dialog_blocks(browser: &Browser, tab: &str) -> Option<CommandError> {
     )
 }
 
-fn user_dialog<'a>(browser: &'a Browser, tab: &str) -> Option<&'a crate::commands::browse::prompts::Prompt> {
-    browser.browse.prompts.open.iter().find(|prompt| prompt.tab == tab && prompt.kind != "permission")
+fn user_dialog<'a>(browser: &'a Browser, tab: &str) -> Option<&'a Prompt> {
+    browser.browse.prompts.open.iter().find(|prompt| prompt.tab == tab && matches!(prompt.answer, Answer::Dialog(_)))
 }
 
 pub fn on_user_dialog(browser: &mut Browser, app: &mut App, tab: &str) {

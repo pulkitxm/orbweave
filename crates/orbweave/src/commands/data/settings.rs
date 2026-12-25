@@ -221,6 +221,8 @@ fn applied(ctx: &mut Ctx<'_>, settings: Settings) {
     let shields_scope = shields_changed || old.cosmetic_filtering != new.cosmetic_filtering || old.shields_off != new.shields_off;
     let signal_changed =
         old.global_privacy_control != new.global_privacy_control || old.fingerprint_protection != new.fingerprint_protection;
+    let (old, new) = (&ctx.browser.settings.page, &settings.page);
+    let watch_changed = old.save_passwords != new.save_passwords || old.never_save != new.never_save;
     ctx.browser.settings = settings;
     crate::commands::env::shields::apply_privacy(ctx.browser);
     if backup_changed {
@@ -232,7 +234,7 @@ fn applied(ctx: &mut Ctx<'_>, settings: Settings) {
     if shields_scope {
         crate::commands::env::shields::refresh_all(ctx.browser, ctx.app);
     }
-    if signal_changed {
+    if signal_changed || watch_changed {
         for tab in ctx.browser.tabs.live_ids() {
             crate::commands::env::push_config(ctx.browser, ctx.app, &tab);
         }

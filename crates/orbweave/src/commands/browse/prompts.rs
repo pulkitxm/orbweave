@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::time::Duration;
 
 use orbweave_platform::{App, DialogKind, WebViewId};
 use orbweave_registry::{Field, Permission, Shape};
@@ -7,11 +8,14 @@ use serde_json::{Value, json};
 use super::util::{flag, spec, text};
 use crate::browser::Browser;
 use crate::command::{Command, Ctx, Responder};
+use crate::commands::page::vault_prompt::{self, Logins};
+use crate::commands::page::vault_store::Login;
 use crate::error::CommandError;
 
 pub enum Answer {
     Permission(Box<dyn FnOnce(bool)>),
     Dialog(Box<dyn FnOnce(Option<String>)>),
+    Login(Login),
 }
 
 pub struct Prompt {
@@ -27,6 +31,7 @@ pub struct Prompt {
 #[derive(Default)]
 pub struct Prompts {
     pub open: Vec<Prompt>,
+    pub logins: Logins,
     next: u64,
 }
 
@@ -67,6 +72,10 @@ pub fn json(prompts: &Prompts) -> Vec<Value> {
         .open
         .iter()
         .map(|prompt| {
+            let username = match &prompt.answer {
+                Answer::Login(login) => Some(login.username.as_str()),
+                _ => None,
+            };
             json!({
                 "id": prompt.id,
                 "tab": prompt.tab,
@@ -74,6 +83,7 @@ pub fn json(prompts: &Prompts) -> Vec<Value> {
                 "origin": prompt.origin,
                 "message": prompt.message,
                 "default": prompt.default,
+                "username": username,
                 "label": if prompt.kind == "permission" { permission_label(&prompt.message) } else { String::new() },
             })
         })
@@ -142,6 +152,30 @@ pub fn dialog(
     crate::commands::page::on_user_dialog(browser, app, &tab);
 }
 
+pub fn offer_login(browser: &mut Browser, tab: &str, kind: &str, login: Login, closes_after: Duration) {
+    browser.browse.prompts.open.retain(|prompt| prompt.tab != tab || !matches!(prompt.answer, Answer::Login(_)));
+    let id = browser.browse.prompts.next_id();
+    push(
+        browser,
+        Prompt {
+            id: id.clone(),
+            tab: tab.to_owned(),
+            kind: kind.to_owned(),
+            origin: login.origin.clone(),
+            message: String::new(),
+            default: None,
+            answer: Answer::Login(login),
+        },
+    );
+    browser.timers.after(
+        closes_after,
+        Box::new(move |browser, _app| {
+            browser.browse.prompts.open.retain(|prompt| prompt.id != id);
+            browser.windows.mark_dirty();
+        }),
+    );
+}
+
 pub fn file_chooser(browser: &mut Browser, app: &mut App, webview: WebViewId, multiple: bool, reply: Box<dyn FnOnce(Vec<PathBuf>)>) {
     let window = tab_of(browser, webview).and_then(|tab| browser.windows.showing(&tab).map(|window| window.id));
     app.choose_files(window, multiple, reply);
@@ -151,6 +185,7 @@ pub fn forget_tab(browser: &mut Browser, tab: &str) {
     let (gone, kept): (Vec<Prompt>, Vec<Prompt>) =
         std::mem::take(&mut browser.browse.prompts.open).into_iter().partition(|prompt| prompt.tab == tab);
     browser.browse.prompts.open = kept;
+    browser.browse.prompts.logins.forget_tab(tab);
     for prompt in gone {
         settle(prompt, false, None);
     }
@@ -168,6 +203,7 @@ fn settle(prompt: Prompt, allow: bool, text: Option<String>) {
             };
             reply(answer);
         }
+        Answer::Login(_) => {}
     }
 }
 
@@ -180,13 +216,21 @@ fn respond() -> Command {
         positionals: &["prompt"],
         params: vec![
             Field::optional("prompt", "Prompt id such as p3; defaults to the oldest open prompt", Shape::string()),
-            Field::required("allow", "Allow the permission or accept the dialog; false blocks or cancels", Shape::Bool),
+            Field::required(
+                "allow",
+                "Allow the permission, accept the dialog or save the password; false blocks, cancels or skips",
+                Shape::Bool,
+            ),
             Field::optional("text", "Answer for a prompt() dialog", Shape::string()),
-            Field::optional("remember", "Remember a permission answer for this site in this Space", Shape::Bool),
+            Field::optional(
+                "remember",
+                "Remember a permission answer for this site in this Space; with allow false on a password offer, never offer for this site",
+                Shape::Bool,
+            ),
         ],
         output: Shape::object(vec![
             Field::required("prompt", "Prompt id that was answered", Shape::string()),
-            Field::required("kind", "permission, alert, confirm, prompt or beforeunload", Shape::string()),
+            Field::required("kind", "permission, alert, confirm, prompt, beforeunload, save_password or update_password", Shape::string()),
             Field::required("allow", "The answer", Shape::Bool),
         ]),
         examples: &[
@@ -221,8 +265,15 @@ fn run_respond(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     };
     let prompt = prompts.open.remove(position);
     let allow = flag(&args, "allow").unwrap_or(false);
+    let remember = flag(&args, "remember") == Some(true);
+    if let Answer::Login(login) = &prompt.answer
+        && let Err(error) = vault_prompt::answer(ctx.browser, ctx.app, login, allow, remember)
+    {
+        ctx.browser.browse.prompts.open.insert(position, prompt);
+        return responder.fail(error);
+    }
     let (id, kind) = (prompt.id.clone(), prompt.kind.clone());
-    if kind == "permission" && flag(&args, "remember") == Some(true) {
+    if kind == "permission" && remember {
         let space = super::util::space_of(ctx.browser, &prompt.tab).unwrap_or_default();
         if let Some(record) = ctx.browser.state.space_mut(&space) {
             record.remember_permission(&prompt.origin, &prompt.message, allow);
@@ -289,6 +340,24 @@ mod tests {
         assert_eq!(listed[0]["label"], "");
         assert_eq!(listed[1]["kind"], "permission");
         assert_eq!(listed[1]["label"], "Allow camera");
+    }
+
+    #[test]
+    fn a_password_offer_names_the_login_but_never_the_password() {
+        let mut prompts = Prompts::default();
+        let login = Login { origin: "https://a.test".into(), username: "ada".into(), password: "pw-secret".into(), totp: None };
+        prompts.open.push(Prompt {
+            id: "p1".into(),
+            tab: "t1".into(),
+            kind: "save_password".into(),
+            origin: login.origin.clone(),
+            message: String::new(),
+            default: None,
+            answer: Answer::Login(login),
+        });
+        let listed = json(&prompts);
+        assert_eq!((&listed[0]["origin"], &listed[0]["username"]), (&json!("https://a.test"), &json!("ada")));
+        assert!(!listed[0].to_string().contains("pw-secret"));
     }
 
     #[test]
