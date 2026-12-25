@@ -31,8 +31,12 @@ pub fn capabilities() -> Command {
         when_to_use: "Use once at the start of a session to learn what this orbweave build supports",
         group: "meta",
         cli: &["capabilities"],
-        positionals: &[],
-        params: vec![],
+        positionals: &["area"],
+        params: vec![Field::optional(
+            "area",
+            "A command group such as leases, or one tool such as tab_claim, to list its tools",
+            Shape::string(),
+        )],
         output: Shape::object(vec![
             Field::required("name", "Product name", Shape::string()),
             Field::required("version", "Browser version", Shape::string()),
@@ -68,8 +72,51 @@ pub fn capabilities() -> Command {
     })
 }
 
-fn describe(ctx: &mut Ctx<'_>, _args: Value, responder: Responder) {
+pub fn profile_of(tool: &str) -> &'static str {
+    if CORE.contains(&tool) {
+        return "core";
+    }
+    PACKS.iter().find(|(_, tools)| tools.contains(&tool)).map_or("full", |(name, _)| name)
+}
+
+pub fn area_tools(registry: &Registry, area: &str) -> Option<Vec<Value>> {
+    let words: Vec<&str> = area.split_whitespace().collect();
+    let specs: Vec<&CommandSpec> = match registry.get(area).or_else(|| registry.by_tool_name(area)).or_else(|| registry.by_cli_path(&words))
+    {
+        Some(spec) => vec![spec],
+        None => {
+            registry.group(area)?;
+            registry.in_group(area).collect()
+        }
+    };
+    Some(
+        specs
+            .into_iter()
+            .map(|spec| {
+                let tool = spec.tool_name();
+                json!({
+                    "tool": tool,
+                    "cli": format!("{} {}", registry.program(), spec.cli.join(" ")),
+                    "permission": spec.permission.as_str(),
+                    "profile": profile_of(&tool),
+                })
+            })
+            .collect(),
+    )
+}
+
+fn describe(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let registry = &ctx.browser.catalogue.registry;
+    let tools = match text(&args, "area") {
+        Some(area) => match area_tools(registry, area) {
+            Some(tools) => Some(tools),
+            None => {
+                return responder
+                    .fail(CommandError::not_found(format!("no group or tool {area}")).with_hint("capabilities without an area"));
+            }
+        },
+        None => None,
+    };
     let http = ctx.browser.surfaces.server.as_ref().and_then(|server| server.http_url());
     responder.ok(super::compact(json!({
         "name": "orbweave",
@@ -84,6 +131,7 @@ fn describe(ctx: &mut Ctx<'_>, _args: Value, responder: Responder) {
         "mcp_url": http.as_ref().map(|url| format!("{url}/mcp")),
         "http": http,
         "error_codes": ErrorCode::ALL.iter().map(|code| code.as_str()).collect::<Vec<_>>(),
+        "tools": tools,
     })));
 }
 
@@ -315,6 +363,19 @@ mod tests {
         assert_eq!(help_text(&registry, Some("leases")).unwrap().0, "leases");
         assert!(help_text(&registry, None).unwrap().1.contains("approval_wait"));
         assert!(help_text(&registry, Some("nope")).is_none());
+    }
+
+    #[test]
+    fn capability_areas_list_tools_with_their_profile() {
+        let registry = Catalogue::load().registry;
+        let leases = area_tools(&registry, "leases").unwrap();
+        assert!(leases.iter().any(|tool| tool["tool"] == "tab_claim" && tool["profile"] == "multiagent" && tool["permission"] == "manage"));
+        let one = area_tools(&registry, "ask_human").unwrap();
+        assert_eq!(one.len(), 1);
+        assert_eq!(one[0]["profile"], "core");
+        assert_eq!(one[0]["cli"], "orbweave ask human");
+        assert!(area_tools(&registry, "nothing-here").is_none());
+        assert_eq!(profile_of("doctor"), "full");
     }
 
     #[test]
