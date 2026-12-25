@@ -135,6 +135,7 @@ pub fn entries(target: &Target, back: bool, forward: bool, search: Option<&Searc
                 action("context.save", "Save As PDF...", "tab.save", json!({})),
                 action("context.print", "Print...", "tab.print", json!({})),
                 action("context.copy.url", "Copy Page Address", "tab.copy.url", json!({})),
+                action("context.reader", "Reader View", "tab.reader", json!({})),
             ],
             &mut out,
         );
@@ -239,6 +240,7 @@ mod tests {
                 "context.save",
                 "context.print",
                 "context.copy.url",
+                "context.reader",
                 "-",
                 "context.source",
                 "-",
