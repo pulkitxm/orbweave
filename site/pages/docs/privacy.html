@@ -19,17 +19,14 @@ status: planned
 <p>Inside a Space, the engines add their own protections. WebKit (macOS and Linux) partitions third-party storage and applies Intelligent Tracking Prevention. WebView2 applies Edge's tracking prevention, which orbweave sets to strict.</p>
 
 <h2>Tracking protection</h2>
-<p>On top of what the engines already do, orbweave adds Shields, on by default. They run on macOS today; Windows and Linux follow.</p>
+<p>On top of what the engines already do, orbweave adds these protections. The first two are on by default in the current release on macOS; the rest are planned.</p>
 <table>
 <thead><tr><th>Protection</th><th>How</th><th>Setting</th></tr></thead>
 <tbody>
-<tr><td>Ad and tracker blocking</td><td>EasyList and EasyPrivacy, downloaded in the background, converted to content rule lists and compiled once by the engine, which then checks requests with no per-request cost. The lists refresh every day.</td><td><code>privacy.block_trackers</code>, <code>privacy.filter_lists</code>, <code>privacy.filter_update_hours</code></td></tr>
-<tr><td>Hiding ad placeholders</td><td>Element hiding rules from the same lists remove the empty boxes ads leave behind</td><td><code>privacy.cosmetic_filtering</code></td></tr>
-<tr><td>Shields per site</td><td>Put Shields down on a site that breaks, and back up later</td><td><code>privacy.shields_off</code>, <code>orbweave shields site</code></td></tr>
-<tr><td>HTTPS upgrade</td><td>Navigations to <code>http://</code> are tried over HTTPS first</td><td><code>privacy.https_upgrade</code></td></tr>
-<tr><td>Link cleaning</td><td>Click IDs such as <code>utm_</code>, <code>fbclid</code> and <code>gclid</code> are removed from a page's address before it opens</td><td><code>privacy.clean_links</code></td></tr>
-<tr><td>Fingerprinting protection</td><td>Canvas, WebGL and audio readouts get tiny noise that differs per site and per launch, and the CPU core count varies, so a fingerprint taken on one site does not match another</td><td><code>privacy.fingerprint_protection</code></td></tr>
-<tr><td>Global Privacy Control</td><td>Pages see <code>navigator.globalPrivacyControl</code>, which asks sites not to sell or share your data where the law backs it</td><td><code>privacy.global_privacy_control</code></td></tr>
+<tr><td>Tracker and ad blocking</td><td>A compiled content rule list (the Safari content blocker format, evaluated by the engine with no per-request cost) applied to every tab. The built-in list is small today; full filter lists, cosmetic filtering and per-site shields are being built. Windows and Linux are planned.</td><td><code>privacy.block_trackers</code></td></tr>
+<tr><td>HTTPS upgrade</td><td>Requests to hosts known to support HTTPS are upgraded by the engine. An HTTPS-only mode that tries every site over HTTPS first is planned. Changes apply to tabs opened or woken after the change.</td><td><code>privacy.https_upgrade</code></td></tr>
+<tr><td>Tracking parameter stripping</td><td>Planned: known click-tracking query parameters removed from links before navigation</td><td>with tracker blocking</td></tr>
+<tr><td>Do Not Track and Global Privacy Control signals</td><td>Sent if you choose; off by default because support varies by site and region, and they add a fingerprinting bit</td><td><code>privacy.send_do_not_track</code></td></tr>
 </tbody>
 </table>
 <pre data-lang="sh" data-title="Terminal"><code>$ orbweave shields status
