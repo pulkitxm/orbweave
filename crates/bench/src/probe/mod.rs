@@ -216,7 +216,7 @@ pub struct Activity {
 
 impl Activity {
     pub fn cpu_pct(&self) -> Option<f64> {
-        (self.wall_ns > 0).then(|| self.cpu_ns as f64 * 100.0 / self.wall_ns as f64)
+        (self.wall_ns > 0).then_some(self.cpu_ns as f64 * 100.0 / self.wall_ns as f64)
     }
 
     pub fn wakeups_per_s(&self) -> Option<f64> {
