@@ -7,6 +7,7 @@ pub mod engine;
 pub mod envelope;
 pub mod forms;
 pub mod interact;
+pub mod mouse;
 pub mod reading;
 pub mod regex;
 pub mod session;
@@ -197,6 +198,7 @@ pub fn commands() -> Vec<Command> {
     all.extend(reading::commands());
     all.extend(capture::commands());
     all.extend(interact::commands());
+    all.extend(mouse::commands());
     all.extend(forms::commands());
     all.extend(vault::commands());
     all.extend(waits::commands());
@@ -500,7 +502,7 @@ mod tests {
     fn every_page_command_belongs_to_a_page_group() {
         let names: Vec<&str> = groups().iter().map(|group| group.name).collect();
         let commands = commands();
-        assert_eq!(commands.len(), 71);
+        assert_eq!(commands.len(), 74);
         for command in &commands {
             assert!(names.contains(&command.spec.group), "{} uses group {}", command.spec.id, command.spec.group);
         }
