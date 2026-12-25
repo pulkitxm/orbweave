@@ -139,7 +139,6 @@ fn the_network_log_discovers_apis_fetches_mocks_and_exports() {
 }
 
 #[test]
-#[cfg_attr(target_os = "linux", ignore = "color scheme emulation is not built for Linux yet")]
 fn blocking_rules_and_emulation_change_what_the_page_sees() {
     let fixture = Fixture::start();
     let env = Env::launch();
@@ -162,7 +161,8 @@ fn blocking_rules_and_emulation_change_what_the_page_sees() {
     });
 
     let baseline = env.page_text_until(&tab, "#probe", "online");
-    let scheme = if baseline.contains("| dark |") { "light" } else { "dark" };
+    let (current, scheme) = if baseline.contains("| dark |") { ("dark", "light") } else { ("light", "dark") };
+    let (native, seen) = if cfg!(target_os = "linux") { ("unsupported", current) } else { ("applied", scheme) };
     let emulated = env.json(&[
         "emulate",
         "--color-scheme",
@@ -176,11 +176,11 @@ fn blocking_rules_and_emulation_change_what_the_page_sees() {
         "--tab",
         &tab,
     ]);
-    assert!(entries(&emulated, "applied").contains(&json!("colorScheme")), "{emulated}");
+    assert!(entries(&emulated, native).contains(&json!("colorScheme")), "{emulated}");
     assert!(entries(&emulated, "pageLevel").contains(&json!("locale")), "{emulated}");
-    env.page_text_until(&tab, "#probe", &format!("de-DE | Europe/Berlin | reduce | {scheme}"));
+    env.page_text_until(&tab, "#probe", &format!("de-DE | Europe/Berlin | reduce | {seen}"));
     let printed = env.json(&["emulate", "--media", "print", "--no-javascript", "--tab", &tab]);
-    assert!(entries(&printed, "applied").contains(&json!("media")), "{printed}");
+    assert!(entries(&printed, native).contains(&json!("media")), "{printed}");
     assert!(entries(&printed, "applied").contains(&json!("javascript")), "{printed}");
     env.page_text_until(&tab, "#probe", "waiting");
     std::thread::sleep(Duration::from_millis(600));
@@ -194,7 +194,6 @@ fn blocking_rules_and_emulation_change_what_the_page_sees() {
 }
 
 #[test]
-#[cfg_attr(target_os = "linux", ignore = "agent download folders are not built for Linux yet")]
 fn downloads_land_in_the_agent_folder_and_risky_files_are_held() {
     let fixture = Fixture::start();
     let env = Env::launch();
@@ -227,11 +226,13 @@ fn downloads_land_in_the_agent_folder_and_risky_files_are_held() {
     assert_eq!(tool["held"], true, "{tool}");
     assert_eq!(tool["reason"], "archive");
     let held = tool["id"].as_str().unwrap_or_default().to_owned();
-    let quarantine = std::process::Command::new("xattr")
-        .args(["-p", "com.apple.quarantine", tool["path"].as_str().unwrap_or_default()])
-        .output()
-        .expect("xattr");
-    assert!(quarantine.status.success(), "the held file has no quarantine mark");
+    if cfg!(target_os = "macos") {
+        let quarantine = std::process::Command::new("xattr")
+            .args(["-p", "com.apple.quarantine", tool["path"].as_str().unwrap_or_default()])
+            .output()
+            .expect("xattr");
+        assert!(quarantine.status.success(), "the held file has no quarantine mark");
+    }
     let denied = env.fails(&["file", "read", &held]);
     assert!(denied.stderr.starts_with("denied_by_policy: "), "{}", denied.stderr);
     let kept = env.json(&["downloads", "keep", &held]);
@@ -241,7 +242,6 @@ fn downloads_land_in_the_agent_folder_and_risky_files_are_held() {
 }
 
 #[test]
-#[cfg_attr(target_os = "linux", ignore = "deleting single cookies is not built for Linux yet")]
 fn cookies_storage_sessions_and_indexeddb_round_trip() {
     let fixture = Fixture::start();
     let env = Env::launch();

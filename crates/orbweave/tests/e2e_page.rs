@@ -16,7 +16,6 @@ fn the_page_slice_is_part_of_the_catalogue() {
 }
 
 #[test]
-#[cfg_attr(target_os = "linux", ignore = "image encoding is not built for Linux yet")]
 fn reading_snapshots_find_markdown_and_captures() {
     let pages = Pages::start();
     let app = App::launch();
@@ -46,6 +45,16 @@ fn reading_snapshots_find_markdown_and_captures() {
     let printed = app.json(&["pdf", "--tab", &tab, "--path", pdf.to_str().unwrap()]);
     assert!(printed["pages"].as_u64().unwrap_or(0) >= 1, "{printed}");
     assert_eq!(&std::fs::read(&pdf).expect("pdf")[..4], b"%PDF");
+
+    let archive = app.file("page.archive");
+    let (format, other) = if cfg!(target_os = "linux") { ("mhtml", "webarchive") } else { ("webarchive", "mhtml") };
+    let archived = app.json(&["archive", "page", "--tab", &tab, "--path", archive.to_str().unwrap()]);
+    assert_eq!(archived["bytes"].as_u64(), std::fs::metadata(&archive).ok().map(|file| file.len()), "{archived}");
+    app.json(&["archive", "page", "--tab", &tab, "--format", format, "--path", archive.to_str().unwrap()]);
+    let refused = app.cli(&["archive", "page", "--tab", &tab, "--format", other, "--path", archive.to_str().unwrap()]);
+    assert!(refused.stderr.starts_with("unsupported_on_platform: "), "{}", refused.stderr);
+    let inspector = app.cli(&["devtools", "open", &tab]);
+    assert!(inspector.stderr.starts_with("unsupported_on_platform: the inspector needs a visible window"), "{}", inspector.stderr);
 
     let framed = app.open(&pages.url("/frames"));
     app.wait_text(&framed, "Outer text");
@@ -197,7 +206,6 @@ fn one_time_codes_and_secrets_stay_away_from_other_origins() {
 }
 
 #[test]
-#[cfg_attr(target_os = "linux", ignore = "request headers and HTTP auth are not built for Linux yet")]
 fn navigation_headers_and_http_auth_reach_the_server() {
     let pages = Pages::start();
     let settings = json!({
@@ -279,7 +287,6 @@ fn spaces_state(pages: &Pages) -> Value {
 }
 
 #[test]
-#[cfg_attr(target_os = "linux", ignore = "adding scripts to a live page is not built for Linux yet")]
 fn spaces_with_agent_access_off_stay_invisible_and_scripts_skip_user_tabs() {
     let pages = Pages::start();
     let app = App::launch_full(page::default_settings(), None, Some(spaces_state(&pages)));
@@ -395,7 +402,6 @@ fn run_batches_steps_and_console_and_eval_report_page_state() {
 }
 
 #[test]
-#[cfg_attr(target_os = "linux", ignore = "image encoding is not built for Linux yet")]
 fn mcp_screenshots_come_back_as_image_content() {
     let pages = Pages::start();
     let app = App::launch();

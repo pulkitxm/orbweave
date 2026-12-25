@@ -16,6 +16,7 @@ pub const FORMATS: &[&str] = &["jpeg", "png", "webp"];
 pub const SCALES: &[&str] = &["css", "device"];
 pub const PAPERS: &[&str] = &["letter", "a4", "legal"];
 pub const ARCHIVES: &[&str] = &["webarchive", "mhtml"];
+const ARCHIVE: &str = if cfg!(target_os = "linux") { "mhtml" } else { "webarchive" };
 const FULL_PAGE_LIMIT: f64 = 16_000.0;
 const GROW_SETTLE: Duration = Duration::from_millis(250);
 
@@ -578,7 +579,7 @@ fn diff_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
 pub fn archive_page() -> Command {
     let spec = CommandSpec {
         params: read_params(vec![
-            Field::optional("format", "webarchive or mhtml", Shape::one_of(ARCHIVES)).with_default(json!("webarchive")),
+            Field::optional("format", "webarchive or mhtml", Shape::one_of(ARCHIVES)).with_default(json!(ARCHIVE)),
             path_field("path", "File to write", true),
         ]),
         output: Shape::object(vec![
@@ -601,9 +602,10 @@ pub fn archive_page() -> Command {
         )
     };
     Command::new(spec, |ctx, args, responder| {
-        if text(&args, "format") == Some("mhtml") {
+        if let Some(format) = text(&args, "format").filter(|format| *format != ARCHIVE) {
             return responder.fail(
-                CommandError::unsupported("MHTML archives are not available on this engine").with_hint("archive page --format webarchive"),
+                CommandError::unsupported(format!("the {format} format is not available on this engine"))
+                    .with_hint(format!("archive page --format {ARCHIVE}")),
             );
         }
         let path = text(&args, "path").unwrap_or_default().to_owned();

@@ -337,7 +337,6 @@ fn agents_change_settings_with_approval_and_never_their_own_powers() {
 }
 
 #[test]
-#[cfg_attr(target_os = "linux", ignore = "clearing site data is not built for Linux yet")]
 fn site_permissions_and_site_data_are_cleared_per_space() {
     let site = Site::start();
     let app = App::launch();

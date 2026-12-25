@@ -36,7 +36,7 @@ This list compares orbweave with the features people use in Chrome. Every gap is
 | Bookmarks bar | Out of scope | The sidebar replaces it |
 | Reading list | Built | Per Space, in the Library (`reading.*`), Cmd+Shift+D or the right-click menu |
 | History, search, clear | Built | `history.search`, `history.show`, `history.clear`, `privacy.record_history` |
-| Downloads list, open, reveal, retry | Built | `downloads.show`, `download.open`, `download.reveal`, `download.retry` |
+| Downloads list, open, reveal, retry | Built | `downloads.show`, `download.open`, `download.reveal`, `download.retry`. Opening and retrying are planned on Windows |
 | Download location, ask where to save | Built | `general.downloads_dir`, `general.ask_where_to_save` |
 | Import from other browsers | Built | Bookmarks and Arc Spaces (`import.*`), passwords from a CSV file (`vault.import`) |
 
@@ -46,7 +46,7 @@ This list compares orbweave with the features people use in Chrome. Every gap is
 |---|---|---|
 | Find in page | Built | `find.in.page`, `find.next`, `find.previous` |
 | Zoom, remembered per site | Built | `zoom.in`, `zoom.out`, `zoom.reset` |
-| Print, save page, view source | Built | `tab.print`, `tab.save`, `tab.view.source` |
+| Print, save page, view source | Built | `tab.print`, `tab.save`, `tab.view.source`. The print dialog is on macOS and Linux; Windows planned |
 | Copy link, copy as Markdown | Built | `tab.copy.url`, `tab.copy.markdown` |
 | PDF viewer | Engine | WebKit shows PDFs in the tab |
 | Picture in picture | Engine, unverified | WebKit video picture in picture |
@@ -67,7 +67,7 @@ This list compares orbweave with the features people use in Chrome. Every gap is
 
 | Chrome feature | Status | orbweave |
 |---|---|---|
-| Clear browsing data | Built | `data.clear`, `site.data.clear`, `privacy.clear_history_on_exit` |
+| Clear browsing data | Built | `data.clear`, `site.data.clear`, `privacy.clear_history_on_exit`. Website data on macOS and Linux; Windows planned |
 | Site settings and permissions | Built | `site.permissions`, `site.permissions.reset`, `permission.respond` |
 | HTTPS upgrades | Built | `privacy.https_upgrade` |
 | Ad and tracker blocking | Built | Shields with EasyList and EasyPrivacy, per-site control (`shields.*`), which Chrome does not offer. macOS and Linux; Windows planned |
@@ -91,7 +91,7 @@ This list compares orbweave with the features people use in Chrome. Every gap is
 
 | Chrome feature | Status | orbweave |
 |---|---|---|
-| DevTools | Built | The engine's Web Inspector (`devtools.open`, `devtools.console`) |
+| DevTools | Built | The engine's Web Inspector (`devtools.open`, `devtools.console`). macOS and Linux; Windows planned. On Linux the console command opens the inspector without switching to its Console tab |
 | Task manager | Partial | `perf.metrics` per tab; a task manager page is planned |
 | Accessibility checks | Built | `a11y.audit` |
 | Automatic updates | Built | `update.*`, signed packages from the update service |

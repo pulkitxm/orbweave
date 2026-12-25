@@ -43,7 +43,7 @@ const PRIMARY_BUTTON: i32 = 1;
 pub struct App {
     next_id: u32,
     main_loop: Ptr,
-    windows: HashMap<WindowId, WindowParts>,
+    pub(crate) windows: HashMap<WindowId, WindowParts>,
     hosts: HashMap<HostId, HostParts>,
     webviews: HashMap<WebViewId, WebViewEntry>,
     sessions: HashMap<Store, Ptr>,
@@ -86,7 +86,7 @@ impl App {
         self.next_id
     }
 
-    fn session(&mut self, store: Store) -> Ptr {
+    pub(crate) fn session(&mut self, store: Store) -> Ptr {
         *self.sessions.entry(store).or_insert_with(|| {
             let session = match store {
                 Store::Persistent(bytes) => {
@@ -119,7 +119,7 @@ impl App {
         }
     }
 
-    fn view(&self, id: WebViewId) -> Option<Ptr> {
+    pub(crate) fn view(&self, id: WebViewId) -> Option<Ptr> {
         self.webviews.get(&id).map(|entry| entry.view)
     }
 

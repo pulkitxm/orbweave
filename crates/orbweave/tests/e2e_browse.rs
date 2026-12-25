@@ -72,7 +72,6 @@ fn tabs_pin_move_duplicate_archive_and_come_back() {
 }
 
 #[test]
-#[cfg_attr(target_os = "linux", ignore = "saving a page as PDF from a tab is not built for Linux yet")]
 fn navigation_history_find_zoom_source_and_pdf() {
     let pages = Pages::start();
     let mut session = Session::launch();
@@ -305,7 +304,6 @@ fn engines_boosts_and_shortcuts_round_trip() {
 }
 
 #[test]
-#[cfg_attr(target_os = "linux", ignore = "retrying downloads is not built for Linux yet")]
 fn sleep_dialogs_downloads_windows_and_pages() {
     let pages = Pages::start();
     let session = Session::launch();

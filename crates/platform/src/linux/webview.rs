@@ -18,6 +18,7 @@ use super::fullscreen;
 use super::layout;
 use super::messages;
 use super::navigation;
+use super::page;
 use super::registry;
 use super::ui;
 use crate::chrome_url::chrome_url;
@@ -48,7 +49,7 @@ pub(crate) fn world_ptr(name: &Option<CString>) -> *const c_char {
     name.as_ref().map_or(std::ptr::null(), |name| name.as_ptr())
 }
 
-fn add_user_script(manager: Ptr, script: &UserScript) {
+pub(crate) fn add_user_script(manager: Ptr, script: &UserScript) {
     let source = cstring(&script.source);
     let frames = if script.all_frames { INJECT_ALL_FRAMES } else { INJECT_TOP_FRAME };
     let null = std::ptr::null_mut();
@@ -143,6 +144,7 @@ pub(crate) fn build(build: Build<'_>) -> (WebViewEntry, bool) {
     registry::register(view, build.id, chrome, matches!(options.parent, Parent::Host(_)));
     navigation::connect_view(view, data);
     ui::connect_view(view, data);
+    page::connect_view(view, data);
     fullscreen::connect_view(view, data);
     let find = unsafe { webkit_web_view_get_find_controller(view) };
     capture::connect_find(find, data);
@@ -160,12 +162,16 @@ pub(crate) fn content_address(content: &Content) -> String {
     }
 }
 
+pub(crate) fn cleaned(address: &str) -> String {
+    let clean = if crate::link_cleaning() { crate::clean_url(address) } else { None };
+    clean.unwrap_or_else(|| address.to_owned())
+}
+
 pub(crate) fn load_address(view: Ptr, address: &str) -> bool {
     if !has_scheme(address) {
         return false;
     }
-    let clean = if crate::link_cleaning() { crate::clean_url(address) } else { None };
-    let address = cstring(clean.as_deref().unwrap_or(address));
+    let address = cstring(&cleaned(address));
     unsafe { webkit_web_view_load_uri(view, address.as_ptr()) };
     true
 }

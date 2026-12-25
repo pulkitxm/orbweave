@@ -1,13 +1,17 @@
 mod address;
 mod app;
+mod browse;
 mod capture;
 mod cookies;
+mod data;
 mod desktop;
 mod dispatch;
 mod download;
 mod env;
 mod ffi;
+mod ffi_env;
 mod ffi_filters;
+mod ffi_page;
 mod filters;
 mod fullscreen;
 mod input;
@@ -15,18 +19,13 @@ mod layout;
 mod menu;
 mod messages;
 mod navigation;
+mod page;
 mod private;
 mod registry;
 mod runtime;
 mod sandbox;
 mod scheme;
 mod settle;
-#[path = "../unsupported/browse.rs"]
-mod slice_browse;
-#[path = "../unsupported/data.rs"]
-mod slice_data;
-#[path = "../unsupported/page.rs"]
-mod slice_page;
 #[path = "../unsupported/surfaces.rs"]
 mod slice_surfaces;
 mod theme;

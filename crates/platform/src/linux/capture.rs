@@ -128,7 +128,7 @@ unsafe extern "C" fn on_printer(printer: Ptr, data: Ptr) -> c_int {
     FALSE
 }
 
-fn file_printer() -> Option<String> {
+pub(crate) fn file_printer() -> Option<String> {
     if let Some(name) = PRINTER.with_borrow(Clone::clone) {
         return Some(name);
     }

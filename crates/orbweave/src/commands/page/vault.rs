@@ -771,9 +771,10 @@ pub fn http_auth() -> Command {
             Ok(tab) => tab,
             Err(error) => return responder.fail(error),
         };
-        if !cfg!(target_os = "macos") {
+        if !cfg!(any(target_os = "macos", target_os = "linux")) {
             return responder.fail(
-                CommandError::unsupported("HTTP authentication is answered only on macOS so far").with_hint("ask the user to sign in"),
+                CommandError::unsupported("HTTP authentication is answered only on macOS and Linux so far")
+                    .with_hint("ask the user to sign in"),
             );
         }
         let credential = text(&args, "credential").unwrap_or_default();

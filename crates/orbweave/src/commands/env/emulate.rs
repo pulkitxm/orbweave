@@ -12,6 +12,7 @@ use crate::error::{CommandError, ErrorCode};
 pub const SCHEMES: &[&str] = &["light", "dark"];
 pub const MEDIA: &[&str] = &["screen", "print"];
 pub const MOTION: &[&str] = &["reduce", "no-preference"];
+const RESIZE_WAIT_MS: u32 = 2000;
 
 pub fn commands() -> Vec<Command> {
     vec![emulate(), viewport_set()]
@@ -231,15 +232,27 @@ fn viewport_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         unsupported.extend(ctx.app.env_emulate(webview, &native).into_iter().map(str::to_owned));
     }
     ctx.app.set_frame(webview, Rect::new(0.0, 0.0, width, height));
-    measure(ctx.app, webview, unsupported, responder);
+    measure(ctx.app, webview, (width, height), unsupported, responder);
 }
 
-fn measure(app: &mut App, webview: orbweave_platform::WebViewId, unsupported: Vec<String>, responder: Responder) {
+fn measure_script(width: f64, height: f64) -> String {
+    format!(
+        "const limit = performance.now() + {RESIZE_WAIT_MS}; do {{ await new Promise((resolve) => requestAnimationFrame(() => resolve())); }} while ((innerWidth !== {width} || innerHeight !== {height}) && performance.now() < limit); return {{ width: innerWidth, height: innerHeight, dpr: devicePixelRatio }};"
+    )
+}
+
+fn measure(
+    app: &mut App,
+    webview: orbweave_platform::WebViewId,
+    (width, height): (f64, f64),
+    unsupported: Vec<String>,
+    responder: Responder,
+) {
     util::eval(
         app,
         webview,
         World::Agent,
-        "await new Promise((resolve) => requestAnimationFrame(() => resolve())); return { width: innerWidth, height: innerHeight, dpr: devicePixelRatio };",
+        &measure_script(width, height),
         Box::new(move |_: &mut Browser, _: &mut App, result| match result {
             Ok(value) => responder.ok(
                 json!({ "ok": true, "width": value["width"], "height": value["height"], "dpr": value["dpr"], "unsupported": unsupported }),
