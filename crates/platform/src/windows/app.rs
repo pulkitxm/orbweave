@@ -789,9 +789,31 @@ impl App {
         }
     }
 
+    pub(crate) fn render_unseen(&mut self, id: WebViewId) -> bool {
+        let unseen = self.webviews.get(&id).filter(|entry| !entry.visible).and_then(|entry| entry.live.as_ref());
+        unseen.is_some_and(|live| unsafe { live.controller.SetIsVisible(true) }.is_ok())
+    }
+
+    pub(crate) fn stop_unseen(&mut self, id: WebViewId) {
+        if let Some(entry) = self.webviews.get(&id) {
+            apply_visibility(entry);
+        }
+    }
+
+    pub(crate) fn while_rendering<T: 'static>(&mut self, id: WebViewId, reply: Reply<T>) -> Reply<T> {
+        if !self.render_unseen(id) {
+            return reply;
+        }
+        Box::new(move |app, result| {
+            app.stop_unseen(id);
+            reply(app, result);
+        })
+    }
+
     pub fn snapshot(&mut self, id: WebViewId, rect: Option<Rect>, reply: Reply<Image>) {
         match self.access(id) {
             Access::Live(live) => {
+                let reply = self.while_rendering(id, reply);
                 let width = self.webviews.get(&id).map(|entry| client_size(entry.view).0).unwrap_or(0.0);
                 capture::snapshot(&live.webview, rect, width, Pending::new(reply, CAPTURE_TIMEOUT));
             }

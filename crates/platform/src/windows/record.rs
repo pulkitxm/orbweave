@@ -64,6 +64,7 @@ struct Recorder {
     work: Sender<Work>,
     shots: u64,
     busy: Option<u64>,
+    unseen: Vec<WebViewId>,
 }
 
 impl Recorder {
@@ -174,7 +175,7 @@ fn start(options: RecorderOptions) -> Result<u32, String> {
         .map_err(|error| format!("the recorder could not start: {error}"))?;
     let id = NEXT.get() + 1;
     NEXT.set(id);
-    RECORDERS.with_borrow_mut(|recorders| recorders.insert(id, Recorder { work, shots: 0, busy: None }));
+    RECORDERS.with_borrow_mut(|recorders| recorders.insert(id, Recorder { work, shots: 0, busy: None, unseen: Vec::new() }));
     Ok(id)
 }
 
@@ -252,7 +253,7 @@ impl super::App {
             Access::Pending => return self.queue(webview, Box::new(move |app| app.env_jpeg(webview, max_width, quality, reply))),
             Access::Gone(error) => return fail_later(reply, error),
         };
-        let pending = Pending::new(reply, FRAME_TIMEOUT);
+        let pending = Pending::new(self.while_rendering(webview, reply), FRAME_TIMEOUT);
         capture_page(&live.webview, move |page| match page {
             Ok(page) => {
                 let answer = on_main(move |result| pending.settle(result));
@@ -282,7 +283,16 @@ impl super::App {
         reply: Reply<bool>,
     ) {
         match self.access(webview) {
-            Access::Live(live) => frame(id, &live.webview, overlay, pts_ms, skip_unchanged, reply),
+            Access::Live(live) => {
+                if RECORDERS.with_borrow(|recorders| recorders.contains_key(&id)) && self.render_unseen(webview) {
+                    RECORDERS.with_borrow_mut(|recorders| {
+                        if let Some(recorder) = recorders.get_mut(&id).filter(|recorder| !recorder.unseen.contains(&webview)) {
+                            recorder.unseen.push(webview);
+                        }
+                    });
+                }
+                frame(id, &live.webview, overlay, pts_ms, skip_unchanged, reply);
+            }
             Access::Pending => {
                 let retry = move |app: &mut Self| app.env_record_frame(id, webview, overlay, pts_ms, skip_unchanged, reply);
                 self.queue(webview, Box::new(retry));
@@ -292,6 +302,10 @@ impl super::App {
     }
 
     pub fn env_record_finish(&mut self, id: u32, poster: Option<PathBuf>, reply: Reply<RecordingSummary>) {
+        let unseen = RECORDERS.with_borrow_mut(|recorders| recorders.get_mut(&id).map(|recorder| std::mem::take(&mut recorder.unseen)));
+        for webview in unseen.unwrap_or_default() {
+            self.stop_unseen(webview);
+        }
         finish(id, poster, reply);
     }
 }
