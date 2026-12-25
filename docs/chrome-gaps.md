@@ -1,0 +1,97 @@
+# Chrome feature gap list
+
+This list compares orbweave with the features people use in Chrome. Every gap is either planned or explicitly out of scope, so nothing is missing by accident. Statuses are for macOS, the platform that ships today. Windows and Linux follow the same list once their engines are wired.
+
+| Status | Meaning |
+|---|---|
+| Built | Works today, with the registry command or setting named |
+| Partial | Some of it works; the note says what is left |
+| Engine | The OS web engine provides it and orbweave does not turn it off; "unverified" means no orbweave test covers it yet |
+| Planned | Not built yet, and will be |
+| Out of scope | Will not be built; the note says why and what covers the need instead |
+
+## Tabs and windows
+
+| Chrome feature | Status | orbweave |
+|---|---|---|
+| Tabs, pin, duplicate, move, mute | Built | `tab.pin`, `tab.duplicate`, `tab.move`, `mute` |
+| Reopen closed tab | Built | `tab.reopen`, `archive.search`, `archive.restore` |
+| Tab groups | Built | Sidebar folders (`folder.*`) and task groups (`group.*`) |
+| Tab search | Built | Command bar (`palette.open`), `tab.find` |
+| Memory Saver | Built | `tab.sleep`, `tabs.sleep.others`, `tab.keep.awake`, `tabs.sleep_after_minutes` |
+| Split view | Built | `split.*`, up to four panes |
+| New window, full screen | Built | `window.new`, `window.fullscreen`, plus `window.quick` and `peek` |
+| Incognito window | Planned | A private Space with a throwaway website data store, wiped on close |
+| Profiles | Built | Spaces, each with its own website data store (`space.*`) |
+| Session restore | Built | `general.restore_session`, `tabs.lazy_restore` |
+| Right-click menu | Built | Drawn by orbweave from registry commands; `general.system_context_menu` brings back the system menu. Linux GTK menu planned |
+| Themes | Built | Light and dark, Space colors and accents (`space.set`) |
+| New tab page | Partial | `general.new_tab_url` sets it; a built-in start page is planned |
+
+## Bookmarks, history and downloads
+
+| Chrome feature | Status | orbweave |
+|---|---|---|
+| Bookmarks | Built | Favorites row, pinned tabs and folders (`favorite.*`, `folder.*`) |
+| Bookmarks bar | Out of scope | The sidebar replaces it |
+| Reading list | Planned | Today tabs and the archive cover part of it |
+| History, search, clear | Built | `history.search`, `history.show`, `history.clear`, `privacy.record_history` |
+| Downloads list, open, reveal, retry | Built | `downloads.show`, `download.open`, `download.reveal`, `download.retry` |
+| Download location, ask where to save | Built | `general.downloads_dir`, `general.ask_where_to_save` |
+| Import from other browsers | Partial | Bookmarks and Arc Spaces (`import.*`); password import is planned |
+
+## Pages
+
+| Chrome feature | Status | orbweave |
+|---|---|---|
+| Find in page | Built | `find.in.page`, `find.next`, `find.previous` |
+| Zoom, remembered per site | Built | `zoom.in`, `zoom.out`, `zoom.reset` |
+| Print, save page, view source | Built | `tab.print`, `tab.save`, `tab.view.source` |
+| Copy link, copy as Markdown | Built | `tab.copy.url`, `tab.copy.markdown` |
+| PDF viewer | Engine | WebKit shows PDFs in the tab |
+| Picture in picture | Engine, unverified | WebKit video picture in picture |
+| Spell check | Engine, unverified | WebKit checks editable fields; a setting is planned |
+| Translate | Planned | On-device translation through the OS translation framework |
+| Reader mode | Planned | The Markdown extraction agents use (`markdown`) is the starting point |
+| Extensions | Out of scope | OS engines cannot run Chrome extensions. Boosts (`boost.*`) cover per-site CSS and JavaScript, Shields cover blockers, and agents cover automation |
+
+## Search and the address bar
+
+| Chrome feature | Status | orbweave |
+|---|---|---|
+| Omnibox search and suggestions | Built | Command bar with engine suggestions (`engine.*`, `suggest_url`) |
+| Site search keywords | Built | `engine.add`, `engine.set` |
+| Keyboard shortcuts | Built | Every binding can be changed (`shortcuts.*`), which Chrome does not offer |
+
+## Privacy and security
+
+| Chrome feature | Status | orbweave |
+|---|---|---|
+| Clear browsing data | Built | `data.clear`, `site.data.clear`, `privacy.clear_history_on_exit` |
+| Site settings and permissions | Built | `site.permissions`, `site.permissions.reset`, `permission.respond` |
+| HTTPS upgrades | Built | `privacy.https_upgrade` |
+| Ad and tracker blocking | Built | Shields with EasyList and EasyPrivacy, per-site control (`shields.*`), which Chrome does not offer |
+| Link tracking removal, Global Privacy Control, fingerprinting protection | Built | `privacy.clean_links`, `privacy.global_privacy_control`, `privacy.fingerprint_protection` |
+| Third-party cookie blocking | Engine, unverified | WebKit Intelligent Tracking Prevention; a setting is planned |
+| Safe Browsing warnings | Engine, unverified | WebKit fraudulent website warnings; Windows and Linux planned |
+| Password manager | Partial | Credentials live in the OS keychain and fill sign-in forms (`vault.*`); save prompts and a manager page are planned |
+| Passkeys | Partial | `passkey.agent` for agents; signing in to sites with passkeys needs Apple's browser passkey entitlement, which is planned |
+| Address and card autofill | Planned | Agent fill profiles (`profile.set`, `form.fill`) exist; autofill for people is planned |
+
+## Sync and accounts
+
+| Chrome feature | Status | orbweave |
+|---|---|---|
+| Google account sync | Out of scope | No account system. Encrypted backups of settings and sessions go to iCloud, cloud drives and GitHub (`backup.*`, `backup.sync_settings`) |
+| Send tab to your devices | Out of scope | No account system to route it |
+| Cast | Out of scope | Not available to OS engines |
+| Built-in AI assistant, Lens, Live Caption | Out of scope | Agents connect through the CLI, MCP and skills instead |
+
+## Developers and maintenance
+
+| Chrome feature | Status | orbweave |
+|---|---|---|
+| DevTools | Built | The engine's Web Inspector (`devtools.open`, `devtools.console`) |
+| Task manager | Partial | `perf.metrics` per tab; a task manager page is planned |
+| Accessibility checks | Built | `a11y.audit` |
+| Automatic updates | Built | `update.*`, signed packages from the update service |
