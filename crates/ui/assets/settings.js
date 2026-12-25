@@ -378,12 +378,15 @@
     renderUpdates();
   }
 
+  const applyMotion = root.OrbTheme.watchMotion(doc, () => (view.settings && view.settings.appearance && view.settings.appearance.motion) || 'system');
+
   function start() {
     build();
     bridge.on('state', (message) => {
       if (!message.state || !message.state.settings) return;
       const first = !view.settings;
       view.settings = message.state.settings;
+      applyMotion();
       view.update = (message.state.update && message.state.update.status) || null;
       render();
       if (first) {

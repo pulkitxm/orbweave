@@ -30,7 +30,7 @@
         number('appearance.sidebar_width', 'Sidebar width', 200, 400, 'px'),
         toggle('appearance.sidebar_hidden', 'Hide sidebar', 'Show it again with the sidebar shortcut.'),
         toggle('appearance.show_url_bar', 'Show address in sidebar'),
-        toggle('appearance.reduce_motion', 'Reduce motion'),
+        select('appearance.motion', 'Animations', [option('system', 'Match system'), option('full', 'Full'), option('reduced', 'Reduced'), option('off', 'Off')], 'Reduced keeps fades and drops movement; off removes every animation.'),
       ],
     },
     {

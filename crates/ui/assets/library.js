@@ -257,11 +257,17 @@
       .catch(() => {});
   }
 
+  const applyMotion = root.OrbTheme.watchMotion(
+    doc,
+    () => (view.state && view.state.settings && view.state.settings.appearance && view.state.settings.appearance.motion) || 'system',
+  );
+
   function start() {
     build();
     fromHash();
     bridge.on('state', (message) => {
       view.state = message.state;
+      applyMotion();
       if (view.pane === 'downloads') renderDownloads();
     });
     bridge.send({ type: 'ready' });

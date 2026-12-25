@@ -312,12 +312,14 @@
     relayout();
   }
 
+  const applyMotion = Theme.watchMotion(doc, () => appearance().motion);
+
   function applyTheme() {
     const s = space();
     const vars = Theme.themeVars(s && s.theme);
     for (const key of Object.keys(vars)) el.app.style.setProperty(key, vars[key]);
     el.app.dataset.platform = isMac() ? 'macos' : 'other';
-    el.app.dataset.motion = appearance().reduce_motion ? 'reduce' : 'full';
+    applyMotion();
   }
 
   function renderToolbar() {
@@ -1307,7 +1309,7 @@
   }
 
   function slideMs() {
-    if (el.app.dataset.motion === 'reduce' || (root.matchMedia && root.matchMedia('(prefers-reduced-motion: reduce)').matches)) return 0;
+    if (!Theme.animates(doc)) return 0;
     const value = root.getComputedStyle(el.app).getPropertyValue('--dur-chrome-exit').trim();
     const ms = value.endsWith('ms') ? parseFloat(value) : value.endsWith('s') ? parseFloat(value) * 1000 : 0;
     return Number.isFinite(ms) ? ms : 0;

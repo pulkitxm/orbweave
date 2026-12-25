@@ -128,7 +128,7 @@
           sidebar_width: 240,
           sidebar_hidden: !!opts.hidden,
           show_url_bar: true,
-          reduce_motion: false,
+          motion: 'system',
         },
         privacy: { https_upgrade: true, block_trackers: true, send_do_not_track: false, record_history: true, clear_history_on_exit: false },
         agents: { enabled: true, port: 0, default_access: 'full', confirm_sensitive: true, show_activity: true, background_tabs: true },

@@ -302,6 +302,11 @@ fn settings_are_read_by_agents_and_changed_only_by_people() {
     let (ok, text) = app.human(&["settings", "set", "tabs.sleep_after_minutes", "soon"]);
     assert!(!ok, "{text}");
 
+    assert_eq!(app.agent_json(&["settings", "get", "appearance.motion"])["value"], json!("system"));
+    assert_eq!(app.human_json(&["settings", "set", "appearance.motion", "off"])["value"], json!("off"));
+    let (ok, text) = app.human(&["settings", "set", "appearance.motion", "fast"]);
+    assert!(!ok, "{text}");
+
     let started = Instant::now();
     loop {
         let saved = std::fs::read_to_string(app.dir().join("settings.json")).unwrap_or_default();
