@@ -1,3 +1,5 @@
+use std::ptr::NonNull;
+
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
@@ -5,7 +7,7 @@ use objc2_app_kit::NSEventModifierFlags;
 use objc2_foundation::{NSError, NSHTTPURLResponse, NSObject, NSString, NSURLErrorCancelled, ns_string};
 use objc2_web_kit::{
     WKDownload, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
-    WKNavigationResponsePolicy, WKNavigationType, WKWebView,
+    WKNavigationResponsePolicy, WKNavigationType, WKWebView, WKWebpagePreferences,
 };
 
 use super::download;
@@ -33,14 +35,16 @@ define_class!(
     unsafe impl NSObjectProtocol for NavigationDelegate {}
 
     unsafe impl WKNavigationDelegate for NavigationDelegate {
-        #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
+        #[unsafe(method(webView:decidePolicyForNavigationAction:preferences:decisionHandler:))]
         fn decide_action(
             &self,
             _web_view: &WKWebView,
             action: &WKNavigationAction,
-            decision: &block2::DynBlock<dyn Fn(WKNavigationActionPolicy)>,
+            preferences: &WKWebpagePreferences,
+            decision: &block2::DynBlock<dyn Fn(WKNavigationActionPolicy, NonNull<WKWebpagePreferences>)>,
         ) {
-            decision.call((self.action_policy(action),));
+            super::env::webpage_preferences(self.ivars().webview, preferences);
+            decision.call((self.action_policy(action), NonNull::from(preferences)));
         }
 
         #[unsafe(method(webView:decidePolicyForNavigationResponse:decisionHandler:))]
@@ -50,6 +54,7 @@ define_class!(
             response: &WKNavigationResponse,
             decision: &block2::DynBlock<dyn Fn(WKNavigationResponsePolicy)>,
         ) {
+            super::env::document_response(self.ivars().webview, response);
             let downloadable = !unsafe { response.canShowMIMEType() } || is_attachment(response);
             let policy = if downloadable { WKNavigationResponsePolicy::Download } else { WKNavigationResponsePolicy::Allow };
             decision.call((policy,));
@@ -96,8 +101,9 @@ define_class!(
         }
 
         #[unsafe(method(webView:navigationResponse:didBecomeDownload:))]
-        fn response_became_download(&self, _web_view: &WKWebView, _response: &WKNavigationResponse, download: &WKDownload) {
+        fn response_became_download(&self, web_view: &WKWebView, _response: &WKNavigationResponse, download: &WKDownload) {
             download::begin(self.mtm(), self.ivars().webview, download);
+            runtime::emit(Event::LoadFinished { webview: self.ivars().webview, url: current_url(web_view) });
         }
     }
 );

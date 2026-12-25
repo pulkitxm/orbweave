@@ -37,6 +37,7 @@ pub fn dispatch(app: &mut App, browser: &mut Browser, caller: Caller, id: &str, 
         return;
     }
     audit::record(browser, &caller, spec, &args, None);
+    let responder = crate::commands::env::trace::observe(browser, &caller, spec, &args, responder);
     let mut ctx = Ctx { app, browser, caller: &caller };
     handler(&mut ctx, args, responder);
 }

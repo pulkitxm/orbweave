@@ -1,17 +1,17 @@
 title: Headless browser in Docker and CI
 description: Run orbweave as a headless browser for agents in Docker, CI and VMs: Linux on Xvfb or headless Wayland, macOS and Windows options, GitHub Actions and remote instances.
-status: planned
+status: building
 ---
 <p>orbweave is a desktop browser first, but the same binary can run with no visible window for agents: on a server, in a container, in a VM, or on a CI runner. The tools are identical everywhere, so a flow that works on your laptop works in CI.</p>
 
-<div class="callout"><p>orbweave is in development. Headless mode, the Docker image and the CI setup are designed but not released; image tags and packages ship with the first release. Sizes and capacities below are estimates or targets, not measurements.</p></div>
+<div class="callout"><p>orbweave is in development. <code>orbweave --headless</code>, <code>serve --headless</code> and the Dockerfile in <code>docker/</code> exist today; published image tags, packages and <code>spawn</code> ship with the first release. Sizes and capacities below are estimates or targets, not measurements.</p></div>
 
 <h2>Three ways to run without a window</h2>
 <table>
   <thead><tr><th>Mode</th><th>Command</th><th>For</th></tr></thead>
   <tbody>
     <tr><td>Agent-only desktop</td><td><code>orbweave serve --agents-only</code></td><td>Your own machine: no window, just a menu bar or tray icon. This is what the CLI and MCP bridge launch automatically.</td></tr>
-    <tr><td>Headless server</td><td><code>orbweave serve --headless</code></td><td>Linux servers and containers, macOS and Windows VMs, CI runners.</td></tr>
+    <tr><td>Headless server</td><td><code>orbweave --headless</code> or <code>orbweave serve --headless</code></td><td>Linux servers and containers, macOS and Windows VMs, CI runners. Implies <code>--agents-only</code> and hidden windows.</td></tr>
     <tr><td>Isolated instance</td><td><code>orbweave spawn --headless --ephemeral --json</code></td><td>A fresh, throwaway browser for one task, with its connection info printed as JSON.</td></tr>
   </tbody>
 </table>
@@ -22,10 +22,11 @@ status: planned
 <h2>Linux: WebKitGTK on a virtual display</h2>
 <p>WebKitGTK has no true headless mode; it needs a display connection, even if nothing is ever shown. So <code>orbweave serve --headless</code> on Linux starts and owns its own Xvfb, an in-memory X server, instead of relying on a wrapper script:</p>
 <ol class="steps">
-  <li>If you pass <code>--display</code>, or a display is already set and you choose <code>--headless=reuse</code>, orbweave uses it.</li>
-  <li>Otherwise it starts Xvfb with a free display number chosen by Xvfb itself, so many instances never collide on <code>:99</code>, and ties Xvfb's life to its own.</li>
-  <li>With <code>--headless=wayland</code> it starts a headless Wayland compositor (weston's headless backend) instead.</li>
+  <li><code>--headless</code> (the same as <code>--headless=auto</code>) uses <code>DISPLAY</code> or <code>WAYLAND_DISPLAY</code> when one is set.</li>
+  <li>When neither is set, or with <code>--headless=xvfb</code>, it starts Xvfb with <code>-displayfd</code>, so Xvfb picks a free display number and many instances never collide on <code>:99</code>. Xvfb exits with orbweave.</li>
+  <li><code>--headless=none</code> never starts a display, for setups that provide their own.</li>
 </ol>
+<p>A headless Wayland compositor mode is planned.</p>
 <p>Headless defaults favor robustness under software rendering: software OpenGL, accelerated compositing off in the default <code>compat</code> render profile, and a <code>fast</code> profile that keeps compositing on with shared-memory buffers. Both profiles are in the benchmark matrix.</p>
 <p><strong>The web content sandbox.</strong> WebKitGTK sandboxes its web processes with bubblewrap, which needs unprivileged user namespaces that Docker's default seccomp profile usually blocks. orbweave probes at startup. If the probe fails inside a detected container, it disables only WebKit's inner sandbox, logs a warning, and reports <code>sandbox: container-only</code> in <code>orbweave doctor</code>, because the container is then the security boundary. Outside a container, a failed probe is an error unless you pass <code>--allow-unsandboxed</code>. Rootless Podman, gVisor or microVM sandboxes keep the inner sandbox working.</p>
 
@@ -47,7 +48,8 @@ status: planned
 </ul>
 
 <h2>The Docker image</h2>
-<p>One Linux image is the unit of deployment for containers and cloud sandboxes. It contains the orbweave binary, the WebKitGTK runtime, Xvfb, a small init, CA certificates and a default font set, runs as an unprivileged <code>agent</code> user, keeps data in <code>/data</code>, and exposes port 7777.</p>
+<p>One Linux image is the unit of deployment for containers and cloud sandboxes. It contains the orbweave binary, the WebKitGTK runtime, Xvfb, a small init, CA certificates and a default font set, runs as an unprivileged <code>agent</code> user, keeps data and downloads in <code>/data</code>, and exposes port 7777. Build it from a checkout:</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ docker build -f docker/Dockerfile -t orbweave .</code></pre>
 <pre data-lang="sh" data-title="Terminal"><code># quick start, interactive
 $ docker run --rm -it pulkitxm/orbweave --headless
 
@@ -106,7 +108,7 @@ $ orbweave --remote http://127.0.0.1:7777 --token-file ./orbweave.token tabs
 $ export ORBWEAVE_URL=http://127.0.0.1:7777 ORBWEAVE_TOKEN_FILE=./orbweave.token
 $ orbweave read https://example.com --max 2000</code></pre>
 <p>For an MCP client, point a Streamable HTTP entry at <code>http://127.0.0.1:7777/mcp</code> with the <code>Authorization</code> header (see <a href="/docs/agents/setup/">Connect your agent</a>).</p>
-<p><strong>Binding rules.</strong> Loopback is the default. Binding a non-loopback address requires an explicit flag and its own tokens, prints a warning banner, and shows a persistent "remote control enabled" indicator. orbweave does not terminate TLS itself in v1: put it behind an SSH tunnel, a private network such as a tailnet, or a TLS-terminating proxy with <code>--behind-tls-proxy</code>. Remote tokens can be scoped to read only, interact or full, and default to read only.</p>
+<p><strong>Binding rules.</strong> Loopback is the default. Binding a non-loopback address requires <code>--listen</code> and its own tokens, prints a warning banner, and shows a persistent "remote control enabled" indicator. orbweave does not terminate TLS itself in v1: put it behind an SSH tunnel, a private network such as a tailnet, or a TLS-terminating proxy with <code>--behind-tls-proxy</code>. Remote tokens can be scoped to read only, interact or full, and default to read only.</p>
 <p><strong>Handoff on servers.</strong> When an agent on a headless instance calls <code>handoff</code> for a CAPTCHA or 2FA, it gets a short-lived link to a web live view of that tab, which streams frames and forwards your clicks and keys (a later release).</p>
 
 <h2>Bringing logins to a container</h2>

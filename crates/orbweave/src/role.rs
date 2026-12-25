@@ -136,6 +136,7 @@ pub fn parse(args: &[String], env: &dyn Environment) -> Result<Role, String> {
         Some("version") if rest.len() == 1 => Ok(Role::Version),
         Some(first) if looks_like_url(first) => Ok(Role::Browser(browser(rest))),
         Some("serve") => serve(&rest[1..], browser(Vec::new())),
+        Some(first) if first == "--headless" || first.starts_with("--headless=") => serve(&rest, browser(Vec::new())),
         Some("mcp") => mcp(&rest[1..], client),
         Some(_) => Ok(Role::Cli(CliOptions { words: rest, client })),
     }
@@ -297,6 +298,8 @@ mod tests {
         assert!(parse(&words("serve --auth basic"), &env(&[], false)).is_err());
         assert!(parse(&words("serve --scope admin"), &env(&[], false)).is_err());
         assert!(parse(&words("serve --bogus"), &env(&[], false)).is_err());
+        let Ok(Role::Browser(options)) = parse(&words("--headless"), &env(&[], false)) else { panic!("browser") };
+        assert_eq!(options.headless.as_deref(), Some("auto"));
     }
 
     #[test]

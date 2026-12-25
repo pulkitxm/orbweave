@@ -4,7 +4,7 @@ use orbweave_core::{Node, Section, State, Tab, store_key_bytes};
 use orbweave_platform::{App, Content, Event, Parent, Rect, Store, WebViewId, WebViewOptions, World};
 
 use super::Browser;
-use crate::commands::{browse, page};
+use crate::commands::{browse, env};
 use crate::error::{CommandError, ErrorCode};
 
 pub const CHROME_PAGES: &[(&str, &str)] = &[("settings", "settings.html"), ("library", "library.html")];
@@ -206,11 +206,7 @@ impl Browser {
         let store = self.space_store(&space_id)?;
         let (content, user_scripts) = match chrome_page(&url) {
             Some(path) => (Content::Chrome { path: format!("{path}{}", url.find('#').map_or("", |at| &url[at..])) }, Vec::new()),
-            None => {
-                let mut scripts = page::user_scripts(self, tab);
-                scripts.extend(browse::engines::boost_scripts(&self.settings));
-                (Content::Url(url), scripts)
-            }
+            None => (Content::Url(url), env::tab_scripts(self, tab)),
         };
         let webview = app.create_webview(WebViewOptions {
             parent,
@@ -245,6 +241,7 @@ impl Browser {
                 waiters: Vec::new(),
             },
         );
+        env::on_webview(self, app, tab, webview);
         Some(webview)
     }
 
