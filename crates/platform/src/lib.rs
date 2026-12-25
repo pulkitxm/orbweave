@@ -12,6 +12,8 @@ mod formats;
 mod history;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod keymap;
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+mod launch;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod script;
 mod types;

@@ -28,8 +28,8 @@ pub use app::App;
 pub use dispatch::Proxy;
 pub use scheme::set_chrome_resolver;
 
+use crate::launch::{LaunchItem, launch_items};
 use crate::types::Event;
-use address::{LaunchItem, launch_items};
 use ffi::{
     FALSE, Ptr, TRUE, cstring, g_file_get_uri, g_file_new_for_commandline_arg, g_main_loop_new, g_main_loop_run, g_object_unref,
     g_unix_signal_add, gtk_init_check, owned, webkit_web_context_get_default,

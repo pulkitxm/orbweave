@@ -30,6 +30,7 @@ pub use app::App;
 pub use dispatch::Proxy;
 pub use scheme::set_chrome_resolver;
 
+use crate::launch::{LaunchItem, launch_items, windows_file_url};
 use crate::types::Event;
 
 fn shortcut(message: &MSG) -> bool {
@@ -61,6 +62,16 @@ fn pump() {
     }
 }
 
+fn launch_urls() -> Vec<String> {
+    launch_items(std::env::args_os().skip(1).map(|arg| arg.to_string_lossy().into_owned()), |path| std::path::Path::new(path).exists())
+        .into_iter()
+        .filter_map(|item| match item {
+            LaunchItem::Url(url) => Some(url),
+            LaunchItem::Path(path) => std::path::absolute(&path).ok().map(|path| windows_file_url(&path.to_string_lossy())),
+        })
+        .collect()
+}
+
 pub fn run(handler: impl FnMut(&mut App, Event) + 'static) -> ! {
     let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
@@ -69,7 +80,15 @@ pub fn run(handler: impl FnMut(&mut App, Event) + 'static) -> ! {
         std::process::exit(70);
     }
     runtime::install(App::new(), Box::new(handler));
-    environment::create(|result| runtime::schedule(move |app| app.environment_ready(result)));
+    let urls = launch_urls();
+    environment::create(move |result| {
+        runtime::schedule(move |app| {
+            app.environment_ready(result);
+            if !urls.is_empty() {
+                runtime::emit(Event::OpenUrls(urls));
+            }
+        })
+    });
     pump();
     std::mem::forget(runtime::shutdown());
     let _ = std::io::stdout().flush();
