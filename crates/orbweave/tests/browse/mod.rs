@@ -72,9 +72,14 @@ pub struct Session {
 
 impl Session {
     pub fn launch() -> Session {
+        Session::launch_seeded(|_| {})
+    }
+
+    pub fn launch_seeded(seed: impl FnOnce(&Path)) -> Session {
         let guard = LAUNCHES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let data = TempDir::new("browse-data");
         let home = TempDir::new("browse-home");
+        seed(data.path());
         let child = support::command(data.path())
             .env("HOME", home.path())
             .stdin(Stdio::null())
@@ -117,8 +122,16 @@ impl Session {
     }
 
     pub fn call(&self, id: &str, args: Value) -> Result<Value, Value> {
+        self.call_as(&json!({ "client": "cli", "human": true }), id, args)
+    }
+
+    pub fn agent(&self, id: &str, args: Value) -> Result<Value, Value> {
+        self.call_as(&json!({ "client": "cli", "human": false, "agent": "helper" }), id, args)
+    }
+
+    fn call_as(&self, hello: &Value, id: &str, args: Value) -> Result<Value, Value> {
         let endpoint = self.endpoint().expect("the browser is running");
-        let mut connection = Connection::open(&endpoint, &json!({ "client": "cli", "human": true })).expect("connect as the user");
+        let mut connection = Connection::open(&endpoint, hello).expect("connect to the browser");
         let reply =
             connection.request(RUN, json!({ "id": id, "args": args })).unwrap_or_else(|error| panic!("{id} failed to send: {error}"));
         match (reply.get("ok"), reply.get("error")) {

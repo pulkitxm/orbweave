@@ -6,6 +6,7 @@ mod support;
 use std::time::Duration;
 
 use browse::{Pages, Session, eventually, ids, user_tabs};
+use orbweave_core::{AgentAccess, ArchivedTab, Section, State, Tab};
 use orbweave::catalogue::{Catalogue, Slice};
 use serde_json::json;
 
@@ -184,6 +185,17 @@ fn favorites_folders_groups_splits_and_peek() {
     let separated = session.ok("split.close", json!({ "split": split_id }));
     assert_eq!(separated["tabs"].as_array().map(Vec::len), Some(2), "{separated}");
 
+    session.ok("tab.goto", json!({ "index": 1 }));
+    let paired = session.ok("split.add", json!({}));
+    assert_eq!(paired["tabs"].as_array().map(Vec::len), Some(2), "the shortcut form pairs the current tab with a new one: {paired}");
+    let paired_id = paired["split"].as_str().expect("split id").to_owned();
+    let widened = session.ok("split.add", json!({}));
+    assert_eq!(widened["split"], json!(paired_id), "{widened}");
+    assert_eq!(widened["tabs"].as_array().map(Vec::len), Some(3), "{widened}");
+    let narrowed = session.ok("split.remove", json!({}));
+    assert_eq!(narrowed["tabs"].as_array().map(Vec::len), Some(2), "the focused pane leaves: {narrowed}");
+    session.ok("split.close", json!({ "split": paired_id }));
+
     let peeked = session.ok("peek", json!({ "url": pages.url("/page/peeked") }));
     assert_eq!(peeked["mode"], json!("panel"));
     let peek_tab = peeked["tab"].as_str().expect("peek tab").to_owned();
@@ -301,4 +313,63 @@ fn sleep_dialogs_downloads_windows_and_pages() {
     let library = session.ok("library.show", json!({}));
     let history = session.ok("history.show", json!({}));
     assert_eq!(library["tab"], history["tab"], "the library opens once");
+}
+
+fn seed_vault(data: &std::path::Path, secret_url: &str) {
+    let mut state = State::default();
+    let vault = state.add_space("Vault", "v");
+    state.space_mut(&vault).expect("vault").policy.agent_access = Some(AgentAccess::Off);
+    let tab = Tab { id: "t1".into(), title: "secret".into(), ..Tab::new(secret_url) };
+    state.open_tab(&vault, tab, Section::Today, None, None).expect("vault tab");
+    state.create_folder(&vault, "Private", Section::Pinned, None).expect("vault folder");
+    state.archive.push(ArchivedTab {
+        id: "a1".into(),
+        url: secret_url.to_owned(),
+        title: "secret archived".into(),
+        space_id: vault,
+        archived_ms: orbweave_sys::now_ms(),
+        favicon: None,
+    });
+    orbweave_core::store::Store::new(data).save_state(&state).expect("seed the state");
+}
+
+fn denied(result: Result<serde_json::Value, serde_json::Value>) -> serde_json::Value {
+    match result {
+        Ok(value) => panic!("an agent got into the Vault: {value}"),
+        Err(error) => {
+            assert_eq!(error["code"], json!("denied_by_policy"), "{error}");
+            error
+        }
+    }
+}
+
+#[test]
+fn agents_stay_out_of_spaces_they_cannot_use() {
+    let pages = Pages::start();
+    let secret = pages.url("/page/secret");
+    let session = Session::launch_seeded(|data| seed_vault(data, &secret));
+    let user = session.open(&pages.url("/page/shared"));
+    let listed = user_tabs(&session);
+    assert!(listed.iter().any(|t| t["tab"] == json!("t1")), "the user sees the Vault tab: {listed:?}");
+    let home = listed.iter().find(|t| t["tab"] == json!(user)).and_then(|t| t["space"].as_str()).expect("home Space").to_owned();
+
+    assert!(ids(&session.ok("archive.search", json!({ "query": "secret" })), "entries", "entry").contains(&"a1".to_owned()));
+    let hidden = session.agent("archive.search", json!({ "query": "secret" })).expect("archive search");
+    assert!(ids(&hidden, "entries", "entry").is_empty(), "the agent read the Vault archive: {hidden}");
+    denied(session.agent("archive.restore", json!({ "entry": "a1" })));
+    denied(session.agent("tab.move", json!({ "tab": "t1", "space": home })));
+    denied(session.agent("tab.duplicate", json!({ "tab": "t1" })));
+    denied(session.agent("folder.rename", json!({ "folder": "f1", "name": "Open" })));
+    denied(session.agent("split.create", json!({ "tabs": [user, "t1"] })));
+    let copy = session.agent("tab.duplicate", json!({ "tab": user })).expect("duplicate a tab of a Space the agent may use");
+    let copy_id = copy["tab"].as_str().expect("copy id").to_owned();
+    assert!(!user_tabs(&session).iter().any(|t| t["tab"] == json!(copy_id)), "an agent copy stays out of the user's sidebar");
+
+    let found = eventually("the agent copy to load", || {
+        session.agent("find.in.page", json!({ "tab": copy_id, "text": "orb" })).ok().filter(|found| found["matches"] == json!(3))
+    });
+    assert_eq!(found["current"], json!(1));
+    assert_eq!(session.agent("find.next", json!({ "tab": copy_id })).expect("find next")["current"], json!(2));
+    assert_eq!(session.fails("find.next", json!({ "tab": copy_id }))["code"], json!("not_found"), "the user has no search open there");
+    assert_eq!(session.agent("find.close", json!({ "tab": copy_id })).expect("find close")["closed"], json!(true));
 }
