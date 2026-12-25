@@ -12,7 +12,8 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED, COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
     COREWEBVIEW2_SCRIPT_DIALOG_KIND, COREWEBVIEW2_SCRIPT_DIALOG_KIND_ALERT, COREWEBVIEW2_SCRIPT_DIALOG_KIND_BEFOREUNLOAD,
     COREWEBVIEW2_SCRIPT_DIALOG_KIND_CONFIRM, COREWEBVIEW2_WEB_ERROR_STATUS, COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED,
-    COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED, COREWEBVIEW2_WEB_ERROR_STATUS_VALID_AUTHENTICATION_CREDENTIALS_REQUIRED,
+    COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED, COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN,
+    COREWEBVIEW2_WEB_ERROR_STATUS_VALID_AUTHENTICATION_CREDENTIALS_REQUIRED,
     COREWEBVIEW2_WEB_ERROR_STATUS_VALID_PROXY_AUTHENTICATION_REQUIRED, ICoreWebView2, ICoreWebView2_2, ICoreWebView2_4, ICoreWebView2_8,
     ICoreWebView2Controller, ICoreWebView2NavigationCompletedEventArgs, ICoreWebView2NavigationCompletedEventArgs2,
     ICoreWebView2NavigationStartingEventArgs, ICoreWebView2PermissionRequestedEventArgs, ICoreWebView2ScriptDialogOpeningEventArgs,
@@ -121,8 +122,15 @@ fn completed(id: WebViewId, webview: &ICoreWebView2, args: &ICoreWebView2Navigat
     let current = source(webview);
     progress(id, PROGRESS_DONE);
     page_process::refresh(id, webview);
-    if success.as_bool() {
-        page_auth::navigation_settled(id, true, 0);
+    let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
+    unsafe { args.WebErrorStatus(&mut status)? };
+    let mut http = 0;
+    if let Ok(args) = args.cast::<ICoreWebView2NavigationCompletedEventArgs2>() {
+        let _ = unsafe { args.HttpStatusCode(&mut http) };
+    }
+    page_auth::navigation_settled(id, success.as_bool(), http);
+    let error_page = status == COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN && http >= 400;
+    if success.as_bool() || error_page {
         let url = if current.is_empty() { requested.unwrap_or_default() } else { current.clone() };
         if current.is_empty() && !url.is_empty() {
             runtime::emit(Event::UrlChanged { webview: id, url: url.clone() });
@@ -133,13 +141,6 @@ fn completed(id: WebViewId, webview: &ICoreWebView2, args: &ICoreWebView2Navigat
         });
         return Ok(());
     }
-    let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
-    unsafe { args.WebErrorStatus(&mut status)? };
-    let mut http = 0;
-    if let Ok(args) = args.cast::<ICoreWebView2NavigationCompletedEventArgs2>() {
-        let _ = unsafe { args.HttpStatusCode(&mut http) };
-    }
-    page_auth::navigation_settled(id, false, http);
     let error = web_error_name(status).to_string();
     let stayed = requested.as_deref().is_some_and(|requested| requested != current);
     let aborted_response = status == COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED && ((200..300).contains(&http) || stayed);

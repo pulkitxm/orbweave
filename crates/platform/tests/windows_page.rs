@@ -215,6 +215,9 @@ mod scenario {
             Event::Ready => setup(app),
             Event::LoadFinished { webview, .. } | Event::LoadFailed { webview, .. } => {
                 println!("event: {event:?}");
+                if matches!(event, Event::LoadFailed { .. }) {
+                    fail("a page the server answered counts as a failed load");
+                }
                 with_state(|state| *state.settled.entry(webview).or_default() += 1);
             }
             Event::Page(PageEvent::HttpAuth(challenge)) => {
@@ -386,6 +389,13 @@ mod scenario {
     }
 
     fn queue_file_steps() {
+        step("an address the server does not know loads", |app| {
+            let url = server_url("/missing");
+            navigate(app, "the missing page", move |app, page| app.load_url(page, &url));
+        });
+        step("the server's own error page is shown", |app| {
+            expect_eval(app, World::Page, "return document.title;", "Missing", "the error page");
+        });
         step("back to the plain page", |app| {
             let url = server_url("/page");
             navigate(app, "the plain page", move |app, page| app.load_url(page, &url));
@@ -395,7 +405,7 @@ mod scenario {
                 page(),
                 Box::new(|app, result| {
                     let bytes = result.unwrap_or_else(|error| fail(&format!("web archive: {error}")));
-                    let text = String::from_utf8_lossy(&bytes);
+                    let text = String::from_utf8_lossy(&bytes).replace("=\r\n", "");
                     check(text.contains("Content-Type: multipart/related"), "MHTML header");
                     check(text.contains("Hello orbweave"), "MHTML body");
                     next(app);
