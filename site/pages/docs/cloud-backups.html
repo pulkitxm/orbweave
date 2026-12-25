@@ -78,7 +78,7 @@ $ orbweave backup schedule set "0 3 * * *" --target icloud</code></pre>
 </ul>
 
 <h3>Optional settings sync</h3>
-<p>With <code>sync_settings</code> turned on, machines that share a target also share settings and Space layout, such as pinned tabs, folders, themes and search engines. Each machine writes its changes to its own <code>sync/&lt;device-id&gt;.json</code> journal, reads everyone else's, and merges them per setting: the newest change wins, using a clock that tolerates small differences between machines. Deletes are recorded so they are not undone by an older copy.</p>
+<p>Settings sync is planned and not available yet. With <code>sync_settings</code> turned on, machines that share a target also share settings and Space layout, such as pinned tabs, folders, themes and search engines. Each machine writes its changes to its own <code>sync/&lt;device-id&gt;.json</code> journal, reads everyone else's, and merges them per setting: the newest change wins, using a clock that tolerates small differences between machines. Deletes are recorded so they are not undone by an older copy.</p>
 <p>Settings sync never carries cookies, website data, history or open tabs. Copying live logins between machines is risky and often rejected by sites, so sessions move between machines only through an explicit restore.</p>
 
 <h2>Security of cloud targets</h2>

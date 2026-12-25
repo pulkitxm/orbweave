@@ -226,12 +226,16 @@ pub fn matches_text(pattern: &str, text: &str) -> bool {
     if pattern.contains('*') || pattern.contains('?') { glob_match(pattern, text) } else { text.contains(pattern) }
 }
 
+pub fn folder_setting(value: Option<&str>) -> Option<PathBuf> {
+    value.map(str::trim).filter(|dir| !dir.is_empty()).map(crate::commands::browse::navigation::expand_home)
+}
+
 pub fn downloads_root(browser: &Browser) -> PathBuf {
     if let Some(dir) = std::env::var_os(DOWNLOADS_ENV).filter(|dir| !dir.is_empty()) {
         return PathBuf::from(dir);
     }
-    if let Some(dir) = &browser.settings.env.downloads_dir {
-        return PathBuf::from(dir);
+    if let Some(dir) = folder_setting(browser.settings.env.downloads_dir.as_deref()) {
+        return dir;
     }
     orbweave_sys::paths::home_dir().join("Downloads")
 }
@@ -266,6 +270,13 @@ pub fn inside(root: &Path, requested: &str) -> Result<PathBuf, CommandError> {
 pub fn output_path(browser: &Browser, caller: &Caller, requested: Option<&str>, default_name: &str) -> Result<PathBuf, CommandError> {
     let root = caller_folder(browser, caller);
     inside(&root, requested.unwrap_or(default_name))
+}
+
+pub fn recording_path(browser: &Browser, caller: &Caller, requested: Option<&str>, default_name: &str) -> Result<PathBuf, CommandError> {
+    match folder_setting(browser.settings.env.recordings_dir.as_deref()) {
+        Some(dir) => inside(&dir.join(safe_name(caller.agent_id().unwrap_or("user"))), requested.unwrap_or(default_name)),
+        None => output_path(browser, caller, requested, default_name),
+    }
 }
 
 pub fn stamp() -> String {

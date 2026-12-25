@@ -211,6 +211,7 @@ impl App {
                 let _ = webview.SetIsMuted(true);
             }
         }
+        super::color_mode::apply(&live.webview);
         entry.live = Some(live.clone());
         apply_bounds(entry);
         apply_visibility(entry);
@@ -328,6 +329,10 @@ impl App {
                 let _ = unsafe { live.controller.NotifyParentWindowPositionChanged() };
             }
         }
+    }
+
+    pub(crate) fn live_webviews(&self) -> impl Iterator<Item = &ICoreWebView2> {
+        self.webviews.values().filter_map(|entry| entry.live.as_ref()).map(|live| &live.webview)
     }
 
     pub(crate) fn apply_theme(&mut self, dark: bool) {

@@ -54,6 +54,8 @@ impl App {
         false
     }
 
+    pub fn set_color_mode(&mut self, _dark: Option<bool>) {}
+
     pub fn set_menu(&mut self, menus: Vec<Menu>) {
         drop(menus);
     }

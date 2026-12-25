@@ -125,7 +125,7 @@
 
   test('settings fields are addressable by key', () => {
     eq(S.field('appearance.sidebar_width').type, 'number');
-    eq(S.field('appearance.mode'), null);
+    eq(S.field('appearance.mode').type, 'select');
     eq(S.field('nope'), null);
     eq(S.get({ a: { b: { c: 3 } } }, 'a.b.c'), 3);
     eq(S.get({}, 'a.b'), undefined);

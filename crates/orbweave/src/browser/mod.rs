@@ -185,6 +185,7 @@ impl Browser {
             windows::open_main(self, app);
             let urls = std::mem::take(&mut self.options.urls);
             self.open_urls(app, urls, Surface::Handoff);
+            browse::lifecycle::wake_restored(self, app);
         }
         surfaces::on_start(self, app);
     }
@@ -199,6 +200,7 @@ impl Browser {
         }
         self.quitting = true;
         surfaces::on_quit(self, app);
+        browse::on_quit(self);
         browse::lifecycle::save_sessions(self, app);
         persist::flush(self);
         app.quit();

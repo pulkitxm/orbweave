@@ -85,6 +85,7 @@ pub fn commands() -> Vec<Command> {
 }
 
 pub fn on_start(browser: &mut Browser, app: &mut App) {
+    settings::apply_color_mode(browser, app);
     if crate::bench::enabled() {
         return;
     }

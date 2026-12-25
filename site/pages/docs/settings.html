@@ -1,0 +1,164 @@
+title: Settings
+description: Every orbweave setting with its default, the values it takes, where it works, and how to change it by hand, from the command line or through an agent.
+---
+<p>Every setting has a control in the settings page and a name you can use on the command line. Open the page with <code>orbweave settings show</code>, or type part of a setting's name in the command bar to go straight to it. The search field at the top of the page finds settings in every section.</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave settings get tabs
+$ orbweave settings set tabs.sleep_after_minutes 30
+$ orbweave settings reset tabs.sleep_after_minutes
+$ orbweave settings show --setting appearance.mode</code></pre>
+<p>Changes take effect at once unless the setting says otherwise. Resetting a section or everything keeps your saved logins, addresses, cards and Boosts. Agents can read settings, and can change them after you approve. Passwords, card numbers and tokens are never stored in settings.</p>
+<p>Only you can change these settings and sections: <code>agents</code>, <code>backup</code>, <code>boosts</code>, <code>env</code>, <code>general.default_search</code>, <code>general.downloads_dir</code>, <code>general.shortcuts</code>, <code>page</code>, <code>search_engines</code>.</p>
+
+<h2>General</h2>
+<table>
+<thead><tr><th>Setting</th><th>Key</th><th>Default</th><th>Values</th></tr></thead>
+<tbody>
+<tr><td><strong>Search engine</strong><br>Used by the command bar for plain text.</td><td><code>general.default_search</code></td><td><code>ddg</code></td><td>Keyword of a search engine</td></tr>
+<tr><td><strong>Restore tabs on launch</strong><br>When off, tabs under Today move to the archive at launch. Pinned tabs always stay.</td><td><code>general.restore_session</code></td><td>On</td><td><code>true</code> or <code>false</code></td></tr>
+<tr><td><strong>Open links from pinned tabs in peek</strong><br>Links to other sites open over the pinned tab.</td><td><code>general.auto_peek</code></td><td>On</td><td><code>true</code> or <code>false</code></td></tr>
+<tr><td><strong>Use the system right-click menu</strong><br>Show the web engine menu instead of the orbweave menu. Shift and right-click always shows it.</td><td><code>general.system_context_menu</code></td><td>Off</td><td><code>true</code> or <code>false</code></td></tr>
+<tr><td><strong>New tab page</strong><br>Address a new window opens. Leave empty for the start page.</td><td><code>general.new_tab_url</code></td><td>Empty</td><td>Text</td></tr>
+<tr><td><strong>Ask where to save downloads</strong><br>Choose a folder for every file. Not available yet.</td><td><code>general.ask_where_to_save</code></td><td>Off</td><td><code>true</code> or <code>false</code></td></tr>
+<tr><td><strong>Downloads folder</strong><br>Where your downloads and saved pages go. On Windows only saved pages go there.</td><td><code>general.downloads_dir</code></td><td>Not set</td><td>Text</td></tr>
+<tr><td><strong>Check spelling as you type</strong><br>Underline misspelled words in text fields. macOS and Linux only.</td><td><code>general.spell_check</code></td><td>On</td><td><code>true</code> or <code>false</code></td></tr>
+<tr><td><strong>User agent</strong><br>How the browser names itself to sites. Applies to tabs opened or woken after the change.</td><td><code>general.user_agent</code></td><td>Not set</td><td>Text</td></tr>
+</tbody>
+</table>
+
+<h2>Search engines</h2>
+<table>
+<thead><tr><th>Setting</th><th>Key</th><th>Default</th><th>Values</th></tr></thead>
+<tbody>
+<tr><td><strong>Search engines</strong><br>Type a keyword and a space in the command bar to search with that engine.</td><td><code>search_engines</code></td><td>DuckDuckGo, Google, Bing, Kagi, Brave, Perplexity, Wikipedia, GitHub, YouTube</td><td>List, as JSON</td></tr>
+</tbody>
+</table>
+
+<h2>Appearance</h2>
+<table>
+<thead><tr><th>Setting</th><th>Key</th><th>Default</th><th>Values</th></tr></thead>
+<tbody>
+<tr><td><strong>Light or dark</strong><br>Colors of orbweave and of sites that support both.</td><td><code>appearance.mode</code></td><td><code>system</code></td><td><code>system</code>, <code>light</code>, <code>dark</code></td></tr>
+<tr><td><strong>Sidebar position</strong><br>The side of the window that holds your tabs.</td><td><code>appearance.sidebar_side</code></td><td><code>left</code></td><td><code>left</code>, <code>right</code></td></tr>
+<tr><td><strong>Sidebar width</strong><br>You can also drag the edge of the sidebar.</td><td><code>appearance.sidebar_width</code></td><td>260 px</td><td>200 to 400</td></tr>
+<tr><td><strong>Hide sidebar</strong><br>Show it again with the sidebar shortcut.</td><td><code>appearance.sidebar_hidden</code></td><td>Off</td><td><code>true</code> or <code>false</code></td></tr>
+<tr><td><strong>Show address in sidebar</strong><br>The address of the current tab, above your tabs.</td><td><code>appearance.show_url_bar</code></td><td>On</td><td><code>true</code> or <code>false</code></td></tr>
+<tr><td><strong>Animations</strong><br>Reduced keeps fades and drops movement; off removes every animation.</td><td><code>appearance.motion</code></td><td><code>system</code></td><td><code>system</code>, <code>full</code>, <code>reduced</code>, <code>off</code></td></tr>
+</tbody>
+</table>
+
+<h2>Tabs</h2>
+<table>
+<thead><tr><th>Setting</th><th>Key</th><th>Default</th><th>Values</th></tr></thead>
+<tbody>
+<tr><td><strong>Put inactive tabs to sleep</strong><br>A sleeping tab frees its memory and loads again when you open it.</td><td><code>tabs.sleep_enabled</code></td><td>On</td><td><code>true</code> or <code>false</code></td></tr>
+<tr><td><strong>Sleep after</strong><br>How long a tab stays hidden before it sleeps.</td><td><code>tabs.sleep_after_minutes</code></td><td>15 min</td><td>1 to 720</td></tr>
+<tr><td><strong>Most awake tabs</strong><br>Above this, the tab hidden longest sleeps first.</td><td><code>tabs.max_awake_tabs</code></td><td>10</td><td>1 to 100</td></tr>
+<tr><td><strong>Keep tabs playing audio awake</strong><br>Music and calls keep playing in hidden tabs.</td><td><code>tabs.never_sleep_audible</code></td><td>On</td><td><code>true</code> or <code>false</code></td></tr>
+<tr><td><strong>Keep pinned tabs awake</strong><br>Pinned tabs stay loaded and use more memory.</td><td><code>tabs.never_sleep_pinned</code></td><td>Off</td><td><code>true</code> or <code>false</code></td></tr>
+<tr><td><strong>Archive idle Today tabs</strong><br>Tabs under Today that you stopped using leave the sidebar. Find them again in the Library.</td><td><code>tabs.archive_enabled</code></td><td>On</td><td><code>true</code> or <code>false</code></td></tr>
+<tr><td><strong>Archive after</strong><br>How long a Today tab stays unused before it is archived.</td><td><code>tabs.archive_after_hours</code></td><td>12</td><td><code>12</code>, <code>24</code>, <code>168</code>, <code>720</code></td></tr>
+<tr><td><strong>Keep archive for</strong><br>Older archived tabs are deleted.</td><td><code>tabs.archive_keep_days</code></td><td>30 days</td><td>1 to 365</td></tr>
+<tr><td><strong>Load restored tabs when opened</strong><br>When off, tabs of the current Space load at launch, up to the most awake tabs.</td><td><code>tabs.lazy_restore</code></td><td>On</td><td><code>true</code> or <code>false</code></td></tr>
+</tbody>
+</table>
+
+<h2>Privacy</h2>
+<table>
+<thead><tr><th>Setting</th><th>Key</th><th>Default</th><th>Values</th></tr></thead>
+<tbody>
+<tr><td><strong>Upgrade to HTTPS</strong><br>Use HTTPS on sites known to support it. Applies to tabs opened or woken after the change. macOS only.</td><td><code>privacy.https_upgrade</code></td><td>On</td><td><code>true</code> or <code>false</code></td></tr>
+<tr><td><strong>Block trackers and ads</strong><br>Shields: use the filter lists below on every tab. macOS and Linux only.</td><td><code>privacy.block_trackers</code></td><td>On</td><td><code>true</code> or <code>false</code></td></tr>
+<tr><td><strong>Hide ad placeholders</strong><br>Hide the empty boxes left where ads were blocked. macOS and Linux only.</td><td><code>privacy.cosmetic_filtering</code></td><td>On</td><td><code>true</code> or <code>false</code></td></tr>
+<tr><td><strong>Filter lists</strong><br>Lists of ads and trackers that Shields blocks. macOS and Linux only.</td><td><code>privacy.filter_lists</code></td><td>easylist, easyprivacy</td><td>List, as JSON</td></tr>
+<tr><td><strong>Update filter lists every</strong><br>Lists older than this are downloaded again. macOS and Linux only.</td><td><code>privacy.filter_update_hours</code></td><td>24 hours</td><td>1 to 720</td></tr>
+<tr><td><strong>Sites without Shields</strong><br>Ads and trackers are allowed on these sites. macOS and Linux only.</td><td><code>privacy.shields_off</code></td><td>Empty</td><td>List, as JSON</td></tr>
+<tr><td><strong>Remove tracking from links</strong><br>Strip click IDs such as utm_ and fbclid, and skip known tracking redirects. macOS and Linux only.</td><td><code>privacy.clean_links</code></td><td>On</td><td><code>true</code> or <code>false</code></td></tr>
+<tr><td><strong>Block fingerprinting</strong><br>Give each site slightly different canvas, WebGL and audio readouts so they cannot track you across sites.</td><td><code>privacy.fingerprint_protection</code></td><td>On</td><td><code>true</code> or <code>false</code></td></tr>
+<tr><td><strong>Send Global Privacy Control</strong><br>Tell sites not to sell or share your data.</td><td><code>privacy.global_privacy_control</code></td><td>On</td><td><code>true</code> or <code>false</code></td></tr>
+<tr><td><strong>Trim the referrer</strong><br>Tell other sites which site you came from, never the full address. macOS and Linux only.</td><td><code>privacy.trim_referrer</code></td><td>On</td><td><code>true</code> or <code>false</code></td></tr>
+<tr><td><strong>Block third-party cookies</strong><br>Stop sites embedded in a page from tracking you with cookies. Linux only. Always on in macOS.</td><td><code>privacy.block_third_party_cookies</code></td><td>On</td><td><code>true</code> or <code>false</code></td></tr>
+<tr><td><strong>Warn about dangerous sites</strong><br>Show a warning before a reported phishing or malware site opens. macOS only.</td><td><code>privacy.safe_browsing</code></td><td>On</td><td><code>true</code> or <code>false</code></td></tr>
+<tr><td><strong>Record history</strong><br>Remember the pages you visit so you can search them.</td><td><code>privacy.record_history</code></td><td>On</td><td><code>true</code> or <code>false</code></td></tr>
+<tr><td><strong>Clear history on quit</strong><br>Delete every visit in every Space each time orbweave quits.</td><td><code>privacy.clear_history_on_exit</code></td><td>Off</td><td><code>true</code> or <code>false</code></td></tr>
+</tbody>
+</table>
+
+<h2>Passwords</h2>
+<table>
+<thead><tr><th>Setting</th><th>Key</th><th>Default</th><th>Values</th></tr></thead>
+<tbody>
+<tr><td><strong>Offer to save passwords</strong><br>Ask after you sign in to a site with a login that is not saved.</td><td><code>page.save_passwords</code></td><td>On</td><td><code>true</code> or <code>false</code></td></tr>
+<tr><td><strong>Fill saved passwords</strong><br>Offer your saved logins on sign-in pages.</td><td><code>page.autofill_passwords</code></td><td>On</td><td><code>true</code> or <code>false</code></td></tr>
+<tr><td><strong>Sites that are never saved</strong><br>orbweave does not offer to save a password on these sites.</td><td><code>page.never_save</code></td><td>Empty</td><td>List, as JSON</td></tr>
+<tr><td><strong>Saved logins</strong><br>Show, copy or remove the logins you saved.</td><td><code>page.vault</code></td><td>Empty</td><td>List, as JSON</td></tr>
+</tbody>
+</table>
+
+<h2>Addresses and cards</h2>
+<table>
+<thead><tr><th>Setting</th><th>Key</th><th>Default</th><th>Values</th></tr></thead>
+<tbody>
+<tr><td><strong>Fill saved addresses</strong><br>Offer your addresses in forms that ask for one.</td><td><code>page.autofill_addresses</code></td><td>On</td><td><code>true</code> or <code>false</code></td></tr>
+<tr><td><strong>Fill saved cards</strong><br>Offer your cards on secure payment pages. You always type the security code.</td><td><code>page.autofill_cards</code></td><td>On</td><td><code>true</code> or <code>false</code></td></tr>
+<tr><td><strong>Saved addresses</strong><br>Edit or remove an address, or add one below.</td><td><code>page.profiles</code></td><td>Empty</td><td>List, as JSON</td></tr>
+<tr><td><strong>Saved cards</strong><br>To keep a saved number, leave the card number empty while you edit the card.</td><td><code>page.cards</code></td><td>Empty</td><td>List, as JSON</td></tr>
+</tbody>
+</table>
+
+<h2>Shortcuts</h2>
+<table>
+<thead><tr><th>Setting</th><th>Key</th><th>Default</th><th>Values</th></tr></thead>
+<tbody>
+<tr><td><strong>Keyboard shortcuts</strong><br>Type new keys for a command, or clear them to remove the shortcut.</td><td><code>general.shortcuts</code></td><td>Empty</td><td>List, as JSON</td></tr>
+</tbody>
+</table>
+
+<h2>Boosts</h2>
+<table>
+<thead><tr><th>Setting</th><th>Key</th><th>Default</th><th>Values</th></tr></thead>
+<tbody>
+<tr><td><strong>Boosts</strong><br>A Boost changes how one site looks with your own CSS or JavaScript.</td><td><code>boosts</code></td><td>Empty</td><td>List, as JSON</td></tr>
+</tbody>
+</table>
+
+<h2>Agents</h2>
+<table>
+<thead><tr><th>Setting</th><th>Key</th><th>Default</th><th>Values</th></tr></thead>
+<tbody>
+<tr><td><strong>Allow agents</strong><br>Agents connect through the CLI, MCP or HTTP.</td><td><code>agents.enabled</code></td><td>On</td><td><code>true</code> or <code>false</code></td></tr>
+<tr><td><strong>Default access</strong><br>What agents may do in a Space without its own choice.</td><td><code>agents.default_access</code></td><td><code>full</code></td><td><code>full</code>, <code>read_only</code>, <code>off</code></td></tr>
+<tr><td><strong>Ask before sensitive actions</strong><br>You approve steps such as changing settings, deleting data or reading cookies.</td><td><code>agents.confirm_sensitive</code></td><td>On</td><td><code>true</code> or <code>false</code></td></tr>
+<tr><td><strong>Approval per Space</strong><br>Overrides the choice above in one Space or in every Space.</td><td><code>agents.space_confirm</code></td><td>Empty</td><td>List, as JSON</td></tr>
+<tr><td><strong>Show agent activity</strong><br>Show which agents work and what they do in the sidebar.</td><td><code>agents.show_activity</code></td><td>On</td><td><code>true</code> or <code>false</code></td></tr>
+<tr><td><strong>Run agent tabs in the background</strong><br>When off, agents open tabs in front of you.</td><td><code>agents.background_tabs</code></td><td>On</td><td><code>true</code> or <code>false</code></td></tr>
+<tr><td><strong>HTTP port</strong><br>0 picks a free port. The HTTP server moves to a new port at once.</td><td><code>agents.port</code></td><td>0</td><td>0 to 65535</td></tr>
+<tr><td><strong>Most tabs at once</strong><br>How many tabs one agent call may work in at the same time.</td><td><code>page.max_parallel</code></td><td>16 tabs</td><td>1 to 16</td></tr>
+<tr><td><strong>Let agents run scripts as the page</strong><br>Agent scripts can then read and change the page's own JavaScript.</td><td><code>page.page_world_eval</code></td><td>Off</td><td><code>true</code> or <code>false</code></td></tr>
+<tr><td><strong>Folders agents may upload from</strong><br>When the list is empty, agents may upload any file you can read.</td><td><code>page.upload_roots</code></td><td>Empty</td><td>List, as JSON</td></tr>
+<tr><td><strong>Spaces with readable cookies</strong><br>Agents can read cookie values, which include your logins, in these Spaces.</td><td><code>env.cookie_value_spaces</code></td><td>Empty</td><td>List, as JSON</td></tr>
+<tr><td><strong>Block ads in agent tabs</strong><br>Block ads and trackers for agents even when Shields are off. macOS and Linux only.</td><td><code>env.block_agent_ads</code></td><td>On</td><td><code>true</code> or <code>false</code></td></tr>
+<tr><td><strong>Agent files folder</strong><br>Each agent saves its files in its own folder in here. On Windows, files that a page downloads go to the system Downloads folder.</td><td><code>env.downloads_dir</code></td><td>Not set</td><td>Text</td></tr>
+<tr><td><strong>Recordings folder</strong><br>Where recordings go when an agent does not name a full path.</td><td><code>env.recordings_dir</code></td><td>Not set</td><td>Text</td></tr>
+<tr><td><strong>Hold agent downloads above</strong><br>Larger files wait until you agree to keep them.</td><td><code>env.max_download_mb</code></td><td>500 MB</td><td>1 to 100000</td></tr>
+<tr><td><strong>Commands watchers may run</strong><br>A watcher can start one of these programs by its name when a page changes.</td><td><code>env.watch_commands</code></td><td>Empty</td><td>List, as JSON</td></tr>
+</tbody>
+</table>
+
+<h2>Backups</h2>
+<table>
+<thead><tr><th>Setting</th><th>Key</th><th>Default</th><th>Values</th></tr></thead>
+<tbody>
+<tr><td><strong>Back up automatically</strong><br>Runs in the background while orbweave is open.</td><td><code>backup.auto</code></td><td>Off</td><td><code>true</code> or <code>false</code></td></tr>
+<tr><td><strong>Every</strong><br>Time between two automatic backups.</td><td><code>backup.interval_hours</code></td><td>24 hours</td><td>1 to 720</td></tr>
+<tr><td><strong>Destination</strong><br>Where backups are written.</td><td><code>backup.target</code></td><td><code>local</code></td><td>Destination, as JSON</td></tr>
+<tr><td><strong>Keep</strong><br>Older backups are deleted after each new one.</td><td><code>backup.keep</code></td><td>10 backups</td><td>1 to 100</td></tr>
+<tr><td><strong>Include logins and cookies</strong><br>Restoring then keeps you signed in. These backups are always encrypted.</td><td><code>backup.include_sessions</code></td><td>On</td><td><code>true</code> or <code>false</code></td></tr>
+<tr><td><strong>Include history</strong><br>Back up the pages you visited.</td><td><code>backup.include_history</code></td><td>On</td><td><code>true</code> or <code>false</code></td></tr>
+<tr><td><strong>Encrypt backups</strong><br>Backups that hold logins, and backups on GitHub, are encrypted even when this is off.</td><td><code>backup.encrypt</code></td><td>On</td><td><code>true</code> or <code>false</code></td></tr>
+<tr><td><strong>Sync settings</strong><br>Share settings between machines that use the same destination. Not available yet.</td><td><code>backup.sync_settings</code></td><td>Off</td><td><code>true</code> or <code>false</code></td></tr>
+<tr><td><strong>Last backup</strong><br>When a backup last finished.</td><td><code>backup.last_backup_ms</code></td><td>Not set</td><td>Written by orbweave</td></tr>
+</tbody>
+</table>
+
+<h2>Kept by orbweave</h2>
+<p>The backup commands manage <code>backup.schedules</code> and <code>backup.targets</code>. See <a href="/docs/backups/">Backups</a>.</p>

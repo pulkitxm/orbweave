@@ -2,6 +2,7 @@ mod app;
 mod browse;
 mod capture;
 mod cdp;
+mod color_mode;
 mod cookies;
 mod data;
 mod dispatch;

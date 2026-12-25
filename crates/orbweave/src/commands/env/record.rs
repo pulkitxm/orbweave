@@ -297,11 +297,11 @@ fn start_tabs(browser: &mut Browser, app: &mut App, caller: &Caller, format: Vid
             let path = with_container(path, extension);
             if index == 0 { path } else { suffixed(&path, tab) }
         });
-        let path = match util::output_path(browser, caller, requested.as_deref(), &format!("recording-{}-{tab}.{extension}", util::stamp()))
-        {
-            Ok(path) => path,
-            Err(error) => return responder.fail(error),
-        };
+        let path =
+            match util::recording_path(browser, caller, requested.as_deref(), &format!("recording-{}-{tab}.{extension}", util::stamp())) {
+                Ok(path) => path,
+                Err(error) => return responder.fail(error),
+            };
         let size = args
             .get("size")
             .and_then(|size| Some((clamp_side(size.get("width")?.as_u64()?), size.get("height").and_then(Value::as_u64).map(clamp_side))));

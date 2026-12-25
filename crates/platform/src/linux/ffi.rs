@@ -154,6 +154,8 @@ api! {
     fn g_object_unref(object: Ptr);
     fn g_object_new_with_properties(object_type: GType, count: c_uint, names: *const *const c_char, values: *const GValue) -> Ptr;
     fn g_object_get_property(object: Ptr, name: *const c_char, value: *mut GValue);
+    fn g_object_set_property(object: Ptr, name: *const c_char, value: *const GValue);
+    fn g_value_set_string(value: *mut GValue, text: *const c_char);
     fn g_object_class_find_property(class: Ptr, name: *const c_char) -> *mut GParamSpec;
     fn g_value_init(value: *mut GValue, kind: GType) -> *mut GValue;
     fn g_value_unset(value: *mut GValue);
@@ -161,6 +163,7 @@ api! {
     fn g_value_set_boolean(value: *mut GValue, flag: c_int);
     fn g_value_get_boolean(value: *const GValue) -> c_int;
     fn g_value_get_enum(value: *const GValue) -> c_int;
+    fn g_value_set_enum(value: *mut GValue, number: c_int);
     fn g_value_get_string(value: *const GValue) -> *const c_char;
     fn g_signal_connect_data(instance: Ptr, signal: *const c_char, handler: Ptr, data: Ptr, destroy: Ptr, flags: c_int) -> c_ulong;
     fn g_signal_handler_disconnect(instance: Ptr, handler: c_ulong);
@@ -287,6 +290,7 @@ api! {
     fn gtk_custom_layout_new(request_mode: Ptr, measure: MeasureFunc, allocate: AllocateFunc) -> Ptr;
     fn gtk_native_get_surface(native: Ptr) -> Ptr;
     fn gtk_settings_get_default() -> Ptr;
+    fn gtk_settings_reset_property(settings: Ptr, name: *const c_char);
     fn gtk_shortcut_controller_new() -> Ptr;
     fn gtk_shortcut_controller_add_shortcut(controller: Ptr, shortcut: Ptr);
     fn gtk_shortcut_controller_set_scope(controller: Ptr, scope: c_int);

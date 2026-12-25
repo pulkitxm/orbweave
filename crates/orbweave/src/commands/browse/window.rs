@@ -292,11 +292,15 @@ fn palette_open() -> Command {
 fn settings_show() -> Command {
     let spec = orbweave_registry::CommandSpec {
         positionals: &["section"],
-        params: vec![Field::optional("section", "Settings section to open", Shape::one_of(SETTINGS_SECTIONS))],
+        params: vec![
+            Field::optional("section", "Settings section to open", Shape::one_of(SETTINGS_SECTIONS)),
+            Field::optional("setting", "Dotted name of one setting to show, such as tabs.max_awake_tabs", Shape::string()),
+        ],
         output: super::util::tab_shape(),
         examples: &[
             ex!("Open settings", "{}", "settings show"),
             ex!("Open the search settings", r#"{"section":"search"}"#, "settings show search"),
+            ex!("Open one setting", r#"{"setting":"appearance.mode"}"#, "settings show --setting appearance.mode"),
         ],
         ..spec(
             "settings.show",
@@ -309,8 +313,14 @@ fn settings_show() -> Command {
         )
     };
     Command::new(spec, |ctx, args, responder| {
-        let section = text(&args, "section").map(str::to_owned);
-        show_page(ctx, responder, "settings", section.as_deref());
+        let setting = text(&args, "setting");
+        if let Some(key) = setting
+            && let Err(failure) = crate::commands::data::settings::read(&ctx.browser.settings, key)
+        {
+            return responder.send(Err(failure));
+        }
+        let place = setting.or_else(|| text(&args, "section")).map(str::to_owned);
+        show_page(ctx, responder, "settings", place.as_deref());
     })
     .with_text(super::util::tab_text)
 }
@@ -410,19 +420,13 @@ pub fn popup(browser: &mut Browser, app: &mut App, opener: WebViewId, url: &str,
 mod tests {
     use super::*;
 
-    fn section_ids(asset: &str, marker: &str) -> Vec<String> {
-        let (_, body) = orbweave_ui::asset(asset).expect("settings asset");
-        let text = std::str::from_utf8(body).expect("utf-8");
-        text.match_indices(marker).filter_map(|(at, _)| text[at + marker.len()..].split('\'').next().map(str::to_owned)).collect()
-    }
-
     #[test]
     fn every_settings_page_section_can_be_opened_by_name() {
-        let mut pages = section_ids("settings-model.js", "\n      id: '");
-        pages.extend(section_ids("settings.js", "\n    { id: '"));
+        let sections: Vec<Value> = serde_json::from_str(orbweave_ui::settings_fields()).expect("settings fields");
+        let pages: Vec<&str> = sections.iter().filter_map(|section| section["id"].as_str()).collect();
         assert!(pages.len() >= SETTINGS_SECTIONS.len(), "{pages:?}");
         for section in &pages {
-            assert!(SETTINGS_SECTIONS.contains(&section.as_str()), "settings show cannot open {section}");
+            assert!(SETTINGS_SECTIONS.contains(section), "settings show cannot open {section}");
         }
         for section in SETTINGS_SECTIONS {
             assert!(pages.iter().any(|page| page == section), "{section} is not a settings page section");

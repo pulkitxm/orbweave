@@ -48,10 +48,11 @@
       timers,
       replies,
       windowEvents,
-      settings: (next) => {
-        onState({ state: { settings: { page: next } } });
+      state: (next) => {
+        onState({ state: next });
         drainMicrotasks();
       },
+      settings: (next) => page.state({ settings: { page: next } }),
       section: () => doc.getElementById(sectionId),
       find: (label) => page.section().all((node) => node.attributes['aria-label'] === label)[0],
       by: (name) => page.section().all((node) => node.className.split(' ').includes(name)),

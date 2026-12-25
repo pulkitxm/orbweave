@@ -180,7 +180,7 @@
       page.click('Remove bank.test');
       eq(page.sent('settings.set'), [{ key: 'page.never_save', value: ['https://shop.test'] }]);
       page.settings({ vault: [], never_save: [] });
-      eq(globalThis.OrbSettingsPage.view.passwords.neverPart.hidden, true);
+      eq(page.find('Remove shop.test'), undefined);
     });
   });
 

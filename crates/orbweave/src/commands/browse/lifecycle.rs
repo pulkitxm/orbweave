@@ -90,6 +90,34 @@ pub fn load_sessions(browser: &mut Browser) {
     }
 }
 
+pub fn archive_unrestored(browser: &mut Browser, app: &mut orbweave_platform::App) {
+    if browser.settings.general.restore_session {
+        return;
+    }
+    let spaces: Vec<String> = browser.state.spaces.iter().map(|space| space.id.clone()).collect();
+    for space in spaces {
+        for tab in browser.state.clear_today(&space, orbweave_sys::now_ms()) {
+            browser.forget_archived(app, &tab);
+        }
+    }
+    browser.changed();
+}
+
+pub fn restore_order(space: &orbweave_core::Space, limit: usize) -> Vec<String> {
+    let mut tabs: Vec<_> = space.tabs().into_iter().filter(|tab| tab.is_user_tab()).collect();
+    tabs.sort_by_key(|tab| std::cmp::Reverse(tab.last_active_ms));
+    tabs.into_iter().take(limit).map(|tab| tab.id.clone()).collect()
+}
+
+pub fn wake_restored(browser: &mut Browser, app: &mut orbweave_platform::App) {
+    if browser.settings.tabs.lazy_restore {
+        return;
+    }
+    for tab in restore_order(browser.state.active(), browser.settings.tabs.max_awake_tabs as usize) {
+        wake_hidden(browser, app, &tab);
+    }
+}
+
 pub fn take_session(browser: &mut Browser, tab: &str) -> Option<Vec<u8>> {
     let (url, bytes) = browser.browse.lifecycle.sessions.remove(tab)?;
     (url == browser.tab_url(tab)).then_some(bytes)

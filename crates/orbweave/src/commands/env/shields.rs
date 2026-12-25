@@ -244,6 +244,19 @@ pub fn on_start(browser: &mut Browser, app: &mut App) {
     load(browser, app, refresh);
 }
 
+pub fn check_hourly(browser: &mut Browser) {
+    browser.timers.after(
+        Duration::from_secs(3600),
+        Box::new(|browser, app| {
+            let privacy = &browser.settings.privacy;
+            if privacy.block_trackers && stale(&folder(browser), &privacy.filter_lists, privacy.filter_update_hours) {
+                update(browser, app);
+            }
+            check_hourly(browser);
+        }),
+    );
+}
+
 fn load(browser: &mut Browser, _app: &mut App, then_update: bool) {
     let dir = folder(browser);
     let lists = browser.settings.privacy.filter_lists.clone();
@@ -273,6 +286,9 @@ fn install(browser: &mut Browser, app: &mut App, prepared: Prepared, then_update
     let mut all = prepared.network;
     all.extend(prepared.cosmetic);
     if all.is_empty() {
+        browser.env.shields.ids.clear();
+        browser.env.shields.cosmetic_ids.clear();
+        refresh_all(browser, app);
         if then_update {
             update(browser, app);
         }

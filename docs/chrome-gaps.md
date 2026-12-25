@@ -37,7 +37,7 @@ This list compares orbweave with the features people use in Chrome. Every gap is
 | Reading list | Built | Per Space, in the Library (`reading.*`), Cmd+Shift+D or the right-click menu |
 | History, search, clear | Built | `history.search`, `history.show`, `history.clear`, `privacy.record_history` |
 | Downloads list, open, reveal, retry | Built | `downloads.show`, `download.open`, `download.reveal`, `download.retry`. Opening and retrying are built on Windows, where programs and scripts are never opened; the Windows checks are pending |
-| Download location, ask where to save | Built | `general.downloads_dir`, `general.ask_where_to_save` |
+| Download location | Built | `general.downloads_dir`. Asking where to save each file (`general.ask_where_to_save`) is planned |
 | Import from other browsers | Built | Bookmarks and Arc Spaces (`import.*`), passwords from a CSV file (`vault.import`) |
 
 ## Pages
@@ -84,7 +84,7 @@ This list compares orbweave with the features people use in Chrome. Every gap is
 
 | Chrome feature | Status | orbweave |
 |---|---|---|
-| Google account sync | Out of scope | No account system. Encrypted backups of settings and sessions go to iCloud, cloud drives and GitHub (`backup.*`, `backup.sync_settings`) |
+| Google account sync | Out of scope | No account system. Encrypted backups of settings and sessions go to iCloud, cloud drives and GitHub (`backup.*`); merging settings between machines (`backup.sync_settings`) is planned |
 | Send tab to your devices | Out of scope | No account system to route it |
 | Cast | Out of scope | Not available to OS engines |
 | Built-in AI assistant, Lens, Live Caption | Out of scope | Agents connect through the CLI, MCP and skills instead |
