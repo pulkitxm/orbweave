@@ -129,7 +129,24 @@ pub fn os_jobs_enabled() -> bool {
 }
 
 pub fn job_name(id: &str) -> String {
-    format!("schedule-{}", id.to_ascii_lowercase())
+    job_name_in(id, custom_data_dir().as_deref())
+}
+
+fn job_name_in(id: &str, data_dir: Option<&std::path::Path>) -> String {
+    let base = format!("schedule-{}", id.to_ascii_lowercase());
+    match data_dir {
+        Some(dir) => format!("{base}-{}", dir_tag(dir)),
+        None => base,
+    }
+}
+
+pub fn custom_data_dir() -> Option<std::path::PathBuf> {
+    let dir = orbweave_sys::paths::data_dir();
+    (dir != orbweave_sys::paths::default_data_dir()).then_some(dir)
+}
+
+fn dir_tag(dir: &std::path::Path) -> String {
+    orbweave_sys::hash::sha256(dir.to_string_lossy().as_bytes()).iter().take(4).map(|byte| format!("{byte:02x}")).collect()
 }
 
 pub fn describe(schedule: &BackupSchedule, now_ms: i64) -> Value {
@@ -181,7 +198,7 @@ fn set(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
                 return Ok(None);
             }
             let program = std::env::current_exe().map_err(|e| Failure::Internal(e.to_string()))?;
-            let job = Job::new(&name, program, target, parsed).map_err(|e| backup::backup_failure(&e))?;
+            let job = Job::new(&name, program, target, parsed).map_err(|e| backup::backup_failure(&e))?.with_data_dir(custom_data_dir());
             os_scheduler::install(&job).map_err(|e| backup::backup_failure(&e))?;
             Ok(Some(name))
         },
@@ -295,7 +312,11 @@ fn fire(browser: &mut Browser, app: &mut App) {
 }
 
 pub fn find_schedule(policy: &BackupPolicy, wanted: &str) -> Option<String> {
-    policy.schedules.iter().find(|schedule| schedule.id == wanted || job_name(&schedule.id) == wanted).map(|schedule| schedule.id.clone())
+    policy
+        .schedules
+        .iter()
+        .find(|schedule| schedule.id == wanted || schedule.os_job.as_deref() == Some(wanted) || job_name(&schedule.id) == wanted)
+        .map(|schedule| schedule.id.clone())
 }
 
 pub fn is_scheduled_run(browser: &Browser, command: &str, args: &Value) -> bool {
@@ -474,7 +495,16 @@ mod tests {
     #[test]
     fn job_names_are_valid_for_the_os_scheduler() {
         assert!(os_scheduler::validate_name(&job_name("12")).is_ok());
-        assert_eq!(job_name("3"), "schedule-3");
+        assert_eq!(job_name_in("3", None), "schedule-3");
+    }
+
+    #[test]
+    fn jobs_for_another_data_dir_get_their_own_name() {
+        let work = job_name_in("3", Some(std::path::Path::new("/srv/orbweave/instances/work")));
+        let ci = job_name_in("3", Some(std::path::Path::new("/srv/orbweave/instances/ci")));
+        assert!(work.starts_with("schedule-3-") && work.len() == "schedule-3-".len() + 8, "{work}");
+        assert_ne!(work, ci);
+        assert!(os_scheduler::validate_name(&work).is_ok());
     }
 
     #[test]

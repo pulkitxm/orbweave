@@ -99,6 +99,9 @@ pub fn run_dir() -> RunDir {
 fn spawn_browser() -> io::Result<Child> {
     let exe = std::env::current_exe()?;
     let mut process = Process::new(exe);
+    if let Some(path) = orbweave_sys::paths::selected_data_dir() {
+        process.arg("--data-dir").arg(path);
+    }
     if let Some(name) = orbweave_sys::paths::instance() {
         process.args(["--instance", name]);
     }

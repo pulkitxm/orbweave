@@ -32,6 +32,7 @@ status: building
     <tr><td><code>--no-launch</code></td><td>Do not start the browser if it is not running; exit with code 3.</td></tr>
     <tr><td><code>--agent name</code></td><td>Agent identity for this call, shown in the sidebar and the audit log. Also read from <code>ORBWEAVE_AGENT</code>.</td></tr>
     <tr><td><code>--instance work</code></td><td>Talk to a named instance with its own data directory.</td></tr>
+    <tr><td><code>--data-dir PATH</code></td><td>Use this absolute data directory instead of the default one or <code>ORBWEAVE_DATA_DIR</code>. Scheduled backup jobs pass it, so a job always backs up the browser that set it up.</td></tr>
     <tr><td><code>--remote URL --token-file PATH</code></td><td>Talk to a remote or containerised instance over HTTP. See <a href="/docs/agents/headless/#remote-instances-over-http">remote instances</a>.</td></tr>
     <tr><td><code>-h</code>, <code>--help</code></td><td>Help generated from the registry, with examples.</td></tr>
   </tbody>

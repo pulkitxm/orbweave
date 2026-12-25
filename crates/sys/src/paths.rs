@@ -5,6 +5,24 @@ pub const RUN_DIR: &str = "run";
 pub const INSTANCES_DIR: &str = "instances";
 
 static INSTANCE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+static DATA_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+pub fn select_data_dir(path: &std::path::Path) -> Result<(), String> {
+    if !path.is_absolute() {
+        return Err(format!("--data-dir {} must be an absolute path", path.display()));
+    }
+    match DATA_DIR.get() {
+        Some(current) if current != path => Err(format!("data dir {} is already selected", current.display())),
+        _ => {
+            let _ = DATA_DIR.set(path.to_path_buf());
+            Ok(())
+        }
+    }
+}
+
+pub fn selected_data_dir() -> Option<&'static std::path::Path> {
+    DATA_DIR.get().map(PathBuf::as_path)
+}
 
 pub fn valid_instance(name: &str) -> bool {
     !name.is_empty() && name.len() <= 40 && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
@@ -43,8 +61,13 @@ pub fn home_dir() -> PathBuf {
     home.unwrap_or_else(|| PathBuf::from("."))
 }
 
+pub fn default_data_dir() -> PathBuf {
+    platform_data_dir().join(APP_DIR)
+}
+
 pub fn data_dir() -> PathBuf {
-    let base = env_path("ORBWEAVE_DATA_DIR").unwrap_or_else(|| platform_data_dir().join(APP_DIR));
+    let base =
+        selected_data_dir().map(std::path::Path::to_path_buf).or_else(|| env_path("ORBWEAVE_DATA_DIR")).unwrap_or_else(default_data_dir);
     match instance() {
         Some(name) => instance_dir(&base, name),
         None => base,
@@ -129,6 +152,12 @@ mod tests {
         assert_eq!(run_dir().parent(), audit_dir().parent());
         assert_eq!(audit_dir(), data_dir().join("audit"));
         assert_eq!(run_dir().file_name().and_then(|name| name.to_str()), Some(RUN_DIR));
+    }
+
+    #[test]
+    fn a_selected_data_dir_must_be_absolute() {
+        assert!(select_data_dir(std::path::Path::new("relative/dir")).is_err());
+        assert!(default_data_dir().ends_with(APP_DIR));
     }
 
     #[test]

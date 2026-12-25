@@ -15,7 +15,7 @@ One binary. `crates/orbweave/src/role.rs` picks the role from the arguments.
 | `orbweave mcp [--profile core\|full] [--packs a,b]` | MCP stdio bridge. Sends a hello line, then pipes newline-delimited JSON-RPC between stdin/stdout and the browser's local socket. |
 | `orbweave version`, `orbweave --version` | Print the version. Never touches the browser. |
 
-Global flags are taken out before the command words are parsed: `--json`, `--no-launch` and `--hidden` anywhere, and `--agent <id>`, `--instance <name>`, `--remote <url>` and `--token-file <path>` before the first command word. `orbweave open <url>` is the CLI alias of `tab open`; the other short aliases (`snap`, `close`, `tabs`, `ask`, `events`) come with their commands.
+Global flags are taken out before the command words are parsed: `--json`, `--no-launch` and `--hidden` anywhere, and `--agent <id>`, `--instance <name>`, `--data-dir <path>`, `--remote <url>` and `--token-file <path>` before the first command word. `--data-dir` takes an absolute path and wins over `ORBWEAVE_DATA_DIR`; OS backup jobs set up from a non-default data directory or instance run with it, and their job names carry a short tag of that directory so instances never share a job. `orbweave open <url>` is the CLI alias of `tab open`; the other short aliases (`snap`, `close`, `tabs`, `ask`, `events`) come with their commands.
 
 ### Run files
 

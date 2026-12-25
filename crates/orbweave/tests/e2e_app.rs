@@ -71,3 +71,22 @@ fn a_second_browser_launch_hands_its_url_to_the_running_one() {
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
 }
+
+#[test]
+fn the_data_dir_flag_finds_the_browser_of_that_directory() {
+    let browser = Browser::launch();
+    let elsewhere = support::TempDir::new("elsewhere");
+    let output = support::command(elsewhere.path())
+        .arg("--data-dir")
+        .arg(browser.data_dir())
+        .args(["tabs", "list", "--json", "--no-launch"])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("run the cli");
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&output.stderr));
+    let listed: serde_json::Value = serde_json::from_slice(&output.stdout).expect("json");
+    assert!(listed["tabs"].is_array(), "{listed}");
+    let relative =
+        support::command(elsewhere.path()).args(["--data-dir", "relative", "tabs", "list", "--no-launch"]).output().expect("run");
+    assert_eq!(relative.status.code(), Some(2), "stderr: {}", String::from_utf8_lossy(&relative.stderr));
+}

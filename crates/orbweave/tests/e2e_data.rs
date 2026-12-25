@@ -499,9 +499,9 @@ fn a_scheduled_job_backs_up_while_the_browser_is_closed_and_then_quits() {
     app.wait_saved("settings.json", "\"cron\":\"03***\"");
     app.stop();
 
-    let job = format!("schedule-{id}");
-    let output = quiet(app.dir())
-        .args(["backup", "run", "--target", &format!("folder:{folder_text}"), "--schedule", &job, "--json"])
+    let data_dir = app.dir().to_string_lossy().into_owned();
+    let output = quiet(&std::env::temp_dir().join("orbweave-no-such-data-dir"))
+        .args(["--data-dir", &data_dir, "backup", "run", "--target", &format!("folder:{folder_text}"), "--schedule", &id, "--json"])
         .stdin(Stdio::null())
         .output()
         .unwrap_or_else(|error| panic!("cannot run {BINARY}: {error}"));

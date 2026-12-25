@@ -23,6 +23,7 @@ pub struct LaunchOptions {
     pub listen_auth: Option<String>,
     pub listen_scope: Option<String>,
     pub instance: Option<String>,
+    pub data_dir: Option<String>,
     pub watch_pid: Option<u32>,
 }
 
@@ -33,6 +34,7 @@ pub struct ClientOptions {
     pub agent: Option<String>,
     pub human: bool,
     pub instance: Option<String>,
+    pub data_dir: Option<String>,
     pub remote: Option<String>,
     pub token_file: Option<String>,
 }
@@ -105,6 +107,7 @@ pub fn parse(args: &[String], env: &dyn Environment) -> Result<Role, String> {
             "--version" | "-V" if leading => return Ok(Role::Version),
             "--agent" if leading => client.agent = Some(value("agent")?),
             "--instance" if leading => client.instance = Some(value("instance")?),
+            "--data-dir" if leading => client.data_dir = Some(value("data-dir")?),
             "--remote" if leading => client.remote = Some(value("remote")?),
             "--token-file" if leading => client.token_file = Some(value("token-file")?),
             _ => {
@@ -129,8 +132,14 @@ pub fn parse(args: &[String], env: &dyn Environment) -> Result<Role, String> {
     }
     client.human = client.agent.is_none() && env.interactive();
     let watch_pid = env.var(WATCH_PID_ENV).and_then(|pid| pid.parse().ok());
-    let browser =
-        |urls: Vec<String>| LaunchOptions { urls, hidden, instance: client.instance.clone(), watch_pid, ..LaunchOptions::default() };
+    let browser = |urls: Vec<String>| LaunchOptions {
+        urls,
+        hidden,
+        instance: client.instance.clone(),
+        data_dir: client.data_dir.clone(),
+        watch_pid,
+        ..LaunchOptions::default()
+    };
     match rest.first().map(String::as_str) {
         None => Ok(Role::Browser(browser(Vec::new()))),
         Some("version") if rest.len() == 1 => Ok(Role::Version),
@@ -151,7 +160,19 @@ pub fn instance_of(role: &Role) -> Option<&str> {
     }
 }
 
+pub fn data_dir_of(role: &Role) -> Option<&str> {
+    match role {
+        Role::Browser(options) => options.data_dir.as_deref(),
+        Role::Cli(options) => options.client.data_dir.as_deref(),
+        Role::Mcp(options) => options.client.data_dir.as_deref(),
+        Role::Version => None,
+    }
+}
+
 pub fn prepare(role: Role) -> Result<Role, String> {
+    if let Some(path) = data_dir_of(&role) {
+        orbweave_sys::paths::select_data_dir(std::path::Path::new(path))?;
+    }
     if let Some(name) = instance_of(&role) {
         orbweave_sys::paths::select_instance(name)?;
     }
@@ -328,6 +349,16 @@ mod tests {
         assert!(!cli.client.human);
         let Ok(Role::Cli(cli)) = parse(&words("tabs list"), &env(&[(AGENT_ENV, "ci")], true)) else { panic!("cli") };
         assert_eq!(cli.client.agent.as_deref(), Some("ci"));
+    }
+
+    #[test]
+    fn a_data_dir_comes_from_the_global_flag() {
+        let role = parse(&words("--data-dir /srv/orbweave backup run --schedule s1"), &env(&[], false)).unwrap();
+        assert_eq!(data_dir_of(&role), Some("/srv/orbweave"));
+        let role = parse(&words("--data-dir /srv/orbweave serve --agents-only"), &env(&[], false)).unwrap();
+        assert_eq!(data_dir_of(&role), Some("/srv/orbweave"));
+        assert_eq!(data_dir_of(&parse(&words("tabs list"), &env(&[], false)).unwrap()), None);
+        assert!(prepare(parse(&words("--data-dir relative tabs list"), &env(&[], false)).unwrap()).is_err());
     }
 
     #[test]
