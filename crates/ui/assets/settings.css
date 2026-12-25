@@ -218,8 +218,15 @@ input[type="password"] {
   gap: var(--space-2);
 }
 
-.engine-inputs input {
+.engine-inputs input,
+.engine-inputs textarea {
   flex: 1 1 8rem;
+}
+
+.engine-inputs textarea {
+  height: auto;
+  padding-block: var(--space-px6);
+  resize: vertical;
 }
 
 .engine-inputs input.short {

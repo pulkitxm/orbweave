@@ -80,6 +80,12 @@ impl super::App {
         filters::apply(webview, lists, reply);
     }
 
+    pub fn env_protect(&mut self, webview: WebViewId) {
+        if let Some(session) = filters::session(webview) {
+            webview::protect(session);
+        }
+    }
+
     pub fn env_emulate(&mut self, webview: WebViewId, emulation: &NativeEmulation) -> Vec<&'static str> {
         let Some(view) = self.view(webview) else {
             return vec!["tab"];

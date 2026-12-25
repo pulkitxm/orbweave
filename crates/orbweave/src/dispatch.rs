@@ -10,6 +10,7 @@ use crate::commands::surfaces::{audit, policy};
 use crate::error::Failure;
 
 pub fn dispatch(app: &mut App, browser: &mut Browser, caller: Caller, id: &str, args: Value, responder: Responder) {
+    let responder = crate::bench::command(id, responder);
     let catalogue = Arc::clone(&browser.catalogue);
     let Some(spec) = catalogue.registry.get(id) else {
         responder.send(Err(Failure::Usage(format!("unknown command {id}"))));

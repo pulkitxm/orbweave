@@ -104,12 +104,14 @@ pub fn woke(browser: &mut Browser, tab: &str) {
     let was_asleep = lifecycle.slept.remove(tab);
     lifecycle.hidden_since.insert(tab.to_owned(), orbweave_sys::now_ms());
     if was_asleep {
+        crate::bench::mark_with("tab_woken", || json!({ "tab": tab }));
         browser.events.emit("tab_woke", json!({ "tab": tab }));
     }
 }
 
 pub fn slept(browser: &mut Browser, tab: &str) {
     browser.browse.lifecycle.slept.insert(tab.to_owned());
+    crate::bench::mark_with("tab_slept", || json!({ "tab": tab }));
     browser.events.emit("tab_slept", json!({ "tab": tab }));
 }
 
@@ -168,9 +170,23 @@ pub fn start(browser: &mut Browser) {
     schedule(browser);
 }
 
+pub fn tick_interval(bench_sleep_after_s: Option<u64>) -> Duration {
+    match bench_sleep_after_s {
+        Some(_) => Duration::from_secs(1),
+        None => Duration::from_secs(TICK_SECONDS),
+    }
+}
+
+pub fn sleep_timeout_ms(policy: &orbweave_core::TabPolicy, bench_sleep_after_s: Option<u64>) -> i64 {
+    match bench_sleep_after_s {
+        Some(seconds) => i64::try_from(seconds.saturating_mul(1000)).unwrap_or(i64::MAX),
+        None => i64::from(policy.sleep_after_minutes) * 60_000,
+    }
+}
+
 fn schedule(browser: &mut Browser) {
     browser.timers.after(
-        Duration::from_secs(TICK_SECONDS),
+        tick_interval(crate::bench::tab_sleep_after_s()),
         Box::new(|browser, app| {
             tick(browser, app, orbweave_sys::now_ms());
             schedule(browser);
@@ -181,7 +197,8 @@ fn schedule(browser: &mut Browser) {
 pub fn tick(browser: &mut Browser, app: &mut orbweave_platform::App, now: i64) {
     let awake: Vec<TabFacts> =
         browser.state.all_tabs().iter().map(|(_, tab)| tab.id.clone()).filter_map(|tab| facts(browser, &tab)).filter(|f| f.awake).collect();
-    for tab in policy::to_sleep(&browser.settings.tabs, &awake, now) {
+    let timeout_ms = sleep_timeout_ms(&browser.settings.tabs, crate::bench::tab_sleep_after_s());
+    for tab in policy::to_sleep_after(&browser.settings.tabs, &awake, now, timeout_ms) {
         sleep_tab(browser, app, &tab);
     }
     let policy = browser.settings.tabs.clone();
@@ -584,6 +601,15 @@ fn search() -> Command {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bench_sleep_timers_run_in_seconds() {
+        let policy = orbweave_core::TabPolicy::default();
+        assert_eq!(sleep_timeout_ms(&policy, None), i64::from(policy.sleep_after_minutes) * 60_000);
+        assert_eq!(sleep_timeout_ms(&policy, Some(5)), 5_000);
+        assert_eq!(tick_interval(None), Duration::from_secs(TICK_SECONDS));
+        assert_eq!(tick_interval(Some(5)), Duration::from_secs(1));
+    }
 
     #[test]
     fn saved_tab_history_round_trips_through_its_file_format() {

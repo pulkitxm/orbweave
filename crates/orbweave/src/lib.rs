@@ -1,3 +1,4 @@
+pub mod bench;
 pub mod browser;
 pub mod catalogue;
 pub mod client;
@@ -13,9 +14,17 @@ use std::process::ExitCode;
 use role::{ProcessEnvironment, Role};
 
 pub fn main() -> ExitCode {
-    let args = commands::data::update::take_launch_flags(std::env::args().skip(1).collect());
+    let entered = orbweave_sys::clock::monotonic_ns();
+    let (args, bench_flags) = bench::take_flags(std::env::args().skip(1).collect());
+    let args = commands::data::update::take_launch_flags(args);
     match role::parse(&args, &ProcessEnvironment).and_then(role::prepare) {
-        Ok(Role::Browser(options)) => commands::data::update::early_guard().unwrap_or_else(|| browser::launch(options)),
+        Ok(Role::Browser(options)) => {
+            bench::start(bench::resolve(bench_flags, &ProcessEnvironment), entered);
+            if bench::enabled() {
+                return browser::launch(options);
+            }
+            commands::data::update::early_guard().unwrap_or_else(|| browser::launch(options))
+        }
         Ok(Role::Cli(options)) => client::run(options),
         Ok(Role::Mcp(options)) => client::bridge::run(options),
         Ok(Role::Version) => {

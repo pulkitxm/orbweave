@@ -3,23 +3,29 @@ use orbweave_engine::{EvalArgs, Request, js_literal};
 use orbweave_platform::{App, UserScript, WebViewId, World};
 use serde_json::{Value, json};
 
+use super::form_autofill::{self, RULES};
 use super::vault::{remember_secret, secret_value, touch};
 use super::vault_store::{logins_for_page, site_origin};
 use super::{engine, person_page};
 use crate::browser::Browser;
 use crate::commands::env::AGENT_HANDLER;
-use crate::commands::env::js::installer;
 use crate::error::CommandError;
 
 const SCRIPT: &str = include_str!("js/autofill.js");
-const FILL_TIMEOUT: u64 = 1_500;
+pub const FILL_TIMEOUT: u64 = 1_500;
 
 pub fn scripts(browser: &Browser, tab: &str) -> Vec<UserScript> {
-    if !browser.settings.page.autofill_passwords || !person_page(browser, tab) {
+    let page = &browser.settings.page;
+    let wanted = page.autofill_passwords || page.autofill_addresses || page.autofill_cards;
+    if !wanted || !person_page(browser, tab) {
         return Vec::new();
     }
     let config = json!({ "channel": browser.env.channel, "handler": AGENT_HANDLER });
-    vec![UserScript { source: installer(SCRIPT, &config), world: World::Agent, all_frames: false }]
+    vec![UserScript { source: script(&config), world: World::Agent, all_frames: false }]
+}
+
+fn script(config: &Value) -> String {
+    format!("{}({}, {}());\n", SCRIPT.trim_end(), js_literal(config), RULES.trim_end())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,7 +40,7 @@ enum Ask {
     Fill { id: String, fields: Fields, loaded: String },
 }
 
-fn field_ref(value: &Value) -> Option<String> {
+pub fn field_ref(value: &Value) -> Option<String> {
     let text = value.as_str()?;
     let digits = text.strip_prefix('e')?;
     (!digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())).then(|| text.to_owned())
@@ -100,12 +106,12 @@ fn values(entry: &VaultEntry, fields: &Fields, secret: Secret) -> Result<Vec<(St
     Ok(pairs)
 }
 
-fn answer_script(channel: &str, origin: &str, code: bool, logins: &[Value]) -> String {
+pub fn answer_script(channel: &str, origin: &str, answer: &Value) -> String {
     format!(
         "const offer = window[{}]; if (location.origin === {} && typeof offer === \"function\") offer({}); return true;",
         js_literal(&format!("{channel}:autofill")),
         js_literal(origin),
-        js_literal(&json!({ "code": code, "logins": logins }))
+        js_literal(answer)
     )
 }
 
@@ -121,18 +127,25 @@ fn fill_script(origin: &str, loaded: &str, pairs: &[(String, String)]) -> String
 }
 
 pub fn on_record(browser: &mut Browser, app: &mut App, tab: &str, webview: WebViewId, record: &Value) {
-    if !browser.settings.page.autofill_passwords || !person_page(browser, tab) {
+    if !person_page(browser, tab) {
         return;
     }
     let page = browser.tab_url(tab);
-    let (Some(origin), Some(ask)) = (site_origin(&page), parse(record)) else {
+    let Some(origin) = site_origin(&page) else {
+        return;
+    };
+    if record.get("form").is_some() {
+        return form_autofill::on_record(browser, app, tab, webview, &page, &origin, record);
+    }
+    let Some(ask) = parse(record).filter(|_| browser.settings.page.autofill_passwords) else {
         return;
     };
     match ask {
         Ask::List { code } => {
             let logins = offers(&browser.settings.page, &page, code);
             if !logins.is_empty() {
-                app.eval(webview, World::Agent, &answer_script(&browser.env.channel, &origin, code, &logins), Box::new(|_, _| {}));
+                let answer = json!({ "code": code, "logins": logins });
+                app.eval(webview, World::Agent, &answer_script(&browser.env.channel, &origin, &answer), Box::new(|_, _| {}));
             }
         }
         Ask::Fill { id, fields, loaded } => {
@@ -288,7 +301,8 @@ mod tests {
 
     #[test]
     fn page_scripts_are_bound_to_the_site_and_quote_their_values() {
-        let answer = answer_script("ow-env-1", "https://example.com", false, &offers(&settings(), "https://other.test/", false));
+        let answer =
+            answer_script("ow-env-1", "https://example.com", &json!({ "logins": offers(&settings(), "https://other.test/", false) }));
         assert!(answer.contains("window[\"ow-env-1:autofill\"]"));
         assert!(answer.contains("location.origin === \"https://example.com\""));
         let fill = fill_script("https://example.com", "1.5", &[("e2".into(), "a\"b\u{2028}".into())]);
@@ -299,7 +313,7 @@ mod tests {
 
     #[test]
     fn the_script_trusts_only_people() {
-        assert!(SCRIPT.starts_with("(function (config) {"));
+        assert!(SCRIPT.starts_with("(function (config, rules) {"));
         assert!(SCRIPT.trim_end().ends_with("})"));
         assert!(!SCRIPT.contains("//") && !SCRIPT.contains("/*") && !SCRIPT.contains('\u{2014}'));
         assert!(SCRIPT.contains("mode: \"closed\""));

@@ -14,7 +14,7 @@ use crate::error::CommandError;
 
 pub const QUIT_DELAY: Duration = Duration::from_millis(150);
 pub const SETTINGS_SECTIONS: &[&str] =
-    &["general", "appearance", "tabs", "search", "privacy", "passwords", "agents", "shortcuts", "boosts", "backups", "updates"];
+    &["general", "appearance", "tabs", "search", "privacy", "passwords", "autofill", "agents", "shortcuts", "boosts", "backups", "updates"];
 const PALETTE_MODES: &[&str] = &["new_tab", "current", "move"];
 
 pub fn post(browser: &Browser, app: &mut App, window: Option<WindowId>, message: &Value) {

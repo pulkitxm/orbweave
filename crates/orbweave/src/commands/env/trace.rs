@@ -82,7 +82,7 @@ const SECRET_WORDS: &[&str] = &[
     "cvv",
 ];
 const REDACTED: &str = "[redacted]";
-const PRIVATE: &[&str] = &["vault.reveal", "clipboard.copy"];
+const PRIVATE: &[&str] = &["vault.reveal", "card.save", "card.reveal", "clipboard.copy"];
 
 fn secretish(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();

@@ -1,10 +1,12 @@
 pub mod batch;
 pub mod capture;
+pub mod cards;
 pub mod common;
 pub mod console;
 pub mod dev;
 pub mod engine;
 pub mod envelope;
+pub mod form_autofill;
 pub mod forms;
 pub mod interact;
 pub mod mouse;
@@ -210,6 +212,7 @@ pub fn commands() -> Vec<Command> {
     all.extend(vault::commands());
     all.extend(vault_manage::commands());
     all.extend(vault_csv::commands());
+    all.extend(cards::commands());
     all.extend(waits::commands());
     all.extend(console::commands());
     all.extend(batch::commands());
@@ -517,7 +520,7 @@ mod tests {
     fn every_page_command_belongs_to_a_page_group() {
         let names: Vec<&str> = groups().iter().map(|group| group.name).collect();
         let commands = commands();
-        assert_eq!(commands.len(), 79);
+        assert_eq!(commands.len(), 85);
         for command in &commands {
             assert!(names.contains(&command.spec.group), "{} uses group {}", command.spec.id, command.spec.group);
         }

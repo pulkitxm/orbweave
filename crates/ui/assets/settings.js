@@ -8,7 +8,7 @@
 
   const EXTRA = [
     { id: 'search', title: 'Search engines', after: 'general' },
-    { id: 'shortcuts', title: 'Shortcuts', after: 'passwords' },
+    { id: 'shortcuts', title: 'Shortcuts', after: 'autofill' },
     { id: 'boosts', title: 'Boosts', after: 'shortcuts' },
     { id: 'updates', title: 'Updates', after: 'backups' },
   ];
@@ -16,7 +16,7 @@
   const REVEAL_MS = 30000;
   const EXPORT_WARNING = 'Anyone who opens this file can read every password. Delete it when you are done.';
 
-  const view = { settings: null, update: null, updates: null, controls: new Map(), errors: new Map(), links: new Map(), engines: null, boosts: null, shortcuts: null, shortcutList: null, history: null, passwords: null };
+  const view = { settings: null, update: null, updates: null, controls: new Map(), errors: new Map(), links: new Map(), engines: null, boosts: null, shortcuts: null, shortcutList: null, history: null, passwords: null, addresses: null, cards: null };
 
   function fill(node, list) {
     node.replaceChildren(...list.filter((child) => child != null && child !== false));
@@ -298,14 +298,15 @@
     return h('span', { class: kind, 'aria-live': 'polite' });
   }
 
-  function loginRow(id) {
-    const site = h('div', { class: 'field-label' });
+  function savedRow(spec) {
+    const title = h('div', { class: 'field-label' });
     const detail = h('div', { class: 'field-hint' });
     const secret = h('code', { class: 'secret mono', hidden: true });
     const note = message('note');
     const error = message('error');
     const show = h('button', { class: 'btn', type: 'button' });
     const copy = h('button', { class: 'btn', type: 'button' });
+    const edit = h('button', { class: 'btn', type: 'button' });
     const remove = h('button', { class: 'btn danger', type: 'button' });
     let subject = '';
     let request = 0;
@@ -313,8 +314,9 @@
 
     const paint = () => {
       caption(show, secret.hidden ? 'Show' : 'Hide', subject);
-      caption(copy, 'Copy password', subject);
-      caption(remove, remove.dataset.confirm === 'true' ? 'Remove login now' : 'Remove', subject);
+      caption(copy, 'Copy ' + spec.secret, subject);
+      caption(edit, 'Edit', subject);
+      caption(remove, remove.dataset.confirm === 'true' ? 'Remove ' + spec.noun + ' now' : 'Remove', subject);
     };
     const hide = () => {
       request += 1;
@@ -334,10 +336,11 @@
       hide();
       if (shown) return;
       const current = request;
-      run('vault.reveal', { id }, error)
-        .then((value) => {
+      spec
+        .reveal(error)
+        .then((text) => {
           if (current !== request) return;
-          secret.textContent = value.password;
+          secret.textContent = text;
           secret.hidden = false;
           timer = root.setTimeout(hide, REVEAL_MS);
           paint();
@@ -346,27 +349,170 @@
     });
     copy.addEventListener('click', () => {
       note.textContent = '';
-      run('vault.reveal', { id }, error)
-        .then((value) => run('clipboard.copy', { text: value.password }, error))
-        .then(() => (note.textContent = 'Password copied'))
+      spec
+        .reveal(error)
+        .then((text) => run('clipboard.copy', { text }, error))
+        .then(() => (note.textContent = spec.copied))
         .catch(() => {});
+    });
+    edit.addEventListener('click', () => {
+      hide();
+      spec.edit();
     });
     remove.addEventListener('click', () => {
       if (remove.dataset.confirm !== 'true') return arm(true);
       arm(false);
-      run('vault.remove', { id }, error).catch(() => {});
+      spec.remove(error).catch(() => {});
     });
     remove.addEventListener('blur', () => arm(false));
 
-    const node = h('div', { class: 'field login' }, [h('div', { class: 'field-text' }, [site, detail, secret, note, error]), h('div', { class: 'field-control' }, [show, copy, remove])]);
-    const update = (login) => {
-      const name = login.username || 'No user name';
-      subject = 'for ' + name + ' on ' + login.site;
-      site.textContent = login.site;
-      detail.textContent = name + ', ' + Model.lastUsed(login.used, Date.now());
+    const node = h('div', { class: 'field saved-' + spec.noun }, [h('div', { class: 'field-text' }, [title, detail, secret, note, error]), h('div', { class: 'field-control' }, [spec.secret && show, spec.secret && copy, spec.edit && edit, remove])]);
+    const update = (entry) => {
+      const text = spec.describe(entry);
+      subject = text.subject;
+      title.textContent = text.title;
+      detail.textContent = text.detail;
       paint();
     };
     return { node, update, hide };
+  }
+
+  function loginRow(id) {
+    return savedRow({
+      noun: 'login',
+      secret: 'password',
+      copied: 'Password copied',
+      reveal: (error) => run('vault.reveal', { id }, error).then((value) => value.password),
+      remove: (error) => run('vault.remove', { id }, error),
+      describe: (login) => {
+        const name = login.username || 'No user name';
+        return { subject: 'for ' + name + ' on ' + login.site, title: login.site, detail: name + ', ' + Model.lastUsed(login.used, Date.now()) };
+      },
+    });
+  }
+
+  function cardRow(id) {
+    return savedRow({
+      noun: 'card',
+      secret: 'number',
+      copied: 'Number copied',
+      reveal: (error) => run('card.reveal', { id }, error).then((value) => value.number),
+      remove: (error) => run('card.remove', { id }, error),
+      edit: () => view.cards.form.edit(id),
+      describe: (card) => {
+        const detail = [card.name, 'expires ' + card.expiry, Model.lastUsed(card.used, Date.now())].filter(Boolean).join(', ');
+        return { subject: 'for ' + card.title.toLowerCase() + ', ' + card.expiry, title: card.title, detail };
+      },
+    });
+  }
+
+  function addressRow(name) {
+    return savedRow({
+      noun: 'address',
+      remove: (error) => run('profile.remove', { name }, error),
+      edit: () => view.addresses.form.edit(name),
+      describe: (address) => ({ subject: 'for ' + address.name, title: address.name, detail: address.detail }),
+    });
+  }
+
+  function entryForm(spec) {
+    const error = message('error');
+    const note = message('note');
+    const save = h('button', { class: 'btn', type: 'submit' });
+    const cancel = h('button', { class: 'btn', type: 'button', text: 'Cancel', hidden: true });
+    const inputs = {};
+    for (const field of spec.fields) {
+      const common = { placeholder: field.label, 'aria-label': field.label, spellcheck: 'false', autocomplete: 'off' };
+      inputs[field.key] = field.lines ? h('textarea', Object.assign({ rows: '2' }, common)) : h('input', Object.assign({ type: 'text', inputmode: field.inputmode }, common));
+    }
+    const all = Object.keys(inputs);
+    let editing = null;
+    let saving = false;
+    const mark = (wrong) => all.forEach((key) => (key === wrong ? inputs[key].setAttribute('aria-invalid', 'true') : inputs[key].removeAttribute('aria-invalid')));
+    const load = (id, values) => {
+      editing = id;
+      all.forEach((key) => (inputs[key].value = values[key] || ''));
+      save.textContent = id == null ? spec.title : 'Save changes';
+      cancel.hidden = id == null;
+      error.textContent = '';
+      note.textContent = '';
+      mark(null);
+    };
+    const onsubmit = (event) => {
+      event.preventDefault();
+      if (saving) return;
+      note.textContent = '';
+      const entry = spec.check((key) => inputs[key].value, editing);
+      error.textContent = entry.ok ? '' : entry.error;
+      mark(entry.field);
+      if (!entry.ok) return inputs[entry.field].focus();
+      saving = true;
+      spec
+        .save(entry, error)
+        .then((done) => {
+          load(null, {});
+          note.textContent = done;
+          inputs[all[0]].focus();
+        })
+        .catch(() => {})
+        .then(() => (saving = false));
+    };
+    const edit = (id) => {
+      load(id, spec.values(id));
+      inputs[all[0]].focus();
+    };
+    cancel.addEventListener('click', () => {
+      load(null, {});
+      inputs[all[0]].focus();
+    });
+    load(null, {});
+    const node = h('form', { class: 'engine-form', 'aria-label': spec.title, onsubmit }, [h('div', { class: 'engine-inputs' }, all.map((key) => inputs[key]).concat([save, cancel])), note, error]);
+    const keep = (ids) => {
+      if (editing != null && !saving && !ids.includes(editing)) load(null, {});
+    };
+    return { node, edit, keep };
+  }
+
+  function addressForm() {
+    return entryForm({
+      title: 'Add address',
+      fields: [{ key: 'title', label: 'Name of this address' }].concat(Model.ADDRESS_FIELDS),
+      values: (name) => Object.assign({ title: name }, Model.savedAddresses(view.settings).find((address) => address.name === name).values),
+      check: (value, editing) => Model.newAddress(view.settings, value('title'), Object.fromEntries(Model.ADDRESS_FIELDS.map((field) => [field.key, value(field.key)])), editing),
+      save: (entry, error) =>
+        run('profile.set', entry.args, error)
+          .then(() => entry.replaces != null && run('profile.remove', { name: entry.replaces }, error))
+          .then(() => 'Address saved'),
+    });
+  }
+
+  function cardForm() {
+    return entryForm({
+      title: 'Add card',
+      fields: [
+        { key: 'number', label: 'Card number', inputmode: 'numeric' },
+        { key: 'name', label: 'Name on card' },
+        { key: 'expiry', label: 'Expiry date, MM/YYYY' },
+      ],
+      values: (id) => Model.savedCards(view.settings).find((card) => card.id === id),
+      check: (value, editing) => Model.newCard(value('number'), value('name'), value('expiry'), editing),
+      save: (entry, error) => run('card.save', entry.args, error).then((value) => Model.cardNote(value.status)),
+    });
+  }
+
+  function autofillParts() {
+    view.addresses = Object.assign(listOf('Saved addresses', ['No saved addresses yet', 'Agents fill forms from the same addresses.']), { form: addressForm() });
+    view.cards = Object.assign(listOf('Saved cards', ['No saved cards yet', 'Card numbers are kept in the system keychain. The security code is never saved.']), { form: cardForm() });
+    return [h('h3', { text: 'Saved addresses' }), view.addresses.node, view.addresses.form.node, h('h3', { text: 'Saved cards' }), h('p', { class: 'section-hint', text: 'To keep a saved number, leave the card number empty while you edit the card.' }), view.cards.node, view.cards.form.node];
+  }
+
+  function renderAutofill() {
+    const addresses = Model.savedAddresses(view.settings).map((address) => Object.assign({ id: address.name }, address));
+    placeRows(view.addresses, addresses, addressRow);
+    view.addresses.form.keep(addresses.map((address) => address.id));
+    const cards = Model.savedCards(view.settings);
+    placeRows(view.cards, cards, cardRow);
+    view.cards.form.keep(cards.map((card) => card.id));
   }
 
   function loginForm() {
@@ -452,16 +598,40 @@
   function passwordParts() {
     const search = h('input', { type: 'search', class: 'login-search', placeholder: 'Search logins', 'aria-label': 'Search logins', spellcheck: 'false', hidden: true });
     search.addEventListener('input', renderPasswords);
-    const logins = h('div', { class: 'card', tabindex: '-1', role: 'group', 'aria-label': 'Saved logins' });
     const never = h('div', { class: 'card', tabindex: '-1', role: 'group', 'aria-label': 'Sites that are never saved' });
     const neverError = message('error');
     const neverPart = h('div', { hidden: true }, [h('h3', { text: 'Sites that are never saved' }), never, neverError]);
-    view.passwords = { search, logins, never, neverError, neverPart, rows: new Map(), empty: h('div', { class: 'empty' }) };
-    return [h('h3', { text: 'Saved logins' }), search, logins, loginForm(), neverPart, h('h3', { text: 'Import and export' }), h('div', { class: 'card' }, [importRow(), exportRow()])];
+    view.passwords = Object.assign(listOf('Saved logins', []), { search, never, neverError, neverPart });
+    return [h('h3', { text: 'Saved logins' }), search, view.passwords.node, loginForm(), neverPart, h('h3', { text: 'Import and export' }), h('div', { class: 'card' }, [importRow(), exportRow()])];
   }
 
-  function hidePasswords() {
-    view.passwords.rows.forEach((row) => row.hide());
+  function hideSecrets() {
+    for (const list of [view.passwords, view.cards]) list.rows.forEach((row) => row.hide());
+  }
+
+  function placeRows(list, entries, rowFor) {
+    const shown = new Set(entries.map((entry) => entry.id));
+    list.rows.forEach((row, id) => {
+      if (shown.has(id)) return;
+      row.hide();
+      list.rows.delete(id);
+    });
+    const nodes = entries.map((entry) => {
+      if (!list.rows.has(entry.id)) list.rows.set(entry.id, rowFor(entry.id));
+      const row = list.rows.get(entry.id);
+      row.update(entry);
+      return row.node;
+    });
+    if (!nodes.length) {
+      const [title, text] = list.none;
+      fill(list.empty, [h('b', { text: title }), h('span', { text })]);
+      nodes.push(list.empty);
+    }
+    place(list.node, nodes);
+  }
+
+  function listOf(label, none) {
+    return { node: h('div', { class: 'card', tabindex: '-1', role: 'group', 'aria-label': label }), rows: new Map(), empty: h('div', { class: 'empty' }), none };
   }
 
   function renderPasswords() {
@@ -469,24 +639,8 @@
     const saved = Model.savedLogins(view.settings, p.search.value);
     p.search.hidden = !saved.searchable;
     if (!saved.searchable) p.search.value = '';
-    const shown = new Set(saved.logins.map((login) => login.id));
-    p.rows.forEach((row, id) => {
-      if (shown.has(id)) return;
-      row.hide();
-      p.rows.delete(id);
-    });
-    const nodes = saved.logins.map((login) => {
-      if (!p.rows.has(login.id)) p.rows.set(login.id, loginRow(login.id));
-      const row = p.rows.get(login.id);
-      row.update(login);
-      return row.node;
-    });
-    if (!nodes.length) {
-      const [title, text] = saved.total ? ['No logins match', 'Search by site or user name.'] : ['No saved logins yet', 'Passwords you save are kept in the system keychain.'];
-      fill(p.empty, [h('b', { text: title }), h('span', { text })]);
-      nodes.push(p.empty);
-    }
-    place(p.logins, nodes);
+    p.none = saved.total ? ['No logins match', 'Search by site or user name.'] : ['No saved logins yet', 'Passwords you save are kept in the system keychain.'];
+    placeRows(p, saved.logins, loginRow);
     renderNeverSaved();
   }
 
@@ -565,7 +719,7 @@
     for (const s of Model.SECTIONS) {
       order.push({ id: s.id, title: s.title, fields: s.fields });
       for (const extra of EXTRA.filter((e) => e.after === s.id)) order.push(extra);
-      if (s.id === 'passwords') order.push(...EXTRA.filter((e) => e.after === 'shortcuts'));
+      if (s.id === 'autofill') order.push(...EXTRA.filter((e) => e.after === 'shortcuts'));
     }
     for (const s of order) {
       const link = h('a', { href: '#' + s.id, text: s.title });
@@ -585,14 +739,14 @@
       } else {
         const rows = s.fields.map(fieldRow);
         if (s.id === 'privacy') rows.push(historyDanger());
-        main.appendChild(section(s.id, s.title, [h('div', { class: 'card' }, rows)].concat(s.id === 'passwords' ? passwordParts() : [])));
+        main.appendChild(section(s.id, s.title, [h('div', { class: 'card' }, rows)].concat(s.id === 'passwords' ? passwordParts() : s.id === 'autofill' ? autofillParts() : [])));
       }
     }
     doc.body.appendChild(main);
     root.addEventListener('hashchange', jumpToHash);
-    root.addEventListener('pagehide', hidePasswords);
+    root.addEventListener('pagehide', hideSecrets);
     doc.addEventListener('visibilitychange', () => {
-      if (doc.visibilityState === 'hidden') hidePasswords();
+      if (doc.visibilityState === 'hidden') hideSecrets();
     });
   }
 
@@ -611,6 +765,7 @@
     renderEngines();
     renderBoosts();
     renderPasswords();
+    renderAutofill();
     renderUpdates();
   }
 

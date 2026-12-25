@@ -410,7 +410,7 @@ impl super::App {
         let Some(manager) = filters::manager(id) else {
             return false;
         };
-        webview::add_user_script(manager, script);
+        webview::add_user_scripts(manager, std::slice::from_ref(script));
         true
     }
 }

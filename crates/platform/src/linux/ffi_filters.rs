@@ -69,5 +69,11 @@ api! {
     fn webkit_user_content_manager_add_filter(manager: Ptr, filter: Ptr);
     fn webkit_user_content_manager_remove_filter_by_id(manager: Ptr, id: *const c_char);
     fn webkit_user_content_manager_remove_all_filters(manager: Ptr);
+    fn webkit_user_content_manager_remove_script(manager: Ptr, script: Ptr);
+    fn webkit_response_policy_decision_is_main_frame_main_resource(decision: Ptr) -> c_int;
     fn webkit_network_session_set_itp_enabled(session: Ptr, enabled: c_int);
+    fn webkit_cookie_manager_set_accept_policy(manager: Ptr, policy: c_int);
+    fn webkit_web_context_set_spell_checking_enabled(context: Ptr, enabled: c_int);
+    fn webkit_web_context_set_spell_checking_languages(context: Ptr, languages: *const *const c_char);
+    fn g_get_language_names() -> *const *const c_char;
 }

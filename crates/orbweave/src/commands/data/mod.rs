@@ -85,6 +85,9 @@ pub fn commands() -> Vec<Command> {
 }
 
 pub fn on_start(browser: &mut Browser, app: &mut App) {
+    if crate::bench::enabled() {
+        return;
+    }
     schedule::on_start(browser, app);
     update::on_start(browser, app);
 }

@@ -19,7 +19,7 @@ use crate::error::{CommandError, Failure};
 pub const SECRET_KEYS: &[&str] = &["password", "current-password", "new-password", "cc-number", "cc-csc", "cc-exp", "one-time-code"];
 
 pub fn commands() -> Vec<Command> {
-    vec![form_describe(), form_fill(), form_submit(), form_errors(), profiles_list(), profile_set()]
+    vec![form_describe(), form_fill(), form_submit(), form_errors(), profiles_list(), profile_set(), profile_remove()]
 }
 
 fn form_spec(
@@ -569,7 +569,9 @@ pub fn profiles_list() -> Command {
 
 pub fn is_secret_key(key: &str) -> bool {
     let lower = key.to_ascii_lowercase();
-    SECRET_KEYS.iter().any(|secret| lower == *secret) || lower.contains("password") || lower.contains("cvc") || lower.contains("cvv")
+    let joined: String = lower.chars().filter(char::is_ascii_alphanumeric).collect();
+    SECRET_KEYS.contains(&lower.as_str())
+        || ["password", "cvc", "cvv", "ccnumber", "cardnumber", "securitycode"].iter().any(|secret| joined.contains(secret))
 }
 
 pub fn profile_set() -> Command {
@@ -620,6 +622,33 @@ pub fn profile_set() -> Command {
     .with_text(|value| format!("saved profile {}", value.get("name").and_then(Value::as_str).unwrap_or_default()))
 }
 
+pub fn profile_remove() -> Command {
+    let spec = CommandSpec {
+        positionals: &["name"],
+        params: vec![Field::required("name", "Profile name", Shape::string())],
+        output: Shape::object(vec![Field::required("name", "Profile name", Shape::string())]),
+        permission: Permission::Manage,
+        effects: Effects::WRITE,
+        examples: &[Example { summary: "Remove a profile", args: r#"{"name":"personal"}"#, cli: "profile remove personal" }],
+        ..form_spec(
+            "profile.remove",
+            &["profile", "remove"],
+            "Remove profile",
+            "Delete a fill profile",
+            "Use when the user no longer wants an address kept",
+        )
+    };
+    Command::new(spec, |ctx, args, responder| {
+        let name = text(&args, "name").unwrap_or_default();
+        if ctx.browser.settings.page.profiles.remove(name).is_none() {
+            return responder.fail(CommandError::not_found(format!("no profile {name}")).with_hint("profiles_list"));
+        }
+        ctx.browser.changed();
+        responder.ok(json!({ "name": name }));
+    })
+    .with_text(|value| format!("removed profile {}", value.get("name").and_then(Value::as_str).unwrap_or_default()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -647,6 +676,7 @@ mod tests {
         assert!(is_secret_key("password"));
         assert!(is_secret_key("cc-number"));
         assert!(is_secret_key("card_cvc"));
+        assert!(is_secret_key("Card number"));
         assert!(!is_secret_key("email"));
     }
 

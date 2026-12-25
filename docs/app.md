@@ -232,9 +232,9 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | browse | 90 |
 | data | 41 |
 | surfaces | 30 |
-| page | 79 |
+| page | 85 |
 | env | 44 |
-| total | 284 |
+| total | 290 |
 
 ### browse (90 commands)
 
@@ -412,7 +412,7 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `tools.enable` | Read | `orbweave tools enable` | `tools_enable` | core | tools X P1 |
 | `wait.resume` | Read | `orbweave wait resume` | `wait_resume` | full | tools T P1 |
 
-### page (79 commands)
+### page (85 commands)
 
 | Registry id | Permission | CLI | MCP tool | Profile | Source |
 |---|---|---|---|---|---|
@@ -422,6 +422,11 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `auth.login` | Sensitive | `orbweave auth login` | `auth_login` | core | tools G P0 |
 | `auth.status` | Read | `orbweave auth status` | `auth_status` | vault | tools G P1 |
 | `ax.native` | Read | `orbweave ax native` | `ax_native` | dev | tools C P2 |
+| `card.fill` | Sensitive | `orbweave card fill` | `card_fill` | vault | sessions-vault |
+| `card.remove` | Admin | `orbweave card remove` | `card_remove` | full | sessions-vault |
+| `card.reveal` | Admin | `orbweave card reveal` | `card_reveal` | full | sessions-vault |
+| `card.save` | Admin | `orbweave card save` | `card_save` | full | sessions-vault |
+| `cards.list` | Read | `orbweave cards list` | `cards_list` | vault | sessions-vault |
 | `click` | Interact | `orbweave click` | `click` | full | tools E P0 |
 | `console.read` | Read | `orbweave console read` | `console_read` | dev | tools J P0 |
 | `describe` | Read | `orbweave describe` | `describe` | full | tools C P1 |
@@ -462,6 +467,7 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `perf.metrics` | Read | `orbweave perf metrics` | `perf_metrics` | dev | tools W P2 |
 | `permission.set` | Sensitive | `orbweave permission set` | `permission_set` | full | tools J P1 |
 | `press` | Interact | `orbweave press` | `press` | full | tools E P0 |
+| `profile.remove` | Manage | `orbweave profile remove` | `profile_remove` | forms | sessions-vault |
 | `profile.set` | Manage | `orbweave profile set` | `profile_set` | forms | tools F P1 |
 | `profiles.list` | Read | `orbweave profiles list` | `profiles_list` | forms | tools F P1 |
 | `read` | Navigate | `orbweave read` | `read` | core | tools A P0 |

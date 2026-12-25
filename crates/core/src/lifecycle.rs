@@ -78,10 +78,13 @@ pub fn blocker(policy: &TabPolicy, tab: &TabFacts, now_ms: i64, explicit: bool) 
 }
 
 pub fn to_sleep(policy: &TabPolicy, tabs: &[TabFacts], now_ms: i64) -> Vec<String> {
+    to_sleep_after(policy, tabs, now_ms, i64::from(policy.sleep_after_minutes) * 60_000)
+}
+
+pub fn to_sleep_after(policy: &TabPolicy, tabs: &[TabFacts], now_ms: i64, timeout_ms: i64) -> Vec<String> {
     if !policy.sleep_enabled {
         return Vec::new();
     }
-    let timeout_ms = i64::from(policy.sleep_after_minutes) * 60_000;
     let mut eligible: Vec<&TabFacts> = tabs.iter().filter(|tab| blocker(policy, tab, now_ms, false).is_none()).collect();
     eligible.sort_by_key(|tab| tab.hidden_since_ms);
     let mut chosen: Vec<String> =
@@ -117,6 +120,14 @@ mod tests {
         assert_eq!(to_sleep(&policy, &tabs, now), vec!["t1".to_string()]);
         let off = TabPolicy { sleep_enabled: false, ..policy };
         assert!(to_sleep(&off, &tabs, now).is_empty());
+    }
+
+    #[test]
+    fn a_timeout_in_milliseconds_overrides_the_minutes_setting() {
+        let policy = TabPolicy { sleep_after_minutes: 15, ..TabPolicy::default() };
+        let tabs = vec![awake("t1", 0), awake("t2", 4_000)];
+        assert_eq!(to_sleep_after(&policy, &tabs, 5_000, 5_000), vec!["t1".to_string()]);
+        assert!(to_sleep(&policy, &tabs, 5_000).is_empty());
     }
 
     #[test]

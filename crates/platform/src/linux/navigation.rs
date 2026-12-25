@@ -1,7 +1,7 @@
-use std::ffi::{c_char, c_int};
+use std::ffi::{CStr, c_char, c_int};
 
 use super::ffi::{
-    FALSE, GError, Ptr, TRUE, borrowed, connect, cstring, error_matches, g_quark_to_string, soup_message_headers_get_one,
+    FALSE, GError, Ptr, TRUE, borrowed, connect, error_matches, g_quark_to_string, soup_message_headers_get_one,
     webkit_navigation_action_get_modifiers, webkit_navigation_action_get_mouse_button, webkit_navigation_action_get_navigation_type,
     webkit_navigation_action_get_request, webkit_navigation_action_is_user_gesture,
     webkit_navigation_policy_decision_get_navigation_action, webkit_network_error_quark, webkit_policy_decision_download,
@@ -9,8 +9,10 @@ use super::ffi::{
     webkit_response_policy_decision_is_mime_type_supported, webkit_uri_request_get_uri, webkit_uri_response_get_http_headers,
     webkit_web_view_get_estimated_load_progress, webkit_web_view_get_title, webkit_web_view_get_uri, webkit_web_view_is_playing_audio,
 };
+use super::ffi_filters::webkit_response_policy_decision_is_main_frame_main_resource;
 use super::registry::{self, id_from};
 use super::runtime;
+use super::webview::trim_document_referrer;
 use crate::chrome_url::is_chrome_url;
 use crate::files::is_attachment_disposition;
 use crate::types::{Event, WebViewId};
@@ -87,7 +89,7 @@ unsafe extern "C" fn on_load_failed(view: Ptr, _event: c_int, failing: *const c_
 unsafe extern "C" fn on_decide_policy(_view: Ptr, decision: Ptr, kind: c_int, data: Ptr) -> c_int {
     match kind {
         DECISION_NAVIGATION => navigation_policy(id_from(data), decision),
-        DECISION_RESPONSE => response_policy(decision),
+        DECISION_RESPONSE => response_policy(id_from(data), decision),
         _ => FALSE,
     }
 }
@@ -126,21 +128,27 @@ fn navigation_policy(webview: WebViewId, decision: Ptr) -> c_int {
     FALSE
 }
 
-fn is_attachment(decision: Ptr) -> bool {
+fn response_header(decision: Ptr, name: &CStr) -> Option<String> {
     let response = unsafe { webkit_response_policy_decision_get_response(decision) };
     if response.is_null() {
-        return false;
+        return None;
     }
     let headers = unsafe { webkit_uri_response_get_http_headers(response) };
     if headers.is_null() {
-        return false;
+        return None;
     }
-    let name = cstring("Content-Disposition");
     let value = unsafe { soup_message_headers_get_one(headers, name.as_ptr()) };
-    !value.is_null() && is_attachment_disposition(&borrowed(value))
+    (!value.is_null()).then(|| borrowed(value))
 }
 
-fn response_policy(decision: Ptr) -> c_int {
+fn is_attachment(decision: Ptr) -> bool {
+    response_header(decision, c"Content-Disposition").is_some_and(|value| is_attachment_disposition(&value))
+}
+
+fn response_policy(webview: WebViewId, decision: Ptr) -> c_int {
+    if unsafe { webkit_response_policy_decision_is_main_frame_main_resource(decision) } != FALSE {
+        trim_document_referrer(webview, &response_header(decision, c"Referrer-Policy").unwrap_or_default());
+    }
     let supported = unsafe { webkit_response_policy_decision_is_mime_type_supported(decision) } != FALSE;
     if supported && !is_attachment(decision) {
         return FALSE;

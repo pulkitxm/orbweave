@@ -5,7 +5,7 @@ use std::time::Duration;
 use orbweave_core::filters;
 use orbweave_core::settings::Settings;
 use orbweave_core::settings_browse::FilterList;
-use orbweave_platform::{App, UserScript, World};
+use orbweave_platform::{App, Protections, UserScript, World};
 use orbweave_registry::{Effects, Example, Field, Permission, Shape};
 use serde_json::{Value, json};
 
@@ -159,6 +159,7 @@ const GLOBAL_PRIVACY_CONTROL: &str = "(() => { try { Object.defineProperty(Navig
 
 const FARBLE: &str = include_str!("js/farble.js");
 const LINKS: &str = include_str!("js/links.js");
+const REFERRER: &str = include_str!("js/referrer.js");
 
 fn session_key() -> u64 {
     static KEY: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
@@ -175,18 +176,64 @@ pub fn page_scripts(settings: &Settings) -> Vec<UserScript> {
         scripts.push(UserScript { source: GLOBAL_PRIVACY_CONTROL.into(), world: World::Page, all_frames: true });
     }
     if cfg!(target_os = "linux") && settings.privacy.clean_links {
-        let config = json!({ "names": orbweave_platform::TRACKING_PARAMETERS, "prefixes": orbweave_platform::TRACKING_PREFIXES });
+        let config = json!({
+            "names": orbweave_platform::TRACKING_PARAMETERS,
+            "prefixes": orbweave_platform::TRACKING_PREFIXES,
+            "redirectors": orbweave_platform::TRACKING_REDIRECTORS,
+        });
         scripts.push(UserScript { source: super::js::installer(LINKS, &config), world: World::Agent, all_frames: true });
+    }
+    if cfg!(target_os = "linux") && settings.privacy.trim_referrer {
+        let config = json!({ "lax": orbweave_platform::LAX_POLICIES, "policy": orbweave_platform::TRIMMED_POLICY });
+        scripts.push(UserScript { source: super::js::installer(REFERRER, &config), world: World::Agent, all_frames: true });
     }
     scripts
 }
 
-pub fn apply_privacy(browser: &Browser) {
-    orbweave_platform::set_link_cleaning(browser.settings.privacy.clean_links);
+pub fn apply_privacy(browser: &Browser, app: &mut App) {
+    let privacy = &browser.settings.privacy;
+    orbweave_platform::set_link_cleaning(privacy.clean_links);
+    let protections = Protections {
+        block_third_party_cookies: privacy.block_third_party_cookies,
+        safe_browsing: privacy.safe_browsing,
+        trim_referrer: privacy.trim_referrer,
+        spell_check: browser.settings.general.spell_check,
+    };
+    if protections == orbweave_platform::protections() {
+        return;
+    }
+    orbweave_platform::set_protections(protections);
+    for tab in browser.tabs.live_ids() {
+        if let Some(webview) = browser.tabs.webview(&tab) {
+            app.env_protect(webview);
+        }
+    }
+}
+
+fn protection_state(os: &str, setting: &str, enabled: bool) -> &'static str {
+    match (os, setting) {
+        ("macos", "privacy.block_third_party_cookies") => "fixed_on",
+        ("linux", "privacy.safe_browsing") => "unsupported",
+        ("macos" | "linux", _) if enabled => "on",
+        ("macos" | "linux", _) => "off",
+        _ => "unsupported",
+    }
+}
+
+fn protection_values(settings: &Settings) -> Vec<Value> {
+    [
+        ("privacy.block_third_party_cookies", settings.privacy.block_third_party_cookies),
+        ("privacy.safe_browsing", settings.privacy.safe_browsing),
+        ("privacy.trim_referrer", settings.privacy.trim_referrer),
+        ("general.spell_check", settings.general.spell_check),
+    ]
+    .into_iter()
+    .map(|(setting, enabled)| json!({ "setting": setting, "state": protection_state(std::env::consts::OS, setting, enabled) }))
+    .collect()
 }
 
 pub fn on_start(browser: &mut Browser, app: &mut App) {
-    apply_privacy(browser);
+    apply_privacy(browser, app);
     if !browser.settings.privacy.block_trackers {
         return;
     }
@@ -339,6 +386,7 @@ fn status_value(browser: &Browser, site: Option<String>) -> Value {
         "site": site,
         "siteEnabled": site_enabled(browser, site.as_deref()),
         "sitesOff": browser.settings.privacy.shields_off,
+        "protections": protection_values(&browser.settings),
     })
 }
 
@@ -376,6 +424,18 @@ fn status_shape() -> Shape {
         Field::optional("site", "Site of the tab or the site asked about", Shape::string()),
         Field::required("siteEnabled", "Shields are up on that site", Shape::Bool),
         Field::required("sitesOff", "Sites with Shields down", Shape::array(Shape::string())),
+        Field::required(
+            "protections",
+            "Engine protections and what this platform does with their settings",
+            Shape::array(Shape::object(vec![
+                Field::required("setting", "Setting that controls it", Shape::string()),
+                Field::required(
+                    "state",
+                    "on or off as set, fixed_on when the engine cannot turn it off, unsupported when it has none",
+                    Shape::one_of(&["on", "off", "fixed_on", "unsupported"]),
+                ),
+            ])),
+        ),
     ])
 }
 
@@ -419,6 +479,10 @@ fn status_text(value: &Value) -> String {
             line.push_str(&format!(" ({error})"));
         }
         lines.push(line);
+    }
+    for protection in value["protections"].as_array().into_iter().flatten() {
+        let field = |name: &str| protection[name].as_str().unwrap_or_default().replace("fixed_on", "always on");
+        lines.push(format!("{}: {}", field("setting"), field("state")));
     }
     lines.join("\n")
 }
@@ -507,6 +571,17 @@ mod tests {
         assert!(valid_name("my-list_2"));
         assert!(!valid_name("../etc"));
         assert!(!valid_name(""));
+    }
+
+    #[test]
+    fn protections_report_what_the_platform_does_with_them() {
+        let cookies = "privacy.block_third_party_cookies";
+        assert_eq!(protection_state("macos", cookies, false), "fixed_on");
+        assert_eq!(protection_state("linux", cookies, false), "off");
+        assert_eq!(protection_state("macos", "privacy.safe_browsing", true), "on");
+        assert_eq!(protection_state("linux", "privacy.safe_browsing", true), "unsupported");
+        assert_eq!(protection_state("linux", "general.spell_check", true), "on");
+        assert_eq!(protection_state("windows", "privacy.trim_referrer", true), "unsupported");
     }
 
     #[test]

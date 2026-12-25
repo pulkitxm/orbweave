@@ -4,16 +4,17 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use super::dispatch::{Pending, fail_later};
-use super::ffi::{GError, Ptr, borrowed, cstring, g_bytes_new, g_bytes_unref, take_error};
+use super::ffi::{GError, Ptr, borrowed, cstring, g_bytes_new, g_bytes_unref, take_error, webkit_user_script_unref};
 use super::ffi_filters::{
     g_strfreev, webkit_user_content_filter_store_fetch_identifiers, webkit_user_content_filter_store_fetch_identifiers_finish,
     webkit_user_content_filter_store_load, webkit_user_content_filter_store_load_finish, webkit_user_content_filter_store_new,
     webkit_user_content_filter_store_remove, webkit_user_content_filter_store_save, webkit_user_content_filter_store_save_finish,
     webkit_user_content_filter_unref, webkit_user_content_manager_add_filter, webkit_user_content_manager_remove_all_filters,
-    webkit_user_content_manager_remove_filter_by_id,
+    webkit_user_content_manager_remove_filter_by_id, webkit_user_content_manager_remove_script,
 };
 use super::private::private_dir;
-use crate::types::{Reply, WebViewId};
+use super::webview::add_user_script;
+use crate::types::{Reply, UserScript, WebViewId};
 
 const APPLY_TIMEOUT: Duration = Duration::from_secs(30);
 const PREPARE_TIMEOUT: Duration = Duration::from_secs(180);
@@ -28,8 +29,10 @@ impl Drop for Filter {
 
 struct Attached {
     manager: Ptr,
+    session: Ptr,
     ids: Vec<String>,
     generation: u64,
+    referrer_script: Option<Ptr>,
 }
 
 struct Job {
@@ -44,11 +47,13 @@ thread_local! {
     static ATTACHED: RefCell<HashMap<WebViewId, Attached>> = RefCell::new(HashMap::new());
 }
 
-pub(crate) fn attach(webview: WebViewId, manager: Ptr) {
-    ATTACHED.with_borrow_mut(|attached| attached.insert(webview, Attached { manager, ids: Vec::new(), generation: 0 }));
+pub(crate) fn attach(webview: WebViewId, manager: Ptr, session: Ptr) {
+    let entry = Attached { manager, session, ids: Vec::new(), generation: 0, referrer_script: None };
+    ATTACHED.with_borrow_mut(|attached| attached.insert(webview, entry));
 }
 
 pub(crate) fn detach(webview: WebViewId) {
+    set_referrer_script(webview, None);
     if let Some(entry) = ATTACHED.with_borrow_mut(|attached| attached.remove(&webview)) {
         unsafe { webkit_user_content_manager_remove_all_filters(entry.manager) };
     }
@@ -56,6 +61,25 @@ pub(crate) fn detach(webview: WebViewId) {
 
 pub(crate) fn manager(webview: WebViewId) -> Option<Ptr> {
     ATTACHED.with_borrow(|attached| attached.get(&webview).map(|entry| entry.manager))
+}
+
+pub(crate) fn session(webview: WebViewId) -> Option<Ptr> {
+    ATTACHED.with_borrow(|attached| attached.get(&webview).map(|entry| entry.session))
+}
+
+pub(crate) fn set_referrer_script(webview: WebViewId, script: Option<&UserScript>) {
+    ATTACHED.with_borrow_mut(|attached| {
+        let Some(entry) = attached.get_mut(&webview) else {
+            return;
+        };
+        if let Some(old) = entry.referrer_script.take() {
+            unsafe {
+                webkit_user_content_manager_remove_script(entry.manager, old);
+                webkit_user_script_unref(old);
+            }
+        }
+        entry.referrer_script = script.map(|script| add_user_script(entry.manager, script));
+    });
 }
 
 fn store() -> Result<Ptr, String> {

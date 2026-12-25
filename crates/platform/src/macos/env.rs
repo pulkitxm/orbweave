@@ -112,6 +112,12 @@ impl super::App {
         }
     }
 
+    pub fn env_protect(&mut self, webview: WebViewId) {
+        if let Some(entry) = self.entry(webview) {
+            super::webview::protect(&entry.view);
+        }
+    }
+
     pub fn env_prepare_rules(&mut self, lists: Vec<(String, String)>, reply: Reply<()>) {
         rules::prepare(self.main_thread(), lists, reply);
     }

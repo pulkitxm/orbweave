@@ -46,12 +46,15 @@ define_class!(
             decision: &block2::DynBlock<dyn Fn(WKNavigationActionPolicy, NonNull<WKWebpagePreferences>)>,
         ) {
             super::env::webpage_preferences(self.ivars().webview, preferences);
-            if let Some(clean) = cleaned_request(action) {
+            let policy = self.action_policy(action);
+            if policy == WKNavigationActionPolicy::Allow
+                && let Some(clean) = cleaned_request(action)
+            {
                 decision.call((WKNavigationActionPolicy::Cancel, NonNull::from(preferences)));
                 unsafe { web_view.loadRequest(&clean) };
                 return;
             }
-            decision.call((self.action_policy(action), NonNull::from(preferences)));
+            decision.call((policy, NonNull::from(preferences)));
         }
 
         #[unsafe(method(webView:decidePolicyForNavigationResponse:decisionHandler:))]
@@ -124,9 +127,6 @@ fn is_attachment(response: &WKNavigationResponse) -> bool {
 }
 
 fn cleaned_request(action: &WKNavigationAction) -> Option<Retained<NSMutableURLRequest>> {
-    if !crate::link_cleaning() {
-        return None;
-    }
     let main_frame = unsafe { action.targetFrame() }.is_some_and(|frame| unsafe { frame.isMainFrame() });
     let kind = unsafe { action.navigationType() };
     if !main_frame || kind == WKNavigationType::BackForward || kind == WKNavigationType::Reload {
@@ -136,10 +136,22 @@ fn cleaned_request(action: &WKNavigationAction) -> Option<Retained<NSMutableURLR
     if request.HTTPMethod().is_some_and(|method| !method.to_string().eq_ignore_ascii_case("GET")) {
         return None;
     }
-    let clean = crate::clean_url(&action_url(action))?;
-    let address = NSURL::URLWithString(&NSString::from_str(&clean))?;
+    let url = action_url(action);
+    let clean = if crate::link_cleaning() { crate::clean_url(&url) } else { None };
+    let referrer = request
+        .valueForHTTPHeaderField(ns_string!("Referer"))
+        .filter(|_| clean.is_some() || crate::protections().trim_referrer)
+        .and_then(|referrer| crate::protections::trimmed_referrer(&referrer.to_string(), clean.as_deref().unwrap_or(&url)));
+    if clean.is_none() && referrer.is_none() {
+        return None;
+    }
     let copy = request.mutableCopy();
-    copy.setURL(Some(&address));
+    if let Some(clean) = clean {
+        copy.setURL(Some(&*NSURL::URLWithString(&NSString::from_str(&clean))?));
+    }
+    if let Some(referrer) = referrer {
+        copy.setValue_forHTTPHeaderField(Some(&NSString::from_str(&referrer)), ns_string!("Referer"));
+    }
     Some(copy)
 }
 

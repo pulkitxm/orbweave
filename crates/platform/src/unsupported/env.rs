@@ -19,6 +19,8 @@ impl super::App {
         reply(self, Err(UNSUPPORTED.to_string()));
     }
 
+    pub fn env_protect(&mut self, _webview: WebViewId) {}
+
     pub fn env_emulate(&mut self, _webview: WebViewId, emulation: &NativeEmulation) -> Vec<&'static str> {
         let mut unsupported = Vec::new();
         if emulation.dark.is_some() {
