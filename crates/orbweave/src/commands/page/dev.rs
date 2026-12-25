@@ -160,7 +160,7 @@ fn inspector(ctx: &mut crate::command::Ctx<'_>, args: &Value, responder: Respond
         Ok(tab) => tab,
         Err(error) => return responder.fail(error),
     };
-    if ctx.browser.windows.main().is_none() {
+    if ctx.browser.windows.main().is_none() || orbweave_platform::is_hidden() {
         return responder.fail(CommandError::unsupported("the inspector needs a visible window").with_hint("console_read"));
     }
     with_live(ctx, args, Access::Read, responder, move |browser, app, live, responder| {

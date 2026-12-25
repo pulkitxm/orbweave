@@ -1,6 +1,7 @@
 use crate::role::LaunchOptions;
 
 pub const MODES: &[&str] = &["auto", "xvfb", "none"];
+pub const HEADLESS_HOSTS: (&str, &str) = ("ORBWEAVE_HEADLESS", "1");
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Display {
@@ -24,12 +25,19 @@ pub fn prepare(mut options: LaunchOptions) -> LaunchOptions {
     };
     options.hidden = true;
     options.agents_only = true;
+    if let Some((name, value)) = host_environment(std::env::var_os(HEADLESS_HOSTS.0).is_some()) {
+        unsafe { std::env::set_var(name, value) };
+    }
     match display(&mode) {
         Display::Virtual(name) => eprintln!("orbweave: headless on virtual display {name}"),
         Display::Missing(reason) => eprintln!("orbweave: headless mode has no display: {reason}"),
         Display::Existing | Display::NotNeeded => {}
     }
     options
+}
+
+pub fn host_environment(already_set: bool) -> Option<(&'static str, &'static str)> {
+    (cfg!(all(unix, not(target_os = "macos"))) && !already_set).then_some(HEADLESS_HOSTS)
 }
 
 fn display(mode: &str) -> Display {
@@ -108,6 +116,13 @@ mod tests {
         assert!(options.agents_only);
         let normal = prepare(LaunchOptions::default());
         assert!(!normal.hidden);
+    }
+
+    #[test]
+    fn headless_runs_map_background_hosts_on_linux_unless_the_user_chose() {
+        let expected = cfg!(all(unix, not(target_os = "macos"))).then_some(HEADLESS_HOSTS);
+        assert_eq!(host_environment(false), expected);
+        assert_eq!(host_environment(true), None);
     }
 
     #[test]

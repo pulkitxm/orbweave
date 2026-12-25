@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use orbweave::catalogue::Catalogue;
@@ -14,11 +14,12 @@ use orbweave_net::endpoint::{EndpointInfo, RunDir};
 use orbweave_net::http::{Exchange, Request, Response, Router, Server, ServerConfig};
 use serde_json::{Value, json};
 
-use crate::support::{BINARY, Run, TempDir, command};
+use crate::support::{BINARY, Run, TempDir, command, terminal};
 
 pub const WAIT: Duration = Duration::from_secs(30);
 
 static LAUNCHES: Mutex<()> = Mutex::new(());
+static SPAWNS: Mutex<()> = Mutex::new(());
 
 pub struct Instance {
     child: Option<Child>,
@@ -27,8 +28,14 @@ pub struct Instance {
     _guard: MutexGuard<'static, ()>,
 }
 
-fn run(output: std::io::Result<std::process::Output>) -> Run {
-    match output {
+fn start(process: &mut Command) -> std::io::Result<Child> {
+    let _one_at_a_time = SPAWNS.lock().unwrap_or_else(PoisonError::into_inner);
+    process.spawn()
+}
+
+fn run(process: &mut Command) -> Run {
+    let child = start(process.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()));
+    match child.and_then(Child::wait_with_output) {
         Ok(output) => Run {
             status: output.status.code(),
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -121,7 +128,7 @@ impl Instance {
     }
 
     pub fn cli(&self, args: &[&str]) -> Run {
-        run(self.command().args(args).arg("--no-launch").stdin(Stdio::null()).output())
+        run(self.command().args(args).arg("--no-launch"))
     }
 
     pub fn agent(&self, agent: &str, args: &[&str]) -> Run {
@@ -139,8 +146,7 @@ impl Instance {
     }
 
     pub fn human(&self, args: &[&str]) -> Run {
-        let mut process = Command::new("script");
-        process.arg("-q").arg("/dev/null").arg(BINARY).args(args).arg("--no-launch");
+        let mut process = terminal(&[args, &["--no-launch"]].concat());
         process
             .env("ORBWEAVE_DATA_DIR", self.data.path())
             .env("ORBWEAVE_HIDDEN", "1")
@@ -151,7 +157,7 @@ impl Instance {
         {
             process.env_remove(key);
         }
-        let mut result = run(process.stdin(Stdio::null()).output());
+        let mut result = run(&mut process);
         result.stdout = clean_tty(&result.stdout);
         result
     }

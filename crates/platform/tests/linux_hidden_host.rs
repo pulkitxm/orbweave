@@ -12,8 +12,12 @@ mod scenario {
     use std::collections::{HashMap, VecDeque};
     use std::time::{Duration, Instant};
 
+    use std::path::PathBuf;
+    use std::rc::Rc;
+
+    use super::gtk;
     use orbweave_platform::{
-        App, Content, Event, HostId, Parent, Rect, Store, WebViewId, WebViewOptions, WindowId, WindowOptions, World, run,
+        App, Content, Event, HostId, Parent, Rect, Store, WebViewId, WebViewOptions, WindowId, WindowOptions, World, run, set_hidden,
     };
 
     const HOST_SIZE: (f64, f64) = (640.0, 400.0);
@@ -68,6 +72,7 @@ mod scenario {
                 job(app);
             }
             None => {
+                let _ = std::fs::remove_dir_all(scratch(""));
                 println!("all {} checks passed", STATE.with_borrow(|state| state.passed));
                 app.quit();
             }
@@ -232,13 +237,177 @@ mod scenario {
         step("animation frames run after docking again", |app| {
             eventually(app, World::Page, FRAME_PROBE, "frame", "animation frame after docking again");
         });
+        queue_visible_steps();
         step("destroying the hosted view", |app| {
-            let page = page();
-            app.destroy_webview(page);
-            check(app.url(page).is_none(), "hosted view is gone");
-            app.close_window(window());
-            next(app);
+            open_print_dialog(app, |app| {
+                let page = page();
+                app.destroy_webview(page);
+                check(app.url(page).is_none(), "hosted view is gone");
+                next(app);
+            });
         });
+        step("a print dialog outlives its tab without printing trouble", |app| {
+            gtk::respond(gtk::windows(PRINT_DIALOG)[0], RESPONSE_OK);
+            wait_then(
+                app,
+                "the orphaned print dialog to close",
+                || gtk::windows(PRINT_DIALOG).is_empty(),
+                |app| {
+                    later(app, Duration::from_millis(500), next);
+                },
+            );
+        });
+        step("quitting does not wait for an open dialog", |app| {
+            app.choose_files(Some(window()), false, Box::new(|_| {}));
+            wait_then(app, "the last file dialog", || !gtk::windows(FILE_DIALOG).is_empty(), next);
+        });
+    }
+
+    const FILE_DIALOG: &str = "GtkFileChooserDialog";
+    const PRINT_DIALOG: &str = "GtkPrintUnixDialog";
+    const RESPONSE_ACCEPT: i32 = -3;
+    const RESPONSE_OK: i32 = -5;
+    const RESPONSE_CANCEL: i32 = -6;
+
+    fn scratch(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("orbweave-visible-check-{}", std::process::id())).join(name)
+    }
+
+    fn wait_then(app: &mut App, label: &'static str, ready: impl Fn() -> bool + 'static, then: impl FnOnce(&mut App) + 'static) {
+        attempt(app, label, Instant::now(), ready, then);
+    }
+
+    fn attempt(
+        app: &mut App,
+        label: &'static str,
+        started: Instant,
+        ready: impl Fn() -> bool + 'static,
+        then: impl FnOnce(&mut App) + 'static,
+    ) {
+        if ready() {
+            check(true, label);
+            then(app);
+        } else if started.elapsed() > WAIT_LIMIT {
+            fail(&format!("timed out waiting for {label}"));
+        } else {
+            later(app, POLL, move |app| attempt(app, label, started, ready, then));
+        }
+    }
+
+    fn choose(app: &mut App, multiple: bool, pick: Option<PathBuf>) {
+        let expected: Vec<PathBuf> = pick.iter().cloned().collect();
+        let chosen = Rc::new(RefCell::new(None));
+        let answer = Rc::clone(&chosen);
+        app.choose_files(Some(window()), multiple, Box::new(move |paths| *answer.borrow_mut() = Some(paths)));
+        wait_then(
+            app,
+            "the file dialog",
+            || !gtk::windows(FILE_DIALOG).is_empty(),
+            move |app| {
+                let dialog = gtk::windows(FILE_DIALOG)[0];
+                let response = if pick.is_some() { RESPONSE_ACCEPT } else { RESPONSE_CANCEL };
+                if let Some(path) = &pick {
+                    gtk::select_file(dialog, path);
+                }
+                let ready = move || pick.is_none() || gtk::has_selected_file(dialog);
+                wait_then(app, "the selection", ready, move |app| {
+                    gtk::respond(dialog, response);
+                    let settled = Rc::clone(&chosen);
+                    wait_then(
+                        app,
+                        "the chosen files",
+                        move || settled.borrow().is_some(),
+                        move |app| {
+                            let paths = chosen.borrow_mut().take().unwrap_or_default();
+                            check(paths == expected, &format!("chosen {paths:?}"));
+                            next(app);
+                        },
+                    );
+                });
+            },
+        );
+    }
+
+    fn open_print_dialog(app: &mut App, then: impl FnOnce(&mut App) + 'static) {
+        app.print(
+            page(),
+            Some(window()),
+            Box::new(|app, result| {
+                check(result.is_ok(), &format!("print {result:?}"));
+                wait_then(app, "the print dialog", || !gtk::windows(PRINT_DIALOG).is_empty(), then);
+            }),
+        );
+    }
+
+    fn queue_visible_steps() {
+        step("files open in their default app", |app| {
+            let note = scratch("note.txt");
+            std::fs::write(&note, "opened by the default app").unwrap_or_else(|error| fail(&format!("note: {error}")));
+            check(app.open_path(&note), "the note opened");
+            check(!app.open_path(&scratch("missing.txt")), "a missing file does not open");
+            let opened = || std::fs::read_to_string(scratch("opened.txt")).is_ok_and(|text| text == "opened by the default app");
+            wait_then(app, "the default app to receive the note", opened, next);
+        });
+        step("one file can be chosen", |app| choose(app, false, Some(scratch("note.txt"))));
+        step("several files can be chosen", |app| choose(app, true, Some(scratch("note.txt"))));
+        step("a cancelled file dialog chooses nothing", |app| choose(app, false, None));
+        step("a cancelled print dialog prints nothing", |app| {
+            open_print_dialog(app, |app| {
+                gtk::respond(gtk::windows(PRINT_DIALOG)[0], RESPONSE_CANCEL);
+                wait_then(app, "the print dialog to close", || gtk::windows(PRINT_DIALOG).is_empty(), next);
+            });
+        });
+        step("an accepted print dialog prints with its settings", |app| {
+            open_print_dialog(app, |app| {
+                let dialog = gtk::windows(PRINT_DIALOG)[0];
+                gtk::print_to_file(dialog, &scratch("dialog.pdf"));
+                wait_then(
+                    app,
+                    "a printer",
+                    move || gtk::has_printer(dialog),
+                    move |app| {
+                        gtk::respond(dialog, RESPONSE_OK);
+                        let printed = || std::fs::read(scratch("dialog.pdf")).is_ok_and(|bytes| bytes.ends_with(b"%%EOF\n"));
+                        wait_then(app, "the printed file", printed, next);
+                    },
+                );
+            });
+        });
+        step("the inspector opens for a page in the window", |app| {
+            app.reparent(page(), Parent::Window(window()));
+            let before = gtk::toplevel_count();
+            check(app.show_inspector(page(), true).is_ok(), "inspector accepted");
+            wait_then(app, "the inspector window", move || gtk::toplevel_count() > before, next);
+        });
+        step("the hidden app opens no dialog", |app| {
+            set_hidden(true);
+            app.choose_files(Some(window()), false, Box::new(|paths| check(paths.is_empty(), "no files while hidden")));
+            check(app.show_inspector(page(), false).is_err(), "no inspector while hidden");
+            check(!app.open_path(&scratch("note.txt")), "no app started while hidden");
+            app.print(
+                page(),
+                Some(window()),
+                Box::new(|app, result| {
+                    check(result == Err("printing needs a visible window".into()), &format!("hidden print {result:?}"));
+                    check(gtk::windows(FILE_DIALOG).is_empty() && gtk::windows(PRINT_DIALOG).is_empty(), "no dialog while hidden");
+                    set_hidden(false);
+                    next(app);
+                }),
+            );
+        });
+    }
+
+    fn install_default_app() {
+        let folder = scratch("applications");
+        let entry = format!(
+            "[Desktop Entry]\nType=Application\nName=Orbweave check\nExec=cp %f {}\nMimeType=text/plain;\n",
+            scratch("opened.txt").display()
+        );
+        let written = std::fs::create_dir_all(&folder)
+            .and_then(|()| std::fs::write(folder.join("orbweave-check.desktop"), entry))
+            .and_then(|()| std::fs::write(folder.join("mimeapps.list"), "[Default Applications]\ntext/plain=orbweave-check.desktop\n"));
+        written.unwrap_or_else(|error| fail(&format!("default app: {error}")));
+        unsafe { std::env::set_var("XDG_DATA_HOME", scratch("")) };
     }
 
     fn snapshot_check(app: &mut App, size: (f64, f64)) {
@@ -268,11 +437,105 @@ mod scenario {
 
     pub fn start() {
         unsafe { std::env::remove_var("ORBWEAVE_HEADLESS") };
+        unsafe { std::env::set_var("GDK_DEBUG", "no-portals") };
+        install_default_app();
         std::thread::spawn(|| {
             std::thread::sleep(WATCHDOG);
             eprintln!("FAIL: watchdog expired");
             std::process::exit(2);
         });
         run(handle);
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod gtk {
+    use std::ffi::{CStr, CString, c_char, c_int, c_uint, c_void};
+    use std::path::Path;
+
+    type Ptr = *mut c_void;
+
+    #[cfg_attr(target_env = "gnu", link(name = "dl"))]
+    unsafe extern "C" {
+        fn dlopen(filename: *const c_char, flags: c_int) -> Ptr;
+        fn dlsym(handle: Ptr, symbol: *const c_char) -> Ptr;
+    }
+
+    const RTLD_NOW: c_int = 2;
+
+    macro_rules! gtk {
+        ($name:ident($($arg:expr => $kind:ty),*) -> $ret:ty) => {{
+            let name = CString::new(stringify!($name)).expect("symbol name");
+            let found = unsafe { dlsym(dlopen(c"libgtk-4.so.1".as_ptr(), RTLD_NOW), name.as_ptr()) };
+            assert!(!found.is_null(), "GTK has no symbol {name:?}");
+            unsafe { std::mem::transmute::<Ptr, unsafe extern "C" fn($($kind),*) -> $ret>(found)($($arg),*) }
+        }};
+    }
+
+    fn is(widget: Ptr, kind: &str) -> bool {
+        let name = gtk!(g_type_name_from_instance(widget => Ptr) -> *const c_char);
+        unsafe { CStr::from_ptr(name) }.to_bytes() == kind.as_bytes()
+    }
+
+    fn toplevels() -> Vec<Ptr> {
+        let list = gtk!(gtk_window_get_toplevels() -> Ptr);
+        let count = gtk!(g_list_model_get_n_items(list => Ptr) -> c_uint);
+        (0..count)
+            .map(|index| {
+                let window = gtk!(g_list_model_get_item(list => Ptr, index => c_uint) -> Ptr);
+                gtk!(g_object_unref(window => Ptr) -> ());
+                window
+            })
+            .collect()
+    }
+
+    pub fn toplevel_count() -> usize {
+        toplevels().len()
+    }
+
+    pub fn windows(kind: &str) -> Vec<Ptr> {
+        toplevels().into_iter().filter(|window| is(*window, kind) && gtk!(gtk_widget_get_mapped(*window => Ptr) -> c_int) != 0).collect()
+    }
+
+    pub fn respond(dialog: Ptr, response: c_int) {
+        gtk!(gtk_dialog_response(dialog => Ptr, response => c_int) -> ());
+    }
+
+    fn file(path: &Path) -> Ptr {
+        let path = CString::new(path.to_string_lossy().as_bytes()).expect("path");
+        gtk!(g_file_new_for_path(path.as_ptr() => *const c_char) -> Ptr)
+    }
+
+    pub fn select_file(dialog: Ptr, path: &Path) {
+        let file = file(path);
+        gtk!(gtk_file_chooser_set_file(dialog => Ptr, file => Ptr, std::ptr::null_mut() => Ptr) -> c_int);
+        gtk!(g_object_unref(file => Ptr) -> ());
+    }
+
+    pub fn has_selected_file(dialog: Ptr) -> bool {
+        let file = gtk!(gtk_file_chooser_get_file(dialog => Ptr) -> Ptr);
+        if !file.is_null() {
+            gtk!(g_object_unref(file => Ptr) -> ());
+        }
+        !file.is_null()
+    }
+
+    pub fn print_to_file(dialog: Ptr, path: &Path) {
+        let file = file(path);
+        let uri = gtk!(g_file_get_uri(file => Ptr) -> *mut c_char);
+        let settings = gtk!(gtk_print_settings_new() -> Ptr);
+        for (key, value) in
+            [(c"output-uri", uri.cast_const()), (c"output-file-format", c"pdf".as_ptr()), (c"printer", c"Print to File".as_ptr())]
+        {
+            gtk!(gtk_print_settings_set(settings => Ptr, key.as_ptr() => *const c_char, value => *const c_char) -> ());
+        }
+        gtk!(gtk_print_unix_dialog_set_settings(dialog => Ptr, settings => Ptr) -> ());
+        gtk!(g_object_unref(settings => Ptr) -> ());
+        gtk!(g_object_unref(file => Ptr) -> ());
+        gtk!(g_free(uri => *mut c_char) -> ());
+    }
+
+    pub fn has_printer(dialog: Ptr) -> bool {
+        !gtk!(gtk_print_unix_dialog_get_selected_printer(dialog => Ptr) -> Ptr).is_null()
     }
 }

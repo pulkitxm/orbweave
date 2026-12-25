@@ -24,6 +24,23 @@ struct Record {
 thread_local! {
     static RECORDS: RefCell<HashMap<usize, Record>> = RefCell::new(HashMap::new());
     static NEXT_ID: Cell<u32> = const { Cell::new(0) };
+    static DIRECTORIES: RefCell<HashMap<WebViewId, PathBuf>> = RefCell::new(HashMap::new());
+}
+
+pub(crate) fn set_directory(webview: WebViewId, dir: Option<PathBuf>) {
+    DIRECTORIES.with_borrow_mut(|dirs| match dir {
+        Some(dir) => dirs.insert(webview, dir),
+        None => dirs.remove(&webview),
+    });
+}
+
+pub(crate) fn cancel(id: u32) -> bool {
+    let download = RECORDS.with_borrow(|records| records.iter().find(|(_, record)| record.id == id).map(|(key, _)| *key));
+    let Some(download) = download else {
+        return false;
+    };
+    unsafe { webkit_download_cancel(download as Ptr) };
+    true
 }
 
 pub(crate) fn connect_session(session: Ptr) {
@@ -64,7 +81,8 @@ fn record_id(download: Ptr) -> Option<u32> {
 
 unsafe extern "C" fn on_decide_destination(download: Ptr, suggested: *const c_char, _data: Ptr) -> c_int {
     let suggested = borrowed(suggested);
-    let dir = downloads_dir();
+    let webview = RECORDS.with_borrow(|records| records.get(&key(download)).map(|record| record.webview));
+    let dir = webview.and_then(|webview| DIRECTORIES.with_borrow(|dirs| dirs.get(&webview).cloned())).unwrap_or_else(downloads_dir);
     if std::fs::create_dir_all(&dir).is_err() {
         RECORDS.with_borrow_mut(|records| {
             if let Some(record) = records.get_mut(&key(download)) {

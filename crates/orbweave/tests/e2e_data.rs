@@ -1,4 +1,4 @@
-#![cfg(target_os = "macos")]
+#![cfg(any(target_os = "macos", target_os = "linux"))]
 
 mod support;
 
@@ -11,7 +11,7 @@ use orbweave::catalogue::{Catalogue, Slice};
 use orbweave_net::endpoint::RunDir;
 use orbweave_net::http::{Exchange, Request, Response, Router, Server, ServerConfig};
 use serde_json::{Value, json};
-use support::{BINARY, READY_WAIT, Run, TempDir};
+use support::{BINARY, READY_WAIT, Run, TempDir, terminal};
 
 static LAUNCHES: Mutex<()> = Mutex::new(());
 
@@ -155,8 +155,7 @@ impl App {
 
     fn human(&self, args: &[&str]) -> (bool, String) {
         let command = quiet(self.dir());
-        let mut program = Command::new("/usr/bin/script");
-        program.arg("-q").arg("/dev/null").arg(BINARY).args(args).arg("--no-launch").arg("--json");
+        let mut program = terminal(&[args, &["--no-launch", "--json"]].concat());
         for (key, value) in command.get_envs() {
             match value {
                 Some(value) => program.env(key, value),

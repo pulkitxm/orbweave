@@ -24,7 +24,7 @@ This list compares orbweave with the features people use in Chrome. Every gap is
 | Incognito window | Built | Ephemeral Spaces (Cmd+Shift+N, `space.create` with `ephemeral`): a website data store kept only in memory, never saved, and left out of history and backups |
 | Profiles | Built | Spaces, each with its own website data store (`space.*`) |
 | Session restore | Built | `general.restore_session`, `tabs.lazy_restore` |
-| Right-click menu | Built | Drawn by orbweave from registry commands; `general.system_context_menu` brings back the system menu. Linux GTK menu planned |
+| Right-click menu | Built | Drawn by orbweave from registry commands; `general.system_context_menu` brings back the system menu |
 | Themes | Built | Light and dark, Space colors and accents (`space.set`) |
 | New tab page | Partial | `general.new_tab_url` sets it; a built-in start page is planned |
 
@@ -36,7 +36,7 @@ This list compares orbweave with the features people use in Chrome. Every gap is
 | Bookmarks bar | Out of scope | The sidebar replaces it |
 | Reading list | Built | Per Space, in the Library (`reading.*`), Cmd+Shift+D or the right-click menu |
 | History, search, clear | Built | `history.search`, `history.show`, `history.clear`, `privacy.record_history` |
-| Downloads list, open, reveal, retry | Built | `downloads.show`, `download.open`, `download.reveal`, `download.retry` |
+| Downloads list, open, reveal, retry | Built | `downloads.show`, `download.open`, `download.reveal`, `download.retry`. Opening and retrying are planned on Windows |
 | Download location, ask where to save | Built | `general.downloads_dir`, `general.ask_where_to_save` |
 | Import from other browsers | Built | Bookmarks and Arc Spaces (`import.*`), passwords from a CSV file (`vault.import`) |
 
@@ -46,7 +46,7 @@ This list compares orbweave with the features people use in Chrome. Every gap is
 |---|---|---|
 | Find in page | Built | `find.in.page`, `find.next`, `find.previous` |
 | Zoom, remembered per site | Built | `zoom.in`, `zoom.out`, `zoom.reset` |
-| Print, save page, view source | Built | `tab.print`, `tab.save`, `tab.view.source` |
+| Print, save page, view source | Built | `tab.print`, `tab.save`, `tab.view.source`. The print dialog is on macOS and Linux; Windows planned |
 | Copy link, copy as Markdown | Built | `tab.copy.url`, `tab.copy.markdown` |
 | PDF viewer | Engine | WebKit shows PDFs in the tab |
 | Picture in picture | Engine, unverified | WebKit video picture in picture |
@@ -67,12 +67,12 @@ This list compares orbweave with the features people use in Chrome. Every gap is
 
 | Chrome feature | Status | orbweave |
 |---|---|---|
-| Clear browsing data | Built | `data.clear`, `site.data.clear`, `privacy.clear_history_on_exit` |
+| Clear browsing data | Built | `data.clear`, `site.data.clear`, `privacy.clear_history_on_exit`. Website data on macOS and Linux; Windows planned |
 | Site settings and permissions | Built | `site.permissions`, `site.permissions.reset`, `permission.respond` |
 | HTTPS upgrades | Built | `privacy.https_upgrade` |
-| Ad and tracker blocking | Built | Shields with EasyList and EasyPrivacy, per-site control (`shields.*`), which Chrome does not offer |
-| Link tracking removal, Global Privacy Control, fingerprinting protection | Built | `privacy.clean_links`, `privacy.global_privacy_control`, `privacy.fingerprint_protection` |
-| Third-party cookie blocking | Engine, unverified | WebKit Intelligent Tracking Prevention; a setting is planned |
+| Ad and tracker blocking | Built | Shields with EasyList and EasyPrivacy, per-site control (`shields.*`), which Chrome does not offer. macOS and Linux; Windows planned |
+| Link tracking removal, Global Privacy Control, fingerprinting protection | Built | `privacy.clean_links`, `privacy.global_privacy_control`, `privacy.fingerprint_protection`. macOS and Linux; Windows planned. On Linux, link cleaning covers opened addresses and clicked links, not redirects or addresses set by a page's script |
+| Third-party cookie blocking | Engine, unverified | WebKit Intelligent Tracking Prevention, turned on by orbweave on Linux; a setting is planned |
 | Safe Browsing warnings | Engine, unverified | WebKit fraudulent website warnings; Windows and Linux planned |
 | Password manager | Built | Passwords live in the OS keychain; save offers, filling on sign-in forms, a Passwords section in settings, CSV import and export (`vault.*`) |
 | Passkeys | Partial | `passkey.agent` for agents; signing in to sites with passkeys needs Apple's browser passkey entitlement, which is planned |
@@ -91,7 +91,7 @@ This list compares orbweave with the features people use in Chrome. Every gap is
 
 | Chrome feature | Status | orbweave |
 |---|---|---|
-| DevTools | Built | The engine's Web Inspector (`devtools.open`, `devtools.console`) |
+| DevTools | Built | The engine's Web Inspector (`devtools.open`, `devtools.console`). macOS and Linux; Windows planned. On Linux the console command opens the inspector without switching to its Console tab |
 | Task manager | Partial | `perf.metrics` per tab; a task manager page is planned |
 | Accessibility checks | Built | `a11y.audit` |
 | Automatic updates | Built | `update.*`, signed packages from the update service |

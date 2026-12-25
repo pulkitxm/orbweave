@@ -10,14 +10,21 @@ fn main() {
 mod scenario {
     use std::cell::RefCell;
     use std::collections::{HashMap, VecDeque};
-    use std::io::{Read, Write};
-    use std::net::TcpListener;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::{TcpListener, TcpStream};
     use std::path::PathBuf;
+    use std::process::{Child, Command, Stdio};
+    use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+    use super::gtk;
+    use orbweave_platform::slices::PageEvent;
+    use orbweave_platform::slices::data::SiteData;
+    use orbweave_platform::slices::env::{CookieKey, NativeEmulation};
+    use orbweave_platform::slices::page::{AuthAnswer, AuthChallenge, ImageFormat, PrintOptions, Rgba};
     use orbweave_platform::{
-        App, Content, Cookie, DialogKind, Event, HostId, Key, Modifiers, Parent, Rect, Store, UserScript, WebViewId, WebViewOptions,
-        WindowId, WindowOptions, World, run, set_chrome_resolver,
+        App, Content, Cookie, DialogKind, Event, HostId, Key, Menu, MenuEntry, MenuItem, Modifiers, Parent, Rect, StandardItem, Store,
+        UserScript, WebViewId, WebViewOptions, WindowId, WindowOptions, World, run, set_chrome_resolver,
     };
 
     const HOST_SIZE: (f64, f64) = (800.0, 600.0);
@@ -49,6 +56,21 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
     const FILE_SCRIPT: &str = "window.siblingLoaded = \"sibling\";";
 
     const ATTACHMENT_BODY: &str = "orbweave attachment body";
+    const SLOW_LENGTH: usize = 1 << 20;
+    const SLOW_HOLD: Duration = Duration::from_secs(60);
+
+    const SITE_HOST: &str = "127.0.0.1";
+    const SITE_PAGE: &str = r#"<!doctype html><html><head><title>plain</title></head><body>
+<script>
+document.title = "scripted";
+if (location.search === "?seed") {
+  document.cookie = "visit=synthetic; path=/; max-age=3600";
+  localStorage.setItem("seed", "kept");
+}
+</script></body></html>"#;
+    const TEST_AGENT: &str = "orbweave-test-agent/1.0";
+
+    const STAFF_TOKEN: &str = "YWRhOmNvcnJlY3Q=";
 
     #[derive(Default)]
     struct State {
@@ -66,6 +88,9 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
         chrome_messages: Vec<String>,
         agent_messages: Vec<String>,
         dialogs: Vec<(DialogKind, String)>,
+        menu_commands: Vec<u32>,
+        challenges: Vec<AuthChallenge>,
+        answers: VecDeque<AuthAnswer>,
         token: String,
         session: Vec<u8>,
         passed: usize,
@@ -271,6 +296,13 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
             Event::LoadFailed { url, error, .. } => fail(&format!("load failed for {url}: {error}")),
             Event::ChromeMessage { json, .. } => with_state(|state| state.chrome_messages.push(json)),
             Event::AgentMessage { json, .. } => with_state(|state| state.agent_messages.push(json)),
+            Event::Page(PageEvent::HttpAuth(challenge)) => {
+                let answer = with_state(|state| state.answers.pop_front()).unwrap_or_else(|| fail("an unexpected sign-in challenge"));
+                let id = challenge.id;
+                with_state(|state| state.challenges.push(challenge));
+                app.answer_http_auth(id, answer);
+            }
+            Event::MenuCommand(id) => with_state(|state| state.menu_commands.push(id)),
             Event::DownloadStarted { id, suggested_name, .. } => with_state(|state| state.downloads_started.push((id, suggested_name))),
             Event::DownloadFinished { id, path, error } => with_state(|state| state.downloads_finished.push((id, path, error))),
             Event::Dialog { kind, message, default, reply, .. } => {
@@ -312,6 +344,365 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
         });
         queue_steps();
         next(app);
+    }
+
+    fn context_menu() -> Menu {
+        let item = |id, title: &str, enabled| MenuEntry::Item(MenuItem { id, title: title.into(), shortcut: None, enabled });
+        let standard = MenuEntry::Standard;
+        Menu {
+            title: String::new(),
+            items: vec![
+                item(41, "Open snake_case", true),
+                item(42, "Unavailable", false),
+                MenuEntry::Separator,
+                standard(StandardItem::Undo),
+                standard(StandardItem::Cut),
+                standard(StandardItem::Copy),
+                standard(StandardItem::Paste),
+                standard(StandardItem::SelectAll),
+                MenuEntry::Separator,
+                MenuEntry::Submenu(Menu { title: "More".into(), items: vec![item(43, "Nested", true)] }),
+            ],
+        }
+    }
+
+    fn pick(app: &mut App, title: &'static str) {
+        check(app.popup_menu(page(), context_menu()), &format!("menu opens for {title}"));
+        wait_then(
+            app,
+            "menu item",
+            move || gtk::menu_items().iter().any(|item| item.title == title),
+            move |app| {
+                gtk::menu_items().iter().filter(|item| item.title == title).for_each(gtk::MenuItem::activate);
+                wait_then(app, "menu to close", || gtk::menu_items().is_empty(), next);
+            },
+        );
+    }
+
+    fn wait_then(app: &mut App, label: &'static str, ready: impl Fn() -> bool + 'static, then: impl FnOnce(&mut App) + 'static) {
+        fn attempt(
+            app: &mut App,
+            label: &'static str,
+            started: Instant,
+            ready: impl Fn() -> bool + 'static,
+            then: impl FnOnce(&mut App) + 'static,
+        ) {
+            if ready() {
+                then(app);
+            } else if started.elapsed() > WAIT_LIMIT {
+                fail(&format!("timed out waiting for {label}"));
+            } else {
+                later(app, POLL, move |app| attempt(app, label, started, ready, then));
+            }
+        }
+        attempt(app, label, Instant::now(), ready, then);
+    }
+
+    const FIELD_VALUE: &str = "return document.getElementById(\"field\").value;";
+
+    fn queue_menu_steps() {
+        step("the context menu shows literal titles and disabled items", |app| {
+            check(app.popup_menu(page(), context_menu()), "menu opens over a page in a window");
+            wait_then(
+                app,
+                "menu items",
+                || !gtk::menu_items().is_empty(),
+                |app| {
+                    let shown: Vec<(String, bool)> = gtk::menu_items().iter().map(|item| (item.title.clone(), item.sensitive())).collect();
+                    let expected = [
+                        ("Open snake_case", true),
+                        ("Unavailable", false),
+                        ("Undo", true),
+                        ("Cut", true),
+                        ("Copy", true),
+                        ("Paste", true),
+                        ("Select All", true),
+                        ("More", true),
+                    ];
+                    for (title, enabled) in expected {
+                        check(shown.contains(&(title.to_string(), enabled)), &format!("{title} enabled {enabled} in {shown:?}"));
+                    }
+                    next(app);
+                },
+            );
+        });
+        step("hiding the page closes its menu", |app| {
+            app.set_visible(page(), false);
+            check(gtk::menu_items().is_empty(), "no menu after hiding");
+            check(!app.popup_menu(page(), context_menu()), "a hidden page opens no menu");
+            app.set_visible(page(), true);
+            next(app);
+        });
+        step("choosing an item closes the menu", |app| pick(app, "Open snake_case"));
+        step("choosing an item emits its menu command once", |app| {
+            wait_until(app, "menu command", |_| STATE.with_borrow(|state| state.menu_commands == [41]));
+        });
+        step("choosing a submenu item", |app| pick(app, "Nested"));
+        step("submenu items emit their own command", |app| {
+            wait_until(app, "submenu command", |_| STATE.with_borrow(|state| state.menu_commands == [41, 43]));
+        });
+        step("a field is ready to edit", |app| {
+            app.focus_webview(page());
+            expect_eval(
+                app,
+                page(),
+                World::Page,
+                "const field = document.getElementById(\"field\"); field.value = \"orb weaver\"; field.focus(); field.setSelectionRange(0, 0); return document.activeElement.id;",
+                "field",
+                "field focused",
+            );
+        });
+        step("select all from the menu", |app| pick(app, "Select All"));
+        step("the whole field is selected", |app| {
+            let js = "const field = document.getElementById(\"field\"); return [field.selectionStart, field.selectionEnd];";
+            eventually(app, page(), js, "[0,10]", "field selection");
+        });
+        step("cut from the menu", |app| pick(app, "Cut"));
+        step("cut empties the field", |app| eventually(app, page(), FIELD_VALUE, "", "field after cut"));
+        step("cut fills the clipboard", |app| {
+            wait_until(app, "clipboard", |app| app.clipboard_get().as_deref() == Some("orb weaver"));
+        });
+        step("paste from the menu", |app| pick(app, "Paste"));
+        step("paste fills the field", |app| eventually(app, page(), FIELD_VALUE, "orb weaver", "field after paste"));
+        step("undo from the menu", |app| pick(app, "Undo"));
+        step("undo empties the field", |app| eventually(app, page(), FIELD_VALUE, "", "field after undo"));
+        step("copy keeps the page selection", |app| {
+            app.clipboard_set("stale");
+            expect_eval(
+                app,
+                page(),
+                World::Page,
+                "const field = document.getElementById(\"field\"); field.value = \"copied\"; field.focus(); field.select(); return document.hasFocus();",
+                "true",
+                "the page has focus again after the menu",
+            );
+        });
+        step("copy from the menu", |app| pick(app, "Copy"));
+        step("copy fills the clipboard", |app| {
+            wait_until(app, "copied text", |app| app.clipboard_get().as_deref() == Some("copied"));
+        });
+    }
+
+    fn server_url(path: &str) -> String {
+        format!("http://127.0.0.1:{}{path}", STATE.with_borrow(|state| state.server_port))
+    }
+
+    fn extra() -> WebViewId {
+        id(|state| state.extra)
+    }
+
+    fn load_in_extra(app: &mut App, load: impl FnOnce(&mut App, WebViewId)) {
+        let extra = extra();
+        let before = loads(extra);
+        load(app, extra);
+        wait_until(app, "the page load", move |_| loads(extra) > before);
+    }
+
+    fn sign_in(app: &mut App, answers: Vec<AuthAnswer>) {
+        with_state(|state| {
+            state.challenges.clear();
+            state.answers = answers.into();
+        });
+        load_in_extra(app, |app, extra| app.load_url(extra, &server_url("/staff")));
+    }
+
+    fn credential(password: &str) -> AuthAnswer {
+        AuthAnswer::Credential { user: "ada".into(), password: password.into() }
+    }
+
+    fn check_failures(expected: &[u32]) {
+        let challenges = STATE.with_borrow(|state| state.challenges.clone());
+        let failures: Vec<u32> = challenges.iter().map(|challenge| challenge.failures).collect();
+        check(failures == expected, &format!("failures {failures:?}"));
+    }
+
+    fn sample_image() -> Rgba {
+        let mut image = Rgba::new(40, 20);
+        for y in 0..20 {
+            for x in 0..40 {
+                image.set_pixel(x, y, if x < 20 { [200, 30, 40, 255] } else { [x as u8, y as u8, 220, 255] });
+            }
+        }
+        image
+    }
+
+    fn paper(background: bool) -> PrintOptions {
+        PrintOptions { paper_width: 842.0, paper_height: 595.0, landscape: true, margins: [0.0; 4], background }
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("orbweave-page-check-{}-{name}", std::process::id()))
+    }
+
+    fn queue_image_steps() {
+        step("PNG images round trip pixel for pixel", |app| {
+            let image = sample_image();
+            let png = app.encode_image(&image, ImageFormat::Png, 1.0).unwrap_or_else(|error| fail(&error));
+            check(png_size(&png) == Some((40, 20)), "encoded PNG header");
+            check(app.decode_image(&png, None).as_ref() == Ok(&image), "decoded PNG pixels");
+            let half = app.decode_image(&png, Some(20)).unwrap_or_else(|error| fail(&error));
+            check((half.width, half.height) == (20, 10), "decoding scales down");
+            check(half.pixel(3, 5) == [200, 30, 40, 255], &format!("scaled pixel {:?}", half.pixel(3, 5)));
+            let large = app.decode_image(&png, Some(400)).unwrap_or_else(|error| fail(&error));
+            check((large.width, large.height) == (40, 20), "decoding never scales up");
+            next(app);
+        });
+        step("JPEG quality changes the size", |app| {
+            let image = sample_image();
+            let low = app.encode_image(&image, ImageFormat::Jpeg, 0.1).unwrap_or_else(|error| fail(&error));
+            let high = app.encode_image(&image, ImageFormat::Jpeg, 1.0).unwrap_or_else(|error| fail(&error));
+            check(low.starts_with(&[0xFF, 0xD8]) && low.len() < high.len(), &format!("JPEG {} then {} bytes", low.len(), high.len()));
+            let decoded = app.decode_image(&high, None).unwrap_or_else(|error| fail(&error));
+            let red = decoded.pixel(5, 10);
+            check(red[0].abs_diff(200) < 8 && red[2].abs_diff(40) < 8, &format!("JPEG pixel {red:?}"));
+            next(app);
+        });
+        step("bad images are refused with a reason", |app| {
+            check(app.decode_image(b"not an image", None) == Err("the image could not be decoded".into()), "garbage is refused");
+            let short = Rgba { width: 4, height: 4, pixels: vec![0; 8] };
+            let refused = app.encode_image(&short, ImageFormat::Png, 1.0);
+            check(refused == Err("the pixel buffer holds 8 bytes, expected 64".into()), &format!("{refused:?}"));
+            next(app);
+        });
+    }
+
+    fn queue_headless_steps() {
+        step("nothing opens a window in headless mode", |app| {
+            let before = gtk::toplevel_count();
+            let window = STATE.with_borrow(|state| state.window);
+            let chosen = std::rc::Rc::new(RefCell::new(None));
+            let answer = std::rc::Rc::clone(&chosen);
+            app.choose_files(window, true, Box::new(move |paths| *answer.borrow_mut() = Some(paths)));
+            check(*chosen.borrow() == Some(Vec::new()), "file choosing ends at once with no files");
+            check(app.show_inspector(page(), false) == Err("the inspector needs a visible window".into()), "inspector refused");
+            check(!app.open_path(&std::env::temp_dir()), "no other app is started");
+            app.print(
+                page(),
+                window,
+                Box::new(move |app, result| {
+                    check(result == Err("printing needs a visible window".into()), &format!("print {result:?}"));
+                    check(gtk::toplevel_count() == before, "no window was opened");
+                    next(app);
+                }),
+            );
+        });
+    }
+
+    fn queue_page_steps() {
+        queue_image_steps();
+        queue_headless_steps();
+        step("request headers reach the server", |app| {
+            let mut options = page_options(Parent::Host(host()), Content::Url("about:blank".into()));
+            options.user_scripts.clear();
+            let extra = app.create_webview(options);
+            with_state(|state| state.extra = Some(extra));
+            let headers = [("X-Trace".to_string(), "t-42".to_string()), ("Referer".to_string(), "http://ref.test/start".to_string())];
+            wait_then(
+                app,
+                "about:blank",
+                move || loads(extra) > 0,
+                move |app| {
+                    check(!app.load_with_headers(extra, "no scheme", &headers), "an address without a scheme is refused");
+                    load_in_extra(app, |app, extra| {
+                        check(app.load_with_headers(extra, &server_url("/echo"), &headers), "load accepted");
+                    });
+                },
+            );
+        });
+        step("the server saw both headers", |app| {
+            let js = "const text = document.body.innerText; return [text.includes('x-trace: t-42'), text.includes('referer: http://ref.test/')];";
+            expect_eval(app, extra(), World::Page, js, "[true,true]", "echoed headers");
+        });
+        step("a hard reload skips the cache", |app| load_in_extra(app, |app, extra| app.hard_reload(extra)));
+        step("the hard reload asked for a fresh copy", |app| {
+            let js = "return document.body.innerText.includes('cache-control: no-cache');";
+            expect_eval(app, extra(), World::Page, js, "true", "no-cache header");
+        });
+        step("a script added to a live page waits for the next document", |app| {
+            let script = UserScript { source: "window.late = 'added';".into(), world: World::Page, all_frames: false };
+            check(app.add_user_script(extra(), &script), "script added");
+            check(!app.add_user_script(WebViewId(9999), &script), "unknown pages take no script");
+            expect_eval(app, extra(), World::Page, "return typeof window.late;", "undefined", "before the reload");
+        });
+        step("reload with the added script", |app| load_in_extra(app, |app, extra| app.reload(extra)));
+        step("the added script runs", |app| {
+            expect_eval(app, extra(), World::Page, "return window.late;", "added", "after the reload");
+        });
+        step("a refused sign-in shows the server's page", |app| sign_in(app, vec![AuthAnswer::Default]));
+        step("the challenge names the site", |app| {
+            let port = STATE.with_borrow(|state| state.server_port);
+            let challenge = STATE.with_borrow(|state| state.challenges.first().cloned()).unwrap_or_else(|| fail("no challenge"));
+            check(challenge.webview == extra(), "challenge web view");
+            check(challenge.origin() == format!("http://127.0.0.1:{port}"), &format!("challenge origin {}", challenge.origin()));
+            check(challenge.realm == "Staff" && challenge.method == "basic", &format!("{challenge:?}"));
+            check_failures(&[0]);
+            expect_eval(app, extra(), World::Page, "return document.title;", "Locked", "page without a credential");
+        });
+        step("a wrong password is reported and can be cancelled", |app| sign_in(app, vec![credential("wrong"), AuthAnswer::Cancel]));
+        step("cancelling keeps the server's page", |app| {
+            check_failures(&[0, 1]);
+            expect_eval(app, extra(), World::Page, "return document.title;", "Locked", "page after cancelling");
+        });
+        step("the right password signs in", |app| sign_in(app, vec![credential("correct")]));
+        step("the signed-in page is shown", |app| {
+            check_failures(&[0]);
+            expect_eval(app, extra(), World::Page, "return document.title;", "Staff", "page after signing in");
+        });
+        step("a web archive holds the page as MHTML", |app| {
+            app.web_archive(
+                page(),
+                Box::new(|app, result| {
+                    let bytes = result.unwrap_or_else(|error| fail(&format!("web archive: {error}")));
+                    let text = String::from_utf8_lossy(&bytes);
+                    check(text.contains("Content-Type: multipart/related"), "MHTML header");
+                    check(text.contains("Hello orbweave find me"), "MHTML body");
+                    next(app);
+                }),
+            );
+        });
+        step("printing to PDF follows the paper size", |app| {
+            let path = scratch("paper.pdf");
+            app.print_to_pdf(
+                page(),
+                paper(true),
+                &path.clone(),
+                Box::new(move |app, result| {
+                    check(result.is_ok(), &format!("print to PDF {result:?}"));
+                    let bytes = std::fs::read(&path).unwrap_or_else(|error| fail(&format!("read PDF: {error}")));
+                    let _ = std::fs::remove_file(&path);
+                    check(bytes.starts_with(b"%PDF"), "PDF magic");
+                    check(String::from_utf8_lossy(&bytes).contains("/MediaBox [0 0 842 595]"), "PDF paper size");
+                    next(app);
+                }),
+            );
+        });
+        step("printing to PDF reports a folder it cannot write to", |app| {
+            app.print_to_pdf(
+                page(),
+                paper(false),
+                &scratch("missing").join("paper.pdf"),
+                Box::new(|app, result| {
+                    check(result.is_err(), &format!("print to a missing folder {result:?}"));
+                    next(app);
+                }),
+            );
+        });
+        step("a download starts from its address", |app| {
+            with_state(|state| state.downloads_finished.clear());
+            check(!app.start_download(extra(), "no scheme"), "an address without a scheme is refused");
+            check(app.start_download(extra(), &server_url("/report.txt")), "download accepted");
+            wait_until(app, "the started download", |_| STATE.with_borrow(|state| !state.downloads_finished.is_empty()));
+        });
+        step("the started download has the served bytes", |app| {
+            let finished = STATE.with_borrow(|state| state.downloads_finished.first().cloned());
+            let (_, path, error) = finished.unwrap_or_else(|| fail("no finished download"));
+            let path = path.unwrap_or_else(|| fail(&format!("the download failed: {error:?}")));
+            let body = std::fs::read_to_string(&path).unwrap_or_else(|error| fail(&format!("read download: {error}")));
+            let _ = std::fs::remove_file(&path);
+            check(body == ATTACHMENT_BODY, &format!("download body {body:?}"));
+            app.destroy_webview(extra());
+            next(app);
+        });
     }
 
     fn queue_steps() {
@@ -600,9 +991,13 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
                 }),
             );
         });
+        queue_menu_steps();
         step("reparent back into the host keeps JS state", |app| {
+            check(app.popup_menu(page(), context_menu()), "menu open before the move");
             app.set_frame(page(), Rect::new(0.0, 0.0, HOST_SIZE.0, HOST_SIZE.1));
             app.reparent(page(), Parent::Host(host()));
+            check(gtk::menu_items().is_empty(), "moving the page closes its menu");
+            check(!app.popup_menu(page(), context_menu()), "background pages open no menu");
             let token = STATE.with_borrow(|state| state.token.clone());
             expect_eval(app, page(), World::Page, "return window.token;", token, "token after returning to host");
         });
@@ -616,6 +1011,7 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
                 }),
             );
         });
+        queue_page_steps();
         step("cookies keep domain dots and attributes", |app| {
             let expires = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0) + 3600.0;
             let cookies = vec![
@@ -678,6 +1074,29 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
                 }),
             );
         });
+        queue_data_steps();
+        queue_emulation_steps();
+        queue_download_steps();
+        step("notifications reach the desktop service without markup", |app| {
+            if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none() {
+                println!("skipped: no session bus");
+                return next(app);
+            }
+            let mut monitor = Command::new("dbus-monitor")
+                .args(["--session", "interface='org.freedesktop.Notifications',member='Notify'"])
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap_or_else(|error| fail(&format!("dbus-monitor: {error}")));
+            let output = monitor.stdout.take().unwrap_or_else(|| fail("dbus-monitor has no output"));
+            let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+            let sink = Arc::clone(&seen);
+            std::thread::spawn(move || {
+                for line in BufReader::new(output).lines().map_while(Result::ok) {
+                    sink.lock().unwrap_or_else(|error| error.into_inner()).push(line.trim().to_string());
+                }
+            });
+            notify_until_seen(app, monitor, seen, Instant::now());
+        });
         step("second navigation builds history", |app| {
             let page = page();
             app.load_url(page, &data_url(PAGE_B));
@@ -714,6 +1133,18 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
             let restored = id(|state| state.restored);
             expect_eval(app, restored, World::Page, "return document.title;", "Page B", "restored document");
         });
+        step("replaced scripts run on the next load", |app| {
+            let restored = id(|state| state.restored);
+            let before = loads(restored);
+            let source = "window.swapped = \"new\";".into();
+            app.env_replace_scripts(restored, vec![UserScript { source, world: World::Page, all_frames: false }]);
+            app.reload(restored);
+            wait_until(app, "reload with new scripts", move |_| loads(restored) > before);
+        });
+        step("the replaced script is live", |app| {
+            let restored = id(|state| state.restored);
+            expect_eval(app, restored, World::Page, "return window.swapped;", "new", "replaced script");
+        });
         step("clipboard round trip", |app| {
             app.clipboard_set("orbweave clipboard check");
             check(app.clipboard_get().as_deref() == Some("orbweave clipboard check"), "clipboard text");
@@ -727,27 +1158,278 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
         });
     }
 
+    fn site_url(path: &str) -> String {
+        format!("http://{SITE_HOST}:{}{path}", STATE.with_borrow(|state| state.server_port))
+    }
+
+    fn visit(app: &mut App, path: &str) {
+        let extra = extra();
+        let before = loads(extra);
+        app.load_url(extra, &site_url(path));
+        wait_until(app, "the site page", move |_| loads(extra) > before);
+    }
+
+    fn plain_cookie(name: &str, domain: &str) -> Cookie {
+        Cookie {
+            name: name.into(),
+            value: "synthetic".into(),
+            domain: domain.into(),
+            path: "/".into(),
+            expires: SystemTime::now().duration_since(UNIX_EPOCH).ok().map(|now| now.as_secs_f64().floor() + 3600.0),
+            secure: false,
+            http_only: false,
+            same_site: None,
+        }
+    }
+
+    fn expect_cookies(app: &mut App, expected: &'static [&'static str], label: &'static str) {
+        app.cookies(
+            COOKIE_STORE,
+            Box::new(move |app, result| {
+                let mut names: Vec<String> =
+                    result.unwrap_or_else(|error| fail(&format!("read cookies: {error}"))).into_iter().map(|cookie| cookie.name).collect();
+                names.sort();
+                check(names == expected, &format!("{label}: {names:?}"));
+                next(app);
+            }),
+        );
+    }
+
+    fn expect_deleted(app: &mut App, name: &str, expected: usize) {
+        let key = CookieKey { name: name.into(), domain: ".example.com".into(), path: "/".into() };
+        app.env_delete_cookies(
+            COOKIE_STORE,
+            vec![key],
+            Box::new(move |app, result| {
+                check(result == Ok(expected), &format!("deleted cookies: {result:?}"));
+                next(app);
+            }),
+        );
+    }
+
+    fn expect_cleared(app: &mut App, sites: &[&str], kinds: &[SiteData], expected: &'static [&'static str]) {
+        app.clear_site_data(
+            COOKIE_STORE,
+            sites.iter().map(|site| (*site).to_string()).collect(),
+            kinds.to_vec(),
+            Box::new(move |app, result| {
+                let names = result.unwrap_or_else(|error| fail(&format!("clear site data: {error}")));
+                check(names == expected, &format!("cleared sites: {names:?}"));
+                next(app);
+            }),
+        );
+    }
+
+    fn wait_for_site(app: &mut App, started: Instant) {
+        app.site_data_sites(
+            COOKIE_STORE,
+            Box::new(move |app, result| {
+                let sites = result.unwrap_or_else(|error| fail(&format!("site data: {error}")));
+                if [SITE_HOST, "example.com"].iter().all(|site| sites.iter().any(|name| name == site)) {
+                    check(true, &format!("sites with data: {sites:?}"));
+                    next(app);
+                } else if started.elapsed() > WAIT_LIMIT {
+                    fail(&format!("sites with data: {sites:?}"));
+                } else {
+                    later(app, POLL, move |app| wait_for_site(app, started));
+                }
+            }),
+        );
+    }
+
+    fn queue_data_steps() {
+        step("cookies for deleting", |app| {
+            app.set_cookies(
+                COOKIE_STORE,
+                vec![plain_cookie("sid", ".example.com"), plain_cookie("theme", ".example.com")],
+                Box::new(|app, result| {
+                    check(result.is_ok(), &format!("set cookies {result:?}"));
+                    next(app);
+                }),
+            );
+        });
+        step("one cookie is deleted by its key", |app| expect_deleted(app, "sid", 1));
+        step("a missing cookie deletes nothing", |app| expect_deleted(app, "sid", 0));
+        step("the other cookie stays", |app| expect_cookies(app, &["theme"], "cookies after deleting one"));
+        step("a site page stores data", |app| {
+            let mut options = page_options(Parent::Host(host()), Content::Url(site_url("/site?seed")));
+            options.user_scripts.clear();
+            options.store = COOKIE_STORE;
+            let extra = app.create_webview(options);
+            with_state(|state| state.extra = Some(extra));
+            wait_until(app, "the site page", move |_| loads(extra) > 0);
+        });
+        step("sites with data are listed", |app| wait_for_site(app, Instant::now()));
+        step("clearing without a kind is refused", |app| {
+            app.clear_site_data(
+                COOKIE_STORE,
+                Vec::new(),
+                Vec::new(),
+                Box::new(|app, result| {
+                    check(result.is_err(), "no kinds is an error");
+                    next(app);
+                }),
+            );
+        });
+        step("clearing an unknown site removes nothing", |app| expect_cleared(app, &["missing.test"], &SiteData::ALL, &[]));
+        step("clearing one site's cookies", |app| expect_cleared(app, &[SITE_HOST], &[SiteData::Cookies], &[SITE_HOST]));
+        step("other sites keep their cookies", |app| expect_cookies(app, &["theme"], "cookies after clearing one site"));
+        step("clearing cookies keeps local storage", |app| {
+            expect_eval(app, extra(), World::Page, "return localStorage.getItem(\"seed\");", "kept", "local storage");
+        });
+        step("clearing one site's storage", |app| expect_cleared(app, &[SITE_HOST], &[SiteData::Storage], &[SITE_HOST]));
+        step("the site opens again", |app| visit(app, "/site"));
+        step("local storage is gone", |app| {
+            expect_eval(app, extra(), World::Page, "return String(localStorage.getItem(\"seed\"));", "null", "cleared storage");
+        });
+        step("clearing every site", |app| expect_cleared(app, &[], &[SiteData::Cookies], &["example.com"]));
+        step("no site keeps cookies", |app| expect_cookies(app, &[], "cookies after clearing every site"));
+    }
+
+    fn queue_emulation_steps() {
+        step("the engine reports what it cannot emulate", |app| {
+            let emulation = NativeEmulation {
+                dark: Some(true),
+                user_agent: Some(TEST_AGENT.into()),
+                print: Some(true),
+                device_scale: Some(2.0),
+                javascript: Some(false),
+                ..NativeEmulation::default()
+            };
+            let unsupported = app.env_emulate(extra(), &emulation);
+            check(unsupported == ["colorScheme", "media", "dpr"], &format!("unsupported {unsupported:?}"));
+            check(app.env_emulate(WebViewId(u32::MAX), &emulation) == ["tab"], "unknown web view");
+            next(app);
+        });
+        step("the emulated page loads", |app| visit(app, "/site"));
+        step("page scripts are off and the user agent is replaced", |app| {
+            let expected = format!("[\"plain\",\"{TEST_AGENT}\"]");
+            expect_eval(app, extra(), World::Agent, "return [document.title, navigator.userAgent];", expected, "emulated page");
+        });
+        step("emulation resets", |app| {
+            let emulation = NativeEmulation {
+                reset_appearance: true,
+                user_agent: Some(String::new()),
+                print: Some(false),
+                javascript: Some(true),
+                ..NativeEmulation::default()
+            };
+            check(app.env_emulate(extra(), &emulation).is_empty(), "reset is supported");
+            visit(app, "/site");
+        });
+        step("page scripts and the user agent are back", |app| {
+            let js = "return [document.title, navigator.userAgent.startsWith(\"Mozilla/5.0\")];";
+            expect_eval(app, extra(), World::Agent, js, "[\"scripted\",true]", "page after reset");
+        });
+    }
+
+    fn download_dir() -> PathBuf {
+        std::env::temp_dir().join(format!("orbweave-download-folder-{}", std::process::id()))
+    }
+
+    fn queue_download_steps() {
+        step("a web view downloads into its own folder", |app| {
+            app.env_set_download_directory(extra(), Some(download_dir()));
+            let before = STATE.with_borrow(|state| state.downloads_finished.len());
+            app.load_url(extra(), &site_url("/report.txt"));
+            wait_until(app, "download into the folder", move |_| STATE.with_borrow(|state| state.downloads_finished.len() > before));
+        });
+        step("the folder holds the file", |app| {
+            let path = STATE.with_borrow(|state| state.downloads_finished.last().and_then(|(_, path, _)| path.clone()));
+            check(path.as_ref().is_some_and(|path| path.starts_with(download_dir())), &format!("download path {path:?}"));
+            let body = path.and_then(|path| std::fs::read_to_string(path).ok());
+            check(body.as_deref() == Some(ATTACHMENT_BODY), &format!("download body {body:?}"));
+            next(app);
+        });
+        step("a slow download starts", |app| {
+            let before = STATE.with_borrow(|state| state.downloads_started.len());
+            app.load_url(extra(), &site_url("/slow"));
+            wait_until(app, "slow download", move |_| STATE.with_borrow(|state| state.downloads_started.len() > before));
+        });
+        step("a running download is cancelled", |app| {
+            let (download, before) = STATE
+                .with_borrow(|state| (state.downloads_started.last().map_or(0, |(download, _)| *download), state.downloads_finished.len()));
+            check(!app.env_cancel_download(u32::MAX), "an unknown download is not cancelled");
+            check(app.env_cancel_download(download), "the download is cancelled");
+            wait_until(app, "cancelled download", move |_| STATE.with_borrow(|state| state.downloads_finished.len() > before));
+        });
+        step("a cancelled download leaves no file", |app| {
+            let (download, path, error) =
+                STATE.with_borrow(|state| state.downloads_finished.last().cloned()).unwrap_or_else(|| fail("no finished download"));
+            check(path.is_none() && error.is_some(), &format!("cancelled download {path:?} {error:?}"));
+            check(!app.env_cancel_download(download), "a finished download cannot be cancelled");
+            let files = std::fs::read_dir(download_dir()).map(|entries| entries.flatten().count()).unwrap_or(0);
+            check(files == 1, &format!("{files} files in the folder"));
+            let _ = std::fs::remove_dir_all(download_dir());
+            app.destroy_webview(extra());
+            next(app);
+        });
+    }
+
+    fn notify_until_seen(app: &mut App, mut monitor: Child, seen: Arc<Mutex<Vec<String>>>, started: Instant) {
+        let lines = seen.lock().map(|lines| lines.clone()).unwrap_or_default();
+        let has = |text: &str| lines.iter().any(|line| line == text);
+        let arrived = has("string \"Watcher w1\"") && has("string \"1 &lt; 2 &amp;&amp; done\"");
+        if arrived || started.elapsed() > WAIT_LIMIT {
+            let _ = monitor.kill();
+            let _ = monitor.wait();
+            check(arrived, &format!("the notification was on the session bus: {lines:?}"));
+            return next(app);
+        }
+        check(app.env_notify("Watcher w1", "1 < 2 && done"), "the notification was sent");
+        later(app, POLL * 4, move |app| notify_until_seen(app, monitor, seen, started));
+    }
+
+    fn response(headers: &str, length: usize, body: &str) -> String {
+        format!("HTTP/1.1 200 OK\r\n{headers}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}")
+    }
+
+    fn answer(mut stream: TcpStream) {
+        let mut request = Vec::new();
+        let mut buffer = [0u8; 1024];
+        while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+            match stream.read(&mut buffer) {
+                Ok(0) | Err(_) => break,
+                Ok(read) => request.extend_from_slice(&buffer[..read]),
+            }
+        }
+        let attachment = "Content-Type: text/plain\r\nContent-Disposition: attachment; filename=\"orbweave-download-check.txt\"";
+        if request.starts_with(b"GET /site") {
+            let _ = stream.write_all(response("Content-Type: text/html", SITE_PAGE.len(), SITE_PAGE).as_bytes());
+        } else if request.starts_with(b"GET /slow") {
+            let _ = stream.write_all(response(attachment, SLOW_LENGTH, &"slow ".repeat(SLOW_LENGTH / 10)).as_bytes());
+            std::thread::sleep(SLOW_HOLD);
+        } else {
+            let _ = stream.write_all(respond(&String::from_utf8_lossy(&request)).as_bytes());
+        }
+    }
+
+    fn respond(request: &str) -> String {
+        let path = request.split(' ').nth(1).unwrap_or_default();
+        let page = "Content-Type: text/html";
+        let (status, headers, body) = match path {
+            "/echo" => ("200 OK", page, format!("<title>Echo</title><pre>{}</pre>", request.to_ascii_lowercase())),
+            "/staff" if request.contains(&format!("Basic {STAFF_TOKEN}")) => ("200 OK", page, "<title>Staff</title>".to_string()),
+            "/staff" => (
+                "401 Unauthorized",
+                "WWW-Authenticate: Basic realm=\"Staff\"\r\nContent-Type: text/html",
+                "<title>Locked</title>".to_string(),
+            ),
+            _ => (
+                "200 OK",
+                "Content-Type: text/plain\r\nContent-Disposition: attachment; filename=\"orbweave-download-check.txt\"",
+                ATTACHMENT_BODY.to_string(),
+            ),
+        };
+        format!("HTTP/1.1 {status}\r\n{headers}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+    }
+
     fn serve_attachment() -> u16 {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap_or_else(|error| fail(&format!("bind: {error}")));
         let port = listener.local_addr().map(|address| address.port()).unwrap_or_else(|error| fail(&format!("port: {error}")));
         std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let Ok(mut stream) = stream else {
-                    continue;
-                };
-                let mut request = Vec::new();
-                let mut buffer = [0u8; 1024];
-                while !request.windows(4).any(|window| window == b"\r\n\r\n") {
-                    match stream.read(&mut buffer) {
-                        Ok(0) | Err(_) => break,
-                        Ok(read) => request.extend_from_slice(&buffer[..read]),
-                    }
-                }
-                let response = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=\"orbweave-download-check.txt\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{ATTACHMENT_BODY}",
-                    ATTACHMENT_BODY.len()
-                );
-                let _ = stream.write_all(response.as_bytes());
+            for stream in listener.incoming().flatten() {
+                std::thread::spawn(move || answer(stream));
             }
         });
         port
@@ -767,5 +1449,100 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
             _ => None,
         }));
         run(handle);
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod gtk {
+    use std::ffi::{CStr, c_char, c_int, c_uint, c_void};
+
+    type Ptr = *mut c_void;
+
+    #[cfg_attr(target_env = "gnu", link(name = "dl"))]
+    unsafe extern "C" {
+        fn dlopen(filename: *const c_char, flags: c_int) -> Ptr;
+        fn dlsym(handle: Ptr, symbol: *const c_char) -> Ptr;
+    }
+
+    const RTLD_NOW: c_int = 2;
+
+    fn symbol(name: &CStr) -> Ptr {
+        let found = unsafe { dlsym(dlopen(c"libgtk-4.so.1".as_ptr(), RTLD_NOW), name.as_ptr()) };
+        assert!(!found.is_null(), "GTK has no symbol {name:?}");
+        found
+    }
+
+    fn pointer(name: &CStr, widget: Ptr) -> Ptr {
+        unsafe { std::mem::transmute::<Ptr, unsafe extern "C" fn(Ptr) -> Ptr>(symbol(name))(widget) }
+    }
+
+    fn flag(name: &CStr, widget: Ptr) -> bool {
+        unsafe { std::mem::transmute::<Ptr, unsafe extern "C" fn(Ptr) -> c_int>(symbol(name))(widget) != 0 }
+    }
+
+    fn text(name: &CStr, widget: Ptr) -> String {
+        unsafe { CStr::from_ptr(pointer(name, widget).cast()) }.to_string_lossy().into_owned()
+    }
+
+    fn toplevels() -> Vec<Ptr> {
+        type Count = unsafe extern "C" fn(Ptr) -> c_uint;
+        type Item = unsafe extern "C" fn(Ptr, c_uint) -> Ptr;
+        unsafe {
+            let list = std::mem::transmute::<Ptr, unsafe extern "C" fn() -> Ptr>(symbol(c"gtk_window_get_toplevels"))();
+            let count = std::mem::transmute::<Ptr, Count>(symbol(c"g_list_model_get_n_items"))(list);
+            let item = std::mem::transmute::<Ptr, Item>(symbol(c"g_list_model_get_item"));
+            (0..count)
+                .map(|index| {
+                    let window = item(list, index);
+                    pointer(c"g_object_unref", window);
+                    window
+                })
+                .collect()
+        }
+    }
+
+    fn descendants(widget: Ptr, kind: &str, out: &mut Vec<Ptr>) {
+        if text(c"g_type_name_from_instance", widget) == kind {
+            out.push(widget);
+        }
+        let mut child = pointer(c"gtk_widget_get_first_child", widget);
+        while !child.is_null() {
+            descendants(child, kind, out);
+            child = pointer(c"gtk_widget_get_next_sibling", child);
+        }
+    }
+
+    pub struct MenuItem {
+        button: Ptr,
+        pub title: String,
+    }
+
+    impl MenuItem {
+        pub fn sensitive(&self) -> bool {
+            flag(c"gtk_widget_is_sensitive", self.button)
+        }
+
+        pub fn activate(&self) {
+            assert!(flag(c"gtk_widget_activate", self.button), "{} cannot be chosen", self.title);
+        }
+    }
+
+    pub fn toplevel_count() -> usize {
+        toplevels().len()
+    }
+
+    pub fn menu_items() -> Vec<MenuItem> {
+        let mut buttons = Vec::new();
+        for window in toplevels() {
+            descendants(window, "GtkModelButton", &mut buttons);
+        }
+        buttons
+            .into_iter()
+            .map(|button| {
+                let mut labels = Vec::new();
+                descendants(button, "GtkLabel", &mut labels);
+                MenuItem { button, title: labels.first().map(|label| text(c"gtk_label_get_text", *label)).unwrap_or_default() }
+            })
+            .collect()
     }
 }

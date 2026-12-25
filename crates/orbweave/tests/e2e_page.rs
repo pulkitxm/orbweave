@@ -1,4 +1,4 @@
-#![cfg(target_os = "macos")]
+#![cfg(any(target_os = "macos", target_os = "linux"))]
 
 mod page;
 mod support;
@@ -46,6 +46,16 @@ fn reading_snapshots_find_markdown_and_captures() {
     assert!(printed["pages"].as_u64().unwrap_or(0) >= 1, "{printed}");
     assert_eq!(&std::fs::read(&pdf).expect("pdf")[..4], b"%PDF");
 
+    let archive = app.file("page.archive");
+    let (format, other) = if cfg!(target_os = "linux") { ("mhtml", "webarchive") } else { ("webarchive", "mhtml") };
+    let archived = app.json(&["archive", "page", "--tab", &tab, "--path", archive.to_str().unwrap()]);
+    assert_eq!(archived["bytes"].as_u64(), std::fs::metadata(&archive).ok().map(|file| file.len()), "{archived}");
+    app.json(&["archive", "page", "--tab", &tab, "--format", format, "--path", archive.to_str().unwrap()]);
+    let refused = app.cli(&["archive", "page", "--tab", &tab, "--format", other, "--path", archive.to_str().unwrap()]);
+    assert!(refused.stderr.starts_with("unsupported_on_platform: "), "{}", refused.stderr);
+    let inspector = app.cli(&["devtools", "open", &tab]);
+    assert!(inspector.stderr.starts_with("unsupported_on_platform: the inspector needs a visible window"), "{}", inspector.stderr);
+
     let framed = app.open(&pages.url("/frames"));
     app.wait_text(&framed, "Outer text");
     let frames = app.json(&["frames", "list", "--tab", &framed]);
@@ -71,6 +81,7 @@ fn forms_fill_select_check_and_submit_in_one_call() {
 }
 
 #[test]
+#[cfg_attr(target_os = "linux", ignore = "GTK 4 cannot synthesize trusted input events")]
 fn interactions_click_type_select_check_and_wait_on_dynamic_content() {
     let pages = Pages::start();
     let app = App::launch();

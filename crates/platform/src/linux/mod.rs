@@ -1,30 +1,31 @@
 mod address;
 mod app;
+mod browse;
 mod capture;
 mod cookies;
+mod data;
 mod desktop;
 mod dispatch;
 mod download;
+mod env;
 mod ffi;
+mod ffi_env;
+mod ffi_filters;
+mod ffi_page;
+mod filters;
 mod fullscreen;
 mod input;
 mod layout;
 mod menu;
 mod messages;
 mod navigation;
+mod page;
 mod private;
 mod registry;
 mod runtime;
+mod sandbox;
 mod scheme;
 mod settle;
-#[path = "../unsupported/browse.rs"]
-mod slice_browse;
-#[path = "../unsupported/data.rs"]
-mod slice_data;
-#[path = "../unsupported/env.rs"]
-mod slice_env;
-#[path = "../unsupported/page.rs"]
-mod slice_page;
 #[path = "../unsupported/surfaces.rs"]
 mod slice_surfaces;
 mod theme;
@@ -33,6 +34,7 @@ mod webview;
 mod window;
 
 use std::ffi::c_int;
+use std::io::Write;
 
 pub use app::App;
 
@@ -49,6 +51,10 @@ use ffi::{
 
 const SIGNAL_INTERRUPT: c_int = 2;
 const SIGNAL_TERMINATE: c_int = 15;
+
+unsafe extern "C" {
+    fn _exit(status: c_int) -> !;
+}
 
 unsafe extern "C" fn on_quit_signal(_data: Ptr) -> c_int {
     runtime::emit(Event::QuitRequested);
@@ -77,6 +83,7 @@ fn launch_urls() -> Vec<String> {
 }
 
 pub fn run(handler: impl FnMut(&mut App, Event) + 'static) -> ! {
+    sandbox::prepare();
     if let Err(error) = ffi::load() {
         eprintln!("orbweave-platform: {error}");
         std::process::exit(1);
@@ -102,5 +109,6 @@ pub fn run(handler: impl FnMut(&mut App, Event) + 'static) -> ! {
         }
     });
     unsafe { g_main_loop_run(main_loop) };
-    std::process::exit(0)
+    let _ = std::io::stdout().flush();
+    unsafe { _exit(0) }
 }

@@ -1,0 +1,186 @@
+use std::ffi::c_int;
+use std::path::{Path, PathBuf};
+
+use super::desktop::file_uri;
+use super::dispatch;
+use super::ffi::{
+    FALSE, GError, Ptr, TRUE, connect, cstring, disconnect_data, g_app_info_launch_default_for_uri, g_error_free, g_object_ref,
+    g_object_unref, gtk_window_destroy, gtk_window_present, owned, take_error, webkit_print_operation_new, webkit_print_operation_print,
+    webkit_print_operation_set_print_settings,
+};
+use super::ffi_page::{
+    g_file_get_path, g_list_model_get_item, g_list_model_get_n_items, gtk_file_dialog_new, gtk_file_dialog_open,
+    gtk_file_dialog_open_finish, gtk_file_dialog_open_multiple, gtk_file_dialog_open_multiple_finish, gtk_print_unix_dialog_get_page_setup,
+    gtk_print_unix_dialog_get_settings, gtk_print_unix_dialog_new, gtk_print_unix_dialog_set_embed_page_setup,
+    gtk_print_unix_dialog_set_manual_capabilities, has_file_dialog, webkit_print_operation_set_page_setup, webkit_web_view_download_uri,
+    webkit_web_view_reload_bypass_cache,
+};
+use super::navigation::error_text;
+use super::runtime;
+use super::window::headless_hosts;
+use crate::launch::has_scheme;
+use crate::types::{Reply, WebViewId, WindowId};
+
+const RESPONSE_OK: c_int = -5;
+const PRINT_PAGE_SET: c_int = 1;
+const PRINT_COPIES: c_int = 1 << 1;
+const PRINT_COLLATE: c_int = 1 << 2;
+const PRINT_REVERSE: c_int = 1 << 3;
+const PRINT_SCALE: c_int = 1 << 4;
+const PRINT_NUMBER_UP: c_int = 1 << 8;
+const PRINT_NUMBER_UP_LAYOUT: c_int = 1 << 9;
+const WEBKIT_PRINT_CAPABILITIES: c_int =
+    PRINT_PAGE_SET | PRINT_COPIES | PRINT_COLLATE | PRINT_REVERSE | PRINT_SCALE | PRINT_NUMBER_UP | PRINT_NUMBER_UP_LAYOUT;
+
+pub(crate) fn windows_stay_hidden() -> bool {
+    crate::hidden::is_hidden() || headless_hosts()
+}
+
+unsafe extern "C" fn on_print_failed(_operation: Ptr, error: *mut GError, _data: Ptr) {
+    eprintln!("orbweave-platform: printing failed: {}", error_text(error));
+}
+
+unsafe extern "C" fn on_print_finished(operation: Ptr, _data: Ptr) {
+    unsafe { g_object_unref(operation) };
+}
+
+unsafe extern "C" fn on_print_response(dialog: Ptr, response: c_int, view: Ptr) {
+    unsafe {
+        if response == RESPONSE_OK {
+            let operation = webkit_print_operation_new(view);
+            let settings = gtk_print_unix_dialog_get_settings(dialog);
+            webkit_print_operation_set_print_settings(operation, settings);
+            g_object_unref(settings);
+            webkit_print_operation_set_page_setup(operation, gtk_print_unix_dialog_get_page_setup(dialog));
+            connect(operation, c"failed", on_print_failed as Ptr, std::ptr::null_mut());
+            connect(operation, c"finished", on_print_finished as Ptr, std::ptr::null_mut());
+            webkit_print_operation_print(operation);
+        }
+        disconnect_data(dialog, view);
+        gtk_window_destroy(dialog);
+        g_object_unref(view);
+    }
+}
+
+struct FileJob {
+    multiple: bool,
+    reply: Box<dyn FnOnce(Vec<PathBuf>)>,
+}
+
+fn take_path(file: Ptr) -> Option<PathBuf> {
+    let path = owned(unsafe { g_file_get_path(file) });
+    unsafe { g_object_unref(file) };
+    path.map(PathBuf::from)
+}
+
+fn chosen_paths(dialog: Ptr, result: Ptr, multiple: bool) -> Vec<PathBuf> {
+    let mut error: *mut GError = std::ptr::null_mut();
+    let chosen = unsafe {
+        if multiple {
+            gtk_file_dialog_open_multiple_finish(dialog, result, &mut error)
+        } else {
+            gtk_file_dialog_open_finish(dialog, result, &mut error)
+        }
+    };
+    if chosen.is_null() {
+        if !error.is_null() {
+            unsafe { g_error_free(error) };
+        }
+        return Vec::new();
+    }
+    if !multiple {
+        return take_path(chosen).into_iter().collect();
+    }
+    let count = unsafe { g_list_model_get_n_items(chosen) };
+    let paths = (0..count).filter_map(|index| take_path(unsafe { g_list_model_get_item(chosen, index) })).collect();
+    unsafe { g_object_unref(chosen) };
+    paths
+}
+
+unsafe extern "C" fn on_files_chosen(dialog: Ptr, result: Ptr, data: Ptr) {
+    let job = unsafe { Box::from_raw(data.cast::<FileJob>()) };
+    (job.reply)(chosen_paths(dialog, result, job.multiple));
+}
+
+impl super::App {
+    fn dialog_parent(&self, window: Option<WindowId>) -> Ptr {
+        window.and_then(|window| self.windows.get(&window)).map_or(std::ptr::null_mut(), |parts| parts.window)
+    }
+
+    pub fn open_path(&mut self, path: &Path) -> bool {
+        if windows_stay_hidden() {
+            return false;
+        }
+        let Some(uri) = file_uri(path) else {
+            return false;
+        };
+        let uri = cstring(&uri);
+        let mut error: *mut GError = std::ptr::null_mut();
+        let opened = unsafe { g_app_info_launch_default_for_uri(uri.as_ptr(), std::ptr::null_mut(), &mut error) } != FALSE;
+        if !error.is_null() {
+            eprintln!("orbweave-platform: {} was not opened: {}", path.display(), take_error(error));
+        }
+        opened
+    }
+
+    pub fn hard_reload(&mut self, id: WebViewId) {
+        if let Some(view) = self.view(id) {
+            unsafe { webkit_web_view_reload_bypass_cache(view) };
+        }
+    }
+
+    pub fn print(&mut self, id: WebViewId, window: Option<WindowId>, reply: Reply<()>) {
+        if windows_stay_hidden() {
+            dispatch::fail_later(reply, "printing needs a visible window");
+            return;
+        }
+        let Some(view) = self.view(id) else {
+            dispatch::fail_later(reply, "unknown web view");
+            return;
+        };
+        unsafe {
+            let dialog = gtk_print_unix_dialog_new(std::ptr::null(), self.dialog_parent(window));
+            gtk_print_unix_dialog_set_manual_capabilities(dialog, WEBKIT_PRINT_CAPABILITIES);
+            gtk_print_unix_dialog_set_embed_page_setup(dialog, TRUE);
+            connect(dialog, c"response", on_print_response as Ptr, g_object_ref(view));
+            gtk_window_present(dialog);
+        }
+        runtime::schedule(move |app| reply(app, Ok(())));
+    }
+
+    pub fn start_download(&mut self, id: WebViewId, url: &str) -> bool {
+        let Some(view) = self.view(id).filter(|_| has_scheme(url)) else {
+            return false;
+        };
+        let url = cstring(url);
+        unsafe { g_object_unref(webkit_web_view_download_uri(view, url.as_ptr())) };
+        true
+    }
+
+    pub fn choose_files(&mut self, window: Option<WindowId>, multiple: bool, reply: Box<dyn FnOnce(Vec<PathBuf>)>) {
+        let refusal = if windows_stay_hidden() {
+            Some("choosing files needs a visible window")
+        } else if !has_file_dialog() {
+            Some("choosing files needs GTK 4.10 or newer")
+        } else {
+            None
+        };
+        if let Some(refusal) = refusal {
+            eprintln!("orbweave-platform: {refusal}");
+            reply(Vec::new());
+            return;
+        }
+        let parent = self.dialog_parent(window);
+        let data = Box::into_raw(Box::new(FileJob { multiple, reply })).cast();
+        let null = std::ptr::null_mut();
+        unsafe {
+            let dialog = gtk_file_dialog_new();
+            if multiple {
+                gtk_file_dialog_open_multiple(dialog, parent, null, Some(on_files_chosen), data);
+            } else {
+                gtk_file_dialog_open(dialog, parent, null, Some(on_files_chosen), data);
+            }
+            g_object_unref(dialog);
+        }
+    }
+}

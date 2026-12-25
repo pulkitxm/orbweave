@@ -12,7 +12,9 @@ use super::ffi::{
     webkit_cookie_manager_add_cookie, webkit_cookie_manager_add_cookie_finish, webkit_cookie_manager_get_all_cookies,
     webkit_cookie_manager_get_all_cookies_finish, webkit_website_data_manager_clear, webkit_website_data_manager_clear_finish,
 };
+use super::ffi_env::{webkit_cookie_manager_delete_cookie, webkit_cookie_manager_delete_cookie_finish};
 use crate::cookie_fields::{cookie_path, same_site_name, same_site_property};
+use crate::slices::env::CookieKey;
 use crate::types::{Cookie, Reply};
 
 const COOKIE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -141,6 +143,60 @@ pub(crate) fn write(manager: Ptr, cookies: &[Cookie], reply: Reply<()>) {
     }
 }
 
+struct DeleteJob {
+    pending: Pending<usize>,
+    remaining: Rc<Cell<usize>>,
+    total: usize,
+}
+
+unsafe extern "C" fn on_cookie_deleted(source: Ptr, result: Ptr, data: Ptr) {
+    let job = unsafe { Box::from_raw(data.cast::<DeleteJob>()) };
+    let mut error: *mut GError = std::ptr::null_mut();
+    if unsafe { webkit_cookie_manager_delete_cookie_finish(source, result, &mut error) } == FALSE {
+        job.pending.settle(Err(take_error(error)));
+        return;
+    }
+    job.remaining.set(job.remaining.get().saturating_sub(1));
+    if job.remaining.get() == 0 {
+        job.pending.settle(Ok(job.total));
+    }
+}
+
+pub(crate) fn matches_key(cookie: &Cookie, key: &CookieKey) -> bool {
+    key.name == cookie.name && key.domain == cookie.domain && key.path == cookie.path
+}
+
+fn delete_all(manager: Ptr, cookies: &[Cookie], pending: Pending<usize>) {
+    let total = cookies.len();
+    if total == 0 {
+        return pending.settle(Ok(0));
+    }
+    let remaining = Rc::new(Cell::new(total));
+    for cookie in cookies {
+        let native = to_native(cookie);
+        let job = Box::new(DeleteJob { pending: pending.clone(), remaining: Rc::clone(&remaining), total });
+        let data = Box::into_raw(job).cast();
+        unsafe {
+            webkit_cookie_manager_delete_cookie(manager, native, std::ptr::null_mut(), Some(on_cookie_deleted), data);
+            soup_cookie_free(native);
+        }
+    }
+}
+
+pub(crate) fn delete(manager: Ptr, keys: Vec<CookieKey>, reply: Reply<usize>) {
+    let pending = Pending::new(reply, COOKIE_TIMEOUT);
+    read(
+        manager,
+        Box::new(move |_, result| match result {
+            Ok(mut cookies) => {
+                cookies.retain(|cookie| keys.iter().any(|key| matches_key(cookie, key)));
+                delete_all(manager, &cookies, pending);
+            }
+            Err(error) => pending.settle(Err(error)),
+        }),
+    );
+}
+
 unsafe extern "C" fn on_cleared(source: Ptr, result: Ptr, data: Ptr) {
     let pending = unsafe { Pending::<()>::from_raw(data) };
     let mut error: *mut GError = std::ptr::null_mut();
@@ -167,5 +223,24 @@ mod tests {
         }
         assert_eq!(same_site_policy("other"), None);
         assert_eq!(same_site_label(7), None);
+    }
+
+    #[test]
+    fn cookies_match_their_exact_key() {
+        let cookie = Cookie {
+            name: "sid".into(),
+            value: "synthetic".into(),
+            domain: ".example.com".into(),
+            path: "/".into(),
+            expires: None,
+            secure: false,
+            http_only: true,
+            same_site: None,
+        };
+        let key = |name: &str, domain: &str, path: &str| CookieKey { name: name.into(), domain: domain.into(), path: path.into() };
+        assert!(matches_key(&cookie, &key("sid", ".example.com", "/")));
+        assert!(!matches_key(&cookie, &key("theme", ".example.com", "/")));
+        assert!(!matches_key(&cookie, &key("sid", "example.com", "/")));
+        assert!(!matches_key(&cookie, &key("sid", ".example.com", "/app")));
     }
 }

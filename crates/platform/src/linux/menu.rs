@@ -1,12 +1,21 @@
+use std::cell::Cell;
 use std::ffi::{c_int, c_uint};
 
+use super::dispatch;
 use super::ffi::{
-    FALSE, Ptr, TRUE, gtk_callback_action_new, gtk_event_controller_set_propagation_phase, gtk_keyval_trigger_new,
+    FALSE, GdkRectangle, GraphenePoint, Ptr, TRUE, connect, cstring, disconnect_data, g_action_map_add_action, g_menu_append,
+    g_menu_append_section, g_menu_append_submenu, g_menu_new, g_object_ref, g_object_unref, g_signal_connect_data,
+    g_simple_action_group_new, g_simple_action_new, g_simple_action_set_enabled, gbool, gdk_display_get_default,
+    gdk_display_get_default_seat, gdk_seat_get_pointer, gdk_surface_get_device_position, gtk_callback_action_new,
+    gtk_event_controller_set_propagation_phase, gtk_keyval_trigger_new, gtk_native_get_surface, gtk_native_get_surface_transform,
+    gtk_popover_menu_new_from_model_full, gtk_popover_popup, gtk_popover_set_has_arrow, gtk_popover_set_pointing_to,
     gtk_shortcut_controller_add_shortcut, gtk_shortcut_controller_new, gtk_shortcut_controller_set_scope, gtk_shortcut_new,
-    gtk_widget_add_controller, gtk_window_fullscreen, gtk_window_is_fullscreen, gtk_window_minimize, gtk_window_unfullscreen,
+    gtk_widget_add_controller, gtk_widget_compute_point, gtk_widget_get_height, gtk_widget_get_mapped, gtk_widget_get_native,
+    gtk_widget_get_width, gtk_widget_insert_action_group, gtk_widget_set_halign, gtk_widget_set_parent, gtk_widget_unparent,
+    gtk_window_fullscreen, gtk_window_is_fullscreen, gtk_window_minimize, gtk_window_unfullscreen,
 };
 use super::runtime;
-use crate::types::{Event, Menu, MenuEntry, Modifiers, Shortcut, StandardItem};
+use crate::types::{Event, Menu, MenuEntry, Modifiers, Shortcut, StandardItem, WebViewId};
 
 const SHIFT_MASK: c_uint = 1;
 const CONTROL_MASK: c_uint = 1 << 2;
@@ -18,6 +27,14 @@ const UNICODE_KEYVAL: u32 = 0x0100_0000;
 const STANDARD_QUIT: usize = 1;
 const STANDARD_MINIMIZE: usize = 2;
 const STANDARD_FULLSCREEN: usize = 3;
+
+const POPOVER_NESTED: c_int = 1;
+const ALIGN_START: c_int = 1;
+const ACTION_GROUP: &str = "context";
+
+thread_local! {
+    static OPEN: Cell<Option<(WebViewId, Ptr)>> = const { Cell::new(None) };
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Binding {
@@ -127,18 +144,24 @@ fn decode(data: Ptr) -> Binding {
 unsafe extern "C" fn on_shortcut(widget: Ptr, _arguments: Ptr, data: Ptr) -> c_int {
     match decode(data) {
         Binding::Command(id) => runtime::emit(Event::MenuCommand(id)),
-        Binding::Standard(STANDARD_QUIT) => runtime::emit(Event::QuitRequested),
-        Binding::Standard(STANDARD_MINIMIZE) => unsafe { gtk_window_minimize(widget) },
-        Binding::Standard(STANDARD_FULLSCREEN) => unsafe {
-            if gtk_window_is_fullscreen(widget) != FALSE {
-                gtk_window_unfullscreen(widget);
-            } else {
-                gtk_window_fullscreen(widget);
-            }
-        },
-        Binding::Standard(_) => return FALSE,
+        Binding::Standard(standard) => perform_standard(widget, standard),
     }
     TRUE
+}
+
+pub(crate) fn perform_standard(window: Ptr, standard: usize) {
+    match standard {
+        STANDARD_QUIT => runtime::emit(Event::QuitRequested),
+        STANDARD_MINIMIZE => unsafe { gtk_window_minimize(window) },
+        STANDARD_FULLSCREEN => unsafe {
+            if gtk_window_is_fullscreen(window) != FALSE {
+                gtk_window_unfullscreen(window);
+            } else {
+                gtk_window_fullscreen(window);
+            }
+        },
+        _ => {}
+    }
 }
 
 pub(crate) fn install(window: Ptr, menus: &[Menu]) -> Ptr {
@@ -159,6 +182,175 @@ pub(crate) fn install(window: Ptr, menus: &[Menu]) -> Ptr {
     }
     unsafe { gtk_widget_add_controller(window, controller) };
     controller
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Choice {
+    Command(u32),
+    Edit(&'static str),
+    Standard(usize),
+}
+
+struct Picked {
+    webview: WebViewId,
+    choice: Choice,
+}
+
+fn standard_choice(item: StandardItem) -> Option<(&'static str, Choice)> {
+    Some(match item {
+        StandardItem::Undo => ("Undo", Choice::Edit("Undo")),
+        StandardItem::Redo => ("Redo", Choice::Edit("Redo")),
+        StandardItem::Cut => ("Cut", Choice::Edit("Cut")),
+        StandardItem::Copy => ("Copy", Choice::Edit("Copy")),
+        StandardItem::Paste => ("Paste", Choice::Edit("Paste")),
+        StandardItem::PasteAndMatchStyle => ("Paste as Plain Text", Choice::Edit("PasteAsPlainText")),
+        StandardItem::SelectAll => ("Select All", Choice::Edit("SelectAll")),
+        StandardItem::Minimize => ("Minimize", Choice::Standard(STANDARD_MINIMIZE)),
+        StandardItem::Fullscreen => ("Fullscreen", Choice::Standard(STANDARD_FULLSCREEN)),
+        StandardItem::Quit => ("Quit", Choice::Standard(STANDARD_QUIT)),
+        StandardItem::Zoom | StandardItem::Hide | StandardItem::HideOthers | StandardItem::ShowAll => return None,
+    })
+}
+
+fn literal_label(title: &str) -> String {
+    title.replace('_', "__")
+}
+
+unsafe extern "C" fn on_picked(_action: Ptr, _parameter: Ptr, data: Ptr) {
+    let Picked { webview, choice } = unsafe { &*data.cast::<Picked>() };
+    let (webview, choice) = (*webview, *choice);
+    dispatch::idle(move || runtime::schedule(move |app| app.perform_choice(webview, choice)));
+}
+
+unsafe extern "C" fn drop_picked(data: Ptr, _closure: Ptr) {
+    drop(unsafe { Box::from_raw(data.cast::<Picked>()) });
+}
+
+struct Builder {
+    webview: WebViewId,
+    actions: Ptr,
+    count: usize,
+}
+
+impl Builder {
+    fn item(&mut self, model: Ptr, title: &str, choice: Choice, enabled: bool) {
+        let name = format!("item{}", self.count);
+        self.count += 1;
+        let (label, detailed) = (cstring(&literal_label(title)), cstring(&format!("{ACTION_GROUP}.{name}")));
+        let name = cstring(&name);
+        let picked = Box::into_raw(Box::new(Picked { webview: self.webview, choice }));
+        unsafe {
+            let action = g_simple_action_new(name.as_ptr(), std::ptr::null_mut());
+            g_simple_action_set_enabled(action, gbool(enabled));
+            g_signal_connect_data(action, c"activate".as_ptr(), on_picked as Ptr, picked.cast(), drop_picked as Ptr, 0);
+            g_action_map_add_action(self.actions, action);
+            g_object_unref(action);
+            g_menu_append(model, label.as_ptr(), detailed.as_ptr());
+        }
+    }
+
+    fn model(&mut self, entries: &[MenuEntry]) -> Ptr {
+        let model = unsafe { g_menu_new() };
+        for group in entries.split(|entry| matches!(entry, MenuEntry::Separator)) {
+            let section = unsafe { g_menu_new() };
+            for entry in group {
+                match entry {
+                    MenuEntry::Item(item) => self.item(section, &item.title, Choice::Command(item.id), item.enabled),
+                    MenuEntry::Standard(standard) => {
+                        if let Some((title, choice)) = standard_choice(*standard) {
+                            self.item(section, title, choice, true);
+                        }
+                    }
+                    MenuEntry::Submenu(menu) => {
+                        let (label, nested) = (cstring(&literal_label(&menu.title)), self.model(&menu.items));
+                        unsafe {
+                            g_menu_append_submenu(section, label.as_ptr(), nested);
+                            g_object_unref(nested);
+                        }
+                    }
+                    MenuEntry::Separator => {}
+                }
+            }
+            unsafe {
+                g_menu_append_section(model, std::ptr::null(), section);
+                g_object_unref(section);
+            }
+        }
+        model
+    }
+}
+
+fn pointer_in(view: Ptr) -> GdkRectangle {
+    let (mut x, mut y, mut mask) = (0.0, 0.0, 0);
+    let (mut left, mut top) = (0.0, 0.0);
+    let mut point = GraphenePoint::default();
+    unsafe {
+        let native = gtk_widget_get_native(view);
+        let device = gdk_seat_get_pointer(gdk_display_get_default_seat(gdk_display_get_default()));
+        if !device.is_null() {
+            gdk_surface_get_device_position(gtk_native_get_surface(native), device, &mut x, &mut y, &mut mask);
+            gtk_native_get_surface_transform(native, &mut left, &mut top);
+            let from = GraphenePoint { x: (x - left) as f32, y: (y - top) as f32 };
+            gtk_widget_compute_point(native, view, &from, &mut point);
+        }
+        GdkRectangle {
+            x: (point.x as c_int).clamp(0, gtk_widget_get_width(view).max(0)),
+            y: (point.y as c_int).clamp(0, gtk_widget_get_height(view).max(0)),
+            width: 1,
+            height: 1,
+        }
+    }
+}
+
+unsafe extern "C" fn on_closed(popover: Ptr, _data: Ptr) {
+    unsafe { g_object_ref(popover) };
+    dispatch::idle(move || {
+        if OPEN.get().is_some_and(|(_, open)| open == popover) {
+            close_open();
+        }
+        unsafe { g_object_unref(popover) };
+    });
+}
+
+fn close_open() {
+    if let Some((_, popover)) = OPEN.take() {
+        disconnect_data(popover, popover);
+        unsafe {
+            gtk_widget_unparent(popover);
+            g_object_unref(popover);
+        }
+    }
+}
+
+pub(crate) fn dismiss(webview: WebViewId) {
+    if OPEN.get().is_some_and(|(owner, _)| owner == webview) {
+        close_open();
+    }
+}
+
+pub(crate) fn popup(webview: WebViewId, view: Ptr, menu: &Menu) -> bool {
+    if unsafe { gtk_widget_get_mapped(view) } == FALSE {
+        return false;
+    }
+    close_open();
+    let group = cstring(ACTION_GROUP);
+    let mut builder = Builder { webview, actions: unsafe { g_simple_action_group_new() }, count: 0 };
+    let model = builder.model(&menu.items);
+    let popover = unsafe {
+        let popover = gtk_popover_menu_new_from_model_full(model, POPOVER_NESTED);
+        g_object_unref(model);
+        gtk_widget_insert_action_group(popover, group.as_ptr(), builder.actions);
+        g_object_unref(builder.actions);
+        gtk_popover_set_has_arrow(popover, FALSE);
+        gtk_widget_set_halign(popover, ALIGN_START);
+        gtk_widget_set_parent(popover, view);
+        gtk_popover_set_pointing_to(popover, &pointer_in(view));
+        g_object_ref(popover)
+    };
+    OPEN.set(Some((webview, popover)));
+    connect(popover, c"closed", on_closed as Ptr, popover);
+    unsafe { gtk_popover_popup(popover) };
+    true
 }
 
 #[cfg(test)]
@@ -209,6 +401,19 @@ mod tests {
         }];
         let found: Vec<Binding> = bindings(&menus).into_iter().map(|(_, binding)| binding).collect();
         assert_eq!(found, vec![Binding::Command(1), Binding::Standard(STANDARD_QUIT), Binding::Command(3)]);
+    }
+
+    #[test]
+    fn edit_items_name_webkit_editing_commands() {
+        assert_eq!(standard_choice(StandardItem::Paste), Some(("Paste", Choice::Edit("Paste"))));
+        assert_eq!(standard_choice(StandardItem::PasteAndMatchStyle).map(|(_, choice)| choice), Some(Choice::Edit("PasteAsPlainText")));
+        assert_eq!(standard_choice(StandardItem::Quit).map(|(_, choice)| choice), Some(Choice::Standard(STANDARD_QUIT)));
+        assert_eq!(standard_choice(StandardItem::HideOthers), None);
+    }
+
+    #[test]
+    fn labels_never_turn_underscores_into_mnemonics() {
+        assert_eq!(literal_label("Search for snake_case"), "Search for snake__case");
     }
 
     #[test]
