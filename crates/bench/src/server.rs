@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -135,6 +135,13 @@ fn respond(stream: &mut TcpStream, status: &str, content_type: &str, body: &[u8]
 
 fn handle(mut stream: TcpStream, root: &Path, state: &Shared) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+    answer(&mut stream, root, state);
+    let _ = stream.shutdown(Shutdown::Write);
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
+    let _ = std::io::copy(&mut stream.take(1 << 20), &mut std::io::sink());
+}
+
+fn answer(stream: &mut TcpStream, root: &Path, state: &Shared) {
     let Ok(clone) = stream.try_clone() else { return };
     let mut reader = BufReader::new(clone);
     let mut lines = Vec::new();
@@ -169,8 +176,8 @@ fn handle(mut stream: TcpStream, root: &Path, state: &Shared) {
             }
         }
         match next {
-            Some(step) => respond(&mut stream, "200 OK", "application/json", step.to_string().as_bytes()),
-            None => respond(&mut stream, "204 No Content", "text/plain", b""),
+            Some(step) => respond(stream, "200 OK", "application/json", step.to_string().as_bytes()),
+            None => respond(stream, "204 No Content", "text/plain", b""),
         }
         return;
     }
@@ -180,8 +187,8 @@ fn handle(mut stream: TcpStream, root: &Path, state: &Shared) {
         state.requests.push(PageRequest { t_ns: orbweave_sys::clock::monotonic_ns(), query: request.query.clone() });
     }
     match resolve(root, &request.path).and_then(|file| std::fs::read(&file).ok().map(|bytes| (file, bytes))) {
-        Some((file, bytes)) => respond(&mut stream, "200 OK", mime(&file), &bytes),
-        None => respond(&mut stream, "404 Not Found", "text/plain", b"not found"),
+        Some((file, bytes)) => respond(stream, "200 OK", mime(&file), &bytes),
+        None => respond(stream, "404 Not Found", "text/plain", b"not found"),
     }
 }
 
