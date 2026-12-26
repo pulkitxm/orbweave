@@ -16,6 +16,7 @@ pub struct Target {
     pub image: Option<String>,
     pub selection: Option<String>,
     pub editable: bool,
+    pub translation: Option<bool>,
 }
 
 impl Target {
@@ -28,6 +29,7 @@ impl Target {
             image: web("image"),
             selection: text("selection"),
             editable: record.get("editable").and_then(Value::as_bool).unwrap_or(false),
+            translation: None,
         }
     }
 }
@@ -147,6 +149,10 @@ pub fn entries(target: &Target, back: bool, forward: bool, search: Option<&Searc
             ],
             &mut out,
         );
+        if let Some(translated) = target.translation {
+            let title = if translated { "Show Original Page" } else { "Translate Page" };
+            group(vec![action("context.translate", title, "tab.translate", json!({}))], &mut out);
+        }
         group(vec![action("context.source", "View Page Source", "tab.view.source", json!({ "open": true }))], &mut out);
     }
     group(vec![action("context.inspect", "Inspect", "devtools.open", json!({}))], &mut out);
@@ -191,7 +197,8 @@ pub fn open(browser: &mut Browser, app: &mut App, tab: &str, webview: WebViewId,
     if !enabled(browser) || browser.state.find_tab(tab).is_none_or(|(_, entry)| entry.owner.is_some() || entry.background) {
         return;
     }
-    let target = Target::from_record(record);
+    let mut target = Target::from_record(record);
+    target.translation = super::translate::supported().then(|| super::translate::translated(browser, tab));
     let search = target.selection.as_ref().map(|selection| {
         let engine = browser.settings.default_engine();
         Search { engine: engine.name.clone(), url: super::engines::search_url(&engine.url, selection) }
@@ -262,13 +269,26 @@ mod tests {
     }
 
     #[test]
+    fn a_page_can_be_translated_and_shown_as_it_was() {
+        let title = |translation: Option<bool>| {
+            entries(&Target { translation, ..Target::default() }, false, false, None).into_iter().find_map(|entry| match entry {
+                Entry::Action { key, title, command, .. } if key == "context.translate" => Some((title, command)),
+                _ => None,
+            })
+        };
+        assert_eq!(title(None), None);
+        assert_eq!(title(Some(false)), Some(("Translate Page".to_owned(), "tab.translate".to_owned())));
+        assert_eq!(title(Some(true)), Some(("Show Original Page".to_owned(), "tab.translate".to_owned())));
+    }
+
+    #[test]
     fn links_and_images_get_their_own_groups() {
         let target = Target {
             link: Some("https://a.test/x".into()),
             link_text: Some("Read more".into()),
             image: Some("https://a.test/i.png".into()),
             selection: Some("Read".into()),
-            editable: false,
+            ..Target::default()
         };
         let list = entries(&target, true, true, None);
         assert_eq!(

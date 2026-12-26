@@ -181,6 +181,7 @@ description: Every orbweave tool an agent can call, grouped by area, with its pa
 <tr><td><code>shortcuts_list</code></td><td>List keyboard shortcuts and the commands they run</td><td><code>group?: tabs|spaces|navigation|palette|split|find|window|devtools|agents</code></td><td><code>shortcuts list</code></td><td>Read</td><td>full</td></tr>
 <tr><td><code>tab_view_source</code></td><td>Show the HTML of the page in a tab</td><td><code>maxChars? = 20000</code>, <code>open?</code></td><td><code>tab view source [tab]</code></td><td>Read</td><td>full</td></tr>
 <tr><td><code>tab_reader</code></td><td>Show the page's article alone in a clean, readable column, or go back to the page</td><td><code>state?: toggle|on|off = toggle</code></td><td><code>tab reader [tab]</code></td><td>Interact</td><td>full</td></tr>
+<tr><td><code>tab_translate</code></td><td>Translate the page's text on this computer, or show the original again; returns when the visible part is done</td><td><code>state?: toggle|on|off = toggle</code>, <code>to?: string</code>, <code>from?: string</code></td><td><code>tab translate [tab]</code></td><td>Interact</td><td>full</td></tr>
 </tbody>
 </table>
 <ul>
@@ -217,7 +218,7 @@ description: Every orbweave tool an agent can call, grouped by area, with its pa
 <table>
 <thead><tr><th>Tool</th><th>What it does</th><th>Params</th><th>CLI</th><th>Class</th><th>Pack</th></tr></thead>
 <tbody>
-<tr><td><code>screenshot</code></td><td>Capture the viewport, an element or the full page as a small JPEG</td><td><code>annotate? = false</code>, <code>clip?</code>, <code>format?: jpeg|png|webp = jpeg</code>, <code>fullPage? = false</code>, <code>maxWidth? = 1280</code>, <code>output?</code>, <code>quality? = 70</code>, <code>scale?: css|device = css</code>, <code>target?</code></td><td><code>screenshot</code></td><td>Read</td><td>core</td></tr>
+<tr><td><code>screenshot</code></td><td>Capture the viewport, an element or the full page as a small JPEG</td><td><code>annotate? = false</code>, <code>clip?</code>, <code>format?: jpeg|png</code>, <code>fullPage? = false</code>, <code>maxWidth? = 1280</code>, <code>output?</code>, <code>quality? = 70</code>, <code>scale?: css|device = css</code>, <code>target?</code></td><td><code>screenshot</code></td><td>Read</td><td>core</td></tr>
 <tr><td><code>highlight</code></td><td>Draw a box around an element for people watching or for demos</td><td><code>target</code>, <code>color?</code>, <code>duration? = 1500</code>, <code>label?</code></td><td><code>highlight &lt;target&gt;</code></td><td>Interact</td><td>full</td></tr>
 <tr><td><code>visual_diff</code></td><td>Compare the page with a baseline image</td><td><code>baseline</code>, <code>output?</code>, <code>target?</code>, <code>threshold? = 0.1</code></td><td><code>visual diff</code></td><td>Read</td><td>full</td></tr>
 <tr><td><code>pdf</code></td><td>Save the page as a PDF file</td><td><code>path</code>, <code>background? = true</code>, <code>landscape? = false</code>, <code>margins? = 36</code>, <code>paginated? = true</code>, <code>paper?: letter|a4|legal = letter</code></td><td><code>pdf</code></td><td>Read</td><td>full</td></tr>

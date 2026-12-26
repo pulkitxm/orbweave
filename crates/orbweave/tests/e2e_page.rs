@@ -36,9 +36,12 @@ fn reading_snapshots_find_markdown_and_captures() {
     assert!(shot["width"].as_u64().unwrap_or(0) > 100, "{shot}");
     assert_eq!(&std::fs::read(&jpeg).expect("jpeg")[..2], &[0xFF, 0xD8]);
     let png = app.file("button.png");
-    let element = app.json(&["screenshot", "--tab", &tab, "--target", &button, "--format", "png", "--output", png.to_str().unwrap()]);
+    let element = app.json(&["screenshot", "--tab", &tab, "--target", &button, "--output", png.to_str().unwrap()]);
     assert!(element["width"].as_u64().unwrap_or(0) < shot["width"].as_u64().unwrap_or(0), "{element}");
     assert_eq!(&std::fs::read(&png).expect("png")[..4], &[0x89, b'P', b'N', b'G']);
+    assert_eq!(element["format"], json!("png"));
+    app.json(&["screenshot", "--tab", &tab, "--format", "jpeg", "--output", png.to_str().unwrap()]);
+    assert_eq!(&std::fs::read(&png).expect("jpeg")[..2], &[0xFF, 0xD8], "a format that is asked for wins over the name");
     let pdf = app.file("page.pdf");
     let printed = app.json(&["pdf", "--tab", &tab, "--path", pdf.to_str().unwrap()]);
     assert!(printed["pages"].as_u64().unwrap_or(0) >= 1, "{printed}");
@@ -58,6 +61,27 @@ fn reading_snapshots_find_markdown_and_captures() {
     app.wait_text(&framed, "Outer text");
     let frames = app.json(&["frames", "list", "--tab", &framed]);
     assert!(frames.to_string().contains("/inner"), "{frames}");
+}
+
+#[test]
+fn playing_videos_offer_picture_in_picture() {
+    let pages = Pages::start();
+    let app = App::launch();
+    let tab = app.open(&pages.url("/signup"));
+    let offered = app.eval(
+        &tab,
+        "if (!document.pictureInPictureEnabled) return false;
+         const canvas = document.createElement('canvas');
+         const pen = canvas.getContext('2d');
+         setInterval(() => pen.fillRect(0, 0, Math.random() * 300, 100), 50);
+         const video = document.createElement('video');
+         video.muted = true;
+         video.srcObject = canvas.captureStream(20);
+         document.body.append(video);
+         await video.play();
+         return video.webkitSupportsPresentationMode?.('picture-in-picture') ?? typeof video.requestPictureInPicture === 'function';",
+    );
+    assert_eq!(offered, json!(!cfg!(target_os = "linux")));
 }
 
 #[test]

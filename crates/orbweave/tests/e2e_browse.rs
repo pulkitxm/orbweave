@@ -16,7 +16,7 @@ fn url_of(session: &Session, tab: &str) -> String {
 fn every_browse_command_is_in_the_catalogue_and_the_registry() {
     let catalogue = Catalogue::load();
     let browse: Vec<&str> = catalogue.owners.iter().filter(|(_, slice)| **slice == Slice::Browse).map(|(id, _)| *id).collect();
-    assert_eq!(browse.len(), 91);
+    assert_eq!(browse.len(), 92);
     for id in browse {
         assert!(catalogue.registry.get(id).is_some(), "{id} has no handler");
     }
@@ -839,6 +839,68 @@ fn reader_view_shows_only_the_article_and_goes_back_to_the_page() {
     let thin = session.open(&pages.url("/page/short"));
     let error = session.fails("tab.reader", json!({ "tab": thin }));
     assert_eq!(error["code"], json!("not_actionable"), "{error}");
+}
+
+fn text_of(session: &Session, tab: &str, id: &str) -> String {
+    let js = format!("return document.getElementById({}).textContent;", json!(id));
+    session.ok("evaluate", json!({ "tab": tab, "js": js }))["value"].as_str().unwrap_or_default().to_owned()
+}
+
+#[test]
+fn a_page_is_translated_in_place_and_goes_back_to_the_original() {
+    let pages = Pages::start();
+    let session = Session::launch_with(&[("ORBWEAVE_TEST_TRANSLATION", "de en")], |_| {});
+    let tab = session.open(&pages.url("/foreign"));
+    let read = |id: &str| text_of(&session, &tab, id);
+    let shown = session.ok("tab.translate", json!({ "tab": tab }));
+    assert_eq!((&shown["translated"], &shown["from"], &shown["to"]), (&json!(true), &json!("de"), &json!("en")), "{shown}");
+    let deadline = std::time::Instant::now() + browse::WAIT;
+    while read("last") != "ENDE" {
+        assert!(std::time::Instant::now() < deadline, "the text below the fold was never translated");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert_eq!(read("title"), "DIE SPINNE");
+    assert_eq!(read("mixed"), "DAS ROTE NETZ HAELT.");
+    let link = "return document.querySelector('#mixed > a > b').textContent + document.querySelector('#mixed > a').getAttribute('href');";
+    assert_eq!(session.ok("evaluate", json!({ "tab": tab, "js": link }))["value"], json!("NETZ/page/web"), "links and bold text stay");
+    for (id, text) in [("kept", "orbweave"), ("code", "let x = 1;"), ("gone", "versteckt"), ("field", "feld")] {
+        assert_eq!(read(id), text, "{id} is left alone");
+    }
+    let deadline = std::time::Instant::now() + browse::WAIT;
+    while read("jumbled") != "JUMBLED WORTE HIER" {
+        assert!(std::time::Instant::now() < deadline, "a damaged sentence is translated piece by piece: {}", read("jumbled"));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert_eq!(read("frayed"), "FRAYED (EINS) UND (ZWEI).");
+    let slanted = "return [...document.querySelectorAll('#frayed > i')].map(i => i.textContent).join('|');";
+    assert_eq!(session.ok("evaluate", json!({ "tab": tab, "js": slanted }))["value"], json!("EINS|ZWEI"), "damaged markers still fit");
+    let language = "return document.documentElement.lang;";
+    assert_eq!(session.ok("evaluate", json!({ "tab": tab, "js": language }))["value"], json!("en"));
+
+    let add = "const p = document.createElement('p'); p.id = 'late'; p.textContent = 'spaeter'; document.body.prepend(p); return true;";
+    session.ok("evaluate", json!({ "tab": tab, "js": add }));
+    session.ok("tab.translate", json!({ "tab": tab, "state": "on" }));
+    assert_eq!(read("late"), "SPAETER", "text that came later is translated on request");
+
+    let hidden = session.ok("tab.translate", json!({ "tab": tab }));
+    assert_eq!(hidden["translated"], json!(false), "{hidden}");
+    for (id, text) in [
+        ("title", "die spinne"),
+        ("mixed", "das rote netz haelt."),
+        ("jumbled", "jumbled worte hier"),
+        ("frayed", "frayed (eins) und (zwei)."),
+        ("late", "spaeter"),
+    ] {
+        assert_eq!(read(id), text, "{id} is back");
+    }
+    assert_eq!(session.ok("evaluate", json!({ "tab": tab, "js": language }))["value"], json!(""));
+
+    let same = session.fails("tab.translate", json!({ "tab": tab, "to": "de" }));
+    assert_eq!(same["message"], json!("the page is already in de"), "{same}");
+    let wrong = session.fails("tab.translate", json!({ "tab": tab, "to": "not a code" }));
+    assert_eq!(wrong["code"], json!("not_actionable"), "{wrong}");
+    session.ok("settings.set", json!({ "key": "general.translate_to", "value": "fr" }));
+    assert_eq!(session.ok("tab.translate", json!({ "tab": tab }))["to"], json!("fr"), "the setting names the language");
 }
 
 fn in_page(session: &Session, tab: &str, js: &str) -> Value {

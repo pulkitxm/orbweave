@@ -147,6 +147,9 @@ pub(crate) fn build(build: Build<'_>) -> (WebViewEntry, bool) {
         });
         let preferences = config.preferences();
         preferences.setElementFullscreenEnabled(true);
+        if preferences.respondsToSelector(sel!(_setAllowsPictureInPictureMediaPlayback:)) {
+            let _: () = msg_send![&*preferences, _setAllowsPictureInPictureMediaPlayback: true];
+        }
         preferences.setInactiveSchedulingPolicy(if options.agent {
             WKInactiveSchedulingPolicy::None
         } else {

@@ -1,5 +1,5 @@
-title: Reader view and reading list
-description: Read an article without clutter in orbweave's reader view, save pages to a reading list per Space, and use both from the CLI or as MCP tools.
+title: Reader view, translation and reading list
+description: Read an article without clutter, translate a page on your own computer, save pages to a reading list per Space, and do all three from the CLI or MCP.
 status: building
 ---
 <p>Reader view shows the text of an article without menus, ads and sidebars. The reading list keeps pages you want to come back to.</p>
@@ -10,6 +10,14 @@ status: building
 <pre data-lang="sh" data-title="Terminal"><code>$ orbweave tab reader t4 --state on
 $ orbweave tab reader t4 --state off</code></pre>
 <p>The MCP tool is <code>tab_reader</code>. It changes what a person sees. An agent that wants the text itself should call <code>markdown</code> on its tab, or <code>read</code> with an address.</p>
+
+<h2>Translate a page</h2>
+<p>On macOS, press <kbd>Cmd+Opt+L</kbd>, or right-click the page and choose <strong>Translate Page</strong>. What you see is translated first, and the rest follows. Do it again to get the original back.</p>
+<p>The translator is the one built into macOS. It runs on your Mac, so the text of the page is not sent anywhere. It needs both languages on your Mac: add them in System Settings, General, Language &amp; Region, Translation Languages. orbweave tells you when one is missing.</p>
+<p>Pages are translated to your system language. Choose another under <strong>Translate pages to</strong> in Settings, or name one for a single page:</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave tab translate t4 --state on --to de
+$ orbweave tab translate t4 --state off</code></pre>
+<p>Code, text fields and parts a site marks as not for translation stay as they are. Text that a page adds later stays in its own language until you run <code>tab translate --state on</code> again. The MCP tool is <code>tab_translate</code>. Windows and Linux have no system translator that orbweave can use, so the command answers <code>unsupported_on_platform</code> there.</p>
 
 <h2>Reading list</h2>
 <p>Each Space has its own reading list. To save a page:</p>

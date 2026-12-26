@@ -20,6 +20,7 @@ pub mod shortcuts;
 pub mod split;
 pub mod tabs;
 pub mod tasks;
+pub mod translate;
 pub mod util;
 pub mod window;
 pub mod zoom;
@@ -40,6 +41,7 @@ pub struct State {
     pub lifecycle: lifecycle::Lifecycle,
     pub bindings: Vec<shortcuts::Binding>,
     pub context: context::Open,
+    pub translations: translate::Translations,
 }
 
 pub fn groups() -> Vec<Group> {
@@ -54,7 +56,11 @@ pub fn groups() -> Vec<Group> {
         },
         Group { name: "bookmarks", title: "Favorites and folders", summary: "Favorites, sidebar folders and agent task groups" },
         Group { name: "engines", title: "Search engines and Boosts", summary: "Search keywords and per-site tweaks" },
-        Group { name: "view", title: "Find, zoom and reader", summary: "Find in page, page zoom and the reader view" },
+        Group {
+            name: "view",
+            title: "Find, zoom, reader and translation",
+            summary: "Find in page, page zoom, the reader view and page translation",
+        },
         Group { name: "shortcuts", title: "Keyboard shortcuts", summary: "List and change keyboard shortcuts" },
     ]
 }
@@ -67,6 +73,7 @@ pub fn commands() -> Vec<Command> {
     all.extend(zoom::commands());
     all.extend(find::commands());
     all.extend(reader::commands());
+    all.extend(translate::commands());
     all.extend(history::commands());
     all.extend(reading::commands());
     all.extend(bookmarks::commands());
@@ -115,6 +122,11 @@ pub fn on_event(browser: &mut Browser, app: &mut App, event: &Event) {
                 browser.windows.focused = None;
             }
             browser.windows.mark_dirty();
+        }
+        Event::NavigationCommitted { webview, .. } => {
+            if let Some(tab) = browser.tabs.tab_of(*webview).map(str::to_owned) {
+                translate::forget(browser, &tab);
+            }
         }
         Event::AudioChanged { webview, playing } => lifecycle::audio(browser, *webview, *playing),
         Event::NewWindowRequested { webview, url, user_gesture } => window::popup(browser, app, *webview, url, *user_gesture),

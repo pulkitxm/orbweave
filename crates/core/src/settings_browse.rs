@@ -14,6 +14,7 @@ pub struct General {
     pub auto_peek: bool,
     pub system_context_menu: bool,
     pub spell_check: bool,
+    pub translate_to: String,
     pub shortcuts: BTreeMap<String, Option<String>>,
 }
 
@@ -29,6 +30,7 @@ impl Default for General {
             auto_peek: true,
             system_context_menu: false,
             spell_check: true,
+            translate_to: String::new(),
             shortcuts: BTreeMap::new(),
         }
     }

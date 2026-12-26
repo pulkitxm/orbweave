@@ -46,6 +46,13 @@ impl Pages {
                 );
                 ex.respond(html("Spider journal", &body))
             })
+            .get("/foreign", |_req: Request, ex: &mut Exchange<'_>| {
+                let far: String = (1..=40).map(|n| format!("<p style=\"margin:80px 0\">zeile {n}</p>")).collect();
+                let body = format!(
+                    "<h1 id=\"title\">die spinne</h1><p id=\"mixed\">das <a href=\"/page/web\">rote <b>netz</b></a> haelt.</p><p id=\"jumbled\">jumbled <i>worte</i> hier</p><p id=\"frayed\">frayed (<i>eins</i>) und (<i>zwei</i>).</p><p id=\"kept\" translate=\"no\">orbweave</p><pre id=\"code\">let x = 1;</pre><p id=\"gone\" style=\"display:none\">versteckt</p><textarea id=\"field\">feld</textarea>{far}<p id=\"last\">ende</p>"
+                );
+                ex.respond(html("foreign", &body))
+            })
             .get("/hop", |_req: Request, ex: &mut Exchange<'_>| {
                 ex.respond(html("hop", "<p>hop</p><script>if (performance.getEntriesByType('navigation')[0].type === 'navigate') { setTimeout(function () { location.href = '/page/landed'; }, 1500); }</script>"))
             })

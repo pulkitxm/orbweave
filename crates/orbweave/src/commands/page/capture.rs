@@ -12,7 +12,7 @@ use crate::browser::hosts::HOST_SIZE;
 use crate::command::{Command, Ctx, Responder};
 use crate::error::{CommandError, Failure};
 
-pub const FORMATS: &[&str] = &["jpeg", "png", "webp"];
+pub const FORMATS: &[&str] = &["jpeg", "png"];
 pub const SCALES: &[&str] = &["css", "device"];
 pub const PAPERS: &[&str] = &["letter", "a4", "legal"];
 pub const ARCHIVES: &[&str] = &["webarchive", "mhtml"];
@@ -202,7 +202,7 @@ pub fn screenshot() -> Command {
         params: read_params(vec![
             Field::optional("target", "Element to capture; defaults to the viewport", Shape::string()),
             Field::optional("fullPage", "Capture the whole scrollable page", Shape::Bool).with_default(json!(false)),
-            Field::optional("format", "jpeg, png or webp", Shape::one_of(FORMATS)).with_default(json!("jpeg")),
+            Field::optional("format", "jpeg or png; png when the output file ends in .png, else jpeg", Shape::one_of(FORMATS)),
             Field::optional("quality", "JPEG quality from 1 to 100", Shape::int_range(1, 100)).with_default(json!(70)),
             Field::optional("maxWidth", "Largest width in pixels", Shape::int_range(16, 8000)).with_default(json!(1280)),
             Field::optional("scale", "css pixels or device pixels", Shape::one_of(SCALES)).with_default(json!("css")),
@@ -253,11 +253,10 @@ pub fn screenshot() -> Command {
 }
 
 fn take_screenshot(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
-    let format = match text(&args, "format").unwrap_or("jpeg") {
-        "png" => ImageFormat::Png,
-        "webp" => {
-            return responder.fail(CommandError::unsupported("webp encoding is not available here").with_hint("screenshot --format jpeg"));
-        }
+    let named_png = text(&args, "output").is_some_and(|path| path.to_ascii_lowercase().ends_with(".png"));
+    let format = match text(&args, "format") {
+        Some("png") => ImageFormat::Png,
+        None if named_png => ImageFormat::Png,
         _ => ImageFormat::Jpeg,
     };
     let quality = whole(&args, "quality", 70) as f64 / 100.0;
