@@ -229,14 +229,14 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 
 | Slice | Commands |
 |---|---|
-| browse | 91 |
+| browse | 92 |
 | data | 43 |
 | surfaces | 30 |
 | page | 85 |
 | env | 45 |
-| total | 294 |
+| total | 295 |
 
-### browse (91 commands)
+### browse (92 commands)
 
 | Registry id | Permission | CLI | MCP tool | Profile | Source |
 |---|---|---|---|---|---|
@@ -318,6 +318,7 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `tab.save` | Sensitive | `orbweave tab save` | `tab_save` | full | shortcuts |
 | `tab.sleep` | Manage | `orbweave tab sleep` | `tab_sleep` | full | tab-lifecycle |
 | `tab.stop` | Interact | `orbweave tab stop` | `tab_stop` | full | shortcuts |
+| `tab.translate` | Interact | `orbweave tab translate` | `tab_translate` | full | owner request |
 | `tab.unpin` | Manage | `orbweave tab unpin` | `tab_unpin` | full | shortcuts |
 | `tab.view.source` | Read | `orbweave tab view source` | `tab_view_source` | full | shortcuts |
 | `tab.wake` | Manage | `orbweave tab wake` | `tab_wake` | full | tab-lifecycle |

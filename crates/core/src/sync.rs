@@ -29,6 +29,7 @@ pub const SHARED_SETTINGS: &[&str] = &[
     "general.auto_peek",
     "general.system_context_menu",
     "general.spell_check",
+    "general.translate_to",
     "tabs.sleep_enabled",
     "tabs.sleep_after_minutes",
     "tabs.max_awake_tabs",

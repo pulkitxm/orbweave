@@ -11,6 +11,7 @@ globalThis.OrbSettingsFields = [
       { "key": "general.ask_where_to_save", "type": "toggle", "label": "Ask where to save downloads", "hint": "Choose a place for every file you download or save as PDF. Agents are never asked." },
       { "key": "general.downloads_dir", "type": "text", "nullable": true, "label": "Downloads folder", "placeholder": "System Downloads folder", "hint": "Where your downloads and saved pages go." },
       { "key": "general.spell_check", "type": "toggle", "label": "Check spelling as you type", "hint": "Underline misspelled words in text fields. On Windows a change applies when a page next loads." },
+      { "key": "general.translate_to", "type": "text", "label": "Translate pages to", "placeholder": "System language", "hint": "Language code such as en or pt-BR. Leave empty to use your system language. Pages are translated on this computer." },
       { "key": "general.user_agent", "type": "text", "nullable": true, "label": "User agent", "placeholder": "Web engine default", "hint": "How the browser names itself to sites. Applies to tabs opened or woken after the change." }
     ]
   },
