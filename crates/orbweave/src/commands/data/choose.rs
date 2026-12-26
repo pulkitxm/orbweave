@@ -22,7 +22,9 @@ const UPLOADS: &str = "page.upload_roots";
 const BACKUPS: &str = "backup.target";
 const PASSWORDS_IN: &str = "passwords.import";
 const PASSWORDS_OUT: &str = "passwords.export";
-const PLACES: &[&str] = &[DOWNLOADS, AGENT_FILES, RECORDINGS, UPLOADS, BACKUPS, PASSWORDS_IN, PASSWORDS_OUT];
+const BOOKMARKS_IN: &str = "bookmarks.import";
+const FILES: &[&str] = &[PASSWORDS_IN, PASSWORDS_OUT, BOOKMARKS_IN];
+const PLACES: &[&str] = &[DOWNLOADS, AGENT_FILES, RECORDINGS, UPLOADS, BACKUPS, PASSWORDS_IN, PASSWORDS_OUT, BOOKMARKS_IN];
 const EXPORT_NAME: &str = "passwords.csv";
 
 const STAND_IN: &str = "ORBWEAVE_TEST_PICK";
@@ -38,7 +40,7 @@ pub fn commands() -> Vec<Command> {
         cli: &["settings", "choose"],
         positionals: &["key"],
         params: vec![
-            Field::required("key", "Setting to choose for; the two passwords places only return a CSV file", Shape::one_of(PLACES)),
+            Field::required("key", "Setting to choose for; the password and bookmark places only return a file", Shape::one_of(PLACES)),
             Field::optional("reveal", "Show the stored folder in the file manager instead of choosing", Shape::Bool)
                 .with_default(json!(false)),
         ],
@@ -88,6 +90,7 @@ fn csv() -> Vec<FileType> {
 fn pick_for(settings: &Settings, key: &str) -> Pick {
     match key {
         PASSWORDS_IN => Pick::Files { multiple: false, types: csv() },
+        BOOKMARKS_IN => Pick::Files { multiple: false, types: Vec::new() },
         PASSWORDS_OUT => Pick::Save { suggested: orbweave_sys::paths::home_dir().join(EXPORT_NAME), types: csv() },
         _ => Pick::Folder { start: stored_folder(settings, key) },
     }
@@ -95,7 +98,7 @@ fn pick_for(settings: &Settings, key: &str) -> Pick {
 
 fn value_for(settings: &Settings, key: &str, path: &str) -> Result<Option<Value>, Failure> {
     Ok(match key {
-        PASSWORDS_IN | PASSWORDS_OUT => None,
+        file if FILES.contains(&file) => None,
         BACKUPS => Some(json!({ "kind": "folder", "path": path })),
         UPLOADS => {
             let mut folders = read(settings, key)?.as_array().cloned().unwrap_or_default();
@@ -113,7 +116,7 @@ fn problem(message: impl Into<String>) -> Failure {
 }
 
 fn reveal(ctx: &mut Ctx<'_>, key: &str) -> Result<Value, Failure> {
-    if matches!(key, PASSWORDS_IN | PASSWORDS_OUT) {
+    if FILES.contains(&key) {
         return Err(invalid(format!("{key} holds no folder to show")));
     }
     let missing = |message: String| Failure::Command(CommandError::not_found(message).with_hint(format!("settings choose {key}")));
@@ -206,8 +209,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_place_but_the_password_files_is_a_setting() {
-        for key in PLACES.iter().filter(|key| !key.starts_with("passwords.")) {
+    fn every_place_but_the_files_is_a_setting() {
+        for key in PLACES.iter().filter(|key| !FILES.contains(key)) {
             assert!(read(&Settings::default(), key).is_ok(), "{key}");
             assert!(matches!(pick_for(&Settings::default(), key), Pick::Folder { start: None }), "{key}");
         }

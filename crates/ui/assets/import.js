@@ -297,11 +297,22 @@
       view.file.browser = select.value;
       hint.textContent = BROWSERS[select.value].file;
     });
-    path.addEventListener('input', () => {
+    const typed = () => {
       view.file.path = path.value;
       error.textContent = '';
       path.removeAttribute('aria-invalid');
-    });
+    };
+    path.addEventListener('input', typed);
+    const choose = async () => {
+      try {
+        const chosen = await bridge.invoke('settings.choose', { key: 'bookmarks.import' });
+        if (!chosen.path) return;
+        path.value = chosen.path;
+        typed();
+      } catch (failed) {
+        error.textContent = reason(failed);
+      }
+    };
     const submit = (event) => {
       event.preventDefault();
       const file = cleanPath(path.value);
@@ -313,7 +324,7 @@
     };
     return h('section', { class: 'part', 'aria-labelledby': 'file-title' }, [
       h('h2', { id: 'file-title', text: 'Choose a file' }),
-      h('form', { class: 'card file', onsubmit: submit }, [h('div', { class: 'file-row' }, [select, path, h('button', { class: 'btn', type: 'submit', text: 'Preview' })]), hint, error]),
+      h('form', { class: 'card file', onsubmit: submit }, [h('div', { class: 'file-row' }, [select, path, h('button', { class: 'btn', type: 'button', onclick: choose, text: 'Choose' }), h('button', { class: 'btn', type: 'submit', text: 'Preview' })]), hint, error]),
     ]);
   }
 

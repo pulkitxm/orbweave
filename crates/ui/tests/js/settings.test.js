@@ -52,7 +52,7 @@
 
   test('the default browser row follows the system and asks to change it', () => {
     const answers = { 'default.browser.status': () => ({ default: false }), 'default.browser.set': () => ({ default: false, opened_settings: true }) };
-    root.settingsPage('general', 'unused', answers)({}, (page) => {
+    root.settingsPage('main', 'unused', answers)({}, (page) => {
       drainMicrotasks();
       const row = defaultRow(page);
       ok(!row.hidden && row.textContent.includes('open in another browser'), row.textContent);
@@ -69,7 +69,7 @@
   });
 
   test('the default browser row hides where the system cannot say', () => {
-    root.settingsPage('general', 'unused', { 'default.browser.status': () => ({ error: 'unsupported' }) })({}, (page) => {
+    root.settingsPage('main', 'unused', { 'default.browser.status': () => ({ error: 'unsupported' }) })({}, (page) => {
       drainMicrotasks();
       ok(defaultRow(page).hidden);
     });

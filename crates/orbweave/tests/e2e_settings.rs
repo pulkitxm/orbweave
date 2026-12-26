@@ -160,12 +160,15 @@ fn a_chosen_folder_is_stored_in_its_setting() {
 }
 
 #[test]
-fn password_files_are_chosen_but_not_stored() {
+fn files_are_chosen_but_not_stored() {
     let dialogs = Dialogs::launch();
     let before = dialogs.setting("");
     let (asked, reply) = dialogs.choose("passwords.import", &["/tmp/in.csv"]);
     assert_eq!(asked, json!({ "pick": "files", "multiple": false, "types": ["csv"] }));
     assert_eq!(reply["path"], json!("/tmp/in.csv"));
+    let (asked, reply) = dialogs.choose("bookmarks.import", &["/tmp/Bookmarks"]);
+    assert_eq!(asked, json!({ "pick": "files", "multiple": false, "types": [] }));
+    assert_eq!(reply["path"], json!("/tmp/Bookmarks"));
     let target = dialogs.session.scratch("out.csv");
     let target = target.to_str().expect("a text path");
     let (asked, reply) = dialogs.choose("passwords.export", &[target]);
