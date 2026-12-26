@@ -5,6 +5,8 @@ use serde_json::{Value, json};
 const HOST_START: &str = "^[^:]+://+([^:/]+\\.)?";
 const STAR: u8 = 0xFF;
 const END: u8 = 0xFE;
+const MANY: u8 = 0xFD;
+const MAYBE: u8 = 0xFC;
 const CLASS: u8 = 0x80;
 const MAX_CLASSES: usize = 100;
 const MAX_VARIANTS: usize = 16;
@@ -244,21 +246,34 @@ fn parse_pattern(filter: &str, exact_case: bool, classes: &mut Vec<Class>) -> Re
             byte if exact_case => byte,
             byte => byte.to_ascii_lowercase(),
         };
+        let mut repeated = |ops: &[u8]| -> Result<Vec<u8>, String> {
+            let class = if op < CLASS { class_op(classes, Class { ascii: 1 << op, rest: false })? } else { op };
+            Ok([ops, &[class]].concat())
+        };
         match source.get(at) {
             Some(b'*') if byte == b'.' => {
                 at += 1;
                 variants.iter_mut().filter(|ops| ops.last() != Some(&STAR)).for_each(|ops| ops.push(STAR));
+            }
+            Some(b'?') if variants.len() * 2 > MAX_VARIANTS => {
+                at += 1;
+                let more = repeated(&[MAYBE])?;
+                variants.iter_mut().for_each(|ops| ops.extend(&more));
             }
             Some(b'?') => {
                 at += 1;
                 let without = variants.clone();
                 variants.iter_mut().for_each(|ops| ops.push(op));
                 variants.extend(without);
-                if variants.len() > MAX_VARIANTS {
-                    return Err(refuse());
-                }
             }
-            Some(b'*' | b'+') => return Err(refuse()),
+            Some(sign @ (b'*' | b'+')) => {
+                at += 1;
+                let mut more = repeated(&[MANY])?;
+                if *sign == b'+' {
+                    more.insert(0, op);
+                }
+                variants.iter_mut().for_each(|ops| ops.extend(&more));
+            }
             _ => variants.iter_mut().for_each(|ops| ops.push(op)),
         }
     }
@@ -286,7 +301,16 @@ fn run(ops: &[u8], classes: &[Class], text: &[u8], start: usize, floating: bool)
             retry = Some((op, at));
             continue;
         }
+        if matches!(code, MANY | MAYBE) {
+            let class = classes[usize::from(ops[op + 1] - CLASS)];
+            let most = if code == MAYBE { 1 } else { text.len() };
+            let count = text.get(at..).unwrap_or_default().iter().take(most).take_while(|byte| class.holds(**byte)).count();
+            if (0..=count).any(|count| run(&ops[op + 2..], classes, text, at + count, false)) {
+                return true;
+            }
+        }
         let matched = match text.get(at) {
+            _ if matches!(code, MANY | MAYBE) => false,
             None => code == END,
             Some(_) if code == END => false,
             Some(&byte) if code < CLASS => byte == code,
@@ -401,6 +425,41 @@ enum Action {
     Hide,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Neutral {
+    Script,
+    Style,
+    Page,
+    Text,
+    Image,
+}
+
+impl Neutral {
+    fn named(name: &str) -> Option<Self> {
+        Some(match name {
+            "js" => Self::Script,
+            "css" => Self::Style,
+            "html" => Self::Page,
+            "text" => Self::Text,
+            "image" => Self::Image,
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn file(self) -> (&'static str, &'static [u8]) {
+        match self {
+            Self::Script => ("text/javascript", b"(function () {})();"),
+            Self::Style => ("text/css", b""),
+            Self::Page => ("text/html", b"<!doctype html><title></title>"),
+            Self::Text => ("text/plain", b""),
+            Self::Image => (
+                "image/gif",
+                b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\x00\x00\x00!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;",
+            ),
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Rule {
     ops: u32,
@@ -415,6 +474,7 @@ struct Rule {
     third_party: Option<bool>,
     in_frame: Option<bool>,
     named: bool,
+    neutral: Option<Neutral>,
 }
 
 enum Condition {
@@ -519,7 +579,7 @@ impl Section {
             };
             match (rarest_gram(body, weights), inside) {
                 (Some(choice), None) | (Some(choice @ Choice { weight: 0..COMMON_WEIGHT, .. }), Some(_)) => {
-                    let first_segment = !body[..choice.at].contains(&STAR);
+                    let first_segment = !body[..choice.at].iter().any(|op| matches!(*op, STAR | MANY | MAYBE));
                     if rule.anchor != Anchor::Host && first_segment {
                         rule.offset = u16::try_from(choice.at).unwrap_or(SCAN);
                     }
@@ -606,6 +666,7 @@ fn gram_weights(ops: &[u8]) -> Vec<u32> {
 pub(crate) struct Verdict {
     pub block: bool,
     pub https: bool,
+    pub neutral: Option<Neutral>,
 }
 
 pub(crate) struct RuleList {
@@ -617,6 +678,7 @@ pub(crate) struct RuleList {
     selectors: String,
     spans: Vec<(u32, u32)>,
     shared_css: String,
+    shared_order: u32,
 }
 
 #[derive(Default)]
@@ -730,6 +792,7 @@ impl RuleList {
                 "css-display-none" => Action::Hide,
                 other => return Err(format!("unsupported action {other}")),
             };
+            let rule_neutral = rule["action"]["neutral"].as_str().and_then(Neutral::named);
             let mut span = (0, 0);
             if action == Action::Hide {
                 let selector =
@@ -759,6 +822,7 @@ impl RuleList {
                     third_party: trigger.third_party,
                     in_frame: trigger.in_frame,
                     named: trigger.kinds.is_some(),
+                    neutral: rule_neutral,
                 };
                 ops.extend(pattern.ops);
                 if action != Action::Hide {
@@ -776,14 +840,14 @@ impl RuleList {
             cosmetic = Vec::new();
             spans = Vec::new();
         }
-        let shared_css = split_shared(&mut cosmetic, &mut spans, &mut selectors);
+        let (shared_css, shared_order) = split_shared(&mut cosmetic, &mut spans, &mut selectors);
         let weights = gram_weights(&ops);
         let network = Section::build(network, &ops, &conditions, &weights);
         let cosmetic = Section::build(cosmetic, &ops, &conditions, &weights);
         ops.shrink_to_fit();
         conditions.shrink_to_fit();
         spans.shrink_to_fit();
-        Ok(Self { ops, classes, conditions, network, cosmetic, selectors, spans, shared_css })
+        Ok(Self { ops, classes, conditions, network, cosmetic, selectors, spans, shared_css, shared_order })
     }
 
     fn applies(&self, rule: &Rule, request: &Request<'_>, found: Option<usize>) -> bool {
@@ -809,21 +873,34 @@ impl RuleList {
 
     pub(crate) fn decide(&self, request: &Request<'_>) -> Verdict {
         let (mut block, mut https, mut ignore) = (0, 0, 0);
+        let mut neutral = (0, None);
         self.network.candidates(request, |_, rule, found| {
             let last = match rule.action {
                 Action::Block => &mut block,
                 Action::Https => &mut https,
                 Action::Ignore | Action::Hide => &mut ignore,
             };
-            if rule.order + 1 > *last && self.applies(rule, request, found) {
-                *last = rule.order + 1;
+            let newer = rule.neutral.is_some() && rule.order + 1 > neutral.0;
+            if (newer || rule.order + 1 > *last) && self.applies(rule, request, found) {
+                *last = (rule.order + 1).max(*last);
+                if newer {
+                    neutral = (rule.order + 1, rule.neutral);
+                }
             }
         });
-        Verdict { block: block > ignore, https: https > ignore }
+        Verdict { block: block > ignore, https: https > ignore, neutral: neutral.1.filter(|_| neutral.0 > ignore) }
     }
 
-    pub(crate) fn shared_css(&self) -> &str {
-        &self.shared_css
+    pub(crate) fn shared_css(&self, page: &Page) -> &str {
+        if self.shared_css.is_empty() {
+            return "";
+        }
+        let request = Request::new(&page.url, Kinds::PAGE, page);
+        let mut ignored = false;
+        self.cosmetic.candidates(&request, |_, rule, found| {
+            ignored = ignored || (rule.action == Action::Ignore && rule.order > self.shared_order && self.applies(rule, &request, found));
+        });
+        if ignored { "" } else { &self.shared_css }
     }
 
     pub(crate) fn page_css(&self, page: &Page, out: &mut String) {
@@ -850,11 +927,10 @@ impl RuleList {
     }
 }
 
-fn split_shared(rules: &mut Vec<Rule>, spans: &mut Vec<(u32, u32)>, selectors: &mut String) -> String {
+fn split_shared(rules: &mut Vec<Rule>, spans: &mut Vec<(u32, u32)>, selectors: &mut String) -> (String, u32) {
     let mut shared = String::new();
-    if rules.iter().any(|rule| rule.action == Action::Ignore) {
-        return shared;
-    }
+    let mut shared_order = 0;
+    let first_ignore = rules.iter().filter(|rule| rule.action == Action::Ignore).map(|rule| rule.order).min().unwrap_or(u32::MAX);
     let everywhere = |rule: &Rule| {
         rule.length == 0
             && rule.anchor == Anchor::None
@@ -862,6 +938,7 @@ fn split_shared(rules: &mut Vec<Rule>, spans: &mut Vec<(u32, u32)>, selectors: &
             && rule.third_party.is_none()
             && rule.in_frame.is_none()
             && rule.kinds == Kinds::EVERY
+            && rule.order < first_ignore
     };
     let mut kept = String::new();
     let mut kept_rules = Vec::new();
@@ -871,6 +948,7 @@ fn split_shared(rules: &mut Vec<Rule>, spans: &mut Vec<(u32, u32)>, selectors: &
         if everywhere(rule) {
             shared.push_str(selector);
             shared.push_str(HIDE);
+            shared_order = rule.order;
         } else {
             kept_spans.push((kept.len() as u32, (kept.len() + selector.len()) as u32));
             kept.push_str(selector);
@@ -880,14 +958,15 @@ fn split_shared(rules: &mut Vec<Rule>, spans: &mut Vec<(u32, u32)>, selectors: &
     kept.shrink_to_fit();
     shared.shrink_to_fit();
     (*rules, *spans, *selectors) = (kept_rules, kept_spans, kept);
-    shared
+    (shared, shared_order)
 }
 
 pub(crate) fn decide(lists: &[Arc<RuleList>], request: &Request<'_>) -> Verdict {
-    lists
-        .iter()
-        .map(|list| list.decide(request))
-        .fold(Verdict::default(), |all, one| Verdict { block: all.block || one.block, https: all.https || one.https })
+    lists.iter().map(|list| list.decide(request)).fold(Verdict::default(), |all, one| Verdict {
+        block: all.block || one.block,
+        https: all.https || one.https,
+        neutral: all.neutral.or(one.neutral),
+    })
 }
 
 pub(crate) fn https_address(url: &str) -> Option<String> {
@@ -986,6 +1065,35 @@ mod tests {
         assert!(filter_matches("^.*/a.c/.*\\.gif$", "https://a.test/abc/x/y.gif"));
         assert!(filter_matches("ad", "https://a.test/ad") && filter_matches(".*", "https://a.test/"));
         assert!(filter_matches("/x[a-c]\\.png", "https://a.test/xb.png") && !filter_matches("/x[a-c]\\.png", "https://a.test/xd.png"));
+    }
+
+    #[test]
+    fn repeated_and_optional_characters_match() {
+        let digits = "^https?://a\\.test/[0-9]+/x*y$";
+        for url in ["https://a.test/1/y", "http://a.test/123/xxy"] {
+            assert!(filter_matches(digits, url), "{url}");
+        }
+        for url in ["https://a.test//y", "https://a.test/12a/y", "https://a.test/1/xy/"] {
+            assert!(!filter_matches(digits, url), "{url}");
+        }
+        let hex = "/[0-9a-f][0-9a-f][0-9a-f]*/go\\.js";
+        assert!(filter_matches(hex, "https://a.test/zz/0af9/go.js") && !filter_matches(hex, "https://a.test/a/go.js"));
+        let several = "/[a-z][a-z]?[a-z]?[a-z]?[a-z]?[a-z]?[a-z]?\\.js";
+        assert!(filter_matches(several, "https://a.test/abcdefg.js") && !filter_matches(several, "https://a.test/abcdefgh.js"));
+        assert!(filter_matches("/ab*[/:]", "https://a.test/abbb/") && filter_matches("/ab*[/:]", "https://a.test/a/"));
+    }
+
+    #[test]
+    fn neutral_files_answer_only_for_rules_that_ask() {
+        let mut rule = block(json!({ "url-filter": "/x\\.js" }));
+        rule["action"]["neutral"] = json!("js");
+        let rules = list(&[rule, block(json!({ "url-filter": "\\.js" })), ignore(json!({ "url-filter": "\\?ok" }))]);
+        let page = Page::new("https://p.test/");
+        let verdict = |url: &str| rules.decide(&Request::new(url, Kinds::SCRIPT, &page));
+        assert_eq!(verdict("https://a.test/x.js"), Verdict { block: true, neutral: Some(Neutral::Script), ..Verdict::default() });
+        assert_eq!(verdict("https://a.test/y.js"), Verdict { block: true, ..Verdict::default() });
+        assert_eq!(verdict("https://a.test/x.js?ok"), Verdict::default());
+        assert_eq!(Neutral::Image.file().1.len(), 43);
     }
 
     #[test]
@@ -1095,7 +1203,7 @@ mod tests {
     fn https_rules_are_reported_and_addresses_upgraded() {
         let rules = list(&[json!({ "trigger": { "url-filter": "^http://a\\.test/" }, "action": { "type": "make-https" } })]);
         let page = Page::new("https://p.test/");
-        assert_eq!(rules.decide(&Request::new("http://a.test/", Kinds::IMAGE, &page)), Verdict { block: false, https: true });
+        assert_eq!(rules.decide(&Request::new("http://a.test/", Kinds::IMAGE, &page)), Verdict { https: true, ..Verdict::default() });
         assert_eq!(rules.decide(&Request::new("http://b.test/", Kinds::IMAGE, &page)), Verdict::default());
         assert_eq!(https_address("HTTP://a.test/x").as_deref(), Some("https://a.test/x"));
         assert_eq!(https_address("https://a.test/x"), None);
@@ -1108,13 +1216,13 @@ mod tests {
             hide(json!({ "url-filter": ".*", "if-domain": ["*news.test"] }), ".promo"),
             hide(json!({ "url-filter": ".*", "unless-domain": ["*shop.test"] }), ".popup"),
         ]);
-        assert_eq!(rules.shared_css(), ".ad, #sponsor{display:none!important}\n");
+        assert_eq!(rules.shared_css(&Page::new("https://a.test/")), ".ad, #sponsor{display:none!important}\n");
         assert_eq!(page_css(&rules, "https://m.news.test/"), ".promo{display:none!important}\n.popup{display:none!important}\n");
         assert_eq!(page_css(&rules, "https://shop.test/"), "");
         let allowed = list(&[hide(json!({ "url-filter": ".*" }), ".ad"), ignore(json!({ "url-filter": ".*", "if-domain": ["*ok.test"] }))]);
-        assert_eq!(allowed.shared_css(), "");
-        assert_eq!(page_css(&allowed, "https://ok.test/"), "");
-        assert_eq!(page_css(&allowed, "https://other.test/"), ".ad{display:none!important}\n");
+        assert_eq!(allowed.shared_css(&Page::new("https://ok.test/")), "");
+        assert_eq!(allowed.shared_css(&Page::new("https://other.test/")), ".ad{display:none!important}\n");
+        assert_eq!(page_css(&allowed, "https://ok.test/") + &page_css(&allowed, "https://other.test/"), "");
     }
 
     #[test]
@@ -1150,7 +1258,7 @@ mod tests {
         );
         assert!(refused(r#"[{"trigger":{"url-filter":"a","resource-type":["thing"]},"action":{"type":"block"}}]"#).contains("thing"));
         assert!(refused(r#"[{"trigger":{},"action":{"type":"block"}}]"#).contains("no url-filter"));
-        for filter in ["(a|b)", "a{2}", "[a", "a+", "\\\\d", "*a"] {
+        for filter in ["(a|b)", "a{2}", "[a", "a+?", "\\\\d", "*a"] {
             assert!(
                 refused(&format!(r#"[{{"trigger":{{"url-filter":"{filter}"}},"action":{{"type":"block"}}}}]"#)).contains("url-filter"),
                 "{filter}"
@@ -1336,5 +1444,30 @@ mod tests {
         assert!(hits > 0 && hits < REQUESTS, "{hits} blocked");
         assert!(average.as_micros() < 250, "{average:?} per request");
         assert!(bytes < 32 * 1024 * 1024, "{bytes} bytes");
+    }
+
+    #[test]
+    #[ignore = "set ORBWEAVE_RULE_LISTS to a folder written by the filters example"]
+    fn converted_lists_are_read_and_matched_quickly() {
+        let folder = std::env::var("ORBWEAVE_RULE_LISTS").expect("ORBWEAVE_RULE_LISTS");
+        let mut files: Vec<_> = std::fs::read_dir(folder).expect("a folder").flatten().map(|entry| entry.path()).collect();
+        files.retain(|path| path.extension().is_some_and(|extension| extension == "json"));
+        files.sort();
+        let texts: Vec<String> = files.iter().map(|path| std::fs::read_to_string(path).expect("a list")).collect();
+        let started = Instant::now();
+        let lists: Vec<Arc<RuleList>> = texts.iter().map(|text| Arc::new(RuleList::parse(text).expect("rules"))).collect();
+        let built = started.elapsed();
+        let bytes: usize = lists.iter().map(|list| list.bytes()).sum();
+        let mut random = Random(0x5EED);
+        let urls: Vec<(String, String)> = (0..20_000).map(|_| (synthetic_url(&mut random), synthetic_url(&mut random))).collect();
+        let started = Instant::now();
+        let hits = urls.iter().filter(|(url, page)| decide(&lists, &Request::new(url, Kinds::SCRIPT, &Page::new(page))).block).count();
+        println!(
+            "{} lists: built in {built:?}, {} KiB, {:?} per request, {hits} of {} blocked",
+            lists.len(),
+            bytes / 1024,
+            started.elapsed() / urls.len() as u32,
+            urls.len()
+        );
     }
 }

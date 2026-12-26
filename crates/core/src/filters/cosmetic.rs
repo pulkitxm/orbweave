@@ -139,8 +139,8 @@ fn split_action(body: &str) -> Result<(&str, Option<Value>), &'static str> {
     if let Some(selector) = body.strip_suffix(":remove()") {
         return Ok((selector, Some(json!("remove"))));
     }
-    if body.ends_with('}') {
-        let (selector, style) = body[..body.len() - 1].split_once('{').ok_or(BAD_SELECTOR)?;
+    if let Some(inside) = body.strip_suffix('}') {
+        let (selector, style) = inside.split_once('{').ok_or(BAD_SELECTOR)?;
         let style = style.trim();
         if style.replace(' ', "").trim_end_matches(';') == "remove:true" {
             return Ok((selector.trim(), Some(json!("remove"))));
