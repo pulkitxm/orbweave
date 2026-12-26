@@ -265,6 +265,13 @@
     ]);
   }
 
+  function browserRow() {
+    const error = message('error');
+    const button = h('button', { class: 'btn', type: 'button', text: 'Choose browser', onclick: () => run('import.show', {}, error).catch(() => {}) });
+    const text = [h('div', { class: 'field-label', text: 'Import from another browser' }), h('div', { class: 'field-hint', text: 'Bring over bookmarks, and Spaces from Arc. You see what comes over before anything changes.' }), error];
+    return h('div', { class: 'field' }, [h('div', { class: 'field-text' }, text), h('div', { class: 'field-control' }, [button])]);
+  }
+
   function syncRow() {
     const state = h('div', { class: 'field-hint', 'aria-live': 'polite' });
     const devices = h('div', { class: 'field-hint' });
@@ -957,7 +964,7 @@
   }
 
   function groups(s) {
-    const rows = new Map();
+    const rows = new Map(s.id === 'general' ? [['Other browsers', [browserRow()]]] : []);
     for (const spec of s.fields.filter((field) => field.type !== 'panel')) rows.set(spec.group, (rows.get(spec.group) || []).concat(fieldRow(spec)));
     if (s.id === 'privacy') rows.get('History and site data').push(historyDanger());
     if (s.id === 'backups') rows.get('Destination and sync').push(syncRow());

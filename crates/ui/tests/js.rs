@@ -6,7 +6,7 @@ const JSC_CANDIDATES: [&str; 2] = [
     "/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc",
 ];
 
-const LOGIC_MODULES: [&str; 13] = [
+const LOGIC_MODULES: [&str; 14] = [
     "bridge.js",
     "format.js",
     "theme.js",
@@ -20,6 +20,7 @@ const LOGIC_MODULES: [&str; 13] = [
     "settings-model.js",
     "start.js",
     "tasks.js",
+    "import.js",
 ];
 
 fn jsc() -> Option<PathBuf> {

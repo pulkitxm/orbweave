@@ -42,6 +42,10 @@
       .map((entry) => ({ key: 'archive:' + entry.entry, entry: entry.entry, url: entry.url, title: entry.title || entry.url, favicon: entry.favicon || null, at: entry.archived_ms }));
   }
 
+  function untouched(state) {
+    return !!state && !(state.favorites || []).length && (state.spaces || []).every((space) => !(space.pinned || []).length && !(space.reading || []).length);
+  }
+
   function unread(entries) {
     return entries.map((entry) => ({ key: 'reading:' + entry.item, item: entry.item, url: entry.url, title: entry.title || entry.url, at: entry.added_ms }));
   }
@@ -131,18 +135,33 @@
       ]);
   }
 
+  function offer() {
+    return h('div', { class: 'section', id: 'import' }, [
+      h('div', { class: 'card offer' }, [
+        h('span', { class: 'item-main' }, [h('span', { class: 'item-title', text: 'Bring your bookmarks' }), h('span', { class: 'item-sub', text: 'From Arc, Brave, Chrome, Edge, Firefox or Safari' })]),
+        h('a', { class: 'btn', href: 'orbweave://import', 'data-key': 'import', text: 'Import from another browser', onclick: openImport }),
+      ]),
+    ]);
+  }
+
+  function openImport(event) {
+    event.preventDefault();
+    go('orbweave://import');
+  }
+
   function section(id, title, className, items, render) {
     if (!items.length) return null;
     return h('section', { class: 'section', id, 'aria-labelledby': id + '-title' }, [h('h2', { id: id + '-title', text: title }), h('ul', { class: className, role: 'list' }, items.map(render))]);
   }
 
   function render() {
-    const shown = { favorites: favorites(view.state), reading: unread(view.reading), recent: recent(view.state) };
+    const shown = { empty: untouched(view.state), favorites: favorites(view.state), reading: unread(view.reading), recent: recent(view.state) };
     const key = JSON.stringify(shown);
     if (key === view.shownKey) return;
     view.shownKey = key;
     const focused = view.sections.contains(doc.activeElement) ? doc.activeElement.dataset.key : null;
     const sections = [
+      shown.empty && offer(),
       section('favorites', 'Favorites', 'tiles', shown.favorites, tile),
       section('reading', 'Reading list', 'list', shown.reading, row(openReading, false)),
       section('recent', 'Recently closed', 'list', shown.recent, row(restore, true)),
@@ -200,7 +219,7 @@
     bridge.send({ type: 'ready' });
   }
 
-  root.OrbStartPage = { spaceOf, target, favorites, recent, unread };
+  root.OrbStartPage = { spaceOf, target, favorites, recent, unread, untouched };
 
   if (!doc) return;
   if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', start);

@@ -113,6 +113,30 @@
         return { entries: HISTORY.slice(1, 3).map((entry, at) => ({ item: 'r' + at, url: entry.url, title: entry.title, space: entry.space, added_ms: entry.last_ms, read: at === 1 && !args.unread })) };
       case 'tabs.list':
         return { tabs: allTabs().map(({ node, space }) => Object.assign({ tab: node.id, title: node.title, url: node.url, space: space.id, sleeping: false }, state.tabs[node.id])) };
+      case 'import.list':
+        return {
+          sources: [
+            { browser: 'arc', profile: 'Default', path: '/x/StorableSidebar.json' },
+            { browser: 'chrome', profile: 'Default', path: '/x/Default/Bookmarks' },
+            { browser: 'chrome', profile: 'Profile 1', path: '/x/Profile 1/Bookmarks' },
+            { browser: 'firefox', profile: 'abc123.default-release', path: '/x/b.jsonlz4' },
+          ],
+        };
+      case 'import.chrome':
+        throw new Error('import: could not read /x/Default/Bookmarks: Permission denied (os error 13)');
+      case 'import.arc':
+        return {
+          browser: 'arc',
+          profile: 'Default',
+          dryRun: args.dryRun,
+          links: 74,
+          favorites: 6,
+          spaces: [
+            { space: 's1', name: 'Work', icon: '\u{1f4bc}', color: '#2f9e8f', links: 41, pinnedLinks: 29, folders: 5, todayLinks: 12, created: false },
+            { space: 's2', name: 'Research', icon: '\u{1f52d}', color: '#d9480f', links: 21, pinnedLinks: 21, folders: 3, todayLinks: 0, created: true },
+            { space: 's3', name: 'Lisbon trip', icon: '', color: '#7c6cf2', links: 6, pinnedLinks: 4, folders: 0, todayLinks: 2, created: true },
+          ],
+        };
       case 'perf.metrics':
         return { memory_bytes: 4e7 + args.tab.length * 13e6, cpu_ms: Date.now() % 5000 };
       case 'archive.search':

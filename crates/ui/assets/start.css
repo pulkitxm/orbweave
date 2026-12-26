@@ -35,6 +35,26 @@ h2 {
   font-weight: 600;
 }
 
+.offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+}
+
+.offer .item-main {
+  flex: 1 1 14rem;
+}
+
+.offer .item-sub {
+  white-space: normal;
+}
+
+.offer .btn {
+  text-decoration: none;
+}
+
 .tiles {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(10rem, 100%), 1fr));

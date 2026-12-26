@@ -21,6 +21,7 @@ pub const ASSETS: &[Asset] = &[
     asset!("library.html", HTML),
     asset!("start.html", HTML),
     asset!("tasks.html", HTML),
+    asset!("import.html", HTML),
     asset!("warning.html", HTML),
     asset!("tokens.css", CSS),
     asset!("ui.css", CSS),
@@ -29,6 +30,7 @@ pub const ASSETS: &[Asset] = &[
     asset!("library.css", CSS),
     asset!("start.css", CSS),
     asset!("tasks.css", CSS),
+    asset!("import.css", CSS),
     asset!("warning.css", CSS),
     asset!("bridge.js", JS),
     asset!("icons.js", JS),
@@ -47,5 +49,6 @@ pub const ASSETS: &[Asset] = &[
     asset!("library.js", JS),
     asset!("start.js", JS),
     asset!("tasks.js", JS),
+    asset!("import.js", JS),
     asset!("warning.js", JS),
 ];
