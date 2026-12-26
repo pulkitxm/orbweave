@@ -9,7 +9,7 @@
   const REVEAL_MS = 30000;
   const EXPORT_WARNING = 'Anyone who opens this file can read every password. Delete it when you are done.';
 
-  const view = { sync: null, syncRow: null, settings: null, spaces: [], platform: null, update: null, updates: null, controls: new Map(), errors: new Map(), hints: new Map(), sections: new Map(), links: new Map(), query: null, matches: null, unmatched: null, engines: null, boosts: null, shortcuts: null, shortcutList: null, history: null, passwords: null, addresses: null, cards: null };
+  const view = { sync: null, syncRow: null, settings: null, spaces: [], platform: null, update: null, updates: null, controls: new Map(), errors: new Map(), hints: new Map(), sections: new Map(), links: new Map(), at: Model.SECTIONS[0].id, picker: null, query: null, matches: null, unmatched: null, engines: null, boosts: null, shortcuts: null, shortcutList: null, history: null, passwords: null, addresses: null, cards: null };
 
   function fill(node, list) {
     node.replaceChildren(...list.filter((child) => child != null && child !== false));
@@ -223,7 +223,7 @@
       }
       place(list, Model.listRows(spec, value, view.spaces).map(itemRow));
     };
-    const form = h('form', { class: 'engine-inputs', 'aria-label': spec.add, onsubmit }, names.map((name) => inputs[name]).concat([h('button', { class: 'btn', type: 'submit', text: spec.add })]));
+    const form = h('form', { class: 'list-form', 'aria-label': spec.add, onsubmit }, names.map((name) => inputs[name]).concat([h('button', { class: 'btn', type: 'submit', text: spec.add })]));
     const box = h('div', {}, [list, form]);
     reset();
     view.controls.set(spec.key, { set, input: null, box, first: inputs[names[0]] });
@@ -305,24 +305,17 @@
   }
 
   function engineForm() {
-    const error = h('span', { class: 'error', 'aria-live': 'polite' });
-    const keyword = h('input', { type: 'text', placeholder: 'Keyword', 'aria-label': 'Keyword', spellcheck: 'false', class: 'short' });
-    const name = h('input', { type: 'text', placeholder: 'Name', 'aria-label': 'Engine name', spellcheck: 'false' });
-    const url = h('input', { type: 'text', placeholder: 'Search URL with %s for the query', 'aria-label': 'Search URL with %s', spellcheck: 'false' });
-    const add = h('button', {
-      class: 'btn',
-      type: 'button',
-      text: 'Add engine',
-      onclick: () =>
-        run('engine.add', { keyword: keyword.value.trim(), name: name.value.trim(), url: url.value.trim() }, error)
-          .then(() => {
-            keyword.value = '';
-            name.value = '';
-            url.value = '';
-          })
-          .catch(() => {}),
-    });
-    return h('div', { class: 'engine-form' }, [h('div', { class: 'engine-inputs' }, [keyword, name, url, add]), error]);
+    return entryForm({
+      title: 'Add engine',
+      fields: [
+        { key: 'name', label: 'Engine name' },
+        { key: 'keyword', label: 'Keyword' },
+        { key: 'url', label: 'Search address, with %s for the words you search', example: 'https:' + '//example.com/search?q=%s', wide: true },
+      ],
+      values: () => ({}),
+      check: (value) => ({ ok: true, args: { keyword: value('keyword').trim(), name: value('name').trim(), url: value('url').trim() } }),
+      save: (entry, error) => run('engine.add', entry.args, error).then(() => 'Engine added'),
+    }).node;
   }
 
   function renderEngines() {
@@ -332,7 +325,7 @@
     if (view.engines.dataset.key === key) return;
     view.engines.dataset.key = key;
     if (!engines.length) {
-      view.engines.replaceChildren(h('div', { class: 'empty' }, [h('b', { text: 'No search engines yet' }), h('span', { text: 'Add one to search from the command bar.' })]));
+      view.engines.replaceChildren(h('div', { class: 'empty' }, [h('b', { text: 'No search engines yet' }), h('span', { text: 'Without one, the command bar opens addresses only.' })]));
       return;
     }
     fill(view.engines, engines.map((e) =>
@@ -358,7 +351,7 @@
     if (view.boosts.dataset.key === key) return;
     view.boosts.dataset.key = key;
     if (!boosts.length) {
-      view.boosts.replaceChildren(h('div', { class: 'empty' }, [h('b', { text: 'No Boosts yet' }), h('span', { text: 'A Boost changes how one site looks with your own CSS or JavaScript.' })]));
+      view.boosts.replaceChildren(h('div', { class: 'empty' }, [h('b', { text: 'No Boosts yet' }), h('span', { text: 'Add one for a site you open often.' })]));
       return;
     }
     fill(view.boosts, boosts.map((b) => {
@@ -391,9 +384,9 @@
       title: 'Add Boost',
       fields: [
         { key: 'name', label: 'Boost name' },
-        { key: 'domain', label: 'Site, such as example.com' },
-        { key: 'css', label: 'CSS', lines: true },
-        { key: 'js', label: 'JavaScript', lines: true },
+        { key: 'domain', label: 'Site', example: 'example.com' },
+        { key: 'css', label: 'CSS', lines: true, code: true },
+        { key: 'js', label: 'JavaScript', lines: true, code: true },
       ],
       values: () => ({}),
       check: (value) => Model.newBoost(value('name'), value('domain'), value('css'), value('js')),
@@ -573,16 +566,20 @@
     });
   }
 
+  function entryInput(field) {
+    const props = { 'aria-label': field.label, class: field.code ? 'mono' : null, placeholder: field.example, spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off' };
+    if (field.lines) return h('textarea', Object.assign({ rows: field.code ? '6' : '3' }, props));
+    return h('input', Object.assign({ type: field.type || 'text', inputmode: field.inputmode }, props));
+  }
+
   function entryForm(spec) {
     const error = message('error');
     const note = message('note');
-    const save = h('button', { class: 'btn', type: 'submit' });
-    const cancel = h('button', { class: 'btn', type: 'button', text: 'Cancel', hidden: true });
-    const inputs = {};
-    for (const field of spec.fields) {
-      const common = { placeholder: field.label, 'aria-label': field.label, spellcheck: 'false', autocomplete: 'off' };
-      inputs[field.key] = field.lines ? h('textarea', Object.assign({ rows: '2' }, common)) : h('input', Object.assign({ type: 'text', inputmode: field.inputmode }, common));
-    }
+    const opener = h('button', { class: 'btn', type: 'button', icon: 'plus' }, [spec.title]);
+    const heading = h('div', { class: 'entry-title' });
+    const save = h('button', { class: 'btn primary', type: 'submit' });
+    const cancel = h('button', { class: 'btn', type: 'button', text: 'Cancel' });
+    const inputs = Object.fromEntries(spec.fields.map((field) => [field.key, entryInput(field)]));
     const all = Object.keys(inputs);
     let editing = null;
     let saving = false;
@@ -590,11 +587,16 @@
     const load = (id, values) => {
       editing = id;
       all.forEach((key) => (inputs[key].value = values[key] || ''));
+      heading.textContent = id == null ? spec.title : 'Edit ' + spec.noun;
       save.textContent = id == null ? spec.title : 'Save changes';
-      cancel.hidden = id == null;
       error.textContent = '';
       note.textContent = '';
       mark(null);
+    };
+    const show = (on) => {
+      form.hidden = !on;
+      opener.hidden = on;
+      (on ? inputs[all[0]] : opener).focus();
     };
     const onsubmit = (event) => {
       event.preventDefault();
@@ -609,31 +611,41 @@
         .save(entry, error)
         .then((done) => {
           load(null, {});
+          show(false);
           note.textContent = done;
-          inputs[all[0]].focus();
         })
         .catch(() => {})
         .then(() => (saving = false));
     };
+    const close = () => {
+      load(null, {});
+      show(false);
+    };
     const edit = (id) => {
       load(id, spec.values(id));
-      inputs[all[0]].focus();
+      show(true);
     };
-    cancel.addEventListener('click', () => {
+    opener.addEventListener('click', () => {
       load(null, {});
-      inputs[all[0]].focus();
+      show(true);
+    });
+    cancel.addEventListener('click', close);
+    const fields = spec.fields.map((field) => h('label', { class: 'entry' + (field.wide || field.lines ? ' wide' : '') }, [h('span', { text: field.label }), inputs[field.key]]));
+    const form = h('form', { class: 'card entry-form', 'aria-label': spec.title, hidden: true, onsubmit }, [heading].concat(fields, [error, h('div', { class: 'entry-actions' }, [cancel, save])]));
+    form.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') close();
     });
     load(null, {});
-    const node = h('form', { class: 'engine-form', 'aria-label': spec.title, onsubmit }, [h('div', { class: 'engine-inputs' }, all.map((key) => inputs[key]).concat([save, cancel])), note, error]);
     const keep = (ids) => {
-      if (editing != null && !saving && !ids.includes(editing)) load(null, {});
+      if (editing != null && !saving && !ids.includes(editing)) close();
     };
-    return { node, edit, keep };
+    return { node: h('div', { class: 'entry-place' }, [opener, note, form]), edit, keep };
   }
 
   function addressForm() {
     return entryForm({
       title: 'Add address',
+      noun: 'address',
       fields: [{ key: 'title', label: 'Name of this address' }].concat(Model.ADDRESS_FIELDS),
       values: (name) => Object.assign({ title: name }, Model.savedAddresses(view.settings).find((address) => address.name === name).values),
       check: (value, editing) => Model.newAddress(view.settings, value('title'), Object.fromEntries(Model.ADDRESS_FIELDS.map((field) => [field.key, value(field.key)])), editing),
@@ -647,10 +659,11 @@
   function cardForm() {
     return entryForm({
       title: 'Add card',
+      noun: 'card',
       fields: [
-        { key: 'number', label: 'Card number', inputmode: 'numeric' },
+        { key: 'number', label: 'Card number', inputmode: 'numeric', wide: true },
         { key: 'name', label: 'Name on card' },
-        { key: 'expiry', label: 'Expiry date, MM/YYYY' },
+        { key: 'expiry', label: 'Expiry date', example: 'MM/YYYY' },
       ],
       values: (id) => Model.savedCards(view.settings).find((card) => card.id === id),
       check: (value, editing) => Model.newCard(value('number'), value('name'), value('expiry'), editing),
@@ -659,12 +672,12 @@
   }
 
   function addressParts() {
-    view.addresses = Object.assign(listOf('Saved addresses', ['No saved addresses yet', 'Agents fill forms from the same addresses.']), { form: addressForm() });
+    view.addresses = Object.assign(listOf('Saved addresses', ['No saved addresses yet', 'Add one to fill forms with a click.']), { form: addressForm() });
     return [view.addresses.node, view.addresses.form.node];
   }
 
   function cardParts() {
-    view.cards = Object.assign(listOf('Saved cards', ['No saved cards yet', 'Card numbers are kept in the system keychain. The security code is never saved.']), { form: cardForm() });
+    view.cards = Object.assign(listOf('Saved cards', ['No saved cards yet', 'The security code is never saved.']), { form: cardForm() });
     return [view.cards.node, view.cards.form.node];
   }
 
@@ -678,31 +691,17 @@
   }
 
   function loginForm() {
-    const error = message('error');
-    const note = message('note');
-    const site = h('input', { type: 'text', placeholder: 'Site', 'aria-label': 'Site', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off' });
-    const username = h('input', { type: 'text', placeholder: 'User name', 'aria-label': 'User name', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off' });
-    const password = h('input', { type: 'password', placeholder: 'Password', 'aria-label': 'Password', autocomplete: 'off' });
-    const inputs = { site, password };
-    const onsubmit = (event) => {
-      event.preventDefault();
-      note.textContent = '';
-      const login = Model.newLogin(site.value, username.value, password.value);
-      error.textContent = login.ok ? '' : login.error;
-      for (const name of Object.keys(inputs)) {
-        if (login.field === name) inputs[name].setAttribute('aria-invalid', 'true');
-        else inputs[name].removeAttribute('aria-invalid');
-      }
-      if (!login.ok) return inputs[login.field].focus();
-      run('vault.save', login.args, error)
-        .then((value) => {
-          note.textContent = Model.savedNote(value.status);
-          for (const input of [site, username, password]) input.value = '';
-          site.focus();
-        })
-        .catch(() => {});
-    };
-    return h('form', { class: 'engine-form', 'aria-label': 'Add login', onsubmit }, [h('div', { class: 'engine-inputs' }, [site, username, password, h('button', { class: 'btn', type: 'submit', text: 'Add login' })]), note, error]);
+    return entryForm({
+      title: 'Add login',
+      fields: [
+        { key: 'site', label: 'Site', example: 'example.com', wide: true },
+        { key: 'username', label: 'User name' },
+        { key: 'password', label: 'Password', type: 'password' },
+      ],
+      values: () => ({}),
+      check: (value) => Model.newLogin(value('site'), value('username'), value('password')),
+      save: (entry, error) => run('vault.save', entry.args, error).then((value) => Model.savedNote(value.status)),
+    }).node;
   }
 
   function fileRow(label, hint, action, start) {
@@ -893,16 +892,22 @@
     return [node.textContent, node.getAttribute('aria-label'), node.getAttribute('data-key')].filter(Boolean).join(' ');
   }
 
+  function flag(node, name, on) {
+    if (on === (node.getAttribute(name) !== null)) return;
+    if (on) node.setAttribute(name, '');
+    else node.removeAttribute(name);
+  }
+
   function miss(node, missed) {
-    if (missed) node.setAttribute('data-miss', '');
-    else node.removeAttribute('data-miss');
+    flag(node, 'data-miss', missed);
   }
 
   function siftBlock(block, terms, all) {
     const found = units(block);
+    const named = all || (hasClass(block, 'group') && Model.hasWords(block.getAttribute('aria-label'), terms));
     let shown = 0;
     for (const unit of found.length ? found : [block]) {
-      const hit = all || Model.hasWords(searchText(unit), terms);
+      const hit = named || Model.hasWords(searchText(unit), terms);
       miss(unit, !hit);
       if (hit && !block.hidden) shown += 1;
     }
@@ -914,13 +919,18 @@
     const terms = view.query.value.toLowerCase().split(/\s+/).filter(Boolean);
     let shown = 0;
     view.sections.forEach((node, id) => {
-      const title = view.links.get(id).textContent;
+      const link = view.links.get(id);
+      const title = link.textContent;
       const all = !terms.length || Model.hasWords(title, terms);
       const count = blocks(node).reduce((sum, block) => sum + siftBlock(block, terms, all), 0);
       miss(node, !count);
-      miss(view.links.get(id), !count);
+      flag(link, 'data-none', !count);
+      flag(node, 'data-away', !terms.length && id !== view.at);
+      if (!terms.length && id === view.at) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
       shown += count;
     });
+    view.picker.value = view.at;
     view.unmatched.hidden = shown > 0;
     const said = !terms.length ? '' : shown === 1 ? '1 match' : shown + ' matches';
     if (view.matches.textContent !== said) view.matches.textContent = said;
@@ -942,28 +952,59 @@
     return [view.query, view.matches];
   }
 
+  function group(title, rows) {
+    return h('div', { class: 'group', role: 'group', 'aria-label': title }, [h('h3', { text: title }), h('div', { class: 'card' }, rows)]);
+  }
+
+  function groups(s) {
+    const rows = new Map();
+    for (const spec of s.fields.filter((field) => field.type !== 'panel')) rows.set(spec.group, (rows.get(spec.group) || []).concat(fieldRow(spec)));
+    if (s.id === 'privacy') rows.get('History and site data').push(historyDanger());
+    if (s.id === 'backups') rows.get('Destination and sync').push(syncRow());
+    return Array.from(rows, ([title, list]) => group(title, list));
+  }
+
   function sectionNode(s) {
     if (s.id === 'updates') return updatesSection(s.title);
-    const rows = s.fields.filter((spec) => spec.type !== 'panel').map(fieldRow);
-    if (s.id === 'privacy') rows.push(historyDanger());
-    if (s.id === 'backups') rows.push(syncRow());
     const panels = s.fields.filter((spec) => spec.type === 'panel').map((spec) => panel(spec, s.fields.length > 1));
-    return section(s.id, s.title, (rows.length ? [h('div', { class: 'card' }, rows)] : []).concat(panels));
+    return section(s.id, s.title, groups(s).concat(panels));
+  }
+
+  function open(id) {
+    hideSecrets();
+    view.at = id;
+    clearSearch();
+    view.main.scrollIntoView({ block: 'start' });
+  }
+
+  function sectionLink(s) {
+    const link = h('a', { href: '#' + s.id, class: s.gap ? 'gap' : null, icon: s.icon }, [h('span', { text: s.title })]);
+    link.addEventListener('click', () => open(s.id));
+    return link;
+  }
+
+  function sectionPicker() {
+    const picker = h('select', { class: 'section-picker', 'aria-label': 'Settings section' }, Model.SECTIONS.map((s) => h('option', { value: s.id, text: s.title })));
+    picker.addEventListener('change', () => (root.location.hash = '#' + picker.value));
+    return picker;
   }
 
   function build() {
     Icons.install(doc);
-    const nav = h('nav', { class: 'section-nav', 'aria-label': 'Settings sections' });
-    const main = h('main', { class: 'column', id: 'main' }, [h('h1', { text: 'Settings' })].concat(searchField(), [nav, view.unmatched]));
+    view.picker = sectionPicker();
+    const nav = h('nav', { class: 'side-nav', 'aria-label': 'Settings sections' });
+    const side = h('div', { class: 'side' }, [h('h1', { text: 'Settings' })].concat(searchField(), [view.picker, nav]));
+    const content = h('div', { class: 'content' }, [view.unmatched]);
     for (const s of Model.SECTIONS) {
-      const link = h('a', { href: '#' + s.id, text: s.title });
+      const link = sectionLink(s);
       const node = sectionNode(s);
       view.links.set(s.id, link);
       view.sections.set(s.id, node);
       nav.appendChild(link);
-      main.appendChild(node);
+      content.appendChild(node);
     }
-    doc.body.appendChild(main);
+    view.main = h('main', { class: 'layout', id: 'main', 'data-loading': true }, [side, content]);
+    doc.body.appendChild(view.main);
     root.addEventListener('hashchange', jumpToHash);
     root.addEventListener('pagehide', hideSecrets);
     doc.addEventListener('visibilitychange', () => {
@@ -972,26 +1013,23 @@
   }
 
   function jumpToHash() {
-    const id = (root.location.hash || '').replace(/^#/, '');
-    const target = id && (doc.getElementById('section-' + id) || doc.getElementById(fieldId(id)));
-    if (!target) return;
-    clearSearch();
+    const id = (root.location.hash || '').replace(/^#/, '') || Model.SECTIONS[0].id;
+    const at = Model.SECTIONS.find((s) => s.id === id || s.fields.some((spec) => spec.key === id));
+    if (!at) return;
+    open(at.id);
+    if (at.id === id) return;
+    const target = doc.getElementById(fieldId(id));
     const setting = view.controls.get(id);
-    const at = Model.SECTIONS.find((s) => s.id === id || s.fields.some((spec) => spec.key === id)).id;
-    view.links.forEach((link, key) => (key === at ? link.setAttribute('aria-current', 'location') : link.removeAttribute('aria-current')));
-    target.scrollIntoView({ block: at === id ? 'start' : 'center' });
-    if (setting) (setting.input || setting.first || target).focus({ preventScroll: true });
-    else if (at !== id) target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: 'center' });
+    ((setting && (setting.input || setting.first)) || target).focus({ preventScroll: true });
   }
 
   function renderHints() {
     view.hints.forEach(({ spec, hint }, key) => {
       const text = Model.hint(spec, view.platform);
-      if (hint.textContent === text) return;
-      hint.textContent = text;
-      const box = view.controls.get(key).box;
-      if (Model.works(spec, view.platform)) box.removeAttribute('inert');
-      else box.setAttribute('inert', '');
+      if (hint.textContent !== text) hint.textContent = text;
+      const waits = spec.needs && Model.get(view.settings, spec.needs) === false;
+      flag(view.controls.get(key).box, 'inert', !!waits || !Model.works(spec, view.platform));
     });
   }
 
@@ -1025,6 +1063,7 @@
       view.update = (message.state.update && message.state.update.status) || null;
       render();
       if (first) {
+        view.main.removeAttribute('data-loading');
         jumpToHash();
         loadShortcuts().then(() => view.query.value || jumpToHash());
       }

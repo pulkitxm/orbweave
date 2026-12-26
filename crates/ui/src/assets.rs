@@ -24,6 +24,7 @@ pub const ASSETS: &[Asset] = &[
     asset!("warning.html", HTML),
     asset!("tokens.css", CSS),
     asset!("ui.css", CSS),
+    asset!("pages.css", CSS),
     asset!("settings.css", CSS),
     asset!("library.css", CSS),
     asset!("start.css", CSS),

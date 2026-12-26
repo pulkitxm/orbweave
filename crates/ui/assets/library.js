@@ -7,19 +7,20 @@
   const bridge = root.orbweave;
 
   const PANES = [
-    { id: 'history', title: 'History' },
-    { id: 'downloads', title: 'Downloads' },
-    { id: 'reading', title: 'Reading list' },
-    { id: 'archive', title: 'Archive' },
+    { id: 'history', title: 'History', icon: 'history' },
+    { id: 'downloads', title: 'Downloads', icon: 'download' },
+    { id: 'reading', title: 'Reading list', icon: 'file' },
+    { id: 'archive', title: 'Archive', icon: 'archive' },
   ];
   const SOURCES = {
     history: { command: 'history.search', search: 'Search history', render: renderHistory },
     reading: { command: 'reading.list', search: 'Search reading list', render: renderReading },
     archive: { command: 'archive.search', search: 'Search archived tabs', render: renderArchive },
   };
+  const CLEAR = { history: 'Delete all history', downloads: 'Clear list' };
   const DEBOUNCE = 120;
 
-  const view = { state: null, pane: 'history', tabs: new Map(), panels: new Map(), query: '', timer: 0, seq: 0, history: null, archive: null, field: null, list: null };
+  const view = { state: null, pane: 'history', links: new Map(), query: '', timer: 0, seq: 0, title: null, field: null, list: null };
 
   function fill(node, list) {
     node.replaceChildren(...list.filter((child) => child != null && child !== false));
@@ -64,72 +65,63 @@
 
   function build() {
     Icons.install(doc);
-    const tablist = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Library' });
+    const nav = h('nav', { class: 'side-nav', 'aria-label': 'Library' });
     PANES.forEach((pane) => {
-      const tab = h('button', { class: 'tab', type: 'button', role: 'tab', id: 'tab-' + pane.id, 'aria-controls': 'panel-' + pane.id, text: pane.title });
-      tab.addEventListener('click', () => select(pane.id, true));
-      tab.addEventListener('keydown', tabKey);
-      view.tabs.set(pane.id, tab);
-      tablist.appendChild(tab);
+      const link = h('a', { href: '#' + pane.id, icon: pane.icon }, [h('span', { text: pane.title })]);
+      view.links.set(pane.id, link);
+      nav.appendChild(link);
     });
-    view.field = h('input', { type: 'search', class: 'search', placeholder: 'Search history', 'aria-label': 'Search', spellcheck: 'false' });
+    view.title = h('h2', { id: 'title' });
+    view.field = h('input', { type: 'search', class: 'search', 'aria-label': 'Search', spellcheck: 'false' });
     view.field.addEventListener('input', () => {
       view.query = view.field.value;
       schedule();
     });
     view.clear = h('button', { class: 'btn danger', type: 'button', onclick: clearAll });
-    view.list = h('div', { class: 'list', role: 'tabpanel', 'aria-live': 'polite' });
+    view.clear.addEventListener('blur', disarm);
+    view.list = h('div', { role: 'region', 'aria-labelledby': 'title' });
     view.status = h('div', { class: 'status', role: 'status', 'aria-live': 'polite' });
-    const main = h('main', { class: 'column', id: 'main' }, [
-      h('h1', { text: 'Library' }),
-      tablist,
-      h('div', { class: 'toolbar' }, [view.field, view.clear]),
-      view.status,
-      view.list,
-    ]);
-    doc.body.appendChild(main);
+    const side = h('div', { class: 'side' }, [h('h1', { text: 'Library' }), nav]);
+    const content = h('div', { class: 'content' }, [h('div', { class: 'head' }, [view.title, view.clear]), view.field, view.status, view.list]);
+    doc.body.appendChild(h('main', { class: 'layout', id: 'main' }, [side, content]));
     root.addEventListener('hashchange', fromHash);
     doc.addEventListener('visibilitychange', () => {
       if (doc.visibilityState === 'visible') load();
     });
   }
 
-  function tabKey(event) {
-    const ids = PANES.map((p) => p.id);
-    const index = ids.indexOf(view.pane);
-    let next = null;
-    if (event.key === 'ArrowRight') next = ids[(index + 1) % ids.length];
-    else if (event.key === 'ArrowLeft') next = ids[(index - 1 + ids.length) % ids.length];
-    else if (event.key === 'Home') next = ids[0];
-    else if (event.key === 'End') next = ids[ids.length - 1];
-    if (next) {
-      event.preventDefault();
-      select(next, true);
-      view.tabs.get(next).focus();
-    }
-  }
-
   function fromHash() {
     const id = (root.location.hash || '').replace(/^#/, '');
-    select(PANES.some((p) => p.id === id) ? id : view.pane, false);
+    select(PANES.some((p) => p.id === id) ? id : view.pane);
   }
 
-  function select(id, push) {
+  function select(id) {
+    if (view.pane !== id) {
+      view.field.value = '';
+      view.query = '';
+      view.list.replaceChildren();
+    }
     view.pane = id;
-    view.tabs.forEach((tab, key) => {
-      tab.setAttribute('aria-selected', String(key === id));
-      tab.tabIndex = key === id ? 0 : -1;
+    view.links.forEach((link, key) => {
+      if (key === id) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
     });
-    view.list.id = 'panel-' + id;
-    view.list.setAttribute('aria-labelledby', 'tab-' + id);
-    view.field.hidden = id === 'downloads';
-    if (SOURCES[id]) view.field.placeholder = SOURCES[id].search;
-    view.clear.textContent = id === 'history' ? 'Delete all history' : id === 'downloads' ? 'Clear list' : '';
-    view.clear.hidden = id === 'archive' || id === 'reading';
-    view.clear.dataset.confirm = 'false';
-    if (push && root.history && root.history.replaceState) root.history.replaceState(null, '', '#' + id);
+    view.title.textContent = PANES.find((pane) => pane.id === id).title;
+    view.field.hidden = !SOURCES[id];
+    if (SOURCES[id]) {
+      view.field.placeholder = SOURCES[id].search;
+      view.field.setAttribute('aria-label', SOURCES[id].search);
+    }
+    view.clear.hidden = !CLEAR[id];
+    view.clear.classList.toggle('danger', id === 'history');
+    disarm();
     setStatus('');
     load();
+  }
+
+  function disarm() {
+    view.clear.dataset.confirm = 'false';
+    view.clear.textContent = CLEAR[view.pane] || '';
   }
 
   function schedule() {
@@ -154,12 +146,16 @@
         if (seq !== view.seq) return;
         view.list.removeAttribute('aria-busy');
         view.list.dataset.state = 'error';
-        view.list.replaceChildren(h('div', { class: 'empty' }, [h('b', { text: 'This list did not load' }), h('span', { text: (error && error.message) || 'Try again in a moment.' }), h('button', { class: 'btn', type: 'button', text: 'Retry', onclick: load })]));
+        view.list.replaceChildren(h('div', { class: 'list empty' }, [h('b', { text: 'This list did not load' }), h('span', { text: (error && error.message) || 'Try again in a moment.' }), h('button', { class: 'btn', type: 'button', text: 'Retry', onclick: load })]));
       });
   }
 
+  function show(rows) {
+    fill(view.list, [h('div', { class: 'list' }, rows)]);
+  }
+
   function empty(title, text, action) {
-    return h('div', { class: 'empty' }, [h('b', { text: title }), h('span', { text }), action || null]);
+    return h('div', { class: 'list empty' }, [h('b', { text: title }), h('span', { text }), action || null]);
   }
 
   function renderHistory(entries, query) {
@@ -169,17 +165,23 @@
       return;
     }
     const now = Date.now();
-    fill(view.list, entries.map((entry) =>
-        h('div', { class: 'item' }, [
-          h('a', { class: 'item-main', href: '#', onclick: (event) => open(event, entry.url) }, [
-            h('span', { class: 'item-title', text: entry.title || entry.url }),
-            h('span', { class: 'item-sub', text: Format.displayUrl(entry.url) }),
-          ]),
-          h('span', { class: 'item-meta tabular', text: Format.ago(entry.last_ms, now) + (spaceName(entry.space) ? ', ' + spaceName(entry.space) : '') }),
-          iconButton('trash', 'Remove from history', () => run('history.clear', { url: [entry.url] }).then(load).catch(() => {})),
-        ]),
-      ),
-    );
+    const days = new Map();
+    for (const entry of entries) {
+      const day = Format.day(entry.last_ms, now);
+      days.set(day, (days.get(day) || []).concat(historyRow(entry)));
+    }
+    fill(view.list, Array.from(days, ([day, rows]) => h('div', { class: 'day' }, [h('h3', { text: day }), h('div', { class: 'list' }, rows)])));
+  }
+
+  function historyRow(entry) {
+    return h('div', { class: 'item' }, [
+      h('a', { class: 'item-main', href: entry.url, onclick: (event) => open(event, entry.url) }, [
+        h('span', { class: 'item-title', text: entry.title || entry.url }),
+        h('span', { class: 'item-sub', text: Format.displayUrl(entry.url) }),
+      ]),
+      h('span', { class: 'item-meta tabular', text: [spaceName(entry.space), Format.time(entry.last_ms)].filter(Boolean).join(', ') }),
+      iconButton('trash', 'Remove ' + (entry.title || entry.url) + ' from history', () => run('history.clear', { url: [entry.url] }).then(load).catch(() => {})),
+    ]);
   }
 
   function renderReading(entries, query) {
@@ -189,15 +191,15 @@
       return;
     }
     const now = Date.now();
-    fill(view.list, entries.map((entry) =>
+    show(entries.map((entry) =>
         h('div', { class: 'item', 'data-state': entry.read ? 'read' : 'unread' }, [
-          h('a', { class: 'item-main', href: '#', onclick: (event) => openSaved(event, entry) }, [
+          h('a', { class: 'item-main', href: entry.url, onclick: (event) => openSaved(event, entry) }, [
             h('span', { class: 'item-title', text: entry.title || entry.url }),
             h('span', { class: 'item-sub', text: Format.displayUrl(entry.url) }),
           ]),
           h('span', { class: 'item-meta tabular', text: Format.ago(entry.added_ms, now) + (spaceName(entry.space) ? ', ' + spaceName(entry.space) : '') }),
           h('button', { class: 'btn', type: 'button', text: entry.read ? 'Mark unread' : 'Mark read', onclick: () => mark(entry, entry.read ? 'unread' : 'read') }),
-          iconButton('trash', 'Remove from reading list', () => run('reading.remove', { item: entry.item }).then(load).catch(() => {})),
+          iconButton('trash', 'Remove ' + (entry.title || entry.url) + ' from the reading list', () => run('reading.remove', { item: entry.item }).then(load).catch(() => {})),
         ]),
       ),
     );
@@ -221,7 +223,7 @@
       return;
     }
     const now = Date.now();
-    fill(view.list, entries.map((entry) =>
+    show(entries.map((entry) =>
         h('div', { class: 'item' }, [
           h('span', { class: 'item-main' }, [h('span', { class: 'item-title', text: entry.title || entry.url }), h('span', { class: 'item-sub', text: Format.displayUrl(entry.url) })]),
           h('span', { class: 'item-meta tabular', text: Format.ago(entry.archived_ms, now) }),
@@ -239,7 +241,7 @@
       return;
     }
     const now = Date.now();
-    fill(view.list, list.map((d) => {
+    show(list.map((d) => {
         const actions = [];
         if (d.state === 'done') {
           actions.push(h('button', { class: 'btn', type: 'button', text: 'Open', onclick: () => run('download.open', { download: d.download }).catch(() => {}) }));
@@ -289,8 +291,7 @@
       view.clear.textContent = 'Delete all history now';
       return;
     }
-    view.clear.dataset.confirm = 'false';
-    view.clear.textContent = 'Delete all history';
+    disarm();
     run('history.clear', {})
       .then((value) => setStatus('History deleted: ' + ((value && value.removed) || 0) + ' visits'))
       .then(load)

@@ -109,6 +109,12 @@
         const q = (args.query || '').toLowerCase();
         return { entries: HISTORY.filter((h) => !q || (h.title + ' ' + h.url).toLowerCase().includes(q)) };
       }
+      case 'reading.list':
+        return { entries: HISTORY.slice(1, 3).map((entry, at) => ({ item: 'r' + at, url: entry.url, title: entry.title, space: entry.space, added_ms: entry.last_ms, read: at === 1 && !args.unread })) };
+      case 'tabs.list':
+        return { tabs: allTabs().map(({ node, space }) => Object.assign({ tab: node.id, title: node.title, url: node.url, space: space.id, sleeping: false }, state.tabs[node.id])) };
+      case 'perf.metrics':
+        return { memory_bytes: 4e7 + args.tab.length * 13e6, cpu_ms: Date.now() % 5000 };
       case 'archive.search':
         return { entries: state.archive };
       case 'tab.show': {

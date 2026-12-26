@@ -79,6 +79,50 @@
     });
   });
 
+  test('one section shows at a time and search looks in all of them', () => {
+    open(null, (page) => {
+      const { sections, links, picker } = root.OrbSettingsPage.view;
+      const visible = () => Array.from(sections).filter(([, at]) => at.getAttribute('data-away') === null && at.getAttribute('data-miss') === null).map(([id]) => id);
+      const current = () => Array.from(links).filter(([, link]) => link.getAttribute('aria-current') === 'page').map(([id]) => id);
+      eq([visible(), current(), picker.value], [['general'], ['general'], 'general']);
+      links.get('privacy').fire('click');
+      eq([visible(), current(), picker.value], [['privacy'], ['privacy'], 'privacy']);
+      type(page, 'include history');
+      eq([visible(), current()], [['backups'], []]);
+      eq(links.get('tabs').getAttribute('data-none'), '');
+      links.get('privacy').fire('click');
+      eq([visible(), page.find('Search settings').value], [['privacy'], '']);
+      globalThis.location.hash = '#tabs.max_awake_tabs';
+      page.windowEvents.hashchange();
+      eq(visible(), ['tabs']);
+      picker.value = 'agents';
+      picker.fire('change');
+      eq(globalThis.location.hash, '#agents');
+    });
+  });
+
+  test('a setting waits for the one it depends on', () => {
+    const held = (key) => root.OrbSettingsPage.view.controls.get(key).box.getAttribute('inert') !== null;
+    for (const field of FIELDS.filter((at) => at.needs)) eq(spec(field.needs).type, 'toggle');
+    open({ 'tabs.sleep_enabled': false }, (page) => {
+      eq([held('tabs.sleep_after_minutes'), held('tabs.archive_keep_days')], [true, false]);
+      page.state({ settings: defaults({}), platform: 'linux', spaces: [] });
+      eq(held('tabs.sleep_after_minutes'), false);
+    });
+  });
+
+  test('forms stay closed until they are needed', () => {
+    open(null, (page) => {
+      const form = page.find('Add Boost');
+      eq(form.hidden, true);
+      page.press('Add Boost');
+      eq([form.hidden, page.doc.activeElement === page.find('Boost name')], [false, true]);
+      page.find('Boost name').value = 'Quiet';
+      form.fire('keydown', { key: 'Escape' });
+      eq([form.hidden, page.find('Boost name').value], [true, '']);
+    });
+  });
+
   test('a setting that does nothing here is off limits and says why', () => {
     open(null, (page) => {
       ok(root.OrbSettingsPage.view.controls.get('privacy.webrtc').box.getAttribute('inert') !== null);
