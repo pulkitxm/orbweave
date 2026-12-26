@@ -72,6 +72,8 @@
       }),
   };
 
+  const BUSY_AT_MOST = 500;
+
   async function clear(ui, saved) {
     const { chrome, core } = ui;
     if (chrome.ui.find.open) press(ui, ui.find('.find-bar [aria-label="Close find bar"]'));
@@ -86,6 +88,7 @@
   async function surfaces(part, parts) {
     const problems = [];
     let ran = 0;
+    let rested = performance.now();
     const windows = WINDOWS.flatMap((size) => SIDEBARS.map((sidebar) => [...size, sidebar])).concat(QUICK.map((size) => [...size, 'mode=quick']));
     const looks = windows.flatMap(([width, height, sidebar]) => TEXT.flatMap((text) => CONTENT.map((content) => ({ width, height, sidebar, query: [content, sidebar, text].join('&') }))));
     for (const { width, height, sidebar, query } of looks.filter((look, at) => at % parts === part)) {
@@ -100,6 +103,10 @@
         check(ui.view).forEach((problem) => problems.push([width + 'x' + height, query, surface, kind].join(' ') + ': ' + problem));
         ran += 1;
         await clear(ui, saved);
+        if (performance.now() - rested > BUSY_AT_MOST) {
+          await new Promise((resolve) => setTimeout(resolve));
+          rested = performance.now();
+        }
       }
       ui.close();
     }
