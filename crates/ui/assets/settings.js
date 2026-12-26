@@ -9,7 +9,7 @@
   const REVEAL_MS = 30000;
   const EXPORT_WARNING = 'Anyone who opens this file can read every password. Delete it when you are done.';
 
-  const view = { sync: null, syncRow: null, settings: null, spaces: [], platform: null, update: null, updates: null, controls: new Map(), errors: new Map(), hints: new Map(), sections: new Map(), links: new Map(), at: Model.SECTIONS[0].id, picker: null, query: null, matches: null, unmatched: null, engines: null, boosts: null, shortcuts: null, shortcutList: null, history: null, passwords: null, addresses: null, cards: null };
+  const view = { sync: null, syncRow: null, settings: null, spaces: [], platform: null, update: null, updates: null, controls: new Map(), errors: new Map(), hints: new Map(), sections: new Map(), links: new Map(), at: Model.SECTIONS[0].id, picker: null, query: null, matches: null, said: null, unmatched: null, engines: null, boosts: null, shortcuts: null, shortcutList: null, shortcutRows: new Map(), history: null, passwords: null, addresses: null, cards: null };
 
   function fill(node, list) {
     node.replaceChildren(...list.filter((child) => child != null && child !== false));
@@ -30,6 +30,24 @@
       if (child != null && child !== false) node.appendChild(typeof child === 'string' ? doc.createTextNode(child) : child);
     }
     return node;
+  }
+
+  function setText(node, text) {
+    if (node.textContent !== text) node.textContent = text;
+  }
+
+  function say(text) {
+    view.said.textContent = '';
+    view.said.textContent = text;
+  }
+
+  function setBusy(button, on) {
+    if (on) button.setAttribute('aria-disabled', 'true');
+    else button.removeAttribute('aria-disabled');
+  }
+
+  function isBusy(button) {
+    return button.getAttribute('aria-disabled') === 'true';
   }
 
   function run(command, args, errorNode) {
@@ -223,7 +241,7 @@
       }
       place(list, Model.listRows(spec, value, view.spaces).map(itemRow));
     };
-    const form = h('form', { class: 'list-form', 'aria-label': spec.add, onsubmit }, names.map((name) => inputs[name]).concat([h('button', { class: 'btn', type: 'submit', text: spec.add })]));
+    const form = h('form', { class: 'list-form', 'aria-label': spec.add + ', ' + spec.label, onsubmit }, names.map((name) => inputs[name]).concat([h('button', { class: 'btn', type: 'submit', text: spec.add })]));
     const box = h('div', {}, [list, form]);
     reset();
     view.controls.set(spec.key, { set, input: null, box, first: inputs[names[0]] });
@@ -237,23 +255,26 @@
   }
 
   function section(id, title, children) {
-    return h('section', { class: 'section', id: 'section-' + id, 'aria-labelledby': 'heading-' + id }, [h('h2', { id: 'heading-' + id, text: title })].concat(children));
+    return h('section', { class: 'section', id: 'section-' + id, 'aria-labelledby': 'heading-' + id }, [h('h2', { id: 'heading-' + id, tabindex: '-1', text: title })].concat(children));
   }
 
   function historyDanger() {
     const error = h('span', { class: 'error', 'aria-live': 'polite' });
+    const arm = (confirm) => {
+      button.dataset.confirm = String(confirm);
+      setText(button, confirm ? 'Delete all history now' : 'Delete all history');
+    };
     const button = h('button', {
       class: 'btn danger',
       type: 'button',
       text: 'Delete all history',
+      onblur: () => arm(false),
       onclick: () => {
         if (button.dataset.confirm !== 'true') {
-          button.dataset.confirm = 'true';
-          button.textContent = 'Delete all history now';
-          return;
+          arm(true);
+          return say('Press again to delete all history');
         }
-        button.dataset.confirm = 'false';
-        button.textContent = 'Delete all history';
+        arm(false);
         run('history.clear', {}, error)
           .then((value) => (error.textContent = 'History deleted: ' + ((value && value.removed) || 0) + ' visits'))
           .catch(() => {});
@@ -281,6 +302,7 @@
     const code = h('input', { type: 'text', class: 'mono', placeholder: 'Recovery code', 'aria-label': 'Recovery code of another machine', spellcheck: 'false', autocomplete: 'off', hidden: true });
     const now = h('button', { class: 'btn', type: 'button', text: 'Sync now' });
     now.addEventListener('click', () => {
+      if (isBusy(now)) return;
       const password = code.hidden ? '' : code.value.trim();
       note.textContent = '';
       run('backup.sync', password ? { password } : {}, error)
@@ -303,11 +325,11 @@
     const shown = Model.syncState(view.sync, Date.now());
     row.node.hidden = !shown;
     if (!shown) return;
-    row.state.textContent = shown.state;
-    row.error.textContent = shown.error;
-    row.boosts.textContent = shown.boosts;
+    setText(row.state, shown.state);
+    setText(row.error, shown.error);
+    setText(row.boosts, shown.boosts);
     row.code.hidden = !shown.needsCode;
-    row.now.disabled = shown.running;
+    setBusy(row.now, shown.running);
     fill(row.devices, shown.devices.map((text) => h('div', { text })));
   }
 
@@ -332,10 +354,10 @@
     if (view.engines.dataset.key === key) return;
     view.engines.dataset.key = key;
     if (!engines.length) {
-      view.engines.replaceChildren(h('div', { class: 'empty' }, [h('b', { text: 'No search engines yet' }), h('span', { text: 'Without one, the command bar opens addresses only.' })]));
+      place(view.engines, [h('div', { class: 'empty' }, [h('b', { text: 'No search engines yet' }), h('span', { text: 'Without one, the command bar opens addresses only.' })])]);
       return;
     }
-    fill(view.engines, engines.map((e) =>
+    place(view.engines, engines.map((e) =>
         h('div', { class: 'field engine' }, [
           h('div', { class: 'field-text' }, [
             h('div', { class: 'field-label' }, [h('kbd', { text: e.keyword }), ' ', e.name, e.space ? h('span', { class: 'field-hint', text: ' in one Space' }) : null]),
@@ -344,8 +366,8 @@
           h('div', { class: 'field-control' }, [
             e.keyword === current
               ? h('span', { class: 'badge', text: 'Default' })
-              : h('button', { class: 'btn', type: 'button', text: 'Make default', onclick: () => run('engine.set', { keyword: e.keyword, default: true }).catch(() => {}) }),
-            e.keyword === current ? null : h('button', { class: 'btn danger', type: 'button', text: 'Remove', onclick: () => run('engine.remove', { keyword: e.keyword }).catch(() => {}) }),
+              : h('button', { class: 'btn', type: 'button', text: 'Make default', 'aria-label': 'Make default: ' + e.name, onclick: () => run('engine.set', { keyword: e.keyword, default: true }).catch(() => {}) }),
+            e.keyword === current ? null : h('button', { class: 'btn danger', type: 'button', text: 'Remove', 'aria-label': 'Remove ' + e.name, onclick: () => run('engine.remove', { keyword: e.keyword }).catch(() => {}) }),
           ]),
         ]),
       ),
@@ -358,10 +380,10 @@
     if (view.boosts.dataset.key === key) return;
     view.boosts.dataset.key = key;
     if (!boosts.length) {
-      view.boosts.replaceChildren(h('div', { class: 'empty' }, [h('b', { text: 'No Boosts yet' }), h('span', { text: 'Add one for a site you open often.' })]));
+      place(view.boosts, [h('div', { class: 'empty' }, [h('b', { text: 'No Boosts yet' }), h('span', { text: 'Add one for a site you open often.' })])]);
       return;
     }
-    fill(view.boosts, boosts.map((b) => {
+    place(view.boosts, boosts.map((b) => {
         const input = h('input', { type: 'checkbox', role: 'switch', 'aria-label': 'Turn on ' + b.name });
         input.checked = !!b.enabled;
         input.addEventListener('change', () => run(input.checked ? 'boost.on' : 'boost.off', { boost: b.id }).catch(() => (input.checked = !input.checked)));
@@ -372,14 +394,17 @@
           caption(remove, confirm ? 'Remove Boost now' : 'Remove', b.name);
         };
         remove.addEventListener('click', () => {
-          if (remove.dataset.confirm !== 'true') return arm(true);
+          if (remove.dataset.confirm !== 'true') {
+            arm(true);
+            return say('Press again to remove ' + b.name);
+          }
           arm(false);
           run('settings.set', { key: 'boosts', value: view.settings.boosts.filter((other) => other.id !== b.id) }, error).catch(() => {});
         });
         remove.addEventListener('blur', () => arm(false));
         arm(false);
         return h('div', { class: 'field' }, [
-          h('div', { class: 'field-text' }, [h('div', { class: 'field-label', text: b.name }), h('div', { class: 'field-hint', text: b.domain }), error]),
+          h('div', { class: 'field-text' }, [h('div', { class: 'field-label', dir: 'auto', text: b.name }), h('div', { class: 'field-hint', text: b.domain }), error]),
           h('div', { class: 'field-control' }, [h('label', { class: 'switch' }, [input, h('span', { class: 'knob' })]), remove]),
         ]);
       }),
@@ -418,7 +443,9 @@
   function renderShortcuts() {
     const list = view.shortcutList || [];
     view.shortcuts.dataset.state = list.length ? 'content' : 'empty';
-    const rows = list.map((s) => {
+    const before = view.shortcutRows;
+    view.shortcutRows = new Map();
+    const rowOf = (s) => {
       const error = h('span', { class: 'error', 'aria-live': 'polite' });
       const input = h('input', { type: 'text', class: 'keys mono', value: s.shortcut || '', placeholder: 'Not set', 'aria-label': 'Keys for ' + s.title, spellcheck: 'false' });
       input.addEventListener('change', () => {
@@ -429,20 +456,33 @@
       const changed = (s.shortcut || '') !== (s.default || '');
       return h('div', { class: 'field' }, [
         h('div', { class: 'field-text' }, [h('div', { class: 'field-label', text: s.title }), h('div', { class: 'field-hint mono', text: s.key }), error]),
-        h('div', { class: 'field-control' }, [input, changed ? h('button', { class: 'btn', type: 'button', text: 'Restore', onclick: () => run('shortcuts.reset', { key: s.key }, error).then(loadShortcuts).catch(() => {}) }) : null]),
+        h('div', { class: 'field-control' }, [input, changed ? h('button', { class: 'btn', type: 'button', text: 'Restore', 'aria-label': 'Restore ' + s.title, onclick: () => run('shortcuts.reset', { key: s.key }, error).then(loadShortcuts).catch(() => {}) }) : null]),
       ]);
+    };
+    const rows = list.map((s) => {
+      const look = JSON.stringify(s);
+      const kept = before.get(s.key);
+      const row = kept && kept.look === look ? kept : { look, node: rowOf(s) };
+      view.shortcutRows.set(s.key, row);
+      return row.node;
     });
     rows.push(h('div', { class: 'field' }, [h('div', { class: 'field-text' }, [h('div', { class: 'field-label', text: 'Every shortcut' }), h('div', { class: 'field-hint', text: 'Puts back the keys orbweave ships with.' })]), h('div', { class: 'field-control' }, [h('button', { class: 'btn danger', type: 'button', text: 'Restore all shortcuts', onclick: () => run('shortcuts.reset', { all: true }).then(loadShortcuts).catch(() => {}) })])]));
-    fill(view.shortcuts, rows);
+    place(view.shortcuts, rows);
     sift();
+  }
+
+  function stops(node) {
+    const inner = Array.from(node.childNodes).flatMap(stops);
+    return /^(button|input|select)$/i.test(node.tagName || '') ? [node].concat(inner) : inner;
   }
 
   function place(list, nodes) {
     if (nodes.length === list.childNodes.length && nodes.every((node, at) => node === list.childNodes[at])) return;
     const active = doc.activeElement;
     const held = list.contains(active);
+    const name = held && active !== list ? active.getAttribute('aria-label') : null;
     fill(list, nodes);
-    if (held) (list.contains(active) ? active : list).focus();
+    if (held) (list.contains(active) ? active : (name && stops(list).find((node) => node.getAttribute('aria-label') === name)) || list).focus();
   }
 
   function caption(button, text, subject) {
@@ -518,7 +558,10 @@
       spec.edit();
     });
     remove.addEventListener('click', () => {
-      if (remove.dataset.confirm !== 'true') return arm(true);
+      if (remove.dataset.confirm !== 'true') {
+        arm(true);
+        return say('Press again to remove ' + spec.noun + ' ' + subject);
+      }
       arm(false);
       spec.remove(error).catch(() => {});
     });
@@ -718,6 +761,7 @@
     const button = h('button', { class: 'btn', type: 'button', text: action });
     const say = (text) => (note.textContent = text);
     button.addEventListener('click', () => {
+      if (isBusy(button)) return;
       const file = path.value.trim();
       say('');
       error.textContent = file ? '' : 'Enter the path of a CSV file';
@@ -733,11 +777,11 @@
   function importRow() {
     const hint = 'Adds every login in a CSV file from another browser or password manager.';
     return fileRow('Import passwords', hint, 'Import', ({ file, button, error, say }) => {
-      button.disabled = true;
+      setBusy(button, true);
       run('vault.import', { path: file }, error)
         .then((counts) => say(Model.importNote(counts)))
         .catch(() => {})
-        .then(() => (button.disabled = false));
+        .then(() => setBusy(button, false));
     }).node;
   }
 
@@ -749,11 +793,11 @@
         return say(EXPORT_WARNING);
       }
       disarm();
-      button.disabled = true;
+      setBusy(button, true);
       run('vault.export', { path: file }, error)
         .then((result) => say(Model.exportNote(result)))
         .catch(() => {})
-        .then(() => (button.disabled = false));
+        .then(() => setBusy(button, false));
     });
     const disarm = () => {
       row.button.dataset.confirm = 'false';
@@ -771,17 +815,17 @@
   }
 
   function engineParts() {
-    view.engines = h('div', { class: 'card' });
+    view.engines = listOf('Search engines').node;
     return [view.engines, engineForm()];
   }
 
   function shortcutParts() {
-    view.shortcuts = h('div', { class: 'card', 'aria-busy': 'false' });
+    view.shortcuts = listOf('Shortcuts').node;
     return [view.shortcuts];
   }
 
   function boostParts() {
-    view.boosts = h('div', { class: 'card' });
+    view.boosts = listOf('Boosts').node;
     return [view.boosts, boostForm()];
   }
 
@@ -842,7 +886,7 @@
     const checked = h('span', { class: 'value' });
     const result = h('span', { class: 'error', 'aria-live': 'polite' });
     const note = h('div', { class: 'field-hint', 'aria-live': 'polite' });
-    const check = h('button', { class: 'btn', type: 'button', text: 'Check now', onclick: () => run('update.check', {}, result).catch(() => {}) });
+    const check = h('button', { class: 'btn', type: 'button', text: 'Check now', onclick: () => isBusy(check) || run('update.check', {}, result).catch(() => {}) });
     const relaunch = h('button', { class: 'btn', type: 'button', text: 'Relaunch to update', onclick: () => run('update.apply', {}, result).catch(() => {}) });
     const row = (label, hint, control) =>
       h('div', { class: 'field' }, [h('div', { class: 'field-text' }, [h('div', { class: 'field-label', text: label }), hint]), h('div', { class: 'field-control' }, control)]);
@@ -873,13 +917,13 @@
     u.automatic.checked = !!status.automatic;
     const parsed = status.last_checked_at ? Date.parse(status.last_checked_at) : NaN;
     const at = isNaN(parsed) ? null : parsed;
-    u.checked.textContent = status.state === 'checking' ? 'Checking...' : Model.relativeTime(at, Date.now());
+    setText(u.checked, status.state === 'checking' ? 'Checking...' : Model.relativeTime(at, Date.now()));
     u.checked.title = status.last_checked_at || '';
-    u.check.disabled = status.state === 'checking' || status.state === 'downloading';
+    setBusy(u.check, status.state === 'checking' || status.state === 'downloading');
     u.relaunch.hidden = status.state !== 'ready';
     const notes = Model.updateNotes(status);
-    u.note.textContent = notes.note;
-    if (notes.error) u.result.textContent = notes.error;
+    setText(u.note, notes.note);
+    if (notes.error) setText(u.result, notes.error);
   }
 
   function hasClass(node, name) {
@@ -1011,7 +1055,11 @@
       content.appendChild(node);
     }
     view.main = h('main', { class: 'layout', id: 'main', 'data-loading': true }, [side, content]);
+    view.said = h('div', { class: 'visually-hidden', role: 'status', 'aria-live': 'polite' });
+    const skip = h('button', { class: 'btn skip', type: 'button', text: 'Skip to settings', onclick: () => doc.getElementById('heading-' + view.at).focus() });
+    doc.body.appendChild(skip);
     doc.body.appendChild(view.main);
+    doc.body.appendChild(view.said);
     root.addEventListener('hashchange', jumpToHash);
     root.addEventListener('pagehide', hideSecrets);
     doc.addEventListener('visibilitychange', () => {
@@ -1058,6 +1106,7 @@
   const applyMotion = root.OrbTheme.watchMotion(doc, () => (view.settings && view.settings.appearance && view.settings.appearance.motion) || 'system');
 
   function start() {
+    applyMotion();
     build();
     bridge.on('state', (message) => {
       if (!message.state || !message.state.settings) return;

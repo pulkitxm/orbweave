@@ -123,14 +123,14 @@
   }
 
   function tile(item) {
-    return h('li', {}, [link(item, 'tile', openFavorite, [favicon(item), h('span', { class: 'item-title', text: item.title })])]);
+    return h('li', {}, [link(item, 'tile', openFavorite, [favicon(item), h('span', { class: 'item-title', dir: 'auto', text: item.title })])]);
   }
 
   function row(open, icon) {
     return (item) =>
       h('li', { class: 'item' }, [
         icon ? favicon(item) : null,
-        link(item, 'item-main', open, [h('span', { class: 'item-title', text: item.title }), h('span', { class: 'item-sub', text: Format.displayUrl(item.url) })]),
+        link(item, 'item-main', open, [h('span', { class: 'item-title', dir: 'auto', text: item.title }), h('span', { class: 'item-sub', text: Format.displayUrl(item.url) })]),
         h('span', { class: 'item-meta tabular', text: Format.ago(item.at, Date.now()) }),
       ]);
   }
@@ -169,6 +169,7 @@
     view.sections.replaceChildren(...sections.filter(Boolean));
     const again = focused && Array.from(view.sections.querySelectorAll('a')).find((node) => node.dataset.key === focused);
     if (again) again.focus();
+    else if (focused) view.field.focus();
   }
 
   function loadReading() {
@@ -208,8 +209,9 @@
   }
 
   function start() {
-    build();
     const applyMotion = root.OrbTheme.watchMotion(doc, () => (view.state && view.state.settings.appearance.motion) || 'system');
+    applyMotion();
+    build();
     bridge.on('state', (message) => {
       view.state = message.state;
       applyMotion();

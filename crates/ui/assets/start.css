@@ -18,7 +18,7 @@
 
 .start-search input[type="search"] {
   flex: 1;
-  height: 48px;
+  height: max(48px, 2rem);
   padding-inline: var(--space-10) var(--space-4);
   border-radius: var(--radius-lg);
   font-size: var(--type-md);
@@ -74,7 +74,6 @@ h2 {
   background: var(--control);
   color: var(--text);
   text-decoration: none;
-  transition: background-color var(--dur-hover) ease;
 }
 
 .start .list {
@@ -94,8 +93,8 @@ h2 {
   display: inline-grid;
   place-items: center;
   background: var(--control-hover);
-  color: var(--text-secondary);
-  font-size: var(--type-xs);
+  color: var(--text);
+  font-size: min(var(--type-xs), 14px);
   line-height: 1;
   font-weight: 600;
 }

@@ -85,8 +85,11 @@
     return new Date(ms).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year });
   }
 
+  let clock = null;
+
   function time(ms) {
-    return new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    clock = clock || new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+    return clock.format(ms);
   }
 
   function ago(ms, now) {

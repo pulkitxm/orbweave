@@ -40,9 +40,10 @@
   --radius-lg: 12px;
   --radius-xl: 16px;
   --radius-full: 9999px;
-  --control-h-sm: 24px;
-  --control-h: 32px;
-  --control-h-lg: 40px;
+  --control-h-sm: max(24px, 1.25rem);
+  --control-h: max(32px, 1.5rem);
+  --control-h-lg: max(40px, 2rem);
+  --line-h: max(28px, 1.5rem);
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.645, 0.045, 0.355, 1);
   --ease-press: cubic-bezier(0.25, 0.46, 0.45, 0.94);
@@ -61,7 +62,6 @@
   --dur-layout: 250ms;
   --dur-chrome: 300ms;
   --dur-chrome-exit: 220ms;
-  --dur-row: 100ms;
   --bg: #ffffff;
   --surface: #f4f4f5;
   --surface-raised: #ffffff;
@@ -73,6 +73,7 @@
   --text: #18181b;
   --text-secondary: #52525b;
   --text-tertiary: #6b6b74;
+  --text-quiet: #51515a;
   --border-subtle: #e4e4e7;
   --border-control: #8a8a93;
   --accent: #4f46e5;
@@ -83,6 +84,8 @@
   --ok: #15803d;
   --warn: #b45309;
   --danger: #c81e1e;
+  --warn-text: #8b3900;
+  --danger-text: #a8050e;
   --info: #1d4ed8;
   --selection: color-mix(in srgb, var(--accent) 22%, transparent);
   --backdrop: rgb(0 0 0 / 0.2);
@@ -106,6 +109,7 @@
     --text: #ededef;
     --text-secondary: #a1a1aa;
     --text-tertiary: #8b8b94;
+    --text-quiet: #babac1;
     --border-subtle: #2a2a2e;
     --border-control: #71717a;
     --accent: #5b54e8;
@@ -115,6 +119,8 @@
     --ok: #4ade80;
     --warn: #fbbf24;
     --danger: #f87171;
+    --warn-text: #fbbf24;
+    --danger-text: #ffa19d;
     --info: #60a5fa;
     --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.24);
     --shadow-page: 0 0 0 1px rgb(255 255 255 / 0.07);
@@ -129,6 +135,8 @@
   :root {
     --border-subtle: var(--border-control);
     --text-secondary: var(--text);
+    --text-tertiary: var(--text);
+    --text-quiet: var(--text);
     --placeholder: color-mix(in oklab, currentColor 14%, transparent);
   }
 }
@@ -223,7 +231,7 @@ button {
   color: var(--text);
   font-weight: 600;
   white-space: nowrap;
-  transition: background-color var(--dur-hover) ease, color var(--dur-hover) ease, transform var(--dur-press) var(--ease-press);
+  transition: transform var(--dur-press) var(--ease-press);
 }
 
 .btn.primary {
@@ -236,7 +244,7 @@ button {
 }
 
 .btn.danger {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 
 .btn.small {
@@ -253,7 +261,7 @@ button {
   flex: none;
   border-radius: var(--radius-md);
   color: var(--text-secondary);
-  transition: background-color var(--dur-hover) ease, color var(--dur-hover) ease, transform var(--dur-press) var(--ease-press);
+  transition: transform var(--dur-press) var(--ease-press);
 }
 
 .icon-btn.small {
@@ -336,7 +344,6 @@ textarea {
   border-radius: var(--radius-full);
   background: var(--control-hover);
   border: 1px solid var(--border-control);
-  transition: background-color var(--dur-fade) ease;
 }
 
 .switch .knob::after {
@@ -393,17 +400,28 @@ textarea {
   max-width: 36ch;
 }
 
+:is(.title, .subtitle, .section-label, .menu-label, .item-title, .item-sub, .quick-host, .peek-host, .agent-bar-name)[dir="auto"] {
+  text-align: left;
+}
+
 .tabular {
   font-variant-numeric: tabular-nums;
 }
 
 [data-motion="reduce"] .btn,
 [data-motion="reduce"] .icon-btn {
-  transition: background-color var(--dur-fade) ease, color var(--dur-fade) ease;
+  transition: none;
 }
-[data-motion="reduce"] .btn:active,
-[data-motion="reduce"] .icon-btn:active {
+:is([data-motion="reduce"], [data-motion="off"]) :is(.btn, .icon-btn):active {
   transform: none;
+}
+:is([data-motion="reduce"], [data-motion="off"]) progress:indeterminate {
+  appearance: none;
+  border-radius: var(--radius-full);
+  background: linear-gradient(var(--focus-ring), var(--focus-ring)) center / 40% 100% no-repeat var(--control-hover);
+}
+:is([data-motion="reduce"], [data-motion="off"]) progress:indeterminate::-webkit-progress-bar {
+  background: transparent;
 }
 [data-motion="reduce"] .switch .knob::after {
   transition: none;
@@ -417,8 +435,31 @@ textarea {
 }
 
 @media (forced-colors: active) {
-  :focus-visible {
+  :focus-visible,
+  .switch input:focus-visible + .knob {
     outline: 2px solid CanvasText;
+  }
+  .btn,
+  .icon-btn {
+    border: 1px solid ButtonBorder;
+  }
+  .btn.primary {
+    border-width: 2px;
+  }
+  :is(.btn, .icon-btn)[aria-disabled="true"] {
+    opacity: 1;
+    color: GrayText;
+    border-color: GrayText;
+  }
+  .switch .knob::after {
+    background: CanvasText;
+  }
+  .switch input:checked + .knob {
+    background: Highlight;
+    border-color: Highlight;
+  }
+  .switch input:checked + .knob::after {
+    background: HighlightText;
   }
   ::selection {
     background: Highlight;

@@ -45,6 +45,13 @@ fn search() -> Command {
             Field::optional("query", "Words that must all appear in the title or URL", Shape::string()).with_default(json!("")),
             Field::optional("since", "Only visits within this span, such as 30m, 12h or 7d", Shape::string()),
             Field::optional("limit", "Most pages to return", Shape::int_range(1, 500)).with_default(json!(20)),
+            Field::optional("offset", "Skip this many pages, to read further down the list", Shape::integer()).with_default(json!(0)),
+            Field::optional(
+                "order",
+                "best ranks by match, frequency and recency; recent puts the last visit first",
+                Shape::one_of(&["best", "recent"]),
+            )
+            .with_default(json!("best")),
             Field::optional("space", "Only this Space; defaults to every Space you can read", Shape::string()),
         ],
         output: Shape::object(vec![Field::required(
@@ -106,8 +113,14 @@ fn run_search(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         return responder.ok(json!({ "entries": [] }));
     }
     let limit = int(&args, "limit").unwrap_or(20).clamp(1, 500) as usize;
-    let hits = search_hits(ctx.browser, text(&args, "query").unwrap_or_default(), spaces, since, limit);
-    responder.ok(json!({ "entries": hits.iter().map(hit_json).collect::<Vec<_>>() }));
+    let offset = int(&args, "offset").unwrap_or(0).max(0) as usize;
+    let recent = text(&args, "order") == Some("recent");
+    let wanted = if recent { usize::MAX } else { offset.saturating_add(limit) };
+    let mut hits = search_hits(ctx.browser, text(&args, "query").unwrap_or_default(), spaces, since, wanted);
+    if recent {
+        hits.sort_by(|a, b| b.last_ms.cmp(&a.last_ms).then_with(|| a.url.cmp(&b.url)));
+    }
+    responder.ok(json!({ "entries": hits.iter().skip(offset).take(limit).map(hit_json).collect::<Vec<_>>() }));
 }
 
 fn show() -> Command {

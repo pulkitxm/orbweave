@@ -11,6 +11,23 @@ body {
   padding-inline: var(--space-6);
 }
 
+.skip {
+  position: fixed;
+  top: var(--space-2);
+  left: var(--space-2);
+  z-index: 10;
+  background: var(--surface-raised);
+}
+
+.skip:not(:focus) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+h2[tabindex="-1"]:focus {
+  outline: none;
+}
+
 .side {
   position: sticky;
   top: 0;
@@ -69,7 +86,7 @@ h3 {
   border-radius: var(--radius-md);
   color: var(--text);
   text-decoration: none;
-  transition: background-color var(--dur-hover) ease, opacity var(--dur-hover) ease;
+  transition: opacity var(--dur-hover) ease;
 }
 
 .side-nav a.gap {
@@ -90,7 +107,7 @@ h3 {
 }
 
 .side-nav a[data-none] {
-  opacity: 0.45;
+  opacity: 0.6;
 }
 
 .column {
@@ -229,5 +246,17 @@ ul.list {
 @media (max-width: 480px) {
   .item {
     flex-wrap: wrap;
+  }
+}
+
+@media (forced-colors: active) {
+  .side-nav a[aria-current],
+  .side-nav a[aria-current] .icon {
+    background: Highlight;
+    color: HighlightText;
+  }
+  .side-nav a[data-none] {
+    opacity: 1;
+    color: GrayText;
   }
 }
