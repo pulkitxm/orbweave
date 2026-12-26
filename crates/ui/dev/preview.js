@@ -62,14 +62,13 @@
       core.pushState();
     });
     if (p.has('split')) later(() => {
-      const s = core.state.spaces[0];
-      const a = s.active_tab;
-      const b = s.pinned[1].id;
-      s.splits = [{ id: 'v1', tabs: [a, b], layout: 'columns', focused: 0 }];
-      core.state.window.shown = [a, b];
+      const s = core.active();
+      const count = Math.max(2, Number(p.get('split')) || 2);
+      const others = core.visible(s).filter((id) => id !== s.active_tab);
+      s.splits = [{ id: 'v1', tabs: [s.active_tab].concat(others.slice(0, count - 1)), layout: p.get('layout') || 'columns', focused: 0 }];
       core.pushState();
     });
-    if (p.has('toast')) later(() => core.deliver({ type: 'toast', text: 'Link copied' }));
+    if (p.has('toast')) later(() => core.deliver({ type: 'toast', text: p.get('toast') || 'Link copied' }));
     if (p.has('menu')) {
       later(() => {
         const row = doc.querySelectorAll('.row-tab')[3] || doc.querySelector('.row-tab');

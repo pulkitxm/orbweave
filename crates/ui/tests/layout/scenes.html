@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>layout checks</title>
+    <script src="measure.js"></script>
+    <script src="frame.js"></script>
+    <script src="scenes.js"></script>
+  </head>
+  <body>
+    <script>
+      const [part, parts] = location.search.slice(1).split('/').map(Number);
+      LayoutFrame.report(() => LayoutScenes.surfaces(part, parts));
+    </script>
+  </body>
+</html>
