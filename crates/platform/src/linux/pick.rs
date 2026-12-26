@@ -1,9 +1,9 @@
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::ffi::{CStr, c_int};
 use std::path::PathBuf;
-use std::time::Duration;
 
-use super::browse::{Owner, children, descendant, toplevels, windows_stay_hidden};
+use super::browse::{Owner, descendant, toplevels, windows_stay_hidden};
 use super::ffi::{GError, Ptr, cstring, g_file_new_for_path, g_object_ref, g_object_unref, owned, take_error};
 use super::ffi_page::{
     g_cancellable_cancel, g_cancellable_new, g_file_get_path, g_list_model_get_item, g_list_model_get_n_items, g_list_store_append,
@@ -19,14 +19,11 @@ use crate::types::{Reply, WindowId};
 
 const DIALOG_ERROR_FAILED: c_int = 0;
 const PATH_BAR: &CStr = c"GtkPathBar";
-const PATH_BAR_BUTTONS: &CStr = c"GtkBox";
-const PATH_BAR_LOOKUPS: Duration = Duration::from_secs(2);
 
 struct OpenDialog {
     dialog: Ptr,
     owner: Owner,
     cancellable: Ptr,
-    path_bars: Vec<Ptr>,
 }
 
 struct Job {
@@ -36,6 +33,7 @@ struct Job {
 
 thread_local! {
     static OPEN: RefCell<Vec<OpenDialog>> = const { RefCell::new(Vec::new()) };
+    static KEPT_PATH_BARS: RefCell<HashSet<Ptr>> = RefCell::default();
 }
 
 pub(crate) fn dismiss(owned_by: impl Fn(&Owner) -> bool) {
@@ -47,13 +45,17 @@ pub(crate) fn dismiss(owned_by: impl Fn(&Owner) -> bool) {
 }
 
 fn opened(dialog: Ptr, owner: Owner, cancellable: Ptr) {
-    OPEN.with_borrow_mut(|open| {
-        let mut path_bars: Vec<Ptr> = toplevels().into_iter().filter_map(|window| descendant(window, PATH_BAR)).collect();
-        path_bars.retain(|bar| !open.iter().any(|other| other.path_bars.contains(bar)));
-        for bar in &path_bars {
-            unsafe { g_object_ref(*bar) };
+    keep_path_bars();
+    OPEN.with_borrow_mut(|open| open.push(OpenDialog { dialog, owner, cancellable }));
+}
+
+fn keep_path_bars() {
+    KEPT_PATH_BARS.with_borrow_mut(|kept| {
+        for bar in toplevels().into_iter().filter_map(|window| descendant(window, PATH_BAR)) {
+            if kept.insert(bar) {
+                unsafe { g_object_ref(bar) };
+            }
         }
-        open.push(OpenDialog { dialog, owner, cancellable, path_bars });
     });
 }
 
@@ -62,17 +64,9 @@ fn closed(dialog: Ptr) {
         let position = open.iter().position(|entry| entry.dialog == dialog)?;
         Some(open.remove(position))
     });
-    let Some(OpenDialog { path_bars, cancellable, .. }) = finished else {
-        return;
-    };
-    unsafe { g_object_unref(cancellable) };
-    dispatch::after(PATH_BAR_LOOKUPS, move || {
-        for bar in path_bars {
-            if descendant(bar, PATH_BAR_BUTTONS).is_some_and(|buttons| children(buttons).next().is_some()) {
-                unsafe { g_object_unref(bar) };
-            }
-        }
-    });
+    if let Some(OpenDialog { cancellable, .. }) = finished {
+        unsafe { g_object_unref(cancellable) };
+    }
 }
 
 fn take_path(file: Ptr) -> Option<PathBuf> {

@@ -2,7 +2,7 @@ title: Updates, channels and rollback
 description: How orbweave updates itself: stable, beta and nightly channels, checking, downloading and applying, signature checks, rollback, and package manager installs.
 status: building
 ---
-<p>orbweave checks for a new version by itself, downloads it in the background and installs it when you relaunch. If a package manager installed orbweave, it only tells you that an update exists and which command to run.</p>
+<p>orbweave checks for a new version by itself, downloads it in the background and installs it when you relaunch or quit. If a package manager installed orbweave, it only tells you that an update exists and which command to run.</p>
 
 <div class="callout"><p>The web engine is not part of these updates. WebKit and WebView2 update with your operating system.</p></div>
 
@@ -28,7 +28,7 @@ status: building
 <li>When an update is downloaded, the sidebar shows <strong>Update ready, relaunch</strong>. It turns amber after 2 days and red after 7.</li>
 <li>Click it. orbweave closes, installs the update and opens again with your tabs.</li>
 </ol>
-<p>Quitting alone does not install an update. An urgent security update says <strong>Critical update, relaunch</strong>. A version that is too old shows <strong>Update required, relaunch</strong>.</p>
+<p>If you quit instead, the update is installed while orbweave closes and the new version opens next time. With automatic updates off, quitting installs nothing. An urgent security update says <strong>Critical update, relaunch</strong>. A version that is too old shows <strong>Update required, relaunch</strong>.</p>
 <p>To check now, open <strong>Settings</strong>, <strong>Updates</strong> and press <strong>Check now</strong>. The section also shows your version, the channel, the switch for automatic updates and the time of the last check.</p>
 
 <h2>Channels</h2>
@@ -84,11 +84,12 @@ denied_by_policy: this command is for the user only; try ask_human</code></pre>
 <li>A list that is expired, older than one already seen, or for another channel is refused.</li>
 <li>The download must match the size and SHA-256 in the signed list.</li>
 <li>On macOS and Windows the new files must have a valid code signature from the same signer as the running ones, when the running ones name a signer. Linux has no such check.</li>
+<li>The new version is started once in the background before it replaces the old one. If it cannot run on your computer, nothing changes.</li>
 </ol>
 <p>If a step fails, nothing is installed and the error is shown in Settings and in <code>orbweave update status</code>.</p>
 
 <h2>Rollback</h2>
-<p>orbweave keeps the previous version after an update. If the new one fails to start properly more than twice, the previous version comes back by itself, and the bad build is not offered again. To go back yourself:</p>
+<p>orbweave keeps the previous version after an update. If the new one crashes twice right after an update, the previous version comes back by itself with your windows and tabs, tells you so, and does not install the bad build again. To go back yourself:</p>
 <pre data-lang="sh" data-title="Terminal"><code>$ orbweave update rollback</code></pre>
 <p>Agents that follow <a href="/docs/agents/http-api/">events</a> get <code>update.changed</code> and <code>update.rolled_back</code>.</p>
 
@@ -101,6 +102,10 @@ denied_by_policy: this command is for the user only; try ask_human</code></pre>
 <tr><td><code>managed</code></td><td>A package manager owns this install. Use its command.</td></tr>
 <tr><td><code>translocated</code></td><td>macOS runs the app from a temporary place. Move it to Applications and open it again.</td></tr>
 <tr><td><code>not_writable</code>, <code>read_only</code></td><td>orbweave may not write to its own folder. Install it in a place that you own.</td></tr>
+<tr><td><code>disk_full</code></td><td>There is not enough free space. orbweave tries again later.</td></tr>
+<tr><td><code>wont_start</code></td><td>The new version cannot run on this computer. You keep the version you have.</td></tr>
+<tr><td><code>apply_failed</code></td><td>The files could not be replaced. You keep the version you have.</td></tr>
+<tr><td><code>expired_manifest</code></td><td>Check the date and time of your computer.</td></tr>
 <tr><td><code>unsupported_os</code></td><td>The new version needs a newer OS.</td></tr>
 <tr><td><code>busy</code></td><td>Agents are working. Wait, or use <code>--force</code>.</td></tr>
 </tbody>

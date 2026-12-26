@@ -2,10 +2,14 @@ use orbweave_core::{AgentAccess, AgentPolicy, ConfirmLevel, State};
 use orbweave_registry::{CommandSpec, Permission};
 use serde_json::Value;
 
-use super::approvals::{self, Standing};
+use super::approvals::{self, Approval, Place, Standing};
 use crate::browser::Browser;
+use crate::browser::agents::LeaseMode;
 use crate::browser::tabs::{IMPORT_PAGE, chrome_page};
 use crate::command::{Agent, Caller};
+use crate::commands::env::dangerous::agent_refusal;
+use crate::commands::page::common::{Access, check_access};
+use crate::commands::page::scripts;
 use crate::error::{CommandError, ErrorCode};
 
 pub const REMOTE_CLIENT: &str = "remote";
@@ -27,6 +31,14 @@ pub enum Scope {
     Spaces(Vec<String>),
 }
 
+pub fn listed_tabs(state: &State, spec: &CommandSpec, args: &Value) -> Vec<String> {
+    if spec.permission == Permission::Read {
+        return Vec::new();
+    }
+    let listed = args.get("tabs").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
+    listed.filter(|tab| state.find_tab(tab).is_some()).map(str::to_owned).collect()
+}
+
 pub fn scope_of(state: &State, spec: &CommandSpec, args: &Value, tab: Option<&str>) -> Scope {
     let mut spaces = Vec::new();
     if let Some(name) = args.get("space").and_then(Value::as_str)
@@ -38,6 +50,13 @@ pub fn scope_of(state: &State, spec: &CommandSpec, args: &Value, tab: Option<&st
         && !spaces.contains(&space.id)
     {
         spaces.push(space.id.clone());
+    }
+    for listed in listed_tabs(state, spec, args) {
+        if let Some((space, _)) = state.find_tab(&listed)
+            && !spaces.contains(&space.id)
+        {
+            spaces.push(space.id.clone());
+        }
     }
     if spaces.is_empty() {
         if spec.param("space").is_none() && spec.param("tab").is_none() {
@@ -102,11 +121,11 @@ pub fn on_user_tab(browser: &Browser, agent: &str, tab: Option<&str>) -> bool {
         return false;
     };
     let user_tab = browser.state.find_tab(tab).is_some_and(|(_, entry)| entry.owner.is_none());
-    user_tab && !browser.agents.leases.iter().any(|lease| lease.tab == tab && lease.agent == agent)
+    user_tab && !browser.agents.leases.iter().any(|lease| lease.tab == tab && lease.agent == agent && lease.mode == LeaseMode::Write)
 }
 
-pub fn effective(browser: &Browser, spec: &CommandSpec, agent: &str, tab: Option<&str>) -> Permission {
-    if on_user_tab(browser, agent, tab) { raised(spec.permission) } else { spec.permission }
+pub fn effective(browser: &Browser, spec: &CommandSpec, agent: &str, tabs: &[String]) -> Permission {
+    if tabs.iter().any(|tab| on_user_tab(browser, agent, Some(tab))) { raised(spec.permission) } else { spec.permission }
 }
 
 pub fn hidden_spaces(state: &State, policy: &AgentPolicy) -> Vec<String> {
@@ -177,8 +196,8 @@ pub fn hidden(state: &State, policy: &AgentPolicy, args: &Value) -> Option<Comma
         .then(|| CommandError::not_found(format!("no Space named {name}")).with_hint("spaces_list"))
 }
 
-fn class_for(browser: &Browser, spec: &CommandSpec, agent: &str, tab: Option<&str>, scope: &Scope) -> Permission {
-    let permission = effective(browser, spec, agent, tab);
+fn class_for(browser: &Browser, spec: &CommandSpec, agent: &str, tabs: &[String], scope: &Scope) -> Permission {
+    let permission = effective(browser, spec, agent, tabs);
     if permission != spec.permission {
         return permission;
     }
@@ -189,11 +208,13 @@ fn class_for(browser: &Browser, spec: &CommandSpec, agent: &str, tab: Option<&st
     crate::commands::data::site::effective_permission(spec, &browser.state, space)
 }
 
+const SCHEDULER_AGENT: &str = "cli";
+
 pub fn check(browser: &mut Browser, spec: &CommandSpec, args: &Value, caller: &Caller) -> Result<(), CommandError> {
     let Caller::Agent(agent) = caller else {
         return Ok(());
     };
-    if crate::commands::data::schedule::is_scheduled_run(browser, spec.id, args) {
+    if agent.id == SCHEDULER_AGENT && crate::commands::data::schedule::is_scheduled_run(browser, spec.id, args) {
         return Ok(());
     }
     let now = orbweave_sys::now_ms();
@@ -216,7 +237,9 @@ pub fn check(browser: &mut Browser, spec: &CommandSpec, args: &Value, caller: &C
     }
     let tab = target_tab(browser, spec, &agent.id, args);
     let scope = scope_of(&browser.state, spec, args, tab.as_deref());
-    let permission = class_for(browser, spec, &agent.id, tab.as_deref(), &scope);
+    let mut tabs = listed_tabs(&browser.state, spec, args);
+    tabs.extend(tab);
+    let permission = class_for(browser, spec, &agent.id, &tabs, &scope);
     if agent.client == REMOTE_CLIENT && !remote_allows(permission, browser.surfaces.remote_scope) {
         return Err(CommandError::denied(format!("the remote token does not allow {} commands", permission.as_str()))
             .with_hint("ask the user for a token with more access"));
@@ -233,33 +256,109 @@ pub fn check(browser: &mut Browser, spec: &CommandSpec, args: &Value, caller: &C
         }
     })?;
     if permission != Permission::Read {
-        check_control(browser, spec, agent, tab.as_deref())?;
+        check_control(browser, spec, agent, &tabs)?;
     }
-    if let Some(tab) = &tab {
+    for tab in &tabs {
         browser.agents.renew(tab, &agent.id, now);
     }
-    if !needs_approval(permission, scope_confirm(&browser.settings.agents, &scope)) {
+    let asked_by_site = permission != Permission::Sensitive && scripts::runs(spec.id, args);
+    if asked_by_site || !needs_approval(permission, scope_confirm(&browser.settings.agents, &scope)) {
         return Ok(());
     }
-    let print = approvals::fingerprint(spec.id, args);
+    let place = Place::of(browser, &tabs, &scope);
+    let print = approvals::fingerprint(spec.id, args, &place);
     match browser.surfaces.approvals.standing(&agent.id, spec.id, &print) {
         Standing::Allowed => Ok(()),
-        Standing::Denied => Err(CommandError::denied(format!("the user always denies {} for this agent", spec.tool_name()))
-            .with_hint("ask_human instead of retrying")),
-        Standing::Unknown => Err(approvals::hold(browser, &agent.id, spec, args)),
+        Standing::Denied => Err(always_denied(&spec.tool_name())),
+        Standing::Unknown => Err(approvals::hold(browser, &agent.id, spec, args, &place)),
     }
 }
 
-fn check_control(browser: &Browser, spec: &CommandSpec, agent: &Agent, tab: Option<&str>) -> Result<(), CommandError> {
-    if browser.agents.is_paused(&agent.id) && browser.agents.takeover_of(&agent.id).is_none() {
-        return Err(paused("the user paused this agent"));
+fn always_denied(what: &str) -> CommandError {
+    CommandError::denied(format!("the user always denies {what} for this agent")).with_hint("ask_human instead of retrying")
+}
+
+pub fn scripts_ask(browser: &Browser, caller: &Caller, space: &str, as_page: bool) -> Result<bool, CommandError> {
+    let Caller::Agent(agent) = caller else {
+        return Ok(false);
+    };
+    let sensitive = as_page || crate::commands::env::storage::keeps_sign_ins(browser, space);
+    let permission = if sensitive { Permission::Sensitive } else { Permission::Interact };
+    if agent.client == REMOTE_CLIENT && !remote_allows(permission, browser.surfaces.remote_scope) {
+        return Err(CommandError::denied("the remote token does not allow scripts where the user may be signed in")
+            .with_hint("ask the user for a token with more access"));
     }
-    let Some(tab) = tab else {
+    Ok(needs_approval(permission, browser.settings.agents.confirm_for(Some(space))))
+}
+
+pub fn ask_for_script(
+    browser: &mut Browser,
+    agent: &str,
+    command: &str,
+    args: &Value,
+    tab: Option<&str>,
+    place: (&str, &str),
+) -> Result<(), CommandError> {
+    running(browser, agent)?;
+    let (site, space) = place;
+    let grant = format!("scripts on {site} in {space}");
+    let print = format!("{grant} {command} {args}");
+    match browser.surfaces.approvals.standing(agent, &grant, &print) {
+        Standing::Allowed => Ok(()),
+        Standing::Denied => Err(always_denied(&format!("scripts on {site}"))),
+        Standing::Unknown => {
+            let tool = command.replace('.', "_");
+            let approval = Approval::new(agent, &grant, &tool, print, tab)
+                .worded(scripts::question(site), format!("{tool} {}", super::audit::redact(args)));
+            Err(approvals::ask(browser, approval))
+        }
+    }
+}
+
+pub fn still_allowed(browser: &Browser, caller: &Caller, tab: &str, permission: Permission) -> Result<(), CommandError> {
+    let Caller::Agent(agent) = caller else {
         return Ok(());
     };
-    if browser.agents.takeovers.contains_key(tab) || browser.surfaces.human.handoff_on(tab).is_some() {
-        return Err(paused(&format!("the user is using {tab}")));
+    if browser.agents.is_stopped(&agent.id) {
+        return Err(stopped());
     }
+    let reads = permission == Permission::Read;
+    check_access(browser, caller, tab, if reads { Access::Read } else { Access::Write })?;
+    let space = browser.state.find_tab(tab).map(|(space, _)| space.id.as_str());
+    decide(permission, access(&browser.state, &browser.settings.agents, space))?;
+    if !reads {
+        in_control(browser, &agent.id, Some(tab))?;
+    }
+    agent_refusal(browser, caller, tab).map_or(Ok(()), Err)
+}
+
+pub fn running(browser: &Browser, agent: &str) -> Result<(), CommandError> {
+    if browser.agents.is_stopped(agent) {
+        return Err(stopped());
+    }
+    if browser.agents.is_held(agent) {
+        return Err(paused("the user paused this agent"));
+    }
+    Ok(())
+}
+
+fn in_control(browser: &Browser, agent: &str, tab: Option<&str>) -> Result<(), CommandError> {
+    running(browser, agent)?;
+    match tab {
+        Some(tab) if browser.agents.takeovers.contains_key(tab) || browser.surfaces.human.handoff_on(tab).is_some() => {
+            Err(paused(&format!("the user is using {tab}")))
+        }
+        _ => Ok(()),
+    }
+}
+
+fn check_control(browser: &Browser, spec: &CommandSpec, agent: &Agent, tabs: &[String]) -> Result<(), CommandError> {
+    running(browser, &agent.id)?;
+    tabs.iter().try_for_each(|tab| check_tab(browser, spec, agent, tab))
+}
+
+fn check_tab(browser: &Browser, spec: &CommandSpec, agent: &Agent, tab: &str) -> Result<(), CommandError> {
+    in_control(browser, &agent.id, Some(tab))?;
     if SELF_MANAGED.contains(&spec.id) {
         return Ok(());
     }

@@ -119,37 +119,62 @@ pub fn settle(browser: &mut Browser, app: &mut App, tab: &str, how: Settle, mark
     let once = Once::new(then);
     let fallback = once.share();
     browser.timers.after(Duration::from_millis(cap + 2000), Box::new(move |browser, app| fallback.fire(browser, app, elapsed_ms(started))));
-    let tab = tab.to_owned();
+    let settling = Settling { tab: tab.to_owned(), marks, cap, started, once };
     browser.timers.after(
         FIRST_LOOK,
         Box::new(move |browser, app| {
-            if super::dialog_blocks(browser, &tab).is_some() {
-                return once.fire(browser, app, elapsed_ms(started));
+            if super::dialog_blocks(browser, &settling.tab).is_some() {
+                return settling.done(browser, app);
             }
-            if navigated(browser, &tab, &marks) {
-                let id = tab.clone();
-                browser.when_loaded(
-                    app,
-                    &tab,
-                    Box::new(move |browser, _app, _| {
-                        browser.timers.after(
-                            AFTER_LOAD,
-                            Box::new(move |browser, app| {
-                                quiet_network(browser, app, &id, cap.saturating_sub(elapsed_ms(started)).max(200), once, started)
-                            }),
-                        );
-                    }),
-                );
-                return;
+            if navigated(browser, &settling.tab, &settling.marks) {
+                return settling.arrive(browser, app);
             }
-            quiet_network(browser, app, &tab, cap.saturating_sub(elapsed_ms(started)).max(100), once, started);
+            let limit = settling.left().max(100);
+            settling.quiet_network(browser, app, limit, |settling, browser, app| {
+                if navigated(browser, &settling.tab, &settling.marks) {
+                    settling.arrive(browser, app);
+                } else {
+                    settling.done(browser, app);
+                }
+            });
         }),
     );
 }
 
-fn quiet_network(browser: &mut Browser, app: &mut App, tab: &str, limit: u64, once: Once, started: Instant) {
-    let args = json!({ "network_idle": true, "idle_ms": 150, "timeout_ms": limit });
-    engine::call(browser, app, tab, "wait", args, Box::new(move |browser, app, _| once.fire(browser, app, elapsed_ms(started))));
+struct Settling {
+    tab: String,
+    marks: Marks,
+    cap: u64,
+    started: Instant,
+    once: Once,
+}
+
+impl Settling {
+    fn left(&self) -> u64 {
+        self.cap.saturating_sub(elapsed_ms(self.started))
+    }
+
+    fn done(self, browser: &mut Browser, app: &mut App) {
+        self.once.fire(browser, app, elapsed_ms(self.started));
+    }
+
+    fn arrive(self, browser: &mut Browser, app: &mut App) {
+        let tab = self.tab.clone();
+        let quiet = move |browser: &mut Browser, app: &mut App| {
+            let limit = self.left().max(200);
+            self.quiet_network(browser, app, limit, Settling::done);
+        };
+        let loaded = move |browser: &mut Browser, _: &mut App, _: Result<String, String>| {
+            browser.timers.after(AFTER_LOAD, Box::new(quiet));
+        };
+        browser.when_loaded(app, &tab, Box::new(loaded));
+    }
+
+    fn quiet_network(self, browser: &mut Browser, app: &mut App, limit: u64, then: fn(Settling, &mut Browser, &mut App)) {
+        let tab = self.tab.clone();
+        let args = json!({ "network_idle": true, "idle_ms": 150, "timeout_ms": limit });
+        engine::call(browser, app, &tab, "wait", args, Box::new(move |browser, app, _| then(self, browser, app)));
+    }
 }
 
 pub type Diffed = Box<dyn FnOnce(&mut Browser, &mut App, Option<String>)>;

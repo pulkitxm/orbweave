@@ -194,6 +194,7 @@ fn values(
 pub struct Job<'a> {
     pub origin: &'a str,
     pub document: Option<&'a str>,
+    pub private: bool,
     pub timeout: u64,
     pub fields: Values,
 }
@@ -244,7 +245,7 @@ fn fill(
     if let Some((_, _, number)) = fields.iter().find(|(_, kind, _)| *kind == "cc-number") {
         remember_number(browser, tab, id, number);
     }
-    let job = Job { origin, document: Some(document), timeout: FILL_TIMEOUT, fields };
+    let job = Job { origin, document: Some(document), private: false, timeout: FILL_TIMEOUT, fields };
     let id = id.to_owned();
     engine::call_eval(
         browser,
@@ -383,6 +384,7 @@ mod tests {
         let job = Job {
             origin: "https://shop.test",
             document: Some("1.5"),
+            private: false,
             timeout: 9,
             fields: vec![("e2".into(), "name", "a\"b\u{2028}".into())],
         };

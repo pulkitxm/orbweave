@@ -13,7 +13,10 @@ pub mod mouse;
 pub mod passkeys;
 pub mod reading;
 pub mod regex;
+pub mod scripts;
+pub mod secrecy;
 pub mod session;
+pub mod stopped;
 pub mod tabs;
 pub mod totp;
 pub mod vault;
@@ -35,7 +38,7 @@ use orbweave_registry::Group;
 use serde_json::{Value, json};
 
 use crate::browser::Browser;
-use crate::browser::tabs::OpenTab;
+use crate::browser::tabs::{OpenTab, may_open, stands_in};
 use crate::command::Command;
 use crate::commands::browse::prompts::{Answer, Prompt};
 use crate::error::{CommandError, ErrorCode};
@@ -137,9 +140,13 @@ pub struct TabState {
     pub downloads: Vec<Value>,
     pub chooser: Option<Vec<PathBuf>>,
     pub secrets: Vec<(String, String)>,
+    pub scripted: bool,
+    pub holds_secret: bool,
     pub http_credential: Option<String>,
     pub handed_over: Option<WebViewId>,
     pub passkey: Option<passkeys::Arm>,
+    pub stopped: Option<stopped::Stopped>,
+    pub watched: bool,
 }
 
 pub struct InitScript {
@@ -155,6 +162,7 @@ pub struct State {
     pub channel: String,
     pub tabs: HashMap<String, TabState>,
     pub calls: HashMap<u64, engine::PendingCall>,
+    pub halted: HashMap<String, (std::time::Instant, CommandError)>,
     pub next_call: u64,
     pub next_dialog: u64,
     pub human_tab: Option<String>,
@@ -170,6 +178,7 @@ impl Default for State {
             channel: format!("ow{:x}", orbweave_sys::random_u64()),
             tabs: HashMap::new(),
             calls: HashMap::new(),
+            halted: HashMap::new(),
             next_call: 0,
             next_dialog: 0,
             human_tab: None,
@@ -273,14 +282,16 @@ fn owned_tab(browser: &Browser, webview: WebViewId) -> Option<(String, Option<St
 pub fn on_event(browser: &mut Browser, app: &mut App, event: &Event) {
     match event {
         Event::NavigationCommitted { webview, url } => {
-            if let Some(tab) = browser.tabs.tab_of(*webview).map(str::to_owned) {
+            if let Some(tab) = browser.tabs.tab_of(*webview).map(str::to_owned).filter(|tab| !stands_in(browser, tab)) {
                 let state = browser.page.tab(&tab);
                 state.navigations += 1;
+                state.scripted = false;
+                state.holds_secret = false;
                 state.last_navigation = Some(json!({ "url": url, "state": "committed" }));
             }
         }
         Event::LoadFinished { webview, url } => {
-            if let Some(tab) = browser.tabs.tab_of(*webview).map(str::to_owned) {
+            if let Some(tab) = browser.tabs.tab_of(*webview).map(str::to_owned).filter(|tab| !stands_in(browser, tab)) {
                 browser.page.tab(&tab).last_navigation = Some(json!({ "url": url, "state": "loaded" }));
             }
         }
@@ -290,26 +301,30 @@ pub fn on_event(browser: &mut Browser, app: &mut App, event: &Event) {
             }
         }
         Event::NewWindowRequested { webview, url, .. } => {
-            if let Some((tab, owner, space)) = owned_tab(browser, *webview) {
+            if let Some((tab, owner, space)) = owned_tab(browser, *webview)
+                && may_open(&browser.tab_url(&tab), url)
+            {
                 open_popup(browser, app, &tab, owner, space, url);
             }
         }
         Event::DownloadStarted { webview, id, url, suggested_name } => {
             if let Some(tab) = browser.tabs.tab_of(*webview).map(str::to_owned) {
-                browser.page.tab(&tab).downloads.push(json!({ "id": format!("d{id}"), "name": suggested_name, "url": url }));
+                let download = format!("d{id}");
+                browser.page.tab(&tab).downloads.push(json!({ "id": download, "name": suggested_name, "url": url }));
+                if browser.tabs.live(&tab).is_some_and(|live| live.arriving) {
+                    browser.page.tab(&tab).last_navigation = Some(json!({ "url": url, "state": "download", "download": download }));
+                    crate::browser::tabs::became_download(browser, app, &tab);
+                }
             }
         }
-        Event::WebProcessTerminated { webview } => {
-            if let Some(tab) = browser.tabs.tab_of(*webview).map(str::to_owned) {
-                let error = CommandError::new(ErrorCode::NavigationFailed, format!("the page in {tab} crashed")).with_hint("navigate");
-                engine::fail_calls(browser, app, &tab, &error);
-            }
-        }
+        Event::WebProcessTerminated { webview } => stopped::ended(browser, app, *webview),
+        Event::WebProcessUnresponsive { webview } => stopped::unresponsive(browser, app, *webview),
         _ => {}
     }
     let known: Vec<String> = browser.page.tabs.keys().filter(|tab| browser.state.find_tab(tab).is_none()).cloned().collect();
     for tab in known {
         browser.page.tabs.remove(&tab);
+        browser.page.halted.remove(&tab);
     }
 }
 

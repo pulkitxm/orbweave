@@ -10,7 +10,7 @@
   <body>
     <script>
       const [part, parts] = location.search.slice(1).split('/').map(Number);
-      LayoutFrame.report(() => LayoutRandom.many(part, parts, 16, 250));
+      LayoutFrame.report(() => LayoutRandom.many(part, parts, [{ kind: 'mouse', seeds: 16, count: 250 }, { kind: 'touch', seeds: 8, count: 250 }]));
     </script>
   </body>
 </html>

@@ -100,15 +100,42 @@
     return space ? ['Space: ' + space.name] : [];
   }
 
-  function downloadNews(before, after) {
+  function changedDownloads(before, after) {
     const known = new Map((before.downloads || []).map((d) => [d.download, d.state]));
-    return (after.downloads || [])
-      .filter((d) => known.get(d.download) !== d.state)
-      .map((d) => {
-        if (d.state === 'done') return d.name + ' downloaded';
-        if (d.state === 'failed') return d.name + ' did not download' + (d.error ? ': ' + d.error : '');
-        return d.state === 'in_progress' ? 'Downloading ' + d.name : '';
-      });
+    return (after.downloads || []).filter((d) => known.get(d.download) !== d.state);
+  }
+
+  function downloadNews(before, after) {
+    return changedDownloads(before, after).map((d) => (d.state === 'in_progress' ? 'Downloading ' + d.name : ''));
+  }
+
+  function finishedDownloads(before, after) {
+    if (!before || !after) return [];
+    const owned = (d) => !!(((after.tabs || {})[d.tab] || (before.tabs || {})[d.tab] || {}).owner);
+    return changedDownloads(before, after)
+      .filter((d) => (d.state === 'done' || d.state === 'failed') && !owned(d))
+      .map((d) => ({ failed: d.state === 'failed', text: d.name + (d.state === 'done' ? ' downloaded' : ' did not download' + (d.error ? ': ' + d.error : '')) }));
+  }
+
+  function listed(state) {
+    const walk = (nodes) => (nodes || []).flatMap((node) => (node.type === 'folder' ? walk(node.children) : node.owner ? [] : [node.id]));
+    return (state.spaces || []).flatMap((space) => walk(space.pinned).concat(walk(space.today)));
+  }
+
+  function tabNews(before, after, undo) {
+    const open = new Set(listed(after));
+    const gone = listed(before).filter((id) => !open.has(id));
+    if (!gone.length) return [];
+    const one = gone.length === 1;
+    const what = one ? root.OrbFormat.displayTitle(root.OrbTree.findTab(before, gone[0])) : gone.length + ' tabs';
+    return [what + ' closed' + (undo && gone.includes(after.reopens) ? ', ' + undo + (one ? ' to undo' : ' to reopen the last one') : '')];
+  }
+
+  function loadNews(before, after, tab) {
+    const loading = (state) => !!(state && state.tabs && state.tabs[tab] && state.tabs[tab].loading);
+    const page = root.OrbTree.findTab(after, tab);
+    if (!page || !loading(before) || loading(after)) return [];
+    return [after.tabs[tab].failed ? root.OrbFormat.hostOf(page.url) + ' did not open' : root.OrbFormat.displayTitle(page) + ' loaded'];
   }
 
   function agentNews(before, after) {
@@ -130,10 +157,10 @@
     return label(after) === label(before) ? [] : [label(after)];
   }
 
-  function news(before, after) {
+  function news(before, after, undo) {
     if (!before || !after) return [];
-    return [spaceNews, downloadNews, agentNews, updateNews].flatMap((read) => read(before, after)).filter(Boolean);
+    return [spaceNews, tabNews, downloadNews, agentNews, updateNews].flatMap((read) => read(before, after, undo)).filter(Boolean);
   }
 
-  root.OrbAgents = { APPROVAL_CHOICES, choice, approvalArgs, fromAgent, visible, ownedTabs, caption, summaries, agentFor, driver, takeoverItem, news };
+  root.OrbAgents = { APPROVAL_CHOICES, choice, approvalArgs, fromAgent, visible, ownedTabs, caption, summaries, agentFor, driver, takeoverItem, news, loadNews, finishedDownloads };
 })(globalThis);

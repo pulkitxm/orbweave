@@ -201,6 +201,12 @@ pub fn space_values_allowed(browser: &Browser, space: &str) -> bool {
     })
 }
 
+pub fn keeps_sign_ins(browser: &Browser, space: &str) -> bool {
+    !granted_through_forks(space, &browser.env.forks, |id| {
+        browser.state.space(id).is_some_and(|space| space.ephemeral) && !browser.env.signed_in.contains(id)
+    })
+}
+
 fn values_allowed(ctx: &Ctx<'_>, space: &str) -> bool {
     !ctx.caller.is_agent() || space_values_allowed(ctx.browser, space)
 }
@@ -333,7 +339,7 @@ fn cookies_delete() -> Command {
 }
 
 fn cookies_delete_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
-    let (_, store) = match space_and_store(ctx.browser, &args) {
+    let (space, store) = match space_and_store(ctx.browser, &args) {
         Ok(found) => found,
         Err(error) => return responder.fail(error),
     };
@@ -361,8 +367,11 @@ fn cookies_delete_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) 
             app.env_delete_cookies(
                 store,
                 keys,
-                Box::new(move |_app, result| match result {
-                    Ok(count) => responder.ok(json!({ "count": count })),
+                Box::new(move |app, result| match result {
+                    Ok(count) => {
+                        crate::browser::with(app, move |browser, app| super::bounce::after_data_cleared(browser, app, &space));
+                        responder.ok(json!({ "count": count }));
+                    }
                     Err(error) => {
                         responder.fail(CommandError::new(ErrorCode::NotActionable, format!("cookies could not be deleted: {error}")))
                     }
@@ -782,6 +791,7 @@ fn load_state(browser: &mut Browser, app: &mut App, space: String, state: Value,
     let Some(store) = browser.space_store(&space) else {
         return responder.fail(CommandError::not_found(format!("no Space {space}")));
     };
+    browser.env.signed_in.insert(space.clone());
     let cookies: Vec<Cookie> =
         state["cookies"].as_array().map(|items| items.iter().filter_map(|item| cookie_from(item).ok()).collect()).unwrap_or_default();
     let count = cookies.len();
@@ -826,7 +836,9 @@ fn load_state(browser: &mut Browser, app: &mut App, space: String, state: Value,
 
 fn import_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let raw = text(&args, "path").unwrap_or_default();
-    let path = match util::inside(&util::caller_folder(ctx.browser, ctx.caller), raw) {
+    let path = util::inside(&util::caller_folder(ctx.browser, ctx.caller), raw)
+        .and_then(|path| util::guard_file(ctx.browser, ctx.caller, &path).map(|()| path));
+    let path = match path {
         Ok(path) => path,
         Err(error) => return responder.fail(error),
     };

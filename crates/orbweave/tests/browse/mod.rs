@@ -3,7 +3,6 @@
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
-use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use orbweave::client::Connection;
@@ -12,11 +11,10 @@ use orbweave_net::endpoint::{EndpointInfo, RunDir};
 use orbweave_net::http::{Exchange, Request, Response, Router, Server, ServerConfig};
 use serde_json::{Value, json};
 
-use crate::support::{self, TempDir};
+use crate::support::{self, Seat, TempDir};
 
 pub const WAIT: Duration = Duration::from_secs(30);
 
-static LAUNCHES: Mutex<()> = Mutex::new(());
 static SLOW_RETURN_VISITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 fn html(title: &str, body: &str) -> Response {
@@ -163,9 +161,10 @@ impl Pages {
 
 pub struct Session {
     child: Option<Child>,
+    variables: Vec<(String, String)>,
     data: TempDir,
     home: TempDir,
-    _guard: MutexGuard<'static, ()>,
+    _seat: Seat,
 }
 
 impl Session {
@@ -178,20 +177,14 @@ impl Session {
     }
 
     pub fn launch_with(variables: &[(&str, &str)], seed: impl FnOnce(&Path)) -> Session {
-        let guard = LAUNCHES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let seat = Seat::take();
         let data = TempDir::new("browse-data");
         let home = TempDir::new("browse-home");
         seed(data.path());
-        let child = support::home(&mut support::command(data.path()), home.path())
-            .envs(variables.iter().copied())
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .unwrap_or_else(|error| panic!("cannot start {}: {error}", support::BINARY));
-        let mut session = Session { child: Some(child), data, home, _guard: guard };
-        session.wait_ready();
-        session
+        let mut command = support::command(data.path());
+        let child = support::start(support::home(&mut command, home.path()).envs(variables.iter().copied()), data.path());
+        let variables = variables.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect();
+        Session { child: Some(child), variables, data, home, _seat: seat }
     }
 
     pub fn relaunch(&mut self) {
@@ -201,15 +194,10 @@ impl Session {
     pub fn relaunch_at(&mut self, words: &[&str]) {
         self.ok("app.quit", json!({}));
         assert!(self.exited(Duration::from_secs(20)), "app.quit did not end the process");
-        let child = support::home(&mut support::command(self.data.path()), self.home.path())
-            .args(words)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .unwrap_or_else(|error| panic!("cannot start {}: {error}", support::BINARY));
-        self.child = Some(child);
-        self.wait_ready();
+        let mut command = support::command(self.data.path());
+        let variables = self.variables.iter().map(|(name, value)| (name, value));
+        let command = support::home(&mut command, self.home.path()).args(words).envs(variables);
+        self.child = Some(support::start(command, self.data.path()));
     }
 
     pub fn launch_again(&self, words: &[&str]) {
@@ -227,19 +215,6 @@ impl Session {
 
     fn endpoint(&self) -> Option<EndpointInfo> {
         self.run_dir().live_endpoint().ok().flatten()
-    }
-
-    fn wait_ready(&mut self) {
-        let started = Instant::now();
-        while self.endpoint().is_none() {
-            if let Some(child) = self.child.as_mut()
-                && let Ok(Some(status)) = child.try_wait()
-            {
-                panic!("the browser exited before it was ready: {status}");
-            }
-            assert!(started.elapsed() < support::READY_WAIT, "the browser did not become ready");
-            std::thread::sleep(Duration::from_millis(100));
-        }
     }
 
     #[cfg(target_os = "linux")]
@@ -287,8 +262,11 @@ impl Session {
     fn call_as(&self, hello: &Value, id: &str, args: Value) -> Result<Value, Value> {
         let endpoint = self.endpoint().expect("the browser is running");
         let mut connection = Connection::open(&endpoint, hello).expect("connect to the browser");
-        let reply =
-            connection.request(RUN, json!({ "id": id, "args": args })).unwrap_or_else(|error| panic!("{id} failed to send: {error}"));
+        let reply = connection.request(RUN, json!({ "id": id, "args": args })).unwrap_or_else(|error| {
+            std::thread::sleep(Duration::from_secs(1));
+            let state = if orbweave_sys::process::alive(endpoint.pid) { "still runs" } else { "is gone" };
+            panic!("{id} failed to send: {error}; the browser {state}")
+        });
         match (reply.get("ok"), reply.get("error")) {
             (Some(ok), _) => Ok(ok.clone()),
             (None, Some(error)) => Err(error.clone()),
@@ -370,7 +348,7 @@ impl Session {
                 self.child = None;
                 return true;
             }
-            std::thread::sleep(Duration::from_millis(100));
+            std::thread::sleep(Duration::from_millis(25));
         }
         false
     }
@@ -393,7 +371,7 @@ pub fn eventually<T>(what: &str, mut probe: impl FnMut() -> Option<T>) -> T {
             return found;
         }
         assert!(started.elapsed() < WAIT, "timed out waiting for {what}");
-        std::thread::sleep(Duration::from_millis(200));
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 

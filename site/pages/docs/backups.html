@@ -12,7 +12,7 @@ status: building
 <tbody>
 <tr><td>Settings: shortcuts, search engines, boosts, agent access and the rest of <code>settings.json</code></td><td class="yes">Always</td><td>Includes your saved addresses and the list of saved logins (site and user name), never the passwords.</td></tr>
 <tr><td>Spaces and layout: names, icons, colors, favorites, pinned tabs, folders, open tabs</td><td class="yes">Always</td><td>Everything you see in the <a href="/docs/sidebar/">sidebar</a>.</td></tr>
-<tr><td>History</td><td class="yes">On</td><td>Kept in the bundle, but a restore does not put it back yet. Turn it off with <code>--exclude history</code>.</td></tr>
+<tr><td>History</td><td class="yes">On</td><td>A restore adds the visits that are missing and removes none. Turn it off with <code>--exclude history</code>.</td></tr>
 <tr><td>Cookies per Space, including HttpOnly and session cookies</td><td class="yes">On, always encrypted</td><td>Turn them off with <code>--exclude sessions</code>.</td></tr>
 <tr><td>Website data: localStorage, IndexedDB, service workers</td><td class="no">Not copied</td><td><code>--include site-data</code> is accepted, but the data is only listed as skipped.</td></tr>
 </tbody>

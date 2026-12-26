@@ -1,13 +1,15 @@
-use std::collections::HashMap;
-use std::fs::OpenOptions;
-use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+
+use crate::store::{Source, previous_path, set_aside, trouble};
 
 pub const HISTORY_FILE: &str = "history.jsonl";
 pub const VISIT_LIMIT: usize = 100_000;
 const DAY_MS: f64 = 86_400_000.0;
+const COPY_EVERY_MS: i64 = 86_400_000;
+const SAME_LOAD_MS: i64 = 2_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Visit {
@@ -40,6 +42,54 @@ pub struct Query<'a> {
 pub struct History {
     path: Option<PathBuf>,
     visits: Vec<Visit>,
+    unwritten: Vec<String>,
+    unsynced: bool,
+    copied_ms: i64,
+}
+
+fn push(visits: &mut Vec<Visit>, visit: Visit) -> bool {
+    match visits.last_mut() {
+        Some(last) if last.url == visit.url && last.space == visit.space && (visit.at_ms - last.at_ms).abs() < SAME_LOAD_MS => {
+            last.title = visit.title;
+            false
+        }
+        _ => {
+            visits.push(visit);
+            true
+        }
+    }
+}
+
+fn parse(bytes: &[u8]) -> (Vec<Visit>, bool) {
+    let mut visits = Vec::new();
+    let mut damaged = false;
+    for line in bytes.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
+        match serde_json::from_slice(line) {
+            Ok(visit) => {
+                push(&mut visits, visit);
+            }
+            Err(_) => damaged = true,
+        }
+    }
+    (visits, damaged)
+}
+
+fn size(path: &Path) -> Option<u64> {
+    std::fs::metadata(path).ok().map(|meta| meta.len())
+}
+
+fn modified_ms(path: &Path) -> i64 {
+    let since = std::fs::metadata(path).and_then(|meta| meta.modified()).ok().and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok());
+    since.and_then(|since| i64::try_from(since.as_millis()).ok()).unwrap_or(0)
+}
+
+fn body(visits: &[Visit]) -> std::io::Result<Vec<u8>> {
+    let mut body = Vec::new();
+    for visit in visits {
+        serde_json::to_writer(&mut body, visit).map_err(std::io::Error::other)?;
+        body.push(b'\n');
+    }
+    Ok(body)
 }
 
 pub fn recordable(url: &str) -> bool {
@@ -87,19 +137,41 @@ impl History {
         Self::default()
     }
 
-    pub fn open(path: PathBuf) -> Self {
-        let mut visits = Vec::new();
-        if let Ok(file) = std::fs::File::open(&path) {
-            for line in BufReader::new(file).lines().map_while(Result::ok) {
-                if let Ok(visit) = serde_json::from_str::<Visit>(&line) {
-                    visits.push(visit);
-                }
-            }
+    pub fn open(path: PathBuf) -> (Self, Option<String>) {
+        let _ = orbweave_sys::paths::mend_last_line(&path, |line| serde_json::from_slice::<Visit>(line).is_ok());
+        let previous = previous_path(&path);
+        let copied = size(&previous);
+        let read = std::fs::read(&path);
+        let (mut visits, broken) = read.as_deref().map(parse).unwrap_or_default();
+        let unreadable = read.as_ref().is_err_and(|error| error.kind() != std::io::ErrorKind::NotFound);
+        let shrunk = copied.is_some_and(|copied| copied > read.as_ref().map_or(0, |bytes| bytes.len() as u64));
+        let mut told = None;
+        if broken || unreadable || shrunk {
+            let kept = set_aside(&path, "corrupt");
+            let (mut older, _) = std::fs::read(&previous).as_deref().map(parse).unwrap_or_default();
+            let source = if older.is_empty() && visits.is_empty() { Source::Nothing } else { Source::LastGood };
+            let last_copied = older.last().map_or(i64::MIN, |visit| visit.at_ms);
+            let known: std::collections::HashSet<(String, i64)> = older.iter().map(|visit| (visit.url.clone(), visit.at_ms)).collect();
+            visits.retain(|visit| visit.at_ms > last_copied || !known.contains(&(visit.url.clone(), visit.at_ms)));
+            older.append(&mut visits);
+            older.sort_by_key(|visit| visit.at_ms);
+            visits = older;
+            told = Some(trouble("history", kept.as_deref(), source));
         }
-        if visits.len() > VISIT_LIMIT {
+        let full = visits.len() > VISIT_LIMIT;
+        if full {
             visits.drain(..visits.len() - VISIT_LIMIT);
         }
-        Self { path: Some(path), visits }
+        let mut history = Self { copied_ms: copied.map_or(0, |_| modified_ms(&previous)), path: Some(path), visits, ..Self::default() };
+        let written = match told {
+            Some(_) => history.write_all().and_then(|()| history.rewrite()),
+            None if full => history.rewrite(),
+            None => history.copy(orbweave_sys::now_ms()),
+        };
+        if let Err(error) = written {
+            eprintln!("orbweave: writing history failed: {error}");
+        }
+        (history, told)
     }
 
     pub fn len(&self) -> usize {
@@ -118,29 +190,47 @@ impl History {
         if !recordable(&visit.url) {
             return Ok(false);
         }
-        if let Some(last) = self.visits.last_mut()
-            && last.url == visit.url
-            && last.space == visit.space
-            && (visit.at_ms - last.at_ms).abs() < 2_000
-        {
-            last.title = visit.title;
-            return Ok(false);
-        }
         let line = serde_json::to_string(&visit).map_err(std::io::Error::other)?;
-        self.visits.push(visit);
+        let same_title = self.visits.last().is_some_and(|last| last.title == visit.title);
+        let at_ms = visit.at_ms;
+        let added = push(&mut self.visits, visit);
         if self.visits.len() > VISIT_LIMIT {
             self.visits.drain(..self.visits.len() - VISIT_LIMIT);
-            self.rewrite()?;
-            return Ok(true);
         }
-        if let Some(path) = &self.path {
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            let mut file = OpenOptions::new().create(true).append(true).open(path)?;
-            writeln!(file, "{line}")?;
+        if self.path.is_some() && (added || !same_title) {
+            self.unwritten.push(line);
+            self.write_lines()?;
+            let _ = self.copy(at_ms);
         }
-        Ok(true)
+        Ok(added)
+    }
+
+    fn write_lines(&mut self) -> std::io::Result<()> {
+        let Some(path) = self.path.as_deref().filter(|_| !self.unwritten.is_empty()) else {
+            return Ok(());
+        };
+        orbweave_sys::paths::append_line(path, &self.unwritten.join("\n"))?;
+        self.unwritten.clear();
+        self.unsynced = true;
+        Ok(())
+    }
+
+    pub fn flush(&mut self) -> std::io::Result<()> {
+        self.write_lines()?;
+        if let Some(path) = self.path.as_deref().filter(|_| self.unsynced) {
+            std::fs::OpenOptions::new().append(true).open(path)?.sync_data()?;
+            self.unsynced = false;
+        }
+        Ok(())
+    }
+
+    fn copy(&mut self, now_ms: i64) -> std::io::Result<()> {
+        let Some(path) = self.path.as_deref().filter(|_| !self.visits.is_empty() && now_ms - self.copied_ms >= COPY_EVERY_MS) else {
+            return Ok(());
+        };
+        orbweave_sys::paths::write_atomic(&previous_path(path), &std::fs::read(path)?)?;
+        self.copied_ms = now_ms;
+        Ok(())
     }
 
     pub fn search(&self, query: &Query<'_>, now_ms: i64) -> Vec<Hit> {
@@ -183,35 +273,60 @@ impl History {
     }
 
     pub fn clear(&mut self, spaces: Option<&[String]>, since_ms: Option<i64>, url: Option<&str>) -> std::io::Result<usize> {
-        let before = self.visits.len();
-        self.visits.retain(|visit| {
-            let in_space = spaces.is_none_or(|spaces| spaces.contains(&visit.space));
-            let in_range = since_ms.is_none_or(|since| visit.at_ms >= since);
-            let same_url = url.is_none_or(|url| visit.url == url);
-            !(in_space && in_range && same_url)
-        });
-        let removed = before - self.visits.len();
+        let forgotten = |visit: &Visit| {
+            spaces.is_none_or(|spaces| spaces.contains(&visit.space))
+                && since_ms.is_none_or(|since| visit.at_ms >= since)
+                && url.is_none_or(|url| visit.url == url)
+        };
+        let kept: Vec<Visit> = self.visits.iter().filter(|visit| !forgotten(visit)).cloned().collect();
+        let removed = self.visits.len() - kept.len();
         if removed > 0 {
-            self.rewrite()?;
+            let before = std::mem::replace(&mut self.visits, kept);
+            if let Err(error) = self.rewrite() {
+                self.visits = before;
+                return Err(error);
+            }
         }
         Ok(removed)
     }
 
-    fn rewrite(&self) -> std::io::Result<()> {
+    pub fn merge(&mut self, visits: impl IntoIterator<Item = Visit>) -> std::io::Result<usize> {
+        let mut known: HashSet<(String, String, i64)> =
+            self.visits.iter().map(|visit| (visit.url.clone(), visit.space.clone(), visit.at_ms)).collect();
+        let fresh: Vec<Visit> = visits
+            .into_iter()
+            .filter(|visit| recordable(&visit.url) && known.insert((visit.url.clone(), visit.space.clone(), visit.at_ms)))
+            .collect();
+        let added = fresh.len();
+        if added > 0 {
+            self.visits.extend(fresh);
+            self.visits.sort_by_key(|visit| visit.at_ms);
+            self.visits.drain(..self.visits.len().saturating_sub(VISIT_LIMIT));
+            self.rewrite()?;
+        }
+        Ok(added)
+    }
+
+    fn write_all(&self) -> std::io::Result<()> {
+        self.path.as_ref().map_or(Ok(()), |path| orbweave_sys::paths::write_atomic(path, &body(&self.visits)?))
+    }
+
+    fn rewrite(&mut self) -> std::io::Result<()> {
         let Some(path) = &self.path else {
             return Ok(());
         };
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
+        let body = body(&self.visits)?;
+        let previous = previous_path(path);
+        match std::fs::remove_file(&previous) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+            _ => {}
         }
-        let mut body = String::new();
-        for visit in &self.visits {
-            body.push_str(&serde_json::to_string(visit).map_err(std::io::Error::other)?);
-            body.push('\n');
-        }
-        let temporary = path.with_extension("jsonl.tmp");
-        std::fs::write(&temporary, body)?;
-        std::fs::rename(temporary, path)
+        orbweave_sys::paths::write_atomic(path, &body)?;
+        self.unwritten.clear();
+        self.unsynced = false;
+        self.copied_ms = 0;
+        let _ = self.copy(orbweave_sys::now_ms());
+        Ok(())
     }
 }
 
@@ -227,6 +342,19 @@ mod tests {
         let mut raw = [0u8; 6];
         orbweave_sys::random_bytes(&mut raw);
         std::env::temp_dir().join(format!("ow-history-{label}-{}", orbweave_sys::hash::hex(&raw))).join(HISTORY_FILE)
+    }
+
+    #[test]
+    fn merged_visits_are_added_once_and_kept_in_order() {
+        let path = temp_path("merge");
+        let mut history = History::open(path.clone()).0;
+        history.record(visit("https://b.test/", "B", "work", 20_000)).unwrap();
+        let saved = [visit("https://a.test/", "A", "work", 10_000), visit("https://b.test/", "B", "work", 20_000)];
+        assert_eq!(history.merge(saved.clone()).unwrap(), 1);
+        assert_eq!(history.merge(saved).unwrap(), 0);
+        assert_eq!(history.merge([visit("about:blank", "", "work", 1)]).unwrap(), 0);
+        let urls: Vec<String> = History::open(path).0.visits().iter().map(|visit| visit.url.clone()).collect();
+        assert_eq!(urls, ["https://a.test/", "https://b.test/"]);
     }
 
     #[test]
@@ -278,16 +406,153 @@ mod tests {
     #[test]
     fn visits_persist_and_clearing_rewrites_the_file() {
         let path = temp_path("persist");
-        let mut history = History::open(path.clone());
+        let mut history = History::open(path.clone()).0;
         history.record(visit("https://a.test/", "A", "s1", 10)).unwrap();
         history.record(visit("https://b.test/", "B", "s2", 20_000)).unwrap();
         history.record(visit("https://c.test/", "C", "s1", 40_000)).unwrap();
-        assert_eq!(History::open(path.clone()).len(), 3);
+        assert_eq!(History::open(path.clone()).0.len(), 3);
         let spaces = vec!["s1".to_string()];
         assert_eq!(history.clear(Some(&spaces), Some(30_000), None).unwrap(), 1);
         assert_eq!(history.clear(None, None, Some("https://b.test/")).unwrap(), 1);
-        let reloaded = History::open(path.clone());
+        let reloaded = History::open(path.clone()).0;
         assert_eq!(reloaded.visits().iter().map(|v| v.url.as_str()).collect::<Vec<_>>(), vec!["https://a.test/"]);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    fn urls(history: &History) -> Vec<&str> {
+        history.visits().iter().map(|visit| visit.url.as_str()).collect()
+    }
+
+    fn filled(label: &str, count: i64) -> PathBuf {
+        let path = temp_path(label);
+        let mut history = History::open(path.clone()).0;
+        for n in 0..count {
+            history.record(visit(&format!("https://a.test/{n}"), "A", "s1", n * 10_000)).unwrap();
+        }
+        history.flush().unwrap();
+        path
+    }
+
+    fn set_aside_files(path: &Path) -> usize {
+        let names = std::fs::read_dir(path.parent().unwrap()).unwrap().map(|entry| entry.unwrap().file_name());
+        names.filter(|name| name.to_string_lossy().contains("corrupt")).count()
+    }
+
+    #[test]
+    fn a_line_cut_short_by_a_dying_process_costs_nothing_else() {
+        let path = filled("torn", 2);
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes.extend_from_slice(b"{\"url\":\"https://a.te");
+        std::fs::write(&path, bytes).unwrap();
+        let (mut history, told) = History::open(path.clone());
+        assert_eq!(told, None);
+        history.record(visit("https://a.test/next", "A", "s1", 90_000)).unwrap();
+        drop(history);
+        assert_eq!(urls(&History::open(path.clone()).0), ["https://a.test/0", "https://a.test/1", "https://a.test/next"]);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn damaged_bytes_in_the_middle_lose_no_other_visit() {
+        let path = filled("middle", 3);
+        let mut lines: Vec<Vec<u8>> = std::fs::read(&path).unwrap().split(|byte| *byte == b'\n').map(<[u8]>::to_vec).collect();
+        lines[1] = vec![0xff, 0xfe, 0x00];
+        std::fs::write(&path, lines.join(&b'\n')).unwrap();
+        let _ = std::fs::remove_file(previous_path(&path));
+        let (history, told) = History::open(path.clone());
+        assert_eq!(urls(&history), ["https://a.test/0", "https://a.test/2"]);
+        assert!(told.is_some());
+        assert_eq!(set_aside_files(&path), 1);
+        assert_eq!(History::open(path.clone()).1, None);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn an_emptied_or_shortened_file_comes_back_from_the_last_good_copy() {
+        for keep in [0, 1] {
+            let path = filled("short", 3);
+            let _ = std::fs::remove_file(previous_path(&path));
+            assert_eq!(History::open(path.clone()).0.len(), 3);
+            let bytes = std::fs::read(&path).unwrap();
+            let end = bytes.iter().position(|byte| *byte == b'\n').unwrap() + 1;
+            std::fs::write(&path, &bytes[..end * keep]).unwrap();
+            let (history, told) = History::open(path.clone());
+            assert_eq!(urls(&history), ["https://a.test/0", "https://a.test/1", "https://a.test/2"]);
+            assert!(told.unwrap().contains("last good copy"));
+            let _ = std::fs::remove_dir_all(path.parent().unwrap());
+        }
+    }
+
+    #[test]
+    fn a_recovery_always_leaves_a_copy_on_disk() {
+        let path = temp_path("always");
+        let previous = previous_path(&path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let visits: Vec<Visit> = (0..20_000).map(|at| visit(&format!("https://a.test/{at}"), "A", "s1", at)).collect();
+        std::fs::write(&previous, body(&visits).unwrap()).unwrap();
+        std::fs::write(&path, b"").unwrap();
+        let done = std::sync::atomic::AtomicBool::new(false);
+        let gaps = std::thread::scope(|scope| {
+            let watching = scope.spawn(|| {
+                let mut gaps = 0;
+                while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                    let missing = |path: &std::path::Path| std::fs::metadata(path).map_or(true, |found| found.len() == 0);
+                    gaps += usize::from(missing(&previous) && missing(&path) && missing(&previous));
+                }
+                gaps
+            });
+            assert_eq!(History::open(path.clone()).0.len(), visits.len());
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
+            watching.join().unwrap()
+        });
+        assert_eq!(gaps, 0);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn cleared_history_does_not_come_back() {
+        let path = filled("cleared", 3);
+        let mut history = History::open(path.clone()).0;
+        assert_eq!(history.clear(None, None, None).unwrap(), 3);
+        drop(history);
+        let (history, told) = History::open(path.clone());
+        assert!(history.is_empty() && told.is_none());
+        assert!(!previous_path(&path).exists());
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn visits_that_could_not_be_written_are_written_later() {
+        let path = temp_path("later");
+        let folder = path.parent().unwrap().to_path_buf();
+        std::fs::write(&folder, b"in the way").unwrap();
+        let mut history = History::open(path.clone()).0;
+        assert!(history.record(visit("https://a.test/", "A", "s1", 10)).is_err());
+        assert!(history.flush().is_err());
+        std::fs::remove_file(&folder).unwrap();
+        history.flush().unwrap();
+        assert_eq!(urls(&History::open(path.clone()).0), ["https://a.test/"]);
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn the_last_title_of_a_page_is_written() {
+        let path = temp_path("title");
+        let mut history = History::open(path.clone()).0;
+        history.record(visit("https://a.test/", "", "s1", 1_000)).unwrap();
+        history.record(visit("https://a.test/", "Home", "s1", 1_500)).unwrap();
+        let reloaded = History::open(path.clone()).0;
+        assert_eq!((reloaded.len(), reloaded.visits()[0].title.as_str()), (1, "Home"));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn merging_visits_adds_only_the_missing_ones() {
+        let path = filled("merge", 2);
+        let mut history = History::open(path.clone()).0;
+        let others = vec![visit("https://a.test/0", "A", "s1", 0), visit("https://b.test/", "B", "s1", 5_000)];
+        assert_eq!(history.merge(others).unwrap(), 1);
+        assert_eq!(urls(&History::open(path.clone()).0), ["https://a.test/0", "https://b.test/", "https://a.test/1"]);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 }

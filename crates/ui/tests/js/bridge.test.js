@@ -63,4 +63,25 @@
     drainMicrotasks();
     eq(outcome, { error: { code: 'nope', message: 'denied' } });
   });
+
+  test('a patch changes only the path it names', () => {
+    const seen = [];
+    const off = bridge.on('state', (message) => seen.push(message.state));
+    bridge.receive({ type: 'state', state: { tabs: { a: { title: 'A' }, b: { title: 'B' } }, spaces: [{ today: [{ id: 'a' }, { id: 'b' }] }], dark: false } });
+    bridge.receive({
+      type: 'patch',
+      changes: [
+        { at: ['tabs', 'a', 'title'], value: 'New' },
+        { at: ['tabs', 'c'], value: { title: 'C' } },
+        { at: ['tabs', 'b'] },
+        { at: ['spaces', 0, 'today'], from: 0, cut: 1, put: [{ id: 'c' }, { id: 'd' }] },
+        { at: ['dark'], value: true },
+      ],
+    });
+    off();
+    const [before, after] = seen;
+    eq(before.tabs, { a: { title: 'A' }, b: { title: 'B' } });
+    eq(after, { tabs: { a: { title: 'New' }, c: { title: 'C' } }, spaces: [{ today: [{ id: 'c' }, { id: 'd' }, { id: 'b' }] }], dark: true });
+    ok(after.spaces[0].today[2] === before.spaces[0].today[1]);
+  });
 })();

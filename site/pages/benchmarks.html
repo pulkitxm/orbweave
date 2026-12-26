@@ -1,4 +1,5 @@
 title: Benchmarks
+search_title: Browser benchmarks: startup, memory, CPU · orbweave
 description: What the orbweave benchmark harness measures, how to run it on your own machine, which size limits fail the build, and where measured results will appear.
 ---
 <p>orbweave has a benchmark harness in its repository. It runs orbweave next to the other browsers on your machine and compares startup, opening tabs, page loads, CPU and memory. This page says what it measures, how to run it, and what is enforced today.</p>
@@ -13,9 +14,10 @@ description: What the orbweave benchmark harness measures, how to run it on your
 <tr><td><code>startup</code></td><td>From starting the browser to a loaded page and its first paint, warm by default and cold with <code>--cold</code></td></tr>
 <tr><td><code>tabs</code></td><td>From sending a link to a running browser to the loaded page</td></tr>
 <tr><td><code>load</code></td><td>Load and first contentful paint of ten local pages</td></tr>
-<tr><td><code>idle</code></td><td>CPU time while nobody touches the browser, and wakeups on macOS</td></tr>
+<tr><td><code>idle</code></td><td>CPU time while nobody touches the browser, and how often it wakes up</td></tr>
 <tr><td><code>memory</code></td><td>Memory of every process of the browser with a given number of open tabs</td></tr>
 <tr><td><code>sleep</code></td><td>Memory before and after hidden tabs go to <a href="/docs/tab-lifecycle/">sleep</a>, orbweave only</td></tr>
+<tr><td><code>crowd</code></td><td>Start, opening a tab and rest with 300 tabs and a long history, orbweave only</td></tr>
 <tr><td><code>agent</code></td><td>Time per command over the CLI and MCP, and five flows at once against one after another, orbweave only</td></tr>
 <tr><td><code>size</code></td><td>Size of the orbweave binary, plus the app bundles on macOS</td></tr>
 </tbody>

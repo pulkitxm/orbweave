@@ -37,9 +37,10 @@ fn passes(page: &str, parts: usize) {
         Router::new().get("/{*path}", |req: Request, ex: &mut Exchange<'_>| ex.respond(asset(req.param("path").unwrap_or_default())));
     let server = Server::bind("127.0.0.1:0", ServerConfig::default(), files).expect("the fixture server starts");
     let browser = Browser::launch();
+    browser.json(&["space", "create", "layout", "--ephemeral"]);
     let open = |part: usize| {
         let url = format!("http://{}/tests/layout/{page}.html?{part}/{parts}", server.local_addr());
-        browser.json(&["tab", "open", &url])["tab"].as_str().expect("a tab id").to_owned()
+        browser.json(&["tab", "open", &url, "--space", "layout"])["tab"].as_str().expect("a tab id").to_owned()
     };
     let tabs: Vec<String> = (0..parts).map(open).collect();
     let mut found = 0;
@@ -57,6 +58,11 @@ fn passes(page: &str, parts: usize) {
 #[test]
 fn every_surface_fits_at_every_size() {
     passes("scenes", 4);
+}
+
+#[test]
+fn every_page_fits_at_every_width_and_text_size() {
+    passes("pages", 1);
 }
 
 #[test]

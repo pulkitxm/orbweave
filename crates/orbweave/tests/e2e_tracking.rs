@@ -661,6 +661,95 @@ fn a_site_only_passed_through_forgets_the_person_within_the_hour() {
     assert_eq!(bounced(&session, &tab, "login.test", NEWS), known, "a site the person opened keeps its sign-in");
 }
 
+fn kept_sites(session: &Session) -> Value {
+    std::fs::read(session.data_file("kept-sites.json")).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+}
+
+fn listed_as_kept(session: &Session) -> Value {
+    eventually("the sites with kept data", || {
+        let kept = kept_sites(session);
+        (kept["unsure"] == json!([]) && kept["sites"] != json!({})).then_some(kept)
+    })
+}
+
+fn stays_signed_in(session: &Session, tab: &str, known: &Value) {
+    assert_eq!(bounced(session, tab, "login.test", NEWS), *known, "the redirect finds the sign-in");
+    std::thread::sleep(Duration::from_secs(4));
+    assert_eq!(bounced(session, tab, "login.test", SHOP), *known, "the redirect did not cost the sign-in");
+}
+
+fn signed_in(session: &Session) -> (String, Value) {
+    let tab = page_at(session, "https://login.test/page");
+    let known = bounced(session, &tab, "login.test", SHOP);
+    (tab, known)
+}
+
+#[test]
+fn cookies_last_across_a_restart_unless_they_end_with_the_session() {
+    let web = Web::start();
+    let mut session = web.launch();
+    let (tab, known) = signed_in(&session);
+    let cookies = json!([{ "name": "lasting", "value": "1", "url": SHOP, "expires": 4_000_000_000_u64 }, { "name": "passing", "value": "1", "url": SHOP }]);
+    session.ok("cookies.set", json!({ "cookies": cookies }));
+    session.relaunch();
+    assert_eq!(bounced(&session, &tab, "login.test", NEWS), known);
+    let left = session.ok("cookies.get", json!({ "url": SHOP }))["cookies"].to_string();
+    assert!(left.contains("lasting") && !left.contains("passing"), "{left}");
+}
+
+#[test]
+fn clearing_the_history_and_restarting_keeps_a_sign_in_by_redirect() {
+    for range in [json!({}), json!({ "since": "1h" }), json!({ "url": ["https://login.test/page"] })] {
+        let web = Web::start();
+        let mut session = web.launch();
+        let (tab, known) = signed_in(&session);
+        let tracked = bounced(&session, &tab, "tracker.test", SHOP);
+        session.ok("history.clear", range);
+        session.relaunch();
+        let kept = listed_as_kept(&session);
+        let space = session.ok("spaces.list", json!({}))["spaces"][0]["space"].clone();
+        assert_eq!(kept["sites"], json!({ space.as_str().expect("a Space"): ["login.test"] }));
+        stays_signed_in(&session, &tab, &known);
+        assert_ne!(bounced(&session, &tab, "tracker.test", NEWS), tracked, "a site only passed through is still forgotten");
+
+        session.ok("site.data.clear", json!({ "origin": "login.test" }));
+        assert_eq!(kept_sites(&session)["sites"], json!({}), "a cleared site leaves the list");
+    }
+}
+
+#[test]
+fn a_history_that_is_off_or_cleared_on_exit_keeps_a_sign_in_by_redirect() {
+    for (key, during, after) in [("privacy.record_history", false, true), ("privacy.clear_history_on_exit", true, false)] {
+        let web = Web::start();
+        let mut session = web.launch();
+        session.ok("settings.set", json!({ "key": key, "value": during }));
+        let (tab, known) = signed_in(&session);
+        session.relaunch();
+        assert_eq!(kept_sites(&session)["sites"], json!({}), "no site is listed while the history does not last");
+        session.ok("settings.set", json!({ "key": key, "value": after }));
+        listed_as_kept(&session);
+        stays_signed_in(&session, &tab, &known);
+        session.ok("data.clear", json!({ "types": ["cookies"] }));
+        eventually("the list to be empty", || (kept_sites(&session)["sites"] == json!({})).then_some(()));
+    }
+}
+
+#[test]
+fn a_private_space_leaves_no_list_of_its_sites() {
+    let web = Web::start();
+    let session = web.launch();
+    let space = session.ok("space.create", json!({ "name": "Private", "ephemeral": true }))["space"].clone();
+    let tab = session.ok("tab.open", json!({ "url": "https://login.test/page", "space": space, "background": false }))["tab"].clone();
+    let tab = tab.as_str().expect("a tab").to_owned();
+    bounced(&session, &tab, "login.test", SHOP);
+    session.ok("settings.set", json!({ "key": "privacy.record_history", "value": false }));
+    visit(&session, &tab, "https://login.test/page");
+    session.ok("history.clear", json!({}));
+    std::thread::sleep(Duration::from_secs(1));
+    let written = std::fs::read_to_string(session.data_file("kept-sites.json")).unwrap_or_default();
+    assert!(!written.contains("login.test") && !written.contains(space.as_str().expect("a Space")), "{written}");
+}
+
 #[test]
 fn decorated_links_and_cloaked_hosts_say_nothing_about_other_sites() {
     let web = Web::start();

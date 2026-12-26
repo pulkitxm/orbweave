@@ -1,8 +1,8 @@
 (function (root) {
   'use strict';
 
-  const { open, press, key } = root.LayoutFrame;
-  const { check, snapshot, shifts, shown, name } = root.LayoutMeasure;
+  const { POINTERS, open } = root.LayoutFrame;
+  const { check, snapshot, shifts } = root.LayoutMeasure;
 
   const LONG = 'A page title that keeps growing while the page is still loading and never fits in the sidebar';
   const ICON = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" fill="#4263eb"/></svg>');
@@ -52,18 +52,19 @@
 
   async function nothingMoves(problems) {
     let ran = 0;
-    for (const query of ['agents=2&update', 'agents=2&update&width=200', 'agents=2&update&text=200']) {
+    const looks = ['agents=2&update', 'agents=2&update&width=200', 'agents=2&update&text=200'];
+    for (const [query, kind] of POINTERS.flatMap((pointer) => looks.map((look) => [look, pointer]))) {
       for (const stage of Object.keys(STAGES)) {
-        const ui = await open(query, 1000, 900);
+        const ui = await open(query, 1000, 900, kind);
         await STAGES[stage](ui);
         await ui.advance();
         for (const change of Object.keys(CHANGES)) {
           const before = snapshot(ui.view);
           await CHANGES[change](ui);
-          shifts(before, snapshot(ui.view)).forEach((shift) => problems.push(query + ' ' + stage + ', ' + change + ': ' + shift));
+          shifts(before, snapshot(ui.view)).forEach((shift) => problems.push(query + ' ' + kind + ' ' + stage + ', ' + change + ': ' + shift));
           ran += 1;
         }
-        check(ui.view).forEach((problem) => problems.push(query + ' ' + stage + ' at the end: ' + problem));
+        check(ui.view).forEach((problem) => problems.push(query + ' ' + kind + ' ' + stage + ' at the end: ' + problem));
         ui.close();
       }
     }

@@ -166,12 +166,14 @@ fn pause(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
             if let Some(record) = ctx.browser.agents.record_mut(id) {
                 record.paused = true;
             }
+            halt_agents(ctx.browser, ctx.app, Some(id), &paused());
             ctx.browser.changed();
             responder.ok(json!({ "paused": [id] }));
         }
         None if ctx.browser.agents.paused_all && *ctx.caller == Caller::Human(Surface::Shortcut) => resume(ctx, args, responder),
         None => {
             ctx.browser.agents.paused_all = true;
+            halt_agents(ctx.browser, ctx.app, None, &paused());
             ctx.browser.changed();
             responder.ok(json!({ "paused": ["all"] }));
         }
@@ -275,6 +277,20 @@ pub fn agents_stop() -> Command {
     Command::new(spec, stop).with_text(|value| format!("stopped {}", joined(&value["stopped"])))
 }
 
+fn halt_agents(browser: &mut Browser, app: &mut App, agent: Option<&str>, reason: &CommandError) -> Vec<String> {
+    let ours = |owner: Option<&str>| owner.is_some_and(|owner| agent.is_none_or(|agent| owner == agent));
+    let tabs: Vec<String> =
+        browser.state.all_tabs().iter().filter(|(_, tab)| ours(tab.owner.as_deref())).map(|(_, tab)| tab.id.clone()).collect();
+    for tab in &tabs {
+        crate::commands::page::engine::halt(browser, app, tab, reason);
+    }
+    tabs
+}
+
+fn paused() -> CommandError {
+    CommandError::new(ErrorCode::PausedByUser, "the user paused this agent").with_hint("wait_resume")
+}
+
 pub fn stop_agents(browser: &mut Browser, app: &mut App, agent: Option<&str>) -> usize {
     let revoked = browser.agents.revoke_all(agent);
     browser.surfaces.approvals.forget_agent(agent);
@@ -289,14 +305,8 @@ pub fn stop_agents(browser: &mut Browser, app: &mut App, agent: Option<&str>) ->
         return_to_background(browser, app, &handoff.tab, None);
     }
     browser.events.cancel_agent(agent);
-    let tabs: Vec<String> = browser
-        .state
-        .all_tabs()
-        .iter()
-        .filter(|(_, tab)| tab.owner.is_some() && agent.is_none_or(|agent| tab.owner.as_deref() == Some(agent)))
-        .map(|(_, tab)| tab.id.clone())
-        .collect();
-    for tab in tabs {
+    let killed = CommandError::new(ErrorCode::KilledByUser, "the user stopped agents").with_hint("stop");
+    for tab in halt_agents(browser, app, agent, &killed) {
         if let Some(webview) = browser.tabs.webview(&tab) {
             app.stop(webview);
         }
@@ -354,12 +364,13 @@ fn show(ctx: &mut Ctx<'_>, _args: Value, responder: Responder) {
     if ctx.browser.windows.main().is_none() {
         crate::browser::windows::open_main(ctx.browser, ctx.app);
     }
-    if let Some(window) = ctx.browser.windows.main().map(|window| window.id) {
-        ctx.app.focus_window(window);
-    }
-    let ready: Vec<_> = ctx.browser.windows.list.iter().filter(|window| window.ready).map(|window| window.chrome).collect();
-    for chrome in ready {
-        ctx.app.post_to_chrome(chrome, &json!({ "type": "agents" }).to_string());
+    if let Some((window, chrome)) = ctx.browser.windows.main().map(|window| (window.id, window.chrome)) {
+        let quiet = ctx.caller.is_agent();
+        if !quiet {
+            ctx.app.focus_window(window);
+            ctx.app.focus_webview(chrome);
+        }
+        ctx.app.post_to_chrome(chrome, &json!({ "type": "agents", "quiet": quiet }).to_string());
     }
     ctx.browser.changed();
     responder.ok(json!({ "agents": ctx.browser.agents.records().count() }));
@@ -374,7 +385,11 @@ pub fn agents_take_over() -> Command {
         group: "agents",
         cli: &["agents", "take", "over"],
         positionals: &["tab"],
-        params: vec![Field::required("tab", "Agent tab such as t7", Shape::string())],
+        params: vec![Field::optional(
+            "tab",
+            "Agent tab such as t7; defaults to the one in view, else the tab of the agent seen last",
+            Shape::string(),
+        )],
         output: Shape::object(vec![
             Field::required("tab", "The tab", Shape::string()),
             Field::required("agent", "Agent that owns the tab", Shape::string()),
@@ -392,8 +407,25 @@ pub fn agents_take_over() -> Command {
     })
 }
 
+fn tab_to_take(browser: &Browser, caller: &Caller) -> Option<String> {
+    let owned = |tab: &String| browser.state.find_tab(tab).is_some_and(|(_, entry)| entry.owner.is_some());
+    crate::commands::browse::util::current_tab(browser, caller).filter(owned).or_else(|| {
+        browser
+            .agents
+            .records()
+            .filter_map(|record| {
+                let tab = browser.agents.get(&record.id)?.current_tab.clone().filter(owned)?;
+                Some((record.last_seen_ms, tab))
+            })
+            .max()
+            .map(|(_, tab)| tab)
+    })
+}
+
 fn take_over(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
-    let tab = text(&args, "tab").unwrap_or_default().to_owned();
+    let Some(tab) = text(&args, "tab").map(str::to_owned).or_else(|| tab_to_take(ctx.browser, ctx.caller)) else {
+        return responder.fail(CommandError::not_found("no agent has a tab open").with_hint("tabs_list --scope all"));
+    };
     let Some(owner) = ctx.browser.state.find_tab(&tab).map(|(_, entry)| entry.owner.clone()) else {
         return responder.fail(CommandError::not_found(format!("no tab {tab}")).with_hint("tabs_list"));
     };
@@ -408,6 +440,7 @@ fn take_over(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         return responder.ok(json!({ "tab": tab, "agent": owner, "taken_over": false }));
     }
     ctx.browser.agents.takeovers.insert(tab.clone(), owner.clone());
+    crate::commands::page::engine::halt(ctx.browser, ctx.app, &tab, &paused());
     let previous = show_to_user(ctx.browser, ctx.app, &tab);
     if let Some(previous) = previous {
         ctx.browser.surfaces.takeover_previous.insert(tab.clone(), previous);

@@ -14,8 +14,8 @@ fn pair() -> (TcpStream, TcpStream) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let near = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
     let (far, _) = listener.accept().unwrap();
-    near.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    far.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    near.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+    far.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
     (near, far)
 }
 

@@ -291,6 +291,7 @@ pub fn applied(ctx: &mut Ctx<'_>, settings: Settings) {
         crate::commands::browse::engines::boosts_replaced(ctx.browser, ctx.app, &old);
     }
     crate::commands::env::shields::apply_privacy(ctx.browser, ctx.app);
+    crate::commands::env::bounce::settle(ctx.browser, ctx.app);
     if forget_changed {
         crate::commands::env::forget::sites_changed(ctx.browser);
     }

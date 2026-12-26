@@ -1,4 +1,8 @@
-use orbweave_core::history::{Hit, Query};
+use std::cell::{Cell, OnceCell};
+use std::path::PathBuf;
+use std::thread::JoinHandle;
+
+use orbweave_core::history::{History, Hit, Query};
 use orbweave_registry::{Field, Permission, Shape};
 use serde_json::{Value, json};
 
@@ -6,6 +10,52 @@ use super::util::{int, readable_spaces, since_ms, spec, strings, text};
 use crate::browser::Browser;
 use crate::command::{Command, Ctx, Responder};
 use crate::error::{CommandError, ErrorCode};
+
+#[derive(Default)]
+pub struct Ledger {
+    history: OnceCell<History>,
+    loading: Cell<Option<(PathBuf, JoinHandle<Opened>)>>,
+    trouble: Cell<Option<String>>,
+}
+
+type Opened = (History, Option<String>);
+
+impl Ledger {
+    pub fn open(path: PathBuf) -> Self {
+        let file = path.clone();
+        match std::thread::Builder::new().name("history".into()).spawn(move || History::open(file)) {
+            Ok(loading) => Self { loading: Cell::new(Some((path, loading))), ..Self::default() },
+            Err(_) => {
+                let (history, trouble) = History::open(path);
+                Self { history: OnceCell::from(history), trouble: Cell::new(trouble), ..Self::default() }
+            }
+        }
+    }
+
+    pub fn get(&self) -> &History {
+        self.history.get_or_init(|| match self.loading.take() {
+            Some((path, loading)) => {
+                let (history, trouble) = loading.join().unwrap_or_else(|_| History::open(path));
+                self.trouble.set(trouble);
+                history
+            }
+            None => History::in_memory(),
+        })
+    }
+
+    pub fn get_mut(&mut self) -> &mut History {
+        self.get();
+        self.history.get_mut().expect("the history was just loaded")
+    }
+
+    pub fn take_trouble(&self) -> Option<String> {
+        self.trouble.take()
+    }
+
+    pub fn flush(&mut self) -> std::io::Result<()> {
+        self.history.get_mut().map_or(Ok(()), History::flush)
+    }
+}
 
 pub fn record(browser: &mut Browser, tab: &str) {
     if !browser.settings.privacy.record_history {
@@ -18,9 +68,7 @@ pub fn record(browser: &mut Browser, tab: &str) {
         return;
     }
     let (space, url, title) = (space.id.clone(), entry.url.clone(), entry.title.clone());
-    if let Some(history) = browser.browse.history.as_mut() {
-        let _ = history.record(orbweave_core::history::Visit { url, title, space, at_ms: orbweave_sys::now_ms() });
-    }
+    let _ = browser.browse.history.get_mut().record(orbweave_core::history::Visit { url, title, space, at_ms: orbweave_sys::now_ms() });
 }
 
 pub fn hit_json(hit: &Hit) -> Value {
@@ -28,10 +76,7 @@ pub fn hit_json(hit: &Hit) -> Value {
 }
 
 pub fn search_hits(browser: &Browser, text: &str, spaces: Vec<String>, since: Option<i64>, limit: usize) -> Vec<Hit> {
-    let Some(history) = browser.browse.history.as_ref() else {
-        return Vec::new();
-    };
-    history.search(&Query { text, spaces: Some(&spaces), since_ms: since, limit }, orbweave_sys::now_ms())
+    browser.browse.history.get().search(&Query { text, spaces: Some(&spaces), since_ms: since, limit }, orbweave_sys::now_ms())
 }
 
 pub fn commands() -> Vec<Command> {
@@ -203,15 +248,15 @@ fn run_clear(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         None => Vec::new(),
     };
     let urls = strings(&args, "url");
-    let Some(history) = ctx.browser.browse.history.as_mut() else {
-        return responder.fail(CommandError::new(ErrorCode::NotActionable, "history is not open yet"));
-    };
     let spaces = (!spaces.is_empty()).then_some(spaces);
+    crate::commands::env::bounce::before_history_clears(ctx.browser, spaces.as_deref());
+    let history = ctx.browser.browse.history.get_mut();
     let result = if urls.is_empty() {
         history.clear(spaces.as_deref(), since, None)
     } else {
         urls.iter().try_fold(0, |total, url| history.clear(spaces.as_deref(), since, Some(url)).map(|removed| total + removed))
     };
+    crate::commands::env::bounce::settle(ctx.browser, ctx.app);
     match result {
         Ok(removed) => {
             for space in spaces.unwrap_or_else(|| ctx.browser.state.spaces.iter().map(|space| space.id.clone()).collect()) {
@@ -221,5 +266,26 @@ fn run_clear(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
             responder.ok(json!({ "removed": removed }));
         }
         Err(error) => responder.fail(CommandError::new(ErrorCode::NotActionable, format!("cannot rewrite history: {error}"))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use orbweave_core::history::Visit;
+
+    use super::*;
+
+    #[test]
+    fn a_backup_merged_while_the_history_loads_joins_the_saved_visits() {
+        let dir = std::env::temp_dir().join(format!("ow-history-{}", orbweave_sys::random_u64()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("history.jsonl");
+        let visit = |at_ms: i64| Visit { url: format!("https://example.com/{at_ms}"), title: "Page".into(), space: "s_one".into(), at_ms };
+        History::open(path.clone()).0.merge((1..=2000).map(visit)).unwrap();
+        let mut ledger = Ledger::open(path.clone());
+        assert_eq!(ledger.get_mut().merge([visit(2000), visit(2001)]).unwrap(), 1);
+        assert_eq!(ledger.get().visits().len(), 2001);
+        assert_eq!(Ledger::open(path).get().visits().len(), 2001);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

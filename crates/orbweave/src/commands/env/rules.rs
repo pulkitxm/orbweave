@@ -55,6 +55,7 @@ pub enum Scope {
 pub struct BlockRule {
     pub id: String,
     pub scope: Scope,
+    pub agent: Option<String>,
     pub patterns: Vec<String>,
     pub types: Vec<String>,
     pub lists: Vec<String>,
@@ -62,6 +63,9 @@ pub struct BlockRule {
 
 impl BlockRule {
     pub fn applies(&self, tab: &str, space: &str, owner: Option<&str>) -> bool {
+        if self.agent.is_some() && self.agent.as_deref() != owner {
+            return false;
+        }
         match &self.scope {
             Scope::Tab(id) => id == tab,
             Scope::Space(id) => id == space,
@@ -165,6 +169,7 @@ mod tests {
         let rule = BlockRule {
             id: "b1".into(),
             scope: Scope::Tab("t1".into()),
+            agent: None,
             patterns: vec!["*.woff2".into()],
             types: vec!["font".into()],
             lists: vec!["media".into()],

@@ -1,29 +1,36 @@
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ffi::c_int;
 
+use super::accessible;
 use super::address::headless;
 use super::browse;
 use super::ffi::{
-    FALSE, GValue, Ptr, TRUE, connect, cstring, disconnect_data, g_object_ref, g_object_unref, g_value_init, g_value_set_boolean,
-    g_value_unset, gtk_accessible_update_state_value, gtk_widget_get_height, gtk_widget_get_width, gtk_widget_insert_after,
-    gtk_widget_queue_allocate, gtk_widget_set_can_focus, gtk_widget_set_can_target, gtk_widget_set_opacity, gtk_widget_set_size_request,
-    gtk_widget_set_visible, gtk_widget_unparent, gtk_window_destroy, gtk_window_is_active, gtk_window_new, gtk_window_present,
-    gtk_window_set_child, gtk_window_set_decorated, gtk_window_set_default_size, gtk_window_set_title,
+    FALSE, Ptr, TRUE, connect, cstring, disconnect_data, g_object_ref, g_object_unref, gtk_widget_get_height, gtk_widget_get_width,
+    gtk_widget_insert_after, gtk_widget_queue_allocate, gtk_widget_set_can_focus, gtk_widget_set_can_target, gtk_widget_set_opacity,
+    gtk_widget_set_size_request, gtk_widget_set_visible, gtk_widget_unparent, gtk_window_destroy, gtk_window_get_focus,
+    gtk_window_is_active, gtk_window_new, gtk_window_present, gtk_window_set_child, gtk_window_set_decorated, gtk_window_set_default_size,
+    gtk_window_set_title,
 };
+use super::identity;
 use super::layout::{self, pixels};
+use super::registry;
 use super::runtime;
-use crate::types::{Event, Rect, WindowId, WindowOptions};
+use crate::types::{Event, Rect, WebViewId, WindowId, WindowOptions};
 
 const DEFAULT_SIZE: (f64, f64) = (1280.0, 800.0);
 const STAGE_OPACITY: f64 = 1.0 / 255.0;
-const TYPE_BOOLEAN: usize = 5 << 2;
-const ACCESSIBLE_STATE_HIDDEN: c_int = 4;
 pub(crate) const HEADLESS_VARIABLE: &str = "ORBWEAVE_HEADLESS";
+
+thread_local! {
+    static PAGES: RefCell<HashMap<WindowId, WebViewId>> = RefCell::new(HashMap::new());
+}
 
 pub(crate) struct WindowParts {
     pub window: Ptr,
     pub content: Ptr,
     pub requested: (f64, f64),
-    pub shortcuts: Option<Ptr>,
+    pub shortcuts: Option<[Ptr; 2]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,9 +65,21 @@ unsafe extern "C" fn on_active_changed(window: Ptr, _spec: Ptr, data: Ptr) {
     runtime::emit(Event::WindowFocusChanged { window: window_id(data), focused });
 }
 
+unsafe extern "C" fn on_focus_moved(window: Ptr, _spec: Ptr, data: Ptr) {
+    let page = registry::id_for(unsafe { gtk_window_get_focus(window) }).filter(|view| !registry::is_chrome(*view));
+    if let Some(page) = page {
+        PAGES.with_borrow_mut(|pages| pages.insert(window_id(data), page));
+    }
+}
+
+pub(crate) fn last_page(id: WindowId) -> Option<WebViewId> {
+    PAGES.with_borrow(|pages| pages.get(&id).copied())
+}
+
 pub(crate) fn build_window(id: WindowId, options: &WindowOptions) -> WindowParts {
     let requested = options.frame.map_or(DEFAULT_SIZE, |frame| (frame.width, frame.height));
     let window = unsafe { gtk_window_new() };
+    identity::mark(window);
     let content = layout::container();
     let title = cstring(&options.title);
     unsafe {
@@ -73,6 +92,7 @@ pub(crate) fn build_window(id: WindowId, options: &WindowOptions) -> WindowParts
     let data = window_data(id);
     connect(window, c"close-request", on_close_request as Ptr, data);
     connect(window, c"notify::is-active", on_active_changed as Ptr, data);
+    connect(window, c"notify::focus-widget", on_focus_moved as Ptr, data);
     unsafe { gtk_window_present(window) };
     WindowParts { window, content, requested, shortcuts: None }
 }
@@ -86,6 +106,7 @@ impl WindowParts {
     pub(crate) fn destroy(self, id: WindowId) {
         disconnect_data(self.window, window_data(id));
         layout::unwatch(self.content);
+        PAGES.with_borrow_mut(|pages| pages.remove(&id));
         browse::dismiss_window(self.window);
         unsafe { gtk_window_destroy(self.window) };
     }
@@ -100,20 +121,17 @@ unsafe extern "C" fn on_host_close_request(_window: Ptr, _data: Ptr) -> c_int {
 }
 
 fn hide_stage(content: Ptr) {
-    let mut hidden = GValue::zeroed();
     unsafe {
         gtk_widget_set_can_target(content, FALSE);
         gtk_widget_set_can_focus(content, FALSE);
         gtk_widget_set_opacity(content, STAGE_OPACITY);
-        g_value_init(&mut hidden, TYPE_BOOLEAN);
-        g_value_set_boolean(&mut hidden, TRUE);
-        gtk_accessible_update_state_value(content, 1, &ACCESSIBLE_STATE_HIDDEN, &hidden);
-        g_value_unset(&mut hidden);
     }
+    accessible::hide(content);
 }
 
 pub(crate) fn build_host(width: f64, height: f64) -> HostParts {
     let window = unsafe { gtk_window_new() };
+    identity::mark(window);
     let content = layout::container();
     let title = cstring("orbweave background host");
     unsafe {

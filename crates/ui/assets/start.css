@@ -104,9 +104,3 @@ h2 {
     background: var(--control-hover);
   }
 }
-
-@media (pointer: coarse) {
-  .tile {
-    min-height: 44px;
-  }
-}

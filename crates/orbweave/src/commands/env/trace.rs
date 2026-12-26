@@ -62,8 +62,10 @@ thread_local! {
     static DELAYED: RefCell<Vec<(u64, Responder, Outcome)>> = const { RefCell::new(Vec::new()) };
 }
 
+const PERSON: &str = "\0person";
+
 pub fn caller_key(caller: &Caller) -> String {
-    caller.agent_id().map_or_else(|| "user".to_owned(), str::to_owned)
+    caller.agent_id().map_or_else(|| PERSON.to_owned(), str::to_owned)
 }
 
 const SECRET_WORDS: &[&str] = &[
@@ -416,11 +418,19 @@ fn finish(browser: &mut Browser, key: String, output: std::path::PathBuf, respon
     let Some(trace) = browser.env.trace.active.remove(&key) else {
         return responder.fail(CommandError::not_found("no trace is running"));
     };
+    let owner = (key != PERSON).then(|| key.clone());
     let network: Vec<Value> = if trace.network {
         trace
             .tabs
             .iter()
-            .flat_map(|tab| browser.env.netlog.query(&Filter { tab: Some(tab.clone()), since: Some(trace.net_since), ..Filter::default() }))
+            .flat_map(|tab| {
+                browser.env.netlog.query(&Filter {
+                    tab: Some(tab.clone()),
+                    owner: owner.clone(),
+                    since: Some(trace.net_since),
+                    ..Filter::default()
+                })
+            })
             .map(netlog::summary)
             .collect()
     } else {

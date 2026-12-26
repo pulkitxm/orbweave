@@ -184,7 +184,7 @@
   }
 
   function settle(message, neighbour) {
-    setText(view.status, message);
+    Format.tell(view.status, message);
     render();
     if (doc.activeElement === doc.body || doc.activeElement.hidden) {
       const cells = view.rows.get(neighbour);
@@ -194,7 +194,7 @@
   }
 
   function failed(error) {
-    setText(view.status, (error && error.message) || 'That did not work');
+    Format.tell(view.status, (error && error.message) || 'That did not work');
   }
 
   function rowNode(id) {

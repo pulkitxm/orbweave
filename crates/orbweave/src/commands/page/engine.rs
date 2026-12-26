@@ -5,12 +5,15 @@ use orbweave_platform::{App, World};
 use serde_json::{Value, json};
 
 use super::common::{Then, deadline, remaining};
+use super::secrecy::SHORTEST_KEPT;
 use crate::browser::Browser;
-use crate::commands::env::dangerous::{refusal, script_refusal};
+use crate::commands::env::dangerous::{built_in_refusal, refusal, script_refusal};
 use crate::error::{CommandError, ErrorCode, Failure};
 
 const READY_WAIT: u64 = 10_000;
 const RETRY: Duration = Duration::from_millis(100);
+const HALT_LASTS: Duration = Duration::from_secs(3);
+const HALT_JS: &str = "if (typeof __orbweave !== \"undefined\") __orbweave.halt(); return null;";
 
 pub struct PendingCall {
     pub tab: String,
@@ -40,6 +43,7 @@ pub fn failure(error: EngineError) -> Failure {
         EngineCode::Unsupported => command(ErrorCode::UnsupportedOnPlatform, "capabilities"),
         EngineCode::InvalidArgs | EngineCode::EvalError => Failure::Usage(message),
         EngineCode::Other(code) => match code.as_str() {
+            "moved" => command(ErrorCode::NotActionable, "the same call again"),
             "ambiguous" => command(ErrorCode::Ambiguous, "one of these refs, or add within \"text nearby\""),
             other => match ErrorCode::parse(other) {
                 Some(code) => command(code, "snapshot"),
@@ -50,11 +54,23 @@ pub fn failure(error: EngineError) -> Failure {
     }
 }
 
+fn hide_cut_short(text: &mut String, secret: &str, label: &str) {
+    let mut ends: Vec<usize> = text.match_indices('\u{2026}').map(|(at, _)| at).collect();
+    ends.push(text.len());
+    for end in ends.into_iter().rev() {
+        let starts = secret.char_indices().map(|(at, _)| at).filter(|at| *at >= SHORTEST_KEPT).rev();
+        if let Some(start) = starts.map(|at| &secret[..at]).find(|start| text[..end].ends_with(start)) {
+            text.replace_range(end - start.len()..end, label);
+        }
+    }
+}
+
 pub fn redact_text(text: &mut String, secrets: &[(String, String)]) {
     for (secret, label) in secrets {
         if secret.len() >= 3 && text.contains(secret.as_str()) {
             *text = text.replace(secret.as_str(), label);
         }
+        hide_cut_short(text, secret, label);
     }
 }
 
@@ -91,7 +107,14 @@ pub fn redact_failure(failure: &mut Failure, secrets: &[(String, String)]) {
 }
 
 pub fn call(browser: &mut Browser, app: &mut App, tab: &str, op: &str, args: Value, done: Then<Value>) {
-    let body = orbweave_engine::op_body(op, &args);
+    call_on(browser, app, tab, None, op, args, done);
+}
+
+pub fn call_on(browser: &mut Browser, app: &mut App, tab: &str, site: Option<&str>, op: &str, args: Value, done: Then<Value>) {
+    if let Some(error) = built_in_refusal(browser, tab) {
+        return done(browser, app, Err(Failure::Command(error)));
+    }
+    let body = super::scripts::guard(site) + &orbweave_engine::op_body(op, &args);
     run_body(browser, app, tab, World::Agent, body, deadline(READY_WAIT), done);
 }
 
@@ -100,7 +123,8 @@ pub fn call_eval(browser: &mut Browser, app: &mut App, tab: &str, world: World, 
 }
 
 fn run_body(browser: &mut Browser, app: &mut App, tab: &str, world: World, body: String, until: Instant, done: Then<Value>) {
-    if let Some(error) = super::dialog_blocks(browser, tab).or_else(|| script_refusal(browser, tab)) {
+    let halted = browser.page.halted.get(tab).filter(|(since, _)| since.elapsed() < HALT_LASTS).map(|(_, error)| error.clone());
+    if let Some(error) = halted.or_else(|| super::dialog_blocks(browser, tab)).or_else(|| script_refusal(browser, tab)) {
         return done(browser, app, Err(Failure::Command(error)));
     }
     let Some(webview) = browser.tabs.webview(tab) else {
@@ -120,12 +144,12 @@ fn run_body(browser: &mut Browser, app: &mut App, tab: &str, world: World, body:
                 let Some(pending) = browser.page.calls.remove(&id) else {
                     return;
                 };
-                if let Some((refs, snapshots)) = reply.as_deref().ok().and_then(orbweave_engine::mark_of)
+                let (mark, parsed) = read_reply(world, reply);
+                if let Some((refs, snapshots)) = mark
                     && let Some(state) = browser.page.tabs.get_mut(&tab)
                 {
                     state.mark = (state.mark.0.max(refs), state.mark.1.max(snapshots));
                 }
-                let parsed = reply.map_err(EngineError::bridge).and_then(|raw| orbweave_engine::parse_value(&raw));
                 match parsed {
                     Err(error) if retryable(&error) && remaining(until) > 0 && browser.tabs.webview(&tab).is_some() => {
                         let done = pending.done;
@@ -141,11 +165,16 @@ fn run_body(browser: &mut Browser, app: &mut App, tab: &str, world: World, body:
                         );
                     }
                     Err(error) => {
+                        let maybe_crashed = error.code == EngineCode::Bridge;
                         let mut failure = failure(error);
                         if let Some(state) = browser.page.tabs.get(&tab) {
                             redact_failure(&mut failure, &state.secrets);
                         }
-                        (pending.done)(browser, app, Err(failure))
+                        if !maybe_crashed {
+                            return (pending.done)(browser, app, Err(failure));
+                        }
+                        browser.page.calls.insert(id, pending);
+                        browser.timers.after(RETRY, Box::new(move |browser, app| release(browser, app, id, Err(failure))));
                     }
                     Ok(mut value) => {
                         if let Some(state) = browser.page.tabs.get(&tab) {
@@ -159,6 +188,18 @@ fn run_body(browser: &mut Browser, app: &mut App, tab: &str, world: World, body:
     );
 }
 
+fn read_reply(world: World, reply: Result<String, String>) -> (Option<(u64, u64)>, Result<Value, EngineError>) {
+    let raw = match reply {
+        Ok(raw) => raw,
+        Err(error) => return (None, Err(EngineError::bridge(error))),
+    };
+    let value = orbweave_engine::parse_value(&raw);
+    match world {
+        World::Agent => (orbweave_engine::mark_of(&raw), value),
+        World::Page => (None, value.map_err(|error| EngineError::new(EngineCode::EvalError, error.message))),
+    }
+}
+
 fn retryable(error: &EngineError) -> bool {
     error.code == EngineCode::NotReady
         || (error.code == EngineCode::Bridge && (error.message.contains("unsupported type") || error.message.contains("JavaScript")))
@@ -168,6 +209,7 @@ pub fn hold(browser: &mut Browser, tab: &str, done: Then<Value>) -> u64 {
     browser.page.next_call += 1;
     let id = browser.page.next_call;
     browser.page.calls.insert(id, PendingCall { tab: tab.to_owned(), done });
+    super::stopped::watch(browser, tab);
     id
 }
 
@@ -183,6 +225,14 @@ pub fn fail_calls(browser: &mut Browser, app: &mut App, tab: &str, error: &Comma
         if let Some(call) = browser.page.calls.remove(&id) {
             (call.done)(browser, app, Err(Failure::Command(error.clone())));
         }
+    }
+}
+
+pub fn halt(browser: &mut Browser, app: &mut App, tab: &str, error: &CommandError) {
+    browser.page.halted.insert(tab.to_owned(), (Instant::now(), error.clone()));
+    fail_calls(browser, app, tab, error);
+    if let Some(webview) = browser.tabs.webview(tab) {
+        app.eval(webview, World::Agent, HALT_JS, Box::new(|_, _| {}));
     }
 }
 
@@ -250,6 +300,34 @@ mod tests {
         assert_eq!(code(EngineCode::Timeout, "waited"), Some(ErrorCode::Timeout));
         assert!(matches!(failure(EngineError::new(EngineCode::InvalidArgs, "bad")), Failure::Usage(_)));
         assert!(matches!(failure(EngineError::new(EngineCode::Internal, "boom")), Failure::Internal(_)));
+    }
+
+    #[test]
+    fn the_start_of_a_secret_that_was_cut_short_is_hidden_too() {
+        let secrets = [("tok-abcdefghij-klmnopqrst".to_owned(), "vault:acme/token".to_owned())];
+        let hidden = |text: &str| {
+            let mut text = text.to_owned();
+            redact_text(&mut text, &secrets);
+            text
+        };
+        assert_eq!(hidden("textbox \"Token\" =\"tok-abcdefghij\u{2026}\" [e4]"), "textbox \"Token\" =\"vault:acme/token\u{2026}\" [e4]");
+        assert_eq!(hidden("<p>tok-abcdefghij-k"), "<p>vault:acme/token");
+        assert_eq!(hidden("a token\u{2026} and tok"), "a token\u{2026} and tok");
+    }
+
+    #[test]
+    fn a_reply_of_the_page_world_only_carries_a_value() {
+        let read = |world, raw: &str| read_reply(world, Ok(raw.to_owned()));
+        let marked = r#"{"ok":true,"value":{"value":1},"mark":[900719925474,7]}"#;
+        assert_eq!(read(World::Agent, marked).0, Some((900_719_925_474, 7)));
+        let (mark, value) = read(World::Page, marked);
+        assert_eq!((mark, value.unwrap()), (None, json!({ "value": 1 })));
+        for code in ["not_ready", "bridge", "captcha"] {
+            let forged = format!(r#"{{"ok":false,"error":{{"code":"{code}","message":"JavaScript"}}}}"#);
+            let error = read(World::Page, &forged).1.unwrap_err();
+            assert!(!retryable(&error) && matches!(failure(error), Failure::Usage(_)), "{code}");
+        }
+        assert!(retryable(&read(World::Agent, r#"{"ok":false,"error":{"code":"not_ready","message":""}}"#).1.unwrap_err()));
     }
 
     #[test]

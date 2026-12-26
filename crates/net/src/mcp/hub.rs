@@ -5,6 +5,8 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use serde_json::{Map, Value, json};
 
 use super::META_SUBSCRIPTION_ID;
+use crate::cancel::{CancelFlag, CancelHook};
+use crate::http::ShutdownSignal;
 use crate::jsonrpc::{Error, Id};
 use crate::sync::lock;
 
@@ -15,6 +17,7 @@ pub(crate) enum Change {
     PromptsListChanged,
     ResourceUpdated(String),
     Shutdown,
+    Stopped,
 }
 
 #[derive(Default)]
@@ -26,7 +29,25 @@ pub(crate) struct Hub {
 pub(crate) struct Subscription<'a> {
     hub: &'a Hub,
     id: u64,
+    sender: Sender<Change>,
     pub receiver: Receiver<Change>,
+}
+
+impl Subscription<'_> {
+    fn stopper(&self) -> impl FnOnce() + Send + use<> {
+        let sender = self.sender.clone();
+        move || {
+            let _ = sender.send(Change::Stopped);
+        }
+    }
+
+    pub fn stop_on(&self, cancel: &CancelFlag) -> CancelHook {
+        cancel.on_cancel(self.stopper())
+    }
+
+    pub fn stop_when(&self, shutdown: &ShutdownSignal) -> CancelHook {
+        shutdown.on_set(self.stopper())
+    }
 }
 
 impl Drop for Subscription<'_> {
@@ -39,8 +60,8 @@ impl Hub {
     pub fn subscribe(&self) -> Subscription<'_> {
         let id = self.next.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = channel();
-        lock(&self.subscribers).push((id, tx));
-        Subscription { hub: self, id, receiver: rx }
+        lock(&self.subscribers).push((id, tx.clone()));
+        Subscription { hub: self, id, sender: tx, receiver: rx }
     }
 
     pub fn publish(&self, change: Change) {
@@ -193,6 +214,18 @@ mod tests {
                 "params": { "_meta": { META_SUBSCRIPTION_ID: "listen-1" }, "notifications": { "toolsListChanged": true } }
             })
         );
+    }
+
+    #[test]
+    fn a_cancelled_subscription_is_told_to_stop() {
+        let hub = Hub::default();
+        let subscription = hub.subscribe();
+        let cancel = CancelFlag::new();
+        let hook = subscription.stop_on(&cancel);
+        cancel.cancel();
+        assert_eq!(subscription.receiver.recv().unwrap(), Change::Stopped);
+        drop(hook);
+        assert!(subscription.receiver.try_recv().is_err());
     }
 
     #[test]

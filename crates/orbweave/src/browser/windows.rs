@@ -1,8 +1,9 @@
-use orbweave_core::{Node, Section, SplitLayout};
+use orbweave_core::{Node, SavedWindow, Section, SplitLayout};
 use orbweave_platform::{App, Content, Corners, Parent, Rect, Store, WebViewId, WebViewOptions, WindowId, WindowOptions};
 use serde_json::{Map, Value, json};
 
 use super::Browser;
+use super::patch;
 use super::tabs::{OpenTab, page_url};
 use crate::command::{Caller, Responder, Surface};
 use crate::commands::browse;
@@ -42,6 +43,7 @@ pub struct ChromeWindow {
     pub content: Rect,
     pub overlay: bool,
     pub ready: bool,
+    pub revived: bool,
     pub active_tab: Option<String>,
     pub peek: Option<String>,
     pub peek_frame: Option<Rect>,
@@ -57,7 +59,48 @@ pub struct Windows {
     pub list: Vec<ChromeWindow>,
     pub focused: Option<WindowId>,
     pub pages: Vec<WebViewId>,
+    restored: bool,
     dirty: bool,
+    sent: Sent,
+}
+
+#[derive(Debug, Default)]
+struct Sent {
+    state: Value,
+    views: Vec<(WebViewId, Value)>,
+}
+
+impl Sent {
+    fn messages(&mut self, state: Value, views: Vec<(WebViewId, Value)>) -> Vec<(WebViewId, String)> {
+        let shared = patch::between(&self.state, &state);
+        let mut messages = Vec::new();
+        for (view, own) in &views {
+            let message = match self.views.iter().find(|(known, _)| known == view) {
+                Some((_, before)) => {
+                    let mut changes = shared.clone();
+                    changes.extend(patch::between(before, own));
+                    if changes.is_empty() {
+                        continue;
+                    }
+                    json!({ "type": "patch", "changes": changes })
+                }
+                None => {
+                    let mut whole = state.clone();
+                    if let (Some(whole), Some(own)) = (whole.as_object_mut(), own.as_object()) {
+                        whole.extend(own.clone());
+                    }
+                    json!({ "type": "state", "state": whole })
+                }
+            };
+            messages.push((*view, message.to_string()));
+        }
+        *self = Self { state, views };
+        messages
+    }
+
+    fn forget(&mut self, view: WebViewId) {
+        self.views.retain(|(known, _)| *known != view);
+    }
 }
 
 impl Windows {
@@ -81,7 +124,7 @@ impl Windows {
         self.list.iter_mut().find(|window| window.id == id)
     }
 
-    fn by_chrome_mut(&mut self, webview: WebViewId) -> Option<&mut ChromeWindow> {
+    pub fn by_chrome_mut(&mut self, webview: WebViewId) -> Option<&mut ChromeWindow> {
         self.list.iter_mut().find(|window| window.chrome == webview)
     }
 
@@ -181,6 +224,7 @@ fn add_window(browser: &mut Browser, app: &mut App, kind: WindowKind) -> WindowI
         content,
         overlay: false,
         ready: false,
+        revived: false,
         active_tab: None,
         peek: None,
         peek_frame: None,
@@ -195,7 +239,24 @@ fn add_window(browser: &mut Browser, app: &mut App, kind: WindowKind) -> WindowI
 }
 
 pub fn open_main(browser: &mut Browser, app: &mut App) -> WindowId {
-    add_window(browser, app, WindowKind::Main)
+    let main = add_window(browser, app, WindowKind::Main);
+    if !std::mem::replace(&mut browser.windows.restored, true) && browser.settings.general.restore_session {
+        for tab in browser.state.other_windows() {
+            let window = add_window(browser, app, WindowKind::Main);
+            if let Some(entry) = browser.windows.by_id_mut(window) {
+                entry.active_tab = Some(tab);
+            }
+            present(browser, app, window);
+        }
+    }
+    main
+}
+
+pub fn remember(browser: &mut Browser) {
+    if browser.windows.restored {
+        let main = browser.windows.list.iter().filter(|window| window.kind == WindowKind::Main);
+        browser.state.windows = main.map(|window| SavedWindow { active_tab: window.active_tab.clone() }).collect();
+    }
 }
 
 pub fn open_window(browser: &mut Browser, app: &mut App, urls: Vec<String>) -> WindowId {
@@ -412,6 +473,23 @@ pub fn close(browser: &mut Browser, app: &mut App, window: WindowId) {
     }
     app.close_window(entry.id);
     browser.changed();
+    if let Some(main) = browser.windows.main().map(|window| window.id) {
+        follow(browser, main);
+    }
+}
+
+pub fn follow(browser: &mut Browser, window: WindowId) {
+    let shown = browser.windows.by_id(window).filter(|entry| entry.kind == WindowKind::Main).and_then(|entry| entry.active_tab.clone());
+    let Some(tab) = shown.filter(|tab| browser.state.find_tab(tab).is_some()) else {
+        return;
+    };
+    let space = browser.state.active();
+    if space.active_tab.as_ref() == Some(&tab) {
+        return;
+    }
+    browser.page.human_tab = Some(tab.clone());
+    activate(browser, &tab);
+    browser.changed();
 }
 
 const MAX_SLIDE_MS: u64 = 600;
@@ -453,6 +531,7 @@ pub fn on_chrome_message(browser: &mut Browser, app: &mut App, chrome: WebViewId
             }
             let commands = json!({ "type": "commands", "commands": browse::palette::commands_json(browser) }).to_string();
             app.post_to_chrome(chrome, &commands);
+            browser.windows.sent.forget(chrome);
             browser.windows.mark_dirty();
         }
         Some("layout") => apply_layout(browser, app, chrome, &message),
@@ -461,6 +540,8 @@ pub fn on_chrome_message(browser: &mut Browser, app: &mut App, chrome: WebViewId
                 app.start_window_drag(window);
             }
         }
+        Some("focus") => focus_part(browser, app, chrome, message.get("target").and_then(Value::as_str).unwrap_or_default()),
+        Some("stopped") => crate::commands::page::stopped::on_choice(browser, app, chrome, &message),
         Some("warning") => crate::commands::env::dangerous::on_choice(browser, app, chrome, &message),
         Some("invoke") => {
             let window = browser.windows.list.iter().find(|window| window.chrome == chrome).map(|window| window.id).or(page_window);
@@ -470,6 +551,25 @@ pub fn on_chrome_message(browser: &mut Browser, app: &mut App, chrome: WebViewId
         }
         _ => {}
     }
+}
+
+fn focus_part(browser: &Browser, app: &mut App, chrome: WebViewId, target: &str) {
+    let Some(window) = browser.windows.list.iter().find(|window| window.chrome == chrome) else {
+        return;
+    };
+    let peek = window.peek.as_deref().filter(|_| !window.peek_pip);
+    let before = || {
+        let last = app.last_page(window.id)?;
+        window.shown.iter().map(String::as_str).find(|tab| browser.tabs.webview(tab) == Some(last))
+    };
+    let tab = match target {
+        "page" => peek.or_else(before).or(window.active_tab.as_deref()),
+        "tab_unless_held" if app.has_keyboard(chrome) => return,
+        "tab" | "tab_unless_held" => peek.or(window.active_tab.as_deref()),
+        _ => None,
+    };
+    let webview = tab.and_then(|tab| browser.tabs.webview(tab)).unwrap_or(chrome);
+    app.focus_webview(webview);
 }
 
 fn owned_by_agent(browser: &Browser, webview: WebViewId) -> bool {
@@ -527,6 +627,7 @@ fn tab_entries(browser: &Browser) -> Value {
                 "url": tab.url,
                 "favicon": tab.favicon,
                 "loading": live.is_some_and(|l| l.loading),
+                "failed": live.is_some_and(|l| l.failed) || super::tabs::stands_in(browser, &tab.id),
                 "progress": live.map_or(0.0, |l| l.progress),
                 "audible": live.is_some_and(|l| l.audible),
                 "muted": tab.muted,
@@ -584,21 +685,23 @@ pub fn state_json(browser: &Browser) -> Value {
         "prompts": crate::commands::surfaces::chrome_prompts(browser),
         "downloads": browse::downloads::json(browser),
         "find": browse::find::json(browser),
+        "reopens": browser.state.closed.last().map(|closed| &closed.tab.id),
         "archive": browse::lifecycle::archive_json(browser, 50),
         "update": crate::commands::data::update::chrome_state(browser),
         "sync": crate::commands::data::sync::status(browser),
     })
 }
 
-fn window_json(window: &ChromeWindow, focused: Option<WindowId>) -> Value {
+fn window_json(browser: &Browser, window: &ChromeWindow) -> Value {
     json!({
         "id": window.id.0,
         "kind": window.kind.as_str(),
         "active_tab": window.active_tab,
+        "page": window.active_tab.as_deref().and_then(|tab| browser.tabs.webview(tab)).map(|webview| webview.0),
         "shown": window.shown,
         "peek": window.peek,
         "peek_mode": if window.peek_pip { "pip" } else { "panel" },
-        "focused": focused == Some(window.id),
+        "focused": browser.windows.focused == Some(window.id),
         "fullscreen": window.fullscreen,
     })
 }
@@ -612,6 +715,18 @@ pub fn post_all(browser: &Browser, app: &mut App, message: &Value) {
     }
 }
 
+fn tell_troubles(browser: &mut Browser, app: &mut App) {
+    if let Some(trouble) = browser.browse.history.take_trouble() {
+        browser.persist.report(trouble);
+    }
+    let current = browser.windows.current().filter(|window| window.ready).map(|window| window.chrome);
+    if let Some(chrome) = current
+        && let Some(message) = browser.persist.take_troubles()
+    {
+        app.post_to_chrome(chrome, &json!({ "type": "toast", "message": message, "level": "error" }).to_string());
+    }
+}
+
 pub fn flush(browser: &mut Browser, app: &mut App) {
     if !browser.windows.dirty {
         return;
@@ -621,24 +736,19 @@ pub fn flush(browser: &mut Browser, app: &mut App) {
     if pages.is_empty() && !browser.windows.list.iter().any(|window| window.ready) {
         return;
     }
-    let mut state = state_json(browser);
-    let windows: Vec<(WebViewId, Value)> = browser
+    let state = state_json(browser);
+    let mut views: Vec<(WebViewId, Value)> = browser
         .windows
         .list
         .iter()
         .filter(|window| window.ready)
-        .map(|window| (window.chrome, window_json(window, browser.windows.focused)))
+        .map(|window| (window.chrome, json!({ "window": window_json(browser, window) })))
         .collect();
-    for (chrome, window) in windows {
-        state["window"] = window;
-        let message = json!({ "type": "state", "state": state }).to_string();
-        app.post_to_chrome(chrome, &message);
+    views.extend(pages.into_iter().map(|page| (page, json!({ "window": null, "page_tab": browser.tabs.tab_of(page) }))));
+    for (view, message) in browser.windows.sent.messages(state, views) {
+        app.post_to_chrome(view, &message);
     }
-    state["window"] = Value::Null;
-    for page in pages {
-        state["page_tab"] = json!(browser.tabs.tab_of(page));
-        app.post_to_chrome(page, &json!({ "type": "state", "state": state }).to_string());
-    }
+    tell_troubles(browser, app);
 }
 
 #[cfg(test)]
@@ -656,6 +766,27 @@ mod tests {
         state.open_tab(&space, Tab { transient: true, ..Tab::new("https://c.test/") }, Section::Today, None, None);
         let nodes = visible_nodes(&state.spaces[0].today);
         assert_eq!(nodes.len(), 1);
+    }
+
+    #[test]
+    fn a_view_gets_the_whole_state_once_and_then_only_what_changed() {
+        let (chrome, page) = (WebViewId(1), WebViewId(2));
+        let own = |id: WebViewId| (id, json!({ "window": id.0 }));
+        let types = |messages: Vec<(WebViewId, String)>| -> Vec<(u32, String)> {
+            let kind = |text: &str| serde_json::from_str::<Value>(text).unwrap()["type"].as_str().unwrap().to_owned();
+            messages.into_iter().map(|(view, text)| (view.0, kind(&text))).collect()
+        };
+        let mut sent = Sent::default();
+        assert_eq!(types(sent.messages(json!({ "dark": false }), vec![own(chrome)])), [(1, "state".to_owned())]);
+        assert!(sent.messages(json!({ "dark": false }), vec![own(chrome)]).is_empty());
+        assert_eq!(
+            types(sent.messages(json!({ "dark": true }), vec![own(chrome), own(page)])),
+            [(1, "patch".to_owned()), (2, "state".to_owned())]
+        );
+        sent.messages(json!({ "dark": false }), vec![own(chrome)]);
+        assert_eq!(types(sent.messages(json!({ "dark": false }), vec![own(chrome), own(page)])), [(2, "state".to_owned())]);
+        sent.forget(chrome);
+        assert_eq!(types(sent.messages(json!({ "dark": false }), vec![own(chrome)])), [(1, "state".to_owned())]);
     }
 
     #[test]

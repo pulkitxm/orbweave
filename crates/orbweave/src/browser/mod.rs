@@ -2,6 +2,7 @@ pub mod agents;
 pub mod events;
 pub mod hosts;
 pub mod idle;
+mod patch;
 pub mod persist;
 pub mod tabs;
 pub mod timers;
@@ -10,10 +11,9 @@ pub mod windows;
 use std::cell::RefCell;
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::time::Duration;
 
 use orbweave_core::{Settings, State};
-use orbweave_net::endpoint::{InstanceLock, LockError, RunDir, process_alive};
+use orbweave_net::endpoint::{InstanceLock, LockError, RunDir, wait_for_exit};
 use orbweave_net::ipc::IpcListener;
 use orbweave_platform::{App, Event, Proxy, WebViewId};
 
@@ -125,9 +125,7 @@ pub fn keychain_prompts(options: &LaunchOptions) -> bool {
 
 fn watch_parent(pid: u32) {
     let spawned = std::thread::Builder::new().name("watch-parent".into()).spawn(move || {
-        while process_alive(pid) {
-            std::thread::sleep(Duration::from_millis(500));
-        }
+        wait_for_exit(pid);
         std::process::exit(0);
     });
     if let Err(error) = spawned {
@@ -137,7 +135,7 @@ fn watch_parent(pid: u32) {
 
 impl Browser {
     pub fn new(options: LaunchOptions, boot: Boot) -> Self {
-        let persist = persist::Persist::new(orbweave_sys::paths::data_dir());
+        let mut persist = persist::Persist::new(orbweave_sys::paths::data_dir());
         let (mut state, settings) = persist.load();
         let mut tabs = tabs::Tabs::default();
         tabs.adopt(&mut state);
@@ -209,6 +207,7 @@ impl Browser {
         browse::on_quit(self);
         browse::lifecycle::save_sessions(self, app);
         persist::flush(self);
+        data::update::on_quit(self);
         app.quit();
     }
 

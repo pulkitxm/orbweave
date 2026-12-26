@@ -6,11 +6,13 @@ use std::sync::{Arc, Mutex};
 
 use common::{FakeNetwork, FakeTransport, FixedRandom, Served, SharedClock, artifact_bytes, temp_dir, test_keys, vector};
 use orbweave_update::Running;
+use orbweave_update::apply::preflight::Preflight;
+use orbweave_update::apply::{self, EarlyGuard, Ledger};
 use orbweave_update::manifest::{Channel, Kind, Target};
 use orbweave_update::policy::CheckKind;
 use orbweave_update::service::{Call, Config, Core, Host, Status, Updater};
 use orbweave_update::source::Install;
-use orbweave_update::state::{BlockedReason, Phase, Store};
+use orbweave_update::state::{BlockedReason, ErrorInfo, Phase, Store};
 use orbweave_update::time::Timestamp;
 
 const BASE: &str = "https://orbweave.pulkit.page/api/v1/update/";
@@ -21,6 +23,7 @@ struct World {
     installed: PathBuf,
     transport: Arc<FakeTransport>,
     clock: Arc<Mutex<i64>>,
+    starts: Preflight,
 }
 
 impl World {
@@ -34,6 +37,7 @@ impl World {
             installed,
             transport: Arc::new(FakeTransport::default()),
             clock: Arc::new(Mutex::new(Timestamp::parse("2026-12-24T12:00:00Z").unwrap().ms())),
+            starts: |_, _| Ok(()),
         };
         world.manifest(Channel::Stable, "valid.json", "\"s1\"");
         world.transport.serve(ARTIFACT, Served::ok(artifact_bytes(42, "linux-x64", "bin")));
@@ -47,6 +51,10 @@ impl World {
 
     fn store(&self) -> Store {
         Store::new(self.dir.join("state"))
+    }
+
+    fn ledger(&self) -> Ledger {
+        Ledger::new(&self.installed)
     }
 
     fn install(&self, self_update: bool) -> Install {
@@ -70,7 +78,16 @@ impl World {
             install_source: Some(install.source.clone()),
             built_at: Timestamp::parse("2026-12-01T00:00:00Z"),
         };
-        let config = Config { store: self.store(), base_url: BASE.into(), keys: test_keys(), running, install, os_version: None };
+        let config = Config {
+            store: self.store(),
+            base_url: BASE.into(),
+            keys: test_keys(),
+            running,
+            install,
+            os_version: None,
+            starts: self.starts,
+            relaunch_args: Vec::new(),
+        };
         Core::new(
             config,
             self.transport.clone(),
@@ -134,14 +151,20 @@ fn check_download_stage_apply_and_roll_back() {
     assert_eq!(applied.to_version, "0.4.2");
     assert_eq!(read(&world.installed), artifact_bytes(42, "linux-x64", "bin"));
     assert_eq!(read(&world.installed.with_file_name(".orbweave.previous")), b"build 41");
-    assert!(orbweave_update::apply::read_transaction(&world.store()).is_some());
+    assert!(apply::read_transaction(&world.ledger()).is_some());
     assert_eq!(core.persisted.staged, None);
 
     let rolled = core.rollback(false).unwrap();
     assert_eq!(rolled.to_version, "0.4.1");
     assert_eq!(read(&world.installed), b"build 41");
     assert_eq!(core.persisted.blocked_builds, vec![42]);
-    assert!(orbweave_update::apply::read_transaction(&world.store()).is_none());
+    assert!(apply::read_transaction(&world.ledger()).is_none());
+    let mut restored = world.core();
+    restored.note_rolled_back();
+    assert_eq!(
+        restored.status().error.unwrap().message,
+        "orbweave went back from version 0.4.2 to 0.4.1, as you asked. It will not install 0.4.2 again."
+    );
 }
 
 #[test]
@@ -438,7 +461,7 @@ fn a_staged_build_changed_after_verification_is_never_applied() {
     assert_eq!(error.code, "hash_mismatch");
     assert_eq!(read(&world.installed), b"build 41");
     assert_eq!(read(&previous), b"rollback copy");
-    assert!(orbweave_update::apply::read_transaction(&world.store()).is_none());
+    assert!(apply::read_transaction(&world.ledger()).is_none());
     assert_eq!(core.persisted.staged, None);
     assert_eq!(core.status().state, Phase::Error);
     assert_eq!(world.store().load().staged, None);
@@ -462,4 +485,174 @@ fn a_ready_build_whose_slot_vanished_is_dropped_when_the_next_download_fails() {
     assert_eq!(status.ready_since, None);
     assert_eq!(core.persisted.staged, None);
     assert_eq!(core.apply(true, false, false).unwrap_err().code, "apply_failed");
+}
+
+fn ready(world: &World) -> Core {
+    let mut core = world.core();
+    core.check(CheckKind::Manual);
+    assert_eq!(world.download(&mut core).state, Phase::Ready);
+    core
+}
+
+fn refuses(_: Kind, _: &Path) -> Result<(), ErrorInfo> {
+    Err(ErrorInfo::new("wont_start", "missing library"))
+}
+
+#[test]
+fn a_build_that_cannot_run_here_is_never_installed_and_never_tried_again() {
+    let mut world = World::new("cannot-run");
+    world.starts = refuses;
+    let mut core = world.core();
+    core.check(CheckKind::Manual);
+    let status = world.download(&mut core);
+    assert_eq!(status.state, Phase::Error);
+    assert_eq!(status.error.unwrap().code, "wont_start");
+    assert!(!world.installed.with_file_name(".orbweave.new").exists());
+    assert_eq!(read(&world.installed), b"build 41");
+    assert_eq!(core.check(CheckKind::Background).state, Phase::UpToDate);
+    assert_eq!(world.core().check(CheckKind::Manual).state, Phase::UpToDate);
+    world.manifest(Channel::Stable, "newer.json", "\"s2\"");
+    assert_eq!(core.check(CheckKind::Manual).available.unwrap().build, 44);
+}
+
+#[test]
+fn a_build_that_stopped_working_since_the_download_is_not_swapped_in() {
+    let world = World::new("stopped");
+    let mut core = ready(&world);
+    core.config.starts = refuses;
+    assert_eq!(core.apply(false, false, false).unwrap_err().code, "wont_start");
+    assert_eq!(read(&world.installed), b"build 41");
+    assert!(apply::read_transaction(&world.ledger()).is_none());
+    assert_eq!(core.persisted.blocked_builds, vec![42]);
+}
+
+#[test]
+fn a_new_build_that_cannot_be_started_is_undone_before_the_old_one_quits() {
+    let world = World::new("undone");
+    let mut core = ready(&world);
+    core.config.relaunch_args = vec!["\0".into()];
+    let error = core.apply(false, false, true).unwrap_err();
+    assert_eq!(error.code, "apply_failed");
+    assert_eq!(read(&world.installed), b"build 41");
+    assert!(apply::read_transaction(&world.ledger()).is_none());
+    assert_eq!(core.persisted.blocked_builds, vec![42]);
+    assert_ne!(core.status().state, Phase::Ready);
+}
+
+#[test]
+fn quitting_installs_a_ready_build_only_when_updates_are_automatic() {
+    let world = World::new("quit");
+    let mut core = ready(&world);
+    core.set_settings(None, Some(false));
+    assert!(!core.apply_on_quit());
+    assert_eq!(read(&world.installed), b"build 41");
+    core.set_settings(None, Some(true));
+    assert!(core.apply_on_quit());
+    assert_eq!(read(&world.installed), artifact_bytes(42, "linux-x64", "bin"));
+    assert!(!core.apply_on_quit());
+}
+
+#[test]
+fn two_browsers_that_share_one_copy_keep_the_right_previous_build() {
+    let world = World::new("shared");
+    let mut first = ready(&world);
+    let mut second = world.core_with(world.install(true), 10, Some(false));
+    second.config.store = Store::new(world.dir.join("other"));
+    second.persisted.staged = first.persisted.staged.clone();
+    second.machine = orbweave_update::state::Machine::new(first.persisted.staged.clone());
+    assert!(first.apply(false, false, false).unwrap().applying);
+    assert!(second.apply(false, false, false).unwrap().applying);
+    assert_eq!(read(&world.installed), artifact_bytes(42, "linux-x64", "bin"));
+    assert_eq!(read(&world.installed.with_file_name(".orbweave.previous")), b"build 41");
+    assert_eq!(apply::early_guard(&world.ledger(), 42), EarlyGuard::Watch);
+}
+
+#[test]
+fn an_update_waits_for_the_other_browser_that_is_changing_the_copy() {
+    let world = World::new("locked");
+    let mut core = ready(&world);
+    let held = world.ledger().lock(std::time::Duration::ZERO).unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        drop(held);
+    });
+    assert!(core.apply(false, false, false).unwrap().applying);
+    release.join().unwrap();
+}
+
+#[test]
+fn a_build_that_failed_in_one_browser_is_not_offered_to_another() {
+    let world = World::new("failed-elsewhere");
+    let mut other = world.core();
+    let mut core = ready(&world);
+    core.apply(false, false, false).unwrap();
+    for _ in 0..2 {
+        assert_eq!(apply::early_guard(&world.ledger(), 42), EarlyGuard::Watch);
+    }
+    assert!(matches!(apply::early_guard(&world.ledger(), 42), EarlyGuard::RolledBack { blocked: 42, .. }));
+    assert_eq!(read(&world.installed), b"build 41");
+    assert_eq!(other.check(CheckKind::Manual).state, Phase::UpToDate);
+    let mut restored = world.core();
+    assert_eq!(restored.persisted.blocked_builds, vec![42]);
+    restored.note_rolled_back();
+    let error = restored.status().error.unwrap();
+    assert_eq!(error.code, "rolled_back");
+    assert_eq!(
+        error.message,
+        "Version 0.4.2 did not work on this computer, so orbweave went back to 0.4.1. It will not install 0.4.2 again."
+    );
+}
+
+#[test]
+fn a_failed_download_is_retried_later_and_less_often() {
+    let world = World::new("retry-download");
+    let mut core = world.core();
+    let mut waits = Vec::new();
+    for _ in 0..3 {
+        core.check(CheckKind::Background);
+        world.transport.cut_after(3);
+        assert_eq!(world.download(&mut core).error.unwrap().code, "network");
+        waits.push(core.next_check_ms().unwrap() - core.now_ms());
+    }
+    assert!(waits[0] < waits[1] && waits[1] < waits[2], "{waits:?}");
+    core.check(CheckKind::Background);
+    assert_eq!(world.download(&mut core).state, Phase::Ready);
+    assert_eq!(core.persisted.download_failures, 0);
+}
+
+#[test]
+fn a_wrong_clock_is_named_and_heals_when_it_is_corrected() {
+    let world = World::new("clock");
+    let year = 365 * 86_400_000;
+    let mut core = world.core();
+    world.advance(year);
+    let error = core.check(CheckKind::Background).error.unwrap();
+    assert_eq!(error.code, "expired_manifest");
+    assert!(error.message.contains("date and time"));
+    world.advance(-year);
+    assert!(core.due());
+    assert_eq!(core.check(CheckKind::Background).state, Phase::Available);
+    world.advance(-year);
+    assert!(core.due());
+    assert_eq!(core.check(CheckKind::Manual).state, Phase::Available);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_that_became_read_only_leaves_the_old_build_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let world = World::new("read-only");
+    let mut core = ready(&world);
+    let folder = world.installed.parent().unwrap();
+    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let writable_anyway = std::fs::write(folder.join("probe"), b"").is_ok();
+    let result = core.apply(false, false, false);
+    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    if !writable_anyway {
+        assert_eq!(result.unwrap_err().code, "apply_failed");
+        assert_eq!(read(&world.installed), b"build 41");
+        assert!(core.status().error.is_some());
+        core.apply(false, false, false).unwrap();
+    }
+    assert_eq!(read(&world.installed), artifact_bytes(42, "linux-x64", "bin"));
 }

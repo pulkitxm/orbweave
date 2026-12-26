@@ -1,6 +1,7 @@
 use std::ffi::{CStr, CString, c_char, c_int};
 use std::sync::Once;
 
+use super::accessible;
 use super::capture;
 use super::env;
 use super::ffi::{
@@ -8,8 +9,8 @@ use super::ffi::{
     g_object_unref, g_value_init, g_value_set_object, g_value_unset, gbool, gtk_widget_set_parent, gtk_widget_unparent,
     webkit_network_session_get_cookie_manager, webkit_network_session_get_type, webkit_settings_get_type, webkit_settings_new,
     webkit_settings_set_enable_back_forward_navigation_gestures, webkit_settings_set_enable_developer_extras,
-    webkit_settings_set_user_agent, webkit_user_content_manager_add_script, webkit_user_content_manager_get_type,
-    webkit_user_content_manager_new, webkit_user_content_manager_register_script_message_handler,
+    webkit_settings_set_hardware_acceleration_policy, webkit_settings_set_user_agent, webkit_user_content_manager_add_script,
+    webkit_user_content_manager_get_type, webkit_user_content_manager_new, webkit_user_content_manager_register_script_message_handler,
     webkit_user_content_manager_register_script_message_handler_with_reply, webkit_user_content_manager_remove_all_scripts,
     webkit_user_content_manager_unregister_script_message_handler, webkit_user_script_new, webkit_user_script_new_for_world,
     webkit_user_script_unref, webkit_web_context_get_default, webkit_web_view_get_find_controller, webkit_web_view_get_type,
@@ -28,13 +29,14 @@ use super::navigation;
 use super::page;
 use super::page_process;
 use super::registry;
+use super::runtime;
 use super::ui;
 use super::upgrade;
 use crate::chrome_url::chrome_url;
 use crate::dangerous_sites;
 use crate::launch::has_scheme;
 use crate::script::{AGENT_HANDLER, AGENT_WORLD, CHROME_HANDLER};
-use crate::types::{Content, Parent, UserScript, WebViewId, WebViewOptions, World};
+use crate::types::{Content, Event, Parent, UserScript, WebViewId, WebViewOptions, World};
 
 const INJECT_ALL_FRAMES: c_int = 0;
 const INJECT_TOP_FRAME: c_int = 1;
@@ -148,6 +150,8 @@ fn register_handlers(manager: Ptr, chrome: bool, data: Ptr) {
     }
 }
 
+const HARDWARE_ACCELERATION_NEVER: c_int = 1;
+
 fn stop_ad_click_reports(settings: Ptr) {
     thread_local! {
         static REPORTS: Option<Ptr> = unsafe {
@@ -165,6 +169,9 @@ fn stop_ad_click_reports(settings: Ptr) {
 fn settings(options: &WebViewOptions, chrome: bool) -> Ptr {
     let settings = unsafe { webkit_settings_new() };
     unsafe {
+        if options.transparent {
+            webkit_settings_set_hardware_acceleration_policy(settings, HARDWARE_ACCELERATION_NEVER);
+        }
         webkit_settings_set_enable_developer_extras(settings, gbool(cfg!(debug_assertions)));
         webkit_settings_set_enable_back_forward_navigation_gestures(settings, gbool(!chrome));
         if let Some(agent) = &options.user_agent {
@@ -223,6 +230,8 @@ pub(crate) fn build(build: Build<'_>) -> (WebViewEntry, bool) {
         let clear = GdkRgba { red: 0.0, green: 0.0, blue: 0.0, alpha: 0.0 };
         unsafe { webkit_web_view_set_background_color(view, &clear) };
     }
+    let interface = matches!(&options.content, Content::Chrome { path } if path.starts_with("index.html"));
+    accessible::name(view, if interface { c"orbweave" } else { c"Page" });
     registry::register(view, build.id, chrome, matches!(options.parent, Parent::Host(_)));
     dangerous_sites::opened(build.id, options.store);
     env::connect_view(view, data);
@@ -235,6 +244,8 @@ pub(crate) fn build(build: Build<'_>) -> (WebViewEntry, bool) {
     capture::connect_find(find, data);
     layout::set_frame(view, options.frame);
     unsafe { gtk_widget_set_parent(view, build.container) };
+    accessible::hide_key_translator(view);
+    accessible::publish(view);
     let entry = WebViewEntry { view, manager, find, parent: options.parent, chrome };
     let loaded = options.session.is_some() || load_address(view, &content_address(&options.content));
     (entry, loaded)
@@ -260,6 +271,12 @@ pub(crate) fn warned(webview: WebViewId, address: &str) -> bool {
     blocked
 }
 
+pub(crate) fn open_address(view: Ptr, id: WebViewId, address: &str) {
+    if !load_address(view, address) {
+        runtime::emit(Event::LoadFailed { webview: id, url: address.to_string(), error: "invalid URL".to_string() });
+    }
+}
+
 pub(crate) fn load_address(view: Ptr, address: &str) -> bool {
     if !has_scheme(address) {
         return false;
@@ -279,6 +296,7 @@ pub(crate) fn move_to(view: Ptr, container: Ptr) {
         gtk_widget_set_parent(view, container);
         g_object_unref(view);
     }
+    accessible::publish(view);
 }
 
 impl WebViewEntry {

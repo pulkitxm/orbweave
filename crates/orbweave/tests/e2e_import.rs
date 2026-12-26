@@ -223,7 +223,7 @@ fn agents_cannot_open_the_import_page_or_press_import() {
     }
     let batch = session.agent("run", json!({ "tab": start, "steps": [{ "tool": "evaluate", "js": script }] }));
     let said = batch.unwrap_or_else(|error| error).to_string();
-    assert!(said.contains("only a person can use"), "{said}");
+    assert!(said.contains("page commands cannot use"), "{said}");
 
     std::thread::sleep(std::time::Duration::from_millis(500));
     assert!(!space_names(&session).contains(&"Chrome".to_owned()), "nothing was imported");

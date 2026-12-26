@@ -3,16 +3,13 @@
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use orbweave_net::endpoint::RunDir;
 use orbweave_net::http::{Exchange, Request, Response, Router, Server, ServerConfig};
 use serde_json::{Value, json};
 
-use crate::support::{READY_WAIT, Run, TempDir, command};
-
-static LAUNCHES: Mutex<()> = Mutex::new(());
+use crate::support::{Run, Seat, TempDir, command, start};
 
 pub struct Fixture {
     server: Server,
@@ -52,7 +49,7 @@ function loadFlags() {
 function probe() {
   const motion = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const dark = matchMedia("(prefers-color-scheme: dark)").matches;
-  document.getElementById("probe").textContent = [navigator.language, Intl.DateTimeFormat().resolvedOptions().timeZone, motion ? "reduce" : "motion", dark ? "dark" : "light", navigator.onLine ? "online" : "offline"].join(" | ");
+  document.getElementById("probe").textContent = [navigator.language, Intl.DateTimeFormat().resolvedOptions().timeZone, (1.5).toLocaleString(), motion ? "reduce" : "motion", dark ? "dark" : "light", navigator.onLine ? "online" : "offline"].join(" | ");
 }
 setInterval(probe, 200);
 probe();
@@ -197,7 +194,7 @@ pub struct Env {
     child: Option<Child>,
     data: TempDir,
     downloads: TempDir,
-    _guard: MutexGuard<'static, ()>,
+    _seat: Seat,
 }
 
 impl Env {
@@ -210,7 +207,11 @@ impl Env {
     }
 
     pub fn launch_seeded(state: Option<&orbweave_core::State>, args: &[&str]) -> Env {
-        let guard = LAUNCHES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        Env::launch_where(state, args, &[])
+    }
+
+    pub fn launch_where(state: Option<&orbweave_core::State>, args: &[&str], variables: &[(&str, &Path)]) -> Env {
+        let seat = Seat::take();
         let data = TempDir::new("env");
         let downloads = TempDir::new("env-downloads");
         let settings = json!({ "agents": { "confirm_sensitive": false } });
@@ -222,20 +223,10 @@ impl Env {
         {
             panic!("cannot seed state: {error}");
         }
-        let child = command(data.path())
-            .env("ORBWEAVE_DOWNLOADS_DIR", downloads.path())
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::inherit())
-            .spawn();
-        let child = match child {
-            Ok(child) => child,
-            Err(error) => panic!("cannot start the browser: {error}"),
-        };
-        let mut env = Env { child: Some(child), data, downloads, _guard: guard };
-        env.wait_ready();
-        env
+        let mut process = command(data.path());
+        process.env("ORBWEAVE_DOWNLOADS_DIR", downloads.path()).envs(variables.iter().copied()).args(args);
+        let child = start(&mut process, data.path());
+        Env { child: Some(child), data, downloads, _seat: seat }
     }
 
     pub fn data_dir(&self) -> &Path {
@@ -248,22 +239,6 @@ impl Env {
 
     pub fn agent_folder(&self) -> PathBuf {
         self.downloads.path().join("orbweave").join("cli")
-    }
-
-    fn wait_ready(&mut self) {
-        let started = Instant::now();
-        let run = RunDir::new(self.data.path().join("run"));
-        while run.live_endpoint().ok().flatten().is_none() {
-            if let Some(child) = self.child.as_mut()
-                && let Ok(Some(status)) = child.try_wait()
-            {
-                panic!("the browser exited before it was ready: {status}");
-            }
-            if started.elapsed() > READY_WAIT {
-                panic!("the browser did not become ready within {READY_WAIT:?}");
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
     }
 
     pub fn cli(&self, args: &[&str]) -> Run {
@@ -311,7 +286,7 @@ impl Env {
             if started.elapsed() > timeout {
                 panic!("timed out waiting for {what}");
             }
-            std::thread::sleep(Duration::from_millis(250));
+            std::thread::sleep(Duration::from_millis(100));
         }
     }
 
@@ -378,6 +353,20 @@ impl Env {
         let _ = child.kill();
         let _ = child.wait();
         replies
+    }
+
+    pub fn quit(&mut self) -> Duration {
+        let mut child = self.child.take().expect("a running browser");
+        let asked = Instant::now();
+        crate::support::kill(child.id());
+        while child.try_wait().expect("the browser's status").is_none() {
+            if asked.elapsed() > Duration::from_secs(30) {
+                let _ = child.kill();
+                panic!("the browser did not close");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        asked.elapsed()
     }
 
     pub fn stop(&mut self) {

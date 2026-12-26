@@ -72,6 +72,7 @@ if (location.search === "?seed") {
 }
 </script></body></html>"#;
     const BALLAST_SEEN: u64 = 80 * 1024 * 1024;
+    const BUSY_CPU_MS: u64 = 200;
     const FRAMED_PAGE: &str = "<!doctype html><title>Framed</title><iframe src=\"/site\"></iframe>";
     const TEST_AGENT: &str = "orbweave-test-agent/1.0";
 
@@ -543,6 +544,35 @@ if (location.search === "?seed") {
         );
     }
 
+    fn pick_in_open_submenu(app: &mut App) {
+        let find = |title: &'static str| gtk::menu_items().into_iter().find(move |item| item.title == title && item.mapped());
+        check(app.popup_menu(page(), context_menu()), "menu opens before its submenu");
+        wait_then(
+            app,
+            "the submenu entry",
+            move || find("More").is_some(),
+            move |app| {
+                find("More").iter().for_each(gtk::MenuItem::activate);
+                wait_then(
+                    app,
+                    "the submenu to open",
+                    move || find("Nested").is_some(),
+                    move |app| {
+                        find("Nested").iter().for_each(gtk::MenuItem::activate);
+                        wait_then(
+                            app,
+                            "both menus to close",
+                            || gtk::menu_items().is_empty(),
+                            |app| {
+                                wait_until(app, "open submenu command", |_| STATE.with_borrow(|state| state.menu_commands == [41, 43, 43]))
+                            },
+                        );
+                    },
+                );
+            },
+        );
+    }
+
     fn wait_then(app: &mut App, label: &'static str, ready: impl Fn() -> bool + 'static, then: impl FnOnce(&mut App) + 'static) {
         fn attempt(
             app: &mut App,
@@ -565,6 +595,10 @@ if (location.search === "?seed") {
     const FIELD_VALUE: &str = "return document.getElementById(\"field\").value;";
 
     fn queue_menu_steps() {
+        step("the pointer rests in the corner of the screen", |app| {
+            gtk::rest_pointer_in_corner();
+            next(app);
+        });
         step("the context menu shows literal titles and disabled items", |app| {
             check(app.popup_menu(page(), context_menu()), "menu opens over a page in a window");
             wait_then(
@@ -604,6 +638,14 @@ if (location.search === "?seed") {
         step("choosing a submenu item", |app| pick(app, "Nested"));
         step("submenu items emit their own command", |app| {
             wait_until(app, "submenu command", |_| STATE.with_borrow(|state| state.menu_commands == [41, 43]));
+        });
+        step("choosing an item of an open submenu emits its command once", |app| {
+            if gtk::has_seat() {
+                pick_in_open_submenu(app);
+            } else {
+                println!("skipped: this display has no pointer and no keyboard, so no menu can open on it");
+                next(app);
+            }
         });
         step("a field is ready to edit", |app| {
             app.focus_webview(page());
@@ -1270,14 +1312,16 @@ if (location.search === "?seed") {
         });
         step("second navigation builds history", |app| {
             let page = page();
+            let before = loads(page);
             app.load_url(page, &data_url(PAGE_B));
-            wait_until(app, "page B", move |app| loads(page) >= 2 && app.can_go_back(page));
+            wait_until(app, "page B", move |app| {
+                loads(page) > before && app.can_go_back(page) && app.title(page).as_deref() == Some("Page B")
+            });
         });
         step("title and url follow the page", |app| {
             let page = page();
-            check(app.title(page).as_deref() == Some("Page B"), &format!("title {:?}", app.title(page)));
             check(app.url(page).is_some_and(|url| url.starts_with("data:text/html")), "url is the data URL");
-            next(app);
+            wait_until(app, "the title of page B", move |app| app.title(page).as_deref() == Some("Page B"));
         });
         step("session state restores into a fresh web view", |app| {
             let state = app.session_state(page()).unwrap_or_else(|| fail("no session state"));
@@ -1561,6 +1605,27 @@ if (location.search === "?seed") {
         );
     }
 
+    fn cpu(app: &App) -> u64 {
+        app.page_usage(extra()).map_or(0, |usage| usage.cpu_ms)
+    }
+
+    fn burn_until_counted(app: &mut App, before: u64, started: Instant) {
+        app.eval(
+            extra(),
+            World::Page,
+            "const end = performance.now() + 100; while (performance.now() < end); return true;",
+            Box::new(move |app, result| {
+                let after = cpu(app);
+                check(result.is_ok(), &format!("busy page {result:?}"));
+                if after >= before + BUSY_CPU_MS {
+                    return next(app);
+                }
+                check(started.elapsed() < WAIT_LIMIT, &format!("cpu {before} ms, then {after} ms"));
+                burn_until_counted(app, before, started);
+            }),
+        );
+    }
+
     fn queue_usage_steps() {
         step("every loaded page reports its process", |app| {
             check(app.page_usage(WebViewId(9999)).is_none(), "unknown pages have no process");
@@ -1574,17 +1639,8 @@ if (location.search === "?seed") {
         });
         step("the new process is the one measured", expect_own_memory);
         step("a busy page uses CPU time", |app| {
-            let before = app.page_usage(extra()).map_or(0, |usage| usage.cpu_ms);
-            app.eval(
-                extra(),
-                World::Page,
-                "const end = performance.now() + 500; while (performance.now() < end); return true;",
-                Box::new(move |app, result| {
-                    let after = app.page_usage(extra()).map_or(0, |usage| usage.cpu_ms);
-                    check(result.is_ok() && after >= before + 200, &format!("cpu {before} ms, then {after} ms"));
-                    next(app);
-                }),
-            );
+            let before = cpu(app);
+            burn_until_counted(app, before, Instant::now());
         });
     }
 
@@ -1737,6 +1793,7 @@ mod gtk {
     }
 
     const RTLD_NOW: c_int = 2;
+    const FAR: c_int = 30_000;
 
     fn symbol(name: &CStr) -> Ptr {
         let found = unsafe { dlsym(dlopen(c"libwebkitgtk-6.0.so.4".as_ptr(), RTLD_NOW), name.as_ptr()) };
@@ -1871,9 +1928,36 @@ mod gtk {
             flag(c"gtk_widget_is_sensitive", self.button)
         }
 
+        pub fn mapped(&self) -> bool {
+            flag(c"gtk_widget_get_mapped", self.button)
+        }
+
         pub fn activate(&self) {
             assert!(flag(c"gtk_widget_activate", self.button), "{} cannot be chosen", self.title);
         }
+    }
+
+    fn display() -> Ptr {
+        unsafe { std::mem::transmute::<Ptr, unsafe extern "C" fn() -> Ptr>(symbol(c"gdk_display_get_default"))() }
+    }
+
+    pub fn has_seat() -> bool {
+        !pointer(c"gdk_display_get_default_seat", display()).is_null()
+    }
+
+    pub fn rest_pointer_in_corner() {
+        type Root = unsafe extern "C" fn(Ptr) -> c_ulong;
+        type Warp = unsafe extern "C" fn(Ptr, c_ulong, c_ulong, c_int, c_int, c_uint, c_uint, c_int, c_int) -> c_int;
+        let display = display();
+        if text(c"g_type_name_from_instance", display) != "GdkX11Display" {
+            return;
+        }
+        let server = pointer(c"gdk_x11_display_get_xdisplay", display);
+        unsafe {
+            let root = std::mem::transmute::<Ptr, Root>(symbol(c"XDefaultRootWindow"))(server);
+            std::mem::transmute::<Ptr, Warp>(symbol(c"XWarpPointer"))(server, 0, root, 0, 0, 0, 0, FAR, FAR);
+        }
+        flag(c"XFlush", server);
     }
 
     pub fn toplevel_count() -> usize {

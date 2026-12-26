@@ -296,6 +296,7 @@ pub fn with_page(
     if let Some(error) = crate::commands::page::dialog_blocks(ctx.browser, &tab) {
         return responder.fail(error);
     }
+    ctx.browser.page.halted.remove(&tab);
     let caller = ctx.caller.clone();
     let id = tab.clone();
     wake(

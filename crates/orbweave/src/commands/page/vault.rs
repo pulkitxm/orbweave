@@ -10,11 +10,11 @@ use super::common::{
     ACT, ACTION_TIMEOUT, Access, Live, Then, action_params, action_params_within, display_ref, envelope_shape, read_params, spec, text,
     timeout, with_live,
 };
-use super::engine;
 use super::envelope::{Action, envelope_text, finish};
 use super::reading::engine_read;
 use super::totp::Totp;
 use super::vault_store::stored_secret;
+use super::{engine, secrecy};
 use crate::browser::Browser;
 use crate::command::{Command, Ctx, Responder};
 use crate::error::{CommandError, ErrorCode, Failure};
@@ -91,11 +91,16 @@ pub fn remember_secret(browser: &mut Browser, tab: &str, value: &str, label: Str
     if value.chars().count() < 4 {
         return;
     }
-    let secrets = &mut browser.page.tab(tab).secrets;
-    if !secrets.iter().any(|(known, _)| known == value) {
-        secrets.push((value.to_owned(), label));
-        secrets.sort_by_key(|(known, _)| std::cmp::Reverse(known.len()));
+    let state = browser.page.tab(tab);
+    state.holds_secret = true;
+    let secrets = &mut state.secrets;
+    for spelling in secrecy::spellings(value) {
+        secrecy::keep(&spelling, &label);
+        if !secrets.iter().any(|(known, _)| *known == spelling) {
+            secrets.push((spelling, label.clone()));
+        }
     }
+    secrets.sort_by_key(|(known, _)| std::cmp::Reverse(known.len()));
 }
 
 pub fn touch(browser: &mut Browser, id: &str) {
@@ -158,6 +163,9 @@ fn fill_field(browser: &mut Browser, app: &mut App, tab: &str, target: &str, ent
                 Err(error) => return done(browser, app, Err(Failure::Command(error))),
             };
             if field != "username" {
+                if let Err(error) = secrecy::hold_secret(browser, &tab) {
+                    return done(browser, app, Err(Failure::Command(error)));
+                }
                 remember_secret(browser, &tab, &value, format!("[vault:{}/{field}]", entry.id));
             }
             let id = entry.id.clone();
@@ -166,7 +174,7 @@ fn fill_field(browser: &mut Browser, app: &mut App, tab: &str, target: &str, ent
                 app,
                 &tab,
                 "fill",
-                json!({ "target": target, "value": value, "timeout_ms": ACTION_TIMEOUT }),
+                json!({ "target": target, "value": value, "timeout_ms": ACTION_TIMEOUT, "private": field != "username", "expect": { "top": top, "origin": frame } }),
                 Box::new(move |browser, app, result| {
                     let result = result.map(|value| {
                         touch(browser, &id);
@@ -580,6 +588,9 @@ fn decide(browser: &mut Browser, app: &mut App, mut login: Login, probe: Value) 
                 login,
                 first,
                 Box::new(move |browser, app, login| {
+                    if let Err(error) = secrecy::hold_secret(browser, &login.live.tab) {
+                        return conclude(browser, app, login, "needs_human", Some(error.message));
+                    }
                     browser.page.tab(&login.live.tab).secrets.push((code, label));
                     fill_plain(
                         browser,

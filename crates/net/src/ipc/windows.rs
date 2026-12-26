@@ -14,7 +14,7 @@ const INVALID_HANDLE_VALUE: Handle = -1isize as Handle;
 const PIPE_ACCESS_DUPLEX: u32 = 0x0000_0003;
 const FILE_FLAG_OVERLAPPED: u32 = 0x4000_0000;
 const FILE_FLAG_FIRST_PIPE_INSTANCE: u32 = 0x0008_0000;
-const PIPE_TYPE_BYTE: u32 = 0;
+const PIPE_TYPE_MESSAGE: u32 = 0x0000_0004;
 const PIPE_READMODE_BYTE: u32 = 0;
 const PIPE_WAIT: u32 = 0;
 const PIPE_REJECT_REMOTE_CLIENTS: u32 = 0x0000_0008;
@@ -69,6 +69,7 @@ unsafe extern "system" {
     fn ReadFile(file: Handle, buffer: *mut c_void, len: u32, read: *mut u32, overlapped: *mut Overlapped) -> Bool;
     fn WriteFile(file: Handle, buffer: *const c_void, len: u32, written: *mut u32, overlapped: *mut Overlapped) -> Bool;
     fn GetOverlappedResult(file: Handle, overlapped: *const Overlapped, transferred: *mut u32, wait: Bool) -> Bool;
+    fn FlushFileBuffers(file: Handle) -> Bool;
     fn CreateEventW(security: *const c_void, manual_reset: Bool, initial_state: Bool, name: *const u16) -> Handle;
     fn GetNamedPipeClientProcessId(pipe: Handle, pid: *mut u32) -> Bool;
     fn GetNamedPipeServerProcessId(pipe: Handle, pid: *mut u32) -> Bool;
@@ -114,7 +115,7 @@ fn create_instance(name: &[u16], first: bool) -> io::Result<OwnedHandle> {
     if first {
         open_mode |= FILE_FLAG_FIRST_PIPE_INSTANCE;
     }
-    let pipe_mode = PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS;
+    let pipe_mode = PIPE_TYPE_MESSAGE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS;
     let handle = unsafe {
         CreateNamedPipeW(name.as_ptr(), open_mode, pipe_mode, PIPE_UNLIMITED_INSTANCES, BUFFER_SIZE, BUFFER_SIZE, 0, ptr::null())
     };
@@ -206,6 +207,10 @@ impl Pipe {
         if buf.is_empty() {
             return Ok(0);
         }
+        self.send(buf)
+    }
+
+    fn send(&self, buf: &[u8]) -> io::Result<usize> {
         let event = lock(&self.write_event);
         let mut overlapped = overlapped_for(&event);
         let len = buf.len().min(u32::MAX as usize) as u32;
@@ -256,6 +261,13 @@ impl IpcStream {
 
     pub fn try_clone(&self) -> io::Result<IpcStream> {
         Ok(self.clone())
+    }
+
+    pub fn shutdown_write(&self) -> io::Result<()> {
+        if unsafe { FlushFileBuffers(self.pipe.raw()) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        self.pipe.send(&[]).map(|_| ())
     }
 
     pub fn peer_process_id(&self) -> io::Result<u32> {

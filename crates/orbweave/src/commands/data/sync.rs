@@ -263,11 +263,7 @@ fn policy_print(settings: &Settings) -> String {
 }
 
 fn store(browser: &mut Browser) {
-    let path = browser.persist.dir().join(FILE);
-    let written = serde_json::to_vec(&browser.data.sync.saved)
-        .map_err(|error| error.to_string())
-        .and_then(|bytes| orbweave_sys::paths::write_atomic(&path, &bytes).map_err(|error| error.to_string()));
-    if let Err(error) = written {
+    if let Err(error) = browser.persist.store().save(FILE, &browser.data.sync.saved) {
         eprintln!("orbweave: saving the sync state failed: {error}");
     }
     browser.windows.mark_dirty();
@@ -285,8 +281,11 @@ fn turn_on(browser: &mut Browser) -> bool {
 }
 
 pub fn on_start(browser: &mut Browser) {
-    let path = browser.persist.dir().join(FILE);
-    browser.data.sync.saved = std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+    let loaded = browser.persist.store().load(FILE, |_| true);
+    if let Some(trouble) = loaded.trouble("shared settings") {
+        browser.persist.report(trouble);
+    }
+    browser.data.sync.saved = loaded.into_inner();
     noticed(browser);
 }
 
@@ -645,6 +644,7 @@ fn remove_space(browser: &mut Browser, app: &mut App, id: &str) {
     browser.state.closed.retain(|entry| entry.space_id != id);
     browser.state.remove_space(id);
     crate::commands::browse::translate::clear(browser, id);
+    crate::commands::env::bounce::on_space_removed(browser);
     browser.events.emit("space.deleted", json!({ "space": id }));
     if let Some(store) = store {
         app.clear_store(store, Box::new(|_app, _cleared| {}));

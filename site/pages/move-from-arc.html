@@ -1,0 +1,114 @@
+title: Move from Arc to orbweave
+search_title: Move from Arc to orbweave, an open source alternative
+description: Arc shut down in December 2026. Bring your Spaces, pinned tabs, folders and favorites to orbweave, an open source Arc alternative, and see what stays behind.
+---
+<p>Arc was shut down on December 22, 2026. orbweave is an open source, MIT-licensed browser with the parts of Arc many people miss: Spaces, a vertical sidebar with favorites, pinned tabs and folders, a command bar, split view, peek and tabs that archive themselves. It reads Arc's sidebar file, so most of your sidebar comes over in one step.</p>
+
+<div class="callout warn"><p>orbweave is an early build and not ready to be your only browser. It has no Chrome extensions, no Easels or notes and no mobile app, and the macOS app is not notarized. Use it next to a finished browser for now. <a href="#look-elsewhere">When to choose something else</a> says when that is all you should do.</p></div>
+
+<h2 id="before-you-start">Before you delete Arc</h2>
+<p>Everything you import comes from files on your own computer. Keep them until you have checked the result.</p>
+<ul>
+<li><strong>Keep the sidebar file.</strong> On a Mac it is <code>~/Library/Application Support/Arc/StorableSidebar.json</code>. Copy it somewhere safe before you remove Arc. An app that cleans up after deleted programs can take it away.</li>
+<li><strong>Or keep Arc's own export.</strong> If you saved a file named <code>Arc Data Export.md</code>, orbweave reads that too. It has your Spaces, folders and links, but no colors or icons.</li>
+<li><strong>Get your passwords out.</strong> orbweave does not read them from Arc's profile. If Arc still opens, export them as a CSV file. If you use a password manager, export from there.</li>
+</ul>
+
+<h2 id="what-comes-over">What comes over from Arc</h2>
+<table>
+<thead><tr><th>In Arc</th><th>Comes over</th><th>In orbweave</th></tr></thead>
+<tbody>
+<tr><td>Spaces</td><td class="yes">Yes</td><td>A Space with the same name, color and icon</td></tr>
+<tr><td>Pinned tabs</td><td class="yes">Yes</td><td>Pinned tabs in the same Space</td></tr>
+<tr><td>Folders, also nested</td><td class="yes">Yes</td><td>Folders in the same place. Empty ones are left out</td></tr>
+<tr><td>Today tabs</td><td class="yes">Yes</td><td>Today tabs</td></tr>
+<tr><td>Favorites</td><td class="yes">Yes</td><td>One row of favorites, shared by all Spaces</td></tr>
+<tr><td>Passwords</td><td class="part">From a CSV file</td><td>Your operating system's keychain</td></tr>
+<tr><td>Logins and cookies</td><td class="no">No</td><td>You sign in again, once per site in each Space</td></tr>
+<tr><td>History</td><td class="no">No</td><td>Starts with your first visit</td></tr>
+<tr><td>Profiles</td><td class="no">No</td><td>Each Space has its own cookies and site data instead</td></tr>
+<tr><td>Extensions</td><td class="no">No</td><td>orbweave runs none</td></tr>
+<tr><td>Easels and notes</td><td class="no">No</td><td>orbweave has neither</td></tr>
+<tr><td>Boosts</td><td class="no">No</td><td>Write them again as CSS or JavaScript, see <a href="/docs/search-engines/#boosts-per-site-css-and-javascript">Boosts</a></td></tr>
+</tbody>
+</table>
+<p>Only web addresses and <code>file:</code> links are imported. From <code>Arc Data Export.md</code>, everything arrives as pinned tabs and folders, favorites included.</p>
+
+<h2 id="steps">Move from Arc, step by step</h2>
+<ol class="steps">
+<li><strong>Check that your computer is new enough.</strong> orbweave needs macOS 26, Windows 11, or Linux with GTK 4 and WebKitGTK 6.0, such as Ubuntu 24.04.</li>
+<li><strong>Install orbweave.</strong> On macOS, <code>brew install --cask pulkitxm/tap/orbweave</code> is the shortest way. The <a href="/docs/install/">install page</a> has the commands for Windows and Linux.</li>
+<li><strong>Open it past the macOS warning.</strong> The app is not notarized, so macOS stops the first launch after a Homebrew or browser download. Open System Settings, Privacy &amp; Security, and click <strong>Open Anyway</strong>. See <a href="/docs/install/#first-launch">first launch on macOS</a>.</li>
+<li><strong>Open the import page.</strong> On the start page, choose <strong>Import from another browser</strong>, or go to <code>orbweave://import</code>.</li>
+<li><strong>Choose Arc.</strong> On a Mac, orbweave finds the sidebar file itself. On Windows and Linux, or if you use the exported file, choose Arc under <strong>Choose a file</strong> and pick the file.</li>
+<li><strong>Read the preview, then import.</strong> It lists each Space with its links, and your favorites. Nothing changes until you press the import button. A Space with the same name as one you already have is merged into it. orbweave starts with <strong>Personal</strong> and <strong>Work</strong>, so an Arc Space called Work ends up there. Running the import again later adds only what is missing.</li>
+<li><strong>Import your passwords.</strong> In Settings, Passwords, import the CSV file, then delete it, because it holds your passwords in plain text. See <a href="/docs/sessions-vault/#importing-passwords">import passwords</a>.</li>
+<li><strong>Sign in again.</strong> Imported tabs load when you open them. A login in one Space does not count in another, so a site you use in two Spaces needs two.</li>
+</ol>
+<div class="callout"><p>The import page, Space colors and <code>Arc Data Export.md</code> came after release 0.1.3. With 0.1.3 or older, import from a terminal, from the sidebar file only. <code>orbweave --version</code> prints yours.</p></div>
+<p>The same import from a terminal:</p>
+<pre data-lang="sh" data-title="Terminal"><code># see what would come over, then import it
+$ orbweave import arc --dry-run
+$ orbweave import arc
+
+# from a copy of the sidebar file, or the file Arc exported
+$ orbweave import arc --file "/Users/ada/Documents/StorableSidebar.json"</code></pre>
+<p>The path has to be a full path. <a href="/docs/import/">Import from Arc and other browsers</a> has every option.</p>
+
+<h2 id="what-is-the-same">What works the way you know it</h2>
+<p>Many shortcuts are the ones you used in Arc on a Mac, and you can <a href="/docs/shortcuts/#customise-shortcuts">change every one</a>.</p>
+<table>
+<thead><tr><th>In Arc</th><th>In orbweave</th><th>macOS</th><th>Windows and Linux</th></tr></thead>
+<tbody>
+<tr><td>Command Bar</td><td><a href="/docs/command-bar/">Command bar</a></td><td><kbd>Cmd+T</kbd></td><td><kbd>Ctrl+T</kbd></td></tr>
+<tr><td>Hide the sidebar</td><td><a href="/docs/sidebar/#hide-the-sidebar">The same</a></td><td><kbd>Cmd+S</kbd></td><td><kbd>Ctrl+S</kbd></td></tr>
+<tr><td>Go to a Space</td><td><a href="/docs/spaces/#switching-spaces">The same</a>, also with a two-finger swipe on the sidebar</td><td><kbd>Ctrl+1</kbd> to <kbd>Ctrl+9</kbd></td><td><kbd>Alt+1</kbd> to <kbd>Alt+9</kbd></td></tr>
+<tr><td>Pin a tab</td><td><a href="/docs/sidebar/#pinned-tabs-and-reset">The same</a></td><td><kbd>Cmd+D</kbd></td><td><kbd>Ctrl+D</kbd></td></tr>
+<tr><td>Clear Today tabs</td><td><a href="/docs/tab-lifecycle/#archive-and-restore">The same</a>, and they move to the archive</td><td><kbd>Cmd+Shift+K</kbd></td><td><kbd>Ctrl+Shift+K</kbd></td></tr>
+<tr><td>Split View</td><td><a href="/docs/split-view/">Split view</a>, two to four panes of equal size</td><td><kbd>Ctrl+Shift+=</kbd></td><td><kbd>Ctrl+Shift+=</kbd></td></tr>
+<tr><td>Peek</td><td><a href="/docs/split-view/#peek">Peek</a>, for links from a pinned tab that open a new window on another site</td><td><kbd>Cmd+O</kbd> keeps it as a tab</td><td><kbd>Ctrl+O</kbd></td></tr>
+<tr><td>Little Arc</td><td><a href="/docs/split-view/#quick-windows">Quick window</a>, but not for links from other apps</td><td><kbd>Cmd+Opt+N</kbd></td><td><kbd>Ctrl+Alt+N</kbd></td></tr>
+<tr><td>Copy the address</td><td>The same</td><td><kbd>Cmd+Shift+C</kbd></td><td><kbd>Ctrl+Shift+C</kbd></td></tr>
+</tbody>
+</table>
+<p>Today tabs move to the archive after 12 hours without use, and stay there for 30 days. Both times are <a href="/docs/tab-lifecycle/#defaults">settings</a>.</p>
+
+<h2 id="what-is-different">What is different</h2>
+<ul>
+<li><strong>The engine.</strong> Arc was built on Chromium. orbweave uses the web engine of your system: WebKit on macOS and Linux, and WebView2, which is based on Chromium, on Windows. On a Mac, sites behave much as they do in Safari.</li>
+<li><strong>Each Space is separate.</strong> A Space has its own cookies and site data, with no profile to set up. History, saved passwords, settings and favorites are shared. See <a href="/docs/spaces/#spaces-compared-with-browser-profiles">Spaces compared with profiles</a>.</li>
+<li><strong>No account.</strong> There is nothing to sign up for. <a href="/docs/backups/">Encrypted backups</a> go to a folder, a cloud drive or GitHub, and can carry settings and your Space layout to another computer.</li>
+<li><strong>Ad and tracker blocking is built in.</strong> <a href="/docs/privacy/">Shields</a> does the job people installed a blocker for.</li>
+<li><strong>No AI model inside.</strong> Instead, <a href="/docs/agents/">agents you already use</a> can work in background tabs, with limits you set for each Space.</li>
+<li><strong>It runs on Linux</strong>, and the code is open under the <a href="/docs/license/">MIT license</a>.</li>
+</ul>
+
+<h2 id="what-is-missing">What is missing</h2>
+<ul>
+<li><strong>Chrome extensions.</strong> They are <a href="/roadmap/#out-of-scope">out of scope</a>, because the engines on macOS and Linux cannot run them. If you depend on one, such as a password manager's, orbweave is not for you yet.</li>
+<li><strong>Easels and notes.</strong> Nothing in orbweave replaces them.</li>
+<li><strong>Air Traffic Control.</strong> You cannot send links to a Space by rule. Links from other apps open as Today tabs in the main window.</li>
+<li><strong>Mobile apps.</strong> orbweave is for desktops only.</li>
+<li><strong>Passkeys for people on macOS and Linux.</strong> The <a href="/docs/sessions-vault/">sessions and vault</a> page has the state on each system. Keep a second way to sign in.</li>
+<li><strong>Notarized macOS builds</strong>, which is why the first launch needs an extra step.</li>
+<li><strong>Resizable split panes.</strong> All panes of a split have the same size.</li>
+</ul>
+<p>The <a href="/docs/status/#known-gaps">known gaps</a> are listed for each system, and the <a href="/roadmap/">roadmap</a> says what comes next.</p>
+
+<h2 id="look-elsewhere">When to choose something else</h2>
+<p>If you need a browser you can rely on today, or you need extensions, choose a mature one. The <a href="/compare/">comparison with Arc, Chrome, Safari, Zen and others</a> lists engines, vertical tabs, Spaces and licenses, and says where each is better. You can still import your Arc sidebar here now, so that it is safe, and come back later.</p>
+
+<h2>Questions</h2>
+<details><summary>Is orbweave an open source alternative to Arc?</summary><p>Yes. orbweave is a separate project under the MIT license, with Spaces, a vertical sidebar, a command bar, split view and peek. It shares no code with Arc. It is an early build and not ready to be your only browser.</p></details>
+<details><summary>Can I still import my Arc Spaces after the shutdown?</summary><p>Yes, as long as you still have Arc's file. The import reads <code>StorableSidebar.json</code> or <code>Arc Data Export.md</code> from your disk and contacts no server.</p></details>
+<details><summary>I used Arc on Windows. Can I import my sidebar?</summary><p>Yes, from a file. orbweave does not look for Arc's data on Windows, so choose the file yourself on the import page, or run <code>orbweave import arc --file "C:\Users\Ada\StorableSidebar.json"</code> with the full path of yours.</p></details>
+<details><summary>Do my Chrome extensions work in orbweave?</summary><p>No. orbweave runs no browser extensions. Ad and tracker blocking is built in, and Boosts add your own CSS or JavaScript to a site.</p></details>
+<details><summary>Do I have to sign in to every site again?</summary><p>Yes. Cookies are not imported from Arc or any other browser. You sign in once per site in each Space, and orbweave can fill the passwords you imported from a CSV file.</p></details>
+
+<h2>Related</h2>
+<div class="cards">
+<a class="card" href="/docs/import/"><b>Import</b><span>Every browser, every option, and what is left out.</span></a>
+<a class="card" href="/docs/spaces/"><b>Spaces</b><span>Separate logins in one window.</span></a>
+<a class="card" href="/compare/"><b>Compare</b><span>orbweave next to Arc, Chrome, Safari, Zen and others.</span></a>
+<a class="card" href="/docs/status/"><b>Project status</b><span>What works today on each system.</span></a>
+</div>

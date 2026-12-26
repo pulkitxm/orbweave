@@ -8,7 +8,7 @@ status: building
 
 <h2>Whole browser or one Space</h2>
 <table>
-<thead><tr><th></th><th>Whole browser</th><th>One Space</th></tr></thead>
+<thead><tr><th>Data</th><th>Whole browser</th><th>One Space</th></tr></thead>
 <tbody>
 <tr><td>Settings, shortcuts, search engines</td><td class="yes">Replaced</td><td class="no">Kept as they are</td></tr>
 <tr><td>Backup targets and schedules</td><td class="no">Kept as they are</td><td class="no">Kept as they are</td></tr>
@@ -25,7 +25,7 @@ status: building
 $ orbweave backup list
 orbweave-20261225T223926.156Z.owbk  2026-12-25 22:39 UTC  2.0 KB
 $ orbweave backup restore latest --dry-run
-would restore Personal, Work from orbweave-20261225T223926.156Z.owbk (0 cookies)
+would restore Personal, Work from orbweave-20261225T223926.156Z.owbk (0 cookies, 12 visits)
 
 # the newest bundle on a target
 $ orbweave backup restore latest --target icloud
@@ -47,7 +47,7 @@ $ orbweave backup restore ~/Downloads/orbweave-20261225T223926.156Z.owbk</code><
 <li><strong>Read.</strong> The bundle is opened and decrypted with the keychain key, your password or the recovery code.</li>
 <li><strong>Verify.</strong> The SHA-256 of every entry must match the manifest. A damaged or changed bundle stops here.</li>
 <li><strong>Pre-restore backup.</strong> The current state is saved to <code>backups/pre-restore</code> in the data directory and kept for 30 days.</li>
-<li><strong>Apply.</strong> Spaces and settings are replaced, the web views of the affected tabs close, and cookies are written through the web engine.</li>
+<li><strong>Apply.</strong> Spaces and settings are replaced, the web views of the affected tabs close, cookies are written through the web engine, and visits missing from your history are added.</li>
 </ol>
 
 <h2>Open tabs and cookies</h2>
@@ -77,12 +77,12 @@ $ orbweave backup restore orbweave-20261225T224102.803Z.owbk</code></pre>
 </ol>
 
 <h2>Cross-OS restore</h2>
-<p>A bundle opens only on the kind of OS that wrote it. macOS, Windows and Linux each use their own encryption or compression, and none can read the others' files. To move between systems, use <a href="/docs/import/">import</a> for bookmarks and history and the CSV file for passwords.</p>
+<p>A bundle opens only on the kind of OS that wrote it. macOS, Windows and Linux each use their own encryption or compression, and none can read the others' files. To move between systems, use <a href="/docs/import/">import</a> for bookmarks and the CSV file for passwords.</p>
 
 <h2>Related</h2>
 <div class="cards">
 <a class="card" href="/docs/backups/"><b>Backups</b><span>What a bundle contains and how it is sealed.</span></a>
 <a class="card" href="/docs/cloud-backups/"><b>Cloud backups</b><span>Folders, detection and several machines.</span></a>
 <a class="card" href="/docs/github-backups/"><b>GitHub backups</b><span>Restore from a release asset in a private repo.</span></a>
-<a class="card" href="/docs/import/"><b>Import</b><span>Bring bookmarks and history from other browsers.</span></a>
+<a class="card" href="/docs/import/"><b>Import</b><span>Bring bookmarks from other browsers.</span></a>
 </div>

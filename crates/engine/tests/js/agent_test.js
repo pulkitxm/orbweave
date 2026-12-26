@@ -401,6 +401,35 @@ test("click dispatches the full pointer and mouse sequence at the center", async
   equal(native.rect, { x: 100, y: 200, width: 80, height: 40 });
 });
 
+test("a native click waits for the first paint, but not for ever", async () => {
+  load(`<html><body><button id="go" data-rect="100,200,80,40">Go</button></body></html>`);
+  document.pointTarget = document.getElementById("go");
+  const real = globalThis.performance;
+  let opened = real.now();
+  let looks = 0;
+  let paints = 3;
+  globalThis.performance = {
+    now: () => real.now() - opened,
+    getEntriesByType: () => {
+      looks += 1;
+      opened -= 100;
+      return looks > paints ? [{ name: "first-contentful-paint" }] : [];
+    },
+  };
+  try {
+    await run("click", { selector: "#go" });
+    equal(looks, 0);
+    await run("click", { selector: "#go", native: true });
+    equal(looks, 4);
+    paints = Infinity;
+    opened = real.now();
+    await run("click", { selector: "#go", native: true });
+    truthy(looks > 5 && looks < 20, looks + " looks");
+  } finally {
+    globalThis.performance = real;
+  }
+});
+
 test("actionability reports disabled, hidden and covered targets", async () => {
   load(`<html><body>
     <button id="off" disabled>Off</button>
@@ -416,6 +445,23 @@ test("actionability reports disabled, hidden and covered targets", async () => {
   await rejects(run("click", { selector: "#missing", timeout_ms: 50 }), "not_found");
   const forced = await run("click", { selector: "#under", force: true });
   truthy(forced.ref, "force skips checks");
+});
+
+test("a stop while an element settles ends the action", async () => {
+  load(`<html><body><button id="go">Go</button></body></html>`);
+  const clicks = [];
+  document.getElementById("go").addEventListener("click", () => clicks.push("click"));
+  const frame = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (finish) => {
+    __orbweave.halt();
+    finish();
+  };
+  try {
+    await rejects(run("click", { selector: "#go" }), "paused_by_user");
+  } finally {
+    globalThis.requestAnimationFrame = frame;
+  }
+  equal(clicks, []);
 });
 
 test("fill uses native setters and fires input and change", async () => {
@@ -913,13 +959,48 @@ test("a message shows up in the next diff", async () => {
   includes(second.text, '+ text "Two rooms left"');
 });
 
+function renew(...names) {
+  const main = document.querySelector("main");
+  for (const child of main.childNodes.slice()) main.removeChild(child);
+  for (const name of names) main.appendChild(document.createElement("button")).appendChild(document.createTextNode(name));
+}
+
 test("a replaced node with the same name keeps its ref", async () => {
   load('<html><body><main><button>Save</button></main></body></html>');
   const before = (await run("snapshot", { interactive: true })).text.match(/@e\d+/)[0];
-  const main = document.querySelector("main");
-  main.innerHTML = "<button>Save</button><button>Cancel</button>";
+  renew("Save", "Cancel");
   const after = await run("snapshot", { interactive: true });
   includes(after.text, 'button "Save" ' + before);
+});
+
+async function sharesNoRef(takeOver) {
+  load("<html><body><main><button>Save</button></main></body></html>");
+  const before = (await run("snapshot", { interactive: true })).text.match(/@(e\d+)/)[1];
+  const old = document.querySelector("button");
+  renew("Save");
+  await takeOver(before);
+  const fresh = document.querySelector("button");
+  document.querySelector("main").appendChild(old);
+  const refs = [];
+  for (const el of [fresh, old]) refs.push(internals.refs.refFor(el));
+  equal(refs[0], before, "the new button keeps the ref");
+  truthy(refs[1] !== refs[0], "the old button has a ref of its own, not " + refs[1]);
+  truthy(internals.refs.nodeId(old) !== internals.refs.nodeId(fresh), "the old button is another node");
+  truthy(internals.refs.deref(refs[0]) === fresh && internals.refs.deref(refs[1]) === old, "each ref leads to its own button");
+}
+
+test("an element that comes back after a snapshot gave its ref away gets its own", () => sharesNoRef(() => run("snapshot", { interactive: true })));
+
+test("an element that comes back after its ref was found again gets its own", () => sharesNoRef((ref) => run("rect", { refs: [ref] })));
+
+test("an element found again keeps the ref it was shown with", async () => {
+  load("<html><body><main><button>Save</button></main></body></html>");
+  const lost = internals.refs.refFor(document.querySelector("button"));
+  renew("Save");
+  const fresh = document.querySelector("button");
+  const shown = internals.refs.refFor(fresh);
+  truthy(internals.refs.deref(lost) === fresh, "the lost ref finds the button");
+  equal(internals.refs.refFor(fresh), shown);
 });
 
 test("lists of cards read without empty lines", async () => {

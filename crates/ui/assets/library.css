@@ -1,5 +1,6 @@
 .head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
@@ -20,7 +21,7 @@
   margin-top: var(--space-6);
 }
 
-@media (max-width: 720px) {
+@container (max-width: 45rem) {
   .side-nav {
     display: flex;
     flex-wrap: wrap;
@@ -29,4 +30,13 @@
 
 .block + .block > .item:first-child {
   border-top: 1px solid var(--border-subtle);
+}
+
+@container (max-width: 32rem) {
+  .block > .item > .item-main {
+    flex-basis: 100%;
+  }
+  .block > .item > .item-meta {
+    flex: 1 1 4rem;
+  }
 }

@@ -4,7 +4,7 @@ use orbweave_core::{Node, Section, State, Tab, store_key_bytes};
 use orbweave_platform::{App, Content, Event, Parent, Rect, Store, WebViewId, WebViewOptions, World};
 
 use super::Browser;
-use crate::commands::{browse, env};
+use crate::commands::{browse, env, page};
 use crate::error::{CommandError, ErrorCode};
 
 pub const IMPORT_PAGE: &str = "import.html";
@@ -25,6 +25,12 @@ pub fn chrome_page(url: &str) -> Option<&'static str> {
 
 pub fn page_url(name: &str) -> String {
     format!("orbweave://{name}")
+}
+
+pub fn may_open(opener: &str, url: &str) -> bool {
+    let scheme = |address: &str| address.trim_start().split(':').next().unwrap_or_default().to_ascii_lowercase();
+    let wanted = scheme(url);
+    !matches!(wanted.as_str(), "orbweave" | "file") || scheme(opener) == wanted
 }
 
 pub type LoadWaiter = Box<dyn FnOnce(&mut Browser, &mut App, Result<String, String>)>;
@@ -60,6 +66,8 @@ pub struct LiveTab {
     pub webview: WebViewId,
     pub parent: Parent,
     pub loading: bool,
+    pub arriving: bool,
+    pub failed: bool,
     pub progress: f64,
     pub audible: bool,
     pub can_go_back: bool,
@@ -72,12 +80,19 @@ pub struct LiveTab {
 impl LiveTab {
     pub fn begin_load(&mut self) {
         self.loading = true;
+        self.arriving = true;
+        self.failed = false;
         self.loads.requested();
     }
 
     pub fn end_load(&mut self) {
         self.loading = false;
+        self.arriving = false;
         self.loads.ended();
+    }
+
+    pub fn has_waiters(&self) -> bool {
+        !self.waiters.is_empty()
     }
 
     pub fn take_waiters(&mut self) -> Vec<LoadWaiter> {
@@ -121,7 +136,8 @@ fn renumber(nodes: &mut [Node], next: &mut u64) {
 
 impl Tabs {
     pub fn adopt(&mut self, state: &mut State) {
-        let highest = state.all_tabs().iter().filter_map(|(_, tab)| short_number(&tab.id)).max().unwrap_or(0);
+        let open = state.all_tabs().into_iter().map(|(_, tab)| tab);
+        let highest = open.chain(state.closed.iter().map(|entry| &entry.tab)).filter_map(|tab| short_number(&tab.id)).max().unwrap_or(0);
         self.next = self.next.max(highest);
         for space in &mut state.spaces {
             let before: Vec<String> = space.tabs().iter().map(|tab| tab.id.clone()).collect();
@@ -254,7 +270,7 @@ impl Browser {
     }
 
     pub fn built_in_page(&self, tab: &str) -> Option<String> {
-        env::dangerous::page(self, tab).or_else(|| {
+        page::stopped::page(self, tab).or_else(|| env::dangerous::page(self, tab)).or_else(|| {
             let url = self.tab_url(tab);
             chrome_page(&url).map(|path| format!("{path}{}", url.find('#').map_or("", |at| &url[at..])))
         })
@@ -273,7 +289,7 @@ impl Browser {
             Some(path) => (Content::Chrome { path }, Vec::new()),
             None => (Content::Url(url), env::tab_scripts(self, tab)),
         };
-        let session = browse::lifecycle::take_session(self, tab);
+        let session = if page::stopped::stopped(self, tab) { None } else { browse::lifecycle::take_session(self, tab) };
         let webview = app.create_webview(WebViewOptions {
             parent,
             frame,
@@ -300,6 +316,8 @@ impl Browser {
                 webview,
                 parent,
                 loading: true,
+                arriving: true,
+                failed: false,
                 progress: 0.0,
                 audible: false,
                 can_go_back: false,
@@ -320,8 +338,7 @@ impl Browser {
         let (user, pinned) = (entry.is_user_tab(), space.is_pinned(tab));
         if user && pinned {
             self.release_webview(app, tab);
-            self.state.reset_pinned(tab);
-            self.state.forget_in_splits(tab);
+            self.state.rest_pinned(tab);
             self.after_removal(app, tab);
             return Ok(());
         }
@@ -359,6 +376,7 @@ impl Browser {
         browse::prompts::forget_tab(self, tab);
         self.browse.find.forget_tab(tab);
         env::dangerous::forget(self, app, tab);
+        page::stopped::free_held(self, app, tab);
         if let Some(mut live) = self.tabs.detach(tab) {
             self.windows.pages.retain(|webview| *webview != live.webview);
             app.destroy_webview(live.webview);
@@ -398,6 +416,7 @@ impl Browser {
             }
         }
         browse::lifecycle::forget(self, tab);
+        page::stopped::dismiss(self, app, tab);
         env::forget::on_tab_closed(self);
         self.changed();
     }
@@ -420,7 +439,7 @@ impl Browser {
 
     pub fn navigate_tab(&mut self, app: &mut App, tab: &str, url: &str) -> bool {
         env::dangerous::dismiss(self, app, tab);
-        let was_chrome = self.built_in_page(tab).is_some();
+        let was_chrome = page::stopped::dismiss(self, app, tab) || self.built_in_page(tab).is_some();
         if let Some(entry) = self.state.find_tab_mut(tab) {
             entry.url = url.to_owned();
         }
@@ -460,7 +479,10 @@ impl Browser {
             return waiter(self, app, Err(refusal.message));
         }
         match self.tabs.live_mut(tab) {
-            Some(live) if live.loading => live.waiters.push(waiter),
+            Some(live) if live.loading => {
+                live.waiters.push(waiter);
+                page::stopped::watch(self, tab);
+            }
             Some(_) => {
                 let url = self.tab_url(tab);
                 waiter(self, app, Ok(url));
@@ -478,6 +500,10 @@ impl Browser {
     }
 }
 
+pub fn stands_in(browser: &Browser, tab: &str) -> bool {
+    env::dangerous::warned(browser, tab) || page::stopped::stopped(browser, tab)
+}
+
 fn settle(browser: &mut Browser, app: &mut App, tab: &str, result: Result<String, String>) {
     let waiters = match browser.tabs.live_mut(tab) {
         Some(live) => {
@@ -489,6 +515,11 @@ fn settle(browser: &mut Browser, app: &mut App, tab: &str, result: Result<String
     for waiter in waiters {
         waiter(browser, app, result.clone());
     }
+}
+
+pub fn became_download(browser: &mut Browser, app: &mut App, tab: &str) {
+    settle(browser, app, tab, Ok(browser.tab_url(tab)));
+    browser.changed();
 }
 
 pub fn observe(browser: &mut Browser, app: &mut App, event: &Event) {
@@ -507,24 +538,29 @@ pub fn observe(browser: &mut Browser, app: &mut App, event: &Event) {
         return;
     };
     let warned = env::dangerous::warned(browser, &tab);
+    let stopped = page::stopped::stopped(browser, &tab);
+    let stand_in = warned || stopped;
     match event {
         Event::NavigationStarted { .. } => {
             if let Some(live) = browser.tabs.live_mut(&tab) {
                 live.loading = true;
+                live.arriving = true;
+                live.failed = false;
                 live.loads.started();
                 live.progress = 0.0;
             }
         }
-        Event::NavigationCommitted { url, .. } | Event::UrlChanged { url, .. } if !warned => {
+        Event::NavigationCommitted { url, .. } | Event::UrlChanged { url, .. } if !stand_in => {
             let committed = matches!(event, Event::NavigationCommitted { .. });
             if let Some(live) = browser.tabs.live_mut(&tab).filter(|live| committed || !live.loading) {
                 live.page_url = Some(url.clone());
+                live.arriving &= !committed;
             }
             if let Some(entry) = browser.state.find_tab_mut(&tab) {
                 entry.url = url.clone();
             }
         }
-        Event::TitleChanged { title, .. } => {
+        Event::TitleChanged { title, .. } if !stopped => {
             if let Some(entry) = browser.state.find_tab_mut(&tab) {
                 entry.title = title.clone();
             }
@@ -540,7 +576,7 @@ pub fn observe(browser: &mut Browser, app: &mut App, event: &Event) {
             }
         }
         Event::LoadFinished { url, .. } => {
-            if let Some(entry) = browser.state.find_tab_mut(&tab).filter(|_| !warned) {
+            if let Some(entry) = browser.state.find_tab_mut(&tab).filter(|_| !stand_in) {
                 entry.url = url.clone();
             }
             let (back, forward) = (app.can_go_back(webview), app.can_go_forward(webview));
@@ -558,11 +594,12 @@ pub fn observe(browser: &mut Browser, app: &mut App, event: &Event) {
                 Box::new(move |app, title| {
                     super::with(app, move |browser, app| {
                         if let Ok(title) = title
+                            && !page::stopped::stopped(browser, &tab)
                             && let Some(entry) = browser.state.find_tab_mut(&tab)
                         {
                             entry.title = title;
                         }
-                        if !env::dangerous::warned(browser, &tab) {
+                        if !stands_in(browser, &tab) {
                             browse::loaded(browser, app, &tab);
                         }
                         browser.changed();
@@ -575,7 +612,12 @@ pub fn observe(browser: &mut Browser, app: &mut App, event: &Event) {
             browser.changed();
             return;
         }
-        Event::LoadFailed { error, .. } => settle(browser, app, &tab, Err(error.clone())),
+        Event::LoadFailed { error, .. } => {
+            if let Some(live) = browser.tabs.live_mut(&tab) {
+                live.failed = true;
+            }
+            settle(browser, app, &tab, Err(error.clone()));
+        }
         _ => {}
     }
     browser.changed();
@@ -584,6 +626,19 @@ pub fn observe(browser: &mut Browser, app: &mut App, event: &Event) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_browsers_own_pages_open_its_own_pages() {
+        let page = "https://example.com/";
+        for url in ["orbweave://settings", " ORBWEAVE://import", "file:///etc/hostname", "FILE:///C:/"] {
+            assert!(!may_open(page, url), "{url}");
+        }
+        for url in ["https://example.com/next", "about:blank", "mailto:ada@example.com", ""] {
+            assert!(may_open(page, url), "{url}");
+        }
+        assert!(may_open("orbweave://settings", "orbweave://import"));
+        assert!(may_open("file:///tmp/a.html", "file:///tmp/b.html"));
+    }
 
     #[test]
     fn a_finish_belongs_to_the_load_that_started_last() {
@@ -631,5 +686,14 @@ mod tests {
         assert!(ids.contains(&"t5".to_string()));
         assert_eq!(state.spaces[0].active_tab.as_deref(), Some("t5"));
         assert_eq!(tabs.next_id(), "t6");
+        state.closed.push(orbweave_core::ClosedTab {
+            tab: Tab { id: "t9".into(), ..Tab::new("https://c.test/") },
+            space_id: space,
+            section: Section::Today,
+            folder: None,
+            closed_ms: 0,
+        });
+        tabs.adopt(&mut state);
+        assert_eq!(tabs.next_id(), "t10", "a reopened tab keeps its id, so nothing else may take it");
     }
 }

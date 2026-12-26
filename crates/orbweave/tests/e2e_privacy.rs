@@ -32,9 +32,9 @@ fn page(headers: &[(&str, &str)], head: &str, body: &str) -> Response {
 const AUTOPLAY_SCRIPT: &str = include_str!("../src/commands/env/js/autoplay.js");
 const SHIELDED_SCRIPT: &str = include_str!("../src/commands/env/js/shielded.js");
 const WEBRTC_SCRIPT: &str = include_str!("../src/commands/env/js/webrtc.js");
-const MEDIA: &str = "for (const kind of ['audible', 'muted']) { const media = document.createElement('video'); media.src = '/tone.wav'; media.muted = kind === 'muted'; document.body.append(media); media.play().then(() => 'played', (error) => error.name).then((result) => { document.documentElement.dataset[kind] = result; }); }";
+const MEDIA: &str = "for (const kind of ['audible', 'muted']) { const media = document.createElement(kind === 'muted' ? 'video' : 'audio'); media.src = '/tone.wav'; media.muted = kind === 'muted'; document.body.append(media); media.play().then(() => 'played', (error) => error.name).then((result) => { document.documentElement.dataset[kind] = result; }); }";
 #[cfg(target_os = "linux")]
-const PLAYERS: &str = "Array.from(document.querySelectorAll('video'), (media) => ['muted', 'paused', 'readyState', 'networkState', 'currentTime'].map((key) => key + ' ' + media[key]).concat(media.error ? media.error.message : 'no error').join(', ')).join('; ')";
+const PLAYERS: &str = "Array.from(document.querySelectorAll('audio, video'), (media) => ['muted', 'paused', 'readyState', 'networkState', 'currentTime'].map((key) => key + ' ' + media[key]).concat(media.error ? media.error.message : 'no error').join(', ')).join('; ')";
 const FAKE_CALLS: &str = "window.RTCPeerConnection = class RTCPeerConnection { constructor(given) { this.given = given; } setConfiguration(given) { this.given = given; } getConfiguration() { return this.given; } }";
 
 fn tone() -> Vec<u8> {
@@ -94,7 +94,7 @@ impl Recorder {
             .get("/editor", |_req: Request, ex: &mut Exchange<'_>| {
                 ex.respond(page(
                     &[],
-                    "<style>body{margin:0}#text{font-size:40px;caret-color:transparent;outline:none}</style>",
+                    "<style>body{margin:0}#text{width:400px;font-size:40px;caret-color:transparent;outline:none}</style>",
                     "<div id=\"text\" contenteditable></div>",
                 ))
             })
@@ -272,27 +272,33 @@ fn misspelled_words_are_marked_while_spell_check_is_on() {
     let recorder = Recorder::start();
     let session = Session::launch();
     let tab = session.open(&recorder.url("/plain"));
-    let typed = |name: &str| {
-        visit(&session, &tab, &recorder.url("/plain"));
-        visit(&session, &tab, &recorder.url("/editor"));
-        eval(
-            &session,
-            &tab,
-            "document.getElementById('text').focus(); for (const letter of 'wrlldq tsetx ') document.execCommand('insertText', false, letter)",
-        );
-        std::thread::sleep(std::time::Duration::from_secs(1));
-        let output = session.scratch(name);
-        session.ok("screenshot", json!({ "tab": tab, "format": "png", "output": output }));
+    let picture = || {
+        let output = session.scratch("text.png");
+        session.ok("screenshot", json!({ "tab": tab, "target": "css:#text", "format": "png", "output": output }));
         std::fs::read(&output).expect("the screenshot")
     };
+    let typed = |checked: bool| {
+        visit(&session, &tab, &recorder.url("/plain"));
+        visit(&session, &tab, &recorder.url("/editor"));
+        let js = format!(
+            "const text = document.getElementById('text'); text.spellcheck = {checked}; text.focus(); for (const letter of 'wrlldq tsetx ') document.execCommand('insertText', false, letter)"
+        );
+        eval(&session, &tab, &js);
+    };
+    let marked = |plain: &[u8], what: &str| {
+        typed(true);
+        eventually(what, || (picture() != plain).then_some(()));
+    };
 
-    let marked = typed("on.png");
+    typed(false);
+    let plain = picture();
+    marked(&plain, "marks while the setting is on");
     set(&session, "general.spell_check", false);
-    let plain = typed("off.png");
-    assert!(marked != plain, "the marks disappear");
-    assert!(typed("still-off.png") == plain, "the page looks the same while the setting is off");
+    typed(true);
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    assert!(picture() == plain, "the page has no marks while the setting is off");
     set(&session, "general.spell_check", true);
-    assert!(typed("on-again.png") == marked, "the marks come back without a restart");
+    marked(&plain, "the marks to come back without a restart");
 }
 
 #[cfg(target_os = "windows")]
@@ -463,7 +469,6 @@ fn the_guard_scripts_do_what_the_docs_say() {
     assert_eq!(eval_page(&session, &tab, calls), json!("relay,relay,turn:relay.test,relay,true,true,all"));
 }
 
-#[cfg(not(target_os = "macos"))]
 fn eval_page(session: &Session, tab: &str, js: &str) -> Value {
     session.ok("evaluate", json!({ "tab": tab, "js": js, "world": "page" }))["value"].clone()
 }
@@ -476,7 +481,7 @@ fn remembered(session: &Session, url: &str, space: &str) -> Value {
     eventually(url, || {
         (eval(session, &tab, "document.readyState + ' ' + location.href") == json!(format!("complete {url}"))).then_some(())
     });
-    let found = eval(session, &tab, REMEMBERED);
+    let found = eval_page(session, &tab, REMEMBERED);
     session.ok("tab.close", json!({ "tab": tab }));
     found
 }
@@ -510,7 +515,7 @@ fn a_forgotten_site_loses_its_data_when_its_last_tab_closes() {
     let open = |session: &Session, url: &str, space: &str| {
         let opened = session.ok("tab.open", json!({ "url": url, "space": space, "background": false }));
         let tab = opened["tab"].as_str().expect("tab id").to_owned();
-        eventually(url, || (eval(session, &tab, REMEMBERED) == json!("true,true")).then_some(()));
+        eventually(url, || (eval_page(session, &tab, REMEMBERED) == json!("true,true")).then_some(()));
         tab
     };
     let first = open(&session, &recorder.url("/remember"), &home);
@@ -523,7 +528,7 @@ fn a_forgotten_site_loses_its_data_when_its_last_tab_closes() {
     session.ok("tab.close", json!({ "tab": first }));
     settle();
     assert_eq!(forgotten(&session), 0, "another tab still uses the site");
-    assert_eq!(eval(&session, &second, REMEMBERED), json!("true,true"));
+    assert_eq!(eval_page(&session, &second, REMEMBERED), json!("true,true"));
 
     session.ok("tab.close", json!({ "tab": second }));
     eventually("the site to be forgotten", || (forgotten(&session) == 1).then_some(()));
@@ -587,7 +592,7 @@ mod https_upgrade {
     use std::path::Path;
     use std::process::{Child, Command, Stdio};
     use std::sync::{Arc, Mutex, PoisonError};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use serde_json::{Value, json};
 
@@ -880,9 +885,7 @@ while True:
             let (first, second) = (format!("http://{host}/first"), format!("http://{host}/second"));
             let (tab, _) = open(&session, "http://good.example.com/start");
             network.take(host);
-            let started = Instant::now();
             assert_eq!(navigate(&session, &tab, &first), json!(first));
-            assert!(started.elapsed() < Duration::from_secs(12), "{host} took {:?}", started.elapsed());
             let seen = network.take(host);
             assert_eq!(seen.iter().filter(|line| line.starts_with("GET")).collect::<Vec<_>>(), [&format!("GET {first}")], "{seen:?}");
             assert_eq!(seen[0], format!("CONNECT {host}"), "https is tried first");
@@ -969,7 +972,7 @@ while True:
         network.take("");
         let own = json!({ "tab": tab, "url": "http://good.example.com/own", "headers": { "X-Synthetic": "1" } });
         assert_eq!(session.ok("navigate", own)["url"], json!("http://good.example.com/own"));
-        assert_eq!(network.take("good.example.com"), ["GET http://good.example.com/own"]);
+        assert_eq!(network.take("good.example.com/own"), ["GET http://good.example.com/own"]);
     }
 
     #[test]

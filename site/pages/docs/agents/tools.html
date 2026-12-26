@@ -1,7 +1,7 @@
 title: Agent tool reference
 description: Every orbweave tool an agent can call, grouped by area, with its parameters, CLI command, permission class and MCP pack, plus the error codes.
 ---
-<p>This page lists the 249 tools an agent can call. Each one is a command in the registry, so the same name, parameters and result work as an MCP tool, a CLI command and an HTTP endpoint. Use it as a lookup table. The other guides in this section explain when to reach for which tool.</p>
+<p>This page lists the 252 tools an agent can call. Each one is a command in the registry, so the same name, parameters and result work as an MCP tool, a CLI command and an HTTP endpoint. Use it as a lookup table. The other guides in this section explain when to reach for which tool.</p>
 
 <div class="callout warn"><p><strong>Early release.</strong> Names and defaults can still change. Every tool answers on every platform, but some return <code>unsupported_on_platform</code> on Windows and Linux. The <a href="/docs/status/">status page</a> lists the known gaps.</p></div>
 
@@ -117,12 +117,12 @@ description: Every orbweave tool an agent can call, grouped by area, with its pa
 <tr><td><code>mute</code></td><td>Mute or unmute the sound of a tab</td><td><code>muted?</code></td><td><code>mute [tab]</code></td><td>Manage</td><td>full</td></tr>
 <tr><td><code>tab_archive</code></td><td>Move a Today tab out of the sidebar into the searchable archive</td><td>none</td><td><code>tab archive [tab]</code></td><td>Manage</td><td>full</td></tr>
 <tr><td><code>today_clear</code></td><td>Archive every Today tab in a Space in one step</td><td><code>space?</code></td><td><code>today clear</code></td><td>Manage</td><td>full</td></tr>
-<tr><td><code>archive_search</code></td><td>Find tabs that were archived from Today or closed</td><td><code>limit? = 20</code>, <code>query?</code>, <code>since?</code></td><td><code>archive search [query]</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>archive_search</code></td><td>Find tabs that were archived from Today or closed</td><td><code>limit? = 20</code>, <code>offset? = 0</code>, <code>query?</code>, <code>since?</code></td><td><code>archive search [query]</code></td><td>Read</td><td>full</td></tr>
 <tr><td><code>archive_restore</code></td><td>Bring an archived tab back to Today in the Space it came from</td><td><code>entry</code></td><td><code>archive restore &lt;entry&gt;</code></td><td>Manage</td><td>full</td></tr>
 <tr><td><code>group_create</code></td><td>Create a group in Today for the tabs of one task, so the user can watch and close them together</td><td><code>name</code>, <code>color?: gray|red|orange|yellow|green|teal|blue|purple|pink</code>, <code>space?</code>, <code>tabs?</code></td><td><code>group create &lt;name&gt;</code></td><td>Manage</td><td>full</td></tr>
 <tr><td><code>group_close</code></td><td>Close a group and every tab in it</td><td><code>group</code>, <code>archive? = true</code></td><td><code>group close &lt;group&gt;</code></td><td>Manage</td><td>full</td></tr>
 <tr><td><code>spaces_list</code></td><td>List the Spaces with their ids, themes, agent access and tab counts</td><td>none</td><td><code>spaces list</code></td><td>Read</td><td>full</td></tr>
-<tr><td><code>space_create</code></td><td>Create a Space with its own website data store</td><td><code>name</code>, <code>accent?</code>, <code>color?</code>, <code>ephemeral?</code>, <code>from?</code>, <code>icon?</code>, <code>switch? = false</code></td><td><code>space create &lt;name&gt;</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>space_create</code></td><td>Create a Space with its own logins and site data</td><td><code>name?</code>, <code>accent?</code>, <code>color?</code>, <code>ephemeral?</code>, <code>from?</code>, <code>icon?</code>, <code>switch? = false</code></td><td><code>space create [name]</code></td><td>Manage</td><td>full</td></tr>
 <tr><td><code>space_set</code></td><td>Rename a Space or change its icon, color or accent</td><td><code>space</code>, <code>accent?</code>, <code>color?</code>, <code>icon?</code>, <code>name?</code></td><td><code>space set &lt;space&gt;</code></td><td>Manage</td><td>full</td></tr>
 <tr><td><code>space_switch</code></td><td>Show another Space in the window</td><td><code>space</code></td><td><code>space switch &lt;space&gt;</code></td><td>Manage</td><td>full</td></tr>
 <tr><td><code>space_next</code></td><td>Show the next Space in sidebar order, wrapping around</td><td>none</td><td><code>space next</code></td><td>Manage</td><td>full</td></tr>
@@ -173,7 +173,7 @@ description: Every orbweave tool an agent can call, grouped by area, with its pa
 <tr><td><code>favorites_list</code></td><td>List the sites in the favorites row</td><td>none</td><td><code>favorites list</code></td><td>Read</td><td>full</td></tr>
 <tr><td><code>favorite_add</code></td><td>Keep a site in the favorites row at the top of the sidebar, shared by every Space</td><td><code>title?</code>, <code>url?</code></td><td><code>favorite add [url]</code></td><td>Manage</td><td>full</td></tr>
 <tr><td><code>favorite_remove</code></td><td>Take a site out of the favorites row</td><td><code>favorite</code></td><td><code>favorite remove &lt;favorite&gt;</code></td><td>Manage</td><td>full</td></tr>
-<tr><td><code>settings_show</code></td><td>Open the settings page in a tab</td><td><code>section?: general|appearance|tabs|search|privacy|passwords|autofill|agents|shortcuts|boosts|backups|updates</code></td><td><code>settings show [section]</code></td><td>Manage</td><td>full</td></tr>
+<tr><td><code>settings_show</code></td><td>Open the settings page in a tab</td><td><code>section?: general|appearance|tabs|search|privacy|passwords|autofill|agents|shortcuts|boosts|backups|updates</code>, <code>setting?</code></td><td><code>settings show [section]</code></td><td>Manage</td><td>full</td></tr>
 <tr><td><code>history_show</code></td><td>Open the history page in a tab</td><td>none</td><td><code>history show</code></td><td>Manage</td><td>full</td></tr>
 <tr><td><code>library_show</code></td><td>Open the library page with history, downloads, the reading list and the archive</td><td>none</td><td><code>library show</code></td><td>Manage</td><td>full</td></tr>
 <tr><td><code>downloads_show</code></td><td>Open the downloads list in the toolbar</td><td>none</td><td><code>downloads show</code></td><td>Manage</td><td>full</td></tr>
@@ -181,7 +181,7 @@ description: Every orbweave tool an agent can call, grouped by area, with its pa
 <tr><td><code>shortcuts_list</code></td><td>List keyboard shortcuts and the commands they run</td><td><code>group?: tabs|spaces|navigation|palette|split|find|window|devtools|agents</code></td><td><code>shortcuts list</code></td><td>Read</td><td>full</td></tr>
 <tr><td><code>tab_view_source</code></td><td>Show the HTML of the page in a tab</td><td><code>maxChars? = 20000</code>, <code>open?</code></td><td><code>tab view source [tab]</code></td><td>Read</td><td>full</td></tr>
 <tr><td><code>tab_reader</code></td><td>Show the page's article alone in a clean, readable column, or go back to the page</td><td><code>state?: toggle|on|off = toggle</code></td><td><code>tab reader [tab]</code></td><td>Interact</td><td>full</td></tr>
-<tr><td><code>tab_translate</code></td><td>Translate the page's text on this computer, or show the original again; returns when the visible part is done</td><td><code>state?: toggle|on|off = toggle</code>, <code>to?: string</code>, <code>from?: string</code></td><td><code>tab translate [tab]</code></td><td>Interact</td><td>full</td></tr>
+<tr><td><code>tab_translate</code></td><td>Translate the page's text on this computer, or show the original again; returns when the visible part is done</td><td><code>state?: toggle|on|off = toggle</code>, <code>to?</code>, <code>from?</code></td><td><code>tab translate [tab]</code></td><td>Interact</td><td>full</td></tr>
 </tbody>
 </table>
 <ul>
@@ -287,12 +287,12 @@ description: Every orbweave tool an agent can call, grouped by area, with its pa
 <tbody>
 <tr><td><code>auth_login</code></td><td>Sign in on the current page with a vault credential, including multi-step and TOTP forms</td><td><code>credential?</code>, <code>submit? = true</code>, <code>timeout? = 30000</code>, <code>totp?: auto|skip = auto</code></td><td><code>auth login</code></td><td>Sensitive</td><td>core</td></tr>
 <tr><td><code>auth_status</code></td><td>Guess whether the current site is signed in</td><td>none</td><td><code>auth status</code></td><td>Read</td><td>vault</td></tr>
-<tr><td><code>vault_list</code></td><td>List saved credentials: id, origin, username, TOTP and last use, never secrets</td><td><code>origin?</code></td><td><code>vault list</code></td><td>Read</td><td>vault</td></tr>
+<tr><td><code>vault_list</code></td><td>List saved credentials and agent passkeys: id, origin, username, TOTP and last use, never secrets</td><td><code>origin?</code></td><td><code>vault list</code></td><td>Read</td><td>vault</td></tr>
 <tr><td><code>vault_fill</code></td><td>Fill one field from the vault; the value never comes back</td><td><code>credential</code>, <code>target</code>, <code>field?: username|password|totp|card_number|card_cvc|card_expiry|custom = password</code></td><td><code>vault fill &lt;target&gt;</code></td><td>Sensitive</td><td>vault</td></tr>
 <tr><td><code>vault_request</code></td><td>Ask the user to add or pick a credential for a site</td><td><code>origin</code>, <code>reason?</code></td><td><code>vault request &lt;origin&gt;</code></td><td>Sensitive</td><td>vault</td></tr>
 <tr><td><code>vault_save</code></td><td>Save a user name and password for a site in the system keychain</td><td><code>origin</code>, <code>password</code>, <code>totp?</code>, <code>username?</code></td><td><code>vault save &lt;origin&gt;</code></td><td>Sensitive</td><td>vault</td></tr>
 <tr><td><code>http_auth</code></td><td>Answer Basic, Digest or NTLM challenges for the tab from the vault</td><td><code>credential</code></td><td><code>http auth</code></td><td>Sensitive</td><td>vault</td></tr>
-<tr><td><code>passkey_agent</code></td><td>Arms the agent's own tab so the page's next passkey request is answered from the vault, once, within 60 seconds</td><td><code>action: register|use</code>, <code>rp</code></td><td><code>passkey agent &lt;action&gt;</code></td><td>Sensitive</td><td>vault</td></tr>
+<tr><td><code>passkey_agent</code></td><td>Arm the agent's own tab so the page's next passkey request is answered from the vault, once, within 60 seconds</td><td><code>action: register|use</code>, <code>rp</code></td><td><code>passkey agent &lt;action&gt;</code></td><td>Sensitive</td><td>vault</td></tr>
 <tr><td><code>cards_list</code></td><td>List saved payment cards: id, name, last four digits and expiry, never the number</td><td>none</td><td><code>cards list</code></td><td>Read</td><td>vault</td></tr>
 <tr><td><code>card_fill</code></td><td>Fill one field from a saved payment card; the number never comes back</td><td><code>id</code>, <code>target</code>, <code>field?: number|name|expiry|expiry_month|expiry_year = number</code></td><td><code>card fill &lt;target&gt;</code></td><td>Sensitive</td><td>vault</td></tr>
 </tbody>
@@ -380,7 +380,7 @@ description: Every orbweave tool an agent can call, grouped by area, with its pa
 <li>Agent downloads go to <code>Downloads/orbweave/&lt;agent&gt;/</code>.</li>
 <li>Programs, installers, scripts, archives and files over 500 MB are held until <code>downloads_keep</code>, which needs approval.</li>
 <li>A click that starts a download says so: <code>download d1 started "invoices-2026-12.csv"</code>. Follow it with <code>download_wait</code>.</li>
-<li><code>file_read</code> reads the text of a PDF. Locked files are refused on Windows, and on Linux unless the poppler library is installed (<code>libpoppler-glib8t64</code> on Ubuntu and Debian, <code>poppler-glib</code> on Fedora and Arch). Scanned pages have no text to read.</li>
+<li><code>file_read</code> reads the text of a PDF. Files that need a password to open are refused. Scanned pages have no text to read.</li>
 </ul>
 
 <h2 id="cookies-storage">Cookies and storage</h2>
@@ -415,6 +415,7 @@ description: Every orbweave tool an agent can call, grouped by area, with its pa
 </table>
 <ul>
 <li>The result lists what this engine could not apply under <code>unsupported</code>. On Linux that is the color scheme, print media and the device pixel ratio.</li>
+<li><code>timezone</code> changes dates that a page formats, and the offset it reads. <code>getHours</code> and the other plain <code>Date</code> fields keep the zone of the computer.</li>
 </ul>
 
 <h2 id="batching">Batching and parallel work</h2>
@@ -549,7 +550,7 @@ description: Every orbweave tool an agent can call, grouped by area, with its pa
 <tbody>
 <tr><td><code>history_search</code></td><td>Find pages visited before by words in their title or URL, ranked by match, frequency and recency</td><td><code>limit? = 20</code>, <code>offset? = 0</code>, <code>order?: best|recent = best</code>, <code>query?</code>, <code>since?</code>, <code>space?</code></td><td><code>history search [query]</code></td><td>Read</td><td>full</td></tr>
 <tr><td><code>history_clear</code></td><td>Remove visits from history, everything or only a time span, Space or page</td><td><code>since?</code>, <code>space?</code>, <code>url?</code></td><td><code>history clear</code></td><td>Sensitive</td><td>full</td></tr>
-<tr><td><code>reading_list</code></td><td>List pages saved to read later</td><td><code>limit? = 50</code>, <code>query?</code>, <code>space?</code>, <code>unread? = false</code></td><td><code>reading list [query]</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>reading_list</code></td><td>List pages saved to read later</td><td><code>limit? = 50</code>, <code>offset? = 0</code>, <code>query?</code>, <code>space?</code>, <code>unread? = false</code></td><td><code>reading list [query]</code></td><td>Read</td><td>full</td></tr>
 <tr><td><code>reading_add</code></td><td>Save a page to read later; saving it again moves it to the top as unread</td><td><code>space?</code>, <code>title?</code>, <code>url?</code></td><td><code>reading add [url]</code></td><td>Manage</td><td>full</td></tr>
 <tr><td><code>reading_mark</code></td><td>Mark a page in the reading list as read or unread</td><td><code>item</code>, <code>state?: read|unread = read</code></td><td><code>reading mark &lt;item&gt;</code></td><td>Manage</td><td>full</td></tr>
 <tr><td><code>reading_remove</code></td><td>Take a page out of the reading list</td><td><code>item</code></td><td><code>reading remove &lt;item&gt;</code></td><td>Manage</td><td>full</td></tr>
@@ -557,6 +558,8 @@ description: Every orbweave tool an agent can call, grouped by area, with its pa
 <tr><td><code>data_clear</code></td><td>Clear cookies, storage, cache or site permissions of a whole Space</td><td><code>space?</code>, <code>types?</code></td><td><code>data clear</code></td><td>Sensitive</td><td>full</td></tr>
 <tr><td><code>default_browser_status</code></td><td>Say whether orbweave is the default browser, and which app opens each kind of link and file</td><td></td><td><code>default browser status</code></td><td>Read</td><td>full</td></tr>
 <tr><td><code>import_list</code></td><td>List the browsers and profiles on this computer that orbweave can import from</td><td>none</td><td><code>import list</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>backup_status</code></td><td>Show the last backup and the state of settings sync: last sync, machines and last error</td><td>none</td><td><code>backup status</code></td><td>Read</td><td>full</td></tr>
+<tr><td><code>backup_sync</code></td><td>Share this machine's settings and Space layout and take over newer changes from the others</td><td><code>password?</code></td><td><code>backup sync</code></td><td>Manage</td><td>full</td></tr>
 <tr><td><code>backup_list</code></td><td>List the backup bundles on a target, newest first</td><td><code>allDevices? = false</code>, <code>target?</code></td><td><code>backup list</code></td><td>Read</td><td>full</td></tr>
 <tr><td><code>backup_run</code></td><td>Write an encrypted backup bundle to a target and prune old bundles there</td><td><code>exclude?</code>, <code>include?</code>, <code>password?</code>, <code>schedule?</code>, <code>space?</code>, <code>target?</code></td><td><code>backup run</code></td><td>Manage</td><td>full</td></tr>
 <tr><td><code>backup_verify</code></td><td>Decrypt a bundle and check every entry against its manifest without restoring</td><td><code>bundle</code>, <code>password?</code>, <code>target?</code></td><td><code>backup verify &lt;bundle&gt;</code></td><td>Read</td><td>full</td></tr>
@@ -604,7 +607,8 @@ description: Every orbweave tool an agent can call, grouped by area, with its pa
 </tbody>
 </table>
 <ul>
-<li><code>evaluate</code> runs in an isolated world by default. It sees the DOM but not the page's JavaScript variables. <code>world: page</code> is denied unless the user turned on the <code>page.page_world_eval</code> setting.</li>
+<li><code>evaluate</code> runs in an isolated world by default. It sees the DOM but not the page's JavaScript variables. <code>world: page</code> is denied unless the user turned on the <code>page.page_world_eval</code> setting, and asks in every Space.</li>
+<li>Scripts can read what a site keeps, so <code>evaluate</code>, <code>js</code> in <code>wait_for</code>, <code>wait_any</code> and <code>watch_create</code>, and <code>route</code> with a response wait for approval, once per site, Space and task. An ephemeral Space without sign-ins asks nothing.</li>
 </ul>
 
 <h2 id="meta">Meta tools</h2>

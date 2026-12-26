@@ -1,10 +1,13 @@
-use std::time::Duration;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::json;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_NAVIGATION_KIND, COREWEBVIEW2_NAVIGATION_KIND_BACK_OR_FORWARD, COREWEBVIEW2_NAVIGATION_KIND_NEW_DOCUMENT,
-    COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_ALWAYS_ALLOW, COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_CANCEL, ICoreWebView2,
-    ICoreWebView2_14, ICoreWebView2NavigationStartingEventArgs, ICoreWebView2NavigationStartingEventArgs3,
+    COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_ALWAYS_ALLOW, COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_CANCEL,
+    COREWEBVIEW2_WEB_ERROR_STATUS, ICoreWebView2, ICoreWebView2_14, ICoreWebView2NavigationStartingEventArgs,
+    ICoreWebView2NavigationStartingEventArgs3, ICoreWebView2ServerCertificateErrorDetectedEventArgs,
 };
 use webview2_com::ServerCertificateErrorDetectedEventHandler;
 use windows::core::{BOOL, Interface};
@@ -16,9 +19,14 @@ use super::runtime;
 use super::scripting;
 use super::strings::{error_text, hstring, read};
 use super::test_network;
+use crate::certificates::{self, CertificateFault};
 use crate::https_upgrade::{ANSWER_LIMIT, Entry, Load, Secure, upgrades};
 use crate::slices::EnvEvent;
 use crate::types::{Event, Reply, WebViewId, World};
+
+thread_local! {
+    static DISTRUSTED: RefCell<HashMap<WebViewId, (String, CertificateFault)>> = RefCell::new(HashMap::new());
+}
 
 const OTHER: i32 = 5;
 const PAGE_LIMIT: Duration = Duration::from_millis(500);
@@ -149,6 +157,27 @@ pub(crate) fn fall_back(id: WebViewId, webview: &ICoreWebView2, failed: String, 
     });
 }
 
+fn distrust(id: WebViewId, url: String, args: &ICoreWebView2ServerCertificateErrorDetectedEventArgs) {
+    let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
+    if unsafe { args.ErrorStatus(&mut status) }.is_err() {
+        return;
+    }
+    let mut valid_from = 0.0;
+    let dated = unsafe { args.ServerCertificate().and_then(|certificate| certificate.ValidFrom(&mut valid_from)) }.is_ok();
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|since| since.as_secs_f64()).unwrap_or_default();
+    if let Some(fault) = certificates::from_webview2(status.0, dated.then_some(valid_from), now) {
+        DISTRUSTED.with_borrow_mut(|distrusted| distrusted.insert(id, (url, fault)));
+    }
+}
+
+pub(crate) fn distrusted(id: WebViewId, url: &str) -> Option<CertificateFault> {
+    DISTRUSTED.with_borrow_mut(|distrusted| distrusted.remove(&id)).filter(|(address, _)| address == url).map(|(_, fault)| fault)
+}
+
+pub(crate) fn forget_distrusted(id: WebViewId) {
+    DISTRUSTED.with_borrow_mut(|distrusted| distrusted.remove(&id));
+}
+
 pub(crate) fn attach(id: WebViewId, webview: &ICoreWebView2, token: &mut i64) -> windows::core::Result<()> {
     let Ok(webview) = webview.cast::<ICoreWebView2_14>() else {
         return Ok(());
@@ -161,12 +190,12 @@ pub(crate) fn attach(id: WebViewId, webview: &ICoreWebView2, token: &mut i64) ->
         if test_network::trusts(&url) {
             return unsafe { args.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_ALWAYS_ALLOW) };
         }
-        let Some(number) = events::attempt_loading(id, &url) else {
-            return Ok(());
-        };
-        if let Some(plain) = upgrades(|upgrades| upgrades.failed(id, Some(number))) {
-            unsafe { args.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_CANCEL)? };
-            fall_back(id, &sender, url, plain);
+        unsafe { args.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_CANCEL)? };
+        let attempt = events::attempt_loading(id, &url);
+        match attempt.and_then(|number| upgrades(|upgrades| upgrades.failed(id, Some(number)))) {
+            Some(plain) => fall_back(id, &sender, url, plain),
+            None if attempt.is_none() => distrust(id, url, &args),
+            None => {}
         }
         Ok(())
     }));

@@ -4,6 +4,12 @@
   if (host.__orbweave && typeof host.__orbweave.run === "function") return host.__orbweave;
   const channel = String((config && config.channel) || "");
 
+  const refuseCookies = () => {
+    throw new Error("scripts in the agent world cannot use cookies; use cookies_get");
+  };
+  if (typeof Document === "function") Object.defineProperty(Document.prototype, "cookie", { get: refuseCookies, set: refuseCookies, enumerable: true, configurable: false });
+  if ("cookieStore" in host) Object.defineProperty(host, "cookieStore", { get: refuseCookies, enumerable: true, configurable: false });
+
   const ELEMENT_NODE = 1;
   const TEXT_NODE = 3;
   const DOCUMENT_NODE = 9;
@@ -88,16 +94,16 @@
 
   const clock = {
     now: () => (host.performance && typeof performance.now === "function" ? performance.now() : Date.now()),
-    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    halts: 0,
+    unlessHalted: (start) => {
+      const started = clock.halts;
+      return new Promise((resolve, reject) =>
+        start(() => (clock.halts === started ? resolve() : reject(fail("paused_by_user", "the user stopped this action")))),
+      );
+    },
+    sleep: (ms) => clock.unlessHalted((finish) => setTimeout(finish, ms)),
     frame: () =>
-      new Promise((resolve) => {
-        let done = false;
-        const finish = () => {
-          if (!done) {
-            done = true;
-            resolve();
-          }
-        };
+      clock.unlessHalted((finish) => {
         if (typeof host.requestAnimationFrame === "function") host.requestAnimationFrame(finish);
         setTimeout(finish, 50);
       }),
@@ -383,10 +389,16 @@
         const record = ref ? records.get(ref) : null;
         const doc = record && (weak && record.doc ? record.doc.deref() : record.doc);
         if (!record || doc !== node.el.ownerDocument) continue;
+        release(ref, held(record));
         record.holder = weak ? new WeakRef(node.el) : node.el;
         refOf.set(node.el, ref);
         nodeIds.set(node.el, record.node);
       }
+    }
+    function release(ref, el) {
+      if (!el || refOf.get(el) !== ref) return;
+      refOf.delete(el);
+      nodeIds.delete(el);
     }
     function resume(floor) {
       refSequence = Math.max(refSequence, floor);
@@ -400,8 +412,9 @@
       const doc = weak && record.doc ? record.doc.deref() : record.doc;
       const again = doc ? roles.refind(record.print, doc) : null;
       if (again) {
+        release(ref, el);
         record.holder = weak ? new WeakRef(again) : again;
-        refOf.set(again, ref);
+        if (!refOf.has(again)) refOf.set(again, ref);
         return again;
       }
       throw fail("detached", "@" + ref + " (" + [record.print.role || record.print.tag, record.print.name ? text.quote(record.print.name) : ""].join(" ").trim() + ") is no longer on the page");
@@ -2368,7 +2381,7 @@
           const normalized = errors.normalize(error, "internal");
           if (normalized.code === "invalid_args") throw normalized;
           if (normalized.code === "not_found" && source.ref != null) throw normalized;
-          if (normalized.code === "ambiguous") throw normalized;
+          if (normalized.code === "ambiguous" || normalized.code === "paused_by_user") throw normalized;
           last = normalized;
         }
         if (clock.now() - started >= (last.final ? Math.min(timeout, FINAL_PATIENCE) : timeout)) throw fail(last.code, last.message);
@@ -3681,18 +3694,18 @@
         visibility: document.visibilityState || null,
       };
     }
+    function originOf(el) {
+      try {
+        return dom.docOf(el).location.origin;
+      } catch (error) {
+        return null;
+      }
+    }
     function origin(source) {
       const el = targets.resolve(source);
-      const doc = dom.docOf(el);
-      let value = null;
-      try {
-        value = doc.location.origin;
-      } catch (error) {
-        value = null;
-      }
-      return { ref: refs.refFor(el), origin: value, top: String(location.origin), secret: el.localName === "input" && (el.getAttribute("type") || "").toLowerCase() === "password" };
+      return { ref: refs.refFor(el), origin: originOf(el), top: String(location.origin), secret: el.localName === "input" && (el.getAttribute("type") || "").toLowerCase() === "password" };
     }
-    return { describe, searchText, frames, html, pageInfo, origin };
+    return { describe, searchText, frames, html, pageInfo, origin, originOf };
   })();
 
   const helpers = (() => {
@@ -4237,19 +4250,26 @@
 
   const operations = (() => {
     const SUGGEST_PATIENCE = 1500;
+    const PAINT_PATIENCE = 1500;
     const POINTER = { visible: true, enabled: true, stable: true, point: true, hit: true };
     function mouseOptions(source) {
       const button = args.string(source, "button", "left");
       if (!(button in input.BUTTONS)) throw fail("invalid_args", "button must be left, middle or right");
       return { button: input.BUTTONS[button], mods: input.modifiers(args.list(source, "modifiers") || []) };
     }
+    async function painted() {
+      const shown = () => typeof host.performance.getEntriesByType !== "function" || performance.getEntriesByType("paint").some((entry) => entry.name === "first-contentful-paint");
+      while (host.performance && clock.now() < PAINT_PATIENCE && !shown()) await clock.frame();
+    }
     function nativeReply(found) {
       return Object.assign({ ref: refs.refFor(found.el), point: geometry.pointOf(found.target, found.point), rect: geometry.rectOf(found.target) }, geometry.viewportInfo(dom.docOf(found.el)));
     }
     async function pointer(source, count) {
       const options = mouseOptions(source);
+      const native = args.flag(source, "native", false);
+      if (native) await painted();
       const found = await actionability.wait(source, POINTER);
-      if (args.flag(source, "native", false)) return nativeReply(found);
+      if (native) return nativeReply(found);
       input.click(found.target, found.point.x, found.point.y, { button: options.button, count, mods: options.mods });
       return { ref: refs.refFor(found.el), point: geometry.pointOf(found.target, found.point) };
     }
@@ -4277,6 +4297,11 @@
       const value = args.string(source, "value", null);
       if (value == null) throw fail("invalid_args", "fill needs value");
       const found = await actionability.wait(source, { visible: true, enabled: true, editable: true });
+      const expected = args.object(source.expect, "expect");
+      if (expected.top != null && (expected.top !== String(location.origin) || expected.origin !== inspect.originOf(found.el))) {
+        throw fail("detached", "the page moved to another site");
+      }
+      if (args.flag(source, "private", false)) attempt(() => found.el.style.setProperty("-webkit-text-security", "disc", "important"));
       await typeAhead(found.el, () => input.fill(found.el, value));
       return { ref: refs.refFor(found.el), value: reportValue(found.el) };
     }
@@ -4392,6 +4417,7 @@
       try {
         return await findOption(el, wanted, 200);
       } catch (error) {
+        if (error.code === "paused_by_user") throw error;
         input.fill(el, wanted);
         return findOption(el, wanted, timeout);
       }
@@ -4417,6 +4443,7 @@
       return states.checkedState(el, roles.roleOf(el)) === "checked";
     }
     async function setChecked(source, want) {
+      if (args.flag(source, "native", false)) await painted();
       const found = await actionability.wait(source, { visible: true, enabled: true, stable: true, point: true, hit: true, label: true });
       const el = found.el;
       const role = roles.roleOf(el);
@@ -4706,6 +4733,7 @@
           results.push({ key, ref: field.ref, status: "filled" });
         } catch (error) {
           const normalized = errors.normalize(error, "internal");
+          if (normalized.code === "paused_by_user") throw error;
           results.push({ key, ref: hits[0].ref, status: "error", code: normalized.code, message: normalized.message });
         }
       }
@@ -4795,7 +4823,10 @@
     refs.resume(refFloor);
     snapshot.resume(snapshotFloor);
   }
-  const api = { run, resume, mark: () => [refs.issued(), snapshot.issued()], version: 1, document: String(Math.random()) };
+  const halt = () => {
+    clock.halts += 1;
+  };
+  const api = { run, resume, halt, mark: () => [refs.issued(), snapshot.issued()], version: 1, document: String(Math.random()) };
   try {
     Object.defineProperty(host, "__orbweave", { value: api, configurable: false, enumerable: false, writable: false });
   } catch (error) {

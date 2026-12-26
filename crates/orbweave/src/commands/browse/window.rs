@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::util::{caller_window, describe, ensure_window, flag, main_window, spec, text};
 use crate::browser::Browser;
-use crate::browser::tabs::{OpenTab, chrome_page, page_url};
+use crate::browser::tabs::{OpenTab, chrome_page, may_open, page_url};
 use crate::browser::windows::{self, WindowKind};
 use crate::command::{Command, Ctx, Responder};
 use crate::error::CommandError;
@@ -238,7 +238,7 @@ fn sidebar_focus() -> Command {
             "window",
             "Focus sidebar",
             "Move keyboard focus to the sidebar",
-            "Use to pick a tab with the arrow keys",
+            "Use to pick a tab with the arrow keys; for an agent it only shows the sidebar, and the keyboard stays where it is",
             Permission::Manage,
         )
     };
@@ -248,7 +248,9 @@ fn sidebar_focus() -> Command {
             ctx.browser.settings.appearance.sidebar_hidden = false;
             ctx.browser.changed();
         }
-        focus_chrome(ctx, json!({ "type": "focus", "target": "sidebar" }));
+        if !ctx.caller.is_agent() {
+            focus_chrome(ctx, json!({ "type": "focus", "target": "sidebar" }));
+        }
         responder.ok(super::util::ok());
     })
     .with_text(super::util::ok_text)
@@ -272,11 +274,15 @@ fn palette_open() -> Command {
             "window",
             "Command bar",
             "Open the command bar to search, go to an address or run a command",
-            "Use to start typing a search, an address, a tab name or a command",
+            "Use to start typing a search, an address, a tab name or a command; it takes the keyboard, so agents are refused",
             Permission::Manage,
         )
     };
     Command::new(spec, |ctx, args, responder| {
+        if ctx.caller.is_agent() {
+            return responder
+                .fail(CommandError::denied("the command bar takes the keyboard, so only a person can open it").with_hint("tab_open"));
+        }
         let mode = text(&args, "mode").unwrap_or("new_tab").to_owned();
         let query = match (text(&args, "query"), mode.as_str()) {
             (Some(query), _) => query.to_owned(),
@@ -375,7 +381,7 @@ pub fn popup(browser: &mut Browser, app: &mut App, opener: WebViewId, url: &str,
         return;
     }
     let (space, pinned, transient) = (space.id.clone(), space.is_pinned(&tab), entry.transient);
-    if !user_gesture {
+    if !user_gesture || !may_open(&entry.url, url) {
         toast(browser, app, "Pop-up blocked");
         return;
     }
@@ -384,7 +390,7 @@ pub fn popup(browser: &mut Browser, app: &mut App, opener: WebViewId, url: &str,
         pinned && browser.settings.general.auto_peek && super::zoom::site_key(url) != super::zoom::site_key(&browser.tab_url(&tab));
     if peek_from_pinned && let Some(window) = window {
         match browser.open_transient(app, url) {
-            Ok(peek) => super::split::show_peek(browser, app, window, &peek),
+            Ok(peek) => super::split::show_peek(browser, app, window, &peek, false),
             Err(error) => eprintln!("orbweave: {}", error.line()),
         }
         return;

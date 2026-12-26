@@ -3,15 +3,24 @@
 
   const KEPT = 2000;
 
-  function useMouse(doc) {
-    for (const rule of Array.from(doc.styleSheets).flatMap((sheet) => Array.from(sheet.cssRules))) {
-      const wanted = rule.media ? rule.media.mediaText : '';
-      if (wanted.includes('pointer: coarse')) rule.media.mediaText = 'not all';
-      else if (wanted.includes('pointer: fine')) rule.media.mediaText = 'all';
-    }
+  const POINTERS = { mouse: 'fine', touch: 'coarse' };
+  const DRAWN_ROWS = '.row:nth-child(-n + 12) { content-visibility: visible !important; }';
+  const pinned = new WeakMap();
+
+  function pointerRules(doc) {
+    const rules = Array.from(doc.styleSheets).flatMap((sheet) => Array.from(sheet.cssRules));
+    return rules.filter((rule) => rule.media && rule.media.mediaText.includes('pointer:')).map((rule) => ({ media: rule.media, wants: rule.media.mediaText.includes('coarse') ? 'coarse' : 'fine' }));
   }
 
-  async function open(query, width, height) {
+  function usePointer(view, kind) {
+    const rules = pinned.get(view) || pointerRules(view.document);
+    pinned.set(view, rules);
+    for (const { media, wants } of rules) media.mediaText = wants === POINTERS[kind] ? 'all' : 'not all';
+    view.document.documentElement.dataset.pointer = kind;
+    if (view.OrbChrome) view.OrbChrome.ui.coarse.dispatchEvent(new view.Event('change'));
+  }
+
+  async function open(query, width, height, kind) {
     const frame = root.document.createElement('iframe');
     frame.style.cssText = 'position:fixed;left:0;top:0;border:0;width:' + width + 'px;height:' + height + 'px';
     const loaded = new Promise((resolve) => frame.addEventListener('load', resolve, { once: true }));
@@ -20,7 +29,8 @@
     await loaded;
     const view = frame.contentWindow;
     view.document.hasFocus = () => true;
-    useMouse(view.document);
+    view.document.head.appendChild(view.document.createElement('style')).textContent = DRAWN_ROWS;
+    usePointer(view, kind || 'mouse');
     await view.MockClock.advance(1500);
     return {
       view,
@@ -40,6 +50,10 @@
         frame.style.width = nextWidth + 'px';
         frame.style.height = nextHeight + 'px';
         await resized;
+        await view.MockClock.advance(200);
+      },
+      async use(next) {
+        usePointer(view, next);
         await view.MockClock.advance(200);
       },
       close: () => frame.remove(),
@@ -78,5 +92,5 @@
     root.document.body.appendChild(node);
   }
 
-  root.LayoutFrame = { open, pointer, key, press, report };
+  root.LayoutFrame = { POINTERS: Object.keys(POINTERS), open, usePointer, pointer, key, press, report };
 })(globalThis);

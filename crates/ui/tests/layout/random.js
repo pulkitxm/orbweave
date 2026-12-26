@@ -238,7 +238,7 @@
     const width = ui.view.innerWidth;
     const sidebar = ui.find('.sidebar').getBoundingClientRect();
     if (width >= NARROW && !appearance.sidebar_hidden) {
-      same('the sidebar width', Math.round(sidebar.width), appearance.sidebar_width);
+      same('the sidebar width', Math.round(sidebar.width), Math.max(appearance.sidebar_width, ui.chrome.ui.size.sidebar));
       same('the sidebar edge', Math.round(appearance.sidebar_side === 'right' ? width - sidebar.right : sidebar.left), 0);
       same('the sidebar', ui.find('#app').dataset.sidebar, 'docked');
     } else if (ui.find('#app').dataset.sidebar === 'docked') problems.push('the sidebar is docked in a window that has no room for it');
@@ -292,10 +292,10 @@
     return problems.concat(check(ui.view));
   }
 
-  async function use(seed, count) {
+  async function use(seed, count, kind) {
     const dice = seeded(seed);
     const names = Object.keys(ACTIONS);
-    const ui = await open('agents=1' + (seed % 2 ? '&awkward' : ''), 1000, 700);
+    const ui = await open('agents=1' + (seed % 2 ? '&awkward' : ''), 1000, 700, kind);
     const errors = [];
     ui.view.addEventListener('error', (event) => errors.push('error: ' + event.message));
     const steps = [];
@@ -306,17 +306,18 @@
       await ui.advance();
       let problems = errors.concat(broken(ui));
       if (!problems.length && at % 50 === 49) await leavesNothing(ui, problems);
-      if (problems.length) return { ran: at + 1, problems: problems.map((problem) => 'seed ' + seed + ' step ' + at + ' after ' + steps.slice(-6).join(', ') + ': ' + problem) };
+      if (problems.length) return { ran: at + 1, problems: problems.map((problem) => kind + ' seed ' + seed + ' step ' + at + ' after ' + steps.slice(-6).join(', ') + ': ' + problem) };
       if (at % 100 === 99) await new Promise((resolve) => setTimeout(resolve, 0));
     }
     ui.close();
     return { ran: count, problems: [] };
   }
 
-  async function many(part, parts, seeds, count) {
+  async function many(part, parts, runs) {
     const total = { ran: 0, problems: [] };
-    for (let seed = part + 1; seed <= seeds; seed += parts) {
-      const one = await use(seed, count);
+    const all = runs.flatMap(({ kind, seeds, count }) => Array.from({ length: seeds }, (_, at) => ({ kind, seed: at + 1, count })));
+    for (const { kind, seed, count } of all.filter((run, at) => at % parts === part)) {
+      const one = await use(seed, count, kind);
       total.ran += one.ran;
       total.problems.push(...one.problems);
     }

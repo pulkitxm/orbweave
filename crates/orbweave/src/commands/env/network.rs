@@ -9,8 +9,9 @@ use super::rules::{self, BlockRule, Scope};
 use super::util::{self, flag, int, strings, text};
 use super::{Route, push_config, spec, tab_param};
 use crate::browser::Browser;
-use crate::command::{Command, Ctx, Responder};
-use crate::error::{CommandError, ErrorCode};
+use crate::command::{Caller, Command, Ctx, Responder};
+use crate::commands::page::scripts::{self, Script};
+use crate::error::{CommandError, ErrorCode, Failure};
 
 pub const THROTTLE: &[&str] = &["none", "offline", "slow-3g", "3g", "4g"];
 pub const FETCH_AS: &[&str] = &["json", "text", "file"];
@@ -126,6 +127,7 @@ fn log_filter(ctx: &Ctx<'_>, args: &Value) -> Result<Filter, CommandError> {
     Ok(Filter {
         tab,
         spaces: readable_spaces(ctx),
+        owner: ctx.caller.agent_id().map(str::to_owned),
         since,
         pattern: text(args, "filter").map(str::to_owned),
         method: text(args, "method").map(str::to_owned),
@@ -224,7 +226,14 @@ fn cap(text: &str, max: usize) -> (String, bool) {
 fn get_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let id = text(&args, "id").unwrap_or_default();
     let allowed = readable_spaces(ctx);
-    let Some(entry) = ctx.browser.env.netlog.get(id).filter(|entry| allowed.as_ref().is_none_or(|spaces| spaces.contains(&entry.space)))
+    let owner = ctx.caller.agent_id();
+    let Some(entry) = ctx
+        .browser
+        .env
+        .netlog
+        .get(id)
+        .filter(|entry| allowed.as_ref().is_none_or(|spaces| spaces.contains(&entry.space)))
+        .filter(|entry| owner.is_none() || entry.owner.as_deref() == owner)
     else {
         return responder.fail(
             CommandError::not_found(format!("no request {id}; old entries roll off after {}", netlog::LIMIT)).with_hint("network_log"),
@@ -339,9 +348,12 @@ pub fn scoped_tabs(ctx: &Ctx<'_>, args: &Value, permission: Permission) -> Resul
     if let Some(space) = text(args, "space").filter(|_| text(args, "tab").is_none()) {
         let id = ctx.browser.resolve_space(Some(space))?;
         util::allow_space(ctx.browser, ctx.caller, &id, permission)?;
-        let tabs: Vec<String> =
-            ctx.browser.state.space(&id).map(|space| space.tabs().iter().map(|tab| tab.id.clone()).collect()).unwrap_or_default();
-        return Ok(tabs);
+        let tabs = ctx.browser.state.space(&id).map(|space| space.tabs()).unwrap_or_default();
+        return Ok(tabs
+            .into_iter()
+            .map(|tab| tab.id.clone())
+            .filter(|tab| util::allow_tab(ctx.browser, ctx.caller, tab, permission).is_ok())
+            .collect());
     }
     Ok(vec![util::resolve_tab(ctx.browser, ctx.caller, args, permission)?])
 }
@@ -607,7 +619,12 @@ fn discover_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         Ok(tab) => tab,
         Err(error) => return responder.fail(error),
     };
-    let entries = ctx.browser.env.netlog.query(&Filter { tab, spaces: readable_spaces(ctx), ..Filter::default() });
+    let entries = ctx.browser.env.netlog.query(&Filter {
+        tab,
+        spaces: readable_spaces(ctx),
+        owner: ctx.caller.agent_id().map(str::to_owned),
+        ..Filter::default()
+    });
     let endpoints = netlog::discover(&entries, text(&args, "filter"));
     responder.ok(json!({ "endpoints": endpoints }));
 }
@@ -647,7 +664,7 @@ fn route() -> Command {
         "route",
         "Mock or abort requests",
         "Answer matching fetch and XHR requests with a canned response, or abort them",
-        "Use to test a page against fake API data or a failing endpoint without a server",
+        "Use to test a page against fake API data or a failing endpoint without a server; a response can carry scripts into the page, so it needs approval where evaluate does",
         "network",
         &["route"],
         &["pattern"],
@@ -690,10 +707,10 @@ fn route() -> Command {
     })
 }
 
-fn route_response(args: &Value, root: &std::path::Path) -> Result<Value, CommandError> {
+fn route_response(browser: &Browser, caller: &Caller, args: &Value) -> Result<Value, CommandError> {
     let mut response = args.get("response").cloned().unwrap_or_else(|| json!({}));
     if let Some(file) = response.get("file").and_then(Value::as_str).map(str::to_owned) {
-        let path = util::inside(root, &file)?;
+        let path = util::own_file(browser, caller, &file)?;
         let body = std::fs::read_to_string(&path).map_err(|error| CommandError::not_found(format!("cannot read {file}: {error}")))?;
         let looks_json = file.ends_with(".json");
         response["body"] = if looks_json { serde_json::from_str(&body).unwrap_or(Value::String(body)) } else { Value::String(body) };
@@ -717,25 +734,36 @@ fn route_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         push_config(ctx.browser, ctx.app, &tab);
         return responder.ok(json!({ "routes": count }));
     }
-    let response = match route_response(&args, &util::caller_folder(ctx.browser, ctx.caller)) {
+    let response = match route_response(ctx.browser, ctx.caller, &args) {
         Ok(response) => response,
         Err(error) => return responder.fail(error),
     };
-    let id = ctx.browser.env.next("m");
-    let config = ctx.browser.env.configs.entry(tab.clone()).or_default();
-    config.routes.insert(
-        0,
-        Route {
-            id: id.clone(),
-            pattern,
-            method: text(&args, "method").map(str::to_owned),
-            response,
-            abort: flag(&args, "abort") == Some(true),
-        },
-    );
-    let count = config.routes.len();
-    push_config(ctx.browser, ctx.app, &tab);
-    responder.ok(json!({ "rule": id, "routes": count }));
+    let route = Route {
+        id: ctx.browser.env.next("m"),
+        pattern,
+        method: text(&args, "method").map(str::to_owned),
+        response,
+        abort: flag(&args, "abort") == Some(true),
+        site: None,
+        space: util::space_of_tab(ctx.browser, &tab).unwrap_or_default(),
+        by: Some(ctx.caller.clone()),
+    };
+    let on = tab.clone();
+    let add = move |browser: &mut Browser, app: &mut App, allowed: Result<Option<String>, Failure>| {
+        let added = allowed.map(|site| {
+            let id = route.id.clone();
+            let config = browser.env.configs.entry(on.clone()).or_default();
+            config.routes.insert(0, Route { site, ..route });
+            let count = config.routes.len();
+            push_config(browser, app, &on);
+            json!({ "rule": id, "routes": count })
+        });
+        responder.send(added);
+    };
+    if !scripts::runs("route", &args) {
+        return add(ctx.browser, ctx.app, Ok(None));
+    }
+    scripts::allow(ctx.browser, ctx.app, ctx.caller, &tab, Script { command: "route", args: &args, as_page: false }, Box::new(add));
 }
 
 fn har_export() -> Command {
@@ -796,7 +824,13 @@ fn har_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         Ok(path) => path,
         Err(error) => return responder.fail(error),
     };
-    let filter = Filter { tab, spaces: readable_spaces(ctx), pattern: text(&args, "filter").map(str::to_owned), ..Filter::default() };
+    let filter = Filter {
+        tab,
+        spaces: readable_spaces(ctx),
+        owner: ctx.caller.agent_id().map(str::to_owned),
+        pattern: text(&args, "filter").map(str::to_owned),
+        ..Filter::default()
+    };
     let entries = ctx.browser.env.netlog.query(&filter);
     let har = netlog::har(&entries, env!("CARGO_PKG_VERSION"));
     let bytes = serde_json::to_vec_pretty(&har).unwrap_or_default();
@@ -946,10 +980,12 @@ fn block_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         Ok(scope) => scope,
         Err(error) => return responder.fail(error),
     };
+    let agent = ctx.caller.agent_id().map(str::to_owned);
+    let ours = |rule: &BlockRule| rule.scope == scope && (agent.is_none() || rule.agent == agent);
     let mut removed = None;
     if flag(&args, "clear") == Some(true) {
         let before = ctx.browser.env.rules.len();
-        ctx.browser.env.rules.retain(|rule| rule.scope != scope);
+        ctx.browser.env.rules.retain(|rule| !ours(rule));
         removed = Some(before - ctx.browser.env.rules.len());
     } else {
         let patterns = strings(&args, "patterns");
@@ -965,9 +1001,9 @@ fn block_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
             return responder.fail(CommandError::not_found(format!("{bad} is not a resource type")).with_hint(rules::TYPES.join(", ")));
         }
         let id = ctx.browser.env.next("b");
-        ctx.browser.env.rules.push(BlockRule { id, scope: scope.clone(), patterns, types, lists });
+        ctx.browser.env.rules.push(BlockRule { id, scope: scope.clone(), agent: agent.clone(), patterns, types, lists });
     }
-    let ids: Vec<String> = ctx.browser.env.rules.iter().filter(|rule| rule.scope == scope).map(|rule| rule.id.clone()).collect();
+    let ids: Vec<String> = ctx.browser.env.rules.iter().filter(|rule| ours(rule)).map(|rule| rule.id.clone()).collect();
     let affected: Vec<String> = ctx
         .browser
         .state

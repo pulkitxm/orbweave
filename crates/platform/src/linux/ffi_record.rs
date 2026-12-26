@@ -9,7 +9,14 @@ const RTLD_NOW: c_int = 2;
 unsafe extern "C" {
     fn dlopen(filename: *const c_char, flags: c_int) -> Ptr;
     fn dlsym(handle: Ptr, symbol: *const c_char) -> Ptr;
+    pub(crate) fn kill(pid: c_int, signal: c_int) -> c_int;
+    pub(crate) fn prctl(option: c_int, ...) -> c_int;
+    pub(crate) fn signal(signal: c_int, handler: unsafe extern "C" fn(c_int)) -> Ptr;
 }
+
+pub(crate) const SIGNAL_KILL: c_int = 9;
+pub(crate) const SIGNAL_TERMINATE: c_int = 15;
+pub(crate) const PR_SET_PDEATHSIG: c_int = 1;
 
 fn symbol(library: &CStr, name: &'static str) -> Result<Ptr, String> {
     let handle = unsafe { dlopen(library.as_ptr(), RTLD_NOW) };
@@ -100,6 +107,7 @@ pub(crate) struct GstMessage {
 
 library!(gst, c"libgstapp-1.0.so.0", {
     fn gst_init_check(argc: *mut c_int, argv: Ptr, error: *mut *mut GError) -> c_int;
+    fn gst_registry_fork_set_enabled(enabled: c_int);
     fn gst_update_registry() -> c_int;
     fn gst_parse_launch(description: *const c_char, error: *mut *mut GError) -> Ptr;
     fn gst_bin_get_by_name(bin: Ptr, name: *const c_char) -> Ptr;
@@ -114,6 +122,10 @@ library!(gst, c"libgstapp-1.0.so.0", {
     fn gst_app_src_push_buffer(source: Ptr, buffer: *mut GstBuffer) -> c_int;
     fn gst_app_src_end_of_stream(source: Ptr) -> c_int;
     fn gst_app_src_get_current_level_bytes(source: Ptr) -> u64;
+    fn g_free(memory: Ptr);
+    fn g_error_free(error: *mut GError);
+    fn g_value_init(value: *mut GValue, kind: usize) -> *mut GValue;
+    fn g_value_unset(value: *mut GValue);
     fn g_value_set_string(value: *mut GValue, text: *const c_char);
     fn g_object_set_property(object: Ptr, name: *const c_char, value: *const GValue);
 });

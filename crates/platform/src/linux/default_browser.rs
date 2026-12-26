@@ -153,7 +153,7 @@ fn xdg_settings(args: &[&str]) -> Option<String> {
 }
 
 fn executable() -> Result<PathBuf, String> {
-    std::env::current_exe().map_err(|error| format!("cannot find the orbweave program: {error}"))
+    orbweave_sys::paths::current_exe().map_err(|error| format!("cannot find the orbweave program: {error}"))
 }
 
 fn snap_status() -> Status {

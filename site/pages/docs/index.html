@@ -9,7 +9,7 @@ description: What orbweave is, who it is for, the three ideas behind it, and how
 <p>orbweave is built for two kinds of people, and often they are the same person.</p>
 <h3>People who want a lightweight, open source Arc alternative</h3>
 <p>Arc changed how many people browse: a sidebar instead of a tab strip, Spaces that separate work from home, pinned tabs that remember where they started, and Today tabs that tidy themselves away. Arc stopped getting new features in 2025 and was shut down in December 2026, and most of its open source successors are built on Firefox or Chromium, which means shipping and updating a full browser engine.</p>
-<p>orbweave keeps the parts of that model that matter day to day and drops the bundled engine. The result is a small program, and tabs that sleep when you stop looking at them. See <a href="/docs/spaces/">Spaces</a>, the <a href="/docs/sidebar/">sidebar</a> and the <a href="/docs/command-bar/">command bar</a>.</p>
+<p>orbweave keeps the parts of that model that matter day to day and drops the bundled engine. The result is a small program, and tabs that sleep when you stop looking at them. See <a href="/docs/spaces/">Spaces</a>, the <a href="/docs/sidebar/">sidebar</a> and the <a href="/docs/command-bar/">command bar</a>. If you used Arc, <a href="/move-from-arc/">Move from Arc</a> has the steps.</p>
 <h3>People who run coding and browsing agents</h3>
 <p>If you use an agent that can run shell commands or call MCP tools, you have probably watched it struggle with a browser: a separate Chromium with no logins, a debugging port that takes over a window, screenshots where text would do. In orbweave, agents work in hidden background tabs that share the logged-in sessions of a Space you choose, in parallel, without moving your cursor or stealing focus. They get compact page snapshots with stable element refs like <code>@e12</code>, a diff after every action, and batch tools that cut round trips. See <a href="/docs/agents/">agents</a>.</p>
 
@@ -49,7 +49,7 @@ $ orbweave tab pin t7
 
 <h2>Where to start</h2>
 <ul>
-<li><strong>You want to try the browser:</strong> read <a href="/docs/install/">Install</a>, then the <a href="/docs/quickstart/">Quickstart</a>. Coming from Arc, Chrome, Safari or Firefox? See <a href="/docs/import/">Import</a>.</li>
+<li><strong>You want to try the browser:</strong> read <a href="/docs/install/">Install</a>, then the <a href="/docs/quickstart/">Quickstart</a>. Coming from Chrome, Safari or Firefox? See <a href="/docs/import/">Import from other browsers</a>. Coming from Arc? See <a href="/move-from-arc/">Move from Arc</a>.</li>
 <li><strong>You want to connect an agent:</strong> the second half of the <a href="/docs/quickstart/">Quickstart</a> shows how Claude Code, Codex or Cursor connect. Then read <a href="/docs/agents/setup/">agent setup</a> and the <a href="/docs/agents/cli/">CLI</a> reference.</li>
 <li><strong>You want to change something:</strong> see <a href="/docs/configuration/">Configuration</a> for every setting and <a href="/docs/updates/">Updates</a> for channels.</li>
 <li><strong>You want to know how it works:</strong> start with <a href="/docs/architecture/">Architecture</a>.</li>

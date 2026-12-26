@@ -47,6 +47,7 @@ pub(crate) fn of_process(pid: i32) -> Option<PageUsage> {
     let mut timebase = Timebase { numerator: 1, denominator: 1 };
     unsafe { mach_timebase_info(&raw mut timebase) };
     Some(PageUsage {
+        process: pid.cast_unsigned(),
         memory_bytes: usage.physical_footprint,
         cpu_ms: ticks_to_ms(usage.user_time.saturating_add(usage.system_time), &timebase),
     })

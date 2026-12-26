@@ -251,6 +251,7 @@ pub struct Launch {
     pub urls: Vec<String>,
     pub settings: Option<Value>,
     pub env: Vec<(String, String)>,
+    pub files: Vec<(&'static str, String)>,
 }
 
 pub struct Session {
@@ -415,6 +416,9 @@ impl Setup {
         let (profile, mark) = self.new_profile(browser.id())?;
         if let Some(settings) = &launch.settings {
             std::fs::write(profile.join("data/settings.json"), settings.to_string()).map_err(|e| format!("cannot write settings: {e}"))?;
+        }
+        for (name, text) in &launch.files {
+            std::fs::write(profile.join("data").join(name), text).map_err(|e| format!("cannot write {name}: {e}"))?;
         }
         if browser.family() == Family::Firefox {
             std::fs::write(profile.join("browser/user.js"), FIREFOX_PREFS).map_err(|e| format!("cannot write user.js: {e}"))?;

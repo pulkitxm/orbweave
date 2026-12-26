@@ -1,4 +1,4 @@
-use orbweave_core::{State, site_key};
+use orbweave_core::{Space, State, site_key};
 use orbweave_platform::slices::data::SiteData;
 use orbweave_registry::{CommandSpec, Effects, Example, Field, Permission, Shape};
 use serde_json::{Map, Value, json};
@@ -7,7 +7,7 @@ use super::{Spec, field, invalid, list, text};
 use crate::command::{Command, Ctx, Responder};
 use crate::error::{CommandError, Failure};
 
-pub const PERMISSION_KINDS: &[&str] = &["camera", "microphone", "location", "notifications", "clipboard"];
+pub const PERMISSION_KINDS: &[&str] = &["camera", "microphone", "geolocation", "notifications", "clipboard-read"];
 pub const CLEARABLE: &[&str] = &["cookies", "storage", "cache", "permissions"];
 
 fn space_flag() -> Field {
@@ -166,16 +166,10 @@ pub fn parse_types(names: &[String]) -> Result<(Vec<SiteData>, bool), Failure> {
     Ok((kinds, permissions))
 }
 
-pub fn decisions(policy: &orbweave_core::SpacePolicy, site: &str) -> Map<String, Value> {
-    let mut out = Map::new();
-    for kind in PERMISSION_KINDS {
-        let decision = policy.decision(site, kind).map_or("ask", |d| d.as_str());
-        out.insert((*kind).to_owned(), json!(decision));
-    }
-    if let Some(extra) = policy.site_permissions.get(&site_key(site)) {
-        for (kind, decision) in extra {
-            out.insert(kind.clone(), json!(decision.as_str()));
-        }
+pub fn decisions(space: &Space, site: &str) -> Map<String, Value> {
+    let mut out: Map<String, Value> = PERMISSION_KINDS.iter().map(|kind| ((*kind).to_owned(), json!("ask"))).collect();
+    for (kind, allow) in space.permissions_of(site) {
+        out.insert(kind, json!(if allow { "allow" } else { "block" }));
     }
     out
 }
@@ -192,7 +186,7 @@ fn permissions(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let Some(entry) = ctx.browser.state.space(&space) else {
         return responder.fail(CommandError::not_found("the Space is gone").with_hint("spaces_list"));
     };
-    responder.ok(json!({ "site": site, "space": space, "permissions": decisions(&entry.policy, &site) }));
+    responder.ok(json!({ "site": site, "space": space, "permissions": decisions(entry, &site) }));
 }
 
 fn reset_permissions(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
@@ -201,7 +195,7 @@ fn reset_permissions(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         Ok(space) => space,
         Err(error) => return responder.fail(error),
     };
-    let removed = ctx.browser.state.space_mut(&space).map_or(0, |entry| entry.policy.forget(&site));
+    let removed = ctx.browser.state.space_mut(&space).map_or(0, |entry| entry.forget_permissions(Some(&site)));
     ctx.browser.changed();
     responder.ok(json!({ "site": site, "space": space, "removed": removed }));
 }
@@ -217,14 +211,7 @@ fn clear(ctx: &mut Ctx<'_>, args: &Value, site: Option<String>, responder: Respo
     };
     let mut forgotten = 0;
     if permissions && let Some(entry) = ctx.browser.state.space_mut(&space) {
-        forgotten = match &site {
-            Some(site) => entry.policy.forget(site),
-            None => {
-                let count = entry.policy.site_permissions.values().map(|kinds| kinds.len()).sum();
-                entry.policy.site_permissions.clear();
-                count
-            }
-        };
+        forgotten = entry.forget_permissions(site.as_deref());
         ctx.browser.changed();
     }
     let mut names: Vec<&str> = kinds.iter().map(|kind| kind.as_str()).collect();
@@ -238,15 +225,19 @@ fn clear(ctx: &mut Ctx<'_>, args: &Value, site: Option<String>, responder: Respo
     if kinds.is_empty() {
         return responder.ok(answer);
     }
-    let sites = site.into_iter().collect();
+    let sites: Vec<String> = site.into_iter().collect();
+    crate::commands::env::bounce::before_data_clears(ctx.browser, &space, &sites, &kinds);
     crate::commands::browse::translate::clear(ctx.browser, &space);
     ctx.browser.events.emit("data.cleared", answer.clone());
     ctx.app.clear_site_data(
         store,
         sites,
         kinds,
-        Box::new(move |_app, cleared| match cleared {
+        Box::new(move |app, cleared| match cleared {
             Ok(sites) => {
+                crate::browser::with(app, move |browser, app| {
+                    crate::commands::env::bounce::after_data_cleared(browser, app, &space);
+                });
                 let mut answer = answer;
                 answer["sites"] = json!(sites);
                 responder.ok(answer);
@@ -272,7 +263,7 @@ pub fn permission_lines(value: &Value) -> String {
     let Some(entries) = value.get("permissions").and_then(Value::as_object) else {
         return String::new();
     };
-    entries.iter().map(|(kind, decision)| format!("{kind:<12}{}", decision.as_str().unwrap_or_default())).collect::<Vec<_>>().join("\n")
+    entries.iter().map(|(kind, decision)| format!("{kind:<22}{}", decision.as_str().unwrap_or_default())).collect::<Vec<_>>().join("\n")
 }
 
 pub fn clear_line(value: &Value) -> String {
@@ -284,8 +275,6 @@ pub fn clear_line(value: &Value) -> String {
 
 #[cfg(test)]
 mod tests {
-    use orbweave_core::{PermissionDecision, SpacePolicy};
-
     use super::*;
 
     #[test]
@@ -303,15 +292,16 @@ mod tests {
 
     #[test]
     fn permissions_list_every_kind_with_ask_as_the_default() {
-        let mut policy = SpacePolicy::default();
-        policy.remember("meet.example.com", "camera", PermissionDecision::Allow);
-        policy.remember("meet.example.com", "midi", PermissionDecision::Block);
-        let listed = decisions(&policy, "https://meet.example.com/room");
+        let mut state = State::default();
+        let space = &mut state.spaces[0];
+        space.remember_permission("https://meet.example.com", "camera", true);
+        space.remember_permission("https://meet.example.com", "midi", false);
+        let listed = decisions(space, "https://meet.example.com/room");
         assert_eq!(listed["camera"], "allow");
-        assert_eq!(listed["location"], "ask");
+        assert_eq!(listed["geolocation"], "ask");
         assert_eq!(listed["midi"], "block");
         let text = permission_lines(&json!({ "permissions": listed }));
-        assert!(text.contains("camera      allow"), "{text}");
+        assert!(text.contains("camera                allow") && text.contains("notifications         ask"), "{text}");
     }
 
     #[test]

@@ -27,33 +27,24 @@ pub fn stage_bundle(zip: &Path, staging: &Path, signer: Option<&str>) -> Result<
         let _ = super::remove_path(&extract);
         return Err(failed("archive", "the archive must hold exactly one app bundle"));
     };
-    std::fs::rename(bundle, staging).map_err(|e| failed("could not move the bundle into the staging slot", e))?;
+    let moved = std::fs::rename(bundle, staging).map_err(|e| failed("could not move the bundle into the staging slot", e));
     let _ = super::remove_path(&extract);
+    moved?;
     if let Err(e) = orbweave_sys::codesign::verify_same_signer(staging, signer) {
         let _ = super::remove_path(staging);
         return Err(ErrorInfo::new("code_signature", e.to_string()));
     }
     orbweave_sys::fsx::strip_quarantine(staging).map_err(|e| failed("could not remove the quarantine flag", e))?;
-    Ok(())
-}
-
-pub fn swap_bundle(staging: &Path, installed: &Path, previous: &Path) -> Result<(), ErrorInfo> {
-    orbweave_sys::fsx::swap(staging, installed).map_err(|e| failed("could not swap the app bundle", e))?;
-    std::fs::rename(staging, previous).map_err(|e| failed("could not keep the previous bundle", e))
-}
-
-pub fn restore_bundle(installed: &Path, previous: &Path) -> Result<(), ErrorInfo> {
-    orbweave_sys::fsx::swap(previous, installed).map_err(|e| failed("could not swap the previous bundle back", e))?;
-    super::remove_path(previous).map_err(|e| failed("could not remove the failed bundle", e))
+    super::bundle::sync_tree(staging).map_err(|e| super::file_failed("could not save the new bundle to disk", &e))
 }
 
 pub fn relaunch(bundle: &Path, args: &[String]) -> Result<(), ErrorInfo> {
-    Command::new("/usr/bin/open")
+    let status = Command::new("/usr/bin/open")
         .arg("-n")
         .arg(bundle)
         .arg("--args")
         .args(args)
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| failed("could not relaunch", e))
+        .status()
+        .map_err(|e| failed("could not relaunch", e))?;
+    if status.success() { Ok(()) } else { Err(failed("could not relaunch", status)) }
 }

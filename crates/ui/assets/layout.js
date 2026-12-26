@@ -1,15 +1,12 @@
 (function (root) {
   'use strict';
 
-  const MIN_SIDEBAR = 200;
   const MAX_SIDEBAR = 400;
   const DEFAULT_SIDEBAR = 240;
   const NARROW = 720;
-  const PEEK_BAR = 40;
   const PEEK_MAX_WIDTH = 960;
   const PIP_WIDTH = 360;
   const PIP_HEIGHT = 240;
-  const PIP_BAR = 32;
   const PIP_MARGIN = 16;
   const PANE_GAP = 8;
   const FRAME = 8;
@@ -20,8 +17,8 @@
     return Math.min(high, Math.max(low, n));
   }
 
-  function clampSidebarWidth(width) {
-    return Math.round(clamp(width, MIN_SIDEBAR, MAX_SIDEBAR));
+  function clampSidebarWidth(width, least) {
+    return Math.round(clamp(width, least, MAX_SIDEBAR));
   }
 
   function sidebarMode(appearance, width, revealed) {
@@ -34,7 +31,7 @@
     const appearance = input.appearance || {};
     const width = Math.max(0, Math.round(input.width || 0));
     const height = Math.max(0, Math.round(input.height || 0));
-    const sidebarWidth = clampSidebarWidth(input.sidebarWidth != null ? input.sidebarWidth : appearance.sidebar_width == null ? DEFAULT_SIDEBAR : appearance.sidebar_width);
+    const sidebarWidth = clampSidebarWidth(input.sidebarWidth != null ? input.sidebarWidth : appearance.sidebar_width == null ? DEFAULT_SIDEBAR : appearance.sidebar_width, input.least || 0);
     const mode = sidebarMode(appearance, width, !!input.revealed);
     const side = appearance.sidebar_side === 'right' ? 'right' : 'left';
     const lane = Math.max(0, Math.round(input.lane || 0));
@@ -54,8 +51,8 @@
     };
   }
 
-  function peekFrame(width, height, mode, scale) {
-    const bar = Math.round((mode === 'pip' ? PIP_BAR : PEEK_BAR) * (scale || 1));
+  function peekFrame(width, height, mode, barHeight) {
+    const bar = Math.round(barHeight);
     const w = Math.max(0, Math.round(width));
     const hgt = Math.max(0, Math.round(height));
     if (mode === 'pip') {
@@ -181,12 +178,9 @@
   }
 
   root.OrbLayout = {
-    MIN_SIDEBAR,
     MAX_SIDEBAR,
     DEFAULT_SIDEBAR,
     NARROW,
-    PEEK_BAR,
-    PIP_BAR,
     PANE_GAP,
     FRAME,
     buttons,

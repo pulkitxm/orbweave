@@ -10,6 +10,7 @@ pub const TOKEN_FILE: &str = "token";
 pub const LOCK_FILE: &str = "instance.lock";
 pub const IPC_PROTOCOL: u32 = 1;
 
+const EXIT_POLL: std::time::Duration = std::time::Duration::from_millis(500);
 const LOCK_ATTEMPTS: u32 = 10;
 const LOCK_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(5);
 
@@ -290,6 +291,46 @@ impl RunDir {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub fn wait_for_exit(pid: u32) {
+    use std::ffi::{c_int, c_long, c_short, c_ulong};
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+    #[repr(C)]
+    struct PollFd {
+        fd: RawFd,
+        events: c_short,
+        revents: c_short,
+    }
+    unsafe extern "C" {
+        fn syscall(number: c_long, ...) -> c_long;
+        fn poll(fds: *mut PollFd, count: c_ulong, timeout: c_int) -> c_int;
+    }
+    const PIDFD_OPEN: c_long = 434;
+    const POLLIN: c_short = 1;
+    let opened = i32::try_from(pid).ok().map(|pid| unsafe { syscall(PIDFD_OPEN, pid, 0) });
+    let Some(raw) = opened.and_then(|raw| RawFd::try_from(raw).ok()).filter(|raw| *raw >= 0) else {
+        return watch_until_exit(pid);
+    };
+    let process = unsafe { OwnedFd::from_raw_fd(raw) };
+    let mut watched = PollFd { fd: process.as_raw_fd(), events: POLLIN, revents: 0 };
+    while watched.revents & POLLIN == 0 {
+        if unsafe { poll(&mut watched, 1, -1) } < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            return watch_until_exit(pid);
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn wait_for_exit(pid: u32) {
+    watch_until_exit(pid);
+}
+
+fn watch_until_exit(pid: u32) {
+    while process_alive(pid) {
+        std::thread::sleep(EXIT_POLL);
+    }
+}
+
 #[cfg(unix)]
 pub fn process_alive(pid: u32) -> bool {
     unsafe extern "C" {
@@ -460,5 +501,18 @@ mod tests {
         assert!(process_alive(std::process::id()));
         assert!(!process_alive(0));
         assert!(!process_alive(u32::MAX - 1));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn waiting_ends_when_the_process_does() {
+        let mut child = std::process::Command::new("sleep").arg("0.2").spawn().unwrap();
+        let reaper = std::thread::spawn({
+            let pid = child.id();
+            move || wait_for_exit(pid)
+        });
+        assert!(child.wait().unwrap().success());
+        reaper.join().unwrap();
+        wait_for_exit(u32::MAX - 1);
     }
 }

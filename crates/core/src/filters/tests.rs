@@ -218,10 +218,30 @@ fn page_policies_are_handed_to_the_page_scripts() {
 }
 
 #[test]
+fn policy_exceptions_reach_the_page_scripts_of_every_list() {
+    let blocking = "||a.test^$csp=script-src 'self'\n||b.test^$csp=script-src 'self',important";
+    let allowing = "@@||a.test/shop^$csp\n@@||a.test^$csp=script-src 'self',domain=~c.test\n@@||a.test^$csp,1p";
+    let converter = Converter::matching(&[blocking, allowing], false);
+    let pages = converter.convert(blocking).pages;
+    assert_eq!((&pages.policies[0]["important"], &pages.policies[1]["important"]), (&json!(null), &json!(true)));
+    let whole = json!([format!("{HOST}a\\.test[/:]")]);
+    assert_eq!(
+        pages.policies_off,
+        [
+            json!({ "policy": "", "filters": pages.policies_off[0]["filters"] }),
+            json!({ "policy": "script-src 'self'", "filters": whole, "out": ["c.test"] }),
+            json!({ "policy": "", "filters": whole }),
+        ]
+    );
+    let report = converter.convert(allowing).report;
+    assert_eq!((report.exact, report.approximated(), report.skipped()), (2, 1, 0));
+}
+
+#[test]
 fn unsupported_rules_are_dropped_with_a_reason() {
     for (line, reason) in [
         ("/ads(?=x)/", "regular expression the engine cannot run"),
-        ("@@||a.test^$csp", "exception for a content security policy"),
+        ("||a.test^$csp", "content security policy without a value"),
         ("||a.test^$method=post", "request methods"),
         ("||a.test^$denyallow=b.test,domain=c.test", "denyallow"),
         ("||a.test^$object", "plug-in requests"),

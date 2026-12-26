@@ -19,7 +19,7 @@ use crate::role::{CliOptions, ClientOptions, LaunchOptions};
 use crate::server::{HELLO, OPEN, RUN};
 
 pub const LAUNCH_WAIT: Duration = Duration::from_secs(30);
-const POLL: Duration = Duration::from_millis(100);
+const POLL: Duration = Duration::from_millis(10);
 
 #[derive(Debug)]
 pub enum ConnectError {
@@ -99,7 +99,7 @@ pub fn run_dir() -> RunDir {
 }
 
 fn spawn_browser() -> io::Result<Child> {
-    let exe = std::env::current_exe()?;
+    let exe = orbweave_sys::paths::current_exe()?;
     let mut process = Process::new(exe);
     if let Some(path) = orbweave_sys::paths::selected_data_dir() {
         process.arg("--data-dir").arg(path);
@@ -191,7 +191,8 @@ pub fn expand_setup(words: &[String]) -> Vec<String> {
 pub const LIST_FILE_COMMANDS: &[&str] = &["parallel"];
 
 pub fn expand_list_files(words: &[String], cwd: &std::path::Path) -> Result<Vec<String>, String> {
-    if !words.first().is_some_and(|word| LIST_FILE_COMMANDS.contains(&word.as_str())) {
+    let saves_macro = words.iter().take(2).eq(["macro", "save"]);
+    if !saves_macro && !words.first().is_some_and(|word| LIST_FILE_COMMANDS.contains(&word.as_str())) {
         return Ok(words.to_vec());
     }
     let mut expanded = Vec::with_capacity(words.len());
@@ -219,11 +220,9 @@ pub fn expand_list_files(words: &[String], cwd: &std::path::Path) -> Result<Vec<
         let items: Vec<String> = if flag == "--urls" {
             text.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#')).map(str::to_owned).collect()
         } else {
-            crate::commands::env::macros::parse_steps(&Value::String(text), cwd)
-                .map_err(|error| format!("{}: {error}", path.display()))?
-                .iter()
-                .map(Value::to_string)
-                .collect()
+            let steps = crate::commands::env::macros::parse_steps(&Value::String(text), cwd)
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+            if saves_macro { vec![Value::Array(steps).to_string()] } else { steps.iter().map(Value::to_string).collect() }
         };
         if items.is_empty() {
             return Err(format!("{} lists nothing for {flag}", path.display()));
@@ -367,11 +366,9 @@ pub fn run(options: CliOptions) -> ExitCode {
 
 pub fn absolute_paths(fields: &[orbweave_registry::Field], mut args: Value, cwd: &std::path::Path) -> Value {
     let resolve = |value: &mut Value| {
-        if let Some(raw) = value.as_str()
-            && !raw.is_empty()
-            && std::path::Path::new(raw).is_relative()
-        {
-            *value = Value::String(cwd.join(raw).display().to_string());
+        if let Some(raw) = value.as_str().filter(|raw| !raw.is_empty()) {
+            let path = crate::commands::browse::navigation::expand_home(raw);
+            *value = Value::String(cwd.join(path).display().to_string());
         }
     };
     for field in fields {
@@ -443,6 +440,10 @@ mod tests {
         assert_eq!(args["steps"][1]["tool"], json!("page.info"));
         assert_eq!(args["concurrency"], json!(6));
 
+        let saved = expand_list_files(&words("macro save pr --steps extract.yaml"), &dir).unwrap();
+        let Ok(Invocation::Run { id, args }) = cli::parse(&registry, &saved) else { panic!("{saved:?} did not parse") };
+        assert_eq!((id, &args["steps"][1]["tool"]), ("macro.save", &json!("page.info")));
+
         let inline = words(r#"parallel --urls https://a.test --steps {"tool":"page.info"}"#);
         assert_eq!(expand_list_files(&inline, &dir).unwrap(), inline);
         assert_eq!(expand_list_files(&words("tabs list --urls prs.txt"), &dir).unwrap(), words("tabs list --urls prs.txt"));
@@ -485,5 +486,19 @@ mod tests {
         let resolved = absolute_paths(&fields, args, &cwd);
         let inside = |name: &str| cwd.join(name).display().to_string();
         assert_eq!(resolved, json!({ "path": inside("shot.png"), "files": [inside("a.txt"), absolute], "name": "x.txt" }));
+        let home = orbweave_sys::paths::home_dir().join("shot.png").display().to_string();
+        assert_eq!(absolute_paths(&fields, json!({ "path": "~/shot.png" }), &cwd), json!({ "path": home }));
+        let registry = Catalogue::load().registry;
+        for line in [
+            "vault import a.csv",
+            "vault export a.csv",
+            "tab save --output a.csv",
+            "import arc --file a.csv",
+            "backup target add folder a.csv",
+        ] {
+            let Ok(Invocation::Run { id, args }) = cli::parse(&registry, &words(line)) else { panic!("{line} did not parse") };
+            let resolved = absolute_paths(&registry.get(id).unwrap().params, args, &cwd);
+            assert!(resolved.to_string().contains(&json!(inside("a.csv")).to_string()), "{line}: {resolved}");
+        }
     }
 }

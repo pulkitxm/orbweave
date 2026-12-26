@@ -175,7 +175,7 @@ fn blocking_rules_and_emulation_change_what_the_page_sees() {
     ]);
     assert!(entries(&emulated, native).contains(&json!("colorScheme")), "{emulated}");
     assert!(entries(&emulated, "pageLevel").contains(&json!("locale")), "{emulated}");
-    env.page_text_until(&tab, "#probe", &format!("de-DE | Europe/Berlin | reduce | {seen}"));
+    env.page_text_until(&tab, "#probe", &format!("de-DE | Europe/Berlin | 1,5 | reduce | {seen}"));
     let printed = env.json(&["emulate", "--media", "print", "--no-javascript", "--tab", &tab]);
     assert!(entries(&printed, native).contains(&json!("media")), "{printed}");
     assert!(entries(&printed, "applied").contains(&json!("javascript")), "{printed}");
@@ -447,6 +447,130 @@ fn check_video(fixture: &Fixture, env: &Env, stopped: &Value, size: (u64, u64)) 
 
 fn dark_corner(played: &Value) -> bool {
     (0..3).all(|index| played["corner"][index].as_u64().is_some_and(|channel| channel < 60))
+}
+
+#[cfg(target_os = "linux")]
+mod stuck_gstreamer {
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::PathBuf;
+    use std::time::Instant;
+
+    use orbweave::client::Connection;
+    use orbweave::server::RUN;
+    use orbweave_net::endpoint::RunDir;
+
+    use super::*;
+    use crate::support::{TempDir, command};
+
+    const AT_ONCE: Duration = Duration::from_secs(5);
+    const IN_TIME: Duration = Duration::from_secs(17);
+
+    struct Scanner(TempDir);
+
+    impl Scanner {
+        fn that_hangs() -> Scanner {
+            let scanner = Scanner(TempDir::new("env-gstreamer"));
+            let script = format!(
+                "#!/bin/sh\ncd '{}'\ngrep -q WebKit /proc/$PPID/comm && exit 1\necho $$ $PPID > started\n[ -e released ] || exec sleep 100\n",
+                scanner.0.path().display()
+            );
+            std::fs::write(scanner.path("scanner"), script).expect("the scanner");
+            std::fs::set_permissions(scanner.path("scanner"), std::fs::Permissions::from_mode(0o755)).expect("the scanner runs");
+            scanner
+        }
+
+        fn path(&self, name: &str) -> PathBuf {
+            self.0.path().join(name)
+        }
+
+        fn launch(&self) -> Env {
+            let (registry, scanner) = (self.path("registry"), self.path("scanner"));
+            Env::launch_where(None, &[], &[("GST_REGISTRY", &registry), ("GST_PLUGIN_SCANNER", &scanner)])
+        }
+    }
+
+    fn timed<T>(job: impl FnOnce() -> T) -> (T, Duration) {
+        let asked = Instant::now();
+        let answer = job();
+        (answer, asked.elapsed())
+    }
+
+    #[test]
+    fn a_recorder_that_hangs_answers_and_holds_nothing_up() {
+        let scanner = Scanner::that_hangs();
+        let fixture = Fixture::start();
+        let env = scanner.launch();
+        let tab = env.open(&fixture.url("/"));
+
+        let (stuck, waited) = timed(|| {
+            std::thread::scope(|scope| {
+                let asks = [(); 2].map(|()| scope.spawn(|| env.fails(&["record", "start", "--tab", &tab])));
+                let (gif, waited) = timed(|| env.json(&["record", "start", "--format", "gif", "--tab", &tab]));
+                assert_eq!(gif["format"], "gif", "{gif}");
+                assert!(waited < AT_ONCE, "the browser took {waited:?} while the recorder hung");
+                assert!(env.json(&["record", "stop"])["frames"].as_u64().unwrap_or(0) >= 1);
+                asks.map(|ask| ask.join().expect("an answer"))
+            })
+        });
+        for answer in stuck {
+            assert!(answer.stderr.contains("try again, or record with format gif"), "{}", answer.stderr);
+        }
+        assert!(waited < IN_TIME, "the answer took {waited:?}");
+
+        std::fs::write(scanner.path("released"), "").expect("the scanner is free again");
+        let (later, waited) = timed(|| env.json(&["record", "start", "--tab", &tab]));
+        assert_ne!(later["format"], "gif", "{later}");
+        assert!(waited < AT_ONCE, "the later recording took {waited:?} to start");
+        assert!(env.json(&["record", "stop"])["frames"].as_u64().unwrap_or(0) >= 1);
+    }
+
+    #[test]
+    fn closing_the_browser_ends_a_search_that_hangs() {
+        let scanner = Scanner::that_hangs();
+        let fixture = Fixture::start();
+        let mut env = scanner.launch();
+        let tab = env.open(&fixture.url("/"));
+        let mut ask = command(env.data_dir());
+        let mut ask = ask.args(["record", "start", "--tab", &tab, "--no-launch"]).spawn().expect("the cli starts");
+        let searching = env.until("the scanner", IN_TIME, || {
+            let pids = std::fs::read_to_string(scanner.path("started")).ok().filter(|text| text.ends_with('\n'))?;
+            Some(json!(pids.split_whitespace().collect::<Vec<_>>()))
+        });
+
+        let closed = env.quit();
+        assert!(closed < AT_ONCE, "closing took {closed:?}");
+        let _ = ask.wait();
+        env.until("the end of the search", AT_ONCE, || {
+            let alive = |pid: &Value| {
+                let stat = std::fs::read_to_string(format!("/proc/{}/stat", pid.as_str().expect("a pid"))).unwrap_or_default();
+                stat.rsplit_once(')').is_some_and(|(_, rest)| !rest.starts_with(" Z"))
+            };
+            (!searching.as_array()?.iter().any(alive)).then_some(Value::Null)
+        });
+    }
+
+    #[test]
+    fn a_refused_recording_never_touches_gstreamer() {
+        let scanner = Scanner::that_hangs();
+        let fixture = Fixture::start();
+        let env = scanner.launch();
+        let endpoint = RunDir::new(env.data_dir().join("run")).live_endpoint().expect("the run folder").expect("the endpoint");
+        let mut person = Connection::open(&endpoint, &json!({ "client": "cli", "human": true })).expect("the person's connection");
+        let opened = person.request(RUN, json!({ "id": "tab.open", "args": { "url": fixture.url("/") } })).expect("the person opens a tab");
+        let tab = opened["ok"]["tab"].as_str().unwrap_or_else(|| panic!("{opened}")).to_owned();
+
+        for (flag, tab, code) in [
+            ("--tab", "missing", "not_found: "),
+            ("--tabs", "missing", "not_found: "),
+            ("--tab", &tab, "denied_by_policy: "),
+            ("--tabs", &tab, "denied_by_policy: "),
+        ] {
+            let (refused, waited) = timed(|| env.fails(&["record", "start", flag, tab]));
+            assert!(refused.stderr.starts_with(code), "{flag} {tab}: {}", refused.stderr);
+            assert!(waited < AT_ONCE, "the refusal took {waited:?}");
+        }
+        assert!(!scanner.path("started").exists(), "a refused recording started the plugin scanner");
+    }
 }
 
 #[test]

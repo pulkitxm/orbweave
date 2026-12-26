@@ -29,7 +29,7 @@ pub fn commands() -> Vec<Command> {
 }
 
 fn path_field(what: &'static str) -> Field {
-    Field::required("path", what, Shape::string())
+    Field::required("path", what, Shape::formatted("path"))
 }
 
 fn problem(message: impl Into<String>) -> CommandError {

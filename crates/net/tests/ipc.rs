@@ -57,6 +57,26 @@ fn lines_round_trip_over_the_local_socket() {
 }
 
 #[test]
+fn a_side_that_stops_writing_still_gets_its_answers() {
+    let (dir, name) = unique_endpoint("half");
+    let listener = IpcListener::bind(&name).unwrap();
+    let server = thread::spawn(move || {
+        let stream = listener.accept().unwrap();
+        let mut writer = stream.try_clone().unwrap();
+        let asked: Vec<String> = BufReader::new(stream).lines().map(Result::unwrap).collect();
+        writer.write_all(format!("heard {}\n", asked.join(" and ")).as_bytes()).unwrap();
+    });
+    let mut client = IpcStream::connect(&name).unwrap();
+    client.write_all(b"one\n").unwrap();
+    client.write_all(b"two\n").unwrap();
+    client.shutdown_write().unwrap();
+    let answers: Vec<String> = BufReader::new(client).lines().map(Result::unwrap).collect();
+    assert_eq!(answers, ["heard one and two"]);
+    server.join().unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn full_duplex_reads_and_writes_do_not_block_each_other() {
     let (dir, name) = unique_endpoint("duplex");
     let listener = IpcListener::bind(&name).unwrap();

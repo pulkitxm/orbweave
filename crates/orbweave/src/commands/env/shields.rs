@@ -160,7 +160,10 @@ impl ListPages {
             hiding: run(LIST_HIDING, &rules.hiding, &rules.hiding_off),
             scriptlets: run(LIST_SCRIPTLETS, &rules.scripts, &rules.scripts_off),
             neutral: run(LIST_NEUTRAL, &rules.neutral, &rules.scripts_off),
-            policies: run(LIST_POLICIES, &rules.policies, &rules.scripts_off),
+            policies: listed(&rules.policies, &rules.scripts_off).map(|policies| {
+                let exceptions = listed(&rules.policies_off, &[]).unwrap_or_else(|| "[]".to_owned());
+                format!("{}({policies}, {exceptions});\n", LIST_POLICIES.trim_end())
+            }),
             parameters: listed(&rules.parameters, &rules.scripts_off).map(|rules| {
                 let config = format!("{{ names: [], prefixes: [], redirectors: [], rules: {rules} }}");
                 format!("{}({config});\n", LINKS.trim_end())

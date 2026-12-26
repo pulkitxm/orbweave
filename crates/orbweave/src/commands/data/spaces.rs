@@ -56,13 +56,13 @@ pub fn commands() -> Vec<Command> {
             Spec {
                 id: "space.create",
                 title: "Create Space",
-                summary: "Create a Space with its own website data store",
+                summary: "Create a Space with its own logins and site data",
                 when_to_use: "Use for a separate login context; agents get an ephemeral Space unless they ask otherwise",
                 group: "space",
                 cli: &["space", "create"],
                 positionals: &["name"],
                 params: vec![
-                    Field::required("name", "Name of the new Space", Shape::text(1, MAX_NAME)),
+                    Field::optional("name", "Name of the new Space; a free name such as Space 3 is picked without one", Shape::text(1, MAX_NAME)),
                     Field::optional("ephemeral", "Keep nothing on disk; defaults to true for agents", Shape::Bool),
                     Field::optional("icon", "Symbol or emoji for the Space", Shape::text(0, MAX_ICON)),
                     Field::optional("color", "Theme color as #rrggbb", Shape::string()),
@@ -326,6 +326,14 @@ fn name_taken(browser: &Browser, name: &str, except: Option<&str>) -> bool {
     browser.state.spaces.iter().any(|space| Some(space.id.as_str()) != except && space.name.eq_ignore_ascii_case(name))
 }
 
+fn free_name(spaces: &[Space], ephemeral: bool) -> String {
+    let (base, first) = if ephemeral { ("Private", 1) } else { ("Space", spaces.len() + 1) };
+    (first..)
+        .map(|number| if ephemeral && number == 1 { base.to_owned() } else { format!("{base} {number}") })
+        .find(|name| !spaces.iter().any(|space| space.name.eq_ignore_ascii_case(name)))
+        .unwrap_or_else(|| base.to_owned())
+}
+
 fn copy_nodes(browser: &mut Browser, nodes: &[Node]) -> Vec<Node> {
     nodes
         .iter()
@@ -346,10 +354,12 @@ fn copy_nodes(browser: &mut Browser, nodes: &[Node]) -> Vec<Node> {
 }
 
 fn create(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
-    let name = text(&args, "name").unwrap_or_default().trim().to_owned();
-    if name.is_empty() {
-        return responder.send(Err(invalid("a Space needs a name")));
-    }
+    let ephemeral = flag(&args, "ephemeral").unwrap_or(ctx.caller.is_agent());
+    let name = match text(&args, "name").map(str::trim) {
+        Some("") => return responder.send(Err(invalid("a Space needs a name"))),
+        Some(name) => name.to_owned(),
+        None => free_name(&ctx.browser.state.spaces, ephemeral),
+    };
     if name_taken(ctx.browser, &name, None) {
         return responder.send(Err(invalid(format!("a Space named {name} already exists"))));
     }
@@ -364,7 +374,6 @@ fn create(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         },
         None => None,
     };
-    let ephemeral = flag(&args, "ephemeral").unwrap_or(ctx.caller.is_agent());
     let id = ctx.browser.state.add_space(&name, text(&args, "icon").unwrap_or_default());
     let pinned = template.as_ref().map(|template| copy_nodes(ctx.browser, &template.pinned)).unwrap_or_default();
     if let Some(space) = ctx.browser.state.space_mut(&id) {
@@ -431,6 +440,7 @@ fn delete(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     ctx.browser.state.closed.retain(|entry| entry.space_id != id);
     ctx.browser.state.remove_space(&id);
     crate::commands::browse::translate::clear(ctx.browser, &id);
+    crate::commands::env::bounce::on_space_removed(ctx.browser);
     ctx.browser.events.emit("space.deleted", json!({ "space": id }));
     ctx.browser.changed();
     let answer = json!({ "deleted": id, "closed": closed });
@@ -639,6 +649,15 @@ mod tests {
 
     fn agent(id: &str) -> Caller {
         Caller::Agent(Agent { id: id.into(), client: "cli".into(), connection: 1 })
+    }
+
+    #[test]
+    fn a_space_without_a_name_gets_a_free_one() {
+        let named = |names: &[&str]| -> Vec<Space> { names.iter().map(|name| Space::new(*name, "")).collect() };
+        assert_eq!(free_name(&named(&["Personal", "Work"]), false), "Space 3");
+        assert_eq!(free_name(&named(&["Work", "space 3"]), false), "Space 4");
+        assert_eq!(free_name(&named(&["Personal"]), true), "Private");
+        assert_eq!(free_name(&named(&["private", "Private 2"]), true), "Private 3");
     }
 
     #[test]

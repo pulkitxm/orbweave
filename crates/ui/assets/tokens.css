@@ -44,6 +44,14 @@
   --control-h: max(32px, 1.5rem);
   --control-h-lg: max(40px, 2rem);
   --line-h: max(28px, 1.5rem);
+  --target: 28px;
+  --target-sm: 24px;
+  --find-h: max(36px, 1.875rem);
+  --lane-row: max(44px, 2.75rem);
+  --bar-h: max(40px, 2.5rem);
+  --pip-bar-h: max(32px, 2rem);
+  --sidebar-min: 200px;
+  --grip: 8px;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.645, 0.045, 0.355, 1);
   --ease-press: cubic-bezier(0.25, 0.46, 0.45, 0.94);
@@ -94,6 +102,23 @@
   --shadow-lg: 0 1px 2px rgb(0 0 0 / 0.14), 0 8px 32px rgb(0 0 0 / 0.18);
   --placeholder: color-mix(in oklab, currentColor 7%, transparent);
   --space-tint: 8%;
+}
+
+@media (pointer: coarse) {
+  :root {
+    --control-h-sm: max(44px, 1.25rem);
+    --control-h: max(44px, 1.5rem);
+    --control-h-lg: max(44px, 2rem);
+    --line-h: max(44px, 1.5rem);
+    --target: 44px;
+    --target-sm: 44px;
+    --find-h: max(48px, 1.875rem);
+    --lane-row: max(56px, 2.75rem);
+    --bar-h: max(48px, 2.5rem);
+    --pip-bar-h: max(44px, 2rem);
+    --sidebar-min: 264px;
+    --grip: 12px;
+  }
 }
 
 @media (prefers-color-scheme: dark) {
@@ -224,13 +249,16 @@ button {
   align-items: center;
   justify-content: center;
   gap: var(--space-px6);
-  height: var(--control-h);
-  padding-inline: var(--space-3);
+  flex: none;
+  min-width: var(--target-sm);
+  max-width: 100%;
+  min-height: var(--control-h);
+  padding: var(--space-px2) var(--space-3);
   border-radius: var(--radius-md);
   background: var(--control);
   color: var(--text);
   font-weight: 600;
-  white-space: nowrap;
+  overflow-wrap: break-word;
   transition: transform var(--dur-press) var(--ease-press);
 }
 
@@ -248,7 +276,7 @@ button {
 }
 
 .btn.small {
-  height: var(--control-h-sm);
+  min-height: var(--control-h-sm);
   padding-inline: var(--space-2);
   border-radius: var(--radius-sm);
 }
@@ -256,8 +284,8 @@ button {
 .icon-btn {
   display: inline-grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: var(--target);
+  height: var(--target);
   flex: none;
   border-radius: var(--radius-md);
   color: var(--text-secondary);
@@ -265,8 +293,8 @@ button {
 }
 
 .icon-btn.small {
-  width: 24px;
-  height: 24px;
+  width: var(--target-sm);
+  height: var(--target-sm);
   border-radius: var(--radius-sm);
 }
 
@@ -292,14 +320,6 @@ button {
 .icon-btn[aria-disabled="true"] {
   opacity: 0.4;
   pointer-events: none;
-}
-
-@media (pointer: coarse) {
-  .btn,
-  .icon-btn {
-    min-height: 44px;
-    min-width: 44px;
-  }
 }
 
 kbd {
@@ -371,6 +391,10 @@ textarea {
 .switch input:focus-visible + .knob {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
+}
+
+.told {
+  margin: 0;
 }
 
 .visually-hidden {

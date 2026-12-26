@@ -68,7 +68,7 @@
   }
 
   function setStatus(text) {
-    view.status.textContent = text;
+    Format.tell(view.status, text);
   }
 
   function failed(error) {

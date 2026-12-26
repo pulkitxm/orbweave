@@ -215,11 +215,8 @@ pub fn write_bundle(path: &Path, entries: &[PlannedEntry], options: &WriteOption
     }
     let partial = partial_path(path);
     let result = write_to(&partial, &manifest, entries, options);
-    match result {
-        Ok(()) => {
-            std::fs::rename(&partial, path)?;
-            Ok(manifest)
-        }
+    match result.and_then(|()| Ok(std::fs::rename(&partial, path)?)) {
+        Ok(()) => Ok(manifest),
         Err(e) => {
             let _ = std::fs::remove_file(&partial);
             Err(e)
@@ -228,7 +225,11 @@ pub fn write_bundle(path: &Path, entries: &[PlannedEntry], options: &WriteOption
 }
 
 fn write_to(partial: &Path, manifest: &Manifest, entries: &[PlannedEntry], options: &WriteOptions) -> Result<()> {
-    let mut file = BufWriter::new(File::create(partial)?);
+    match std::fs::remove_file(partial) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
+        _ => {}
+    }
+    let mut file = BufWriter::new(orbweave_sys::paths::create_private(partial)?);
     let header = BundleHeader { version: VERSION, compressed: options.compress, sealed: options.password.is_some() };
     file.write_all(&header.encode())?;
     let mut sink = Sink::new(file, options)?;
@@ -417,6 +418,23 @@ mod tests {
         let plain = std::fs::metadata(dir.join("b-false-false.owbk")).unwrap().len();
         let packed = std::fs::metadata(dir.join("b-true-false.owbk")).unwrap().len();
         assert!(packed * 10 < plain);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_bundle_is_for_the_owner_and_a_failed_one_leaves_nothing() {
+        let dir = temp_dir("private");
+        let (path, taken) = (dir.join("b.owbk"), dir.join("taken.owbk"));
+        std::fs::write(partial_path(&path), "left by a crash").unwrap();
+        write_bundle(&path, &sample_entries(&dir), &WriteOptions::default()).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        std::fs::create_dir_all(taken.join("folder")).unwrap();
+        assert!(write_bundle(&taken, &sample_entries(&dir), &WriteOptions::default()).is_err());
+        assert!(!partial_path(&taken).exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

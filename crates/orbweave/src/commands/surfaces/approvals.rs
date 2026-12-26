@@ -5,6 +5,7 @@ use orbweave_registry::{CommandSpec, Effects, Example, Field, Permission, Shape,
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use super::policy::Scope;
 use super::{agent_of, int, text};
 use crate::browser::Browser;
 use crate::command::{Command, Ctx, Responder};
@@ -67,6 +68,28 @@ pub struct Approval {
     pub resolved_ms: i64,
 }
 
+impl Approval {
+    pub fn new(agent: &str, command: &str, tool: &str, fingerprint: String, tab: Option<&str>) -> Approval {
+        Approval {
+            id: String::new(),
+            agent: agent.to_owned(),
+            command: command.to_owned(),
+            tool: tool.to_owned(),
+            fingerprint,
+            summary: String::new(),
+            detail: String::new(),
+            tab: tab.map(str::to_owned),
+            created_ms: orbweave_sys::now_ms(),
+            decision: None,
+            resolved_ms: 0,
+        }
+    }
+
+    pub fn worded(self, summary: String, detail: String) -> Approval {
+        Approval { summary, detail, ..self }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Grant {
     agent: String,
@@ -96,8 +119,32 @@ impl std::fmt::Debug for Approvals {
     }
 }
 
-pub fn fingerprint(command: &str, args: &Value) -> String {
-    format!("{command} {args}")
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Place {
+    pub tabs: Vec<(String, String)>,
+    pub spaces: Vec<String>,
+}
+
+impl Place {
+    pub fn of(browser: &Browser, tabs: &[String], scope: &Scope) -> Place {
+        let site = |tab: &String| {
+            let url = browser.tab_url(tab);
+            (tab.clone(), crate::commands::env::util::origin_of(&url).unwrap_or(url))
+        };
+        let spaces = match scope {
+            Scope::Spaces(spaces) => spaces.clone(),
+            Scope::Global => Vec::new(),
+        };
+        Place { tabs: tabs.iter().map(site).collect(), spaces }
+    }
+
+    fn sites(&self) -> String {
+        self.tabs.iter().map(|(tab, site)| format!(" in {tab} on {site}")).collect()
+    }
+}
+
+pub fn fingerprint(command: &str, args: &Value, place: &Place) -> String {
+    format!("{command} {args}{} {}", place.sites(), place.spaces.join(" "))
 }
 
 impl Approvals {
@@ -212,6 +259,9 @@ pub fn outcome(approval: &Approval) -> Result<Value, CommandError> {
 }
 
 pub fn summary_of(spec: &CommandSpec, args: &Value) -> String {
+    if spec.id == "init.script" {
+        return "add a script that runs on every site opened from now on, where it can read your sign-ins,".into();
+    }
     let subject = ["url", "target", "tab", "space", "path"].iter().find_map(|key| args.get(*key).and_then(Value::as_str));
     let title = spec.title.to_lowercase();
     match subject {
@@ -220,27 +270,21 @@ pub fn summary_of(spec: &CommandSpec, args: &Value) -> String {
     }
 }
 
-pub fn hold(browser: &mut Browser, agent: &str, spec: &CommandSpec, args: &Value) -> CommandError {
-    let print = fingerprint(spec.id, args);
-    if let Some(existing) = browser.surfaces.approvals.pending_for(agent, &print) {
+pub fn hold(browser: &mut Browser, agent: &str, spec: &CommandSpec, args: &Value, place: &Place) -> CommandError {
+    let tool = spec.tool_name();
+    let tab = place.tabs.last().map(|(tab, _)| tab.as_str());
+    let approval = Approval::new(agent, spec.id, &tool, fingerprint(spec.id, args, place), tab)
+        .worded(format!("{}{}", summary_of(spec, args), place.sites()), format!("{tool} {}", super::audit::redact(args)));
+    ask(browser, approval)
+}
+
+pub fn ask(browser: &mut Browser, approval: Approval) -> CommandError {
+    if let Some(existing) = browser.surfaces.approvals.pending_for(&approval.agent, &approval.fingerprint) {
         return held(existing);
     }
-    let tab = args.get("tab").and_then(Value::as_str).map(str::to_owned);
-    let approval = Approval {
-        id: String::new(),
-        agent: agent.to_owned(),
-        command: spec.id.to_owned(),
-        tool: spec.tool_name(),
-        fingerprint: print,
-        summary: summary_of(spec, args),
-        detail: format!("{} {}", spec.tool_name(), super::audit::redact(args)),
-        tab: tab.clone(),
-        created_ms: orbweave_sys::now_ms(),
-        decision: None,
-        resolved_ms: 0,
-    };
+    let event = json!({ "agent": approval.agent, "tool": approval.tool, "tab": approval.tab });
     let id = browser.surfaces.approvals.request(approval);
-    browser.events.emit("approval_requested", json!({ "id": id, "agent": agent, "tool": spec.tool_name(), "tab": tab }));
+    browser.events.emit("approval_requested", json!({ "id": id, "agent": event["agent"], "tool": event["tool"], "tab": event["tab"] }));
     let expiring = id.clone();
     browser.timers.after(
         EXPIRY,

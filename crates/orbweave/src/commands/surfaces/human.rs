@@ -8,6 +8,8 @@ use super::{agent_of, boolean, int, strings, text};
 use crate::browser::hosts::HOST_SIZE;
 use crate::browser::{Browser, windows};
 use crate::command::{Command, Ctx, Responder};
+use crate::commands::env::dangerous::script_refusal;
+use crate::commands::page::common::{Access, check_access};
 use crate::error::{CommandError, ErrorCode, Failure};
 
 pub const ASK_KINDS: &[&str] = &["question", "choice", "confirm", "input"];
@@ -412,16 +414,14 @@ fn start_handoff(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         },
         (None, None) => None,
     };
-    let owner = ctx.browser.state.find_tab(&tab).and_then(|(_, entry)| entry.owner.clone());
-    if let Some(owner) = owner.filter(|owner| *owner != agent) {
-        return responder.fail(
-            CommandError::new(ErrorCode::LeaseConflict, format!("{tab} belongs to {owner}")).with_hint("hand over one of your own tabs"),
-        );
+    if let Err(error) = check_access(ctx.browser, ctx.caller, &tab, Access::Read) {
+        return responder.fail(error.with_hint("hand over one of your own tabs"));
     }
     if ctx.browser.surfaces.human.handoff_on(&tab).is_some() {
         return responder
             .fail(CommandError::new(ErrorCode::NeedsHuman, format!("{tab} is already with the user")).with_hint("wait_resume"));
     }
+    crate::commands::page::secrecy::note_sign_in(ctx.browser, &tab);
     let previous = show_to_user(ctx.browser, ctx.app, &tab);
     let id = ctx.browser.surfaces.human.next_id("h");
     ctx.browser.surfaces.human.handoffs.push(Handoff {
@@ -494,7 +494,8 @@ fn poll_until(browser: &mut Browser, app: &mut App, id: String) {
     let Some(script) = handoff.until.as_ref().and_then(until_script) else {
         return;
     };
-    let Some(webview) = browser.tabs.webview(&handoff.tab) else {
+    let page = browser.tabs.webview(&handoff.tab).filter(|_| script_refusal(browser, &handoff.tab).is_none());
+    let Some(webview) = page else {
         let later = id.clone();
         browser.timers.after(UNTIL_POLL, Box::new(move |browser: &mut Browser, app: &mut App| poll_until(browser, app, later)));
         return;

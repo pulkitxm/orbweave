@@ -10,7 +10,7 @@ use super::common::{
 use super::regex::Regex;
 use super::{DialogRule, engine};
 use crate::browser::Browser;
-use crate::browser::tabs::OpenTab;
+use crate::browser::tabs::{OpenTab, chrome_page};
 use crate::browser::windows;
 use crate::command::{Caller, Command, Ctx, Responder};
 use crate::commands::env::dangerous;
@@ -28,6 +28,7 @@ fn tab_summary() -> Shape {
         Field::required("title", "Document title", Shape::string()),
         Field::optional("snapshot", "First snapshot when snapshot is true", Shape::string()),
         Field::optional("dialog", "A dialog that is holding the page until it is answered", Shape::string()),
+        Field::optional("download", "The address was a file, saved as this download", Shape::string()),
         Field::optional("woke", "The tab was asleep and reloaded first", Shape::Bool),
     ])
 }
@@ -228,6 +229,7 @@ pub fn navigate() -> Command {
             Field::required("title", "Document title", Shape::string()),
             Field::optional("snapshot", "Interactive snapshot of the new page", Shape::string()),
             Field::optional("dialog", "A dialog that is holding the page until it is answered", Shape::string()),
+            Field::optional("download", "The address was a file, saved as this download", Shape::string()),
             Field::optional("warnings", "Options that could not be applied", Shape::array(Shape::string())),
             Field::optional("woke", "The tab was asleep and reloaded first", Shape::Bool),
         ]),
@@ -374,6 +376,9 @@ pub fn wait_loaded(browser: &mut Browser, app: &mut App, tab: &str, limit: u64, 
 
 fn describe_loaded(browser: &Browser, tab: &str) -> Value {
     let mut value = describe(browser, tab);
+    if let Some(download) = browser.page.tabs.get(tab).and_then(|state| state.last_navigation.as_ref()?.get("download")) {
+        value["download"] = download.clone();
+    }
     if let Some(error) = super::dialog_blocks(browser, tab) {
         value["dialog"] = json!(error.message);
     }
@@ -574,7 +579,7 @@ fn navigate_tab(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         Err(error) => return responder.send(Err(error)),
     };
     with_page(ctx, &args, Access::Write, responder, move |browser, app, live, responder| {
-        if browser.built_in_page(&live.tab).is_some() {
+        if browser.built_in_page(&live.tab).is_some() || chrome_page(&url).is_some() {
             if !headers.is_empty() {
                 warnings.push("a built-in page cannot send a referrer or extra headers; the page loaded without them".to_owned());
             }
@@ -675,6 +680,9 @@ pub fn summary_line(value: &Value) -> String {
     }
     if let Some(dialog) = value.get("dialog").and_then(Value::as_str) {
         line.push_str(&format!("\ndialog {dialog}"));
+    }
+    if let Some(download) = value.get("download").and_then(Value::as_str) {
+        line.push_str(&format!("\ndownload {download}"));
     }
     line
 }

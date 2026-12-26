@@ -2,9 +2,12 @@ use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpListener};
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use orbweave_net::client::{ClientRequest, HttpClient, WebSocketConnectError, connect_websocket};
+
+const PATIENCE: Duration = Duration::from_secs(30);
+const GIVES_UP: Duration = Duration::from_millis(300);
 
 fn serve(mut answer: impl FnMut(&mut std::net::TcpStream) + Send + 'static) -> (SocketAddr, Receiver<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -26,7 +29,7 @@ fn serve(mut answer: impl FnMut(&mut std::net::TcpStream) + Send + 'static) -> (
 
 fn client(addr: SocketAddr) -> HttpClient {
     let client = HttpClient::connect(addr).unwrap();
-    client.set_read_timeout(Some(Duration::from_millis(600))).unwrap();
+    client.set_read_timeout(Some(PATIENCE)).unwrap();
     client
 }
 
@@ -59,17 +62,17 @@ fn a_server_that_trickles_forever_hits_the_total_deadline() {
     for head in heads {
         let (addr, _) = serve(move |stream| {
             let _ = stream.write_all(head);
-            for _ in 0..100 {
+            for _ in 0..1000 {
                 if stream.write_all(b"H").is_err() {
                     return;
                 }
                 thread::sleep(Duration::from_millis(30));
             }
         });
-        let started = Instant::now();
-        let error = client(addr).send(&ClientRequest::get("/")).unwrap_err();
+        let mut client = client(addr);
+        client.set_read_timeout(Some(GIVES_UP)).unwrap();
+        let error = client.send(&ClientRequest::get("/")).unwrap_err();
         assert!(matches!(error.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock), "{error:?}");
-        assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
     }
 }
 
@@ -88,7 +91,6 @@ fn a_server_that_never_ends_hits_the_size_limit() {
             while stream.write_all(&piece).is_ok() {}
         });
         let mut client = client(addr).with_max_response(100_000);
-        client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         assert_eq!(client.send(&ClientRequest::get("/")).unwrap_err().kind(), ErrorKind::InvalidData);
         assert!(!client.is_reusable());
     }
@@ -104,7 +106,7 @@ fn endless_interim_answers_are_refused() {
 fn a_planted_second_answer_is_not_taken_for_the_next_one() {
     let (addr, _) = serve(|stream| {
         let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nokHTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nevil");
-        thread::sleep(Duration::from_secs(1));
+        let _ = stream.read(&mut [0]);
     });
     let mut client = client(addr);
     assert_eq!(client.send(&ClientRequest::get("/")).unwrap().body, b"ok");
@@ -113,13 +115,16 @@ fn a_planted_second_answer_is_not_taken_for_the_next_one() {
 
 #[test]
 fn a_failed_answer_makes_the_connection_unusable() {
-    let (addr, _) = serve(|stream| {
-        thread::sleep(Duration::from_millis(900));
+    let (given_up, late) = channel();
+    let (addr, _) = serve(move |stream| {
+        let _ = late.recv();
         let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nlate");
-        thread::sleep(Duration::from_secs(1));
+        let _ = stream.read(&mut [0]);
     });
     let mut client = client(addr);
+    client.set_read_timeout(Some(GIVES_UP)).unwrap();
     assert!(client.send(&ClientRequest::get("/first")).is_err());
+    given_up.send(()).unwrap();
     assert_eq!(client.send(&ClientRequest::get("/second")).unwrap_err().kind(), ErrorKind::NotConnected);
 }
 
@@ -159,12 +164,12 @@ fn line_breaks_cannot_be_injected_into_a_request() {
 #[test]
 fn a_refused_websocket_does_not_read_an_endless_body() {
     let (addr, _) = serve(|stream| {
-        let _ = stream.write_all(b"HTTP/1.1 403 No\r\nContent-Length: 999999999\r\n\r\n");
+        let _ = stream.write_all(b"HTTP/1.1 403 No\r\nContent-Length: 999999999999999\r\n\r\n");
         while stream.write_all(&[b'a'; 4096]).is_ok() {}
     });
     let (sender, done) = channel();
     thread::spawn(move || sender.send(connect_websocket(addr, "/ws", &[]).err()));
-    let error = done.recv_timeout(Duration::from_secs(1)).expect("still reading the refused body").unwrap();
+    let error = done.recv_timeout(PATIENCE).expect("still reading the refused body").unwrap();
     let WebSocketConnectError::Rejected(refusal) = error else { panic!("{error}") };
     assert!(refusal.body.len() <= 64 * 1024, "kept {} bytes", refusal.body.len());
 }

@@ -23,6 +23,11 @@ pub struct Finds {
     by_key: BTreeMap<(String, String), Search>,
 }
 
+const CLEAR_MATCH: &str = "const s = window.getSelection(); if (!s || s.isCollapsed) return true; s.removeAllRanges(); \
+     const at = document.activeElement; \
+     if (at && typeof at.selectionStart === 'number') at.setSelectionRange(at.selectionStart, at.selectionEnd, at.selectionDirection); \
+     return true;";
+
 impl Finds {
     fn key(caller: &Caller, tab: &str) -> (String, String) {
         (caller.agent_id().unwrap_or_default().to_owned(), tab.to_owned())
@@ -270,12 +275,7 @@ fn find_close() -> Command {
         };
         let closed = ctx.browser.browse.find.remove(ctx.caller, &tab).is_some();
         if let Some(webview) = ctx.browser.tabs.webview(&tab) {
-            ctx.app.eval(
-                webview,
-                World::Agent,
-                "const s = window.getSelection(); if (s) s.removeAllRanges(); return true;",
-                Box::new(|_, _| {}),
-            );
+            ctx.app.eval(webview, World::Agent, CLEAR_MATCH, Box::new(|_, _| {}));
         }
         ctx.browser.windows.mark_dirty();
         responder.ok(json!({ "tab": tab, "closed": closed }));

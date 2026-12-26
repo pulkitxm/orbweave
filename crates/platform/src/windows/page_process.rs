@@ -8,7 +8,9 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
 };
 use windows::Win32::Foundation::{FILETIME, HANDLE, STILL_ACTIVE};
 use windows::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX};
-use windows::Win32::System::Threading::{GetExitCodeProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+use windows::Win32::System::Threading::{
+    GetExitCodeProcess, GetProcessId, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 use windows::core::{BOOL, Interface, Owned, Result as WinResult};
 
 use super::runtime;
@@ -103,7 +105,7 @@ fn measure(process: HANDLE) -> Option<PageUsage> {
         GetProcessTimes(process, &mut created, &mut exited, &mut kernel, &mut user).ok()?;
     }
     let cpu_ms = file_time_ms(kernel.dwHighDateTime, kernel.dwLowDateTime) + file_time_ms(user.dwHighDateTime, user.dwLowDateTime);
-    Some(PageUsage { memory_bytes: memory.PrivateUsage as u64, cpu_ms })
+    Some(PageUsage { process: unsafe { GetProcessId(process) }, memory_bytes: memory.PrivateUsage as u64, cpu_ms })
 }
 
 pub(crate) fn usage(id: WebViewId) -> Option<PageUsage> {

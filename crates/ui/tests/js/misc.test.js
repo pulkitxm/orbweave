@@ -90,6 +90,16 @@
     eq(Fm.displayTitle({ title: '', url: '' }), 'New tab');
   });
 
+  test('the lock shows only for an https page that opened', () => {
+    eq(Fm.security('https://a.test/', false), 'secure');
+    eq(Fm.security('https://a.test/', true), 'none');
+    eq(Fm.security('http://a.test/', false), 'insecure');
+    const state = { spaces: [{ id: 's', pinned: [], today: [{ type: 'tab', id: 't', url: 'https://a.test/' }] }], tabs: { t: { failed: true } } };
+    eq(OrbTree.findTab(state, 't').failed, true);
+    eq(Fm.security('http://localhost:80/', false), 'none');
+    eq(Fm.security('orbweave://chrome/start.html', false), 'none');
+  });
+
   test('url detection', () => {
     ok(Fm.looksLikeUrl('example.com'));
     ok(Fm.looksLikeUrl('localhost:3000/x'));

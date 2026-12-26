@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::ptr::NonNull;
 
 use objc2::rc::Retained;
@@ -5,26 +6,49 @@ use objc2::runtime::{AnyObject, NSObjectProtocol};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::NSEventModifierFlags;
 use objc2_foundation::{
-    NSError, NSHTTPURLResponse, NSMutableCopying, NSMutableURLRequest, NSObject, NSString, NSURL, NSURLErrorCancelled, ns_string,
+    NSError, NSHTTPURLResponse, NSMutableCopying, NSMutableURLRequest, NSObject, NSString, NSURL, NSURLErrorCancelled, NSURLRequest,
+    ns_string,
 };
 use objc2_web_kit::{
     WKDownload, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
     WKNavigationResponsePolicy, WKNavigationType, WKWebView, WKWebpagePreferences,
 };
 
+use super::app::App;
 use super::download;
 use super::runtime;
-use super::strings::{error_message, url_string};
+use super::strings::{error_message, ns, url_string};
+use crate::certificates;
 use crate::chrome_url::is_chrome_url;
+use crate::failure::failure_html;
 use crate::files::is_attachment_disposition;
+use crate::slices::EnvEvent;
 use crate::types::{Event, WebViewId};
 
 const FRAME_LOAD_INTERRUPTED: isize = 102;
 const MIDDLE_BUTTON: isize = 2;
+const BLANK: &str = "about:blank";
+const NOT_ALLOWED: &str = "The browser does not allow this address";
+
+#[link(name = "Security", kind = "framework")]
+unsafe extern "C" {
+    fn SecTrustSetNetworkFetchAllowed(trust: &AnyObject, allowed: u8) -> i32;
+    fn SecTrustEvaluateWithError(trust: &AnyObject, error: *mut *mut NSError) -> bool;
+}
 
 pub(crate) struct NavigationIvars {
     webview: WebViewId,
     chrome: bool,
+    started: RefCell<String>,
+    failure: RefCell<Option<FailurePage>>,
+    held_scripts: RefCell<Vec<Script>>,
+}
+
+type Script = Box<dyn FnOnce(&mut App)>;
+
+struct FailurePage {
+    url: String,
+    navigation: Option<Retained<WKNavigation>>,
 }
 
 define_class!(
@@ -46,6 +70,10 @@ define_class!(
             decision: &block2::DynBlock<dyn Fn(WKNavigationActionPolicy, NonNull<WKWebpagePreferences>)>,
         ) {
             super::env::webpage_preferences(self.ivars().webview, preferences);
+            if self.shows_failure_of(&action_url(action)) {
+                decision.call((WKNavigationActionPolicy::Allow, NonNull::from(preferences)));
+                return;
+            }
             let policy = self.action_policy(action);
             if policy == WKNavigationActionPolicy::Allow
                 && let Some(clean) = cleaned_request(action)
@@ -64,6 +92,10 @@ define_class!(
             response: &WKNavigationResponse,
             decision: &block2::DynBlock<dyn Fn(WKNavigationResponsePolicy)>,
         ) {
+            if self.shows_failure_of(&url_string(unsafe { response.response() }.URL())) {
+                decision.call((WKNavigationResponsePolicy::Allow,));
+                return;
+            }
             super::env::document_response(self.ivars().webview, response);
             let downloadable = !unsafe { response.canShowMIMEType() } || is_attachment(response);
             let policy = if downloadable { WKNavigationResponsePolicy::Download } else { WKNavigationResponsePolicy::Allow };
@@ -71,32 +103,66 @@ define_class!(
         }
 
         #[unsafe(method(webView:didStartProvisionalNavigation:))]
-        fn did_start(&self, web_view: &WKWebView, _navigation: Option<&WKNavigation>) {
-            runtime::emit(Event::NavigationStarted { webview: self.ivars().webview, url: current_url(web_view) });
+        fn did_start(&self, web_view: &WKWebView, navigation: Option<&WKNavigation>) {
+            if self.is_failure_page(navigation) {
+                return;
+            }
+            self.failure_page_ends();
+            let url = current_url(web_view);
+            self.ivars().started.replace(url.clone());
+            runtime::emit(Event::NavigationStarted { webview: self.ivars().webview, url });
         }
 
         #[unsafe(method(webView:didCommitNavigation:))]
-        fn did_commit(&self, web_view: &WKWebView, _navigation: Option<&WKNavigation>) {
-            runtime::emit(Event::NavigationCommitted { webview: self.ivars().webview, url: current_url(web_view) });
+        fn did_commit(&self, web_view: &WKWebView, navigation: Option<&WKNavigation>) {
+            if self.is_failure_page(navigation) {
+                return;
+            }
+            let url = current_url(web_view);
+            let asked = self.ivars().started.borrow().clone();
+            if url == BLANK && asked.starts_with("http") {
+                runtime::emit(Event::LoadFailed { webview: self.ivars().webview, url: asked.clone(), error: NOT_ALLOWED.to_owned() });
+                self.show_failure(web_view, asked, NOT_ALLOWED);
+                return;
+            }
+            runtime::emit(Event::NavigationCommitted { webview: self.ivars().webview, url });
         }
 
         #[unsafe(method(webView:didFinishNavigation:))]
-        fn did_finish(&self, web_view: &WKWebView, _navigation: Option<&WKNavigation>) {
+        fn did_finish(&self, web_view: &WKWebView, navigation: Option<&WKNavigation>) {
+            if self.is_failure_page(navigation) {
+                self.failure_page_ends();
+                return;
+            }
+            if self.awaits_failure_page() {
+                return;
+            }
             runtime::emit(Event::LoadFinished { webview: self.ivars().webview, url: current_url(web_view) });
         }
 
         #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
-        fn did_fail_provisional(&self, web_view: &WKWebView, _navigation: Option<&WKNavigation>, error: &NSError) {
-            self.report_failure(web_view, error);
+        fn did_fail_provisional(&self, web_view: &WKWebView, navigation: Option<&WKNavigation>, error: &NSError) {
+            if self.is_failure_page(navigation) {
+                self.failure_page_ends();
+                return;
+            }
+            if let Some(url) = self.report_failure(error) {
+                self.show_failure(web_view, url, &error.localizedDescription().to_string());
+            }
         }
 
         #[unsafe(method(webView:didFailNavigation:withError:))]
-        fn did_fail(&self, web_view: &WKWebView, _navigation: Option<&WKNavigation>, error: &NSError) {
-            self.report_failure(web_view, error);
+        fn did_fail(&self, _web_view: &WKWebView, navigation: Option<&WKNavigation>, error: &NSError) {
+            if self.is_failure_page(navigation) {
+                self.failure_page_ends();
+                return;
+            }
+            self.report_failure(error);
         }
 
         #[unsafe(method(webViewWebContentProcessDidTerminate:))]
         fn process_terminated(&self, _web_view: &WKWebView) {
+            self.failure_page_ends();
             runtime::emit(Event::WebProcessTerminated { webview: self.ivars().webview });
         }
 
@@ -114,6 +180,13 @@ define_class!(
         fn response_became_download(&self, web_view: &WKWebView, _response: &WKNavigationResponse, download: &WKDownload) {
             download::begin(self.mtm(), self.ivars().webview, download);
             runtime::emit(Event::LoadFinished { webview: self.ivars().webview, url: current_url(web_view) });
+        }
+    }
+
+    impl NavigationDelegate {
+        #[unsafe(method(_webViewWebProcessDidBecomeUnresponsive:))]
+        fn process_unresponsive(&self, _web_view: &WKWebView) {
+            runtime::emit(Event::WebProcessUnresponsive { webview: self.ivars().webview });
         }
     }
 );
@@ -155,6 +228,17 @@ fn cleaned_request(action: &WKNavigationAction) -> Option<Retained<NSMutableURLR
     Some(copy)
 }
 
+fn trust_error(error: &NSError) -> Option<isize> {
+    let trust = error.userInfo().objectForKey(ns_string!("NSURLErrorFailingURLPeerTrustErrorKey"))?;
+    let mut found: *mut NSError = std::ptr::null_mut();
+    let trusted = unsafe {
+        SecTrustSetNetworkFetchAllowed(&trust, 0);
+        SecTrustEvaluateWithError(&trust, &mut found)
+    };
+    let found = unsafe { Retained::from_raw(found) };
+    found.filter(|_| !trusted).map(|found| found.code())
+}
+
 fn current_url(web_view: &WKWebView) -> String {
     url_string(unsafe { web_view.URL() })
 }
@@ -172,8 +256,49 @@ pub(crate) fn action_user_gesture(action: &WKNavigationAction) -> bool {
 
 impl NavigationDelegate {
     pub(crate) fn new(mtm: MainThreadMarker, webview: WebViewId, chrome: bool) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(NavigationIvars { webview, chrome });
+        let this = Self::alloc(mtm).set_ivars(NavigationIvars {
+            webview,
+            chrome,
+            started: RefCell::default(),
+            failure: RefCell::default(),
+            held_scripts: RefCell::default(),
+        });
         unsafe { msg_send![super(this), init] }
+    }
+
+    pub(crate) fn awaits_failure_page(&self) -> bool {
+        self.ivars().failure.borrow().is_some()
+    }
+
+    pub(crate) fn hold_script(&self, script: Script) {
+        self.ivars().held_scripts.borrow_mut().push(script);
+    }
+
+    pub(crate) fn failure_page_ends(&self) {
+        self.ivars().failure.take();
+        self.ivars().held_scripts.take().into_iter().for_each(runtime::schedule);
+    }
+
+    fn is_failure_page(&self, navigation: Option<&WKNavigation>) -> bool {
+        let failure = self.ivars().failure.borrow();
+        let shown = failure.as_ref().and_then(|failure| failure.navigation.as_deref());
+        shown.zip(navigation).is_some_and(|(shown, navigation)| std::ptr::eq(shown, navigation))
+    }
+
+    fn shows_failure_of(&self, url: &str) -> bool {
+        self.ivars().failure.borrow().as_ref().is_some_and(|failure| failure.url == url)
+    }
+
+    fn show_failure(&self, web_view: &WKWebView, url: String, reason: &str) {
+        let Some(address) = NSURL::URLWithString(&ns(&url)).filter(|_| !self.ivars().chrome) else {
+            return;
+        };
+        let html = ns(&failure_html(&url, reason));
+        self.ivars().failure.replace(Some(FailurePage { url: url_string(Some(address.clone())), navigation: None }));
+        let navigation = unsafe { web_view.loadSimulatedRequest_responseHTMLString(&NSURLRequest::requestWithURL(&address), &html) };
+        if let Some(failure) = self.ivars().failure.borrow_mut().as_mut() {
+            failure.navigation = Some(navigation);
+        }
     }
 
     fn action_policy(&self, action: &WKNavigationAction) -> WKNavigationActionPolicy {
@@ -194,23 +319,28 @@ impl NavigationDelegate {
         WKNavigationActionPolicy::Allow
     }
 
-    fn report_failure(&self, web_view: &WKWebView, error: &NSError) {
+    fn report_failure(&self, error: &NSError) -> Option<String> {
         let domain = error.domain();
         let code = error.code();
         let cancelled = domain.isEqualToString(ns_string!("NSURLErrorDomain")) && code == NSURLErrorCancelled;
         let interrupted = domain.isEqualToString(ns_string!("WebKitErrorDomain")) && code == FRAME_LOAD_INTERRUPTED;
         if cancelled || interrupted {
-            return;
+            return None;
         }
+        let certificate = domain.isEqualToString(ns_string!("NSURLErrorDomain")).then_some(code);
+        let fault = certificate.and_then(|code| certificates::from_foundation(code, trust_error(error)));
         let failing = error
             .userInfo()
-            .objectForKey(ns_string!("NSErrorFailingURLStringKey"))
-            .and_then(|value| value.downcast::<NSString>().ok())
-            .map(|text| text.to_string());
-        runtime::emit(Event::LoadFailed {
-            webview: self.ivars().webview,
-            url: failing.unwrap_or_else(|| current_url(web_view)),
-            error: error_message(error),
-        });
+            .objectForKey(ns_string!("NSErrorFailingURLKey"))
+            .and_then(|value| value.downcast::<NSURL>().ok())
+            .map(|url| url_string(Some(url)));
+        let webview = self.ivars().webview;
+        let url = failing.unwrap_or_else(|| self.ivars().started.borrow().clone());
+        if let Some(fault) = fault {
+            runtime::emit(Event::Env(EnvEvent::BadCertificate { webview, url, faults: vec![fault] }));
+            return None;
+        }
+        runtime::emit(Event::LoadFailed { webview, url: url.clone(), error: error_message(error) });
+        Some(url)
     }
 }

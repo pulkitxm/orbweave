@@ -110,7 +110,7 @@
     }
 
     focus() {
-      root.document.activeElement = this;
+      if (root.document) root.document.activeElement = this;
     }
 
     scrollIntoView() {}

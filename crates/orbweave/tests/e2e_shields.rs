@@ -148,6 +148,23 @@ fn a_listed_policy_holds_on_its_own_pages_only() {
 }
 
 #[test]
+fn a_page_the_lists_exempt_from_a_policy_runs_its_scripts() {
+    const PAGE: &str = "<script>window.inline = true;</script><script src=\"/js/app.js\"></script>";
+    const PAGES: &[(&str, &str)] = &[("article", PAGE), ("exempt", PAGE), ("named", PAGE), ("other", PAGE), ("forced", PAGE)];
+    let site = Site::start(PAGES);
+    let session = shielded(
+        "||127.0.0.1^$csp=script-src 'self'\n||127.0.0.1^*/forced^$csp=script-src 'self',important\n",
+        "@@||127.0.0.1^*/exempt^$csp\n@@||127.0.0.1^*/named^$csp=script-src 'self'\n@@||127.0.0.1^*/other^$csp=worker-src 'none'\n@@||127.0.0.1^*/forced^$csp\n",
+    );
+    let ran = "document.readyState === 'complete' && [window.inline === true, (window.ran || []).join()]";
+    let tab = session.open(&site.url("/article"));
+    for ((name, _), inline) in PAGES.iter().zip([false, true, true, false, false]) {
+        visit(&session, &tab, &site.url(&format!("/{name}")));
+        settles(&session, &tab, name, ran, &json!([inline, "app.js"]));
+    }
+}
+
+#[test]
 fn a_rule_that_names_the_page_stops_it_until_shields_are_down() {
     let site = Site::start(&[]);
     let session = shielded("||127.0.0.1^*/landing^$document\n||127.0.0.1^\n", "");

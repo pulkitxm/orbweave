@@ -1,6 +1,6 @@
 # Chrome feature gap list
 
-This list compares orbweave with the features people use in Chrome. Every gap is either planned or explicitly out of scope, so nothing is missing by accident. Statuses are for macOS, the platform that ships today. Windows and Linux follow the same list once their engines are wired.
+This list compares orbweave with the features people use in Chrome. Every gap is either planned or explicitly out of scope, so nothing is missing by accident. Statuses hold for macOS, Windows and Linux; a note says where one of them differs.
 
 | Status | Meaning |
 |---|---|

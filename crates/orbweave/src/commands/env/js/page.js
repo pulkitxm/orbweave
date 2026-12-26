@@ -8,6 +8,8 @@
   const dispatch = EventTarget.prototype.dispatchEvent;
   const listen = EventTarget.prototype.addEventListener;
   const NativeCustomEvent = CustomEvent;
+  const detailOf = Object.getOwnPropertyDescriptor(CustomEvent.prototype, "detail").get;
+  const later = queueMicrotask;
   const NativeURL = URL;
   const NativeResponse = win.Response;
   const NativeHeaders = win.Headers;
@@ -50,7 +52,7 @@
     (event) => {
       let message;
       try {
-        message = parse(String(event.detail));
+        message = parse(apply(detailOf, event, []));
       } catch (error) {
         return;
       }
@@ -58,7 +60,7 @@
         connected = true;
         for (const detail of queue.splice(0)) send(detail);
       } else if (message && message.type === "configure") {
-        configure(message.config);
+        apply(later, win, [() => configure(message.config)]);
       }
     },
     true,
@@ -88,6 +90,7 @@
 
   function routeFor(url, method) {
     for (const route of state.routes) {
+      if (route.site && route.site !== String(self.origin)) continue;
       if (route.method && String(route.method).toUpperCase() !== method) continue;
       const pattern = String(route.pattern || "");
       if (pattern.indexOf("*") === -1 && pattern.indexOf("?") === -1 ? url.indexOf(pattern) !== -1 : glob(pattern, url)) return route;
@@ -472,6 +475,11 @@
     PatchedNumberFormat.prototype = NativeNumberFormat.prototype;
     PatchedNumberFormat.supportedLocalesOf = NativeNumberFormat.supportedLocalesOf;
     Intl.NumberFormat = PatchedNumberFormat;
+    const nativeNumberText = Number.prototype.toLocaleString;
+    Number.prototype.toLocaleString = function toLocaleString(locales, options) {
+      const e = state.emulation || {};
+      return apply(nativeNumberText, this, [locales === undefined && e.locale ? e.locale : locales, options]);
+    };
     const dateProto = Date.prototype;
     const nativeToLocaleString = dateProto.toLocaleString;
     const nativeToLocaleDate = dateProto.toLocaleDateString;

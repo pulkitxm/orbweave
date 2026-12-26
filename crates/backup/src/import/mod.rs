@@ -69,7 +69,7 @@ fn tab(title: &str, url: &str, pinned: bool) -> Tab {
     let mut tab = Tab::new(url.trim());
     tab.title = title.trim().to_owned();
     if pinned {
-        tab.pinned_url = Some(tab.url.clone());
+        tab.remember_pin();
     }
     tab
 }

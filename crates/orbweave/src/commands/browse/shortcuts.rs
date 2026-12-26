@@ -56,8 +56,8 @@ pub fn defaults() -> Vec<Binding> {
         bind(
             "space.create",
             "space.create",
-            json!({ "ephemeral": true }),
-            "New ephemeral Space",
+            json!({ "ephemeral": true, "switch": true }),
+            "New private Space",
             "spaces",
             "File",
             (Some("Cmd+Shift+N"), Some("Ctrl+Shift+N")),
@@ -79,12 +79,12 @@ pub fn defaults() -> Vec<Binding> {
         bind("find.in.page", "find.in.page", none(), "Find", "find", "Edit", (Some("Cmd+F"), Some("Ctrl+F"))),
         bind("find.next", "find.next", none(), "Find next", "find", "Edit", (Some("Cmd+G"), Some("Ctrl+G"))),
         bind("find.previous", "find.previous", none(), "Find previous", "find", "Edit", (Some("Cmd+Shift+G"), Some("Ctrl+Shift+G"))),
-        bind("tab.copy.url", "tab.copy.url", none(), "Copy URL", "tabs", "Edit", (Some("Cmd+Shift+C"), Some("Ctrl+Shift+C"))),
+        bind("tab.copy.url", "tab.copy.url", none(), "Copy link", "tabs", "Edit", (Some("Cmd+Shift+C"), Some("Ctrl+Shift+C"))),
         bind(
             "tab.copy.markdown",
             "tab.copy.markdown",
             none(),
-            "Copy URL as Markdown",
+            "Copy link as Markdown",
             "tabs",
             "Edit",
             (Some("Cmd+Shift+Opt+C"), Some("Ctrl+Shift+Alt+C")),
@@ -392,9 +392,10 @@ pub fn install_menus(browser: &mut Browser, app: &mut App) {
 pub fn build_menus(browser: &mut Browser, app: &mut App) {
     let bindings: Vec<Binding> = effective(browser).into_iter().filter(|binding| runnable(browser, binding)).collect();
     let peek_open = browser.windows.list.iter().any(|window| window.peek.is_some());
+    let closes_peek = bindings.iter().find(|binding| binding.key == "peek.close").and_then(chord_of);
     let item = |index: usize, binding: &Binding| -> MenuEntry {
         let shortcut = chord_of(binding).and_then(|chord| parse_chord(chord).ok());
-        let enabled = binding.key != "peek.close" || peek_open;
+        let enabled = if binding.key == "peek.close" { peek_open } else { !peek_open || chord_of(binding) != closes_peek };
         MenuEntry::Item(MenuItem { id: MENU_BASE + index as u32, title: binding.title.clone(), shortcut, enabled })
     };
     let section = |menu: &str| -> Vec<MenuEntry> {
@@ -521,7 +522,11 @@ pub fn run_binding(browser: &mut Browser, app: &mut App, binding: &Binding, call
             }));
         }
     });
-    dispatch(app, browser, caller, &command, args, responder);
+    let opens_split = command == "split.create";
+    dispatch(app, browser, caller.clone(), &command, args, responder);
+    if opens_split {
+        dispatch(app, browser, caller, "split.focus.next", json!({}), Responder::new(|_| {}));
+    }
 }
 
 pub fn binding_json(binding: &Binding) -> Value {
@@ -758,6 +763,18 @@ mod tests {
                 if let (Some(x), Some(y)) = (&a.other, &b.other) {
                     assert!(!same_chord(x, y), "{} and {} share {x}", a.key, b.key);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn every_default_binding_runs_with_arguments_its_command_accepts() {
+        let catalogue = crate::catalogue::Catalogue::load();
+        let resolved_first = |key: &str| key.starts_with("space.switch.") || key == "find.in.page";
+        for binding in defaults().into_iter().filter(|binding| !resolved_first(&binding.key)) {
+            let spec = catalogue.registry.get(&binding.command).unwrap_or_else(|| panic!("{} runs an unknown command", binding.key));
+            if let Err(error) = spec.validate_args(binding.args.clone()) {
+                panic!("{} cannot run: {error}", binding.key);
             }
         }
     }

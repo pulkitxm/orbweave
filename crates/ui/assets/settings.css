@@ -28,6 +28,19 @@
   transition: none;
 }
 
+[data-searching] .section > h2 {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin-inline: calc(-1 * var(--space-1));
+  padding: var(--space-2) var(--space-1);
+  background: var(--bg);
+}
+
+:root:has([data-searching]) {
+  scroll-padding-top: calc(var(--type-xl-lh) + var(--space-6));
+}
+
 .section-hint {
   margin: 0 0 var(--space-3);
   color: var(--text-secondary);
@@ -103,10 +116,18 @@
 
 .field-control {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--space-2);
   flex: none;
   max-width: 60%;
+}
+
+.reset {
+  background: transparent;
+  color: var(--text-secondary);
+  font-weight: 400;
 }
 
 .entry-place + h3 {
@@ -134,6 +155,10 @@
 .settings-search {
   width: 100%;
   margin-bottom: var(--space-3);
+}
+
+.settings-search {
+  margin-bottom: var(--space-1);
 }
 
 input[type="password"] {
@@ -169,11 +194,15 @@ input[type="password"] {
 
 .target {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   gap: var(--space-2);
 }
 
 .value {
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--text-secondary);
 }
 
@@ -207,7 +236,7 @@ input[type="password"] {
 
 .entry-form {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-3);
   padding: var(--space-4);
 }
@@ -254,7 +283,7 @@ input[type="password"] {
   flex: 1 1 8rem;
 }
 
-@media (max-width: 720px) {
+@container (max-width: 45rem) {
   .side-nav {
     display: none;
   }
@@ -263,7 +292,10 @@ input[type="password"] {
   }
 }
 
-@media (max-width: 480px) {
+@container (max-width: 32rem) {
+  .entry-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .field {
     flex-wrap: wrap;
   }
@@ -271,7 +303,7 @@ input[type="password"] {
     flex-basis: 9rem;
   }
   .field-control {
-    flex-wrap: wrap;
+    justify-content: flex-start;
     max-width: 100%;
   }
 }

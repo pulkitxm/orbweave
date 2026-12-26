@@ -1,19 +1,24 @@
+use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
 use crate::manifest::{Artifact, Kind};
-use crate::state::{ErrorInfo, Staged, Store};
+use crate::state::{ErrorInfo, Lock, LockError, Staged, Store};
 use crate::time::Timestamp;
 
+pub mod bundle;
 pub mod linux;
 #[cfg(target_os = "macos")]
 pub mod macos;
+pub mod preflight;
 pub mod windows;
 
 pub const MAX_UNHEALTHY_LAUNCHES: u32 = 2;
 pub const HISTORY_LEN: usize = 10;
+pub const LOCK_WAIT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Transaction {
@@ -23,26 +28,103 @@ pub struct Transaction {
     pub to_version: String,
     pub layout: Kind,
     pub installed_path: PathBuf,
+    pub staging_path: PathBuf,
     pub previous_path: PathBuf,
     pub started_at: Timestamp,
     pub launches: u32,
+    pub running: BTreeMap<PathBuf, u32>,
     pub healthy: bool,
+    pub asked: bool,
+}
+
+impl Transaction {
+    fn unhealthy_launches(&self) -> u32 {
+        self.launches.saturating_sub(self.running.len() as u32)
+    }
+
+    fn without_ended(mut self) -> Self {
+        let here = orbweave_sys::paths::data_dir();
+        self.running.retain(|home, pid| *home != here && orbweave_sys::process::alive(*pid));
+        self
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Guard {
-    Continue,
-    CountLaunch(Transaction),
+pub struct Ledger {
+    pub installed: PathBuf,
+}
+
+impl Ledger {
+    pub fn new(installed: impl Into<PathBuf>) -> Self {
+        Ledger { installed: installed.into() }
+    }
+
+    pub fn running() -> Option<Self> {
+        let exe = orbweave_sys::paths::current_exe().and_then(std::fs::canonicalize).ok()?;
+        Some(Ledger::new(crate::source::app_bundle(&exe).unwrap_or(exe)))
+    }
+
+    fn beside(&self, what: &str) -> PathBuf {
+        sibling(&self.installed, format!(".{}.{what}", file_name(&self.installed)))
+    }
+
+    pub fn transaction_path(&self) -> PathBuf {
+        self.beside("transaction.json")
+    }
+
+    pub fn history_path(&self) -> PathBuf {
+        self.beside("history.json")
+    }
+
+    pub fn relaunch_path(&self) -> PathBuf {
+        self.beside("relaunch")
+    }
+
+    pub fn lock_path(&self) -> PathBuf {
+        self.beside("lock")
+    }
+
+    pub fn lock(&self, wait: Duration) -> Result<Lock, LockError> {
+        Lock::acquire(&self.lock_path(), wait)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Start {
+    Normal,
+    NeverSwapped(Transaction),
+    AlreadyRolledBack(Transaction),
+    Count(Transaction),
     RollBack(Transaction),
 }
 
-pub fn guard(transaction: Option<Transaction>) -> Guard {
-    let Some(mut transaction) = transaction else { return Guard::Continue };
+pub fn judge_start(transaction: Option<Transaction>, running_build: u64) -> Start {
+    let Some(mut transaction) = transaction else { return Start::Normal };
     if transaction.healthy {
-        return Guard::Continue;
+        return Start::Normal;
+    }
+    if running_build != transaction.to_build {
+        let came_back = running_build == transaction.from_build && transaction.launches > 0;
+        return if came_back { Start::AlreadyRolledBack(transaction) } else { Start::NeverSwapped(transaction) };
     }
     transaction.launches += 1;
-    if transaction.launches > MAX_UNHEALTHY_LAUNCHES { Guard::RollBack(transaction) } else { Guard::CountLaunch(transaction) }
+    if transaction.unhealthy_launches() > MAX_UNHEALTHY_LAUNCHES { Start::RollBack(transaction) } else { Start::Count(transaction) }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Exit {
+    Done,
+    Restart(Transaction),
+    RollBack(Transaction),
+}
+
+pub fn judge_exit(transaction: Option<Transaction>, running_build: u64, running_elsewhere: bool) -> Exit {
+    match transaction {
+        Some(open) if !open.healthy && open.to_build == running_build && open.launches > 0 && !running_elsewhere => {
+            if open.unhealthy_launches() >= MAX_UNHEALTHY_LAUNCHES { Exit::RollBack(open) } else { Exit::Restart(open) }
+        }
+        _ => Exit::Done,
+    }
 }
 
 fn file_name(path: &Path) -> String {
@@ -51,6 +133,10 @@ fn file_name(path: &Path) -> String {
 
 fn sibling(installed: &Path, name: String) -> PathBuf {
     installed.parent().map(|p| p.join(&name)).unwrap_or_else(|| PathBuf::from(name))
+}
+
+fn exists(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok()
 }
 
 pub fn staging_path(kind: Kind, installed: &Path, store: &Store, build: u64) -> PathBuf {
@@ -62,11 +148,10 @@ pub fn staging_path(kind: Kind, installed: &Path, store: &Store, build: u64) -> 
     }
 }
 
-pub fn previous_path(kind: Kind, installed: &Path, store: &Store) -> PathBuf {
+pub fn previous_path(kind: Kind, installed: &Path) -> PathBuf {
     match kind {
         Kind::AppZip => sibling(installed, format!(".{}.previous", file_name(installed))),
-        Kind::Msi => store.dir.join("previous.msi"),
-        Kind::Exe => sibling(installed, "orbweave.previous.exe".into()),
+        Kind::Msi | Kind::Exe => sibling(installed, "orbweave.previous.exe".into()),
         Kind::Bin => sibling(installed, ".orbweave.previous".into()),
     }
 }
@@ -84,6 +169,10 @@ fn apply_failed(what: &str, error: impl std::fmt::Display) -> ErrorInfo {
     ErrorInfo::new("apply_failed", format!("{what}: {error}"))
 }
 
+fn file_failed(what: &str, error: &io::Error) -> ErrorInfo {
+    ErrorInfo::from_io("apply_failed", what, error)
+}
+
 #[cfg(windows)]
 fn code_signature(error: impl std::fmt::Display) -> ErrorInfo {
     ErrorInfo::new("code_signature", error.to_string())
@@ -99,9 +188,9 @@ pub fn stage(
 ) -> Result<PathBuf, ErrorInfo> {
     crate::download::verify_file(downloaded, artifact)?;
     let staging = staging_path(kind, installed, store, build);
-    remove_path(&staging).map_err(|e| apply_failed("could not clear the staging slot", e))?;
+    remove_path(&staging).map_err(|e| file_failed("could not clear the staging slot", &e))?;
     if let Some(parent) = staging.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| apply_failed("could not create the staging folder", e))?;
+        std::fs::create_dir_all(parent).map_err(|e| file_failed("could not create the staging folder", &e))?;
     }
     match kind {
         Kind::AppZip => {
@@ -124,7 +213,7 @@ pub fn stage(
         }
         Kind::Bin => {
             move_or_copy(downloaded, &staging)?;
-            linux::make_executable(&staging).map_err(|e| apply_failed("could not mark the new build executable", e))?;
+            linux::make_executable(&staging).map_err(|e| file_failed("could not mark the new build executable", &e))?;
         }
     }
     Ok(staging)
@@ -163,26 +252,23 @@ pub fn move_or_copy(from: &Path, to: &Path) -> Result<(), ErrorInfo> {
         return Ok(());
     }
     let temp = to.with_extension("copying");
-    std::fs::copy(from, &temp).map_err(|e| apply_failed("could not copy the download", e))?;
-    std::fs::File::open(&temp).and_then(|f| f.sync_all()).map_err(|e| apply_failed("could not flush the copy", e))?;
-    std::fs::rename(&temp, to).map_err(|e| apply_failed("could not move the copy into place", e))?;
+    if let Err(e) = copy_synced(from, &temp).and_then(|()| std::fs::rename(&temp, to)) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(file_failed("could not copy the download into place", &e));
+    }
     let _ = std::fs::remove_file(from);
     Ok(())
 }
 
+pub fn copy_synced(from: &Path, to: &Path) -> io::Result<()> {
+    std::fs::copy(from, to)?;
+    std::fs::OpenOptions::new().write(true).open(to)?.sync_all()
+}
+
 pub fn swap(kind: Kind, staging: &Path, installed: &Path, previous: &Path) -> Result<(), ErrorInfo> {
-    remove_path(previous).map_err(|e| apply_failed("could not remove the older previous copy", e))?;
+    remove_path(previous).map_err(|e| file_failed("could not remove the older previous copy", &e))?;
     match kind {
-        Kind::AppZip => {
-            #[cfg(target_os = "macos")]
-            {
-                macos::swap_bundle(staging, installed, previous)
-            }
-            #[cfg(not(target_os = "macos"))]
-            {
-                Err(apply_failed("app bundles", "only macOS installs app bundles"))
-            }
-        }
+        Kind::AppZip => bundle::swap_bundle(staging, installed, previous),
         Kind::Exe => windows::swap_exe(staging, installed, previous),
         Kind::Bin => linux::swap_bin(staging, installed, previous),
         Kind::Msi => Err(apply_failed("msi", "MSI installs are applied by the helper process")),
@@ -190,121 +276,202 @@ pub fn swap(kind: Kind, staging: &Path, installed: &Path, previous: &Path) -> Re
 }
 
 pub fn restore(kind: Kind, installed: &Path, previous: &Path) -> Result<(), ErrorInfo> {
-    if std::fs::symlink_metadata(previous).is_err() {
+    if !exists(previous) {
         return Err(apply_failed("rollback", "the previous copy is gone"));
     }
     match kind {
-        Kind::AppZip => {
-            #[cfg(target_os = "macos")]
-            {
-                macos::restore_bundle(installed, previous)
+        Kind::AppZip => bundle::restore_bundle(installed, previous),
+        Kind::Exe | Kind::Msi => windows::restore_exe(installed, previous),
+        Kind::Bin => {
+            orbweave_sys::fsx::replace(previous, installed).map_err(|e| file_failed("could not restore the previous build", &e))?;
+            if let Some(dir) = installed.parent() {
+                let _ = orbweave_sys::fsx::sync_dir(dir);
             }
-            #[cfg(not(target_os = "macos"))]
-            {
-                Err(apply_failed("app bundles", "only macOS installs app bundles"))
-            }
+            Ok(())
         }
-        Kind::Exe => windows::restore_exe(installed, previous),
-        Kind::Bin => orbweave_sys::fsx::replace(previous, installed).map_err(|e| apply_failed("could not restore the previous build", e)),
-        Kind::Msi => Err(apply_failed("msi", "MSI rollbacks are applied by the helper process")),
     }
 }
 
-pub fn read_transaction(store: &Store) -> Option<Transaction> {
-    let bytes = std::fs::read(store.transaction_path()).ok()?;
+pub fn read_transaction(ledger: &Ledger) -> Option<Transaction> {
+    let bytes = std::fs::read(ledger.transaction_path()).ok()?;
     serde_json::from_slice(&bytes).ok()
 }
 
-pub fn write_transaction(store: &Store, transaction: &Transaction) -> io::Result<()> {
+pub fn write_transaction(ledger: &Ledger, transaction: &Transaction) -> io::Result<()> {
     let bytes = serde_json::to_vec_pretty(transaction).map_err(io::Error::other)?;
-    orbweave_sys::paths::write_atomic(&store.transaction_path(), &bytes)
+    let path = ledger.transaction_path();
+    orbweave_sys::paths::write_atomic(&path, &bytes)?;
+    path.parent().map_or(Ok(()), orbweave_sys::fsx::sync_dir)
 }
 
-pub fn read_history(store: &Store) -> Vec<Transaction> {
-    std::fs::read(store.history_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+pub fn read_history(ledger: &Ledger) -> Vec<Transaction> {
+    std::fs::read(ledger.history_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
-pub fn finish_transaction(store: &Store, mut transaction: Transaction, healthy: bool) -> io::Result<()> {
-    transaction.healthy = healthy;
-    let mut history = read_history(store);
+fn write_history(ledger: &Ledger, transaction: Transaction) -> io::Result<()> {
+    let mut history = read_history(ledger);
     history.push(transaction);
     if history.len() > HISTORY_LEN {
         let extra = history.len() - HISTORY_LEN;
         history.drain(..extra);
     }
     let bytes = serde_json::to_vec_pretty(&history).map_err(io::Error::other)?;
-    orbweave_sys::paths::write_atomic(&store.history_path(), &bytes)?;
-    match std::fs::remove_file(store.transaction_path()) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
+    orbweave_sys::paths::write_atomic(&ledger.history_path(), &bytes)
+}
+
+fn close(ledger: &Ledger) -> io::Result<()> {
+    remove_path(&ledger.transaction_path())
+}
+
+pub fn drop_transaction(ledger: &Ledger, transaction: &Transaction) {
+    let _ = remove_path(&transaction.previous_path);
+    let _ = close(ledger);
+}
+
+pub fn finish_transaction(ledger: &Ledger, mut transaction: Transaction, healthy: bool) -> io::Result<()> {
+    transaction.healthy = healthy;
+    let previous = transaction.previous_path.clone();
+    let written = write_history(ledger, transaction);
+    if healthy {
+        close(ledger)?;
+        return written;
+    }
+    let _ = remove_path(&previous);
+    written?;
+    close(ledger)
+}
+
+pub fn mark_healthy(ledger: &Ledger, running_build: u64) -> io::Result<bool> {
+    match read_transaction(ledger) {
+        Some(transaction) if !transaction.healthy && transaction.to_build == running_build => {
+            finish_transaction(ledger, transaction, true).map(|_| true)
+        }
+        _ => Ok(false),
     }
 }
 
-pub fn mark_healthy(store: &Store) -> io::Result<bool> {
-    match read_transaction(store) {
-        Some(transaction) if !transaction.healthy => finish_transaction(store, transaction, true).map(|_| true),
-        _ => Ok(false),
-    }
+pub fn failed_builds(ledger: &Ledger, running_build: u64) -> Vec<u64> {
+    let mut builds: Vec<u64> = read_history(ledger).iter().filter(|t| !t.healthy).map(|t| t.to_build).collect();
+    builds.extend(read_transaction(ledger).filter(|t| t.launches > 0 && t.to_build != running_build).map(|t| t.to_build));
+    builds
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EarlyGuard {
     Continue,
+    Watch,
+    Installing,
     RolledBack { to_version: String, to_build: u64, blocked: u64 },
     RollbackFailed(ErrorInfo),
 }
 
-pub fn early_guard(store: &Store) -> EarlyGuard {
-    match guard(read_transaction(store)) {
-        Guard::Continue => EarlyGuard::Continue,
-        Guard::CountLaunch(transaction) => {
-            let _ = write_transaction(store, &transaction);
+pub fn early_guard(ledger: &Ledger, running_build: u64) -> EarlyGuard {
+    let Some(seen) = read_transaction(ledger) else { return EarlyGuard::Continue };
+    let wait = if seen.layout == Kind::Msi { Duration::ZERO } else { LOCK_WAIT };
+    let _lock = match ledger.lock(wait) {
+        Ok(lock) => lock,
+        Err(LockError::Held) if seen.layout == Kind::Msi => {
+            let _ = std::fs::write(ledger.relaunch_path(), b"");
+            return EarlyGuard::Installing;
+        }
+        Err(_) => return EarlyGuard::Continue,
+    };
+    match judge_start(read_transaction(ledger).map(Transaction::without_ended), running_build) {
+        Start::Normal => EarlyGuard::Continue,
+        Start::NeverSwapped(transaction) => {
+            drop_transaction(ledger, &transaction);
             EarlyGuard::Continue
         }
-        Guard::RollBack(transaction) => roll_back(store, transaction),
+        Start::AlreadyRolledBack(transaction) => {
+            let _ = finish_transaction(ledger, transaction, false);
+            EarlyGuard::Continue
+        }
+        Start::Count(mut transaction) => {
+            transaction.running.insert(orbweave_sys::paths::data_dir(), std::process::id());
+            bundle::settle(&transaction);
+            if write_transaction(ledger, &transaction).is_ok() { EarlyGuard::Watch } else { EarlyGuard::Continue }
+        }
+        Start::RollBack(transaction) => roll_back(ledger, transaction),
     }
 }
 
-pub fn roll_back(store: &Store, transaction: Transaction) -> EarlyGuard {
-    let result = match transaction.layout {
-        Kind::Msi => windows::spawn_msi_helper(store, &transaction.previous_path, true),
-        layout => restore(layout, &transaction.installed_path, &transaction.previous_path),
-    };
-    if let Err(e) = result {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AfterExit {
+    Done,
+    Restart(Transaction),
+    RolledBack(Transaction),
+}
+
+pub fn after_exit(ledger: &Ledger, running_build: u64, running_elsewhere: bool) -> AfterExit {
+    let Ok(_lock) = ledger.lock(LOCK_WAIT) else { return AfterExit::Done };
+    match judge_exit(read_transaction(ledger).map(Transaction::without_ended), running_build, running_elsewhere) {
+        Exit::Done => AfterExit::Done,
+        Exit::Restart(transaction) => AfterExit::Restart(transaction),
+        Exit::RollBack(transaction) => match roll_back(ledger, transaction.clone()) {
+            EarlyGuard::RolledBack { .. } => AfterExit::RolledBack(transaction),
+            _ => AfterExit::Done,
+        },
+    }
+}
+
+pub fn roll_back(ledger: &Ledger, mut transaction: Transaction) -> EarlyGuard {
+    transaction.healthy = false;
+    transaction.launches = transaction.launches.max(1);
+    let _ = write_transaction(ledger, &transaction);
+    if let Err(e) = restore(transaction.layout, &transaction.installed_path, &transaction.previous_path) {
         return EarlyGuard::RollbackFailed(e);
     }
-    let mut state = store.load();
-    state.block(transaction.to_build);
-    if state.staged.as_ref().is_some_and(|s| s.build == transaction.to_build) {
-        state.staged = None;
-    }
-    let _ = store.save(&state);
-    let blocked = transaction.to_build;
-    let to_version = transaction.from_version.clone();
-    let to_build = transaction.from_build;
-    let _ = finish_transaction(store, transaction, false);
-    EarlyGuard::RolledBack { to_version, to_build, blocked }
+    let outcome = EarlyGuard::RolledBack {
+        to_version: transaction.from_version.clone(),
+        to_build: transaction.from_build,
+        blocked: transaction.to_build,
+    };
+    let _ = finish_transaction(ledger, transaction, false);
+    outcome
 }
 
-pub fn relaunch(installed: &Path, kind: Kind, after_pid: u32, rolled_back: bool) -> Result<(), ErrorInfo> {
-    let mut args: Vec<String> = vec!["--after-update".into(), after_pid.to_string()];
-    if rolled_back {
-        args.push("--update-rolled-back".into());
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Relaunch {
+    pub after_pid: Option<u32>,
+    pub rolled_back: bool,
+    pub args: Vec<String>,
+}
+
+impl Relaunch {
+    pub fn words(&self) -> Vec<String> {
+        let mut words = Vec::new();
+        if let Some(pid) = self.after_pid {
+            words.extend(["--after-update".to_string(), pid.to_string()]);
+        }
+        if self.rolled_back {
+            words.push("--update-rolled-back".into());
+        }
+        words.extend(self.args.iter().cloned());
+        words
     }
+}
+
+pub fn relaunch(installed: &Path, kind: Kind, how: &Relaunch) -> Result<(), ErrorInfo> {
+    let args = how.words();
     #[cfg(target_os = "macos")]
     if kind == Kind::AppZip {
         return macos::relaunch(installed, &args);
     }
-    #[cfg(windows)]
-    {
-        let _ = kind;
-        windows::relaunch(installed, &args)
-    }
-    #[cfg(unix)]
-    {
-        let _ = kind;
-        linux::relaunch(installed, &args)
-    }
+    let _ = kind;
+    let mut command = std::process::Command::new(installed);
+    command.args(args);
+    detach(&mut command);
+    command.spawn().map(|_| ()).map_err(|e| file_failed("could not relaunch", &e))
+}
+
+#[cfg(unix)]
+pub fn detach(command: &mut std::process::Command) {
+    linux::detach(command);
+}
+
+#[cfg(windows)]
+pub fn detach(command: &mut std::process::Command) {
+    windows::detach(command);
 }
 
 #[cfg(test)]
@@ -329,47 +496,17 @@ mod tests {
         }
     }
 
-    fn transaction(store: &Store, installed: &Path, kind: Kind) -> Transaction {
-        Transaction {
-            from_build: 41,
-            from_version: "0.4.1".into(),
-            to_build: 42,
-            to_version: "0.4.2".into(),
-            layout: kind,
-            installed_path: installed.to_path_buf(),
-            previous_path: previous_path(kind, installed, store),
-            started_at: Timestamp(1_798_106_400),
-            launches: 0,
-            healthy: false,
-        }
-    }
-
-    #[test]
-    fn the_guard_counts_launches_then_rolls_back() {
-        let dir = temp("guard");
-        let store = Store::new(dir.join("state"));
-        let fresh = transaction(&store, &dir.join("orbweave"), Kind::Bin);
-        assert_eq!(guard(None), Guard::Continue);
-        assert_eq!(guard(Some(Transaction { healthy: true, ..fresh.clone() })), Guard::Continue);
-        let Guard::CountLaunch(first) = guard(Some(fresh.clone())) else { panic!() };
-        assert_eq!(first.launches, 1);
-        let Guard::CountLaunch(second) = guard(Some(first)) else { panic!() };
-        assert_eq!(second.launches, 2);
-        assert!(matches!(guard(Some(second)), Guard::RollBack(t) if t.launches == 3));
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
     #[test]
     fn slots_sit_next_to_the_install() {
         let store = Store::new("/data/orbweave/update");
         let app = Path::new("/Applications/Orbweave.app");
         assert_eq!(staging_path(Kind::AppZip, app, &store, 42), PathBuf::from("/Applications/.Orbweave.app.new"));
-        assert_eq!(previous_path(Kind::AppZip, app, &store), PathBuf::from("/Applications/.Orbweave.app.previous"));
+        assert_eq!(previous_path(Kind::AppZip, app), PathBuf::from("/Applications/.Orbweave.app.previous"));
         let bin = Path::new("/home/me/.local/bin/orbweave");
         assert_eq!(staging_path(Kind::Bin, bin, &store, 42), PathBuf::from("/home/me/.local/bin/.orbweave.new"));
-        assert_eq!(previous_path(Kind::Bin, bin, &store), PathBuf::from("/home/me/.local/bin/.orbweave.previous"));
+        assert_eq!(previous_path(Kind::Bin, bin), PathBuf::from("/home/me/.local/bin/.orbweave.previous"));
         assert_eq!(staging_path(Kind::Msi, bin, &store, 42), PathBuf::from("/data/orbweave/update/staged/42.msi"));
-        assert_eq!(previous_path(Kind::Msi, bin, &store), PathBuf::from("/data/orbweave/update/previous.msi"));
+        assert_eq!(previous_path(Kind::Msi, bin), PathBuf::from("/home/me/.local/bin/orbweave.previous.exe"));
     }
 
     #[cfg(unix)]
@@ -386,7 +523,7 @@ mod tests {
         assert_eq!(staging, dir.join(".orbweave.new"));
         assert!(!download.exists());
         assert_eq!(std::fs::metadata(&staging).unwrap().permissions().mode() & 0o777, 0o755);
-        let previous = previous_path(Kind::Bin, &installed, &store);
+        let previous = previous_path(Kind::Bin, &installed);
         std::fs::write(&previous, b"stale").unwrap();
         swap(Kind::Bin, &staging, &installed, &previous).unwrap();
         assert_eq!(std::fs::read(&installed).unwrap(), b"new build");
@@ -446,7 +583,7 @@ mod tests {
         let staging = staging_path(Kind::Exe, &installed, &store, 42);
         assert_eq!(staging, dir.join("orbweave.new.exe"));
         std::fs::write(&staging, b"new exe").unwrap();
-        let previous = previous_path(Kind::Exe, &installed, &store);
+        let previous = previous_path(Kind::Exe, &installed);
         std::fs::write(&previous, b"stale").unwrap();
         swap(Kind::Exe, &staging, &installed, &previous).unwrap();
         assert_eq!(std::fs::read(&installed).unwrap(), b"new exe");
@@ -456,30 +593,6 @@ mod tests {
         let missing = dir.join("missing.new.exe");
         assert!(swap(Kind::Exe, &missing, &installed, &previous).is_err());
         assert_eq!(std::fs::read(&installed).unwrap(), b"old exe");
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn msi_files_rotate_and_the_helper_gets_its_arguments() {
-        let dir = temp("msi");
-        let store = Store::new(dir.join("state"));
-        std::fs::create_dir_all(&store.dir).unwrap();
-        let first = dir.join("41.msi");
-        std::fs::write(&first, b"msi 41").unwrap();
-        let current = windows::rotate_msi(&store, &first).unwrap();
-        assert_eq!(current, windows::current_msi(&store));
-        let second = dir.join("42.msi");
-        std::fs::write(&second, b"msi 42").unwrap();
-        windows::rotate_msi(&store, &second).unwrap();
-        assert_eq!(std::fs::read(&current).unwrap(), b"msi 42");
-        assert_eq!(std::fs::read(previous_path(Kind::Msi, &current, &store)).unwrap(), b"msi 41");
-        let msi = Path::new("C:/data/current.msi");
-        assert_eq!(
-            windows::helper_args(7, msi, true),
-            ["update", "finish", "--wait-pid", "7", "--msi", "C:/data/current.msi", "--relaunch"]
-        );
-        assert_eq!(windows::helper_args(7, msi, false).len(), 6);
-        assert_eq!(windows::msiexec_args(msi), ["/i", "C:/data/current.msi", "/qn", "/norestart"]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -504,10 +617,9 @@ mod tests {
     #[test]
     fn a_running_exe_is_rolled_back_by_moving_it_aside() {
         let dir = temp("running");
-        let store = Store::new(dir.join("state"));
         let installed = dir.join("orbweave.exe");
         std::fs::copy(std::env::current_exe().unwrap(), &installed).unwrap();
-        let previous = previous_path(Kind::Exe, &installed, &store);
+        let previous = previous_path(Kind::Exe, &installed);
         std::fs::write(&previous, b"old exe").unwrap();
         let mut child = std::process::Command::new(&installed)
             .args(["--exact", "apply::tests::a_held_process_for_the_running_exe_test", "--nocapture"])
@@ -535,87 +647,6 @@ mod tests {
         assert_eq!(std::fs::read(dir.join("b")).unwrap(), b"one");
         assert!(!dir.join("a").exists());
         assert!(move_or_copy(&dir.join("missing"), &dir.join("c")).is_err());
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn history_keeps_the_last_ten() {
-        let dir = temp("history");
-        let store = Store::new(dir.join("state"));
-        std::fs::create_dir_all(&store.dir).unwrap();
-        let base = transaction(&store, &dir.join("orbweave"), Kind::Bin);
-        for build in 0..12 {
-            let t = Transaction { to_build: build, ..base.clone() };
-            write_transaction(&store, &t).unwrap();
-            assert_eq!(read_transaction(&store), Some(t.clone()));
-            finish_transaction(&store, t, build % 2 == 0).unwrap();
-            assert_eq!(read_transaction(&store), None);
-        }
-        let history = read_history(&store);
-        assert_eq!(history.len(), HISTORY_LEN);
-        assert_eq!(history.first().unwrap().to_build, 2);
-        assert_eq!(history.last().unwrap().to_build, 11);
-        assert!(history[0].healthy && !history[1].healthy);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn mark_healthy_closes_an_open_transaction_once() {
-        let dir = temp("healthy");
-        let store = Store::new(dir.join("state"));
-        std::fs::create_dir_all(&store.dir).unwrap();
-        assert!(!mark_healthy(&store).unwrap());
-        write_transaction(&store, &transaction(&store, &dir.join("orbweave"), Kind::Bin)).unwrap();
-        assert!(mark_healthy(&store).unwrap());
-        assert!(!mark_healthy(&store).unwrap());
-        assert!(read_history(&store)[0].healthy);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn the_early_guard_rolls_back_after_three_bad_launches() {
-        let dir = temp("early");
-        let store = Store::new(dir.join("state"));
-        std::fs::create_dir_all(&store.dir).unwrap();
-        let installed = dir.join("orbweave");
-        std::fs::write(&installed, b"broken new build").unwrap();
-        let t = transaction(&store, &installed, Kind::Bin);
-        std::fs::write(&t.previous_path, b"good old build").unwrap();
-        let mut state = store.load();
-        state.staged = Some(crate::state::Staged {
-            build: 42,
-            version: "0.4.2".into(),
-            kind: Kind::Bin,
-            path: dir.join(".orbweave.new"),
-            ready_since: Timestamp(0),
-            sha256: String::new(),
-            signer: None,
-        });
-        store.save(&state).unwrap();
-        write_transaction(&store, &t).unwrap();
-        assert_eq!(early_guard(&store), EarlyGuard::Continue);
-        assert_eq!(early_guard(&store), EarlyGuard::Continue);
-        assert_eq!(read_transaction(&store).unwrap().launches, 2);
-        assert_eq!(early_guard(&store), EarlyGuard::RolledBack { to_version: "0.4.1".into(), to_build: 41, blocked: 42 });
-        assert_eq!(std::fs::read(&installed).unwrap(), b"good old build");
-        assert_eq!(read_transaction(&store), None);
-        let state = store.load();
-        assert_eq!(state.blocked_builds, vec![42]);
-        assert_eq!(state.staged, None);
-        assert!(!read_history(&store)[0].healthy);
-        assert_eq!(early_guard(&store), EarlyGuard::Continue);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn a_missing_previous_copy_fails_the_rollback() {
-        let dir = temp("nofallback");
-        let store = Store::new(dir.join("state"));
-        std::fs::create_dir_all(&store.dir).unwrap();
-        let t = Transaction { launches: 2, ..transaction(&store, &dir.join("orbweave"), Kind::Bin) };
-        write_transaction(&store, &t).unwrap();
-        assert!(matches!(early_guard(&store), EarlyGuard::RollbackFailed(e) if e.code == "apply_failed"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -653,7 +684,7 @@ mod tests {
         let bytes = std::fs::read(&zip).unwrap();
         let staging = stage(Kind::AppZip, &zip, &artifact(Kind::AppZip, &bytes), &installed, &store, 42).unwrap();
         assert_eq!(staging, installed_root.join(".Orbweave.app.new"));
-        let previous = previous_path(Kind::AppZip, &installed, &store);
+        let previous = previous_path(Kind::AppZip, &installed);
         swap(Kind::AppZip, &staging, &installed, &previous).unwrap();
         let plist = |app: &Path| std::fs::read_to_string(app.join("Contents").join("Info.plist")).unwrap();
         assert!(plist(&installed).contains("0.4.2"));

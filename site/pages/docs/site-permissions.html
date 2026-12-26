@@ -37,7 +37,7 @@ $ orbweave permission respond --no-allow --remember</code></pre>
 <h2 id="stored-decisions-and-reset">List and reset</h2>
 <pre data-lang="sh" data-title="Terminal"><code>$ orbweave site permissions meet.example.com --space work
 $ orbweave site permissions reset meet.example.com --space work</code></pre>
-<div class="callout warn"><p>In this release these two commands do not see answers stored with <code>--remember</code>. The list shows <code>ask</code> for them, and reset leaves them in place. Use <code>--remember</code> only for answers you want to keep.</p></div>
+<p>The list shows <code>allow</code> or <code>block</code> for each answer stored with <code>--remember</code>, and <code>ask</code> for the rest. It covers every address of the host. After a reset, the site asks again on its next page load.</p>
 
 <h2>Agent tabs</h2>
 <p>Tabs that belong to an agent never show you a prompt. Requests are refused unless a permission was set for the site first:</p>

@@ -45,7 +45,7 @@ unsafe extern "C" {
 
 struct Terminal {
     child: Child,
-    keys: File,
+    keys: Arc<Mutex<File>>,
     line: File,
     before: [u8; 256],
     seen: Arc<Mutex<Vec<u8>>>,
@@ -109,7 +109,9 @@ impl Terminal {
         let child = command.spawn().unwrap();
         let (seen, reading) = (Arc::new(Mutex::new(Vec::new())), Arc::new(AtomicBool::new(true)));
         let (sink, open) = (seen.clone(), reading.clone());
-        let (mut screen, mut replies) = (keys.try_clone().unwrap(), keys.try_clone().unwrap());
+        let mut screen = keys.try_clone().unwrap();
+        let keys = Arc::new(Mutex::new(keys));
+        let replies = keys.clone();
         std::thread::spawn(move || {
             let mut buffer = [0u8; 4096];
             let mut unread = Vec::new();
@@ -123,7 +125,7 @@ impl Terminal {
                 unread.extend_from_slice(&buffer[..count]);
                 for (query, reply) in [("\x1b[5n", b"\x1b[0n".as_slice()), ("\x1b[c", attributes)] {
                     for _ in 0..occurrences(&unread, query) {
-                        let _ = replies.write_all(reply);
+                        let _ = replies.lock().unwrap().write_all(reply);
                     }
                 }
                 let start = unread.iter().rposition(|&byte| byte == 0x1b).unwrap_or(unread.len());
@@ -135,7 +137,7 @@ impl Terminal {
     }
 
     fn press(&mut self, keys: impl AsRef<[u8]>) {
-        self.keys.write_all(keys.as_ref()).unwrap();
+        self.keys.lock().unwrap().write_all(keys.as_ref()).unwrap();
     }
 
     fn text(&self) -> String {

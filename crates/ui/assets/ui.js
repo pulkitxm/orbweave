@@ -13,24 +13,31 @@
   const Agents = root.OrbAgents;
   const bridge = root.orbweave;
 
-  const TOP_LANE = 44;
   const LANE_FITS = 880;
-  const SPACE_STEP = 30;
-  const FOOT_TAKEN = 113;
   const FOOT_LANE = 56;
   const TOAST_ROOM = 16;
   const TOAST_MS = 4000;
+  const READ_MS = 60;
   const DRAG_SLOP = 4;
+  const DRAG_HOLD = 300;
   const FIND_DEBOUNCE = 120;
   const HISTORY_DEBOUNCE = 80;
-  const QUICK_BAR = 40;
   const PAGE_RADIUS = 10;
   const TYPING_GAP = 700;
   const WIDTH_STEP = 16;
   const SAY_DELAY = 100;
   const COUNT_DELAY = 600;
-  const KEY_NAMES = { Cmd: 'Meta', Ctrl: 'Control', Opt: 'Alt' };
+  const EDGE_REST = 150;
+  const FOLDERS_IN_MENU = 5;
+  const KEY_NAMES = { Cmd: 'Meta', Ctrl: 'Control', Opt: 'Alt', Up: 'ArrowUp', Down: 'ArrowDown' };
   const FOLDER_COLORS = ['gray', 'red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'pink'];
+  const BLOCKING = ['alert', 'confirm', 'prompt', 'beforeunload'];
+  const GOES_TO_PAGE = ['navigate', 'tab.open', 'tab.show', 'settings.show', 'library.show', 'audit.show', 'tasks.show'];
+  const LOCAL_COMMANDS = [
+    { id: 'folder.create', title: 'Create folder', summary: 'Keep related tabs together in the sidebar' },
+    { id: 'space.set', title: 'Rename Space', summary: 'Give the current Space another name' },
+  ];
+  const STAYS_HERE = ['sidebar.focus', 'downloads.show', 'agents.show'];
   const DIALOG_BUTTONS = {
     alert: [{ label: 'OK', allow: true, primary: true }],
     confirm: [
@@ -69,28 +76,37 @@
     sent: null,
     editing: null,
     scale: 1,
+    size: {},
+    coarse: root.matchMedia ? root.matchMedia('(pointer: coarse)') : null,
     said: [],
     sayTimer: 0,
-    promptOpener: null,
+    away: true,
+    downloadsOpener: null,
     peekOpener: null,
+    peekTab: null,
     afterPeek: null,
     toasts: [],
-    find: { open: false, tab: null, timer: 0, opener: null },
+    find: { open: false, tab: null, timer: 0, teller: 0, told: '', opener: null },
     downloadsOpen: false,
     menu: null,
     dismissed: new Set(),
     palette: { open: false, mode: 'new_tab', query: '', model: { groups: [], flat: [] }, selected: 0, history: [], seq: Palette.createSequencer(), timer: 0, counter: 0, shown: '', opener: null },
     rows: [],
+    memory: new WeakMap(),
     at: null,
+    moved: null,
     typed: { text: '', time: 0 },
     drag: null,
     hint: null,
+    edge: 0,
+    hovering: false,
     suppressClick: false,
     urlEditing: false,
     swipe: Gesture.createSwipe({ threshold: 90, idle: 220 }),
   };
 
   const el = {};
+  const tips = new WeakMap();
 
   function fill(node, list) {
     node.replaceChildren(...list.filter((child) => child != null && child !== false));
@@ -114,9 +130,22 @@
   }
 
   function iconButton(icon, label, onclick, extra) {
-    const props = Object.assign({ class: 'icon-btn', type: 'button', 'aria-label': label, title: tooltip(label, extra && extra.command), icon }, extra && extra.props);
+    const props = Object.assign({ class: 'icon-btn', type: 'button', 'aria-label': label, icon }, extra && extra.props);
     if (onclick) props.onclick = (event) => event.currentTarget.getAttribute('aria-disabled') !== 'true' && onclick(event);
-    return h('button', props);
+    return setTip(h('button', props), label, extra && extra.command, extra && extra.args);
+  }
+
+  function setTip(node, label, command, args) {
+    tips.set(node, { label, command, args });
+    setAttr(node, 'title', tooltip(label, command, args));
+    return node;
+  }
+
+  function refreshTips() {
+    el.app.querySelectorAll('button').forEach((node) => {
+      const tip = tips.get(node);
+      if (tip) setAttr(node, 'title', tooltip(tip.label, tip.command, tip.args));
+    });
   }
 
   function refill(container, nodes) {
@@ -151,15 +180,60 @@
     if (!text || windowInfo().focused === false) return;
     ui.said.push(text);
     if (ui.sayTimer) return;
-    el.status.textContent = '';
+    el.status.replaceChildren();
     ui.sayTimer = root.setTimeout(() => {
       ui.sayTimer = 0;
-      el.status.textContent = ui.said.splice(0).join('. ');
+      Format.tell(el.status, ui.said.splice(0).join('. '));
     }, SAY_DELAY);
+  }
+
+  function origin() {
+    return ui.away || !canFocus(doc.activeElement) ? null : doc.activeElement;
+  }
+
+  function focusPage(target) {
+    doc.activeElement.blur();
+    ui.away = true;
+    bridge.send({ type: 'focus', target: target || 'page' });
+  }
+
+  function followPage() {
+    const left = ui.away && windowInfo().focused === false && canFocus(doc.activeElement);
+    if (left) bridge.send({ type: 'focus', target: 'tab_unless_held' });
+    else if (!origin()) focusPage('tab');
+  }
+
+  function dropHidden() {
+    if (doc.activeElement === doc.body || canFocus(doc.activeElement)) return;
+    if (ui.away) doc.activeElement.blur();
+    else focusPage();
+  }
+
+  function takeFocus() {
+    ui.away = false;
+    bridge.send({ type: 'focus', target: 'interface' });
+  }
+
+  function canFocus(node) {
+    return !!node && node !== doc.body && doc.contains(node) && !node.closest('[inert]') && node.checkVisibility({ visibilityProperty: true });
+  }
+
+  function giveBack(opener) {
+    const target = opener && [opener, peekHolds() && el.peek].find(canFocus);
+    schedule();
+    if (!target) return focusPage();
+    target.focus();
+    if (ui.away) takeFocus();
+    return undefined;
   }
 
   function fire(command, args) {
     bridge.fire(command, args || {});
+  }
+
+  function go(command, args) {
+    fire(command, args);
+    focusPage();
   }
 
   function run(command, args) {
@@ -194,8 +268,8 @@
     return shortcut ? shortcut.split('+').map((key) => KEY_NAMES[key] || key).join('+') : null;
   }
 
-  function tooltip(label, command) {
-    const keys = command ? chord(shortcutFor(command)) : '';
+  function tooltip(label, command, args) {
+    const keys = command ? chord(shortcutFor(command, args)) : '';
     return keys ? label + ' (' + keys + ')' : label;
   }
 
@@ -252,8 +326,8 @@
   function build() {
     Icons.install(doc);
     el.app = h('div', { id: 'app', 'data-kind': ui.kind, hidden: true });
-    el.back = iconButton('back', 'Go back', () => nav('back'), { command: 'history.nav' });
-    el.forward = iconButton('forward', 'Go forward', () => nav('forward'));
+    el.back = iconButton('back', 'Go back', () => nav('back'), { command: 'history.nav', args: { action: 'back', wait: false } });
+    el.forward = iconButton('forward', 'Go forward', () => nav('forward'), { command: 'history.nav', args: { action: 'forward', wait: false } });
     el.reload = iconButton('reload', 'Reload page', (event) => (activeTab() && activeTab().loading ? tabCommand('tab.stop') : nav(event.shiftKey ? 'hard_reload' : 'reload')));
     el.top = h('div', { class: 'sidebar-top' }, [
       h('span', { class: 'traffic', 'aria-hidden': 'true' }),
@@ -268,7 +342,7 @@
     el.urlInput = h('input', { class: 'url-input', type: 'text', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Address' });
     el.urlProgress = h('span', { class: 'url-progress', 'aria-hidden': 'true' });
     el.urlSecurity = h('span', { class: 'url-security' });
-    el.shields = iconButton('shield', 'Shields', openShields, { props: { class: 'icon-btn url-shields', 'aria-haspopup': 'menu' } });
+    el.shields = iconButton('shield', 'Shields', openShields, { props: { class: 'icon-btn url-shields', 'aria-expanded': 'false' } });
     el.url = h('div', { class: 'url-pill' }, [el.urlIcon, el.urlSecurity, el.urlInput, el.shields, el.urlProgress]);
     el.prompts = h('div', { class: 'prompts' });
     el.floating = h('div', { class: 'prompts floating', hidden: '' });
@@ -281,15 +355,15 @@
     };
     el.tree = h('div', { class: 'tree' }, Object.values(el.parts));
     el.treeWrap = h('div', { class: 'tree-wrap' }, [el.tree]);
-    el.newTab = h('button', { class: 'new-tab', type: 'button', title: tooltip('New tab', 'palette.open'), icon: 'plus', onclick: () => openPalette('', 'new_tab') }, [h('span', { text: 'New tab' })]);
+    el.newTab = setTip(h('button', { class: 'new-tab', type: 'button', icon: 'plus', onclick: () => openPalette('', 'new_tab') }, [h('span', { text: 'New tab' })]), 'New tab', 'palette.open');
     el.agents = h('div', { class: 'agents', role: 'group', 'aria-label': 'Agents' });
-    el.downloadsButton = iconButton('download', 'Show downloads', () => toggleDownloads(), { command: 'downloads.show', props: { 'aria-haspopup': 'dialog', 'aria-expanded': 'false' } });
+    el.downloadsButton = iconButton('download', 'Show downloads', () => toggleDownloads(), { command: 'downloads.show', props: { 'aria-expanded': 'false' } });
     el.spaces = h('div', { class: 'spaces', role: 'toolbar', 'aria-label': 'Spaces' });
     el.foot = h('div', { class: 'sidebar-foot' }, [
       el.downloadsButton,
       el.spaces,
       iconButton('plus', 'Create Space', () => createSpace()),
-      iconButton('gear', 'Open settings', () => fire('settings.show'), { command: 'settings.show' }),
+      iconButton('gear', 'Open settings', () => go('settings.show'), { command: 'settings.show' }),
     ]);
     el.downloads = h('div', { class: 'downloads float', role: 'dialog', 'aria-label': 'Downloads', hidden: true });
     el.resizer = h('div', {
@@ -298,24 +372,23 @@
       tabindex: '0',
       'aria-orientation': 'vertical',
       'aria-label': 'Resize sidebar',
-      'aria-valuemin': String(Layout.MIN_SIDEBAR),
       'aria-valuemax': String(Layout.MAX_SIDEBAR),
     });
     el.update = h('button', { class: 'update-pill', type: 'button', hidden: true });
     el.update.addEventListener('click', () => {
       const command = el.update.dataset.command;
-      if (command === 'settings.show') fire('settings.show', { section: 'updates' });
+      if (command === 'settings.show') go('settings.show', { section: 'updates' });
       else if (command) fire(command);
     });
     el.body = h('div', { class: 'sidebar-body' }, [el.prompts, el.favorites, el.treeWrap, el.newTab, el.agents, el.update]);
     el.sidebar = h('aside', { class: 'sidebar', 'aria-label': 'Sidebar' }, [h('h1', { class: 'visually-hidden', text: 'orbweave' }), el.top, el.url, el.body, el.foot, el.downloads, el.resizer]);
     el.agentBar = h('div', { class: 'agent-bar', role: 'group', 'aria-label': 'Agent in this tab', hidden: true });
     el.findField = h('input', { type: 'search', class: 'find-field', placeholder: 'Find in page', 'aria-label': 'Find in page', spellcheck: 'false' });
-    el.findCount = h('span', { class: 'find-count tabular', 'aria-live': 'polite' });
+    el.findCount = h('span', { class: 'find-count tabular' });
     el.findBar = h('div', { class: 'find-bar float', role: 'search', hidden: true }, [
       el.findField,
       el.findCount,
-      iconButton('up', 'Previous match', () => findStep(true)),
+      iconButton('up', 'Previous match', () => findStep(true), { command: 'find.previous' }),
       iconButton('down', 'Next match', () => findStep(false), { command: 'find.next' }),
       iconButton('close', 'Close find bar', () => closeFind()),
     ]);
@@ -344,7 +417,7 @@
       'aria-autocomplete': 'list',
       spellcheck: 'false',
       autocomplete: 'off',
-      placeholder: 'Search tabs, history or commands',
+      placeholder: 'Search or enter address',
     });
     el.paletteClear = iconButton('close', 'Clear search', () => clearPalette());
     el.paletteList = h('div', { class: 'palette-list', id: 'palette-list', role: 'listbox', 'aria-label': 'Results' });
@@ -352,7 +425,8 @@
     el.palette = h('div', { class: 'palette float', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Command bar', hidden: true }, [h('div', { class: 'palette-head', icon: 'search' }, [el.paletteField, el.paletteClear]), el.paletteList, el.paletteNone]);
     el.menu = h('div', { class: 'menu float', role: 'menu', hidden: true });
     el.status = h('div', { class: 'visually-hidden', role: 'status', 'aria-live': 'polite' });
-    el.app.append(el.sidebar, el.page, el.quickBar, el.backdrop, el.peek, el.floating, el.palette, el.menu, el.status);
+    el.ruler = h('div', { hidden: true });
+    el.app.append(el.sidebar, el.page, el.quickBar, el.backdrop, el.peek, el.floating, el.palette, el.menu, el.status, el.ruler);
     doc.body.appendChild(el.app);
     const cards = (box) => ({ box, list: Diff.createKeyedList(box, (item) => (Agents.fromAgent(item.prompt) ? agentCard(item.prompt) : promptCard(item.prompt)), () => {}), opener: null, focused: null });
     ui.sidebarCards = cards(el.prompts);
@@ -376,8 +450,42 @@
   }
 
   function createSpace() {
-    const count = ((ui.state && ui.state.spaces) || []).length + 1;
-    fire('space.create', { name: 'Space ' + count });
+    run('space.create', { switch: true })
+      .then((value) => {
+        if (value && value.space) nameSpace(value.space, true);
+      })
+      .catch(() => {});
+  }
+
+  function nameSpace(id, created) {
+    reveal();
+    if (id !== ui.state.active_space && !created) fire('space.switch', { space: id });
+    ui.editing = id;
+    ui.created = created ? id : null;
+    schedule();
+  }
+
+  function spaceMenu(s) {
+    return [
+      { label: 'Rename Space\u2026', icon: 'edit', run: () => nameSpace(s.id) },
+      null,
+      { label: 'Delete Space\u2026', icon: 'trash', danger: true, disabled: ui.state.spaces.length < 2, run: () => confirmDelete(s) },
+    ];
+  }
+
+  function confirmDelete(s) {
+    const at = (el.spaces.querySelector('[data-id="' + s.id + '"]') || el.spaces).getBoundingClientRect();
+    openMenu(
+      at.left,
+      at.top,
+      [
+        { label: 'Keep Space', icon: 'back', run: () => {} },
+        null,
+        { label: 'Delete tabs and logins of ' + s.name, icon: 'trash', danger: true, run: () => fire('space.delete', { space: s.id }) },
+      ],
+      null,
+      'Delete ' + s.name,
+    );
   }
 
   function schedule() {
@@ -407,6 +515,7 @@
     renderQuick();
     if (ui.palette.open) refreshPalette();
     relayout();
+    dropHidden();
   }
 
   const applyMotion = Theme.watchMotion(doc, () => appearance().motion);
@@ -428,7 +537,8 @@
       el.reload.dataset.loading = String(loading);
       el.reload.replaceChildren(Icons.icon(doc, loading ? 'stop' : 'reload'));
       el.reload.setAttribute('aria-label', loading ? 'Stop loading' : 'Reload page');
-      el.reload.title = loading ? tooltip('Stop loading', 'tab.stop') : 'Reload page';
+      if (loading) setTip(el.reload, 'Stop loading', 'tab.stop');
+      else setTip(el.reload, 'Reload page', 'history.nav', { action: 'reload', wait: false });
     }
     setDisabled(el.reload, !tab);
   }
@@ -462,8 +572,9 @@
   function renderUrl() {
     const tab = activeTab();
     const url = (tab && tab.url) || '';
-    const insecure = /^http:/i.test(url) && !/^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(url);
-    const icon = insecure ? 'warning' : /^https:/i.test(url) ? 'lock' : 'globe';
+    const security = Format.security(url, !!tab && tab.failed);
+    const insecure = security === 'insecure';
+    const icon = { insecure: 'warning', secure: 'lock', none: 'globe' }[security];
     setHidden(el.url, appearance().show_url_bar === false);
     if (el.urlIcon.dataset.icon !== icon) {
       el.urlIcon.dataset.icon = icon;
@@ -477,7 +588,7 @@
     setHidden(el.shields, !site);
     setData(el.shields, 'state', shieldsUp(site) ? 'up' : 'down');
     setAttr(el.shields, 'aria-label', (shieldsUp(site) ? 'Shields up on ' : 'Shields down on ') + site);
-    const shown = !url ? '' : url.startsWith('orbweave:') ? Format.displayTitle(tab) : Format.hostOf(url);
+    const shown = !addressOf(tab) ? '' : url.startsWith('orbweave:') ? Format.displayTitle(tab) : Format.hostOf(url);
     if (!ui.urlEditing && el.urlInput.value !== shown) el.urlInput.value = shown;
     setAttr(el.urlInput, 'placeholder', 'Search or enter address');
     const progress = tab && tab.loading ? Math.max(0.08, tab.progress || 0) : 0;
@@ -522,22 +633,42 @@
           run: () => fire('shields.forget', { site, state: forgets ? 'off' : 'on' }),
         },
         null,
-        { label: 'Privacy settings', icon: 'gear', run: () => fire('settings.show', { section: 'privacy' }) },
+        { label: 'Privacy settings', icon: 'gear', run: () => go('settings.show', { section: 'privacy' }) },
       ],
       event && event.currentTarget,
       'Shields',
     );
   }
 
+  function addressOf(tab) {
+    return Format.addressOf((tab && tab.url) || '');
+  }
+
+  function waits(tab) {
+    return !!tab && !!tab.url && !addressOf(tab) && !tab.loading;
+  }
+
   function beginUrlEdit() {
-    const tab = activeTab();
     ui.urlEditing = true;
-    el.urlInput.value = (tab && tab.url) || '';
-    el.urlInput.select();
+    el.urlInput.value = addressOf(activeTab());
+    if (!ui.urlPressed) el.urlInput.select();
+  }
+
+  function pressUrl(event) {
+    if (event.target !== el.urlInput || event.button) return;
+    ui.urlPressed = ui.away || !ui.urlEditing;
+    if (ui.urlPressed) el.urlInput.setSelectionRange(0, 0);
+  }
+
+  function releaseUrl() {
+    if (!ui.urlPressed) return;
+    ui.urlPressed = false;
+    if (el.urlInput.selectionStart === el.urlInput.selectionEnd) el.urlInput.select();
   }
 
   function endUrlEdit() {
     ui.urlEditing = false;
+    ui.urlPressed = false;
     renderUrl();
   }
 
@@ -547,7 +678,7 @@
     if (!target) return;
     if (tab) fire('navigate', { url: target.url, tab });
     else fire('tab.open', { url: target.url, background: false });
-    el.urlInput.blur();
+    focusPage();
   }
 
   function renderPrompts() {
@@ -565,21 +696,25 @@
     const held = box.contains(doc.activeElement);
     const delta = cards.list.apply(prompts.map((prompt) => ({ key: JSON.stringify(prompt), prompt, sig: '' })));
     const first = box.querySelector('[data-focus]');
-    const asking = first && first.closest('.prompt').getAttribute('aria-labelledby');
+    const asking = first && first.closest('.prompt').dataset.id;
     if (box === el.floating && prompts.length) setHidden(box, false);
-    if (held && !box.contains(doc.activeElement)) {
-      const next = first || box.querySelector('.prompt') || cards.opener;
-      if (next && doc.contains(next)) next.focus();
-    } else if (first && cards.focused !== asking && !isBusy()) {
-      if (!held) cards.opener = doc.activeElement;
+    if (held && !ui.away && !box.contains(doc.activeElement)) {
+      giveBack(first || box.querySelector('.prompt') || cards.opener);
+    } else if (first && cards.focused !== asking && !isBusy() && !(el.tree.contains(origin()) && prompts.every(Agents.fromAgent))) {
+      if (!held || ui.away) cards.opener = origin();
       first.focus();
+      if (ui.away && prompts.some(stopsPage)) takeFocus();
     }
     if (!first) cards.focused = null;
     else if (box.contains(doc.activeElement)) cards.focused = asking;
     for (const key of delta.added) {
       const card = cards.list.node(key);
-      if (!card.contains(doc.activeElement)) say(Array.from(card.querySelectorAll('p'), (line) => line.textContent).join(' '));
+      if (ui.away || !card.contains(doc.activeElement)) say(Array.from(card.querySelectorAll('p'), (line) => line.textContent).join(' '));
     }
+  }
+
+  function stopsPage(prompt) {
+    return BLOCKING.includes(prompt.kind) && prompt.tab === (peekHolds() ? windowInfo().peek : activeId());
   }
 
   function placeFloating(over) {
@@ -591,7 +726,7 @@
   }
 
   function isBusy() {
-    return ui.palette.open || !!ui.menu || !!(doc.activeElement && doc.activeElement.closest('input, .menu'));
+    return ui.palette.open || !!ui.menu || !!(origin() && origin().closest('input, .menu'));
   }
 
   function agentName(prompt) {
@@ -640,12 +775,12 @@
     const name = agentName(prompt);
     const lead = prompt.kind === 'approval' ? ' wants to' : prompt.kind === 'handoff' ? ' needs your help' : ' asks';
     const children = [
-      h('p', { id: id + '-title', class: 'prompt-title' }, [h('b', { dir: 'auto', text: name }), lead]),
+      h('p', { class: 'prompt-title' }, [h('b', { dir: 'auto', text: name }), lead]),
       h('p', { id: id + '-text', class: 'prompt-text', dir: 'auto', text: prompt.summary || 'perform a sensitive action' }),
     ];
     if (prompt.detail) children.push(h('details', { class: 'prompt-detail' }, [h('summary', { text: 'Show command' }), h('code', { class: 'mono', text: prompt.detail })]));
     children.push(h('div', { class: 'prompt-actions' }, agentActions(prompt)));
-    const card = h('div', { class: 'prompt', role: 'alertdialog', tabindex: '-1', 'aria-labelledby': id + '-title', 'aria-describedby': id + '-text', 'data-kind': prompt.kind }, children);
+    const card = h('div', { class: 'prompt', role: 'alertdialog', 'aria-live': 'off', tabindex: '-1', 'aria-label': children[0].textContent, 'aria-describedby': id + '-text', 'data-kind': prompt.kind, 'data-id': prompt.id }, children);
     card.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape') return;
       event.preventDefault();
@@ -662,19 +797,23 @@
     renderPrompts();
   }
 
+  function permissionName(prompt) {
+    return (prompt.label || 'device').replace(/^allow /i, '').toLowerCase();
+  }
+
   function promptCard(prompt) {
     const id = 'prompt-' + prompt.id;
     const origin = Format.hostOf(prompt.origin || '') || 'This page';
     const children = [];
     let field = null;
     if (prompt.kind === 'permission') {
-      children.push(h('p', { id: id + '-title', class: 'prompt-title' }, [h('b', { text: origin }), ' wants to use your ' + (prompt.label || 'device').toLowerCase()]));
+      children.push(h('p', { class: 'prompt-title' }, [h('b', { text: origin }), ' wants to use your ' + permissionName(prompt)]));
     } else if (prompt.kind === 'save_password' || prompt.kind === 'update_password') {
       const lead = prompt.kind === 'save_password' ? 'Save your password for ' : 'Update your password for ';
-      children.push(h('p', { id: id + '-title', class: 'prompt-title' }, [lead, h('b', { text: origin }), '?']));
+      children.push(h('p', { class: 'prompt-title' }, [lead, h('b', { text: origin }), '?']));
       if (prompt.username) children.push(h('p', { id: id + '-text', class: 'prompt-text', dir: 'auto', text: prompt.username }));
     } else {
-      children.push(h('p', { id: id + '-title', class: 'prompt-title' }, [h('b', { text: origin }), prompt.kind === 'beforeunload' ? ' asks if you want to leave' : ' says']));
+      children.push(h('p', { class: 'prompt-title' }, [h('b', { text: origin }), prompt.kind === 'beforeunload' ? ' asks if you want to leave' : ' says']));
       if (prompt.message) children.push(h('p', { id: id + '-text', class: 'prompt-text', dir: 'auto', text: prompt.message }));
       if (prompt.kind === 'prompt') {
         field = h('input', { type: 'text', class: 'prompt-field', 'aria-label': 'Answer', 'data-focus': '' });
@@ -686,13 +825,14 @@
       prompt.kind === 'permission'
         ? [
             { label: 'Block', allow: false },
-            { label: 'Allow ' + (prompt.label || 'access').toLowerCase(), allow: true },
+            { label: 'Allow ' + permissionName(prompt), allow: true },
           ]
         : DIALOG_BUTTONS[prompt.kind] || DIALOG_BUTTONS.alert;
     const answer = (allow, remember) => {
       const args = { prompt: prompt.id, allow };
       if (remember) args.remember = true;
       if (field && allow) args.text = field.value;
+      if (!card.contains(doc.activeElement)) card.focus();
       fire('permission.respond', args);
     };
     const dialog = ['alert', 'confirm', 'beforeunload'].includes(prompt.kind);
@@ -702,7 +842,7 @@
       buttons.map((b) => h('button', { class: 'btn small' + (b.primary && prompt.kind !== 'permission' ? ' primary' : ''), type: 'button', 'data-focus': b.primary && dialog ? '' : null, text: b.label, onclick: () => answer(b.allow, b.remember) })),
     );
     children.push(actions);
-    const card = h('div', { class: 'prompt', role: 'alertdialog', tabindex: '-1', 'aria-labelledby': id + '-title', 'aria-describedby': prompt.message || prompt.username ? id + '-text' : null, 'data-kind': prompt.kind }, children);
+    const card = h('div', { class: 'prompt', role: 'alertdialog', 'aria-live': 'off', tabindex: '-1', 'aria-label': children[0].textContent, 'aria-describedby': prompt.message || prompt.username ? id + '-text' : null, 'data-kind': prompt.kind, 'data-id': prompt.id }, children);
     card.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -721,13 +861,13 @@
     el.favorites.dataset.key = key;
     el.favorites.hidden = !list.length;
     refill(el.favorites, list.map((f) => {
-        const label = f.title || Format.hostOf(f.url);
+        const label = Format.displayTitle(f);
         const tile = h('button', { class: 'favorite', type: 'button', title: label, 'aria-label': 'Open ' + label, 'data-id': f.id }, [faviconNode(f.favicon, label)]);
-        tile.addEventListener('click', () => fire('tab.open', { url: f.url, background: false }));
+        tile.addEventListener('click', () => go('tab.open', { url: f.url, background: false }));
         tile.addEventListener('contextmenu', (event) => {
           event.preventDefault();
           openMenu(event.clientX, event.clientY, [
-            { label: 'Open', icon: 'globe', run: () => fire('tab.open', { url: f.url, background: false }) },
+            { label: 'Open', icon: 'globe', run: () => go('tab.open', { url: f.url, background: false }) },
             { label: 'Open in peek', icon: 'expand', run: () => fire('peek', { url: f.url }) },
             { label: 'Copy link', icon: 'link', run: () => copyText(f.url) },
             null,
@@ -747,15 +887,14 @@
   }
 
   function renderTree() {
-    const rows = Tree.flatten(ui.state, { editing: ui.editing });
+    const rows = Tree.flatten(ui.state, { editing: ui.editing, activity: Agents.visible(ui.state), tips: shortcutFor('mute') + ' ' + shortcutFor('tab.close'), memory: ui.memory });
     const field = ui.editing && el.tree.querySelector('.rename');
     const typing = !!field && field === doc.activeElement;
     if (field && !rows.some((row) => row.id === ui.editing)) return commitRename(field);
-    const activity = Agents.visible(ui.state);
     const before = ui.rows;
+    if (el.treeEmpty && rows.length === before.length && rows.every((row, at) => row.key === before[at].key && row.sig === before[at].sig)) return;
     const held = focusedRow();
-    for (const row of rows) row.activity = activity;
-    ui.rows = Diff.withSignatures(rows);
+    ui.rows = rows;
     for (const [part, list] of ui.lists) {
       const shown = ui.rows.filter((row) => partOf(row) === part);
       setHidden(el.parts[part], !shown.length);
@@ -768,11 +907,36 @@
     if (typing && ui.editing) field.focus();
     else if (held && !held.node.contains(doc.activeElement) && (kept || ui.at)) focusRow(kept || ui.at);
     if (!el.treeEmpty) {
-      el.treeEmpty = h('div', { class: 'empty tree-empty' }, [h('b', { text: 'No tabs in this Space yet' }), h('span', { text: 'Open a page to start.' }), h('button', { class: 'btn small', type: 'button', text: 'New tab', onclick: () => openPalette('', 'new_tab') })]);
+      el.treeEmpty = h('div', { class: 'empty tree-empty' }, [h('b'), h('span'), h('button', { class: 'btn small', type: 'button', text: 'New tab', onclick: () => openPalette('', 'new_tab') })]);
       el.treeWrap.appendChild(el.treeEmpty);
     }
+    const hidden = !!(space() && space().ephemeral);
+    setText(el.treeEmpty.childNodes[0], hidden ? 'Private Space' : 'No tabs in this Space yet');
+    setText(el.treeEmpty.childNodes[1], hidden ? 'History, cookies and logins are gone when you quit.' : 'Open a page to start.');
     setHidden(el.treeEmpty, hasTabs);
+    tellMove();
     return undefined;
+  }
+
+  function tellMove() {
+    const row = ui.moved && ui.rows.find((r) => r.key === ui.moved.key);
+    if (!row || (row.parent === ui.moved.parent && row.section === ui.moved.section && row.index === ui.moved.index)) return;
+    const folder = ui.rows.find((r) => r.id === row.parent);
+    ui.moved = null;
+    say(Format.displayTitle(row) + ', ' + (row.index + 1) + ' of ' + row.size + ' in ' + (folder ? folder.name : row.section === 'pinned' ? 'Pinned' : 'Today'));
+  }
+
+  function moveTo(row, target) {
+    const args = { tab: row.id, section: target.section, index: target.index };
+    if (target.folder) args.folder = target.folder;
+    fire('tab.move', args);
+  }
+
+  function moveBy(row, down) {
+    const target = Tree.stepTarget(ui.rows, row.key, down);
+    if (!target) return;
+    ui.moved = row;
+    moveTo(row, target);
   }
 
   function partOf(row) {
@@ -811,7 +975,8 @@
     return node;
   }
 
-  function updateRow(node, row) {
+  function updateRow(node, row, before) {
+    if (before && row.look && before.look === row.look) return placeInTree(node, row);
     setAttr(node, 'class', 'row row-' + row.kind);
     setData(node, 'id', row.id);
     setData(node, 'kind', row.kind);
@@ -822,7 +987,21 @@
   }
 
   function renderHeader(node, row) {
-    node.replaceChildren(h('span', { class: 'section-label', role: 'heading', 'aria-level': '2', dir: 'auto', text: row.name || 'Pinned' }), iconButton('folder', 'Create folder', () => newFolder('pinned'), { props: { class: 'icon-btn small' } }));
+    const name = row.editing
+      ? h('input', { class: 'rename', type: 'text', maxlength: '80', 'aria-label': 'Space name', value: row.name })
+      : h('span', { class: 'section-label', role: 'heading', 'aria-level': '2', dir: 'auto', text: row.name || 'Pinned' });
+    node.replaceChildren(name, iconButton('folder', 'Create folder', () => newFolder('pinned'), { props: { class: 'icon-btn small' } }));
+    if (row.editing) editName(node);
+  }
+
+  function editName(node) {
+    root.setTimeout(() => {
+      const input = node.querySelector('.rename');
+      if (!input) return;
+      input.focus();
+      input.select();
+      if (ui.away) takeFocus();
+    }, 0);
   }
 
   function renderDivider(node) {
@@ -851,15 +1030,7 @@
       h('span', { class: 'count tabular', text: String(row.tabs) }),
     ];
     fill(node, children);
-    if (row.editing) {
-      root.setTimeout(() => {
-        const input = node.querySelector('.rename');
-        if (input) {
-          input.focus();
-          input.select();
-        }
-      }, 0);
-    }
+    if (row.editing) editName(node);
     return undefined;
   }
 
@@ -945,6 +1116,7 @@
   }
 
   function newFolder(section) {
+    reveal();
     run('folder.create', { name: 'New folder', section })
       .then((value) => {
         if (value && value.folder) {
@@ -965,12 +1137,31 @@
     if (!id) return;
     ui.editing = null;
     const name = input.value.trim();
+    const named = ui.state.spaces.find((s) => s.id === id);
+    if (named && name && name !== named.name) {
+      named.name = name;
+      fire('space.set', { space: id, name });
+    }
     const folder = ((ui.state && ui.state.spaces) || []).map((s) => Tree.findNode(s.pinned, id) || Tree.findNode(s.today, id)).find(Boolean);
     if (name && folder && name !== folder.name) {
       folder.name = name;
       fire('folder.rename', { folder: id, name });
     }
     renderTree();
+  }
+
+  function endSpaceName(input, keep) {
+    const created = ui.created === ui.editing;
+    ui.created = null;
+    if (keep) commitRename(input);
+    ui.editing = null;
+    renderTree();
+    if (created) openPalette('', 'new_tab', null);
+    else focusPage();
+  }
+
+  function foldersOf(nodes, skip) {
+    return (nodes || []).filter((node) => node.type === 'folder').flatMap((node) => (node.id === skip || node.owner ? [] : [node]).concat(foldersOf(node.children, skip)));
   }
 
   function tabMenu(row) {
@@ -985,7 +1176,7 @@
       { label: 'Open in peek', icon: 'expand', run: () => fire('peek', { tab: row.id }) },
       null,
       { label: 'Copy link', icon: 'link', shortcut: shortcutFor('tab.copy.url'), run: () => fire('tab.copy.url', { tab: row.id }) },
-      { label: 'Copy as Markdown link', icon: 'link', shortcut: shortcutFor('tab.copy.markdown'), run: () => fire('tab.copy.markdown', { tab: row.id }) },
+      { label: 'Copy as Markdown', icon: 'link', shortcut: shortcutFor('tab.copy.markdown'), run: () => fire('tab.copy.markdown', { tab: row.id }) },
       { label: row.muted ? 'Unmute tab' : 'Mute tab', icon: row.muted ? 'speaker' : 'muted', shortcut: shortcutFor('mute'), run: () => fire('mute', { tab: row.id, muted: !row.muted }) },
       { label: live.keep_awake ? 'Let tab sleep' : 'Keep tab awake', icon: 'moon', run: () => fire('tab.keep.awake', { tab: row.id, state: live.keep_awake ? 'off' : 'on' }) },
       { label: 'Put tab to sleep', icon: 'moon', run: () => fire('tab.sleep', { tab: row.id }), disabled: live.state === 'asleep' },
@@ -995,8 +1186,13 @@
       items.push(null, { label: takeover.label, icon: takeover.icon, run: () => fire(takeover.command, takeover.args) });
     }
     if (pinned) items.push({ label: 'Go back to pinned page', icon: 'reset', shortcut: shortcutFor('tab.reset'), run: () => fire('tab.reset', { tab: row.id }) });
+    items.push(null);
+    items.push({ label: 'Move up', icon: 'up', shortcut: isMac() ? 'Opt+Up' : 'Alt+Up', disabled: !Tree.stepTarget(ui.rows, row.key, false), run: () => moveBy(row, false) });
+    items.push({ label: 'Move down', icon: 'down', shortcut: isMac() ? 'Opt+Down' : 'Alt+Down', disabled: !Tree.stepTarget(ui.rows, row.key, true), run: () => moveBy(row, true) });
+    for (const folder of foldersOf(space().pinned, row.parent).concat(foldersOf(space().today, row.parent)).slice(0, FOLDERS_IN_MENU)) {
+      items.push({ label: 'Move to ' + (folder.name || 'Folder'), icon: 'folder', run: () => fire('tab.move', { tab: row.id, folder: folder.id }) });
+    }
     if (others.length) {
-      items.push(null);
       for (const s of others) items.push({ label: 'Move to ' + s.name, icon: 'move', run: () => fire('tab.move', { tab: row.id, space: s.id }) });
     }
     items.push(null);
@@ -1025,9 +1221,14 @@
     const row = rowOf(event);
     if (!row) return;
     event.preventDefault();
+    if (ui.drag && ui.drag.moved) return;
+    if (ui.drag && ui.drag.finger) {
+      cancelDrag();
+      ui.suppressClick = true;
+    }
     if (row.kind === 'tab') openMenu(event.clientX, event.clientY, tabMenu(row), null, Format.displayTitle(row));
     else if (row.kind === 'folder') openMenu(event.clientX, event.clientY, folderMenu(row), null, row.name);
-    else if (row.kind === 'header') openMenu(event.clientX, event.clientY, [{ label: 'Create folder', icon: 'folder', run: () => newFolder('pinned') }]);
+    else if (row.kind === 'header') openMenu(event.clientX, event.clientY, [{ label: 'Create folder', icon: 'folder', run: () => newFolder('pinned') }].concat(null, spaceMenu(space())));
     else openMenu(event.clientX, event.clientY, [{ label: 'Archive every tab in Today', icon: 'archive', run: () => fire('today.clear') }, { label: 'Put other tabs to sleep', icon: 'moon', run: () => fire('tabs.sleep.others') }]);
   }
 
@@ -1055,8 +1256,9 @@
       );
       node.addEventListener('click', () => {
         if (item.disabled) return;
-        closeMenu();
+        const opener = closeMenu();
         item.run();
+        if (!origin() && !ui.away && !ui.editing) giveBack(opener);
       });
       nodes.push(node);
     }
@@ -1073,26 +1275,29 @@
     el.menu.style.top = top + 'px';
     const sidebarRight = ui.layout && ui.layout.mode !== 'hidden' && ui.layout.side === 'left' ? ui.layout.sidebarWidth : 0;
     const spills = left + width > sidebarRight || (ui.layout && ui.layout.side === 'right');
-    ui.menu = { overlay: spills, opener: opener || doc.activeElement };
+    ui.menu = { overlay: spills, opener: opener || origin() };
+    setAttr(el.shields, 'aria-expanded', String(opener === el.shields));
     const first = el.menu.querySelector('.menu-item:not([aria-disabled])');
     if (first) first.focus();
     relayout();
   }
 
   function closeMenu() {
-    if (!ui.menu) return;
+    if (!ui.menu) return null;
     const opener = ui.menu.opener;
     ui.menu = null;
+    setAttr(el.shields, 'aria-expanded', 'false');
     el.menu.hidden = true;
     el.menu.replaceChildren();
     relayout();
-    giveBack(opener, true);
+    if (canFocus(opener)) opener.focus();
+    return opener;
   }
 
   function menuKey(event) {
     if (event.key === 'Escape' || event.key === 'Tab') {
       event.preventDefault();
-      return closeMenu();
+      return giveBack(closeMenu());
     }
     const items = Array.from(el.menu.querySelectorAll('.menu-item:not([aria-disabled])'));
     const next = items[Layout.menuStep(items.map((item) => item.querySelector('.menu-label').textContent), items.indexOf(doc.activeElement), event.key)];
@@ -1103,8 +1308,8 @@
 
   function contextKey(event) {
     if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
-    const node = doc.activeElement && doc.activeElement.closest('.row, .favorite');
-    if (!node) return;
+    const node = doc.activeElement && doc.activeElement.closest('.row, .favorite, .space-btn');
+    if (!node || doc.activeElement.closest('input')) return;
     event.preventDefault();
     const rect = node.getBoundingClientRect();
     node.dispatchEvent(new root.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: rect.left + rect.height, clientY: rect.bottom }));
@@ -1115,7 +1320,10 @@
     if (event.button !== 0 || event.target.closest('button, input')) return;
     const row = rowOf(event);
     if (!row || row.kind !== 'tab') return;
-    ui.drag = { row, x: event.clientX, y: event.clientY, moved: false, target: null };
+    const finger = event.pointerType === 'touch' || event.pointerType === 'pen';
+    const drag = { row, x: event.clientX, y: event.clientY, moved: false, target: null, finger, held: !finger };
+    if (finger) drag.timer = root.setTimeout(() => (drag.held = true), DRAG_HOLD);
+    ui.drag = drag;
   }
 
   function movePointer(event) {
@@ -1123,6 +1331,7 @@
     if (drag && !event.buttons) cancelDrag();
     if (!ui.drag) return;
     if (!drag.moved && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < DRAG_SLOP) return;
+    if (!drag.held) return cancelDrag();
     if (!drag.moved) {
       drag.moved = true;
       el.app.classList.add('dragging');
@@ -1132,6 +1341,10 @@
     drag.x = event.clientX;
     drag.y = event.clientY;
     if (!drag.frame) drag.frame = root.requestAnimationFrame(() => aimDrag(drag));
+  }
+
+  function holdScroll(event) {
+    if (ui.drag && ui.drag.held) event.preventDefault();
   }
 
   function aimDrag(drag) {
@@ -1172,6 +1385,7 @@
     const drag = ui.drag;
     if (!drag) return;
     ui.drag = null;
+    root.clearTimeout(drag.timer);
     if (drag.frame) root.cancelAnimationFrame(drag.frame);
     ui.suppressClick = drag.moved;
     el.app.classList.remove('dragging');
@@ -1190,12 +1404,7 @@
     const found = drag && drag.moved && Tree.findTab(ui.state, drag.row.id) && drag.target;
     if (found && found.kind === 'space') fire('tab.move', { tab: drag.row.id, space: found.space });
     else if (found && found.kind === 'favorite') fire('favorite.add', { tab: drag.row.id });
-    else if (found && found.kind === 'tree' && found.target) {
-      const t = found.target;
-      const args = { tab: drag.row.id, section: t.section, index: t.index };
-      if (t.folder) args.folder = t.folder;
-      fire('tab.move', args);
-    }
+    else if (found && found.kind === 'tree' && found.target) moveTo(drag.row, found.target);
   }
 
   function renderAgents() {
@@ -1247,7 +1456,7 @@
 
   function crowdSpaces(width) {
     const count = el.spaces.childElementCount;
-    const crowded = String(count * SPACE_STEP > width - FOOT_TAKEN);
+    const crowded = String(count * ui.size.spaceStep > width - ui.size.footTaken);
     if (el.foot.dataset.crowded === crowded && el.spaces.dataset.shown === el.spaces.dataset.key) return;
     el.foot.dataset.crowded = crowded;
     el.spaces.dataset.shown = el.spaces.dataset.key;
@@ -1267,30 +1476,41 @@
         ]);
         button.style.setProperty('--space-color', Theme.themeVars(s.theme)['--space-color']);
         button.addEventListener('click', () => fire('space.switch', { space: s.id }));
+        button.addEventListener('contextmenu', (event) => {
+          event.preventDefault();
+          if (ui.drag) return;
+          openMenu(event.clientX, event.clientY, spaceMenu(s), button, s.name);
+        });
         return button;
       }),
     );
   }
 
-  function toggleDownloads(force) {
+  function toggleDownloads(force, quiet) {
     const open = force == null ? !ui.downloadsOpen : !!force;
-    if (open === ui.downloadsOpen || (open && ui.kind === 'quick')) return undefined;
+    if (open && (ui.kind === 'quick' || (quiet && (ui.downloadsOpen || peekHolds() || isBusy())))) return undefined;
     if (open) {
       closeOverlays();
       if (peekHolds()) return afterPeek(() => toggleDownloads(true));
-      reveal();
     }
+    if (open === ui.downloadsOpen) return open ? focusDownloads(origin()) : undefined;
+    if (open) reveal();
+    const held = el.downloads.contains(doc.activeElement);
+    const from = origin();
     ui.downloadsOpen = open;
     el.downloads.hidden = !open;
     el.downloadsButton.setAttribute('aria-expanded', String(open));
     renderDownloads(true);
-    if (open) {
-      const first = el.downloads.querySelector('button');
-      if (first) first.focus();
-    } else if (el.sidebar.contains(doc.activeElement) || doc.activeElement === doc.body) {
-      giveBack(el.downloadsButton, true);
-    }
+    if (open && !quiet) focusDownloads(from);
+    else if (!open && held && quiet) doc.activeElement.blur();
+    else if (!open && held) giveBack(ui.downloadsOpener);
     return undefined;
+  }
+
+  function focusDownloads(opener) {
+    if (!el.downloads.contains(opener)) ui.downloadsOpener = opener;
+    (el.downloads.querySelector('.download-actions button') || el.downloads.querySelector('button')).focus();
+    if (ui.away) takeFocus();
   }
 
   function renderUpdate() {
@@ -1333,7 +1553,7 @@
     return h('div', { class: 'empty' }, [
       h('b', { text: 'No downloads yet' }),
       h('span', { text: 'Files you download show up here.' }),
-      h('button', { class: 'btn small', type: 'button', text: 'Show history', onclick: () => fire('library.show') }),
+      h('button', { class: 'btn small', type: 'button', text: 'Show history', onclick: () => go('library.show') }),
     ]);
   }
 
@@ -1371,18 +1591,29 @@
     if (!search || !el.findField.value) {
       setText(el.findCount, '');
       setData(el.findCount, 'none', 'false');
+      ui.find.told = '';
       return;
     }
     setText(el.findCount, search.total ? search.current + ' of ' + search.total : 'No matches');
     setData(el.findCount, 'none', String(!search.total));
+    tellFind();
   }
 
-  function openFind(tab) {
+  function tellFind() {
+    const found = el.findField.value + ' ' + el.findCount.textContent;
+    if (ui.find.told === found) return;
+    ui.find.told = found;
+    root.clearTimeout(ui.find.teller);
+    ui.find.teller = root.setTimeout(() => say(el.findCount.textContent), COUNT_DELAY);
+  }
+
+  function openFind(tab, opener) {
     const id = tab || activeId();
     if (!id) return undefined;
     closeOverlays();
-    if (peekHolds()) return afterPeek(() => openFind(tab));
-    if (!ui.find.open) ui.find.opener = doc.activeElement;
+    if (peekHolds()) return afterPeek(() => openFind(tab, opener));
+    const from = opener === undefined ? origin() : opener;
+    if (!el.findBar.contains(from)) ui.find.opener = from;
     ui.find.open = true;
     ui.find.tab = id;
     const search = ui.state && ui.state.find ? ui.state.find[id] : null;
@@ -1391,6 +1622,7 @@
     relayout();
     el.findField.focus();
     el.findField.select();
+    if (ui.away) takeFocus();
     return undefined;
   }
 
@@ -1400,23 +1632,15 @@
     ui.find.open = false;
     ui.find.tab = null;
     root.clearTimeout(ui.find.timer);
+    root.clearTimeout(ui.find.teller);
+    ui.find.told = '';
     const held = el.findBar.contains(doc.activeElement);
     el.findBar.hidden = true;
     if (tab && !silent) fire('find.close', { tab });
     relayout();
-    giveBack(ui.find.opener, held);
+    if (held && ui.away) el.findField.blur();
+    else if (held) giveBack(ui.find.opener);
     ui.find.opener = null;
-  }
-
-  function canFocus(node) {
-    return !!node && node !== doc.body && doc.contains(node) && !node.closest('[inert]') && node.checkVisibility({ visibilityProperty: true });
-  }
-
-  function giveBack(opener, held) {
-    if (!held) return;
-    if (canFocus(opener)) opener.focus();
-    else if (canFocus(el.peek) && peekHolds()) el.peek.focus();
-    else doc.activeElement.blur();
   }
 
   function findQuery() {
@@ -1447,7 +1671,7 @@
       h('span', { class: 'agent-icon', icon: 'agent', 'aria-hidden': 'true' }),
       h('span', { class: 'agent-bar-text', text: 'Agent is using this tab' }),
       h('span', { class: 'agent-bar-name', dir: 'auto', text: driver.name }),
-      h('button', { class: 'btn small', type: 'button', text: 'View steps', 'data-id': 'steps', onclick: () => fire('agents.show', {}) }),
+      h('button', { class: 'btn small', type: 'button', text: 'View steps', 'data-id': 'steps', onclick: () => go('audit.show', {}) }),
       driver.paused
         ? h('button', { class: 'btn small', type: 'button', text: 'Resume', 'data-id': 'control', onclick: () => fire('agents.resume', { id: driver.id }) })
         : h('button', { class: 'btn small', type: 'button', text: 'Take over', 'data-id': 'control', onclick: () => fire('agents.take.over', { tab }) }),
@@ -1467,9 +1691,9 @@
     const key = info ? JSON.stringify([info.tab.id, info.tab.url, info.mode]) : '';
     const wasOpen = !el.peek.hidden;
     const wasPanel = wasOpen && el.peek.dataset.mode === 'panel';
-    const opener = doc.activeElement;
+    const from = origin();
     const panel = !!info && info.mode === 'panel';
-    const held = el.peek.contains(opener);
+    const held = el.peek.contains(from);
     if (el.peek.dataset.key !== key) {
       el.peek.dataset.key = key;
       el.peek.hidden = !info;
@@ -1489,16 +1713,21 @@
       }
     }
     holdBackground();
+    if (info) ui.peekTab = info.tab.id;
     if (info && !wasOpen) {
-      ui.peekOpener = opener;
+      ui.peekOpener = from;
     } else if (!info && wasOpen) {
-      if (!ui.palette.open && !ui.menu) giveBack(ui.peekOpener, held || doc.activeElement === doc.body);
+      const opener = (wasPanel || !ui.away) && ui.peekTab !== activeId() ? ui.peekOpener : null;
+      if (!ui.palette.open && !ui.menu && (held || !origin())) giveBack(opener);
       ui.peekOpener = null;
       const next = ui.afterPeek;
       ui.afterPeek = null;
       if (next) next();
     }
-    if (panel && !ui.palette.open && !ui.menu && !el.floating.contains(doc.activeElement) && (wasPanel ? doc.activeElement.closest('[inert]') : doc.hasFocus())) el.peek.focus();
+    if (panel && !ui.palette.open && !ui.menu && !el.floating.contains(doc.activeElement) && (!wasPanel || doc.activeElement.closest('[inert]'))) {
+      el.peek.focus();
+      if (!wasPanel) takeFocus();
+    }
     setHidden(el.backdrop, !(panel || ui.palette.open || (ui.layout && ui.layout.mode === 'overlay')));
   }
 
@@ -1525,36 +1754,42 @@
     setText(el.quickHost, tab ? Format.hostOf(tab.url) || Format.displayTitle(tab) : '');
   }
 
-  function openPalette(query, mode) {
+  function openPalette(query, mode, opener) {
     closeMenu();
-    ui.palette.mode = mode || 'new_tab';
-    ui.palette.opener = ui.palette.open ? ui.palette.opener : doc.activeElement;
+    const from = opener === undefined ? origin() : opener;
+    const wanted = mode || 'new_tab';
+    ui.palette.mode = wanted === 'new_tab' && waits(activeTab()) ? 'current' : wanted;
+    ui.palette.opener = ui.palette.open ? ui.palette.opener : from;
     ui.palette.open = true;
     ui.palette.history = [];
     ui.palette.shown = '';
     el.palette.hidden = false;
     el.palette.dataset.mode = ui.palette.mode;
-    const tab = activeTab();
-    let value = query || '';
-    if (!value && ui.palette.mode === 'current' && tab) value = tab.url || '';
+    let value = Format.addressOf(query || '');
+    if (!value && ui.palette.mode === 'current') value = addressOf(activeTab());
     el.paletteField.value = value;
-    el.paletteField.placeholder = ui.palette.mode === 'move' ? 'Move tab to a Space' : ui.palette.mode === 'current' ? 'Search or enter address' : 'Search tabs, history or commands';
+    el.paletteField.placeholder = ui.palette.mode === 'move' ? 'Move tab to a Space' : 'Search or enter address';
     queryPalette();
     relayout();
     el.paletteField.focus();
     el.paletteField.select();
+    if (ui.away) takeFocus();
   }
 
   function closePalette() {
-    if (!ui.palette.open) return;
+    if (ui.palette.open) giveBack(hidePalette());
+  }
+
+  function hidePalette() {
+    const opener = ui.palette.opener;
     ui.palette.open = false;
     el.palette.hidden = true;
     root.clearTimeout(ui.palette.timer);
     root.clearTimeout(ui.palette.counter);
     relayout();
     renderPeek();
-    giveBack(ui.palette.opener, true);
     ui.palette.opener = null;
+    return opener;
   }
 
   function queryPalette() {
@@ -1582,7 +1817,7 @@
   }
 
   function refreshPalette() {
-    const model = Palette.build({ state: ui.state, query: ui.palette.query, mode: ui.palette.mode, tab: activeId(), commands: ui.commands, history: ui.palette.history });
+    const model = Palette.build({ state: ui.state, query: ui.palette.query, mode: ui.palette.mode, tab: activeId(), commands: LOCAL_COMMANDS.concat(ui.commands), history: ui.palette.history });
     const chosen = ui.palette.selected > 0 && ui.palette.model.flat[ui.palette.selected];
     ui.palette.model = model;
     ui.palette.selected = Math.max(0, chosen ? model.flat.findIndex((item) => item.id === chosen.id) : 0);
@@ -1682,10 +1917,16 @@
   function runResult(index) {
     const item = ui.palette.model.flat[index];
     if (!item) return;
-    closePalette();
-    if (item.command === 'find.in.page') return openFind();
-    if (item.command === 'palette.open') return openPalette('', (item.args && item.args.mode) || 'new_tab');
-    fire(item.command, item.args);
+    const opener = hidePalette();
+    if (item.command === 'find.in.page') return openFind(null, opener);
+    if (item.command === 'folder.create') return newFolder('pinned');
+    if (item.command === 'space.set') return nameSpace(ui.state.active_space);
+    if (item.command === 'space.create' && !item.args.ephemeral) return createSpace();
+    if (item.command === 'palette.open') return openPalette('', (item.args && item.args.mode) || 'new_tab', opener);
+    fire(item.command, item.command === 'tab.close' ? { tab: activeId() } : item.args);
+    if (!STAYS_HERE.includes(item.command)) giveBack(GOES_TO_PAGE.includes(item.command) ? null : opener);
+    else if (canFocus(opener)) opener.focus();
+    else el.paletteField.blur();
   }
 
   function toast(text, error) {
@@ -1694,7 +1935,7 @@
     ui.toasts = [entry];
     renderToasts();
     relayout();
-    entry.timer = root.setTimeout(() => dismissToast(entry.id), TOAST_MS);
+    entry.timer = root.setTimeout(() => dismissToast(entry.id), Math.max(TOAST_MS, entry.text.length * READ_MS));
   }
 
   function dismissToast(id) {
@@ -1724,8 +1965,27 @@
     return node;
   }
 
-  function measureText() {
+  function measureSizes() {
+    const token = (name) => {
+      el.ruler.style.width = 'var(' + name + ')';
+      return parseFloat(root.getComputedStyle(el.ruler).width);
+    };
+    const target = token('--target');
     ui.scale = Math.max(1, parseFloat(root.getComputedStyle(doc.documentElement).fontSize) / 16 || 1);
+    ui.size = {
+      lane: token('--lane-row'),
+      bar: token('--bar-h'),
+      pipBar: token('--pip-bar-h'),
+      sidebar: token('--sidebar-min'),
+      spaceStep: target + token('--space-px2'),
+      footTaken: 2 * token('--space-2') + 3 * (target + token('--space-1')) + 1,
+    };
+  }
+
+  function refit() {
+    measureSizes();
+    if (ui.menu) giveBack(closeMenu());
+    relayout();
   }
 
   function slideMs() {
@@ -1740,10 +2000,10 @@
     const quick = ui.kind === 'quick';
     const framed = !quick && appearance().page_frame !== false;
     const look = quick ? Object.assign({}, appearance(), { sidebar_hidden: true }) : appearance();
-    const measure = (lane, foot) => Layout.compute({ width: ui.viewport.width, height: ui.viewport.height, appearance: look, revealed: ui.revealed && !quick, sidebarWidth: ui.localWidth, framed, lane, foot });
+    const measure = (lane, foot) => Layout.compute({ width: ui.viewport.width, height: ui.viewport.height, appearance: look, revealed: ui.revealed && !quick, sidebarWidth: ui.localWidth, least: ui.size.sidebar, framed, lane, foot });
     const room = measure(0, 0).content;
     const rows = ui.find.open && !el.agentBar.hidden && room.width < LANE_FITS * ui.scale ? 2 : 1;
-    const bar = ((quick ? QUICK_BAR : 0) + (ui.find.open || !el.agentBar.hidden ? TOP_LANE * rows : 0)) * ui.scale;
+    const bar = (quick ? ui.size.bar : 0) + (ui.find.open || !el.agentBar.hidden ? ui.size.lane * rows : 0);
     setStyle(el.page, '--content-x', room.x + 'px');
     setStyle(el.page, '--content-w', room.width + 'px');
     setData(el.lane, 'rows', String(rows));
@@ -1758,6 +2018,7 @@
     const c = layout.content;
     setStyle(el.sidebar, 'width', layout.sidebarWidth + 'px');
     crowdSpaces(layout.sidebarWidth);
+    setAttr(el.resizer, 'aria-valuemin', String(ui.size.sidebar));
     setAttr(el.resizer, 'aria-valuenow', String(layout.sidebarWidth));
     setStyle(el.page, '--frame', layout.frame + 'px');
     setStyle(el.page, '--page-radius', radius + 'px');
@@ -1769,13 +2030,14 @@
     setData(el.app, 'framed', String(framed));
     setData(el.app, 'layered', String(ui.state.platform !== 'windows'));
     if (layout.mode === 'docked') ui.revealed = false;
+    if (layout.mode !== 'overlay') ui.hovering = false;
     if (layout.mode === 'hidden') leaveSidebar();
-    if (opens && doc.activeElement === doc.body && doc.hasFocus()) focusSidebar();
+    if (opens && !ui.hovering && doc.activeElement === doc.body && doc.hasFocus()) focusSidebar();
     renderPanes(c);
     const info = peekInfo();
     let peek = null;
     if (info) {
-      const frame = Layout.peekFrame(ui.viewport.width, ui.viewport.height, info.mode, ui.scale);
+      const frame = Layout.peekFrame(ui.viewport.width, ui.viewport.height, info.mode, info.mode === 'pip' ? ui.size.pipBar : ui.size.bar);
       setStyle(el.peek, '--peek-x', frame.card.x + 'px');
       setStyle(el.peek, '--peek-y', frame.card.y + 'px');
       setStyle(el.peek, '--peek-w', frame.card.width + 'px');
@@ -1802,8 +2064,10 @@
   }
 
   function leaveSidebar() {
-    if (ui.downloadsOpen) toggleDownloads(false);
-    if (el.sidebar.contains(doc.activeElement)) doc.activeElement.blur();
+    const held = el.sidebar.contains(doc.activeElement);
+    if (ui.downloadsOpen) toggleDownloads(false, true);
+    if (held && ui.away) doc.activeElement.blur();
+    else if (held) focusPage();
   }
 
   function renderPanes(content) {
@@ -1828,7 +2092,7 @@
     if (event.button !== 0) return;
     event.preventDefault();
     const start = event.clientX;
-    const width = ui.localWidth || appearance().sidebar_width || Layout.DEFAULT_SIDEBAR;
+    const width = ui.layout.sidebarWidth;
     const sign = appearance().sidebar_side === 'right' ? -1 : 1;
     el.app.classList.add('resizing');
     let frame = 0;
@@ -1838,7 +2102,7 @@
     };
     const move = (e) => {
       if (!e.buttons) return up();
-      ui.localWidth = Layout.clampSidebarWidth(width + (e.clientX - start) * sign);
+      ui.localWidth = Layout.clampSidebarWidth(width + (e.clientX - start) * sign, ui.size.sidebar);
       if (!frame) frame = root.requestAnimationFrame(apply);
       return undefined;
     };
@@ -1863,10 +2127,10 @@
   function resizeKey(event) {
     const right = appearance().sidebar_side === 'right' ? -1 : 1;
     const step = { ArrowLeft: -WIDTH_STEP * right, ArrowRight: WIDTH_STEP * right }[event.key];
-    const ends = { Home: Layout.MIN_SIDEBAR, End: Layout.MAX_SIDEBAR }[event.key];
+    const ends = { Home: ui.size.sidebar, End: Layout.MAX_SIDEBAR }[event.key];
     if (step == null && ends == null) return;
     event.preventDefault();
-    ui.localWidth = Layout.clampSidebarWidth(ends == null ? ui.layout.sidebarWidth + step : ends);
+    ui.localWidth = Layout.clampSidebarWidth(ends == null ? ui.layout.sidebarWidth + step : ends, ui.size.sidebar);
     keepWidth();
   }
 
@@ -1880,6 +2144,11 @@
   }
 
   function treeKey(event) {
+    const inSpace = event.target.classList.contains('rename') && ui.editing === ui.state.active_space;
+    if (inSpace && (event.key === 'Enter' || event.key === 'Escape')) {
+      event.preventDefault();
+      return endSpaceName(event.target, event.key === 'Enter');
+    }
     if (event.target.classList.contains('rename')) {
       if (event.key === 'Enter') {
         event.preventDefault();
@@ -1894,10 +2163,15 @@
       return;
     }
     const node = event.target.closest('[role="treeitem"]');
-    if (!node || event.metaKey || event.ctrlKey || event.altKey) return;
-    if (event.target !== node) return rowButtonKey(event, node);
+    if (!node || event.metaKey || event.ctrlKey) return;
+    if (event.target !== node) return event.altKey || rowButtonKey(event, node);
     const row = ui.rows.find((r) => r.key === node.dataset.key);
     if (!row) return;
+    if (event.altKey) {
+      if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+      event.preventDefault();
+      return moveBy(row, event.key === 'ArrowDown');
+    }
     const action = rowKey(row, event);
     if (!action) return;
     event.preventDefault();
@@ -1948,6 +2222,32 @@
     relayout();
   }
 
+  function watchEdge(event) {
+    const { mode, side, frame } = ui.layout || {};
+    const at = side === 'right' ? ui.viewport.width - event.clientX : event.clientX;
+    if (ui.kind === 'quick' || event.pointerType === 'touch' || mode !== 'hidden' || at > frame || peekHolds()) return leaveEdge();
+    if (!ui.edge) ui.edge = root.setTimeout(hoverSidebar, EDGE_REST);
+    return undefined;
+  }
+
+  function leaveEdge() {
+    root.clearTimeout(ui.edge);
+    ui.edge = 0;
+  }
+
+  function hoverSidebar() {
+    ui.edge = 0;
+    if (!ui.layout || ui.layout.mode !== 'hidden') return;
+    ui.hovering = true;
+    reveal();
+  }
+
+  function leaveHovered() {
+    if (!ui.hovering || ui.menu || ui.drag || ui.downloadsOpen || ui.palette.open || doc.activeElement.closest('input')) return;
+    ui.revealed = false;
+    relayout();
+  }
+
   function closeOverlays() {
     closeMenu();
     closePalette();
@@ -1969,8 +2269,27 @@
     if (peekHolds()) return afterPeek(focusSidebar);
     reveal();
     const key = Tree.tabStop(ui.rows, null);
-    if (key) focusRow(key);
+    const prompt = el.prompts.querySelector('[data-focus], .prompt');
+    if (prompt) prompt.focus();
+    else if (key) focusRow(key);
     else el.urlInput.focus();
+    if (ui.away) takeFocus();
+    return undefined;
+  }
+
+  function focusAgents(quiet) {
+    if (ui.kind === 'quick') return undefined;
+    const first = el.agents.querySelector('.agent-row button');
+    if (!first) {
+      if (!quiet) giveBack(origin());
+      return toast(Agents.visible(ui.state) ? 'No agents are connected' : 'Agent activity is turned off in Settings, Agents');
+    }
+    if (quiet) return reveal();
+    closeOverlays();
+    if (peekHolds()) return afterPeek(focusAgents);
+    reveal();
+    first.focus();
+    if (ui.away) takeFocus();
     return undefined;
   }
 
@@ -1989,6 +2308,7 @@
     if (ui.palette.open) return keepInPalette(event);
     contextKey(event);
     if (event.key !== 'Escape' || event.defaultPrevented) return;
+    event.preventDefault();
     if (ui.downloadsOpen) return toggleDownloads(false);
     if (ui.find.open && el.findBar.contains(doc.activeElement)) return closeFind();
     if (peekInfo()) return fire('peek.close');
@@ -1996,6 +2316,7 @@
       ui.revealed = false;
       relayout();
     }
+    focusPage();
   }
 
   function wire() {
@@ -2003,6 +2324,7 @@
     el.tree.addEventListener('dblclick', (event) => {
       const row = rowOf(event);
       if (row && row.kind === 'folder' && !event.target.closest('input')) startRename(row.id);
+      if (row && row.kind === 'header' && !event.target.closest('input, button')) nameSpace(row.id);
     });
     el.tree.addEventListener('auxclick', (event) => {
       const row = rowOf(event);
@@ -2018,15 +2340,21 @@
       if (event.target.classList && event.target.classList.contains('rename')) commitRename(event.target);
     });
     el.tree.addEventListener('pointerdown', beginPointer);
+    el.tree.addEventListener('touchmove', holdScroll, { passive: false });
     root.addEventListener('pointermove', movePointer);
     root.addEventListener('pointerup', endPointer);
     root.addEventListener('pointercancel', cancelDrag);
     rove(el.favorites);
     rove(el.spaces);
-    el.menu.addEventListener('contextmenu', (event) => event.preventDefault());
+    doc.addEventListener('contextmenu', (event) => event.target.closest('input') || event.preventDefault());
+    doc.addEventListener('pointermove', watchEdge);
+    doc.documentElement.addEventListener('pointerleave', leaveEdge);
+    el.sidebar.addEventListener('pointerleave', leaveHovered);
     el.sidebar.addEventListener('wheel', onWheel, { passive: true });
     el.resizer.addEventListener('pointerdown', beginResize);
     el.resizer.addEventListener('keydown', resizeKey);
+    root.addEventListener('pointerdown', pressUrl, true);
+    for (const type of ['pointerup', 'pointercancel']) root.addEventListener(type, releaseUrl, true);
     el.urlInput.addEventListener('focus', beginUrlEdit);
     el.urlInput.addEventListener('blur', endUrlEdit);
     el.urlInput.addEventListener('keydown', (event) => {
@@ -2035,13 +2363,12 @@
         submitUrl();
       } else if (event.key === 'Escape') {
         event.preventDefault();
-        const tab = activeTab();
-        const full = (tab && tab.url) || '';
+        const full = addressOf(activeTab());
         if (el.urlInput.value !== full) {
           el.urlInput.value = full;
           el.urlInput.select();
         } else {
-          el.urlInput.blur();
+          focusPage();
         }
       }
     });
@@ -2072,47 +2399,59 @@
     });
     doc.addEventListener('pointerdown', (event) => {
       if (ui.menu && !event.target.closest('.menu')) closeMenu();
-      if (ui.downloadsOpen && !event.target.closest('.downloads') && !event.target.closest('.sidebar-foot')) toggleDownloads(false);
+      if (ui.downloadsOpen && !event.target.closest('.downloads') && !event.target.closest('.sidebar-foot')) toggleDownloads(false, true);
     });
     doc.addEventListener('keydown', onKey);
     root.addEventListener('resize', () => {
       ui.viewport = { width: root.innerWidth, height: root.innerHeight };
-      measureText();
-      closeMenu();
-      relayout();
+      refit();
     });
+    if (ui.coarse) ui.coarse.addEventListener('change', refit);
     root.addEventListener('blur', () => {
       closeMenu();
       cancelDrag();
+      ui.away = true;
     });
+    for (const type of ['keydown', 'pointerdown']) root.addEventListener(type, () => (ui.away = false), true);
     bridge.on('state', (message) => {
       const before = ui.state ? !!appearance().sidebar_hidden : null;
       const width = appearance().sidebar_width;
-      Agents.news(ui.state, message.state).forEach((text) => say(text));
+      Agents.news(ui.state, message.state, chord(shortcutFor('tab.reopen'))).forEach((text) => say(text));
+      const finished = Agents.finishedDownloads(ui.state, message.state);
+      if (!ui.away) Agents.loadNews(ui.state, message.state, activeId()).forEach((text) => say(text));
+      const page = windowInfo().page;
+      const platform = ui.state && ui.state.platform;
       ui.state = message.state;
+      if (ui.state.platform !== platform) refreshTips();
+      finished.forEach((download) => (ui.downloadsOpen ? say(download.text) : toast(download.text, download.failed)));
+      if (windowInfo().page && windowInfo().page !== page) followPage();
       const after = !!appearance().sidebar_hidden;
       if (appearance().sidebar_width !== width && !el.app.classList.contains('resizing')) ui.localWidth = null;
       if (before !== null && before !== after && ui.viewport.width < Layout.NARROW) ui.revealed = !ui.revealed;
       else if (before !== after && after) ui.revealed = false;
-      schedule();
+      if (before === null) render();
+      else schedule();
     });
     bridge.on('commands', (message) => {
       ui.commands = Array.isArray(message.commands) ? message.commands : [];
-      if (ui.palette.open) refreshPalette();
+      refreshTips();
+      schedule();
     });
     bridge.on('toast', (message) => toast(message.text || message.message, !!message.error || message.level === 'error'));
     bridge.on('palette', (message) => openPalette(message.query || '', message.mode || 'new_tab'));
     bridge.on('find', (message) => openFind(message.tab));
-    bridge.on('downloads', () => toggleDownloads(true));
+    bridge.on('downloads', (message) => toggleDownloads(true, message.quiet));
+    bridge.on('agents', (message) => focusAgents(!!message.quiet));
     bridge.on('focus', (message) => {
       if (message.target === 'sidebar') focusSidebar();
+      else if (message.target === 'prompt' && ui.layout && ui.layout.mode === 'hidden') reveal();
     });
   }
 
   function start() {
     applyMotion();
     build();
-    measureText();
+    measureSizes();
     wire();
     bridge.send({ type: 'ready' });
   }

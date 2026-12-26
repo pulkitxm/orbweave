@@ -13,7 +13,7 @@ use super::request::Request;
 use super::response::{ChunkedWriter, Response, write_continue, write_for, write_response};
 use super::sse::SseStream;
 use crate::auth::{AuthThrottle, Token};
-use crate::cancel::CancelFlag;
+use crate::cancel::{CancelFlag, CancelHook};
 use crate::timed::{TimedStream, is_timeout};
 
 pub trait Handler: Send + Sync + 'static {
@@ -30,15 +30,19 @@ where
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct ShutdownSignal(Arc<AtomicBool>);
+pub struct ShutdownSignal(CancelFlag);
 
 impl ShutdownSignal {
     pub fn is_set(&self) -> bool {
-        self.0.load(Ordering::SeqCst)
+        self.0.is_cancelled()
+    }
+
+    pub fn on_set(&self, job: impl FnOnce() + Send + 'static) -> CancelHook {
+        self.0.on_cancel(job)
     }
 
     fn set(&self) {
-        self.0.store(true, Ordering::SeqCst);
+        self.0.cancel();
     }
 }
 
@@ -168,8 +172,16 @@ impl Exchange<'_> {
     }
 
     pub fn watch_disconnect(&self, cancel: &CancelFlag) -> io::Result<DisconnectWatch> {
+        self.watch(cancel, Some(WATCH_POLL))
+    }
+
+    pub fn watch_until_closed(&self, cancel: &CancelFlag) -> io::Result<DisconnectWatch> {
+        self.watch(cancel, None)
+    }
+
+    fn watch(&self, cancel: &CancelFlag, poll: Option<Duration>) -> io::Result<DisconnectWatch> {
         let stream = self.stream.try_clone()?;
-        stream.set_read_timeout(Some(WATCH_POLL))?;
+        stream.set_read_timeout(poll)?;
         let done = Arc::new(AtomicBool::new(false));
         let watch_done = Arc::clone(&done);
         let cancel = cancel.clone();

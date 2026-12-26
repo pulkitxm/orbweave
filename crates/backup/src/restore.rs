@@ -70,7 +70,7 @@ fn extract(reader: crate::bundle::BundleReader, work: &Path) -> Result<Manifest>
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)?;
+        let mut file = orbweave_sys::paths::create_private(&path)?;
         std::io::copy(source, &mut file)?;
         file.flush()?;
         Ok(())

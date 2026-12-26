@@ -1,11 +1,13 @@
 use orbweave_engine::{EvalArgs, Request};
-use orbweave_platform::{UserScript, World};
+use orbweave_platform::{App, UserScript, World};
 use orbweave_registry::{CommandSpec, Effects, Example, Field, Permission, Shape, Surfaces};
 use serde_json::{Value, json};
 
-use super::common::{Access, display_ref, pick_tab, read_params, spec, text, whole, with_live};
+use super::common::{Access, display_ref, pick_tab, read_params, spec, text, whole, with_live, with_woke};
 use super::reading::engine_read;
-use super::{InitScript, engine, script_applies};
+use super::scripts::Script;
+use super::{InitScript, engine, script_applies, scripts, secrecy};
+use crate::browser::Browser;
 use crate::command::{Command, Responder};
 use crate::error::{CommandError, Failure};
 
@@ -98,7 +100,7 @@ pub fn evaluate() -> Command {
             &["evaluate"],
             "Evaluate",
             "Run JavaScript in the page's isolated agent world and return JSON",
-            "Use only when no other tool reads or does what you need",
+            "Use only when no other tool reads or does what you need; where the user may be signed in they allow scripts once per site",
         )
     };
     Command::new(spec, |ctx, args, responder| {
@@ -106,46 +108,55 @@ pub fn evaluate() -> Command {
         if world == World::Page && ctx.caller.is_agent() && !ctx.browser.settings.page.page_world_eval {
             return responder.fail(CommandError::denied("page-world eval needs the user's grant").with_hint("evaluate --world isolated"));
         }
-        if world == World::Page
-            && let Err(error) = super::common::escalate(ctx, "evaluate", Permission::Sensitive, &args)
-        {
-            return responder.fail(error);
-        }
         let body = function_body(text(&args, "js").unwrap_or_default());
         let silent = !body.contains("return");
         let script_args = args.get("args").cloned().unwrap_or(Value::Null);
         let limit = whole(&args, "maxBytes", MAX_BYTES);
+        let asked = args.clone();
         with_live(ctx, &args, Access::Write, responder, move |browser, app, live, responder| {
             let source = match world {
                 World::Page => page_world_body(&body, &script_args),
                 World::Agent => orbweave_engine::call_body(&Request::Eval(EvalArgs { body, args: script_args })),
             };
             let tab = live.tab.clone();
-            engine::call_eval(
-                browser,
-                app,
-                &tab.clone(),
-                world,
-                source,
-                Box::new(move |_browser, _app, result| {
-                    let value = match result {
-                        Ok(value) => {
-                            let (value, truncated) = truncate(value.get("value").cloned().unwrap_or(Value::Null), limit);
-                            let mut out = json!({ "tab": tab, "value": value });
-                            if truncated {
-                                out["truncated"] = json!(true);
+            let (caller, on) = (live.caller.clone(), live.tab.clone());
+            let script = Script { command: "evaluate", args: &asked, as_page: world == World::Page };
+            let run = move |browser: &mut Browser, app: &mut App, allowed: Result<Option<String>, Failure>| {
+                let allowed = allowed.and_then(|site| {
+                    secrecy::run_script(browser, &live.caller, &live.tab).map_err(Failure::Command)?;
+                    Ok(site)
+                });
+                let source = match allowed {
+                    Ok(site) => scripts::guard(site.as_deref()) + &source,
+                    Err(failure) => return responder.send(Err(failure)),
+                };
+                engine::call_eval(
+                    browser,
+                    app,
+                    &tab.clone(),
+                    world,
+                    source,
+                    Box::new(move |_browser, _app, result| {
+                        let value = match result {
+                            Ok(value) => {
+                                let (value, truncated) = truncate(value.get("value").cloned().unwrap_or(Value::Null), limit);
+                                let mut out = json!({ "tab": tab, "value": value });
+                                if truncated {
+                                    out["truncated"] = json!(true);
+                                }
+                                if silent {
+                                    out["note"] = json!(NO_RETURN);
+                                }
+                                out
                             }
-                            if silent {
-                                out["note"] = json!(NO_RETURN);
-                            }
-                            out
-                        }
-                        Err(Failure::Usage(message)) => json!({ "tab": tab, "error": message }),
-                        Err(other) => return responder.send(Err(other)),
-                    };
-                    responder.ok(value);
-                }),
-            );
+                            Err(Failure::Usage(message)) => json!({ "tab": tab, "error": message }),
+                            Err(other) => return responder.send(Err(other)),
+                        };
+                        responder.ok(value);
+                    }),
+                );
+            };
+            scripts::allow(browser, app, &caller, &on, script, Box::new(run));
         });
     })
     .with_text(|value| {
@@ -249,7 +260,7 @@ pub fn init_script() -> Command {
             &["init", "script"],
             "Init script",
             "Add a script that runs at the start of every document in a tab, Space or the agent's tabs",
-            "Use to stub APIs or set flags before page scripts run",
+            "Use to stub APIs or set flags before page scripts run; the user approves it, because it runs on every site opened there",
         )
     };
     Command::new(spec, |ctx, args, responder| {
@@ -311,6 +322,8 @@ pub fn perf_metrics() -> Command {
             Field::required("supported", "The page exposes timing", Shape::Bool),
             Field::optional("memory_bytes", "Memory of the page's process, where the system reports it", Shape::Any),
             Field::optional("cpu_ms", "CPU time the page's process has used since it started", Shape::Any),
+            Field::optional("process", "Number of the page's process, where the system reports it", Shape::Any),
+            Field::optional("window_process", "Number of the process that draws the window around the page", Shape::Any),
             Field::optional("tab", "Tab id", Shape::string()),
         ]),
         examples: &[Example { summary: "Page timing", args: r#"{}"#, cli: "perf metrics" }],
@@ -324,10 +337,14 @@ pub fn perf_metrics() -> Command {
     };
     Command::new(spec, |ctx, args, responder| {
         let tab = pick_tab(ctx.browser, ctx.caller, &args, Access::Read).ok();
+        let window = tab.as_ref().and_then(|tab| ctx.browser.windows.showing(tab)).map(|window| window.chrome);
+        let window = window.and_then(|chrome| ctx.app.page_usage(chrome));
         let usage = tab.and_then(|tab| ctx.browser.tabs.webview(&tab)).and_then(|webview| ctx.app.page_usage(webview));
         engine_read(ctx, &args, responder, "perf", json!({}), move |_, live, mut value| {
             value["memory_bytes"] = json!(usage.map(|usage| usage.memory_bytes));
             value["cpu_ms"] = json!(usage.map(|usage| usage.cpu_ms));
+            value["process"] = json!(usage.map(|usage| usage.process));
+            value["window_process"] = json!(window.map(|usage| usage.process));
             value["tab"] = json!(live.tab);
             Ok(value)
         });
@@ -345,6 +362,16 @@ pub fn perf_metrics() -> Command {
             n("/resources/count")
         )
     })
+}
+
+fn audit_json(mut value: Value) -> Value {
+    let violations = value.get_mut("violations").and_then(Value::as_array_mut).into_iter().flatten();
+    for reference in violations.filter_map(|violation| violation.get_mut("refs")?.as_array_mut()).flatten() {
+        if let Some(raw) = reference.as_str() {
+            *reference = json!(display_ref(raw));
+        }
+    }
+    value
 }
 
 pub fn a11y_audit() -> Command {
@@ -374,20 +401,15 @@ pub fn a11y_audit() -> Command {
         if let Some(rules) = args.get("rules") {
             engine_args["rules"] = rules.clone();
         }
-        engine_read(ctx, &args, responder, "a11y", engine_args, |_, live, mut value| {
-            if let Some(list) = value.get_mut("violations").and_then(Value::as_array_mut) {
-                for violation in list {
-                    if let Some(refs) = violation.get_mut("refs").and_then(Value::as_array_mut) {
-                        for reference in refs {
-                            if let Some(raw) = reference.as_str() {
-                                *reference = json!(display_ref(raw));
-                            }
-                        }
-                    }
-                }
-            }
-            value["tab"] = json!(live.tab);
-            Ok(value)
+        with_live(ctx, &args, Access::Read, responder, move |browser, app, live, responder| {
+            let call = orbweave_engine::op_body("a11y", &engine_args);
+            let body = match browser.built_in_page(&live.tab) {
+                Some(_) => orbweave_engine::agent_script(&browser.page.channel) + &call,
+                None => call,
+            };
+            let tab = live.tab.clone();
+            let done = move |result: Result<Value, Failure>| responder.send(result.map(|value| with_woke(audit_json(value), &live)));
+            engine::call_eval(browser, app, &tab, World::Agent, body, Box::new(move |_, _, result| done(result)));
         });
     })
     .with_text(|value| {

@@ -25,6 +25,13 @@ impl SiteData {
     }
 }
 
+#[cfg(not(target_os = "linux"))]
+impl crate::App {
+    pub fn lasting_sites(&mut self, store: crate::Store, reply: crate::Reply<Vec<String>>) {
+        self.site_data_sites(store, reply);
+    }
+}
+
 pub fn site_matches(record: &str, site: &str) -> bool {
     let record = record.trim().trim_end_matches('.').to_ascii_lowercase();
     let site = site.trim().trim_end_matches('.').to_ascii_lowercase();

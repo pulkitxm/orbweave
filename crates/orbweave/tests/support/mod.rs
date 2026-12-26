@@ -4,26 +4,62 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use orbweave::client::Connection;
+use orbweave::server::RUN;
 use orbweave_net::endpoint::{EndpointInfo, RunDir};
 use orbweave_net::http::{Exchange, Request, Response, Router, Server, ServerConfig};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 #[allow(unused_imports)]
 pub use tty::person;
 
+#[cfg(target_os = "linux")]
+pub mod display;
 mod tty;
 
 pub const BINARY: &str = env!("CARGO_BIN_EXE_orbweave");
-pub const READY_WAIT: Duration = Duration::from_secs(60);
+const READY_WAIT: Duration = Duration::from_secs(60);
+const READY_POLL: Duration = Duration::from_millis(25);
 
 const AGENT_MARKERS: &[&str] =
     &["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CODEX_SANDBOX", "CODEX_THREAD_ID", "CURSOR_AGENT", "GEMINI_CLI", "ORBWEAVE_AGENT"];
 
-static LAUNCHES: Mutex<()> = Mutex::new(());
+const SEATS: usize = if cfg!(target_os = "linux") { 3 } else { 1 };
+
+static FREE_SEATS: Mutex<usize> = Mutex::new(SEATS);
+static SEAT_LEFT: Condvar = Condvar::new();
 static NEXT: AtomicU32 = AtomicU32::new(0);
+
+pub const DRAWN_WITHOUT_OPENGL: [(&str, &str); 2] = [("GSK_RENDERER", "cairo"), ("WEBKIT_SKIA_ENABLE_CPU_RENDERING", "1")];
+
+pub struct Seat(usize);
+
+impl Seat {
+    pub fn take() -> Seat {
+        Seat::take_many(1)
+    }
+
+    pub fn take_all() -> Seat {
+        Seat::take_many(SEATS)
+    }
+
+    fn take_many(count: usize) -> Seat {
+        let free = FREE_SEATS.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut free = SEAT_LEFT.wait_while(free, |free| *free < count).unwrap_or_else(PoisonError::into_inner);
+        *free -= count;
+        Seat(count)
+    }
+}
+
+impl Drop for Seat {
+    fn drop(&mut self) {
+        *FREE_SEATS.lock().unwrap_or_else(PoisonError::into_inner) += self.0;
+        SEAT_LEFT.notify_all();
+    }
+}
 
 pub struct Fixture {
     server: Server,
@@ -122,16 +158,21 @@ impl Run {
 pub struct Browser {
     child: Option<Child>,
     data: TempDir,
-    _guard: MutexGuard<'static, ()>,
+    _seat: Seat,
 }
 
 pub fn command(data_dir: &Path) -> Command {
+    #[cfg(target_os = "linux")]
+    display::hold();
     let mut command = Command::new(BINARY);
     command
         .env("ORBWEAVE_DATA_DIR", data_dir)
         .env("ORBWEAVE_HIDDEN", "1")
         .env("ORBWEAVE_FILTER_DOWNLOADS", "off")
         .env("ORBWEAVE_WATCH_PID", std::process::id().to_string());
+    if cfg!(target_os = "linux") {
+        command.envs(DRAWN_WITHOUT_OPENGL);
+    }
     for key in AGENT_MARKERS {
         command.env_remove(key);
     }
@@ -154,22 +195,50 @@ pub fn kill(pid: u32) {
     }
 }
 
+pub fn start(command: &mut Command, data_dir: &Path) -> Child {
+    let child = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::inherit()).spawn();
+    let mut child = child.unwrap_or_else(|error| panic!("cannot start {BINARY}: {error}"));
+    wait_ready(&mut child, data_dir);
+    child
+}
+
+pub fn wait_ready(child: &mut Child, data_dir: &Path) {
+    let started = Instant::now();
+    let run = RunDir::new(data_dir.join("run"));
+    while !run.live_endpoint().ok().flatten().is_some_and(|endpoint| first_page_arrived(&endpoint)) {
+        if let Ok(Some(status)) = child.try_wait() {
+            panic!("the browser exited before it was ready: {status}");
+        }
+        if started.elapsed() > READY_WAIT {
+            let _ = child.kill();
+            panic!("the browser and its first page were not ready within {READY_WAIT:?}");
+        }
+        std::thread::sleep(READY_POLL);
+    }
+}
+
+fn first_page_arrived(endpoint: &EndpointInfo) -> bool {
+    let ask = |id: &str, args: Value| {
+        let mut connection = Connection::open(endpoint, &json!({ "client": "cli", "human": true })).ok()?;
+        connection.request(RUN, json!({ "id": id, "args": args })).ok()?.get("ok").cloned()
+    };
+    let filled = |found: Option<Value>, list: &str| found.is_some_and(|found| found[list].as_array().is_some_and(|list| !list.is_empty()));
+    let tabs = ask("tabs.list", json!({}));
+    let idle =
+        tabs.as_ref().and_then(|tabs| tabs["tabs"].as_array()).is_some_and(|tabs| tabs.iter().all(|tab| tab["sleeping"] == json!(true)));
+    idle || filled(ask("events.read", json!({ "types": ["load", "load_failed"] })), "events")
+}
+
 impl Browser {
     pub fn launch() -> Browser {
         Browser::launch_with(&[])
     }
 
     pub fn launch_with(args: &[&str]) -> Browser {
-        let guard = LAUNCHES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let seat = Seat::take();
         let data = TempDir::new("e2e");
-        let child = command(data.path()).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::inherit()).spawn();
-        let child = match child {
-            Ok(child) => child,
-            Err(error) => panic!("cannot start {BINARY}: {error}"),
-        };
-        let mut browser = Browser { child: Some(child), data, _guard: guard };
-        browser.wait_ready();
-        browser
+        let child = start(command(data.path()).args(args), data.path());
+        Browser { child: Some(child), data, _seat: seat }
     }
 
     pub fn data_dir(&self) -> &Path {
@@ -182,21 +251,6 @@ impl Browser {
 
     pub fn endpoint(&self) -> Option<EndpointInfo> {
         self.run_dir().live_endpoint().ok().flatten()
-    }
-
-    fn wait_ready(&mut self) {
-        let started = Instant::now();
-        while self.endpoint().is_none() {
-            if let Some(child) = self.child.as_mut()
-                && let Ok(Some(status)) = child.try_wait()
-            {
-                panic!("the browser exited before it was ready: {status}");
-            }
-            if started.elapsed() > READY_WAIT {
-                panic!("the browser did not write endpoint.json within {READY_WAIT:?}");
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
     }
 
     pub fn cli(&self, args: &[&str]) -> Run {

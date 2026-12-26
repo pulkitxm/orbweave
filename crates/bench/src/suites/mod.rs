@@ -1,4 +1,5 @@
 pub mod agent;
+pub mod crowd;
 pub mod idle;
 pub mod load;
 pub mod memory;
@@ -71,7 +72,7 @@ pub fn launch(
     settings: Option<Value>,
     env: Vec<(String, String)>,
 ) -> Result<Session, String> {
-    ctx.setup.launch(browser, Launch { urls, settings: settings.filter(|_| browser.is_orbweave()), env })
+    ctx.setup.launch(browser, Launch { urls, settings: settings.filter(|_| browser.is_orbweave()), env, files: Vec::new() })
 }
 
 pub fn launch_loaded(

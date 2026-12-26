@@ -1,3 +1,4 @@
+mod accessible;
 mod address;
 mod app;
 mod browse;
@@ -47,6 +48,7 @@ pub use app::App;
 
 pub use dispatch::Proxy;
 pub(crate) use pdf::text as pdf_text;
+pub(crate) use record::find_encoder_when_asked;
 pub use scheme::set_chrome_resolver;
 
 use crate::types::Event;

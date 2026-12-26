@@ -1,11 +1,17 @@
+use std::ffi::c_void;
+use std::ptr;
+
 use objc2::rc::Retained;
-use objc2::runtime::ProtocolObject;
+use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
     NSBackingStoreType, NSButton, NSScreen, NSWindow, NSWindowAnimationBehavior, NSWindowButton, NSWindowCollectionBehavior,
     NSWindowDelegate, NSWindowSharingType, NSWindowStyleMask, NSWindowTabbingMode, NSWindowTitleVisibility,
 };
-use objc2_foundation::{NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize};
+use objc2_foundation::{
+    NSDictionary, NSKeyValueChangeKey, NSKeyValueObservingOptions, NSNotification, NSObject, NSObjectNSKeyValueObserverRegistration,
+    NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
+};
 
 use super::runtime;
 use super::strings::ns;
@@ -13,7 +19,9 @@ use super::views::FlippedView;
 use crate::types::{Event, Rect, WindowId, WindowOptions};
 
 pub(crate) const HOST_ORIGIN: f64 = -30000.0;
+const FIRST_RESPONDER: &str = "firstResponder";
 const DEFAULT_SIZE: (f64, f64) = (1280.0, 800.0);
+const BUTTONS_CENTER: f64 = 20.0;
 
 pub(crate) struct WindowDelegateIvars {
     id: WindowId,
@@ -28,6 +36,20 @@ define_class!(
 
     unsafe impl NSObjectProtocol for WindowDelegate {}
 
+    impl WindowDelegate {
+        #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
+        fn observe_value(
+            &self,
+            _key_path: Option<&NSString>,
+            _object: Option<&AnyObject>,
+            _change: Option<&NSDictionary<NSKeyValueChangeKey, AnyObject>>,
+            _context: *mut c_void,
+        ) {
+            let id = self.ivars().id;
+            runtime::schedule(move |app| app.keyboard_moved(id));
+        }
+    }
+
     unsafe impl NSWindowDelegate for WindowDelegate {
         #[unsafe(method(windowShouldClose:))]
         fn window_should_close(&self, _sender: &NSWindow) -> bool {
@@ -38,6 +60,7 @@ define_class!(
         #[unsafe(method(windowDidResize:))]
         fn window_did_resize(&self, notification: &NSNotification) {
             if let Some(window) = notification_window(notification) {
+                center_buttons(&window);
                 let (width, height) = content_size(&window);
                 runtime::emit(Event::WindowResized { window: self.ivars().id, width, height });
             }
@@ -74,6 +97,16 @@ impl WindowDelegate {
         let this = Self::alloc(mtm).set_ivars(WindowDelegateIvars { id });
         unsafe { msg_send![super(this), init] }
     }
+
+    fn attach(&self, window: &NSWindow) {
+        unsafe {
+            window.addObserver_forKeyPath_options_context(self, &ns(FIRST_RESPONDER), NSKeyValueObservingOptions::New, ptr::null_mut());
+        }
+    }
+
+    pub(crate) fn detach(&self, window: &NSWindow) {
+        unsafe { window.removeObserver_forKeyPath(self, &ns(FIRST_RESPONDER)) };
+    }
 }
 
 fn notification_window(notification: &NSNotification) -> Option<Retained<NSWindow>> {
@@ -103,7 +136,7 @@ pub(crate) struct WindowParts {
     pub window: Retained<NSWindow>,
     pub content: Retained<FlippedView>,
     pub buttons: Vec<(Retained<NSButton>, f64)>,
-    pub _delegate: Retained<WindowDelegate>,
+    pub delegate: Retained<WindowDelegate>,
 }
 
 pub(crate) fn build_window(mtm: MainThreadMarker, id: WindowId, options: &WindowOptions) -> WindowParts {
@@ -139,6 +172,7 @@ pub(crate) fn build_window(mtm: MainThreadMarker, id: WindowId, options: &Window
     window.setContentView(Some(&content));
     let delegate = WindowDelegate::new(mtm, id);
     window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+    delegate.attach(&window);
     if hidden {
         window.setExcludedFromWindowsMenu(true);
         window.setAnimationBehavior(NSWindowAnimationBehavior::None);
@@ -153,15 +187,33 @@ pub(crate) fn build_window(mtm: MainThreadMarker, id: WindowId, options: &Window
         }
         window.makeKeyAndOrderFront(None);
     }
-    let buttons = [NSWindowButton::CloseButton, NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton]
-        .into_iter()
-        .filter_map(|kind| window.standardWindowButton(kind))
+    center_buttons(&window);
+    let buttons = standard_buttons(&window)
         .map(|button| {
             let x = button.frame().origin.x;
             (button, x)
         })
         .collect();
-    WindowParts { window, content, buttons, _delegate: delegate }
+    WindowParts { window, content, buttons, delegate }
+}
+
+fn standard_buttons(window: &NSWindow) -> impl Iterator<Item = Retained<NSButton>> {
+    [NSWindowButton::CloseButton, NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton]
+        .into_iter()
+        .filter_map(|kind| window.standardWindowButton(kind))
+}
+
+pub(crate) fn center_buttons(window: &NSWindow) {
+    if window.styleMask().contains(NSWindowStyleMask::FullScreen) {
+        return;
+    }
+    for button in standard_buttons(window) {
+        let Some(bar) = (unsafe { button.superview() }) else { continue };
+        let frame = button.frame();
+        let from_top = BUTTONS_CENTER - frame.size.height / 2.0;
+        let y = if bar.isFlipped() { from_top } else { bar.bounds().size.height - from_top - frame.size.height };
+        button.setFrameOrigin(NSPoint::new(frame.origin.x, y));
+    }
 }
 
 pub(crate) struct HostParts {

@@ -10,13 +10,14 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS, COREWEBVIEW2_PERMISSION_KIND_OTHER_SENSORS, COREWEBVIEW2_PERMISSION_KIND_WINDOW_MANAGEMENT,
     COREWEBVIEW2_PERMISSION_STATE_ALLOW, COREWEBVIEW2_PERMISSION_STATE_DENY, COREWEBVIEW2_PROCESS_FAILED_KIND,
     COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED, COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
-    COREWEBVIEW2_SCRIPT_DIALOG_KIND, COREWEBVIEW2_SCRIPT_DIALOG_KIND_ALERT, COREWEBVIEW2_SCRIPT_DIALOG_KIND_BEFOREUNLOAD,
-    COREWEBVIEW2_SCRIPT_DIALOG_KIND_CONFIRM, COREWEBVIEW2_WEB_ERROR_STATUS, COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED,
-    COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED, COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN,
-    COREWEBVIEW2_WEB_ERROR_STATUS_VALID_AUTHENTICATION_CREDENTIALS_REQUIRED,
+    COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE, COREWEBVIEW2_SCRIPT_DIALOG_KIND, COREWEBVIEW2_SCRIPT_DIALOG_KIND_ALERT,
+    COREWEBVIEW2_SCRIPT_DIALOG_KIND_BEFOREUNLOAD, COREWEBVIEW2_SCRIPT_DIALOG_KIND_CONFIRM, COREWEBVIEW2_WEB_ERROR_STATUS,
+    COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED, COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED,
+    COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN, COREWEBVIEW2_WEB_ERROR_STATUS_VALID_AUTHENTICATION_CREDENTIALS_REQUIRED,
     COREWEBVIEW2_WEB_ERROR_STATUS_VALID_PROXY_AUTHENTICATION_REQUIRED, ICoreWebView2, ICoreWebView2_2, ICoreWebView2_4, ICoreWebView2_8,
     ICoreWebView2Controller, ICoreWebView2NavigationCompletedEventArgs, ICoreWebView2NavigationCompletedEventArgs2,
-    ICoreWebView2NavigationStartingEventArgs, ICoreWebView2PermissionRequestedEventArgs, ICoreWebView2ScriptDialogOpeningEventArgs,
+    ICoreWebView2NavigationStartingEventArgs, ICoreWebView2PermissionRequestedEventArgs, ICoreWebView2PermissionRequestedEventArgs3,
+    ICoreWebView2ScriptDialogOpeningEventArgs,
 };
 use webview2_com::{
     AcceleratorKeyPressedEventHandler, ContentLoadingEventHandler, DOMContentLoadedEventHandler, DocumentTitleChangedEventHandler,
@@ -43,11 +44,13 @@ use super::shields;
 use super::strings::{hstring, read};
 use super::upgrade;
 use super::webview::Setup;
+use crate::certificates;
 use crate::chrome_url::is_chrome_url;
 use crate::dangerous_sites;
 use crate::devtools::{FileChooserRequest, binding_payload, file_chooser_request, file_input_params};
 use crate::formats::origin_of;
 use crate::https_upgrade::{upgrades, webview2_failure_counts};
+use crate::slices::EnvEvent;
 use crate::types::{DialogKind, Event, WebViewId};
 
 thread_local! {
@@ -97,14 +100,14 @@ pub(crate) fn web_error_name(status: COREWEBVIEW2_WEB_ERROR_STATUS) -> &'static 
         9 => "connection aborted",
         10 => "connection reset",
         11 => "disconnected",
-        12 => "cannot connect",
+        12 => "the site cannot be reached, no connection",
         13 => "host name not resolved",
         14 => "operation canceled",
         15 => "redirect failed",
         16 => "unexpected error",
         17 => "authentication credentials required",
         18 => "proxy authentication required",
-        _ => "navigation failed",
+        _ => "the site cannot be reached",
     }
 }
 
@@ -182,6 +185,7 @@ fn completed(id: WebViewId, webview: &ICoreWebView2, args: &ICoreWebView2Navigat
         Some(Navigation::Loading { url, attempt }) => (Some(url), attempt),
         None => (None, None),
     };
+    let distrusted = requested.as_deref().and_then(|url| upgrade::distrusted(id, url));
     let current = source(webview);
     let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
     unsafe { args.WebErrorStatus(&mut status)? };
@@ -207,13 +211,20 @@ fn completed(id: WebViewId, webview: &ICoreWebView2, args: &ICoreWebView2Navigat
         });
         return Ok(());
     }
+    let url = requested.clone().unwrap_or_else(|| current.clone());
+    if let Some(fault) = distrusted.or_else(|| certificates::from_webview2(status.0, None, 0.0)) {
+        runtime::schedule(move |app| {
+            app.navigation_settled(id, None);
+            runtime::emit(Event::Env(EnvEvent::BadCertificate { webview: id, url, faults: vec![fault] }));
+        });
+        return Ok(());
+    }
     let error = web_error_name(status).to_string();
     let stayed = requested.as_deref().is_some_and(|requested| requested != current);
     let aborted_response = status == COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED && ((200..300).contains(&http) || stayed);
     let canceled = status == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED;
     let sign_in_pending = status == COREWEBVIEW2_WEB_ERROR_STATUS_VALID_AUTHENTICATION_CREDENTIALS_REQUIRED
         || status == COREWEBVIEW2_WEB_ERROR_STATUS_VALID_PROXY_AUTHENTICATION_REQUIRED;
-    let url = requested.unwrap_or(current);
     runtime::schedule(move |app| {
         let quiet = app.navigation_settled(id, None) || canceled || aborted_response || sign_in_pending;
         if !quiet {
@@ -277,6 +288,9 @@ pub(crate) fn permission_name(kind: COREWEBVIEW2_PERMISSION_KIND) -> &'static st
 }
 
 fn permission(id: WebViewId, args: ICoreWebView2PermissionRequestedEventArgs) -> windows::core::Result<()> {
+    if let Ok(args) = args.cast::<ICoreWebView2PermissionRequestedEventArgs3>() {
+        unsafe { args.SetSavesInProfile(false)? };
+    }
     let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
     unsafe { args.PermissionKind(&mut kind)? };
     if kind == COREWEBVIEW2_PERMISSION_KIND_MULTIPLE_AUTOMATIC_DOWNLOADS {
@@ -428,6 +442,9 @@ fn attach_ui(id: WebViewId, webview: &ICoreWebView2, token: &mut i64) -> windows
                     {
                         runtime::emit(Event::WebProcessTerminated { webview: id });
                     }
+                    if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE {
+                        runtime::emit(Event::WebProcessUnresponsive { webview: id });
+                    }
                 }
                 Ok(())
             })),
@@ -553,6 +570,13 @@ fn attach_controller(id: WebViewId, controller: &ICoreWebView2Controller, token:
             })),
             token,
         )?;
+        controller.add_LostFocus(
+            &FocusChangedEventHandler::create(Box::new(move |_, _| {
+                runtime::schedule(move |app| app.note_blur(id));
+                Ok(())
+            })),
+            token,
+        )?;
     }
     Ok(())
 }
@@ -562,6 +586,7 @@ pub(crate) fn forget(id: WebViewId) {
     page_process::forget(id);
     NAVIGATIONS.with_borrow_mut(|navigations| navigations.retain(|(webview, _), _| *webview != id));
     upgrades(|upgrades| upgrades.forget(id));
+    upgrade::forget_distrusted(id);
     dangerous_sites::closed(id);
     env::forget(id);
     scripting::forget(id);

@@ -185,6 +185,44 @@
     return terms.every((term) => lower.includes(term));
   }
 
+  function same(a, b) {
+    if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return a === b;
+    const names = Object.keys(a);
+    return Array.isArray(a) === Array.isArray(b) && names.length === Object.keys(b).length && names.every((name) => name in b && same(a[name], b[name]));
+  }
+
+  function changed(spec, settings) {
+    const value = get(settings, spec.key);
+    if (!('default' in spec) || value === undefined || same(value, spec.default)) return false;
+    return spec.type !== 'engine' || (settings.search_engines || []).some((engine) => engine.keyword === spec.default);
+  }
+
+  function defaultText(spec, settings) {
+    const value = spec.default;
+    const named = (list, key, name) => (list.find((entry) => entry[key] === value) || {})[name] || '';
+    switch (spec.type) {
+      case 'toggle':
+        return value ? 'On' : 'Off';
+      case 'number':
+        return [value, spec.unit].filter((part) => part != null).join(' ');
+      case 'select':
+        return named(spec.options, 'value', 'label');
+      case 'engine':
+        return named((settings && settings.search_engines) || [], 'keyword', 'name');
+      case 'target':
+        return TARGETS.find((target) => target.value === value.kind).label;
+      case 'list':
+        return value.map ? value.map((record) => record.name).join(', ') || 'Empty' : 'Empty';
+      default:
+        return spec.placeholder || 'Empty';
+    }
+  }
+
+  function matchText(count, titles) {
+    const place = titles.length > 3 ? titles.length + ' sections' : titles.length > 1 ? titles.slice(0, -1).join(', ') + ' and ' + titles[titles.length - 1] : titles[0];
+    return count === 0 ? '0 matches' : count + (count === 1 ? ' match in ' : ' matches in ') + place;
+  }
+
   function command(key, value) {
     return { command: 'settings.set', args: { key, value } };
   }
@@ -370,6 +408,9 @@
     listRemove,
     listSwitch,
     hasWords,
+    changed,
+    defaultText,
+    matchText,
     get,
     field,
     coerce,

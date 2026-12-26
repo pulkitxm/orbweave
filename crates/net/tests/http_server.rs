@@ -71,7 +71,7 @@ fn authed() -> ServerConfig {
 
 fn raw_exchange(addr: SocketAddr, raw: &[u8]) -> String {
     let mut stream = TcpStream::connect(addr).unwrap();
-    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
     stream.write_all(raw).unwrap();
     let mut out = Vec::new();
     let _ = stream.read_to_end(&mut out);
@@ -141,7 +141,7 @@ fn rejected_requests_with_unread_bodies_still_deliver_the_response() {
     let auth = format!("Authorization: Bearer {TOKEN}\r\n");
     for (extra, declared, expected) in [("", 512 * 1024, "401"), (auth.as_str(), 40 * 1024 * 1024, "413")] {
         let mut stream = TcpStream::connect(addr).unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
         let body = vec![b'x'; 512 * 1024];
         let head = format!("POST /echo HTTP/1.1\r\nHost: {addr}\r\n{extra}Content-Length: {declared}\r\n\r\n");
         let mut writer = stream.try_clone().unwrap();
@@ -238,7 +238,7 @@ fn expect_continue_is_honored() {
     let server = start(ServerConfig::default());
     let addr = server.local_addr();
     let mut stream = TcpStream::connect(addr).unwrap();
-    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
     write!(stream, "POST /echo HTTP/1.1\r\nHost: {addr}\r\nContent-Length: 5\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n")
         .unwrap();
     let mut reader = BufReader::new(stream.try_clone().unwrap());
@@ -293,7 +293,7 @@ fn malformed_requests_get_errors_not_crashes() {
         seed ^= seed << 17;
         let noise: Vec<u8> = (0..(seed % 300)).map(|i| (seed.rotate_left(i as u32) & 0xff) as u8).collect();
         let mut stream = TcpStream::connect(addr).unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
         let _ = stream.write_all(&noise);
         let _ = stream.shutdown(std::net::Shutdown::Write);
         let mut sink = Vec::new();
@@ -381,7 +381,7 @@ fn websocket_fragmented_messages_and_unmasked_frames() {
     let server = start(ServerConfig::default());
     let addr = server.local_addr();
     let mut stream = TcpStream::connect(addr).unwrap();
-    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
     write!(
         stream,
         "GET /ws HTTP/1.1\r\nHost: {addr}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"

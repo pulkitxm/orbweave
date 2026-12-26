@@ -16,6 +16,39 @@
   const RECENT = 8;
   const SITES = ['tab', 'favorite', 'history'];
   const SITE_LETTERS = 2;
+  const COMMAND_WORDS = {
+    'app.quit': 'exit close browser',
+    'devtools.console': 'developer javascript errors',
+    'devtools.open': 'developer tools inspect element inspector',
+    'downloads.show': 'files saved',
+    'favorite.add': 'bookmark star essentials',
+    'find.in.page': 'search text words',
+    'folder.create': 'new group bookmarks',
+    'history.show': 'visited recent pages clear delete browsing data',
+    'library.show': 'history downloads bookmarks archive closed tabs',
+    'mute': 'unmute sound audio quiet silence',
+    'peek': 'preview glance',
+    'reading.add': 'read later save bookmark',
+    'settings.show': 'preferences options',
+    'sidebar.toggle': 'hide show tab bar compact',
+    'space.create': 'new workspace profile',
+    'space.create ephemeral switch': 'incognito inprivate window secret',
+    'space.set': 'workspace profile name change',
+    'split.add': 'side by side two tabs view',
+    'tab.duplicate': 'copy clone',
+    'tab.pin': 'bookmark keep save',
+    'tab.reader': 'article reading mode',
+    'tab.reopen': 'undo restore last closed',
+    'tab.save': 'pdf export download',
+    'tab.copy.url': 'address share url',
+    'tasks.show': 'memory cpu slow performance',
+    'today.clear': 'close all tabs archive',
+    'window.fullscreen': 'maximize',
+    'window.quick': 'small mini little',
+    'zoom.in': 'bigger larger text size',
+    'zoom.out': 'smaller text size',
+    'zoom.reset': 'text size normal 100',
+  };
   const tabLists = new WeakMap();
 
   function words(query) {
@@ -115,13 +148,14 @@
       const live = runtime[node.id] || {};
       const title = live.title || node.title || live.url || node.url || 'New tab';
       const url = live.url || node.url || '';
-      const host = root.OrbFormat ? root.OrbFormat.displayUrl(url) : url;
+      const host = root.OrbFormat ? root.OrbFormat.displayUrl(root.OrbFormat.addressOf(url)) : url;
       const item = {
         kind: 'tab',
         id: 'tab:' + node.id,
         title,
         url,
-        subtitle: multi ? host + ' \u00b7 ' + space.name : host,
+        waits: !!url && !host,
+        subtitle: [host, multi ? space.name : ''].filter(Boolean).join(' \u00b7 '),
         favicon: live.favicon || node.favicon || null,
         icon: 'tabs',
         recent: node.last_active_ms || 0,
@@ -140,7 +174,7 @@
 
   function tabItems(state, terms, current) {
     return knownTabs(state)
-      .filter(({ item, text }) => item.args.tab !== current && terms.every((term) => text.includes(term)))
+      .filter(({ item, text }) => item.args.tab !== current && (terms.length || item.waits !== true) && terms.every((term) => text.includes(term)))
       .map(({ item }) => Object.assign({}, item, terms.length ? best(item, terms) || { score: -1 } : { score: item.recent / 1e13, matches: [] }))
       .filter((item) => item.score >= 0);
   }
@@ -152,8 +186,10 @@
       .filter((item) => item.score >= 0 && terms.length);
   }
 
-  function historyItems(hits, terms, mode, tab) {
+  function historyItems(hits, terms, mode, tab, open) {
+    const listed = new Set(open.map((item) => item.url));
     return (hits || [])
+      .filter((hit) => !listed.has(hit.url))
       .map((hit) => Object.assign({ kind: 'history', id: 'history:' + hit.url, title: hit.title || hit.url, url: hit.url, subtitle: hit.url, icon: 'reset' }, openItem(hit.url, mode, tab)))
       .map((item, index) => Object.assign(item, best(item, terms) || { score: 0, matches: [] }, { order: index }));
   }
@@ -178,35 +214,39 @@
       .filter((item) => item.score >= 0 && (terms.length || mode === 'move'));
   }
 
+  function withWords(item, words, terms) {
+    const title = match(item.title, terms);
+    if (title) return Object.assign(item, { score: title.score + 5, matches: title.matches });
+    const known = match(item.title + ' ' + item.subtitle + ' ' + words, terms);
+    return Object.assign(item, { score: known ? 0 : -1, matches: [] });
+  }
+
   function commandItems(commands, terms) {
     if (!terms.length) return [];
     return (commands || [])
       .filter((c) => c && typeof c.id === 'string' && typeof c.title === 'string')
       .map((c) => ({
-        kind: 'command',
-        id: 'command:' + c.id + ':' + JSON.stringify(c.args || {}),
-        title: c.title,
-        subtitle: c.summary || '',
-        icon: 'palette',
-        shortcut: c.shortcut || null,
-        command: c.id,
-        args: c.args || {},
+        item: {
+          kind: 'command',
+          id: 'command:' + c.id + ':' + JSON.stringify(c.args || {}),
+          title: c.title,
+          subtitle: c.summary && c.summary !== c.title ? c.summary : '',
+          icon: 'palette',
+          shortcut: c.shortcut || null,
+          command: c.id,
+          args: c.args || {},
+        },
+        words: COMMAND_WORDS[[c.id].concat(Object.keys(c.args || {}).sort()).join(' ')] || '',
       }))
-      .map((item) => {
-        const title = match(item.title, terms);
-        const id = match(item.command, terms);
-        if (title) return Object.assign(item, { score: title.score + 5, matches: title.matches });
-        if (id) return Object.assign(item, { score: id.score, matches: [] });
-        return Object.assign(item, { score: -1 });
-      })
+      .map(({ item, words }) => withWords(item, words, terms))
       .filter((item) => item.score >= 0);
   }
 
   function settingItems(terms) {
     if (!terms.length) return [];
     return (root.OrbSettingsFields || [])
-      .flatMap((section) => section.fields.map((field) => ({ kind: 'setting', id: 'setting:' + field.key, title: field.label, subtitle: section.title, key: field.key, icon: 'gear', command: 'settings.show', args: { setting: field.key } })))
-      .map((item) => Object.assign(item, best(item, terms) || match(item.key, terms) || { score: -1 }, match(item.title, terms) ? {} : { matches: [] }))
+      .flatMap((section) => section.fields.map((field) => ({ field, item: { kind: 'setting', id: 'setting:' + field.key, title: field.label, subtitle: section.title, key: field.key, icon: 'gear', command: 'settings.show', args: { setting: field.key } } })))
+      .map(({ item, field }) => withWords(item, field.key + ' ' + (field.words || ''), terms))
       .filter((item) => item.score >= 0);
   }
 
@@ -259,10 +299,11 @@
     } else if (!terms.length) {
       items = tabItems(state, terms, tab).sort((a, b) => b.recent - a.recent).slice(0, RECENT);
     } else {
+      const open = tabItems(state, terms, tab);
       items = goItems(state, query, mode, tab)
-        .concat(tabItems(state, terms, tab))
+        .concat(open)
         .concat(favoriteItems(state, terms, mode, tab))
-        .concat(historyItems(input.history, terms, mode, tab))
+        .concat(historyItems(input.history, terms, mode, tab, open))
         .concat(spaceItems(state, terms, mode, tab))
         .concat(commandItems(input.commands, terms))
         .concat(settingItems(terms));

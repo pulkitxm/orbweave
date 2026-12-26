@@ -7,11 +7,16 @@ mod video;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::ffi::c_int;
 use std::fs::File;
-use std::io::BufWriter;
+use std::io::{BufWriter, Read};
 use std::mem::ManuallyDrop;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::rc::Rc;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use super::capture::snapshot_texture;
@@ -22,10 +27,17 @@ use crate::gif::Gif;
 use crate::overlay_layout::{Bitmap, even, fit_width};
 use crate::slices::env::{Overlay, RecorderOptions, RecordingSummary, VideoFormat};
 use crate::types::{Reply, WebViewId};
-use video::Encoder;
+use video::{Codec, Encoder};
 
 const FRAME_TIMEOUT: Duration = Duration::from_secs(10);
-const RESOLVE_TIMEOUT: Duration = Duration::from_secs(60);
+const SEARCH_LIMIT: Duration = Duration::from_secs(10);
+const KILL_GRACE: Duration = Duration::from_secs(2);
+const SEARCH_FLAG: &str = "--find-video-encoder";
+const WEBM_ONLY: &str = "webm";
+const ANY_CODEC: &str = "any";
+const FOUND_WORD: &str = "found";
+const MISSING_WORD: &str = "missing";
+const NO_ANSWER: &str = "GStreamer did not answer, so one of its plugins may be broken; try again, or record with format gif";
 const FINISH_TIMEOUT: Duration = Duration::from_secs(120);
 const POSTER_QUALITY: f64 = 0.8;
 const UNKNOWN_VIEW: &str = "unknown web view";
@@ -93,7 +105,10 @@ impl Recorder {
     }
 }
 
+static FOUND: Mutex<Vec<(VideoFormat, usize)>> = Mutex::new(Vec::new());
+
 thread_local! {
+    static ASKING: RefCell<Vec<(VideoFormat, Pending<VideoFormat>)>> = const { RefCell::new(Vec::new()) };
     static RECORDERS: RefCell<HashMap<u32, Recorder>> = RefCell::new(HashMap::new());
     static NEXT: Cell<u32> = const { Cell::new(0) };
 }
@@ -122,7 +137,8 @@ impl Studio {
             let file = File::create(&options.path).map_err(|error| format!("cannot create {}: {error}", options.path.display()))?;
             Sink::Gif(Gif::new(BufWriter::new(file), side(width)?, side(height)?).map_err(|error| error.to_string())?)
         } else {
-            let codec = video::codec(options.format)?.ok_or("no encoder is installed for this video format")?;
+            let codec = known_codec(options.format).ok_or("no encoder is installed for this video format")?;
+            video::start_gstreamer(video::PluginScan::InThisProcess)?;
             Sink::Video(Encoder::open(codec, width, height, options.fps, &options.path)?)
         };
         let mut canvas = Bitmap::default();
@@ -263,6 +279,103 @@ fn finish(id: u32, poster: Option<PathBuf>, reply: Reply<RecordingSummary>) {
     }
 }
 
+fn known_codec(format: VideoFormat) -> Option<&'static Codec> {
+    let found = FOUND.lock().unwrap_or_else(PoisonError::into_inner);
+    found.iter().filter_map(|(_, index)| video::codec(*index)).find(|codec| codec.format == format)
+}
+
+fn known_format(wanted: VideoFormat) -> Option<VideoFormat> {
+    if wanted == VideoFormat::Gif || known_codec(wanted).is_some() {
+        return Some(wanted);
+    }
+    let found = FOUND.lock().unwrap_or_else(PoisonError::into_inner);
+    found.iter().find(|(asked, _)| *asked == wanted).and_then(|(_, index)| video::codec(*index)).map(|codec| codec.format)
+}
+
+fn search(wanted: VideoFormat, pending: Pending<VideoFormat>) {
+    let running = ASKING.with_borrow_mut(|asking| {
+        asking.push((wanted, pending));
+        asking.iter().filter(|(format, _)| *format == wanted).count() > 1
+    });
+    if running {
+        return;
+    }
+    let helper = Command::new("/proc/self/exe")
+        .arg0("orbweave")
+        .args([SEARCH_FLAG, if wanted == VideoFormat::Webm { WEBM_ONLY } else { ANY_CODEC }])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .process_group(0)
+        .spawn();
+    let mut helper = match helper {
+        Ok(helper) => helper,
+        Err(error) => return answer_search(wanted, &Err(format!("the search for a video encoder could not start: {error}"))),
+    };
+    let output = helper.stdout.take();
+    let group = -i32::try_from(helper.id()).unwrap_or(i32::MAX);
+    let limit = Rc::new(Cell::new(None));
+    let expiring = Rc::clone(&limit);
+    limit.set(Some(after(SEARCH_LIMIT, move || {
+        expiring.take();
+        unsafe { ffi::kill(group, ffi::SIGNAL_KILL) };
+    })));
+    let answer = on_main(move |answer: Result<VideoFormat, String>| {
+        if let Some(limit) = limit.take() {
+            limit.cancel();
+        }
+        unsafe { ffi::kill(group, ffi::SIGNAL_KILL) };
+        std::thread::spawn(move || helper.wait());
+        answer_search(wanted, &answer);
+    });
+    std::thread::spawn(move || {
+        let mut text = String::new();
+        let read = output.map(|mut output| output.read_to_string(&mut text));
+        answer(if matches!(read, Some(Ok(_))) { read_search(wanted, &text) } else { Err(NO_ANSWER.to_string()) });
+    });
+}
+
+fn read_search(wanted: VideoFormat, text: &str) -> Result<VideoFormat, String> {
+    let line = text.lines().last().ok_or(NO_ANSWER)?;
+    let (word, rest) = line.split_once(' ').ok_or(NO_ANSWER)?;
+    match word {
+        FOUND_WORD => {
+            let index = rest.parse().map_err(|_| NO_ANSWER)?;
+            let codec = video::codec(index).ok_or(NO_ANSWER)?;
+            FOUND.lock().unwrap_or_else(PoisonError::into_inner).push((wanted, index));
+            Ok(codec.format)
+        }
+        MISSING_WORD => Err(rest.to_string()),
+        _ => Err(NO_ANSWER.to_string()),
+    }
+}
+
+fn answer_search(wanted: VideoFormat, answer: &Result<VideoFormat, String>) {
+    let asked = ASKING.with_borrow_mut(|asking| asking.extract_if(.., |(format, _)| *format == wanted).collect::<Vec<_>>());
+    for (_, pending) in asked {
+        pending.settle(answer.clone());
+    }
+}
+
+unsafe extern "C" fn end_own_group(_signal: c_int) {
+    unsafe { ffi::kill(0, ffi::SIGNAL_KILL) };
+}
+
+pub(crate) fn find_encoder_when_asked(args: &[String]) -> bool {
+    let [flag, wanted] = args else { return false };
+    if flag != SEARCH_FLAG {
+        return false;
+    }
+    unsafe {
+        ffi::signal(ffi::SIGNAL_TERMINATE, end_own_group);
+        ffi::prctl(ffi::PR_SET_PDEATHSIG, ffi::SIGNAL_TERMINATE);
+    }
+    match video::find_encoder(wanted == WEBM_ONLY) {
+        Ok(index) => println!("{FOUND_WORD} {index}"),
+        Err(error) => println!("{MISSING_WORD} {}", error.replace('\n', " ")),
+    }
+    true
+}
+
 fn scaled_jpeg(page: Texture, max_width: u32, quality: f64) -> Result<Vec<u8>, String> {
     ffi::canvas::load()?;
     let mut full = Bitmap::default();
@@ -294,9 +407,10 @@ impl super::App {
     }
 
     pub fn env_video_format(&mut self, wanted: VideoFormat, reply: Reply<VideoFormat>) {
-        let pending = Pending::new(reply, RESOLVE_TIMEOUT);
-        let answer = on_main(move |result| pending.settle(result));
-        std::thread::spawn(move || answer(video::resolve(wanted)));
+        match known_format(wanted) {
+            Some(format) => schedule(move |app| reply(app, Ok(format))),
+            None => search(wanted, Pending::new(reply, SEARCH_LIMIT + KILL_GRACE)),
+        }
     }
 
     pub fn env_record_start(&mut self, options: RecorderOptions) -> Result<u32, String> {

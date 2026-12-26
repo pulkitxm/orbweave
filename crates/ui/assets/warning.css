@@ -26,3 +26,14 @@
   color: var(--text-secondary);
   font-weight: 400;
 }
+
+[data-fault] {
+  display: none;
+}
+
+:root[data-faults~='expired'] [data-fault='expired'],
+:root[data-faults~='name'] [data-fault='name'],
+:root[data-faults~='trust'] [data-fault='trust'],
+:root[data-faults~='clock'] [data-fault='clock'] {
+  display: block;
+}

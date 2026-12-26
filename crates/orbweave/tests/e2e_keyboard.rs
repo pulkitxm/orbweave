@@ -1,0 +1,518 @@
+#![cfg(target_os = "linux")]
+
+mod screen;
+mod secure;
+mod support;
+
+use std::io::{BufRead, BufReader, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use orbweave_net::http::{Exchange, Request, Response, Router, Server, ServerConfig};
+use screen::{CONTROL, Node, SHIFT, Screen, on_page};
+use secure::SelfSigned;
+use serde_json::json;
+
+const ESCAPE: u32 = 9;
+const RETURN: u32 = 36;
+const ADDRESS: u32 = 46;
+const DOWNLOADS: u32 = 44;
+const FIND: u32 = 41;
+const ALL: u32 = 38;
+const SIDEBAR: u32 = 26;
+const TAB: u32 = 23;
+const SPACE: u32 = 65;
+const EQUAL: u32 = 21;
+const COPY: u32 = 54;
+const HISTORY: u32 = 43;
+const QUIET: Duration = Duration::from_millis(400);
+
+const FIELD: &str = "<textarea autofocus style=\"position:fixed;inset:0;width:100%;height:100%\" oninput=\"document.title = 'has ' + this.value\"></textarea>";
+const DIALOG: &str = "<script>setTimeout(() => alert('hello'), 200)</script>";
+const ASKS: &str = "<textarea autofocus style=\"position:fixed;inset:0;width:100%;height:100%\" oninput=\"document.title = 'has ' + this.value; if (this.value === 'a') document.title = 'said ' + confirm('sure?')\"></textarea>";
+const PLACE: &str = "<script>navigator.geolocation.getCurrentPosition(() => {}, () => {})</script>";
+const TAKEN: &str = "<script>addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.preventDefault(); document.title = 'page used it'; } })</script>";
+const FULL: &str = "<script>addEventListener('fullscreenchange', () => { document.title = document.fullscreenElement ? 'entered' : 'left'; }); addEventListener('click', () => document.documentElement.requestFullscreen())</script>";
+const SLOW: &str = "<img src=\"/never\" alt=\"\">";
+const STOPPED: &str = "document.images[0].complete";
+
+struct Pages(Server);
+
+impl Pages {
+    fn start() -> Pages {
+        let router = Router::new()
+            .get("/{name}", |req: Request, ex: &mut Exchange<'_>| {
+                let name = req.param("name").unwrap_or_default().to_owned();
+                if name == "never" {
+                    std::thread::sleep(Duration::from_secs(40));
+                }
+                let body = match name.as_str() {
+                    "field" | "other" => FIELD.to_owned(),
+                    "dialog" => DIALOG.to_owned(),
+                    "asks" => ASKS.to_owned(),
+                    "place" => PLACE.to_owned(),
+                    "taken" => TAKEN.to_owned(),
+                    "full" => FULL.to_owned(),
+                    "slow" => SLOW.to_owned(),
+                    "slow-taken" => format!("{TAKEN}{SLOW}"),
+                    _ => String::new(),
+                };
+                let html = format!("<!doctype html><meta charset=\"utf-8\"><title>{name}</title><body style=\"height:95vh\">{body}</body>");
+                ex.respond(Response::new(200).header("Content-Type", "text/html; charset=utf-8").body(html.into_bytes()))
+            })
+            .get("/files/report.txt", |_req: Request, ex: &mut Exchange<'_>| {
+                let response = Response::new(200).header("Content-Type", "application/octet-stream");
+                ex.respond(response.header("Content-Disposition", "attachment; filename=\"report.txt\"").body(b"synthetic\n".to_vec()))
+            });
+        Pages(Server::bind("127.0.0.1:0", ServerConfig::default(), router).expect("the fixture server starts"))
+    }
+
+    fn url(&self, name: &str) -> String {
+        format!("http://{}/{name}", self.0.local_addr())
+    }
+}
+
+fn to_address(screen: &Screen) -> Node {
+    let field = screen.see("entry", "Address");
+    let (x, y) = screen.middle(&field);
+    screen.click(x, y);
+    let field = screen.wait("the keyboard in the address field", || screen.focused().filter(|node| node.at("entry", "Address")));
+    screen.key(&[CONTROL], ALL);
+    field
+}
+
+fn to_command_bar(screen: &Screen) {
+    screen.key(&[CONTROL], ADDRESS);
+    screen.wait("the keyboard in the command bar", || screen.focused().filter(|node| node.role == "list item" || node.role == "combo box"));
+}
+
+fn meanwhile(screen: &Screen, pages: &Pages, mut then: impl FnMut(&str)) {
+    let agent = |id: &str, args| screen.agent(id, args);
+    let opened = agent("tab.open", json!({ "url": pages.url("plain") })).expect("an agent opens a tab");
+    let own = opened["tab"].as_str().expect("a tab id").to_owned();
+    then("an agent opened a tab");
+    agent("sidebar.focus", json!({})).expect("the sidebar");
+    then("an agent asked for the sidebar");
+    let refused = agent("palette.open", json!({})).expect_err("the command bar belongs to the person");
+    assert_eq!(refused["error"]["code"], "denied_by_policy", "{refused}");
+    then("an agent asked for the command bar");
+    agent("downloads.show", json!({})).expect("the downloads");
+    then("an agent showed the downloads");
+    agent("peek", json!({ "url": pages.url("field") })).expect("a peek");
+    then("an agent opened a peek");
+    let _ = agent("ask.human", json!({ "question": "Which one?", "timeout": 300 }));
+    then("an agent asked a question");
+    let _ = agent("navigate", json!({ "tab": own, "url": pages.url("files/report.txt") }));
+    then("an agent downloaded a file");
+    for page in ["dialog", "place", "field"] {
+        screen.person("tab.open", json!({ "url": pages.url(page), "background": true }));
+        then(&format!("a page in the background was opened: {page}"));
+    }
+    agent("tab.close", json!({ "tab": own })).expect("close its tab");
+    then("an agent closed its tab");
+}
+
+#[test]
+fn nothing_in_the_background_takes_the_keyboard_from_a_page() {
+    let pages = Pages::start();
+    let Some(screen) = Screen::open() else { return };
+    let tab = screen.open_tab(&pages.url("field"));
+    screen.click(800, 400);
+    let mut typed = String::new();
+    let mut type_on = |event: &str| {
+        std::thread::sleep(QUIET);
+        screen.write("ab");
+        typed.push_str("ab");
+        screen.wait(&format!("the page to hold the text after: {event}"), || {
+            (screen.listed(&tab)["title"] == format!("has {typed}")).then_some(())
+        });
+    };
+    type_on("nothing happened");
+    meanwhile(&screen, &pages, type_on);
+}
+
+#[test]
+fn nothing_in_the_background_takes_the_keyboard_from_the_address_field() {
+    let pages = Pages::start();
+    let Some(screen) = Screen::open() else { return };
+    screen.open_tab(&pages.url("field"));
+    let field = to_address(&screen);
+    let mut typed = String::new();
+    let mut type_on = |event: &str| {
+        std::thread::sleep(QUIET);
+        screen.write("ab");
+        typed.push_str("ab");
+        screen.wait(&format!("the address field to hold the text after: {event}"), || (screen.text(&field) == typed).then_some(()));
+    };
+    type_on("nothing happened");
+    meanwhile(&screen, &pages, type_on);
+}
+
+#[test]
+fn a_click_selects_the_address_until_the_field_has_the_keyboard() {
+    let pages = Pages::start();
+    let Some(screen) = Screen::open() else { return };
+    let address = pages.url("field");
+    screen.open_tab(&address);
+    let field = screen.see("entry", "Address");
+    let (x, y) = screen.middle(&field);
+    let to_page = || {
+        screen.click(800, 400);
+        screen.wait("the keyboard on the page", || on_page(&screen.tree()).then_some(()));
+    };
+    let to_field = || screen.wait("the keyboard in the field", || screen.focused().filter(|node| node.at("entry", "Address")));
+    let holds = |what: &str, fits: &dyn Fn(&str) -> bool| screen.wait(what, || Some(screen.text(&field)).filter(|text| fits(text)));
+    for round in ["first", "second"] {
+        to_page();
+        screen.click(x, y);
+        to_field();
+        std::thread::sleep(QUIET);
+        screen.write("ab");
+        holds(&format!("the {round} click to select the whole address"), &|text| text == "ab");
+        screen.key(&[], ESCAPE);
+        holds("the address again", &|text| text == address);
+    }
+    screen.click(x, y);
+    std::thread::sleep(QUIET);
+    screen.write("w");
+    let edited = holds("a click in the field to place the caret", &|text| text.len() == address.len() + 1);
+    assert_eq!(edited.replacen('w', "", 1), address);
+    screen.key(&[], ESCAPE);
+    holds("the address again", &|text| text == address);
+    to_page();
+    screen.drag((x, x - 40), y);
+    to_field();
+    std::thread::sleep(QUIET);
+    screen.write("w");
+    let part = holds("a drag to select a part of the address", &|text| text.contains('w'));
+    assert!(part.len() > 1 && part.len() < address.len(), "{part}");
+}
+
+#[test]
+fn what_closes_gives_the_keyboard_back_to_the_page_that_had_it() {
+    let pages = Pages::start();
+    let Some(screen) = Screen::open() else { return };
+    let first = screen.open_tab(&pages.url("field"));
+    let second = screen.open_tab(&pages.url("other"));
+    screen.person("split.create", json!({ "tabs": [first, second] }));
+    std::thread::sleep(QUIET);
+    for (tab, x) in [(&first, 500), (&second, 1100)] {
+        screen.click(x, 400);
+        let mut typed = String::new();
+        let mut type_on = || {
+            std::thread::sleep(QUIET);
+            screen.write("ab");
+            typed.push_str("ab");
+            screen.titled(tab, &format!("has {typed}"));
+        };
+        type_on();
+        for (held, key, role, name) in
+            [(&[CONTROL][..], DOWNLOADS, "push button", "Show history"), (&[CONTROL], FIND, "entry", "Find in page")]
+        {
+            screen.lands(held, key, role, name);
+            screen.key(&[], ESCAPE);
+            type_on();
+        }
+        to_command_bar(&screen);
+        screen.key(&[], ESCAPE);
+        screen.key(&[], ESCAPE);
+        type_on();
+        screen.lands(&[CONTROL], FIND, "entry", "Find in page");
+        screen.write("ab");
+        std::thread::sleep(QUIET);
+        screen.key(&[], RETURN);
+        screen.key(&[], ESCAPE);
+        screen.key(&[], ESCAPE);
+        type_on();
+        screen.key(&[CONTROL, SHIFT], SIDEBAR);
+        screen.wait("the sidebar to take the keyboard", || screen.focused());
+        screen.key(&[], ESCAPE);
+        type_on();
+    }
+}
+
+#[test]
+fn a_dialog_of_the_page_in_use_takes_the_keyboard_and_returns_it() {
+    let pages = Pages::start();
+    let Some(screen) = Screen::open() else { return };
+    for (key, said) in [(RETURN, "said true"), (ESCAPE, "said false")] {
+        let tab = screen.open_tab(&pages.url("asks"));
+        screen.click(800, 400);
+        screen.write("a");
+        screen.wait("the dialog to take the keyboard", || screen.focused().filter(|node| node.role == "push button"));
+        screen.key(&[], key);
+        screen.titled(&tab, said);
+        std::thread::sleep(QUIET);
+        screen.write("b");
+        screen.titled(&tab, "has ab");
+    }
+}
+
+#[test]
+fn a_copied_link_is_told_and_the_history_opens_ready_to_search() {
+    let pages = Pages::start();
+    let Some(screen) = Screen::open() else { return };
+    screen.open_tab(&pages.url("field"));
+    screen.click(800, 400);
+    screen.key(&[CONTROL, SHIFT], COPY);
+    screen.wait("the notice about the link", || screen.tree().iter().any(|node| screen.text(node).contains("Link copied")).then_some(()));
+    screen.lands(&[CONTROL], HISTORY, "entry", "Search history");
+}
+
+#[test]
+fn an_address_typed_after_a_split_opens_in_the_new_pane() {
+    let pages = Pages::start();
+    let Some(screen) = Screen::open() else { return };
+    let first = screen.open_tab(&pages.url("field"));
+    screen.click(800, 400);
+    screen.key(&[CONTROL, SHIFT], EQUAL);
+    std::thread::sleep(QUIET);
+    to_command_bar(&screen);
+    screen.write(&pages.url("other"));
+    screen.key(&[], RETURN);
+    std::thread::sleep(QUIET);
+    assert_eq!(screen.listed(&first)["url"], pages.url("field"));
+    let tabs = screen.person("tabs.list", json!({ "scope": "all" }));
+    let opened = tabs["tabs"].as_array().into_iter().flatten().filter(|tab| tab["url"] == pages.url("other")).count();
+    assert_eq!(opened, 1, "{tabs}");
+}
+
+#[test]
+fn a_peek_a_person_opens_takes_the_keyboard_and_returns_it() {
+    let pages = Pages::start();
+    let Some(screen) = Screen::open() else { return };
+    let tab = screen.open_tab(&pages.url("field"));
+    screen.click(800, 400);
+    screen.write("a");
+    screen.titled(&tab, "has a");
+    let peek = screen.person("peek", json!({ "url": pages.url("other") }))["tab"].as_str().expect("a tab id").to_owned();
+    screen.wait("the keyboard on the peek", || screen.focused().filter(|node| node.name.starts_with("Peek, ")));
+    screen.click(700, 400);
+    screen.write("b");
+    screen.titled(&peek, "has b");
+    screen.key(&[], ESCAPE);
+    std::thread::sleep(QUIET);
+    screen.write("c");
+    screen.titled(&tab, "has ac");
+}
+
+#[test]
+fn escape_reaches_the_page_before_it_stops_the_load() {
+    let pages = Pages::start();
+    let Some(screen) = Screen::open() else { return };
+    let open = |name: &str| {
+        let opened = screen.person("tab.open", json!({ "url": pages.url(name), "background": false, "waitUntil": "none" }));
+        let tab = opened["tab"].as_str().expect("a tab id").to_owned();
+        screen.titled(&tab, name);
+        screen.click(800, 400);
+        std::thread::sleep(QUIET);
+        assert_eq!(screen.evaluate(&tab, STOPPED), false);
+        screen.key(&[], ESCAPE);
+        tab
+    };
+    let used = open("slow-taken");
+    screen.titled(&used, "page used it");
+    std::thread::sleep(QUIET);
+    assert_eq!(screen.evaluate(&used, STOPPED), false, "the page used Escape, and the load stopped");
+    let unused = open("slow");
+    screen.wait("Escape to stop the load", || (screen.evaluate(&unused, STOPPED) == true).then_some(()));
+}
+
+#[test]
+fn escape_reaches_the_page_before_it_closes_the_peek() {
+    let pages = Pages::start();
+    let Some(screen) = Screen::open() else { return };
+    screen.open_tab(&pages.url("plain"));
+    let peek = |name: &str| {
+        let tab = screen.person("peek", json!({ "url": pages.url(name) }))["tab"].as_str().expect("a tab id").to_owned();
+        screen.titled(&tab, name);
+        std::thread::sleep(QUIET);
+        screen.click(700, 400);
+        std::thread::sleep(QUIET);
+        screen.key(&[], ESCAPE);
+        tab
+    };
+    let used = peek("taken");
+    screen.titled(&used, "page used it");
+    std::thread::sleep(QUIET);
+    assert!(!screen.listed(&used).is_null(), "the page used Escape, and the peek closed");
+    screen.person("peek.close", json!({}));
+    let unused = peek("plain");
+    screen.wait("Escape to close the peek", || screen.listed(&unused).is_null().then_some(()));
+}
+
+#[test]
+fn escape_that_leaves_full_screen_does_nothing_else() {
+    let pages = Pages::start();
+    let Some(screen) = Screen::open() else { return };
+    screen.open_tab(&pages.url("plain"));
+    let peek = screen.person("peek", json!({ "url": pages.url("full") }))["tab"].as_str().expect("a tab id").to_owned();
+    screen.titled(&peek, "full");
+    screen.wait("the keyboard on the peek", || screen.focused().filter(|node| node.name.starts_with("Peek, ")));
+    screen.click(700, 400);
+    screen.titled(&peek, "entered");
+    screen.key(&[], ESCAPE);
+    screen.titled(&peek, "left");
+    std::thread::sleep(QUIET);
+    assert!(!screen.listed(&peek).is_null(), "one Escape left full screen and closed the peek");
+}
+
+struct Outside {
+    port: u16,
+    asked: Arc<Mutex<Vec<String>>>,
+}
+
+impl Outside {
+    fn start() -> Outside {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a proxy for the test");
+        let port = listener.local_addr().expect("its address").port();
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&asked);
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let log = Arc::clone(&log);
+                std::thread::spawn(move || Outside::answer(stream, &log));
+            }
+        });
+        Outside { port, asked }
+    }
+
+    fn answer(mut stream: TcpStream, log: &Mutex<Vec<String>>) {
+        let mut lines = BufReader::new(&stream).lines().map_while(Result::ok).take_while(|line| !line.is_empty());
+        let request = lines.next().unwrap_or_default();
+        lines.for_each(drop);
+        let body = "<!doctype html><title>outside</title>";
+        let answer = if request.starts_with("GET ") {
+            format!("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+        } else {
+            "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_owned()
+        };
+        log.lock().expect("the log").push(request);
+        let _ = stream.write_all(answer.as_bytes());
+    }
+
+    fn asked(&self, host: &str) -> Vec<String> {
+        self.asked.lock().expect("the log").iter().filter(|request| request.contains(host)).cloned().collect()
+    }
+}
+
+fn list_a_dangerous_site(data: &Path) {
+    let filters = data.join("filters");
+    std::fs::create_dir_all(&filters).expect("a folder for the lists");
+    for (name, list) in [
+        ("phishing", "danger.test\n"),
+        ("urlhaus-malware", "||harm.test^\n"),
+        ("easylist", "/ad.js\n"),
+        ("easyprivacy", "||tracker.invalid^\n"),
+    ] {
+        std::fs::write(filters.join(format!("{name}.txt")), list).expect("a list");
+    }
+}
+
+#[test]
+fn the_warning_about_a_dangerous_site_is_safe_with_the_keyboard_alone() {
+    let outside = Outside::start();
+    let plan = json!({ "proxy": format!("http://127.0.0.1:{}", outside.port) }).to_string();
+    let Some(screen) = Screen::open_with(&[("ORBWEAVE_TEST_NETWORK", &plan)], list_a_dangerous_site) else { return };
+    screen.wait("the list of dangerous sites", || {
+        let status = screen.person("shields.status", json!({}));
+        status["lists"].as_array()?.iter().find(|list| list["name"] == "phishing" && list["rules"] == 1).map(|_| ())
+    });
+    let start = "http://safe.test/";
+    let tab = screen.open_tab(start);
+    let safe = ("push button", "Go back");
+    let open = ("push button", "Open anyway");
+    let ringed = || {
+        let ring = screen.evaluate(
+            &tab,
+            "(({ outlineStyle, outlineWidth }) => outlineStyle + ' ' + outlineWidth)(getComputedStyle(document.activeElement))",
+        );
+        assert_eq!(ring, "solid 2px", "the button with the keyboard has no visible ring");
+    };
+    let leaves = |key: u32| {
+        screen.key(&[], key);
+        screen.wait("the page before", || (screen.listed(&tab)["url"] == start).then_some(()));
+        screen.wait("the keyboard on the page", || on_page(&screen.tree()).then_some(()));
+    };
+    let warned = || {
+        to_command_bar(&screen);
+        screen.write("http://danger.test/");
+        screen.key(&[], RETURN);
+        screen.wait("the keyboard on the safe choice", || screen.focused().filter(|node| node.at(safe.0, safe.1)));
+        ringed();
+    };
+    for key in [RETURN, SPACE, ESCAPE] {
+        warned();
+        leaves(key);
+    }
+    warned();
+    screen.lands(&[], TAB, open.0, open.1);
+    ringed();
+    screen.key(&[], RETURN);
+    std::thread::sleep(QUIET);
+    assert!(screen.focused().is_some_and(|node| node.at(open.0, open.1)), "Enter left the warning");
+    leaves(ESCAPE);
+    warned();
+    screen.lands(&[], TAB, open.0, open.1);
+    screen.lands(&[SHIFT], TAB, safe.0, safe.1);
+    screen.lands(&[], TAB, open.0, open.1);
+    assert_eq!(outside.asked("danger.test"), Vec::<String>::new(), "the site was asked for before a person chose it");
+    screen.key(&[], SPACE);
+    screen.wait("the site to open", || (!outside.asked("danger.test").is_empty()).then_some(()));
+}
+
+#[test]
+fn a_page_that_crashes_is_not_announced_as_loaded() {
+    let Some(screen) = Screen::open() else { return };
+    let pages = Pages::start();
+    let before = screen.page_processes();
+    let tab = screen.open_tab(&pages.url("calm"));
+    screen.titled(&tab, "calm");
+    screen.lands(&[CONTROL, SHIFT], 26, "tree item", "calm");
+    for page in screen.page_processes().difference(&before) {
+        support::kill(*page);
+    }
+    screen.hear(&format!("{} did not open", pages.0.local_addr()));
+}
+
+#[test]
+fn a_site_with_a_bad_certificate_cannot_be_reached_with_the_keyboard() {
+    let pages = Pages::start();
+    let secure = SelfSigned::start();
+    let Some(screen) = Screen::open() else { return };
+    let start = pages.url("field");
+    let address = secure.url();
+    let tab = screen.open_tab(&start);
+    to_command_bar(&screen);
+    screen.write(&address);
+    screen.key(&[], RETURN);
+    let back = ("push button", "Go back");
+    let retry = ("push button", "Try again");
+    let site = address.trim_start_matches("https://").trim_end_matches("/page");
+    let explained = || {
+        screen.titled(&tab, site);
+        screen.wait("the keyboard on the safe choice", || screen.focused().filter(|node| node.at(back.0, back.1)));
+    };
+    explained();
+    screen.see("heading", "This page did not open");
+    screen.hear(&address);
+    for key in [RETURN, SPACE, ESCAPE] {
+        screen.key(&[], key);
+        screen.wait("the page before", || (screen.listed(&tab)["url"] == start).then_some(()));
+        screen.wait("the keyboard on the page", || on_page(&screen.tree()).then_some(()));
+        let error = screen.refused("navigate", json!({ "tab": tab, "url": address })).to_string();
+        assert!(error.contains("certificate"), "{error}");
+        explained();
+    }
+    screen.lands(&[], TAB, retry.0, retry.1);
+    screen.key(&[], RETURN);
+    std::thread::sleep(QUIET);
+    explained();
+    assert_eq!(screen.listed(&tab)["url"], address, "a new try left the address");
+    to_address(&screen);
+    screen.refused("navigate", json!({ "tab": tab, "url": address }));
+    screen.hear(&format!("{site} did not open"));
+    assert!(!secure.asked(), "the site was asked for its page");
+}

@@ -12,24 +12,25 @@ use super::ffi::{
     FALSE, GError, Ptr, borrowed, bytes_vec, cstring, g_bytes_new, g_bytes_unref, g_main_loop_quit, g_object_unref,
     gdk_display_get_default, gdk_display_get_default_seat, gdk_seat_get_pointer, gdk_surface_get_device_position, gdk_toplevel_begin_move,
     gtk_native_get_surface, gtk_widget_get_native, gtk_widget_get_parent, gtk_widget_grab_focus, gtk_widget_insert_before,
-    gtk_widget_queue_allocate, gtk_widget_remove_controller, gtk_widget_set_visible, gtk_window_fullscreen, gtk_window_present,
-    gtk_window_set_title, gtk_window_unfullscreen, jsc_value_to_string, owned, take_error, webkit_back_forward_list_get_current_item,
-    webkit_network_session_get_cookie_manager, webkit_network_session_get_website_data_manager, webkit_network_session_new,
-    webkit_network_session_new_ephemeral, webkit_web_view_call_async_javascript_function,
-    webkit_web_view_call_async_javascript_function_finish, webkit_web_view_can_go_back, webkit_web_view_can_go_forward,
-    webkit_web_view_evaluate_javascript, webkit_web_view_execute_editing_command, webkit_web_view_get_back_forward_list,
-    webkit_web_view_get_session_state, webkit_web_view_get_title, webkit_web_view_get_uri, webkit_web_view_go_back,
-    webkit_web_view_go_forward, webkit_web_view_go_to_back_forward_list_item, webkit_web_view_reload,
+    gtk_widget_queue_allocate, gtk_widget_remove_controller, gtk_widget_set_visible, gtk_window_fullscreen, gtk_window_get_focus,
+    gtk_window_present, gtk_window_set_title, gtk_window_unfullscreen, jsc_value_to_string, owned, take_error,
+    webkit_back_forward_list_get_current_item, webkit_cookie_manager_set_persistent_storage, webkit_network_session_get_cookie_manager,
+    webkit_network_session_get_website_data_manager, webkit_network_session_new, webkit_network_session_new_ephemeral,
+    webkit_web_view_call_async_javascript_function, webkit_web_view_call_async_javascript_function_finish, webkit_web_view_can_go_back,
+    webkit_web_view_can_go_forward, webkit_web_view_evaluate_javascript, webkit_web_view_execute_editing_command,
+    webkit_web_view_get_back_forward_list, webkit_web_view_get_session_state, webkit_web_view_get_title, webkit_web_view_get_uri,
+    webkit_web_view_go_back, webkit_web_view_go_forward, webkit_web_view_go_to_back_forward_list_item, webkit_web_view_reload,
     webkit_web_view_restore_session_state, webkit_web_view_session_state_new, webkit_web_view_session_state_serialize,
     webkit_web_view_session_state_unref, webkit_web_view_set_is_muted, webkit_web_view_set_zoom_level, webkit_web_view_stop_loading,
 };
 use super::input;
 use super::layout;
 use super::menu::{self, Choice};
+use super::navigation::current_url;
 use super::private::private_dir;
 use super::registry;
 use super::runtime;
-use super::webview::{self, Build, WebViewEntry, load_address, world_name, world_ptr};
+use super::webview::{self, Build, WebViewEntry, load_address, open_address, world_name, world_ptr};
 use super::window::{self, HostMode, HostParts, WindowParts};
 use crate::script::{chrome_receive, eval_body};
 use crate::types::{
@@ -40,6 +41,8 @@ use crate::uuid::uuid_string;
 
 const EVAL_TIMEOUT: Duration = Duration::from_secs(30);
 const PRIMARY_BUTTON: i32 = 1;
+const COOKIE_FILE: &str = "cookies.sqlite";
+const COOKIES_IN_SQLITE: i32 = 1;
 
 pub struct App {
     next_id: u32,
@@ -95,10 +98,16 @@ impl App {
                 Store::Persistent(bytes) => {
                     let (data, cache) = session_directories(bytes);
                     if let Some(root) = data.parent() {
-                        let _ = private_dir(root);
+                        let _ = private_dir(root).and_then(|()| private_dir(&data));
                     }
+                    let jar = cstring(&data.join(COOKIE_FILE).to_string_lossy());
                     let (data, cache) = (cstring(&data.to_string_lossy()), cstring(&cache.to_string_lossy()));
-                    unsafe { webkit_network_session_new(data.as_ptr(), cache.as_ptr()) }
+                    unsafe {
+                        let session = webkit_network_session_new(data.as_ptr(), cache.as_ptr());
+                        let manager = webkit_network_session_get_cookie_manager(session);
+                        webkit_cookie_manager_set_persistent_storage(manager, jar.as_ptr(), COOKIES_IN_SQLITE);
+                        session
+                    }
                 }
                 Store::Ephemeral(_) => unsafe { webkit_network_session_new_ephemeral() },
             };
@@ -168,7 +177,7 @@ impl App {
     pub fn set_menu(&mut self, menus: Vec<Menu>) {
         self.menus = menus;
         for parts in self.windows.values_mut() {
-            if let Some(old) = parts.shortcuts.take() {
+            for old in parts.shortcuts.take().into_iter().flatten() {
                 unsafe { gtk_widget_remove_controller(parts.window, old) };
             }
             parts.shortcuts = Some(menu::install(parts.window, &self.menus));
@@ -371,23 +380,34 @@ impl App {
         }
     }
 
+    pub fn has_keyboard(&self, id: WebViewId) -> bool {
+        self.view(id).is_some_and(|view| unsafe { gtk_window_get_focus(gtk_widget_get_native(view)) } == view)
+    }
+
+    pub fn last_page(&self, window: WindowId) -> Option<WebViewId> {
+        window::last_page(window)
+    }
+
     pub fn load_url(&mut self, id: WebViewId, url: &str) {
         let Some(view) = self.view(id) else {
             return;
         };
-        if !load_address(view, url) {
-            runtime::emit(Event::LoadFailed { webview: id, url: url.to_string(), error: "invalid URL".to_string() });
+        if !registry::hold_until_failure_shows(id, url) {
+            open_address(view, id, url);
         }
     }
 
     pub fn reload(&mut self, id: WebViewId) {
-        if let Some(view) = self.view(id) {
+        if let Some(view) = self.view(id)
+            && !registry::hold_until_failure_shows(id, &current_url(view))
+        {
             unsafe { webkit_web_view_reload(view) };
         }
     }
 
     pub fn stop(&mut self, id: WebViewId) {
         if let Some(view) = self.view(id) {
+            registry::take_held_address(id);
             unsafe { webkit_web_view_stop_loading(view) };
         }
     }
@@ -439,6 +459,11 @@ impl App {
             dispatch::fail_later(reply, "unknown web view");
             return;
         };
+        if registry::failure_page(id) != registry::FailurePage::None {
+            let js = js.to_owned();
+            registry::hold_script(id, Box::new(move |app| app.eval(id, world, &js, reply)));
+            return;
+        }
         let data = Pending::new(reply, EVAL_TIMEOUT).into_raw();
         let body = cstring(&eval_body(js));
         let world = world_name(world);

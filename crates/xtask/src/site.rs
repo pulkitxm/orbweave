@@ -6,8 +6,12 @@ use std::path::{Path, PathBuf};
 pub const ORIGIN: &str = "https://orbweave.pulkit.page";
 pub const REPO: &str = "https://github.com/pulkitxm/orbweave";
 const TAGLINE: &str = "The tiny, agent-first browser with Spaces";
-const TITLE_MAX: usize = 60;
-const DESCRIPTION_RANGE: std::ops::RangeInclusive<usize> = 70..=170;
+const TITLE_RANGE: std::ops::RangeInclusive<usize> = 18..=60;
+const DESCRIPTION_RANGE: std::ops::RangeInclusive<usize> = 70..=165;
+const SOCIAL_IMAGE: &str = "/og.png";
+const SOCIAL_IMAGE_SIZE: (u32, u32) = (1200, 630);
+const VAGUE_LINK_TEXTS: [&str; 10] =
+    ["here", "click here", "this", "this page", "link", "more", "read more", "learn more", "see more", "details"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -29,7 +33,9 @@ pub struct Page {
     pub key: String,
     pub url: String,
     pub title: String,
+    pub search_title: Option<String>,
     pub description: String,
+    pub modified: Option<String>,
     pub status: Option<String>,
     pub kind: Kind,
     pub source: String,
@@ -88,6 +94,7 @@ pub fn parse_page(key: &str, src: &str) -> Result<Page, String> {
     }
     let title = meta.remove("title").ok_or_else(|| format!("{key}: missing title"))?;
     let description = meta.remove("description").ok_or_else(|| format!("{key}: missing description"))?;
+    let search_title = meta.remove("search_title");
     let status = meta.remove("status");
     if let Some(extra) = meta.keys().next() {
         return Err(format!("{key}: unknown front matter key `{extra}`"));
@@ -98,7 +105,9 @@ pub fn parse_page(key: &str, src: &str) -> Result<Page, String> {
         key: key.to_string(),
         url: url_for(key),
         title,
+        search_title,
         description,
+        modified: None,
         status,
         kind,
         file: format!("{}.html", if key.is_empty() { "index" } else { key }),
@@ -323,12 +332,14 @@ pub fn load(root: &Path) -> Result<Site, Vec<String>> {
     let mut files = Vec::new();
     collect_html(&site.join("pages"), &mut files);
     files.sort();
+    let dates = commit_dates(root);
     for file in files {
         let relative = file.strip_prefix(site.join("pages")).unwrap_or(&file);
         let key = key_for(relative);
         match std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display())).and_then(|src| parse_page(&key, &src)) {
             Ok(mut page) => {
                 page.file = relative.to_string_lossy().replace('\\', "/");
+                page.modified = dates.get(&page.file).cloned();
                 pages.push(page);
             }
             Err(e) => problems.push(e),
@@ -354,6 +365,33 @@ pub fn load(root: &Path) -> Result<Site, Vec<String>> {
     }
     let hash = orbweave_sys::hash::hex(&orbweave_sys::sha256(js.as_bytes()));
     Ok(Site { pages, sections, css: minify_css(&css), js, js_path: format!("/assets/site.{}.js", &hash[..10]) })
+}
+
+fn git(root: &Path, args: &[&str]) -> Option<String> {
+    let output = std::process::Command::new("git").arg("-C").arg(root).args(args).output().ok()?;
+    output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+fn commit_dates(root: &Path) -> HashMap<String, String> {
+    let complete = git(root, &["rev-parse", "--is-shallow-repository"]).is_some_and(|answer| answer.trim() == "false");
+    let log = if complete { git(root, &["log", "--format=date %cs", "--name-only", "--", "site/pages"]) } else { None };
+    if log.is_none() {
+        println!("site: no complete git history, so the pages carry no dates");
+    }
+    newest_dates(&log.unwrap_or_default())
+}
+
+pub fn newest_dates(log: &str) -> HashMap<String, String> {
+    let mut dates = HashMap::new();
+    let mut date = "";
+    for line in log.lines() {
+        if let Some(next) = line.strip_prefix("date ") {
+            date = next;
+        } else if let Some(file) = line.strip_prefix("site/pages/") {
+            dates.entry(file.to_string()).or_insert_with(|| date.to_string());
+        }
+    }
+    dates
 }
 
 fn collect_html(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -409,8 +447,15 @@ pub fn validate(site: &Site) -> Vec<String> {
         if page.kind == Kind::NotFound {
             continue;
         }
-        if page.title.chars().count() > TITLE_MAX {
-            problems.push(format!("{}: title is longer than {TITLE_MAX} characters", page.key));
+        let title = full_title(page);
+        let t = title.chars().count();
+        if !TITLE_RANGE.contains(&t) {
+            problems.push(format!(
+                "{}: the title `{title}` is {t} characters, keep it between {} and {}",
+                page.key,
+                TITLE_RANGE.start(),
+                TITLE_RANGE.end()
+            ));
         }
         let d = page.description.chars().count();
         if !DESCRIPTION_RANGE.contains(&d) {
@@ -421,7 +466,7 @@ pub fn validate(site: &Site) -> Vec<String> {
                 DESCRIPTION_RANGE.end()
             ));
         }
-        if let Some(other) = seen_titles.insert(page.title.clone(), page.key.clone()) {
+        if let Some(other) = seen_titles.insert(title, page.key.clone()) {
             problems.push(format!("{}: title duplicates {other}", page.key));
         }
         if let Some(other) = seen_descriptions.insert(page.description.clone(), page.key.clone()) {
@@ -440,8 +485,10 @@ pub fn validate(site: &Site) -> Vec<String> {
         }
         for img in page.body.match_indices("<img").map(|(i, _)| &page.body[i..page.body[i..].find('>').map_or(page.body.len(), |n| i + n)])
         {
-            if attribute(img, "alt").is_none() {
-                problems.push(format!("{}: image without alt text", page.key));
+            for name in ["alt", "width", "height"] {
+                if attribute(img, name).is_none() {
+                    problems.push(format!("{}: image without {name}", page.key));
+                }
             }
         }
     }
@@ -491,24 +538,33 @@ fn page<'a>(site: &'a Site, key: &str) -> Option<&'a Page> {
 }
 
 fn full_title(page: &Page) -> String {
+    if let Some(title) = &page.search_title {
+        return title.clone();
+    }
     match page.kind {
-        Kind::Home => "orbweave: the tiny, agent-first browser with Spaces".into(),
         Kind::Docs => format!("{} · orbweave docs", page.title),
         _ => format!("{} · orbweave", page.title),
     }
 }
 
 fn json_ld(page: &Page) -> Value {
+    let home = format!("{ORIGIN}/");
     let url = format!("{ORIGIN}{}", page.url);
-    match page.kind {
-        Kind::Home => json!({
+    let image = format!("{ORIGIN}{SOCIAL_IMAGE}");
+    let software_id = format!("{home}#software");
+    let website = json!({ "@type": "WebSite", "@id": format!("{home}#website"), "name": "orbweave", "url": home, "description": TAGLINE });
+    if page.kind == Kind::Home {
+        return json!({
             "@context": "https://schema.org",
             "@graph": [
                 {
                     "@type": "SoftwareApplication",
+                    "@id": software_id,
                     "name": "orbweave",
                     "description": page.description,
-                    "url": ORIGIN,
+                    "url": home,
+                    "image": image,
+                    "installUrl": format!("{ORIGIN}{}", INSTALL.1),
                     "applicationCategory": "BrowserApplication",
                     "operatingSystem": "macOS 26, Windows 11, Linux",
                     "license": "https://opensource.org/license/mit",
@@ -516,12 +572,7 @@ fn json_ld(page: &Page) -> Value {
                     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
                     "sameAs": [REPO]
                 },
-                {
-                    "@type": "WebSite",
-                    "name": "orbweave",
-                    "url": ORIGIN,
-                    "description": TAGLINE
-                },
+                website,
                 {
                     "@type": "SoftwareSourceCode",
                     "name": "orbweave",
@@ -530,34 +581,36 @@ fn json_ld(page: &Page) -> Value {
                     "license": "https://opensource.org/license/mit"
                 }
             ]
-        }),
-        _ => {
-            let mut crumbs = vec![json!({ "@type": "ListItem", "position": 1, "name": "orbweave", "item": ORIGIN })];
-            if page.kind == Kind::Docs && page.key != "docs" {
-                crumbs.push(json!({ "@type": "ListItem", "position": 2, "name": "Docs", "item": format!("{ORIGIN}/docs/") }));
-            }
-            crumbs.push(json!({ "@type": "ListItem", "position": crumbs.len() + 1, "name": page.title, "item": url }));
-            let mut graph = vec![
-                json!({
-                    "@type": if page.kind == Kind::Docs { "TechArticle" } else { "WebPage" },
-                    "headline": page.title,
-                    "description": page.description,
-                    "url": url,
-                    "isPartOf": { "@type": "WebSite", "name": "orbweave", "url": ORIGIN },
-                    "about": { "@type": "SoftwareApplication", "name": "orbweave", "applicationCategory": "BrowserApplication" }
-                }),
-                json!({ "@type": "BreadcrumbList", "itemListElement": crumbs }),
-            ];
-            let faq = faq_entries(&page.source);
-            if !faq.is_empty() {
-                graph.push(json!({
-                    "@type": "FAQPage",
-                    "mainEntity": faq.iter().map(|(q, a)| json!({ "@type": "Question", "name": q, "acceptedAnswer": { "@type": "Answer", "text": a } })).collect::<Vec<_>>()
-                }));
-            }
-            json!({ "@context": "https://schema.org", "@graph": graph })
-        }
+        });
     }
+    let mut crumbs = vec![json!({ "@type": "ListItem", "position": 1, "name": "orbweave", "item": home })];
+    if page.kind == Kind::Docs && page.key != "docs" {
+        crumbs.push(json!({ "@type": "ListItem", "position": 2, "name": "Docs", "item": format!("{ORIGIN}/docs/") }));
+    }
+    crumbs.push(json!({ "@type": "ListItem", "position": crumbs.len() + 1, "name": page.title, "item": url }));
+    let mut article = json!({
+        "@type": if page.kind == Kind::Docs { "TechArticle" } else { "WebPage" },
+        "headline": page.title,
+        "description": page.description,
+        "url": url,
+        "image": image,
+        "inLanguage": "en",
+        "author": { "@type": "Organization", "name": "orbweave contributors", "url": REPO },
+        "isPartOf": website,
+        "about": { "@type": "Thing", "@id": software_id, "name": "orbweave", "url": home }
+    });
+    if let Some(date) = &page.modified {
+        article["dateModified"] = json!(date);
+    }
+    let mut graph = vec![article, json!({ "@type": "BreadcrumbList", "itemListElement": crumbs })];
+    let faq = faq_entries(&page.source);
+    if !faq.is_empty() {
+        graph.push(json!({
+            "@type": "FAQPage",
+            "mainEntity": faq.iter().map(|(q, a)| json!({ "@type": "Question", "name": q, "acceptedAnswer": { "@type": "Answer", "text": a } })).collect::<Vec<_>>()
+        }));
+    }
+    json!({ "@context": "https://schema.org", "@graph": graph })
 }
 
 pub fn faq_entries(html: &str) -> Vec<(String, String)> {
@@ -706,7 +759,7 @@ fn footer(site: &Site) -> String {
         }
     }
     format!(
-        r#"<footer class="foot"><div class="foot-in"><div class="foot-brand"><a class="brand" href="/">orbweave</a><p>{TAGLINE}. Open source under the MIT license.</p></div><nav class="foot-links" aria-label="Footer"><div><p class="foot-title">Product</p><ul><li><a href="/docs/">Docs home</a></li><li><a href="/docs/agents/">For agents</a></li><li><a href="/compare/">Compare</a></li><li><a href="/benchmarks/">Benchmarks</a></li><li><a href="/roadmap/">Roadmap</a></li><li><a href="/faq/">FAQ</a></li></ul></div><div><p class="foot-title">Docs</p><ul>{docs}</ul></div><div><p class="foot-title">Project</p><ul><li><a href="{REPO}" target="_blank" rel="noopener noreferrer">GitHub</a></li><li><a href="{REPO}/issues" target="_blank" rel="noopener noreferrer">Issues</a></li><li><a href="{REPO}/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT license</a></li><li><a href="/llms.txt">llms.txt</a></li></ul></div></nav></div><p class="legal">© 2026 orbweave contributors</p></footer>"#
+        r#"<footer class="foot"><div class="foot-in"><div class="foot-brand"><a class="brand" href="/">orbweave</a><p>{TAGLINE}. Open source under the MIT license.</p></div><nav class="foot-links" aria-label="Footer"><div><p class="foot-title">Product</p><ul><li><a href="/docs/">Docs home</a></li><li><a href="/docs/agents/">For agents</a></li><li><a href="/compare/">Compare</a></li><li><a href="/move-from-arc/">Move from Arc</a></li><li><a href="/benchmarks/">Benchmarks</a></li><li><a href="/roadmap/">Roadmap</a></li><li><a href="/faq/">FAQ</a></li></ul></div><div><p class="foot-title">Docs</p><ul>{docs}</ul></div><div><p class="foot-title">Project</p><ul><li><a href="{REPO}" target="_blank" rel="noopener noreferrer">GitHub</a></li><li><a href="{REPO}/issues" target="_blank" rel="noopener noreferrer">Issues</a></li><li><a href="{REPO}/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT license</a></li><li><a href="/llms.txt">llms.txt</a></li></ul></div></nav></div><p class="legal">© 2026 orbweave contributors</p></footer>"#
     )
 }
 
@@ -716,10 +769,18 @@ fn head(site: &Site, page: &Page) -> String {
     let canonical = format!("{ORIGIN}{}", page.url);
     let robots = if page.kind == Kind::NotFound { "noindex" } else { "index,follow,max-image-preview:large" };
     let og_type = if page.kind == Kind::Docs { "article" } else { "website" };
-    let ld = serde_json::to_string(&json_ld(page)).unwrap_or_default().replace("</", "<\\/");
+    let ld = match page.kind {
+        Kind::NotFound => String::new(),
+        _ => format!("<script type=\"application/ld+json\">{}</script>", json_ld(page).to_string().replace("</", "<\\/")),
+    };
+    let modified = match &page.modified {
+        Some(date) if page.kind == Kind::Docs => format!("<meta property=\"article:modified_time\" content=\"{date}\">"),
+        _ => String::new(),
+    };
+    let (image_width, image_height) = SOCIAL_IMAGE_SIZE;
     let canonical_tag = if page.kind == Kind::NotFound { String::new() } else { format!("<link rel=\"canonical\" href=\"{canonical}\">") };
     format!(
-        r##"<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title><meta name="description" content="{description}"><meta name="robots" content="{robots}">{canonical_tag}<meta name="color-scheme" content="light dark"><meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#111113"><script>{THEME_SCRIPT}</script><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/site.webmanifest"><link rel="alternate" type="text/plain" href="/llms.txt" title="orbweave docs for language models"><meta property="og:type" content="{og_type}"><meta property="og:site_name" content="orbweave"><meta property="og:title" content="{title}"><meta property="og:description" content="{description}"><meta property="og:url" content="{canonical}"><meta property="og:image" content="{ORIGIN}/og.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="orbweave, the tiny agent-first browser with Spaces"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="{title}"><meta name="twitter:description" content="{description}"><meta name="twitter:image" content="{ORIGIN}/og.png"><style>{css}</style><script type="application/ld+json">{ld}</script><script src="{js}" defer></script></head>"##,
+        r##"<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title><meta name="description" content="{description}"><meta name="robots" content="{robots}">{canonical_tag}<meta name="color-scheme" content="light dark"><meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#111113"><script>{THEME_SCRIPT}</script><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/site.webmanifest"><link rel="alternate" type="text/plain" href="/llms.txt" title="orbweave docs for language models"><meta property="og:type" content="{og_type}">{modified}<meta property="og:site_name" content="orbweave"><meta property="og:title" content="{title}"><meta property="og:description" content="{description}"><meta property="og:url" content="{canonical}"><meta property="og:image" content="{ORIGIN}{SOCIAL_IMAGE}"><meta property="og:image:width" content="{image_width}"><meta property="og:image:height" content="{image_height}"><meta property="og:image:alt" content="orbweave, the tiny agent-first browser with Spaces"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="{title}"><meta name="twitter:description" content="{description}"><meta name="twitter:image" content="{ORIGIN}{SOCIAL_IMAGE}"><style>{css}</style>{ld}<script src="{js}" defer></script></head>"##,
         css = site.css,
         js = site.js_path,
     )
@@ -777,7 +838,8 @@ pub fn sitemap(site: &Site) -> String {
             _ if page.key == "docs" || page.key == "docs/agents" => "0.9",
             _ => "0.7",
         };
-        let _ = writeln!(out, "  <url><loc>{ORIGIN}{}</loc><priority>{priority}</priority></url>", page.url);
+        let modified = page.modified.as_ref().map(|date| format!("<lastmod>{date}</lastmod>")).unwrap_or_default();
+        let _ = writeln!(out, "  <url><loc>{ORIGIN}{}</loc>{modified}<priority>{priority}</priority></url>", page.url);
     }
     out.push_str("</urlset>\n");
     out
@@ -926,6 +988,200 @@ pub fn check_repo_links(root: &Path, files: &BTreeMap<String, String>) -> Vec<St
     problems
 }
 
+fn tags<'a>(html: &'a str, name: &'a str) -> impl Iterator<Item = (&'a str, &'a str)> {
+    let open = format!("<{name}");
+    let close = format!("</{name}>");
+    let starts: Vec<usize> =
+        html.match_indices(&open).map(|(i, _)| i).filter(|i| matches!(html.as_bytes().get(i + open.len()), Some(b' ' | b'>'))).collect();
+    starts.into_iter().filter_map(move |start| {
+        let (tag, rest) = html[start..].split_once('>')?;
+        Some((tag, rest.split(&close).next().unwrap_or_default()))
+    })
+}
+
+fn meta_values(html: &str, name: &str) -> Vec<String> {
+    tags(html, "meta")
+        .filter(|(tag, _)| attribute(tag, "name").or_else(|| attribute(tag, "property")).as_deref() == Some(name))
+        .filter_map(|(tag, _)| attribute(tag, "content"))
+        .collect()
+}
+
+pub fn check_metadata(rendered: &BTreeMap<String, String>) -> Vec<String> {
+    let mut problems = Vec::new();
+    for (url, html) in rendered {
+        let address = format!("{ORIGIN}{url}");
+        let hidden = meta_values(html, "robots").iter().any(|robots| robots.contains("noindex"));
+        let canonical: Vec<String> = tags(html, "link")
+            .filter(|(tag, _)| attribute(tag, "rel").as_deref() == Some("canonical"))
+            .filter_map(|(tag, _)| attribute(tag, "href"))
+            .collect();
+        let expected = if hidden { Vec::new() } else { vec![address.clone()] };
+        if canonical != expected {
+            problems.push(format!("{url}: canonical is {canonical:?}, expected {expected:?}"));
+        }
+        let head = html.split("</head>").next().unwrap_or_default();
+        if head.matches("<title>").count() != 1 {
+            problems.push(format!("{url}: expected exactly one title"));
+        }
+        for name in [
+            "description",
+            "robots",
+            "og:type",
+            "og:title",
+            "og:description",
+            "og:url",
+            "og:image",
+            "og:image:width",
+            "og:image:height",
+            "og:image:alt",
+            "twitter:card",
+            "twitter:image",
+        ] {
+            let values = meta_values(head, name);
+            if values.len() != 1 || values[0].trim().is_empty() {
+                problems.push(format!("{url}: expected exactly one {name} with a value"));
+            }
+        }
+        if meta_values(head, "og:url").first() != Some(&address) {
+            problems.push(format!("{url}: og:url is not the address of the page"));
+        }
+    }
+    problems
+}
+
+pub fn check_loading(rendered: &BTreeMap<String, String>) -> Vec<String> {
+    let mut problems = Vec::new();
+    for (url, html) in rendered {
+        for (tag, inner) in tags(html, "script") {
+            match attribute(tag, "src") {
+                Some(src) if !src.starts_with('/') || src.starts_with("//") => {
+                    problems.push(format!("{url}: script `{src}` comes from another site"));
+                }
+                Some(src) if !tag.contains(" defer") && !tag.contains(" async") => {
+                    problems.push(format!("{url}: script `{src}` blocks rendering, add defer"));
+                }
+                None if attribute(tag, "type").as_deref() != Some("application/ld+json") && inner != THEME_SCRIPT => {
+                    problems.push(format!("{url}: an inline script is not allowed by the Content-Security-Policy"));
+                }
+                _ => {}
+            }
+        }
+        for (tag, _) in tags(html, "link") {
+            let rel = attribute(tag, "rel").unwrap_or_default();
+            if rel == "stylesheet" {
+                problems.push(format!("{url}: a linked stylesheet blocks rendering"));
+            }
+            if rel != "canonical" && attribute(tag, "href").is_none_or(|href| !href.starts_with('/') || href.starts_with("//")) {
+                problems.push(format!("{url}: the {rel} link leaves the site"));
+            }
+        }
+        for name in ["img", "iframe", "video", "audio", "source"] {
+            for src in tags(html, name).filter_map(|(tag, _)| attribute(tag, "src")) {
+                if !src.starts_with("data:") && (!src.starts_with('/') || src.starts_with("//")) {
+                    problems.push(format!("{url}: {name} `{src}` comes from another site"));
+                }
+            }
+        }
+        if tags(html, "style").any(|(_, css)| css.contains("@import") || css.contains("url(http") || css.contains("url(\"http")) {
+            problems.push(format!("{url}: the style loads something from another site"));
+        }
+    }
+    problems
+}
+
+pub fn check_link_texts(rendered: &BTreeMap<String, String>) -> Vec<String> {
+    let mut problems = Vec::new();
+    for (url, html) in rendered {
+        for (tag, inner) in tags(html, "a") {
+            let text = attribute(tag, "aria-label").unwrap_or_else(|| strip_tags(inner)).to_lowercase();
+            if text.is_empty() || VAGUE_LINK_TEXTS.contains(&text.trim_end_matches('.')) {
+                let href = attribute(tag, "href").unwrap_or_default();
+                problems.push(format!("{url}: the text `{text}` of the link to `{href}` does not say where it leads"));
+            }
+        }
+    }
+    problems
+}
+
+pub fn check_table_headers(rendered: &BTreeMap<String, String>) -> Vec<String> {
+    let unnamed = |html: &str| tags(html, "th").filter(|(_, inner)| strip_tags(inner).trim().is_empty()).count();
+    rendered
+        .iter()
+        .filter(|(_, html)| unnamed(html) > 0)
+        .map(|(url, html)| format!("{url}: {} table headers have no text", unnamed(html)))
+        .collect()
+}
+
+pub fn check_structured_data(rendered: &BTreeMap<String, String>) -> Vec<String> {
+    let mut problems = Vec::new();
+    for (url, html) in rendered.iter().filter(|(url, _)| *url != "/404.html") {
+        let mut report = |problem: &str| problems.push(format!("{url}: structured data: {problem}"));
+        let blocks: Vec<&str> =
+            tags(html, "script").filter(|(tag, _)| tag.contains("application/ld+json")).map(|(_, inner)| inner).collect();
+        let [block] = blocks[..] else {
+            report("expected exactly one block");
+            continue;
+        };
+        let Ok(data) = serde_json::from_str::<Value>(block) else {
+            report("not valid JSON");
+            continue;
+        };
+        let nodes = data["@graph"].as_array().map(Vec::as_slice).unwrap_or_default();
+        let find = |kind: &str| nodes.iter().find(|node| node["@type"] == kind);
+        if url == "/" {
+            if find("SoftwareApplication").is_none_or(|app| app["name"].as_str().is_none() || app["offers"]["price"].as_str().is_none()) {
+                report("the home page needs a SoftwareApplication with a name and a price");
+            }
+            continue;
+        }
+        let crumbs = find("BreadcrumbList").and_then(|list| list["itemListElement"].as_array()).map(Vec::as_slice).unwrap_or_default();
+        if crumbs.len() < 2 || crumbs.last().is_none_or(|last| last["item"] != format!("{ORIGIN}{url}")) {
+            report("the breadcrumbs do not end at the page");
+        }
+        for (i, crumb) in crumbs.iter().enumerate() {
+            let known = crumb["item"].as_str().and_then(|item| item.strip_prefix(ORIGIN)).is_some_and(|path| rendered.contains_key(path));
+            if crumb["position"] != i + 1 || !known {
+                report("a breadcrumb has a wrong position or leads nowhere");
+            }
+        }
+        let questions = find("FAQPage").and_then(|faq| faq["mainEntity"].as_array()).map(Vec::as_slice).unwrap_or_default();
+        if questions.len() != tags(html, "details").count() {
+            report("a details block has no question or no answer");
+        }
+        for question in questions.iter().filter_map(|q| q["name"].as_str()).filter(|name| !name.ends_with('?')) {
+            report(&format!("`{question}` is not a question"));
+        }
+    }
+    problems
+}
+
+pub fn check_reachable(site: &Site) -> Vec<String> {
+    let linked = |target: &Page| {
+        let link = format!("href=\"{}", target.url);
+        site.pages
+            .iter()
+            .filter(|page| page.key != target.key)
+            .any(|page| page.body.match_indices(&link).any(|(i, _)| matches!(page.body.as_bytes().get(i + link.len()), Some(b'"' | b'#'))))
+    };
+    site.pages
+        .iter()
+        .filter(|page| !matches!(page.kind, Kind::Home | Kind::NotFound) && !linked(page))
+        .map(|page| format!("{}: no other page links to it in its text", page.key))
+        .collect()
+}
+
+pub fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    let header = bytes.strip_prefix(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")?;
+    let number = |at: usize| header.get(at..at + 4).and_then(|b| b.try_into().ok()).map(u32::from_be_bytes);
+    Some((number(0)?, number(4)?))
+}
+
+fn check_social_image(root: &Path) -> Option<String> {
+    let bytes = std::fs::read(root.join("site/static").join(SOCIAL_IMAGE.trim_start_matches('/'))).unwrap_or_default();
+    let (width, height) = SOCIAL_IMAGE_SIZE;
+    (png_size(&bytes) != Some(SOCIAL_IMAGE_SIZE)).then(|| format!("{SOCIAL_IMAGE}: expected a PNG of {width} by {height} pixels"))
+}
+
 fn static_files(dir: &Path, base: &Path, out: &mut Vec<(String, PathBuf)>) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
@@ -961,6 +1217,13 @@ pub fn build(root: &Path, out_dir: &Path) -> Vec<String> {
         linkable.insert(extra.to_string(), String::new());
     }
     problems.extend(check_headings(&rendered));
+    problems.extend(check_metadata(&rendered));
+    problems.extend(check_loading(&rendered));
+    problems.extend(check_link_texts(&rendered));
+    problems.extend(check_table_headers(&rendered));
+    problems.extend(check_structured_data(&rendered));
+    problems.extend(check_reachable(&site));
+    problems.extend(check_social_image(root));
     let mut link_problems = check_links(&linkable);
     link_problems.extend(check_repo_links(root, &rendered));
     if std::env::var_os("ORBWEAVE_SITE_DRAFT").is_some() {
@@ -1122,6 +1385,124 @@ mod tests {
         assert_eq!(check("<h1>a</h1><h1>b</h1>").len(), 1);
     }
 
+    fn sample(key: &str, body: &str) -> Page {
+        parse_page(key, &page_src("A page with a title of a good length", body)).unwrap()
+    }
+
+    fn sample_site(pages: Vec<Page>) -> Site {
+        Site { pages, sections: vec![], css: "a{}".into(), js: String::new(), js_path: "/assets/site.x.js".into() }
+    }
+
+    fn rendered(pages: Vec<Page>) -> BTreeMap<String, String> {
+        let site = sample_site(pages);
+        site.pages.iter().map(|page| (page.url.clone(), render(&site, page))).collect()
+    }
+
+    fn broken(from: &str, to: &str, check: fn(&BTreeMap<String, String>) -> Vec<String>) -> Vec<String> {
+        let details = "<details><summary>Is it free?</summary><p>Yes.</p></details>";
+        let mut files = rendered(vec![sample("", "<h1>orbweave</h1>"), sample("compare", details)]);
+        assert_eq!(check(&files), Vec::<String>::new());
+        let page = files.get_mut("/compare/").unwrap();
+        assert!(page.contains(from), "missing {from}");
+        *page = page.replace(from, to);
+        check(&files)
+    }
+
+    #[test]
+    fn metadata_is_checked() {
+        let problems = |from: &str, to: &str| broken(from, to, check_metadata);
+        assert_eq!(problems("rel=\"canonical\" href=\"https://orbweave.pulkit.page/compare/\"", "rel=\"canonical\" href=\"/\"").len(), 1);
+        assert_eq!(problems("property=\"og:image\"", "property=\"og:other\"").len(), 1);
+        assert_eq!(
+            problems("property=\"og:url\" content=\"https://orbweave.pulkit.page/compare/\"", "property=\"og:url\" content=\"/\"").len(),
+            1
+        );
+        assert_eq!(problems("</title>", "</title><title>b</title>").len(), 1);
+        assert_eq!(problems("name=\"twitter:card\" content=\"summary_large_image\"", "name=\"twitter:card\" content=\"\"").len(), 1);
+    }
+
+    #[test]
+    fn pages_load_nothing_that_blocks_or_leaves_the_site() {
+        for html in [
+            "<script src=\"/a.js\"></script>",
+            "<script src=\"https://e.com/a.js\" defer></script>",
+            "<script>alert(1)</script>",
+            "<link rel=\"stylesheet\" href=\"/a.css\">",
+            "<link rel=\"preload\" href=\"https://e.com/a\">",
+            "<img src=\"https://e.com/a.png\">",
+            "<iframe src=\"//e.com/\"></iframe>",
+            "<style>a{background:url(https://e.com/a.png)}</style>",
+        ] {
+            assert_eq!(broken("</main>", html, check_loading).len(), 1, "{html}");
+        }
+        assert!(broken("</main>", "<img src=\"/a.png\"><script src=\"/a.js\" defer></script>", check_loading).is_empty());
+    }
+
+    #[test]
+    fn link_texts_say_where_they_lead() {
+        for html in ["<a href=\"/\">Here</a>", "<a href=\"/\"><b>Read more</b></a>", "<a href=\"/\"></a>"] {
+            assert_eq!(broken("</main>", html, check_link_texts).len(), 1, "{html}");
+        }
+        assert!(broken("</main>", "<a href=\"/\" aria-label=\"Home page\"><svg></svg></a>", check_link_texts).is_empty());
+    }
+
+    #[test]
+    fn table_headers_have_a_text() {
+        assert_eq!(broken("</main>", "<table><tr><th></th><th>Linux</th></tr></table>", check_table_headers).len(), 1);
+        assert!(broken("</main>", "<table><tr><th>System</th></tr></table>", check_table_headers).is_empty());
+    }
+
+    #[test]
+    fn structured_data_is_checked() {
+        let problems = |from: &str, to: &str| broken(from, to, check_structured_data);
+        assert_eq!(problems("{\"@context\"", "\"@context\"").len(), 1);
+        assert_eq!(problems("application/ld+json", "text/plain").len(), 1);
+        assert_eq!(problems("</main>", "<details></details></main>").len(), 1);
+        assert_eq!(problems("\"name\":\"Is it free?\"", "\"name\":\"Free\"").len(), 1);
+        assert_eq!(problems("\"position\":2", "\"position\":3").len(), 1);
+        assert_eq!(problems("\"item\":\"https://orbweave.pulkit.page/compare/\"", "\"item\":\"https://orbweave.pulkit.page/x/\"").len(), 2);
+    }
+
+    #[test]
+    fn every_page_needs_a_link_from_another_page() {
+        let pages = |body: &str| sample_site(vec![sample("", body), sample("compare", "<a href=\"/compare/\">Compare</a>")]);
+        assert!(check_reachable(&pages("<a href=\"/compare/#a\">Compare</a>")).is_empty());
+        assert_eq!(check_reachable(&pages("<a href=\"/compare/x/\">Compare</a>")).len(), 1);
+    }
+
+    #[test]
+    fn dates_come_from_the_newest_commit_of_a_page() {
+        let dates =
+            newest_dates("date 2026-12-26\n\nsite/pages/faq.html\ndate 2026-12-24\n\nsite/pages/docs/a.html\nsite/pages/faq.html\n");
+        assert_eq!(dates["faq.html"], "2026-12-26");
+        assert_eq!(dates["docs/a.html"], "2026-12-24");
+        let mut page = sample("docs/a", "<p>x</p>");
+        page.modified = Some("2026-12-24".into());
+        let site = sample_site(vec![page, sample("faq", "<p>x</p>")]);
+        let map = sitemap(&site);
+        assert!(map.contains("<loc>https://orbweave.pulkit.page/docs/a/</loc><lastmod>2026-12-24</lastmod>"));
+        assert_eq!(map.matches("<lastmod>").count(), 1);
+        let html = render(&site, &site.pages[0]);
+        assert!(html.contains("\"dateModified\":\"2026-12-24\""));
+        assert!(html.contains("<meta property=\"article:modified_time\" content=\"2026-12-24\">"));
+    }
+
+    #[test]
+    fn the_social_image_has_the_size_the_pages_state() {
+        assert_eq!(check_social_image(&crate::workspace_root()), None);
+        assert!(check_social_image(Path::new("missing")).is_some());
+        assert_eq!(png_size(b"GIF89a"), None);
+    }
+
+    #[test]
+    fn a_search_title_replaces_the_title_of_the_document_only() {
+        let src = page_src("Short", "<p>x</p>").replacen('\n', "\nsearch_title: A longer title for search\n", 1);
+        let page = parse_page("compare", &src).unwrap();
+        let html = render(&sample_site(vec![page.clone()]), &page);
+        assert!(html.contains("<title>A longer title for search</title>"));
+        assert!(html.contains("<h1>Short</h1>"));
+    }
+
     #[test]
     fn the_real_site_has_no_problems() {
         let out = std::env::temp_dir().join(format!("orbweave-site-{}", std::process::id()));
@@ -1132,12 +1513,15 @@ mod tests {
 
     #[test]
     fn validation_rules() {
-        let short = parse_page("docs/a", "title: A\ndescription: short\n---\n<h1>x</h1>").unwrap();
+        let short =
+            parse_page("docs/a", "title: A\ndescription: short\n---\n<h1>x</h1><img src=\"/a.png\" alt=\"a\" width=\"1\">").unwrap();
         let site = Site { pages: vec![short], sections: vec![], css: String::new(), js: String::new(), js_path: "/a.js".into() };
         let problems = validate(&site);
         assert!(problems.iter().any(|p| p.contains("description")));
         assert!(problems.iter().any(|p| p.contains("h1")));
         assert!(problems.iter().any(|p| p.contains("nav.json")));
+        assert!(problems.iter().any(|p| p.contains("the title `A")));
+        assert!(problems.iter().any(|p| p.contains("image without height")));
     }
 
     #[test]

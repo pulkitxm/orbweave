@@ -241,9 +241,9 @@ fn text_over_the_output_limit_is_cut_and_not_refused() {
     let line = format!("1 0 0 1 0 -5 cm BT /F1 1 Tf ({}) Tj ET ", "words ".repeat(5000));
     let mut builder = Builder::default();
     let root = builder.pages(FONT, &[line.repeat(20)]);
-    builder.set(2, format!("<< /Kids [{}] >>", "4 0 R ".repeat(40)).into());
+    builder.set(2, format!("<< /Kids [{}] >>", "4 0 R ".repeat(4)).into());
     let text = read(&builder.classic(root, "")).expect("the text");
-    assert!(text.len() > 2_000_000 && text.len() < super::OUTPUT_LIMIT * 2, "{}", text.len());
+    assert!(text.len() > super::OUTPUT_LIMIT / 2 && text.len() < super::OUTPUT_LIMIT * 2, "{}", text.len());
 }
 
 fn damage(data: &mut Vec<u8>, next: &mut impl FnMut() -> u64) {

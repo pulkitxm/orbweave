@@ -17,9 +17,9 @@ fn measure(ctx: &Ctx, browser: Browser, table: &mut Table) -> Result<(), String>
     ctx.server.chain(&tag, pages.iter().enumerate().map(|(i, page)| ctx.server.url(page, &tag, i + 1)).collect());
     let session = launch(ctx, browser, ctx.urls(&tag, 1), None, Vec::new())?;
     let timeout = Duration::from_secs(30 + 5 * pages.len() as u64);
-    let frames = ctx.server.wait_pages(&tag, "frame", pages.len() + 1, timeout, || session.running());
-    let loads = ctx.server.wait_pages(&tag, "load", pages.len() + 1, Duration::ZERO, || true);
-    if frames.len() <= pages.len() || loads.len() <= pages.len() {
+    let loads = ctx.server.wait_pages(&tag, "load", pages.len() + 1, timeout, || session.running());
+    let last_frame = ctx.server.wait_page(&tag, pages.len(), "frame", timeout, || session.running());
+    if last_frame.is_none() || loads.len() <= pages.len() {
         return Err(give_up(session, &format!("only {} of {} pages finished", loads.len().saturating_sub(1), pages.len())));
     }
     if let Some(problem) = extra_pages(ctx, &tag, pages.len() + 1) {

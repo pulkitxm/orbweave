@@ -9,7 +9,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, NSObjectProtocol};
 use objc2::{MainThreadMarker, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSPasteboard, NSPasteboardTypeString, NSView, NSWindowStyleMask, NSWorkspace,
+    NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSPasteboard, NSPasteboardTypeString, NSView, NSWindow, NSWindowStyleMask,
+    NSWorkspace,
 };
 use objc2_foundation::{NSArray, NSComparisonResult, NSError, NSPoint, NSProcessInfo, NSRect, NSSize, NSURL, NSUUID};
 use objc2_web_kit::{WKContentWorld, WKMediaPlaybackState, WKWebsiteDataStore};
@@ -45,6 +46,7 @@ pub struct App {
     windows: HashMap<WindowId, WindowParts>,
     hosts: HashMap<HostId, HostParts>,
     webviews: HashMap<WebViewId, WebViewEntry>,
+    last_pages: HashMap<WindowId, WebViewId>,
     stores: HashMap<Store, Retained<WKWebsiteDataStore>>,
     worlds: Worlds,
     scheme: Retained<SchemeHandler>,
@@ -65,6 +67,11 @@ unsafe extern "C-unwind" fn last_in_order(a: NonNull<NSView>, b: NonNull<NSView>
     }
 }
 
+fn holds_keyboard(window: &NSWindow, view: &NSView) -> bool {
+    let responder = window.firstResponder().and_then(|responder| responder.downcast::<NSView>().ok());
+    responder.is_some_and(|responder| responder.isDescendantOf(view))
+}
+
 impl App {
     pub const LAYERS_CHROME: bool = true;
 
@@ -75,6 +82,7 @@ impl App {
             windows: HashMap::new(),
             hosts: HashMap::new(),
             webviews: HashMap::new(),
+            last_pages: HashMap::new(),
             stores: HashMap::new(),
             worlds: Worlds { agent: unsafe { WKContentWorld::worldWithName(&ns(AGENT_WORLD), mtm) } },
             scheme: SchemeHandler::new(mtm),
@@ -185,6 +193,7 @@ impl App {
         super::pick::dismiss_window(id);
         if let Some(parts) = self.windows.remove(&id) {
             parts.window.setDelegate(None);
+            parts.delegate.detach(&parts.window);
             parts.window.close();
         }
     }
@@ -285,7 +294,9 @@ impl App {
     }
 
     pub fn destroy_webview(&mut self, id: WebViewId) {
+        self.last_pages.retain(|_, page| *page != id);
         if let Some(entry) = self.webviews.remove(&id) {
+            entry.navigation.failure_page_ends();
             entry.teardown();
         }
     }
@@ -360,6 +371,7 @@ impl App {
                 button.setFrameOrigin(NSPoint::new(x + offset, button.frame().origin.y));
             }
         }
+        window::center_buttons(&parts.window);
     }
 
     pub fn set_corner_radius(&mut self, id: WebViewId, radius: f64, corners: Corners) {
@@ -416,6 +428,25 @@ impl App {
             && let Some(window) = entry.view.window()
         {
             window.makeFirstResponder(Some(&entry.view));
+        }
+    }
+
+    pub fn has_keyboard(&self, id: WebViewId) -> bool {
+        self.webviews.get(&id).is_some_and(|entry| entry.view.window().is_some_and(|window| holds_keyboard(&window, &entry.view)))
+    }
+
+    pub fn last_page(&self, window: WindowId) -> Option<WebViewId> {
+        self.last_pages.get(&window).copied()
+    }
+
+    pub(crate) fn keyboard_moved(&mut self, window: WindowId) {
+        let Some(parts) = self.windows.get(&window) else {
+            return;
+        };
+        let inside = |entry: &WebViewEntry| entry.parent == Parent::Window(window) && !entry.chrome;
+        let page = self.webviews.iter().find(|(_, entry)| inside(entry) && holds_keyboard(&parts.window, &entry.view));
+        if let Some((page, _)) = page {
+            self.last_pages.insert(window, *page);
         }
     }
 
@@ -497,6 +528,11 @@ impl App {
             dispatch::fail_later(reply, "unknown web view");
             return;
         };
+        if entry.navigation.awaits_failure_page() {
+            let js = js.to_owned();
+            entry.navigation.hold_script(Box::new(move |app| app.eval(id, world, &js, reply)));
+            return;
+        }
         let pending = Pending::new(self.mtm, reply, EVAL_TIMEOUT);
         let block = RcBlock::new(move |result: *mut AnyObject, error: *mut NSError| {
             let outcome = match unsafe { error.as_ref() } {

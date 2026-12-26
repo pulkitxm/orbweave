@@ -194,8 +194,12 @@ impl Agents {
         self.takeovers.iter().find(|(_, owner)| owner.as_str() == agent).map(|(tab, _)| tab.as_str())
     }
 
+    pub fn is_held(&self, id: &str) -> bool {
+        self.paused_all || self.records.get(id).is_some_and(|record| record.paused)
+    }
+
     pub fn is_paused(&self, id: &str) -> bool {
-        self.paused_all || self.records.get(id).is_some_and(|record| record.paused) || self.takeover_of(id).is_some()
+        self.is_held(id) || self.takeover_of(id).is_some()
     }
 
     fn holder(&self, tab: &str, agent: &str) -> Option<&Lease> {

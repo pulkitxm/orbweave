@@ -1,5 +1,5 @@
 title: Frequently asked questions
-description: Answers about orbweave: is it Chromium, extensions, offline use, agents and passwords, Docker, how it compares with Arc, Playwright and browser-use, and release timing.
+description: Answers about orbweave: is it Chromium, extensions, agents and passwords, Docker, how it differs from Arc, Playwright and browser-use, and releases.
 ---
 <p>Short answers to the questions people ask most about orbweave. orbweave is an early build and not ready for personal use yet. The answers describe the current code. The <a href="/docs/">docs</a> go into detail.</p>
 
@@ -26,16 +26,16 @@ description: Answers about orbweave: is it Chromium, extensions, offline use, ag
 <h2>Browsing</h2>
 
 <details><summary>Will browser extensions work?</summary>
-<p>No. The system engines on macOS and Linux cannot run Chrome extensions, and there is no single extension model that works on all three OSes. Ad and tracker blocking is built in on macOS and Linux as <a href="/docs/privacy/">Shields</a>. Per-site Boosts, small CSS and JavaScript tweaks applied on every visit, cover other jobs people install extensions for. See <a href="/docs/search-engines/#boosts-per-site-css-and-javascript">Boosts</a>.</p></details>
+<p>No. The system engines cannot run Chrome extensions, and there is no single extension model that works on all three OSes. Ad and tracker blocking is built in as <a href="/docs/privacy/">Shields</a>. Per-site Boosts, small CSS and JavaScript tweaks applied on every visit, cover other jobs people install extensions for. See <a href="/docs/search-engines/#boosts-per-site-css-and-javascript">Boosts</a>.</p></details>
 
 <details><summary>Will every website work?</summary>
 <p>Most will. On macOS and Linux, sites see a WebKit browser, the same engine family as Safari, so sites that work in Safari generally work in orbweave. A few sites degrade or block engines other than Chrome. On Windows the engine is Chromium-based, so compatibility matches Edge. See <a href="/docs/platforms/#feature-parity-across-oses">feature parity across OSes</a>.</p></details>
 
 <details><summary>Can I import from Chrome, Safari, Firefox or Arc?</summary>
-<p>Yes. orbweave imports bookmarks from Chrome, Edge, Brave, Firefox and Safari, and Spaces, pinned tabs and folders from Arc's sidebar file. Passwords come in through a CSV export from the other browser or password manager. See <a href="/docs/import/">import</a>.</p></details>
+<p>Yes. orbweave imports bookmarks from Chrome, Edge, Brave, Firefox and Safari, and Spaces, pinned tabs and folders from Arc's sidebar file. Passwords come in through a CSV export from the other browser or password manager. See <a href="/docs/import/">import from other browsers</a>, or the <a href="/move-from-arc/">guide for Arc users</a>.</p></details>
 
 <details><summary>How is orbweave different from Arc?</summary>
-<p>orbweave borrows Arc's best ideas: Spaces, a vertical sidebar with favorites, pinned tabs and folders, a command bar, split view, peek and auto-archive. The differences: Arc was built on Chromium and closed source, while orbweave is MIT-licensed and uses the system engine. orbweave also runs on Linux and is designed for agents from the start. The Browser Company stopped adding features to Arc in 2025 to focus on Dia, and shut Arc down on December 22, 2026. See <a href="/compare/">compare</a>.</p></details>
+<p>orbweave borrows Arc's best ideas: Spaces, a vertical sidebar with favorites, pinned tabs and folders, a command bar, split view, peek and auto-archive. The differences: Arc was built on Chromium and closed source, while orbweave is MIT-licensed and uses the system engine. orbweave also runs on Linux and is designed for agents from the start. The Browser Company stopped adding features to Arc in 2025 to focus on Dia, and shut Arc down on December 22, 2026. See the <a href="/compare/">comparison with other browsers</a> and <a href="/move-from-arc/">how to move from Arc</a>.</p></details>
 
 <details><summary>Does it work offline?</summary>
 <p>orbweave needs no account. The browser, the CLI and the MCP server all run on your machine and talk over a local socket, so nothing about orbweave depends on a connection. Websites still need the network, of course. Backups to a local folder work offline; backups to a cloud folder are written locally and upload when your provider's client is back online.</p></details>

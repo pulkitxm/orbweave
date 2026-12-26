@@ -135,7 +135,7 @@ impl Proxy {
 <thead><tr><th>What</th><th>Where</th><th>Notes</th></tr></thead>
 <tbody>
 <tr><td>Run files</td><td><code>&lt;data_dir&gt;/run/</code></td><td><code>instance.lock</code>, <code>endpoint.json</code>, <code>token</code> (0600), and the IPC socket on macOS and Linux. The directory is private to your user.</td></tr>
-<tr><td>Browser state and history</td><td><code>state.json</code>, <code>settings.json</code>, <code>history.json</code></td><td>Spaces, tabs, folders, favorites, archive, settings and history, written atomically (temporary file, then rename) so a crash never leaves a half-written file.</td></tr>
+<tr><td>Browser state and history</td><td><code>state.json</code>, <code>settings.json</code>, <code>history.jsonl</code></td><td>Spaces, tabs, folders, favorites, archive, settings and history. State and settings are written atomically (temporary file, then rename) and history is appended line by line. A damaged file is kept under another name and the last good copy is used.</td></tr>
 <tr><td>Website data per Space</td><td>Owned by the engine</td><td>macOS: one <code>WKWebsiteDataStore</code> per Space identifier. Windows: one WebView2 profile per Space in <code>&lt;data_dir&gt;\webview2</code>. Linux: one network session per Space in <code>&lt;data_dir&gt;/webkit</code>.</td></tr>
 <tr><td>Secrets</td><td>The OS keychain</td><td>Passwords, one-time code secrets, card numbers and the backup key stay in Keychain, Credential Manager or the Secret Service. They are never written to orbweave's files or backups.</td></tr>
 </tbody>

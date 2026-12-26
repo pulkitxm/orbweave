@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use crate::ids::{new_id, now_ms};
+use crate::space_policy::site_key;
 use serde::{Deserialize, Serialize};
 
 fn is_false(value: &bool) -> bool {
@@ -30,6 +31,8 @@ pub struct Tab {
     pub favicon: Option<String>,
     #[serde(default)]
     pub pinned_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned_title: Option<String>,
     #[serde(default)]
     pub owner: Option<String>,
     #[serde(default)]
@@ -61,6 +64,7 @@ impl Tab {
             title: String::new(),
             favicon: None,
             pinned_url: None,
+            pinned_title: None,
             owner: None,
             background: false,
             muted: false,
@@ -71,6 +75,16 @@ impl Tab {
             keep_awake: false,
             transient: false,
         }
+    }
+
+    pub fn remember_pin(&mut self) {
+        self.pinned_url = Some(self.url.clone());
+        self.pinned_title = Some(self.title.clone()).filter(|title| !title.is_empty());
+    }
+
+    pub fn forget_pin(&mut self) {
+        self.pinned_url = None;
+        self.pinned_title = None;
     }
 
     pub fn is_user_tab(&self) -> bool {
@@ -219,6 +233,31 @@ impl Space {
 
     pub fn remember_permission(&mut self, origin: &str, kind: &str, allow: bool) {
         self.site_permissions.entry(origin.to_owned()).or_default().insert(kind.to_owned(), allow);
+    }
+
+    fn tab_after(&self, tab_id: &str) -> Option<String> {
+        let ordered: Vec<&str> = self.tabs().iter().filter(|t| t.is_user_tab()).map(|t| t.id.as_str()).collect();
+        let position = ordered.iter().position(|id| *id == tab_id).unwrap_or(0);
+        ordered.iter().skip(position + 1).chain(ordered.iter().take(position).rev()).find(|id| **id != tab_id).map(|id| (*id).to_owned())
+    }
+
+    pub fn permissions_of(&self, site: &str) -> BTreeMap<String, bool> {
+        let mut found = BTreeMap::new();
+        for (origin, kinds) in &self.site_permissions {
+            if site_key(origin) == site_key(site) {
+                for (kind, allow) in kinds {
+                    found.entry(kind.clone()).and_modify(|all: &mut bool| *all &= allow).or_insert(*allow);
+                }
+            }
+        }
+        found
+    }
+
+    pub fn forget_permissions(&mut self, site: Option<&str>) -> usize {
+        let count = |kinds: &BTreeMap<String, BTreeMap<String, bool>>| kinds.values().map(BTreeMap::len).sum::<usize>();
+        let before = count(&self.site_permissions);
+        self.site_permissions.retain(|origin, _| site.is_some_and(|site| site_key(origin) != site_key(site)));
+        before - count(&self.site_permissions)
     }
 
     pub fn split_of(&self, tab: &str) -> Option<&Split> {
@@ -449,8 +488,16 @@ pub struct State {
     pub favorites: Vec<Favorite>,
     #[serde(default)]
     pub archive: Vec<ArchivedTab>,
-    #[serde(default, skip_serializing)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub closed: Vec<ClosedTab>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub windows: Vec<SavedWindow>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct SavedWindow {
+    pub active_tab: Option<String>,
 }
 
 impl Default for State {
@@ -461,12 +508,13 @@ impl Default for State {
         work.theme = Theme { color: "#2f9e8f".into(), accent: Some("#5ab0f0".into()) };
         let active = personal.id.clone();
         Self {
-            version: 1,
+            version: STATE_VERSION,
             spaces: vec![personal, work],
             active_space: active,
             favorites: Vec::new(),
             archive: Vec::new(),
             closed: Vec::new(),
+            windows: Vec::new(),
         }
     }
 }
@@ -478,6 +526,7 @@ pub struct TabLocation {
     pub folder: Option<String>,
 }
 
+pub const STATE_VERSION: u32 = 1;
 const CLOSED_LIMIT: usize = 50;
 const ARCHIVE_LIMIT: usize = 2000;
 
@@ -543,6 +592,10 @@ impl State {
         }
         let pos = self.spaces.iter().position(|s| s.id == id)?;
         let removed = self.spaces.remove(pos);
+        if removed.ephemeral {
+            self.closed.retain(|entry| entry.space_id != removed.id);
+            self.archive.retain(|entry| entry.space_id != removed.id);
+        }
         if self.active_space == removed.id {
             self.active_space = self.spaces[pos.min(self.spaces.len() - 1)].id.clone();
         }
@@ -554,7 +607,7 @@ impl State {
         let id = tab.id.clone();
         let mut tab = tab;
         if section == Section::Pinned && tab.pinned_url.is_none() {
-            tab.pinned_url = Some(tab.url.clone());
+            tab.remember_pin();
         }
         let index = match (section, folder, index) {
             (Section::Today, None, None) => Some(0),
@@ -571,11 +624,9 @@ impl State {
         let loc = self.location(tab_id)?;
         let space = self.space_mut(&loc.space_id)?;
         let was_active = space.active_tab.as_deref() == Some(tab_id);
-        let ordered: Vec<String> = space.tabs().iter().filter(|t| t.is_user_tab()).map(|t| t.id.clone()).collect();
+        let next = space.tab_after(tab_id);
         let Node::Tab(tab) = space.take(tab_id)? else { return None };
         if was_active {
-            let pos = ordered.iter().position(|id| id == tab_id).unwrap_or(0);
-            let next = ordered.iter().skip(pos + 1).chain(ordered.iter().take(pos).rev()).find(|id| *id != tab_id).cloned();
             space.active_tab = next;
         }
         let closed = ClosedTab { tab, space_id: loc.space_id, section: loc.section, folder: loc.folder, closed_ms: now_ms() };
@@ -615,8 +666,8 @@ impl State {
         let Some(mut node) = self.space_mut(&source.space_id).and_then(|s| s.take(node_id)) else { return false };
         if let Node::Tab(t) = &mut node {
             match section {
-                Section::Pinned if t.pinned_url.is_none() => t.pinned_url = Some(t.url.clone()),
-                Section::Today => t.pinned_url = None,
+                Section::Pinned if t.pinned_url.is_none() => t.remember_pin(),
+                Section::Today => t.forget_pin(),
                 _ => {}
             }
         }
@@ -895,8 +946,22 @@ impl State {
     pub fn reset_pinned(&mut self, tab_id: &str) -> Option<String> {
         let tab = self.find_tab_mut(tab_id)?;
         let home = tab.pinned_url.clone()?;
-        tab.url = home.clone();
+        if tab.url != home {
+            tab.url = home.clone();
+            tab.title = tab.pinned_title.clone().unwrap_or_default();
+        }
         Some(home)
+    }
+
+    pub fn rest_pinned(&mut self, tab_id: &str) {
+        self.reset_pinned(tab_id);
+        self.forget_in_splits(tab_id);
+        if let Some(space_id) = self.space_of(tab_id).map(|space| space.id.clone())
+            && let Some(space) = self.space_mut(&space_id)
+            && space.active_tab.as_deref() == Some(tab_id)
+        {
+            space.active_tab = space.tab_after(tab_id);
+        }
     }
 
     pub fn release_owner(&mut self, owner: &str) -> Vec<String> {
@@ -922,7 +987,25 @@ impl State {
             {
                 space.active_tab = None;
             }
+            let known: std::collections::HashSet<String> = space.tabs().iter().map(|tab| tab.id.clone()).collect();
+            for split in &mut space.splits {
+                split.tabs.retain(|tab| known.contains(tab));
+                split.focused = split.focused.min(split.tabs.len().saturating_sub(1));
+            }
+            space.splits.retain(|split| split.tabs.len() >= 2);
         }
+    }
+
+    pub fn other_windows(&self) -> Vec<String> {
+        let mut shown: Vec<String> = self.active().active_tab.iter().cloned().collect();
+        let first = shown.len();
+        for tab in self.windows.iter().filter_map(|window| window.active_tab.as_ref()) {
+            if !shown.contains(tab) && self.find_tab(tab).is_some_and(|(_, tab)| tab.is_user_tab()) {
+                shown.push(tab.clone());
+            }
+        }
+        shown.truncate(self.windows.len().max(first));
+        shown.split_off(first)
     }
 }
 
@@ -1121,6 +1204,22 @@ mod tests {
     }
 
     #[test]
+    fn site_permissions_are_listed_and_forgotten_by_host() {
+        let mut s = State::default();
+        let id = s.spaces[0].id.clone();
+        let space = s.space_mut(&id).unwrap();
+        space.remember_permission("https://meet.test", "camera", true);
+        space.remember_permission("http://meet.test:8080", "camera", false);
+        space.remember_permission("https://meet.test", "geolocation", true);
+        space.remember_permission("https://other.test", "camera", true);
+        assert_eq!(space.permissions_of("Meet.test"), BTreeMap::from([("camera".into(), false), ("geolocation".into(), true)]));
+        assert_eq!(space.forget_permissions(Some("https://meet.test/room")), 3);
+        assert!(space.permissions_of("meet.test").is_empty());
+        assert_eq!(space.forget_permissions(None), 1);
+        assert_eq!(space.site_permission("https://other.test", "camera"), None);
+    }
+
+    #[test]
     fn short_ids_count_up_per_prefix() {
         let (mut s, space, _) = state_with_tabs(1);
         let first = s.create_folder(&space, "One", Section::Pinned, None).unwrap();
@@ -1216,5 +1315,44 @@ mod tests {
         assert_eq!(dropped.len(), 2);
         assert_eq!(s.all_tabs().len(), 1);
         assert!(s.space(&space).unwrap().active_tab.is_none());
+    }
+
+    #[test]
+    fn closed_tabs_splits_and_windows_come_back_from_disk() {
+        let (mut s, space, ids) = state_with_tabs(4);
+        s.create_split(&ids[..2], SplitLayout::Rows).unwrap();
+        s.space_mut(&space).unwrap().active_tab = Some(ids[1].clone());
+        s.windows = [&ids[2], &ids[1]].map(|tab| SavedWindow { active_tab: Some(tab.clone()) }).to_vec();
+        s.close_tab(&ids[3]);
+        let mut read: State = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        read.sanitize();
+        assert_eq!(read, s);
+        assert_eq!(read.other_windows(), [ids[2].clone()]);
+        assert_eq!(read.reopen_closed(), Some(ids[3].clone()));
+    }
+
+    #[test]
+    fn a_split_forgets_tabs_that_were_not_saved() {
+        let (mut s, space, ids) = state_with_tabs(3);
+        s.create_split(&ids, SplitLayout::Columns).unwrap();
+        s.space_mut(&space).unwrap().splits[0].focused = 2;
+        s.space_mut(&space).unwrap().take(&ids[2]);
+        s.sanitize();
+        let split = &s.space(&space).unwrap().splits[0];
+        assert_eq!((split.tabs.len(), split.focused), (2, 1));
+        s.space_mut(&space).unwrap().take(&ids[1]);
+        s.sanitize();
+        assert!(s.space(&space).unwrap().splits.is_empty());
+    }
+
+    #[test]
+    fn an_ephemeral_space_leaves_no_trace_when_it_goes() {
+        let (mut s, _, _) = state_with_tabs(1);
+        let scratch = s.add_space("Scratch", "x");
+        s.space_mut(&scratch).unwrap().ephemeral = true;
+        let tab = s.open_tab(&scratch, Tab::new("https://private.test/"), Section::Today, None, None).unwrap();
+        s.archive_with(&tab, 1, true).unwrap();
+        s.remove_space(&scratch).unwrap();
+        assert!(s.closed.is_empty() && s.archive.is_empty());
     }
 }
