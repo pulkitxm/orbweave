@@ -16,6 +16,7 @@ mod filters;
 mod fullscreen;
 mod input;
 mod layout;
+mod memory_pressure;
 mod menu;
 mod messages;
 mod navigation;
@@ -45,12 +46,8 @@ pub use dispatch::Proxy;
 pub(crate) use pdf::text as pdf_text;
 pub use scheme::set_chrome_resolver;
 
-use crate::launch::{LaunchItem, launch_items};
 use crate::types::Event;
-use ffi::{
-    FALSE, Ptr, TRUE, cstring, g_file_get_uri, g_file_new_for_commandline_arg, g_main_loop_new, g_main_loop_run, g_object_unref,
-    g_unix_signal_add, gtk_init_check, owned, webkit_web_context_get_default,
-};
+use ffi::{FALSE, Ptr, TRUE, g_main_loop_new, g_main_loop_run, g_unix_signal_add, gtk_init_check, webkit_web_context_get_default};
 
 const SIGNAL_INTERRUPT: c_int = 2;
 const SIGNAL_TERMINATE: c_int = 15;
@@ -62,27 +59,6 @@ unsafe extern "C" {
 unsafe extern "C" fn on_quit_signal(_data: Ptr) -> c_int {
     runtime::emit(Event::QuitRequested);
     TRUE
-}
-
-fn commandline_uri(arg: &str) -> Option<String> {
-    let arg = cstring(arg);
-    let file = unsafe { g_file_new_for_commandline_arg(arg.as_ptr()) };
-    if file.is_null() {
-        return None;
-    }
-    let uri = owned(unsafe { g_file_get_uri(file) });
-    unsafe { g_object_unref(file) };
-    uri
-}
-
-fn launch_urls() -> Vec<String> {
-    launch_items(std::env::args_os().skip(1).map(|arg| arg.to_string_lossy().into_owned()), |path| std::path::Path::new(path).exists())
-        .into_iter()
-        .filter_map(|item| match item {
-            LaunchItem::Url(url) => Some(url),
-            LaunchItem::Path(path) => commandline_uri(&path),
-        })
-        .collect()
 }
 
 pub fn run(handler: impl FnMut(&mut App, Event) + 'static) -> ! {
@@ -104,14 +80,10 @@ pub fn run(handler: impl FnMut(&mut App, Event) + 'static) -> ! {
         g_unix_signal_add(SIGNAL_INTERRUPT, on_quit_signal, std::ptr::null_mut());
         g_unix_signal_add(SIGNAL_TERMINATE, on_quit_signal, std::ptr::null_mut());
     }
-    let urls = launch_urls();
     dispatch::idle(move || {
         runtime::emit(Event::Ready);
         theme::watch();
         theme::report();
-        if !urls.is_empty() {
-            runtime::emit(Event::OpenUrls(urls));
-        }
     });
     unsafe { g_main_loop_run(main_loop) };
     let _ = std::io::stdout().flush();

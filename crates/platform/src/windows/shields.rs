@@ -13,6 +13,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2WebResourceRequestedEventArgs2,
 };
 use webview2_com::{NavigationStartingEventHandler, WebResourceRequestedEventHandler};
+use windows::Win32::UI::Shell::SHCreateMemStream;
 use windows::core::Interface;
 
 use super::cdp;
@@ -43,6 +44,7 @@ struct Attached {
     page: Option<Rc<Page>>,
     page_source: String,
     page_script: Option<String>,
+    shared: Option<String>,
 }
 
 thread_local! {
@@ -117,22 +119,13 @@ fn install(webview: WebViewId, generation: u64, ids: &[String]) {
         COMPILED.with_borrow(|compiled| ids.iter().filter_map(|id| Some((id.clone(), Arc::clone(compiled.get(id)?)))).unzip());
     let changed = ATTACHED.with_borrow_mut(|attached| {
         let entry = attached.get_mut(&webview).filter(|entry| entry.generation == generation && entry.ids != ready)?;
-        let previous = std::mem::replace(&mut entry.lists, Rc::new(lists));
+        entry.lists = Rc::new(lists);
         entry.ids = ready;
-        Some((shared_css(&previous), shared_css(&entry.lists), entry.address.clone()))
+        Some(entry.address.clone())
     });
-    let Some((previous, css, address)) = changed else {
-        return;
-    };
-    if css != previous {
-        let scripts = if css.is_empty() { Vec::new() } else { vec![agent_script(style_script("shared", None, &css))] };
-        scripting::replace(webview, Group::SharedStyle, scripts);
+    if let Some(address) = changed {
+        update_page_style(webview, &address);
     }
-    update_page_style(webview, &address);
-}
-
-fn shared_css(lists: &[Arc<RuleList>]) -> String {
-    lists.iter().map(|list| list.shared_css()).collect()
 }
 
 fn agent_script(source: String) -> UserScript {
@@ -143,8 +136,15 @@ fn update_page_style(webview: WebViewId, address: &str) {
     let Some(lists) = with_attached(webview, |entry| Rc::clone(&entry.lists)) else {
         return;
     };
-    let mut css = String::new();
     let page = Page::new(address);
+    let shared: String = lists.iter().map(|list| list.shared_css(&page)).collect();
+    let known = with_attached(webview, |entry| entry.shared.as_deref().unwrap_or_default() == shared);
+    if known == Some(false) {
+        let scripts = if shared.is_empty() { Vec::new() } else { vec![agent_script(style_script("shared", None, &shared))] };
+        with_attached(webview, |entry| entry.shared = Some(shared));
+        scripting::replace(webview, Group::SharedStyle, scripts);
+    }
+    let mut css = String::new();
     lists.iter().for_each(|list| list.page_css(&page, &mut css));
     let script = (!css.is_empty()).then(|| style_script("page", host_of(address).as_deref(), &css));
     let changed = with_attached(webview, |entry| {
@@ -222,6 +222,13 @@ fn requested(
     let foreign = from_worker(args) && referrer.as_deref().and_then(host_of).as_deref() != page.host();
     if !lists.is_empty() && !foreign {
         let verdict = decide(&lists, &Request::new(&url, kinds, &page));
+        if let Some(neutral) = verdict.neutral.filter(|_| verdict.block) {
+            let (mime, body) = neutral.file();
+            let headers = format!("Content-Type: {mime}\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {}", body.len());
+            let stream = unsafe { SHCreateMemStream(Some(body)) };
+            let response = unsafe { environment.CreateWebResourceResponse(stream.as_ref(), 200, &hstring("OK"), &hstring(&headers))? };
+            return unsafe { args.SetResponse(&response) };
+        }
         if verdict.block {
             let response = unsafe { environment.CreateWebResourceResponse(None, BLOCKED_STATUS, &hstring("Blocked"), &hstring(""))? };
             return unsafe { args.SetResponse(&response) };

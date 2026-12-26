@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use super::{Table, give_up, launch_loaded, median_of, report_failure, sleep_s, stop, window, with};
+use super::{Table, give_up, launch_loaded, median_of, push_kinds, report_failure, sleep_s, stop, window, with};
 use crate::browsers::Browser;
 use crate::probe::{self, TreeSample};
 use crate::{Ctx, machine};
@@ -30,9 +30,9 @@ fn measure(ctx: &Ctx, browser: Browser, tabs: usize, table: &mut Table) -> Resul
     let breakdown = samples[samples.len() / 2].breakdown();
     let mut push = |metric: &str, value: Option<f64>, detail: Value| table.push(&scenario, browser, metric, value, &conditions, detail);
     push("mem.tree.memory_bytes", Some(memory), breakdown);
-    push("mem.main.memory_bytes", median_of(&samples, |s| s.memory_of("main")), Value::Null);
     push("mem.tree.rss_bytes", median_of(&samples, TreeSample::resident), Value::Null);
     push("mem.tree.processes", median_of(&samples, |s| Some(s.count() as u64)), Value::Null);
+    push_kinds(table, &scenario, browser, "mem", &samples, &conditions);
     stop(session, table);
     Ok(())
 }
@@ -49,12 +49,15 @@ pub fn run(ctx: &Ctx) -> Result<(), String> {
             "tabs": tab_counts,
             "settle_s": ctx.options.settle_s.unwrap_or(10),
             "window_s": ctx.options.window_s,
+            "own_sites": ctx.options.own_sites,
             "orbweave_settings": no_sleep_settings(),
             "other_browsers": "default settings",
             "pages": "mem_1 is blank-ntp; larger counts cycle through the corpus pages with distinct query strings",
             "metrics": {
                 "mem.tree.memory_bytes": "the headline: memory of every process of the browser, median of one sample per second over the window",
                 "mem.main.memory_bytes": "the same for the main process alone",
+                "mem.network.memory_bytes": "the same for the network process; mem.gpu, mem.web and mem.sandbox are the GPU, page and sandbox helper processes",
+                "mem.web.each_bytes": "average of one page process, the interface of orbweave included",
                 "mem.tree.rss_bytes": "resident size summed over the processes; counts shared pages more than once, never a headline",
             },
         }),

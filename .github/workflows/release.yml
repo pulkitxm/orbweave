@@ -29,6 +29,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_NET_RETRY: 10
   PUKBOT_URL: https://github.com/pulkitxm/pukbot/releases/download/v0.3.37/pukbot-linux-x86_64
   PUKBOT_SHA256: a16ec77ffd424cd2a3f81c72c5546dca410d84d52e4f7fad67edcf7ffa2983af
 

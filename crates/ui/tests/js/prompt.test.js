@@ -58,9 +58,19 @@
     eq(answers(() => node.fire('keydown', { key: 'Enter' })), []);
   });
 
+  test('a page dialog offers its default answer to the keyboard', () => {
+    const focused = (kind) => card(kind).all((child) => 'data-focus' in child.attributes).map((child) => child.textContent || child.tagName.toLowerCase());
+    eq(focused('alert'), ['OK']);
+    eq(focused('confirm'), ['Continue']);
+    eq(focused('beforeunload'), ['Leave page']);
+    eq(focused('prompt'), ['input']);
+    eq(focused('permission'), []);
+  });
+
   test('other cards keep their answers', () => {
-    const node = promptCard({ id: 'p8', kind: 'permission', origin: 'https://example.com', message: 'camera', label: 'Allow camera' });
-    eq(tagged(node, 'button').map((b) => b.textContent), ['Block', 'Allow allow camera']);
+    const node = promptCard({ id: 'p8', kind: 'permission', origin: 'https://example.com', message: 'camera', label: 'camera' });
+    eq(tagged(node, 'p').map((p) => p.textContent), ['example.com wants to use your camera']);
+    eq(tagged(node, 'button').map((b) => b.textContent), ['Block', 'Allow camera']);
     eq(press(node, 'Block'), [['permission.respond', { prompt: 'p8', allow: false }]]);
   });
 })();

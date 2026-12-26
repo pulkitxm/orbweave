@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 pub fn edit_distance(a: &str, b: &str) -> usize {
     let a: Vec<char> = a.chars().collect();
     let b: Vec<char> = b.chars().collect();
@@ -30,7 +32,7 @@ where
     let limit = (length / 3).max(1);
     let mut best: Option<(usize, &'a str)> = None;
     for candidate in candidates {
-        if candidate == input {
+        if candidate == input || candidate.chars().count().abs_diff(length) > limit && !candidate.starts_with(input) {
             continue;
         }
         let score = if length >= 3 && candidate.starts_with(input) { 0 } else { edit_distance(input, candidate) };
@@ -49,6 +51,15 @@ where
     I: IntoIterator<Item = &'a str>,
 {
     closest(input, candidates).map(|found| format!(" (did you mean {prefix}{found}?)")).unwrap_or_default()
+}
+
+pub const MAX_ECHO: usize = 80;
+
+pub fn clip(text: &str) -> Cow<'_, str> {
+    match text.char_indices().nth(MAX_ECHO) {
+        Some((end, _)) => Cow::Owned(format!("{}...", &text[..end])),
+        None => Cow::Borrowed(text),
+    }
 }
 
 pub fn flag_name(field: &str) -> String {
@@ -97,6 +108,21 @@ pub fn sentence(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn huge_input_is_not_compared_against_short_candidates() {
+        let huge = "x".repeat(4 * 1024 * 1024);
+        let started = std::time::Instant::now();
+        assert_eq!(closest(&huge, ["tab", "url", "limit"]), None);
+        assert!(started.elapsed() < std::time::Duration::from_millis(500));
+    }
+
+    #[test]
+    fn long_text_is_clipped_at_a_character_boundary() {
+        assert_eq!(clip("short"), "short");
+        let clipped = clip(&"\u{e9}".repeat(500)).into_owned();
+        assert_eq!(clipped, format!("{}...", "\u{e9}".repeat(MAX_ECHO)));
+    }
 
     #[test]
     fn flag_names_are_kebab_case() {

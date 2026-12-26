@@ -220,6 +220,21 @@
     });
   });
 
+  test('the recovery code is shown when asked for and after the backup that makes it', () => {
+    open(null, (page) => {
+      const code = page.find('Your recovery code');
+      eq(code.textContent, '');
+      page.replies['backup.code'] = () => ({ recoveryCode: 'abcd-1234' });
+      page.press('Show code');
+      eq(code.textContent, 'abcd-1234');
+      page.press('Hide code');
+      eq(code.textContent, '');
+      page.replies['backup.run'] = () => ({ name: 'one', recoveryCode: 'efgh-5678' });
+      page.press('Back up now');
+      eq(code.textContent, 'efgh-5678');
+    });
+  });
+
   test('lists are edited in the page', () => {
     open({ 'agents.space_confirm': { s2: 'always' } }, (page) => {
       const list = node(page, 'agents.space_confirm');

@@ -16,3 +16,9 @@ fn term_refuses_to_draw_without_a_terminal() {
 #[cfg(windows)]
 #[path = "term/conpty.rs"]
 mod conpty;
+
+#[cfg(unix)]
+#[path = "term/pty.rs"]
+mod pty;
+#[path = "term/standin.rs"]
+mod standin;

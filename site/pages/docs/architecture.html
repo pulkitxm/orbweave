@@ -8,7 +8,7 @@ description: How orbweave is put together: one Rust binary with four roles, smal
 <table>
 <thead><tr><th>Invocation</th><th>Role</th></tr></thead>
 <tbody>
-<tr><td><code>orbweave</code> or <code>orbweave https://example.com</code></td><td>The browser. If one is already running for this data directory, the URLs are handed to it and the new process exits.</td></tr>
+<tr><td><code>orbweave</code> or <code>orbweave https://example.com</code></td><td>The browser. A file such as <code>./notes.html</code> works too. If one is already running for this data directory, the addresses are handed to it and the new process exits. <code>--new-window</code> opens them in another window.</td></tr>
 <tr><td><code>orbweave serve</code></td><td>The browser started for agents. With <code>--agents-only</code> no window opens until you ask for one. See <a href="/docs/agents/headless/">headless</a>.</td></tr>
 <tr><td><code>orbweave &lt;command&gt; ...</code></td><td>A CLI client. It finds the running browser through the endpoint file, starts it without a window if needed, sends one registry command and prints the result.</td></tr>
 <tr><td><code>orbweave mcp</code></td><td>An MCP stdio bridge. It pipes newline-delimited JSON-RPC between stdin/stdout and the browser's local socket.</td></tr>

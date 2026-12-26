@@ -23,6 +23,7 @@ const ALT_MASK: c_uint = 1 << 3;
 const PHASE_CAPTURE: c_int = 1;
 const SCOPE_LOCAL: c_int = 0;
 const UNICODE_KEYVAL: u32 = 0x0100_0000;
+const ESCAPE_KEYVAL: u32 = 0xff1b;
 
 const STANDARD_QUIT: usize = 1;
 const STANDARD_MINIMIZE: usize = 2;
@@ -54,7 +55,7 @@ pub(crate) fn keyval(key: &str) -> Option<u32> {
         "Tab" => 0xff09,
         "Space" => 0x20,
         "Backspace" => 0xff08,
-        "Escape" | "Esc" => 0xff1b,
+        "Escape" | "Esc" => ESCAPE_KEYVAL,
         "Delete" => 0xffff,
         "Home" => 0xff50,
         "End" => 0xff57,
@@ -149,6 +150,11 @@ unsafe extern "C" fn on_shortcut(widget: Ptr, _arguments: Ptr, data: Ptr) -> c_i
     TRUE
 }
 
+unsafe extern "C" fn on_shared_shortcut(widget: Ptr, arguments: Ptr, data: Ptr) -> c_int {
+    unsafe { on_shortcut(widget, arguments, data) };
+    FALSE
+}
+
 pub(crate) fn perform_standard(window: Ptr, standard: usize) {
     match standard {
         STANDARD_QUIT => runtime::emit(Event::QuitRequested),
@@ -174,9 +180,10 @@ pub(crate) fn install(window: Ptr, menus: &[Menu]) -> Ptr {
         let Some(key) = keyval(&shortcut.key) else {
             continue;
         };
+        let handler = if key == ESCAPE_KEYVAL { on_shared_shortcut } else { on_shortcut };
         unsafe {
             let trigger = gtk_keyval_trigger_new(key, modifier_mask(shortcut.modifiers));
-            let action = gtk_callback_action_new(on_shortcut, encode(binding), std::ptr::null_mut());
+            let action = gtk_callback_action_new(handler, encode(binding), std::ptr::null_mut());
             gtk_shortcut_controller_add_shortcut(controller, gtk_shortcut_new(trigger, action));
         }
     }
@@ -286,7 +293,8 @@ fn pointer_in(view: Ptr) -> GdkRectangle {
     let mut point = GraphenePoint::default();
     unsafe {
         let native = gtk_widget_get_native(view);
-        let device = gdk_seat_get_pointer(gdk_display_get_default_seat(gdk_display_get_default()));
+        let seat = gdk_display_get_default_seat(gdk_display_get_default());
+        let device = if seat.is_null() { seat } else { gdk_seat_get_pointer(seat) };
         if !device.is_null() {
             gdk_surface_get_device_position(gtk_native_get_surface(native), device, &mut x, &mut y, &mut mask);
             gtk_native_get_surface_transform(native, &mut left, &mut top);

@@ -300,6 +300,53 @@ fn engines_boosts_and_shortcuts_round_trip() {
     assert_ne!(replies[2]["result"]["isError"], json!(true), "{}", replies[2]);
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn a_sleeping_tab_ends_its_page_process() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let sleepy = session.open(&pages.url("/page/sleepy"));
+    session.open(&pages.url("/page/cover"));
+    let awake = session.page_processes();
+    assert_eq!(session.ok("tab.sleep", json!({ "tab": sleepy }))["state"], json!("asleep"));
+    eventually("the page process to end", || (session.page_processes() + 1 == awake).then_some(()));
+    session.ok("tab.wake", json!({ "tab": sleepy }));
+    eventually("the woken tab to load", || url_of(&session, &sleepy).ends_with("/page/sleepy").then_some(()));
+    eventually("a new page process", || (session.page_processes() == awake).then_some(()));
+}
+
+#[test]
+fn a_page_holds_input_only_after_a_field_changed() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let tab = session.open(&pages.url("/form"));
+    let holds = |change: &str, undo: &str| {
+        let run = |js: &str| session.ok("evaluate", json!({ "tab": tab, "js": js }))["value"].clone();
+        run(change);
+        let held = run(orbweave::commands::browse::lifecycle::HOLDS_INPUT);
+        run(undo);
+        held
+    };
+    assert_eq!(holds("return 0", "return 0"), json!(false));
+    let field = |id: &str| format!("const field = document.getElementById(\"{id}\");");
+    for (id, change, undo) in [
+        ("text", "field.value = \"typed\"", "field.value = \"set\""),
+        ("box", "field.checked = false", "field.checked = true"),
+        ("area", "field.value = \"\"", "field.value = \"kept\""),
+        ("first", "field.selectedIndex = 1", "field.selectedIndex = 0"),
+        ("preset", "field.selectedIndex = 0", "field.selectedIndex = 1"),
+        ("editor", "field.textContent = \"draft\"", "field.textContent = \"\""),
+        (
+            "frame",
+            "field.contentDocument.getElementById(\"inner\").value = \"typed\"",
+            "field.contentDocument.getElementById(\"inner\").value = \"\"",
+        ),
+    ] {
+        assert_eq!(holds(&format!("{} {change}", field(id)), &format!("{} {undo}", field(id))), json!(true), "{id}");
+    }
+    assert_eq!(holds(&format!("{} field.value = \"token\"", field("hidden")), "return 0"), json!(false));
+}
+
 #[test]
 fn sleep_dialogs_downloads_windows_and_pages() {
     let pages = Pages::start();
@@ -382,6 +429,29 @@ fn a_dialog_in_a_users_tab_answers_page_tools_at_once() {
         session.call("evaluate", json!({ "tab": tab, "js": "document.title" })).ok().filter(|value| value["value"] == json!("true"))
     });
     assert_eq!(title["value"], json!("true"));
+}
+
+#[test]
+fn addresses_and_files_given_at_launch_open_once() {
+    let pages = Pages::start();
+    let mut session = Session::launch();
+    let file = session.scratch("fern care.html");
+    std::fs::write(&file, "<title>Fern care</title><p>Water them.").expect("a page");
+    let file = file.to_str().expect("a path").to_owned();
+    let open = |session: &Session, part: &str| {
+        let list = session.ok("tabs.list", json!({}));
+        list["tabs"].as_array().into_iter().flatten().filter(|tab| tab["url"].as_str().is_some_and(|url| url.contains(part))).count()
+    };
+    let (first, second, third) = (pages.url("/page/first"), pages.url("/page/second"), pages.url("/page/third"));
+
+    session.relaunch_at(&[&first, &file]);
+    eventually("both to open", || (open(&session, "/page/first") > 0 && open(&session, "fern%20care.html") > 0).then_some(()));
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!((open(&session, "/page/first"), open(&session, "fern%20care.html")), (1, 1));
+
+    session.launch_again(&[&second]);
+    session.launch_again(&["--new-window", &third]);
+    eventually("the later addresses", || (open(&session, "/page/second") == 1 && open(&session, "/page/third") == 1).then_some(()));
 }
 
 #[test]

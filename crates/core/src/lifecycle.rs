@@ -2,6 +2,13 @@ use crate::settings_browse::TabPolicy;
 
 pub const AUDIO_GRACE_MS: i64 = 60_000;
 pub const TICK_SECONDS: u64 = 30;
+const RELIEF_SHARE: usize = 4;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemoryPressure {
+    Low,
+    Critical,
+}
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TabFacts {
@@ -16,6 +23,7 @@ pub struct TabFacts {
     pub audible: bool,
     pub last_audible_ms: Option<i64>,
     pub hidden_since_ms: i64,
+    pub unsaved: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +36,7 @@ pub enum Blocker {
     Ephemeral,
     Audio,
     Pinned,
+    Unsaved,
 }
 
 impl Blocker {
@@ -41,6 +50,7 @@ impl Blocker {
             Blocker::Ephemeral => "the tab is in an ephemeral Space",
             Blocker::Audio => "the tab is playing audio",
             Blocker::Pinned => "pinned tabs are set to never sleep",
+            Blocker::Unsaved => "the page holds input that was not sent",
         }
     }
 }
@@ -74,7 +84,34 @@ pub fn blocker(policy: &TabPolicy, tab: &TabFacts, now_ms: i64, explicit: bool) 
     if policy.never_sleep_pinned && tab.pinned {
         return Some(Blocker::Pinned);
     }
+    if tab.unsaved {
+        return Some(Blocker::Unsaved);
+    }
     None
+}
+
+fn longest_hidden_first<'a>(policy: &TabPolicy, tabs: &'a [TabFacts], now_ms: i64) -> Vec<&'a TabFacts> {
+    let mut eligible: Vec<&TabFacts> = tabs.iter().filter(|tab| blocker(policy, tab, now_ms, false).is_none()).collect();
+    eligible.sort_by_key(|tab| tab.hidden_since_ms);
+    eligible
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Relief {
+    pub candidates: Vec<String>,
+    pub count: usize,
+}
+
+pub fn relief(policy: &TabPolicy, tabs: &[TabFacts], now_ms: i64, pressure: MemoryPressure) -> Relief {
+    if !policy.sleep_enabled {
+        return Relief::default();
+    }
+    let candidates: Vec<String> = longest_hidden_first(policy, tabs, now_ms).into_iter().map(|tab| tab.id.clone()).collect();
+    let count = match pressure {
+        MemoryPressure::Low => candidates.len().div_ceil(RELIEF_SHARE),
+        MemoryPressure::Critical => candidates.len(),
+    };
+    Relief { candidates, count }
 }
 
 pub fn to_sleep(policy: &TabPolicy, tabs: &[TabFacts], now_ms: i64) -> Vec<String> {
@@ -85,8 +122,7 @@ pub fn to_sleep_after(policy: &TabPolicy, tabs: &[TabFacts], now_ms: i64, timeou
     if !policy.sleep_enabled {
         return Vec::new();
     }
-    let mut eligible: Vec<&TabFacts> = tabs.iter().filter(|tab| blocker(policy, tab, now_ms, false).is_none()).collect();
-    eligible.sort_by_key(|tab| tab.hidden_since_ms);
+    let eligible = longest_hidden_first(policy, tabs, now_ms);
     let mut chosen: Vec<String> =
         eligible.iter().filter(|tab| now_ms - tab.hidden_since_ms >= timeout_ms).map(|tab| tab.id.clone()).collect();
     let awake = tabs.iter().filter(|tab| tab.awake).count();
@@ -157,5 +193,41 @@ mod tests {
         let pinned = TabFacts { pinned: true, ..awake("t3", 0) };
         assert_eq!(blocker(&TabPolicy { never_sleep_pinned: true, ..policy.clone() }, &pinned, 0, false), Some(Blocker::Pinned));
         assert_eq!(blocker(&policy, &pinned, 0, false), None);
+        let unsaved = TabFacts { unsaved: true, ..awake("t4", 0) };
+        assert_eq!(blocker(&policy, &unsaved, 0, false), Some(Blocker::Unsaved));
+        assert_eq!(blocker(&policy, &unsaved, 0, true), None);
+    }
+
+    #[test]
+    fn low_memory_sleeps_a_share_of_the_tabs_longest_hidden_first() {
+        let policy = TabPolicy::default();
+        let tabs: Vec<TabFacts> = [("t1", 500), ("t2", 100), ("t3", 400), ("t4", 200), ("t5", 300)].map(|(id, at)| awake(id, at)).into();
+        let order = ["t2", "t4", "t5", "t3", "t1"].map(str::to_owned).to_vec();
+        assert_eq!(relief(&policy, &tabs, 1_000, MemoryPressure::Low), Relief { candidates: order.clone(), count: 2 });
+        assert_eq!(relief(&policy, &tabs, 1_000, MemoryPressure::Critical), Relief { candidates: order, count: 5 });
+        assert_eq!(relief(&policy, &tabs[..1], 1_000, MemoryPressure::Low).count, 1);
+        assert_eq!(relief(&policy, &[], 1_000, MemoryPressure::Critical), Relief::default());
+    }
+
+    #[test]
+    fn low_memory_follows_the_rules_of_the_timer() {
+        let policy = TabPolicy { never_sleep_pinned: true, ..TabPolicy::default() };
+        let tabs = [
+            TabFacts { visible: true, ..awake("visible", 0) },
+            TabFacts { loading: true, ..awake("loading", 0) },
+            TabFacts { agent: true, ..awake("agent", 0) },
+            TabFacts { keep_awake: true, ..awake("kept", 0) },
+            TabFacts { ephemeral: true, ..awake("ephemeral", 0) },
+            TabFacts { audible: true, ..awake("audible", 0) },
+            TabFacts { last_audible_ms: Some(1), ..awake("quiet", 0) },
+            TabFacts { pinned: true, ..awake("pinned", 0) },
+            TabFacts { unsaved: true, ..awake("unsaved", 0) },
+            TabFacts { awake: false, ..awake("asleep", 0) },
+            awake("free", 5),
+        ];
+        let relieved = relief(&policy, &tabs, 10, MemoryPressure::Critical);
+        assert_eq!(relieved, Relief { candidates: vec!["free".into()], count: 1 });
+        let off = TabPolicy { sleep_enabled: false, ..policy };
+        assert_eq!(relief(&off, &tabs, 10, MemoryPressure::Critical), Relief::default());
     }
 }

@@ -2,13 +2,21 @@ use std::path::{Path, PathBuf};
 
 use crate::types::{Rect, WebViewId};
 
-pub fn pdf_text(path: &Path) -> Option<String> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PdfRefusal {
+    NoText,
+    NeedsPassword,
+    UnknownEncryption,
+}
+
+pub fn pdf_text(path: &Path) -> Result<String, PdfRefusal> {
     #[cfg(target_os = "macos")]
-    return crate::macos::pdf_text(path);
+    let text = crate::macos::pdf_text(path);
     #[cfg(target_os = "linux")]
-    return crate::linux::pdf_text(path);
+    let text = crate::linux::pdf_text(path);
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    return crate::pdf_text::text(path);
+    let text = crate::pdf_text::text(path);
+    text.filter(|text| !text.trim().is_empty()).ok_or_else(|| crate::pdf_text::refusal(path))
 }
 
 #[derive(Debug)]

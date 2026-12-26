@@ -7,6 +7,9 @@ fn main() {
 }
 
 #[cfg(target_os = "linux")]
+mod gtk_log;
+
+#[cfg(target_os = "linux")]
 mod scenario {
     use std::cell::RefCell;
     use std::collections::{HashMap, VecDeque};
@@ -1714,6 +1717,7 @@ if (location.search === "?seed") {
             "index.html" => Some(("text/html".to_string(), CHROME_HTML.as_bytes().to_vec())),
             _ => None,
         }));
+        super::gtk_log::fail_on_criticals();
         run(handle);
     }
 }

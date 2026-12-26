@@ -198,12 +198,14 @@ pub fn open_main(browser: &mut Browser, app: &mut App) -> WindowId {
     add_window(browser, app, WindowKind::Main)
 }
 
-pub fn open_window(browser: &mut Browser, app: &mut App) -> WindowId {
+pub fn open_window(browser: &mut Browser, app: &mut App, urls: Vec<String>) -> WindowId {
     let window = add_window(browser, app, WindowKind::Main);
-    let url = initial_url(browser);
-    let request = OpenTab { url, space: None, background: false, owner: None, section: Some(Section::Today) };
-    if let Ok(tab) = browser.open_tab_hidden(app, request) {
-        show_in(browser, app, window, &tab);
+    let urls = if urls.is_empty() { vec![initial_url(browser)] } else { urls };
+    for url in urls {
+        let request = OpenTab { url, space: None, background: false, owner: None, section: Some(Section::Today) };
+        if let Ok(tab) = browser.open_tab_hidden(app, request) {
+            show_in(browser, app, window, &tab);
+        }
     }
     app.focus_window(window);
     window

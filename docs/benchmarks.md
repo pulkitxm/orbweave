@@ -24,6 +24,7 @@ cargo run --release -p orbweave-bench -- load --runs 1 --pages 2 --browsers orbw
 | `--cold N` | Cold starts per browser. Drops the file cache of the whole machine before each one, so it needs root or passwordless `sudo`. Off by default. |
 | `--tabs LIST` | Open tabs in the memory suite, such as `1,10,30`. The sleep suite uses the largest. |
 | `--pages N` | How many corpus pages the load and idle suites use, up to 10. |
+| `--own-sites` | Open every tab from its own site, `N.localhost` (memory and sleep suites). WebKit keeps ended page processes per site, which tabs on one host hide. |
 | `--browsers LIST` | Only these browsers. |
 | `--browser-path B=PATH` | Use browser `B` at `PATH`, for one that is not in `PATH` or `/Applications`. |
 | `--strict` | Stop unless the preflight passes. |
@@ -110,6 +111,8 @@ Linux counts CPU time in steps of 10 ms per process, so keep the window long.
 |---|---|
 | `mem.tree.memory_bytes` | Memory of all processes of the browser, with the given number of tabs. The number to compare. |
 | `mem.main.memory_bytes` | The same for the main process. |
+| `mem.network.memory_bytes`, `mem.web.memory_bytes`, `mem.gpu.memory_bytes`, `mem.sandbox.memory_bytes` | The same for each kind of process. |
+| `mem.web.each_bytes` | Average of one page process. |
 | `mem.tree.rss_bytes` | Resident size summed over the processes. Counts shared memory several times, so never compare with it. |
 
 On Linux memory is PSS from `/proc/<pid>/smaps_rollup`, which splits shared pages between the processes that use them, including other apps. On macOS it is the physical footprint that Activity Monitor shows. The two are not comparable. If one process of a browser cannot be read, there is no number for that run.
@@ -123,6 +126,7 @@ orbweave only, because the sleep timers of the others cannot be set or observed 
 | Metric | Meaning |
 |---|---|
 | `sleep.awake_bytes`, `sleep.asleep_bytes` | Memory with every tab awake, and with every hidden tab asleep. |
+| `sleep.awake.*`, `sleep.asleep.*` | The same split by kind of process, with every tab awake and with every hidden tab asleep. |
 | `sleep.one_tab_bytes` | Memory of a separate launch with the visible tab alone. |
 | `sleep.reclaim_ratio` | Share of the cost of the hidden tabs that came back. 1 means all of it. |
 | `sleep.left_per_tab_bytes` | What a sleeping tab still costs. |

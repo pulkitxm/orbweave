@@ -17,8 +17,9 @@ $ orbweave term https://example.com --mode text</code></pre>
 </tbody>
 </table>
 <p>orbweave picks the first mode that fits, in the order of the table: kitty and iTerm2 from the environment, then sixel when the terminal lists it in its device attributes, then text. <code>--mode kitty</code>, <code>--mode iterm</code>, <code>--mode sixel</code> or <code>--mode text</code> picks it yourself. xterm draws sixel only when it starts as a graphics terminal, such as <code>xterm -ti vt340</code>. The page is sized to the terminal and resized with it.</p>
-<p>A frame is sent only when the page changes, so an idle page sends nothing. When a small part changes, such as a blinking caret or one line, only the cells around it are sent. A resize, a scroll of most of the page or a change to more than half of it sends the whole page again.</p>
-<p>After input orbweave checks for changes every 60 ms, then every 250 ms, then once a second once the page has been still for five seconds, which keeps the terminal responsive and light on CPU.</p>
+<p>A frame is sent only when the page changes, so an idle page sends nothing. When a small part changes, such as a blinking caret or one line, only the cells around it are sent. A scroll moves what is already on screen and sends only the new rows. A resize or a change to more than half of the page sends the whole page again.</p>
+<p>orbweave captures again as soon as the terminal has drawn the last frame while the page changes, and slows down to about one check a second when it is still, or one every five seconds while the terminal is in the background. On a slow link it skips old frames instead of queueing them.</p>
+<p>Inside tmux and screen the outer terminal is ignored: sixel is used when the multiplexer passes it through, and text otherwise.</p>
 
 <h2>Keys and mouse</h2>
 <table>

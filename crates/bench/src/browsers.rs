@@ -279,8 +279,8 @@ pub fn home_env(profile: &Path, inherited: impl Fn(&str) -> Option<String>) -> V
         pair("XDG_CACHE_HOME", dir("home/.cache")),
         pair("XDG_DATA_HOME", dir("home/.local/share")),
         pair("XDG_STATE_HOME", dir("home/.local/state")),
-        pair("NO_PROXY", "127.0.0.1"),
-        pair("no_proxy", "127.0.0.1"),
+        pair("NO_PROXY", "127.0.0.1,.localhost"),
+        pair("no_proxy", "127.0.0.1,.localhost"),
     ];
     if inherited("XDG_RUNTIME_DIR").is_none() {
         env.push(pair("XDG_RUNTIME_DIR", dir("runtime")));

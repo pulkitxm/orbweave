@@ -296,6 +296,7 @@ fn agents_change_settings_with_approval_and_never_their_own_powers() {
         &["settings", "set", "agents.default_access", "full"][..],
         &["settings", "set", "env.watch_commands", "{}"],
         &["settings", "reset"],
+        &["backup", "code"],
     ] {
         let denied = app.agent(user_only);
         assert!(denied.stderr.starts_with("denied_by_policy"), "{user_only:?}: {}", denied.stderr);

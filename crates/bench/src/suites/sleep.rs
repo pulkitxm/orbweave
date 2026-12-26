@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::{Table, give_up, launch_loaded, median_of, report_failure, sleep_s, stop, window};
+use super::{Table, give_up, launch_loaded, median_of, push_kinds, report_failure, sleep_s, stop, window};
 use crate::browsers::{Browser, Session};
 use crate::probe::TreeSample;
 use crate::{Ctx, machine};
@@ -85,6 +85,8 @@ fn measure(ctx: &Ctx, tabs: usize, table: &mut Table) -> Result<(), String> {
     ] {
         table.push(&scenario, Browser::Orbweave, metric, value, &conditions, Value::Null);
     }
+    push_kinds(table, &scenario, Browser::Orbweave, "sleep.awake", &awake_samples, &conditions);
+    push_kinds(table, &scenario, Browser::Orbweave, "sleep.asleep", &asleep_samples, &conditions);
     stop(session, table);
     Ok(())
 }
@@ -102,6 +104,7 @@ pub fn run(ctx: &Ctx) -> Result<(), String> {
             "runs": runs,
             "tabs": tabs,
             "sleep_after_s": ctx.options.sleep_after_s,
+            "own_sites": ctx.options.own_sites,
             "orbweave_settings": settings(),
             "metrics": {
                 "sleep.awake_bytes": "memory with every tab awake",

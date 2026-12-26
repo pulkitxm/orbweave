@@ -74,7 +74,11 @@ pub struct IpcStream {
 
 impl IpcStream {
     pub fn connect(name: &str) -> io::Result<IpcStream> {
-        Ok(IpcStream { inner: UnixStream::connect(name)? })
+        let stream = IpcStream { inner: UnixStream::connect(name)? };
+        if !stream.peer_is_current_user()? {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "another user serves this IPC endpoint"));
+        }
+        Ok(stream)
     }
 
     pub fn try_clone(&self) -> io::Result<IpcStream> {

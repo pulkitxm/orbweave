@@ -5,6 +5,7 @@ const COLOR_CHUNKS: &[&[u8; 4]] = &[b"cHRM", b"cICP", b"gAMA", b"iCCP", b"sRGB"]
 const ZLIB_HEADER: [u8; 2] = [0x78, 0x9c];
 const TRUECOLOR: u8 = 2;
 const ADLER_MODULUS: u32 = 65_521;
+const ADLER_BLOCK: usize = 5552;
 const MAX_PIXELS: usize = 64_000_000;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -34,6 +35,16 @@ pub enum Change {
     Full,
 }
 
+impl Change {
+    pub fn cells(&self, cols: u16, rows: u16) -> usize {
+        match self {
+            Change::Same => 0,
+            Change::Areas(areas) => areas.iter().map(Area::cells).sum(),
+            Change::Full => usize::from(cols) * usize::from(rows),
+        }
+    }
+}
+
 impl Area {
     pub fn cells(&self) -> usize {
         usize::from(self.cols) * usize::from(self.rows)
@@ -46,7 +57,7 @@ impl Area {
             && self.row + self.rows >= other.row + other.rows
     }
 
-    fn joined(&self, other: &Area) -> Area {
+    pub fn joined(&self, other: &Area) -> Area {
         let col = self.col.min(other.col);
         let row = self.row.min(other.row);
         let x = self.x.min(other.x);
@@ -99,19 +110,35 @@ impl Frame {
         &self.rgb[start..start + area.width * 3]
     }
 
-    pub fn scaled(self, width: usize, height: usize) -> Frame {
-        if (self.width, self.height) == (width, height) {
-            return self;
-        }
+    pub fn scaled(&self, area: &Area, width: usize, height: usize) -> Frame {
         let mut rgb = Vec::with_capacity(width * height * 3);
+        let columns: Vec<usize> = (0..width).map(|x| x * area.width / width.max(1) * 3).collect();
         for y in 0..height {
-            let row = y * self.height / height * self.width;
-            for x in 0..width {
-                let start = (row + x * self.width / width) * 3;
-                rgb.extend_from_slice(&self.rgb[start..start + 3]);
+            let line = self.line(area, y * area.height / height);
+            if width == area.width {
+                rgb.extend_from_slice(line);
+            } else {
+                rgb.extend(columns.iter().flat_map(|&at| [line[at], line[at + 1], line[at + 2]]));
             }
         }
-        Frame { width, height, rgb, color_chunks: self.color_chunks }
+        Frame { width, height, rgb, color_chunks: Vec::new() }
+    }
+
+    pub fn paste(&mut self, part: &Frame, area: &Area) {
+        for (offset, line) in part.rgb.chunks_exact(area.width * 3).enumerate() {
+            let start = ((area.y + offset) * self.width + area.x) * 3;
+            self.rgb[start..start + line.len()].copy_from_slice(line);
+        }
+    }
+
+    pub fn cells(&self, col: u16, row: u16, cols: u16, rows: u16, screen: (u16, u16)) -> Option<Area> {
+        let (all_cols, all_rows) = (usize::from(screen.0), usize::from(screen.1));
+        if !self.width.is_multiple_of(all_cols) || !self.height.is_multiple_of(all_rows) {
+            return None;
+        }
+        let (width, height) = (self.width / all_cols, self.height / all_rows);
+        let [x, y, w, h] = [col, row, cols, rows].map(usize::from);
+        Some(Area { col, row, cols, rows, x: x * width, y: y * height, width: w * width, height: h * height })
     }
 
     pub fn decode_png(bytes: &[u8]) -> Option<Frame> {
@@ -152,14 +179,16 @@ impl Frame {
             return None;
         }
         let (samples, channels, sample) = decode_samples(bytes, &data, (width, height), (channels, sample))?;
-        let pixel = channels * sample;
-        let mut rgb = Vec::with_capacity(width * height * 3);
-        for value in samples.chunks_exact(pixel) {
-            let color = if channels < 3 { [value[0]; 3] } else { [value[0], value[sample], value[2 * sample]] };
-            let alpha = if channels.is_multiple_of(2) { u32::from(value[pixel - sample]) } else { 255 };
-            rgb.extend(color.map(|c| ((u32::from(c) * alpha + 255 * (255 - alpha) + 127) / 255) as u8));
-        }
+        let rgb = match (channels, sample) {
+            (3, 1) => samples,
+            (4, 1) => flattened(&samples),
+            _ => flattened(&eight_bit_rgba(&samples, channels, sample)),
+        };
         Some(Frame { width, height, rgb, color_chunks })
+    }
+
+    pub fn encodes() -> bool {
+        Algorithm::Deflate.is_available()
     }
 
     pub fn encode_png(&self, area: &Area) -> Option<Vec<u8>> {
@@ -178,6 +207,41 @@ impl Frame {
         push_chunk(&mut png, b"IDAT", &deflate(&raw)?);
         push_chunk(&mut png, b"IEND", &[]);
         Some(png)
+    }
+
+    pub fn scroll_to(&self, next: &Frame, rows: u16) -> Option<i32> {
+        let rows = usize::from(rows.max(1));
+        if (self.width, self.height) != (next.width, next.height) || !self.height.is_multiple_of(rows) {
+            return None;
+        }
+        let step = self.height / rows;
+        let lines = |frame: &Frame| frame.rgb.chunks_exact(frame.width * 3).map(fingerprint).collect::<Vec<u64>>();
+        let (old, new) = (lines(self), lines(next));
+        let matching = |shift: i32| {
+            let distance = shift.unsigned_abs() as usize * step;
+            let (from, to) = if shift > 0 { (&old[distance..], &new[..]) } else { (&old[..], &new[distance..]) };
+            from.iter().zip(to).filter(|(a, b)| a == b).count()
+        };
+        let still = matching(0);
+        let farthest = rows as i32 - 1;
+        (-farthest..=farthest)
+            .filter(|&shift| shift != 0)
+            .map(|shift| (matching(shift), shift))
+            .max()
+            .filter(|&(lines, _)| lines > still && lines * 3 > self.height)
+            .map(|(_, shift)| shift)
+    }
+
+    pub fn scrolled(&self, shift: i32, rows: u16, next: &Frame) -> Frame {
+        let distance = shift.unsigned_abs() as usize * (self.height / usize::from(rows.max(1))) * self.width * 3;
+        let kept = self.rgb.len() - distance;
+        let mut rgb: Vec<u8> = next.rgb.iter().map(|value| !value).collect();
+        if shift > 0 {
+            rgb[..kept].copy_from_slice(&self.rgb[distance..]);
+        } else {
+            rgb[distance..].copy_from_slice(&self.rgb[..kept]);
+        }
+        Frame { rgb, color_chunks: self.color_chunks.clone(), ..*self }
     }
 
     pub fn change(&self, next: &Frame, cols: u16, rows: u16) -> Change {
@@ -223,6 +287,34 @@ impl Frame {
     }
 }
 
+fn flattened(rgba: &[u8]) -> Vec<u8> {
+    let pixels = rgba.as_chunks::<4>().0;
+    let mut rgb = vec![0; pixels.len() * 3];
+    for (&[r, g, b, alpha], out) in pixels.iter().zip(rgb.as_chunks_mut::<3>().0) {
+        let over_white = |c: u8| ((u32::from(c) * u32::from(alpha) + 255 * (255 - u32::from(alpha)) + 127) / 255) as u8;
+        *out = if alpha == 255 { [r, g, b] } else { [r, g, b].map(over_white) };
+    }
+    rgb
+}
+
+fn eight_bit_rgba(samples: &[u8], channels: usize, sample: usize) -> Vec<u8> {
+    let pixel = channels * sample;
+    let rgba = samples.chunks_exact(pixel).flat_map(|value| {
+        let [r, g, b] = if channels < 3 { [value[0]; 3] } else { [value[0], value[sample], value[2 * sample]] };
+        [r, g, b, if channels.is_multiple_of(2) { value[pixel - sample] } else { 255 }]
+    });
+    rgba.collect()
+}
+
+fn fingerprint(line: &[u8]) -> u64 {
+    let (words, rest) = line.as_chunks::<8>();
+    let tail = rest.iter().fold(0, |tail, &byte| tail << 8 | u64::from(byte));
+    words.iter().map(|word| u64::from_le_bytes(*word)).chain([tail]).fold(0, |hash: u64, word| {
+        let mixed = (hash ^ word).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        mixed ^ mixed >> 32
+    })
+}
+
 fn stops(cells: u16, pixels: usize) -> Vec<(u16, usize)> {
     let total = usize::from(cells.max(1));
     (0..=cells.max(1))
@@ -250,32 +342,47 @@ fn decode_samples(_png: &[u8], data: &[u8], size: (usize, usize), format: (usize
     if raw.len() != (stride + 1) * height {
         return None;
     }
-    unfilter(&mut raw, stride, pixel)?;
-    let samples = raw.chunks_exact(stride + 1).flat_map(|line| &line[1..]).copied().collect();
+    let mut samples = vec![0; stride * height];
+    let mut above = vec![0; stride];
+    for (line, out) in raw.chunks_exact_mut(stride + 1).zip(samples.chunks_exact_mut(stride)) {
+        let (filter, line) = line.split_first_mut()?;
+        match pixel {
+            3 => unfilter::<3>(*filter, line, &above),
+            4 => unfilter::<4>(*filter, line, &above),
+            6 => unfilter::<6>(*filter, line, &above),
+            8 => unfilter::<8>(*filter, line, &above),
+            1 => unfilter::<1>(*filter, line, &above),
+            2 => unfilter::<2>(*filter, line, &above),
+            _ => None,
+        }?;
+        above.copy_from_slice(line);
+        out.copy_from_slice(line);
+    }
     Some((samples, channels, sample))
 }
 
 #[cfg(unix)]
-fn unfilter(raw: &mut [u8], stride: usize, pixel: usize) -> Option<()> {
-    let mut above = vec![0u8; stride];
-    for line in raw.chunks_exact_mut(stride + 1) {
-        let (filter, line) = line.split_first_mut()?;
-        for at in 0..stride {
-            let up = above[at];
-            let (left, corner) = if at >= pixel { (line[at - pixel], above[at - pixel]) } else { (0, 0) };
-            let guess = match *filter {
-                0 => break,
-                1 => left,
-                2 => up,
-                3 => ((u16::from(left) + u16::from(up)) / 2) as u8,
-                4 => paeth(left, up, corner),
-                _ => return None,
-            };
-            line[at] = line[at].wrapping_add(guess);
-        }
-        above.copy_from_slice(line);
+fn unfilter<const PIXEL: usize>(filter: u8, line: &mut [u8], above: &[u8]) -> Option<()> {
+    match filter {
+        0 => {}
+        1 => predicted::<PIXEL>(line, above, |left, _, _| left),
+        2 => line.iter_mut().zip(above).for_each(|(value, up)| *value = value.wrapping_add(*up)),
+        3 => predicted::<PIXEL>(line, above, |left, up, _| ((u16::from(left) + u16::from(up)) / 2) as u8),
+        4 => predicted::<PIXEL>(line, above, paeth),
+        _ => return None,
     }
     Some(())
+}
+
+#[cfg(unix)]
+fn predicted<const PIXEL: usize>(line: &mut [u8], above: &[u8], guess: impl Fn(u8, u8, u8) -> u8) {
+    let (mut left, mut corner) = ([0; PIXEL], [0; PIXEL]);
+    for (value, up) in line.as_chunks_mut::<PIXEL>().0.iter_mut().zip(above.as_chunks::<PIXEL>().0) {
+        for at in 0..PIXEL {
+            value[at] = value[at].wrapping_add(guess(left[at], up[at], corner[at]));
+        }
+        (left, corner) = (*value, *up);
+    }
 }
 
 #[cfg(unix)]
@@ -299,7 +406,7 @@ fn inflate(zlib: &[u8]) -> Option<Vec<u8>> {
 }
 
 fn deflate(raw: &[u8]) -> Option<Vec<u8>> {
-    if !Algorithm::Deflate.is_available() {
+    if !Frame::encodes() {
         return None;
     }
     let packed = compress::compress(raw).ok()?;
@@ -339,10 +446,15 @@ fn crc32(bytes: &[u8]) -> u32 {
 }
 
 fn adler32(bytes: &[u8]) -> u32 {
-    let (low, high) = bytes.iter().fold((1u32, 0u32), |(low, high), byte| {
-        let low = (low + u32::from(*byte)) % ADLER_MODULUS;
-        (low, (high + low) % ADLER_MODULUS)
-    });
+    let (mut low, mut high) = (1u32, 0u32);
+    for block in bytes.chunks(ADLER_BLOCK) {
+        for byte in block {
+            low += u32::from(*byte);
+            high += low;
+        }
+        low %= ADLER_MODULUS;
+        high %= ADLER_MODULUS;
+    }
     high << 16 | low
 }
 
@@ -404,6 +516,26 @@ mod tests {
     }
 
     #[test]
+    fn a_scroll_by_whole_rows_is_found_and_leaves_only_the_new_rows() {
+        let mut frame = blank(8, 100);
+        for (line, pixels) in frame.rgb.as_chunks_mut::<24>().0.iter_mut().enumerate() {
+            pixels.fill((line * 2) as u8);
+        }
+        let mut next = blank(8, 100);
+        next.rgb[..60 * 24].copy_from_slice(&frame.rgb[40 * 24..]);
+        next.rgb[60 * 24..].fill(201);
+        assert_eq!(frame.scroll_to(&next, 5), Some(2));
+        let below = Area { col: 0, row: 3, cols: 2, rows: 2, x: 0, y: 60, width: 8, height: 40 };
+        assert_eq!(frame.scrolled(2, 5, &next).change(&next, 2, 5), Change::Areas(vec![below]));
+        assert_eq!(next.scroll_to(&frame, 5), Some(-2));
+        let above = Area { row: 0, y: 0, ..below };
+        assert_eq!(next.scrolled(-2, 5, &frame).change(&frame, 2, 5), Change::Areas(vec![above]));
+        assert_eq!(frame.scroll_to(&frame.clone(), 5), None);
+        assert_eq!(frame.scroll_to(&next, 7), None);
+        assert_eq!(blank(8, 100).scroll_to(&painted(&blank(8, 100), 0, 0, 8, 100), 5), None);
+    }
+
+    #[test]
     fn large_changes_and_resizes_repaint_everything() {
         let frame = blank(80, 100);
         assert_eq!(frame.change(&painted(&frame, 0, 0, 80, 60), 10, 5), Change::Full);
@@ -433,7 +565,20 @@ mod tests {
     #[test]
     fn scaling_repeats_the_nearest_pixel() {
         let frame = Frame { width: 2, height: 1, rgb: vec![1, 1, 1, 2, 2, 2], color_chunks: Vec::new() };
-        assert_eq!(frame.scaled(4, 2).rgb, [[1; 6], [2; 6], [1; 6], [2; 6]].concat());
+        assert_eq!(frame.scaled(&frame.whole(1, 1), 4, 2).rgb, [[1; 6], [2; 6], [1; 6], [2; 6]].concat());
+        let right = Area { x: 1, width: 1, ..frame.whole(1, 1) };
+        assert_eq!(frame.scaled(&right, 2, 1).rgb, [2; 6]);
+    }
+
+    #[test]
+    fn a_part_is_pasted_on_whole_cells() {
+        let mut frame = blank(80, 100);
+        let area = frame.cells(2, 1, 3, 2, (10, 5)).unwrap();
+        assert_eq!((area.x, area.y, area.width, area.height), (16, 20, 24, 40));
+        let before = frame.clone();
+        frame.paste(&Frame { rgb: vec![0; 24 * 40 * 3], ..blank(24, 40) }, &area);
+        assert_eq!(before.change(&frame, 10, 5), Change::Areas(vec![area]));
+        assert_eq!(frame.cells(0, 0, 1, 1, (9, 5)), None);
     }
 
     #[cfg(unix)]

@@ -6,9 +6,9 @@ mod unix;
 mod windows;
 
 #[cfg(unix)]
-pub use unix::{REPORTS_PIXELS, Raw, SIZE_QUERY, is_terminal, on_abrupt_exit, read_input, size};
+pub use unix::{REPORTS_PIXELS, Raw, SIZE_QUERY, asked_to_end, end_as_asked, is_terminal, on_abrupt_exit, read_input, size};
 #[cfg(windows)]
-pub use windows::{REPORTS_PIXELS, Raw, SIZE_QUERY, is_terminal, on_abrupt_exit, read_input, size};
+pub use windows::{REPORTS_PIXELS, Raw, SIZE_QUERY, asked_to_end, end_as_asked, is_terminal, on_abrupt_exit, read_input, size};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Size {

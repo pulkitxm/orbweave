@@ -16,6 +16,7 @@ const AGENT_MARKERS: &[(&str, &str)] = &[
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LaunchOptions {
     pub urls: Vec<String>,
+    pub new_window: bool,
     pub hidden: bool,
     pub agents_only: bool,
     pub headless: Option<String>,
@@ -82,6 +83,14 @@ pub fn looks_like_url(word: &str) -> bool {
     word.contains("://") || word.starts_with("about:") || word.starts_with("data:")
 }
 
+fn address(word: &str) -> Option<String> {
+    if looks_like_url(word) {
+        return Some(word.to_owned());
+    }
+    let path = std::path::Path::new(word);
+    (word.contains(['/', '\\', '.']) && path.is_file()).then(|| orbweave_platform::file_url(path)).flatten()
+}
+
 fn truthy(value: Option<String>) -> bool {
     value.is_some_and(|v| !matches!(v.as_str(), "0" | "false" | "no" | "off"))
 }
@@ -89,6 +98,7 @@ fn truthy(value: Option<String>) -> bool {
 pub fn parse(args: &[String], env: &dyn Environment) -> Result<Role, String> {
     let mut client = ClientOptions::default();
     let mut hidden = truthy(env.var(HIDDEN_ENV));
+    let mut new_window = false;
     let mut rest: Vec<String> = Vec::new();
     let mut index = 0;
     let mut leading = true;
@@ -104,6 +114,7 @@ pub fn parse(args: &[String], env: &dyn Environment) -> Result<Role, String> {
             "--json" => client.json = true,
             "--no-launch" => client.no_launch = true,
             "--hidden" => hidden = true,
+            "--new-window" if leading => new_window = true,
             "--version" | "-V" if leading => return Ok(Role::Version),
             "--agent" if leading => client.agent = Some(value("agent")?),
             "--instance" if leading => client.instance = Some(value("instance")?),
@@ -134,6 +145,7 @@ pub fn parse(args: &[String], env: &dyn Environment) -> Result<Role, String> {
     let watch_pid = env.var(WATCH_PID_ENV).and_then(|pid| pid.parse().ok());
     let browser = |urls: Vec<String>| LaunchOptions {
         urls,
+        new_window,
         hidden,
         instance: client.instance.clone(),
         data_dir: client.data_dir.clone(),
@@ -143,7 +155,9 @@ pub fn parse(args: &[String], env: &dyn Environment) -> Result<Role, String> {
     match rest.first().map(String::as_str) {
         None => Ok(Role::Browser(browser(Vec::new()))),
         Some("version") if rest.len() == 1 => Ok(Role::Version),
-        Some(first) if looks_like_url(first) => Ok(Role::Browser(browser(rest))),
+        Some(first) if address(first).is_some() => {
+            Ok(Role::Browser(browser(rest.into_iter().map(|word| address(&word).unwrap_or(word)).collect())))
+        }
         Some("serve") => serve(&rest[1..], browser(Vec::new())),
         Some(first) if first == "--headless" || first.starts_with("--headless=") => serve(&rest, browser(Vec::new())),
         Some("mcp") => mcp(&rest[1..], client),
@@ -219,8 +233,7 @@ fn serve(args: &[String], mut options: LaunchOptions) -> Result<Role, String> {
                     options.agents_only = true;
                     options.headless = Some(mode.to_owned());
                 }
-                None if looks_like_url(other) => options.urls.push(other.to_owned()),
-                None => return Err(format!("unknown serve flag {other}")),
+                None => options.urls.push(address(other).ok_or_else(|| format!("unknown serve flag {other}"))?),
             },
         }
     }
@@ -288,6 +301,26 @@ mod tests {
     fn a_bare_url_starts_or_hands_off_to_the_browser() {
         let Ok(Role::Browser(options)) = parse(&words("https://example.com"), &env(&[], true)) else { panic!("browser") };
         assert_eq!(options.urls, vec!["https://example.com".to_string()]);
+    }
+
+    #[test]
+    fn a_file_opens_in_the_browser_and_a_missing_one_is_a_command() {
+        let path = std::env::temp_dir().join(format!("ow page {}.html", orbweave_sys::random_u64()));
+        std::fs::write(&path, "<p>hello").expect("a page");
+        let word = path.to_string_lossy().into_owned();
+        let Ok(Role::Browser(options)) = parse(std::slice::from_ref(&word), &env(&[], true)) else { panic!("browser") };
+        assert_eq!(options.urls.len(), 1);
+        assert!(options.urls[0].starts_with("file:///") && options.urls[0].contains("/ow%20page%20"), "{:?}", options.urls);
+        std::fs::remove_file(&path).expect("removed");
+        assert!(matches!(parse(&[word], &env(&[], true)), Ok(Role::Cli(_))));
+    }
+
+    #[test]
+    fn a_new_window_can_be_asked_for_with_or_without_addresses() {
+        for (line, urls) in [("--new-window", 0), ("--new-window https://a.test", 1)] {
+            let Ok(Role::Browser(options)) = parse(&words(line), &env(&[], true)) else { panic!("browser") };
+            assert!(options.new_window && options.urls.len() == urls, "{options:?}");
+        }
     }
 
     #[test]

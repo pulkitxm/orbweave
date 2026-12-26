@@ -48,9 +48,13 @@ macro_rules! api {
 }
 
 api! {
+    fn g_cancellable_new() -> Ptr;
+    fn g_cancellable_cancel(cancellable: Ptr);
     fn g_file_get_path(file: Ptr) -> *mut c_char;
     fn g_list_model_get_n_items(list: Ptr) -> c_uint;
     fn g_list_model_get_item(list: Ptr, index: c_uint) -> Ptr;
+    fn g_type_name_from_instance(instance: Ptr) -> *const c_char;
+    fn gtk_window_get_toplevels() -> Ptr;
     fn g_input_stream_read(stream: Ptr, buffer: *mut u8, count: usize, cancellable: Ptr, error: *mut *mut GError) -> isize;
 
     fn gdk_pixbuf_new_from_stream(stream: Ptr, cancellable: Ptr, error: *mut *mut GError) -> Ptr;
@@ -89,6 +93,7 @@ api! {
     fn gtk_file_dialog_save(dialog: Ptr, parent: Ptr, cancellable: Ptr, callback: Option<AsyncReady>, data: Ptr);
     fn gtk_file_dialog_save_finish(dialog: Ptr, result: Ptr, error: *mut *mut GError) -> Ptr;
     fn gtk_dialog_error_quark() -> u32;
+    fn gtk_dialog_response(dialog: Ptr, response: c_int);
     fn gtk_print_unix_dialog_new(title: *const c_char, parent: Ptr) -> Ptr;
     fn gtk_print_unix_dialog_set_manual_capabilities(dialog: Ptr, capabilities: c_int);
     fn gtk_print_unix_dialog_set_embed_page_setup(dialog: Ptr, embed: c_int);

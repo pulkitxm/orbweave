@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::command::CommandSpec;
 use crate::registry::Registry;
-use crate::text::edit_distance;
+use crate::text::{clip, edit_distance};
 
 pub use args::{JSON_ARGS_FLAG, PARAMS_FLAG, coerce};
 pub use complete::{COMPLETE_COMMAND, COMPLETIONS_COMMAND, Shell, complete, script};
@@ -145,13 +145,16 @@ fn unknown_command(registry: &Registry, path: &[&str]) -> UsageError {
         let wanted = candidate.join(" ");
         let compared = path[..candidate.len().min(path.len())].join(" ");
         let limit = (compared.chars().count() / 3).max(1);
+        if compared.chars().count().abs_diff(wanted.chars().count()) > limit {
+            continue;
+        }
         let distance = edit_distance(&compared, &wanted);
         if distance > 0 && distance <= limit && best.as_ref().is_none_or(|(current, _)| distance < *current) {
             best = Some((distance, wanted));
         }
     }
     let hint = best.map(|(_, wanted)| format!(" (did you mean {wanted:?}?)")).unwrap_or_default();
-    UsageError::new(format!("unknown command {typed:?}{hint}"), Some(format!("{} --help", registry.program())))
+    UsageError::new(format!("unknown command {:?}{hint}", clip(&typed)), Some(format!("{} --help", registry.program())))
 }
 
 fn complete_request(registry: &Registry, words: &[&str]) -> String {

@@ -168,6 +168,11 @@ impl TreeSample {
         self.memory_where(|kind| kind == wanted)
     }
 
+    pub fn memory_each(&self, wanted: &str) -> Option<u64> {
+        let total = self.memory_of(wanted)?;
+        Some(total / self.per_pid.values().filter(|r| r.kind == wanted).count() as u64)
+    }
+
     fn memory_where(&self, wanted: impl Fn(&str) -> bool) -> Option<u64> {
         if !self.unreadable.is_empty() {
             return None;
@@ -319,6 +324,10 @@ mod tests {
         assert_eq!(tree.memory(), Some(150));
         assert_eq!(tree.memory_of("main"), Some(100));
         assert_eq!(tree.memory_of("zygote"), None);
+        assert_eq!(tree.memory_each("zygote"), None);
+        tree.per_pid.insert(3, reading("gpu", 1, None, Some(30)));
+        assert_eq!((tree.memory_of("gpu"), tree.memory_each("gpu")), (Some(80), Some(40)));
+        tree.per_pid.remove(&3);
         tree.unreadable.push("chrome (renderer)".into());
         assert_eq!((tree.memory(), tree.resident(), tree.cpu_ns()), (None, None, None));
         assert_eq!(tree.count(), 3);

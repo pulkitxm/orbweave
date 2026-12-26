@@ -157,6 +157,21 @@ pub fn median_of(samples: &[TreeSample], value: impl Fn(&TreeSample) -> Option<u
     stats::median(&values?)
 }
 
+pub fn push_kinds(table: &mut Table, scenario: &str, browser: Browser, prefix: &str, samples: &[TreeSample], conditions: &Value) {
+    for (name, kind) in [("main", "main"), ("network", "networking"), ("web", "webcontent"), ("gpu", "gpu"), ("sandbox", "sandbox")] {
+        table.push(
+            scenario,
+            browser,
+            &format!("{prefix}.{name}.memory_bytes"),
+            median_of(samples, |s| s.memory_of(kind)),
+            conditions,
+            Value::Null,
+        );
+    }
+    let each = median_of(samples, |s| s.memory_each("webcontent"));
+    table.push(scenario, browser, &format!("{prefix}.web.each_bytes"), each, conditions, Value::Null);
+}
+
 pub fn sleep_s(seconds: u64) {
     std::thread::sleep(Duration::from_secs(seconds));
 }

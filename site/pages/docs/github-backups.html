@@ -4,13 +4,13 @@ status: building
 ---
 <p>orbweave can back up to a private GitHub repository. It uses the GitHub CLI, <code>gh</code>, which you have already signed in to, so the browser never stores a GitHub token. Each backup is an encrypted <a href="/docs/backups/">bundle</a> uploaded as a release asset.</p>
 
-<div class="callout"><p>GitHub backups were checked end to end on macOS against a private repository, including the SHA-256 check on restore and scheduled backups.</p></div>
+<div class="callout"><p>GitHub backups are tested against a stand-in for GitHub that keeps a real git repository, including the SHA-256 check on restore, dropped connections and rate limits.</p></div>
 
 <h2>Prerequisites</h2>
 <ol class="steps">
 <li>Install the GitHub CLI from <a href="https://cli.github.com">cli.github.com</a>, for example with <code>brew install gh</code> or <code>winget install GitHub.cli</code>.</li>
 <li>Sign in once with <code>gh auth login</code>.</li>
-<li>Check with <code>gh auth status</code>. orbweave runs the same check when you add the target.</li>
+<li>Check with <code>gh auth status</code>. orbweave asks GitHub for your account when you add the target.</li>
 </ol>
 <p>orbweave looks for <code>gh</code> in your <code>PATH</code> and in the usual install folders, such as <code>/opt/homebrew/bin</code> and <code>/usr/local/bin</code>, so scheduled jobs with a short <code>PATH</code> find it too.</p>
 
@@ -34,10 +34,10 @@ $ orbweave backup schedule set "0 3 * * *" --target github
 
 # weekdays at 18:30, after work
 $ orbweave backup schedule set "30 18 * * 1-5" --target github</code></pre>
-<p>Take one backup yourself first: <code>orbweave backup run --target github</code>. It creates the key and prints the recovery code, which a scheduled job cannot show you. The <a href="/docs/backups/">backups page</a> explains cron fields and the OS job.</p>
+<p>Take one backup yourself first: <code>orbweave backup run --target github</code>. It creates the key and prints the recovery code. <code>orbweave backup code</code> shows the code again later. The <a href="/docs/backups/">backups page</a> explains cron fields and the OS job.</p>
 
 <h2>Retention and pruning old releases</h2>
-<p>GitHub targets follow the same retention as other targets: the newest 10 bundles, plus daily, weekly and monthly copies. Pruning deletes each expired release together with its tag. Preview first:</p>
+<p>GitHub targets follow the same retention as other targets: the newest 10 bundles, plus daily, weekly and monthly copies. Release notes also hold the machine's device id, and retention applies to each machine's own backups. Pruning deletes each expired release together with its tag. Preview first:</p>
 <pre data-lang="sh" data-title="Terminal"><code>$ orbweave backup prune --target github --dry-run
 $ orbweave backup prune --target github</code></pre>
 
@@ -48,7 +48,7 @@ $ orbweave backup restore latest --target github
 
 # one Space only
 $ orbweave backup restore latest --target github --space Work</code></pre>
-<p>orbweave downloads the asset with <code>gh</code>, compares its SHA-256 with the release notes, and then follows the same steps as any other <a href="/docs/restore/">restore</a>. On a new machine, run <code>gh auth login</code>, add the target with <code>--repo</code>, and pass your recovery code with <code>--password</code>.</p>
+<p>orbweave downloads the asset with <code>gh</code>, compares its SHA-256 with the release notes, and then follows the same steps as any other <a href="/docs/restore/">restore</a>. On a new machine, run <code>gh auth login</code>, add the target with <code>--repo</code>, find the backup with <code>orbweave backup list --target github --all-devices</code>, and restore it by name with your recovery code in <code>--password</code>.</p>
 
 <h2>Security notes</h2>
 <ul>
@@ -63,8 +63,8 @@ $ orbweave backup restore latest --target github --space Work</code></pre>
 <tbody>
 <tr><td><code>needs_human: the GitHub CLI is not logged in</code></td><td>Run <code>gh auth login</code> as the same OS user that runs orbweave.</td></tr>
 <tr><td>The GitHub CLI is not found</td><td>Install <code>gh</code>, then run the command again.</td></tr>
-<tr><td><code>refusing to upload: repository ada/orbweave-backup is public</code></td><td>Make the repository private again, or add a target with another repository.</td></tr>
-<tr><td>A <code>gh</code> command failed</td><td>The message holds the output of <code>gh</code>. Check that your token may write to the repository.</td></tr>
+<tr><td><code>refusing to use ada/orbweave-backup because it is public</code></td><td>Make the repository private again, or add a target with another repository.</td></tr>
+<tr><td>A <code>gh</code> command failed</td><td>The message says what to do next. Check that your token may write to the repository.</td></tr>
 <tr><td>A scheduled backup did not run</td><td><code>orbweave backup schedule list --json</code> shows the last run and its error. The job also writes to the <code>logs</code> folder in the <a href="/docs/configuration/">data directory</a>.</td></tr>
 </tbody>
 </table>

@@ -25,10 +25,10 @@ Every OS uses the same layout under the data directory (`~/Library/Application S
 |---|---|
 | `run/instance.lock` | Held by the running browser. A second browser launch that cannot take it hands its URLs over and exits. |
 | `run/endpoint.json` | PID, version, IPC name, and the HTTP address when the HTTP listener is on. A client trusts it only while the PID is alive and the lock is held. |
-| `run/token` | Bearer token for HTTP, mode 0600. Created on start, rotated by `orbweave agents token rotate`. |
+| `run/token` | Bearer token for HTTP, mode 0600. Created on start, replaced if it is a link or readable by others, rotated by `orbweave agents token rotate`, which also closes open streams. |
 | `run/orbweave.sock` | The IPC socket on macOS and Linux (a short path under the temp directory when the full path is too long). Windows uses the named pipe `\\.\pipe\orbweave-<digest>`. |
 
-`XDG_RUNTIME_DIR` is not used. The local HTTP API is loopback only and plain HTTP. The only unauthenticated routes are `GET /healthz` and `GET /readyz`. A non-loopback listener needs `--listen` and its own tokens, read only by default.
+`XDG_RUNTIME_DIR` is not used. The local HTTP API is loopback only and plain HTTP. It does not start when the token file cannot be written. The run directory must not be a symbolic link. The only unauthenticated routes are `GET /healthz` and `GET /readyz`. A non-loopback listener needs `--listen` and its own tokens, read only by default.
 
 ### Hidden mode
 
@@ -120,6 +120,8 @@ The MCP core profile lists 20 tools; `full` lists every command; packs add group
 - `Browser::open_tab(app, OpenTab { url, space, background, owner, section })` adds the tab to the Space and creates its webview. Background tabs live in one offscreen host per Space (1280 by 800); the user's tabs live in the main window's content rect, which the chrome reports through `layout`.
 - `Browser::when_loaded(app, tab, waiter)` runs the waiter after the next `LoadFinished` or `LoadFailed`.
 - `Browser::close_tab` and `Browser::release_webview` (sleep) free the webview and fail its waiters.
+- `lifecycle::relieve` handles `BrowseEvent::MemoryPressure`: low pressure sleeps a quarter of the tabs that may sleep, critical pressure all of them, longest hidden first.
+- A page that holds unsent input is not put to sleep by the timer or by memory pressure, and is not archived.
 - Each Space has its own data store (`Store::Persistent(store_key_bytes(key))`, or `Store::Ephemeral(n)` for ephemeral Spaces). Agent tabs share the Space's logins.
 - `page::user_scripts` supplies the scripts each tab webview gets (the agent runtime in the agent world).
 - Built-in pages (`orbweave://settings`, `library`, `start`, `tasks` and `import`) call commands as the person, so agents cannot use page tools on them, not even in a tab of their own (`env/dangerous.rs`). Agents also cannot open `orbweave://import` (`surfaces/policy.rs`), because imports are for people only.
@@ -231,11 +233,11 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | Slice | Commands |
 |---|---|
 | browse | 92 |
-| data | 44 |
+| data | 45 |
 | surfaces | 30 |
 | page | 85 |
 | env | 45 |
-| total | 296 |
+| total | 297 |
 
 ### browse (92 commands)
 
@@ -334,10 +336,11 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `zoom.out` | Manage | `orbweave zoom out` | `zoom_out` | full | shortcuts |
 | `zoom.reset` | Manage | `orbweave zoom reset` | `zoom_reset` | full | shortcuts |
 
-### data (44 commands)
+### data (45 commands)
 
 | Registry id | Permission | CLI | MCP tool | Profile | Source |
 |---|---|---|---|---|---|
+| `backup.code` | Admin | `orbweave backup code` | `backup_code` | full | backups |
 | `backup.list` | Read | `orbweave backup list` | `backup_list` | full | backups |
 | `backup.prune` | Sensitive | `orbweave backup prune` | `backup_prune` | full | backups |
 | `backup.restore` | Sensitive | `orbweave backup restore` | `backup_restore` | full | backups |

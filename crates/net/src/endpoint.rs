@@ -1,6 +1,6 @@
 use std::fmt;
 use std::fs::{File, OpenOptions, TryLockError};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -111,9 +111,24 @@ fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+const MAX_RUN_FILE: u64 = 64 * 1024;
+
+#[cfg(unix)]
+fn is_private(path: &Path) -> io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::symlink_metadata(path)?;
+    Ok(meta.is_file() && meta.uid() == crate::ipc::current_uid() && meta.mode() & 0o077 == 0)
+}
+
+#[cfg(not(unix))]
+fn is_private(path: &Path) -> io::Result<bool> {
+    Ok(std::fs::symlink_metadata(path)?.is_file())
+}
+
 fn read_optional(path: &Path) -> io::Result<Option<String>> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => Ok(Some(text)),
+    let mut text = String::new();
+    match File::open(path).and_then(|file| file.take(MAX_RUN_FILE).read_to_string(&mut text)) {
+        Ok(_) => Ok(Some(text)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e),
     }
@@ -152,7 +167,10 @@ impl RunDir {
     pub fn ensure(&self) -> io::Result<()> {
         use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&self.root)?;
-        let meta = std::fs::metadata(&self.root)?;
+        let meta = std::fs::symlink_metadata(&self.root)?;
+        if meta.file_type().is_symlink() {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "the run directory is a symbolic link"));
+        }
         if meta.uid() != crate::ipc::current_uid() {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "the run directory is owned by another user"));
         }
@@ -196,21 +214,45 @@ impl RunDir {
     }
 
     pub fn read_token(&self) -> io::Result<Option<String>> {
-        Ok(read_optional(&self.token_file())?.map(|t| t.trim().to_owned()).filter(|t| valid_token(t)))
+        self.read_secret(TOKEN_FILE)
+    }
+
+    fn read_secret(&self, name: &str) -> io::Result<Option<String>> {
+        let path = self.root.join(name);
+        match is_private(&path) {
+            Ok(true) => {}
+            Ok(false) => return Ok(None),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        }
+        let text = match read_optional(&path) {
+            Err(e) if e.kind() == io::ErrorKind::InvalidData => return Ok(None),
+            other => other?,
+        };
+        Ok(text.map(|t| t.trim().to_owned()).filter(|t| valid_token(t)))
     }
 
     pub fn load_or_create_token(&self) -> io::Result<String> {
-        if let Some(token) = self.read_token()? {
-            return Ok(token);
+        self.load_or_create_secret(TOKEN_FILE)
+    }
+
+    pub fn load_or_create_secret(&self, name: &str) -> io::Result<String> {
+        self.ensure()?;
+        match self.read_secret(name)? {
+            Some(secret) => Ok(secret),
+            None => self.create_secret(name),
         }
-        self.rotate_token()
     }
 
     pub fn rotate_token(&self) -> io::Result<String> {
         self.ensure()?;
-        let token = crate::auth::new_token();
-        write_private(&self.token_file(), token.as_bytes())?;
-        Ok(token)
+        self.create_secret(TOKEN_FILE)
+    }
+
+    fn create_secret(&self, name: &str) -> io::Result<String> {
+        let secret = crate::auth::new_token();
+        write_private(&self.root.join(name), secret.as_bytes())?;
+        Ok(secret)
     }
 
     fn open_lock_file(&self) -> io::Result<File> {

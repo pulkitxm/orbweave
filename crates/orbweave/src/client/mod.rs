@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use crate::catalogue::Catalogue;
 use crate::commands::surfaces::skills;
 use crate::error::{CommandError, Outcome, outcome_from_value};
-use crate::role::{CliOptions, ClientOptions};
+use crate::role::{CliOptions, ClientOptions, LaunchOptions};
 use crate::server::{HELLO, OPEN, RUN};
 
 pub const LAUNCH_WAIT: Duration = Duration::from_secs(30);
@@ -387,7 +387,7 @@ pub fn absolute_paths(fields: &[orbweave_registry::Field], mut args: Value, cwd:
     args
 }
 
-pub fn handoff(dir: &RunDir, urls: &[String]) -> ExitCode {
+pub fn handoff(dir: &RunDir, launch: &LaunchOptions) -> ExitCode {
     let endpoint = match wait_for_endpoint(dir, LAUNCH_WAIT, None) {
         Ok(endpoint) => endpoint,
         Err(error) => {
@@ -396,7 +396,8 @@ pub fn handoff(dir: &RunDir, urls: &[String]) -> ExitCode {
         }
     };
     let options = ClientOptions { human: true, ..ClientOptions::default() };
-    let result = Connection::open(&endpoint, &hello("handoff", &options)).and_then(|mut c| c.request(OPEN, json!({ "urls": urls })));
+    let open = json!({ "urls": launch.urls, "newWindow": launch.new_window });
+    let result = Connection::open(&endpoint, &hello("handoff", &options)).and_then(|mut c| c.request(OPEN, open));
     match result {
         Ok(_) => ExitCode::SUCCESS,
         Err(error) => {
