@@ -348,7 +348,7 @@ fn fill_part(browser: &mut Browser, app: &mut App, tab: &str, target: &str, card
                 remember_number(browser, &tab, &card.id, &value);
             }
             let field = get("ref").unwrap_or_default().to_owned();
-            let job = Job { origin: &origin, loaded: None, timeout: ACTION_TIMEOUT, fields: vec![(field.clone(), kind, value)] };
+            let job = Job { origin: &origin, document: None, timeout: ACTION_TIMEOUT, fields: vec![(field.clone(), kind, value)] };
             engine::call_eval(
                 browser,
                 app,

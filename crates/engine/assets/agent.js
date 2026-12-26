@@ -3626,7 +3626,7 @@
       return {
         url: String(location.href),
         origin: String(location.origin),
-        loaded: String(performance.timeOrigin),
+        document: api.document,
         password: password ? refs.refFor(password) : null,
         username: username ? refs.refFor(username) : null,
         username_value: username && username.value ? String(username.value) : null,
@@ -4386,7 +4386,7 @@
     }
   }
 
-  const api = { run, version: 1 };
+  const api = { run, version: 1, document: String(Math.random()) };
   try {
     Object.defineProperty(host, "__orbweave", { value: api, configurable: false, enumerable: false, writable: false });
   } catch (error) {

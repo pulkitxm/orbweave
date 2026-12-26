@@ -81,7 +81,7 @@ impl Form {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Ask {
     List,
-    Fill { id: String, fields: Vec<(String, &'static str)>, loaded: String },
+    Fill { id: String, fields: Vec<(String, &'static str)>, document: String },
 }
 
 fn parse(form: Form, record: &Value) -> Option<Ask> {
@@ -94,7 +94,7 @@ fn parse(form: Form, record: &Value) -> Option<Ask> {
                 Some((field_ref(pair.get(0)?)?, *form.kinds().iter().find(|known| **known == kind)?))
             };
             let fields = record.get("fields")?.as_array()?.iter().map(read).collect::<Option<Vec<_>>>()?;
-            Some(Ask::Fill { id: text("id")?, fields, loaded: text("loaded")? })
+            Some(Ask::Fill { id: text("id")?, fields, document: text("document")? })
         }
         _ => None,
     }
@@ -193,7 +193,7 @@ fn values(
 #[derive(Serialize)]
 pub struct Job<'a> {
     pub origin: &'a str,
-    pub loaded: Option<&'a str>,
+    pub document: Option<&'a str>,
     pub timeout: u64,
     pub fields: Values,
 }
@@ -218,7 +218,7 @@ pub fn on_record(browser: &mut Browser, app: &mut App, tab: &str, webview: WebVi
                 app.eval(webview, World::Agent, &answer_script(&browser.env.channel, origin, &answer), Box::new(|_, _| {}));
             }
         }
-        Some(Ask::Fill { id, fields, loaded }) => fill(browser, app, tab, form, &id, &fields, origin, &loaded),
+        Some(Ask::Fill { id, fields, document }) => fill(browser, app, tab, form, &id, &fields, origin, &document),
         None => {}
     }
 }
@@ -232,7 +232,7 @@ fn fill(
     id: &str,
     fields: &[(String, &'static str)],
     origin: &str,
-    loaded: &str,
+    document: &str,
 ) {
     let fields = match values(&browser.settings.page, form, id, fields, &card_number) {
         Ok(fields) => fields,
@@ -244,7 +244,7 @@ fn fill(
     if let Some((_, _, number)) = fields.iter().find(|(_, kind, _)| *kind == "cc-number") {
         remember_number(browser, tab, id, number);
     }
-    let job = Job { origin, loaded: Some(loaded), timeout: FILL_TIMEOUT, fields };
+    let job = Job { origin, document: Some(document), timeout: FILL_TIMEOUT, fields };
     let id = id.to_owned();
     engine::call_eval(
         browser,
@@ -353,11 +353,11 @@ mod tests {
 
     #[test]
     fn records_need_known_kinds_and_plain_refs() {
-        let fill = |form: Form, fields: Value| parse(form, &json!({ "ask": "fill", "id": "home", "loaded": "1.5", "fields": fields }));
+        let fill = |form: Form, fields: Value| parse(form, &json!({ "ask": "fill", "id": "home", "document": "1.5", "fields": fields }));
         assert_eq!(parse(Form::Card, &json!({ "ask": "list" })), Some(Ask::List));
         assert_eq!(
             fill(Form::Address, json!([["e1", "email"]])),
-            Some(Ask::Fill { id: "home".into(), fields: vec![("e1".into(), "email")], loaded: "1.5".into() })
+            Some(Ask::Fill { id: "home".into(), fields: vec![("e1".into(), "email")], document: "1.5".into() })
         );
         assert_eq!(fill(Form::Address, json!([["css:input", "email"]])), None);
         assert_eq!(fill(Form::Address, json!([["e1", "cc-number"]])), None);
@@ -382,7 +382,7 @@ mod tests {
     fn scripts_quote_their_values_and_never_submit() {
         let job = Job {
             origin: "https://shop.test",
-            loaded: Some("1.5"),
+            document: Some("1.5"),
             timeout: 9,
             fields: vec![("e2".into(), "name", "a\"b\u{2028}".into())],
         };
