@@ -1,6 +1,16 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+const BOX_LOCATION: &str = "CustomBoxLocation";
+const GOOGLE_MOUNT: &str = "DefaultMountPoint";
+const REGISTRY: [(&str, &str); 4] = [
+    (r"HKLM\SOFTWARE\Box\Box", BOX_LOCATION),
+    (r"HKLM\SOFTWARE\Policies\Google\DriveFS", GOOGLE_MOUNT),
+    (r"HKCU\SOFTWARE\Google\DriveFS", GOOGLE_MOUNT),
+    (r"HKLM\SOFTWARE\Google\DriveFS", GOOGLE_MOUNT),
+];
+const MY_DRIVE: [&str; 2] = ["My Drive", "マイドライブ"];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Os {
     MacOs,
@@ -78,19 +88,47 @@ pub struct Env {
     pub home: PathBuf,
     pub vars: BTreeMap<String, String>,
     pub drive_roots: Vec<PathBuf>,
+    pub registry: Vec<(String, PathBuf)>,
+}
+
+#[cfg(windows)]
+fn read_registry() -> Vec<(String, PathBuf)> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    REGISTRY
+        .iter()
+        .filter_map(|(key, name)| {
+            let output =
+                std::process::Command::new("reg").args(["query", key, "/v", name]).creation_flags(CREATE_NO_WINDOW).output().ok()?;
+            registry_value(&String::from_utf8_lossy(&output.stdout), name).map(|value| ((*name).to_owned(), value))
+        })
+        .collect()
+}
+
+#[cfg(not(windows))]
+fn read_registry() -> Vec<(String, PathBuf)> {
+    Vec::new()
+}
+
+pub fn registry_value(text: &str, name: &str) -> Option<PathBuf> {
+    let line = text.lines().find_map(|line| line.trim().strip_prefix(name)?.trim_start().strip_prefix("REG_SZ"))?;
+    Some(line.trim()).filter(|value| !value.is_empty()).map(PathBuf::from)
 }
 
 impl Env {
     pub fn current() -> Self {
         let os = Os::current();
         let vars = std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?))).collect();
-        let drive_roots =
-            if os == Os::Windows { (b'C'..=b'Z').map(|l| PathBuf::from(format!("{}:\\", l as char))).collect() } else { Vec::new() };
-        Env { os, home: orbweave_sys::paths::home_dir(), vars, drive_roots }
+        let drive_roots = match os {
+            Os::Windows => (b'C'..=b'Z').map(|l| PathBuf::from(format!("{}:\\", l as char))).collect(),
+            Os::MacOs => vec![PathBuf::from("/Volumes/GoogleDrive")],
+            Os::Linux => Vec::new(),
+        };
+        Env { os, home: orbweave_sys::paths::home_dir(), vars, drive_roots, registry: read_registry() }
     }
 
     pub fn fake(os: Os, home: PathBuf) -> Self {
-        Env { os, home, vars: BTreeMap::new(), drive_roots: Vec::new() }
+        Env { os, home, vars: BTreeMap::new(), drive_roots: Vec::new(), registry: Vec::new() }
     }
 
     pub fn with_var(mut self, key: &str, value: impl Into<String>) -> Self {
@@ -100,6 +138,10 @@ impl Env {
 
     pub fn var_path(&self, key: &str) -> Option<PathBuf> {
         self.vars.get(key).filter(|v| !v.is_empty()).map(PathBuf::from)
+    }
+
+    fn registered(&self, name: &str) -> impl Iterator<Item = &PathBuf> {
+        self.registry.iter().filter(move |(known, _)| known == name).map(|(_, value)| value)
     }
 
     fn cloud_storage(&self) -> PathBuf {
@@ -114,7 +156,8 @@ fn subdirs_with_prefix(dir: &Path, prefix: &str) -> Vec<(PathBuf, String)> {
         .filter(|e| e.path().is_dir())
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
-            name.strip_prefix(prefix).map(|rest| (e.path(), rest.trim_start_matches('-').to_owned()))
+            let rest = name.strip_prefix(prefix).filter(|rest| rest.is_empty() || rest.starts_with(['-', ' ']))?;
+            Some((e.path(), rest.trim_matches(|c: char| c.is_whitespace() || "-–()".contains(c)).to_owned()))
         })
         .collect();
     found.sort();
@@ -122,7 +165,8 @@ fn subdirs_with_prefix(dir: &Path, prefix: &str) -> Vec<(PathBuf, String)> {
 }
 
 fn push_dir(out: &mut Vec<CloudFolder>, provider: Provider, path: PathBuf, account: Option<String>) {
-    if path.is_dir() && !out.iter().any(|f| f.path == path) {
+    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    if path.is_dir() && !out.iter().any(|f| real(&f.path) == real(&path)) {
         out.push(CloudFolder { provider, path, account: account.filter(|a| !a.is_empty()) });
     }
 }
@@ -141,7 +185,10 @@ fn icloud(env: &Env, out: &mut Vec<CloudFolder>) {
 fn onedrive(env: &Env, out: &mut Vec<CloudFolder>) {
     match env.os {
         Os::MacOs => {
-            for (path, account) in subdirs_with_prefix(&env.cloud_storage(), "OneDrive") {
+            let mut found = subdirs_with_prefix(&env.cloud_storage(), "OneDrive");
+            found.retain(|(_, account)| !account.starts_with("SharedLibraries"));
+            found.sort_by_key(|(_, account)| !matches!(account.as_str(), "" | "Personal"));
+            for (path, account) in found {
                 push_dir(out, Provider::OneDrive, path, Some(account));
             }
         }
@@ -184,35 +231,42 @@ fn dropbox(env: &Env, out: &mut Vec<CloudFolder>) {
             push_dir(out, Provider::Dropbox, path, Some(account));
         }
     }
-    push_dir(out, Provider::Dropbox, env.home.join("Dropbox"), None);
+    for (path, account) in subdirs_with_prefix(&env.home, "Dropbox") {
+        push_dir(out, Provider::Dropbox, path, Some(account));
+    }
 }
 
 fn google_drive(env: &Env, out: &mut Vec<CloudFolder>) {
-    match env.os {
-        Os::MacOs => {
-            for (path, account) in subdirs_with_prefix(&env.cloud_storage(), "GoogleDrive") {
-                push_dir(out, Provider::GoogleDrive, path.join("My Drive"), Some(account));
-            }
+    if env.os == Os::Linux {
+        return;
+    }
+    let mut push = |root: &Path, account: Option<String>| {
+        for name in MY_DRIVE {
+            push_dir(out, Provider::GoogleDrive, root.join(name), account.clone());
         }
-        Os::Windows => {
-            for root in &env.drive_roots {
-                push_dir(out, Provider::GoogleDrive, root.join("My Drive"), None);
-            }
+    };
+    if env.os == Os::MacOs {
+        for (path, account) in subdirs_with_prefix(&env.cloud_storage(), "GoogleDrive") {
+            push(&path, Some(account));
         }
-        Os::Linux => {}
+    }
+    for root in env.registered(GOOGLE_MOUNT).chain(&env.drive_roots).chain([&env.home]) {
+        push(root, None);
     }
     push_dir(out, Provider::GoogleDrive, env.home.join("Google Drive"), None);
 }
 
 fn box_drive(env: &Env, out: &mut Vec<CloudFolder>) {
-    match env.os {
-        Os::MacOs => {
-            for (path, account) in subdirs_with_prefix(&env.cloud_storage(), "Box") {
-                push_dir(out, Provider::Box, path, Some(account));
-            }
+    if env.os == Os::Linux {
+        return;
+    }
+    if env.os == Os::MacOs {
+        for (path, account) in subdirs_with_prefix(&env.cloud_storage(), "Box") {
+            push_dir(out, Provider::Box, path, Some(account));
         }
-        Os::Windows => push_dir(out, Provider::Box, env.home.join("Box"), None),
-        Os::Linux => {}
+    }
+    for parent in env.registered(BOX_LOCATION).chain([&env.home]) {
+        push_dir(out, Provider::Box, parent.join("Box"), None);
     }
 }
 
@@ -304,6 +358,101 @@ mod tests {
         assert_eq!(detect(Provider::OneDrive, &env)[0].path, od);
         mkdir(h.join("Library/Mobile Documents/com~apple~CloudDocs"));
         assert!(detect(Provider::ICloud, &env).is_empty());
+        std::fs::remove_dir_all(h).unwrap();
+    }
+
+    fn found(provider: Provider, env: &Env) -> Vec<PathBuf> {
+        detect(provider, env).into_iter().map(|folder| folder.path).collect()
+    }
+
+    #[test]
+    fn macos_accounts_are_told_apart_and_other_products_are_left_out() {
+        let h = home("mac-many");
+        let cloud = h.join("Library/CloudStorage");
+        let work = mkdir(cloud.join("OneDrive-Contoso"));
+        let personal = mkdir(cloud.join("OneDrive-Personal"));
+        mkdir(cloud.join("OneDrive-SharedLibraries-Contoso"));
+        let boxed = mkdir(cloud.join("Box-Box"));
+        mkdir(cloud.join("Boxcryptor"));
+        let dropbox = mkdir(cloud.join("Dropbox"));
+        let team = mkdir(cloud.join("Dropbox-Example Team"));
+        let drives = ["a@example.com", "b@example.com"].map(|who| mkdir(cloud.join(format!("GoogleDrive-{who}/My Drive"))));
+        mkdir(cloud.join("GoogleDrive-a@example.com/Shared drives"));
+        let translated = mkdir(cloud.join("GoogleDrive-c@example.com/マイドライブ"));
+        let volume = h.join("Volumes/GoogleDrive");
+        let old = mkdir(volume.join("My Drive"));
+        let mut env = Env::fake(Os::MacOs, h.clone());
+        env.drive_roots = vec![volume];
+        assert_eq!(found(Provider::OneDrive, &env), [personal, work]);
+        assert_eq!(found(Provider::Box, &env), [boxed]);
+        assert_eq!(found(Provider::Dropbox, &env), [dropbox, team]);
+        assert_eq!(detect(Provider::Dropbox, &env)[1].account.as_deref(), Some("Example Team"));
+        let [first, second] = drives;
+        assert_eq!(found(Provider::GoogleDrive, &env), [first, second, translated, old]);
+        std::fs::remove_dir_all(h).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_the_home_folder_is_not_a_second_drive() {
+        let h = home("mac-link");
+        for (name, provider) in [("OneDrive", Provider::OneDrive), ("Box", Provider::Box), ("Dropbox", Provider::Dropbox)] {
+            let real = mkdir(h.join("Library/CloudStorage").join(format!("{name}-Personal")));
+            std::os::unix::fs::symlink(&real, h.join(name)).unwrap();
+            assert_eq!(found(provider, &Env::fake(Os::MacOs, h.clone())), [real]);
+        }
+        std::fs::remove_dir_all(h).unwrap();
+    }
+
+    #[test]
+    fn windows_folders_moved_by_the_administrator_are_found() {
+        let h = home("win-moved");
+        let user = mkdir(h.join("Users/ada"));
+        let standard = mkdir(user.join("Box"));
+        let moved = mkdir(h.join("Data/Box"));
+        let mount = mkdir(h.join("Mounts/Google/My Drive"));
+        let mirror = mkdir(user.join("My Drive"));
+        let work = mkdir(user.join("OneDrive - Contoso"));
+        let personal = mkdir(user.join("OneDrive"));
+        let mut env = Env::fake(Os::Windows, user.clone())
+            .with_var("OneDrive", work.to_string_lossy())
+            .with_var("OneDriveCommercial", work.to_string_lossy())
+            .with_var("OneDriveConsumer", h.join("gone").to_string_lossy());
+        env.registry = vec![
+            (BOX_LOCATION.into(), h.join("Data")),
+            (GOOGLE_MOUNT.into(), h.join("Mounts/Google")),
+            (GOOGLE_MOUNT.into(), PathBuf::from("Q")),
+        ];
+        assert_eq!(found(Provider::Box, &env), [moved, standard]);
+        assert_eq!(found(Provider::GoogleDrive, &env), [mount, mirror]);
+        assert_eq!(found(Provider::OneDrive, &env), [work, personal]);
+        std::fs::remove_dir_all(h).unwrap();
+    }
+
+    #[test]
+    fn registry_answers_are_read() {
+        let text = "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Box\\Box\r\n    CustomBoxLocation    REG_SZ    D:\\My Files\r\n\r\n";
+        assert_eq!(registry_value(text, BOX_LOCATION), Some(PathBuf::from("D:\\My Files")));
+        assert_eq!(registry_value(text, GOOGLE_MOUNT), None);
+        assert_eq!(registry_value("", BOX_LOCATION), None);
+        assert!(REGISTRY.iter().all(|(key, _)| key.starts_with("HK")));
+    }
+
+    #[test]
+    fn linux_finds_dropbox_and_leaves_out_drives_without_a_client() {
+        let h = home("linux-dropbox");
+        let env = Env::fake(Os::Linux, h.clone());
+        for name in ["Box", "Google Drive", "My Drive", "Dropboxes"] {
+            mkdir(h.join(name));
+        }
+        assert!(detect_all(&env).is_empty());
+        let team = mkdir(h.join("Dropbox (Example Team)"));
+        assert_eq!(detect(Provider::Dropbox, &env)[0].account.as_deref(), Some("Example Team"));
+        let elsewhere = mkdir(h.join("data/Dropbox"));
+        mkdir(h.join(".dropbox"));
+        let info = serde_json::json!({ "personal": { "path": elsewhere, "host": 1, "is_team": false, "subscription_type": "Basic" } });
+        std::fs::write(h.join(".dropbox/info.json"), info.to_string()).unwrap();
+        assert_eq!(found(Provider::Dropbox, &env), [elsewhere, team]);
         std::fs::remove_dir_all(h).unwrap();
     }
 
