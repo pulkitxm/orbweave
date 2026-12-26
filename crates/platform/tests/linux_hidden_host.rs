@@ -11,7 +11,7 @@ mod gtk_log;
 
 #[cfg(target_os = "linux")]
 mod scenario {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::collections::{HashMap, VecDeque};
     use std::time::{Duration, Instant};
 
@@ -329,9 +329,10 @@ mod scenario {
             let dialog = gtk::windows(FILE_DIALOG)[0];
             let settled = Rc::clone(&chosen);
             let expected = wanted.clone();
+            let asked = Cell::new(None);
             let answered = move || {
                 let open = settled.borrow().is_none() && gtk::windows(FILE_DIALOG).contains(&dialog) && gtk::shows_folder(dialog);
-                if open && gtk::selects(dialog, &expected) {
+                if open && gtk::selects(dialog, &expected, &asked) {
                     gtk::respond(dialog, RESPONSE_ACCEPT);
                 }
                 settled.borrow().is_some()
@@ -357,9 +358,10 @@ mod scenario {
                 let dialog = gtk::windows(FILE_DIALOG)[0];
                 let response = if pick.is_some() { RESPONSE_ACCEPT } else { RESPONSE_CANCEL };
                 let settled = Rc::clone(&chosen);
+                let asked = Cell::new(None);
                 let answered = move || {
                     let open = settled.borrow().is_none() && gtk::windows(FILE_DIALOG).contains(&dialog) && gtk::shows_folder(dialog);
-                    if open && pick.as_ref().is_none_or(|path| gtk::selects(dialog, path)) {
+                    if open && pick.as_ref().is_none_or(|path| gtk::selects(dialog, path, &asked)) {
                         gtk::respond(dialog, response);
                     }
                     settled.borrow().is_some()
@@ -626,8 +628,10 @@ mod scenario {
 
 #[cfg(target_os = "linux")]
 mod gtk {
+    use std::cell::Cell;
     use std::ffi::{CStr, CString, c_char, c_int, c_uint, c_void};
     use std::path::Path;
+    use std::time::{Duration, Instant};
 
     type Ptr = *mut c_void;
 
@@ -638,6 +642,7 @@ mod gtk {
     }
 
     const RTLD_NOW: c_int = 2;
+    const TIME_TO_SELECT: Duration = Duration::from_secs(3);
 
     macro_rules! gtk {
         ($name:ident($($arg:expr => $kind:ty),*) -> $ret:ty) => {{
@@ -705,11 +710,12 @@ mod gtk {
         gtk!(g_file_new_for_path(path.as_ptr() => *const c_char) -> Ptr)
     }
 
-    pub fn selects(dialog: Ptr, path: &Path) -> bool {
+    pub fn selects(dialog: Ptr, path: &Path, asked: &Cell<Option<Instant>>) -> bool {
         let wanted = file(path);
         let current = gtk!(gtk_file_chooser_get_file(dialog => Ptr) -> Ptr);
         let selected = !current.is_null() && gtk!(g_file_equal(current => Ptr, wanted => Ptr) -> c_int) != 0;
-        if !selected {
+        if !selected && asked.get().is_none_or(|asked| asked.elapsed() > TIME_TO_SELECT) {
+            asked.set(Some(Instant::now()));
             gtk!(gtk_file_chooser_set_file(dialog => Ptr, wanted => Ptr, std::ptr::null_mut() => Ptr) -> c_int);
         }
         if !current.is_null() {
