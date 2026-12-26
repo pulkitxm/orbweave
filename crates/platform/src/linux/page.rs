@@ -28,6 +28,7 @@ use super::ffi_page::{
 };
 use super::filters;
 use super::navigation::error_text;
+use super::page_process;
 use super::registry::{id_from, is_hosted};
 use super::runtime;
 use super::webview;
@@ -402,8 +403,8 @@ impl super::App {
         });
     }
 
-    pub fn page_usage(&self, _id: WebViewId) -> Option<PageUsage> {
-        None
+    pub fn page_usage(&self, id: WebViewId) -> Option<PageUsage> {
+        page_process::usage(id)
     }
 
     pub fn add_user_script(&mut self, id: WebViewId, script: &UserScript) -> bool {

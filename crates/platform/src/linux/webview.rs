@@ -24,6 +24,7 @@ use super::layout;
 use super::messages;
 use super::navigation;
 use super::page;
+use super::page_process;
 use super::registry;
 use super::ui;
 use crate::chrome_url::chrome_url;
@@ -201,6 +202,7 @@ pub(crate) fn build(build: Build<'_>) -> (WebViewEntry, bool) {
     navigation::connect_view(view, data);
     ui::connect_view(view, data);
     page::connect_view(view, data);
+    page_process::connect_view(view, data);
     fullscreen::connect_view(view, data);
     let find = unsafe { webkit_web_view_get_find_controller(view) };
     capture::connect_find(find, data);
@@ -249,6 +251,7 @@ impl WebViewEntry {
         disconnect_data(self.manager, data);
         disconnect_data(self.find, data);
         registry::unregister(id);
+        page_process::forget(id);
         filters::detach(id);
         unsafe {
             webkit_web_view_stop_loading(self.view);

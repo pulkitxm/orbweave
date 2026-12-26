@@ -3626,7 +3626,6 @@
       return {
         url: String(location.href),
         origin: String(location.origin),
-        loaded: String(performance.timeOrigin),
         password: password ? refs.refFor(password) : null,
         username: username ? refs.refFor(username) : null,
         username_value: username && username.value ? String(username.value) : null,
