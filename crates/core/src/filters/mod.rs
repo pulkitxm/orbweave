@@ -1,0 +1,298 @@
+mod cosmetic;
+mod network;
+mod pattern;
+mod report;
+mod scriptlet;
+mod sites;
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+use serde_json::{Value, json};
+
+use cosmetic::Body;
+use network::Rules;
+pub use pattern::address_filters;
+pub use report::{Fate, Report};
+use sites::Sites;
+
+pub const MAX_RULES_PER_LIST: usize = 150_000;
+const SELECTORS_PER_RULE: usize = 200;
+const ALL_SCRIPTLETS: &str = "+js";
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PageRules {
+    pub hiding: Vec<Value>,
+    pub scripts: Vec<Value>,
+    pub neutral: Vec<Value>,
+    pub parameters: Vec<Value>,
+    pub hiding_off: Vec<Value>,
+    pub scripts_off: Vec<Value>,
+}
+
+impl PageRules {
+    pub fn join(&mut self, other: PageRules) {
+        self.hiding.extend(other.hiding);
+        self.scripts.extend(other.scripts);
+        self.neutral.extend(other.neutral);
+        self.parameters.extend(other.parameters);
+        self.hiding_off = other.hiding_off;
+        self.scripts_off = other.scripts_off;
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Conversion {
+    pub network: Vec<Vec<Value>>,
+    pub cosmetic: Vec<Vec<Value>>,
+    pub pages: PageRules,
+    pub report: Report,
+}
+
+#[derive(Default)]
+struct Parsed {
+    rules: Rules,
+    generic: BTreeSet<String>,
+    specific: BTreeMap<Sites, BTreeSet<String>>,
+    scripted: Vec<cosmetic::Rule>,
+    report: Report,
+}
+
+#[derive(Default)]
+struct Exceptions {
+    selectors: HashMap<String, Vec<String>>,
+    everywhere: HashSet<String>,
+}
+
+impl Exceptions {
+    fn sites_for(&self, key: &str, sites: &Sites) -> Option<Sites> {
+        if self.everywhere.contains(key) {
+            return None;
+        }
+        let mut sites = sites.clone();
+        if let Some(names) = self.selectors.get(key) {
+            sites.leave_out(names);
+        }
+        sites.settled()
+    }
+}
+
+fn is_rule(line: &str) -> bool {
+    let header = line.starts_with('[') && line.ends_with(']') && !line.contains('#');
+    !(line.is_empty() || line.starts_with('!') || header || line.starts_with("# ") || line == "#")
+}
+
+fn lines(text: &str) -> impl Iterator<Item = &str> {
+    text.lines().map(str::trim).filter(|line| is_rule(line))
+}
+
+fn cancelled(texts: &[&str]) -> HashSet<String> {
+    let candidates = texts.iter().flat_map(|text| lines(text)).filter(|line| line.contains("badfilter"));
+    candidates.map(network::identity).filter(|(_, cancels)| *cancels).map(|(rule, _)| rule).collect()
+}
+
+fn read(text: &str, cancelled: &HashSet<String>, exceptions: &mut Exceptions) -> Parsed {
+    let mut parsed = Parsed::default();
+    for line in lines(text) {
+        let fate = match cosmetic::parse(line) {
+            Some(Ok(rule)) => {
+                add_cosmetic(rule, &mut parsed, exceptions);
+                Fate::Exact
+            }
+            Some(Err(reason)) => Fate::Dropped(reason),
+            None => add_network(line, cancelled, &mut parsed.rules),
+        };
+        parsed.report.note(fate);
+    }
+    parsed
+}
+
+fn add_network(line: &str, cancelled: &HashSet<String>, rules: &mut Rules) -> Fate {
+    if !cancelled.is_empty() {
+        let (rule, cancels) = network::identity(line);
+        if cancels || cancelled.contains(&rule) {
+            return Fate::Exact;
+        }
+    }
+    match network::parse(line) {
+        Ok(rule) => rule.add_to(rules),
+        Err(reason) => Fate::Dropped(reason),
+    }
+}
+
+fn add_cosmetic(rule: cosmetic::Rule, parsed: &mut Parsed, exceptions: &mut Exceptions) {
+    if rule.exception {
+        if rule.sites.inside.is_empty() {
+            exceptions.everywhere.insert(rule.key);
+        } else {
+            exceptions.selectors.entry(rule.key).or_default().extend(rule.sites.inside);
+        }
+        return;
+    }
+    match rule.body {
+        Body::Hide(selector) if rule.sites.is_empty() => {
+            parsed.generic.insert(selector);
+        }
+        Body::Hide(selector) => {
+            parsed.specific.entry(rule.sites).or_default().insert(selector);
+        }
+        Body::Scripted(_) | Body::Script(_) => parsed.scripted.push(rule),
+    }
+}
+
+fn hide(filter: &str, condition: &sites::Condition, selectors: &[&str]) -> Value {
+    let mut trigger = json!({ "url-filter": filter });
+    condition.add_to(&mut trigger);
+    json!({ "trigger": trigger, "action": { "type": "css-display-none", "selector": selectors.join(", ") } })
+}
+
+fn hiding_rules(groups: &BTreeMap<Sites, Vec<&str>>) -> Vec<Value> {
+    let mut out = Vec::new();
+    for (sites, selectors) in groups {
+        for (filter, condition) in sites.documents() {
+            out.extend(selectors.chunks(SELECTORS_PER_RULE).map(|batch| hide(&filter, &condition, batch)));
+        }
+    }
+    out
+}
+
+fn chunks(rules: Vec<Value>, tail: &[Value]) -> Vec<Vec<Value>> {
+    let room = MAX_RULES_PER_LIST.saturating_sub(tail.len()).max(1);
+    rules.chunks(room).map(|chunk| [chunk, tail].concat()).collect()
+}
+
+fn page_guard() -> [Value; 2] {
+    let ignore = json!({ "type": "ignore-previous-rules" });
+    [
+        json!({ "trigger": { "url-filter": ".*", "resource-type": ["document"], "load-context": ["top-frame"] }, "action": ignore }),
+        json!({ "trigger": { "url-filter": ".*", "resource-type": ["popup"] }, "action": ignore }),
+    ]
+}
+
+struct Shared {
+    exceptions: Vec<Value>,
+    page_exceptions: Vec<Value>,
+    allowed_pages: Vec<Value>,
+    no_generic_hiding: Vec<Value>,
+    no_specific_hiding: Vec<Value>,
+}
+
+fn gather(parsed: &mut [Parsed]) -> Shared {
+    let mut all = |field: fn(&mut Rules) -> &mut Vec<Value>| -> Vec<Value> {
+        parsed.iter_mut().flat_map(|list| std::mem::take(field(&mut list.rules))).collect()
+    };
+    Shared {
+        exceptions: all(|rules| &mut rules.exceptions),
+        page_exceptions: all(|rules| &mut rules.page_exceptions),
+        allowed_pages: all(|rules| &mut rules.allowed_pages),
+        no_generic_hiding: all(|rules| &mut rules.no_generic_hiding),
+        no_specific_hiding: all(|rules| &mut rules.no_specific_hiding),
+    }
+}
+
+fn network_lists(rules: Rules, shared: &Shared) -> Vec<Vec<Value>> {
+    let Rules { uneven, blocks, important, page_blocks, .. } = rules;
+    let mut out = Vec::new();
+    let requests = [uneven, blocks].concat();
+    if !requests.is_empty() || !important.is_empty() {
+        let mut tail = shared.exceptions.clone();
+        tail.extend(important.iter().cloned());
+        tail.extend(page_guard());
+        tail.extend(shared.allowed_pages.iter().cloned());
+        out = chunks(requests, &tail);
+        if out.is_empty() {
+            out.push(tail);
+        }
+    }
+    if !page_blocks.is_empty() {
+        let tail = [shared.page_exceptions.as_slice(), &shared.allowed_pages].concat();
+        out.extend(chunks(page_blocks, &tail));
+    }
+    out
+}
+
+fn off_pages(lists: &[&[Value]]) -> Vec<Value> {
+    lists
+        .iter()
+        .flat_map(|list| list.iter())
+        .map(|rule| json!({ "sites": rule["trigger"]["if-domain"], "filters": rule["trigger"]["if-top-url"] }))
+        .collect()
+}
+
+fn page_rules(parsed: &mut Parsed, exceptions: &Exceptions, shared: &Shared) -> PageRules {
+    let mut pages = PageRules {
+        neutral: std::mem::take(&mut parsed.rules.neutral),
+        parameters: std::mem::take(&mut parsed.rules.parameters),
+        hiding_off: off_pages(&[&shared.allowed_pages, &shared.no_specific_hiding]),
+        scripts_off: off_pages(&[&shared.allowed_pages]),
+        ..PageRules::default()
+    };
+    for rule in std::mem::take(&mut parsed.scripted) {
+        let Some(mut sites) = exceptions.sites_for(&rule.key, &rule.sites) else {
+            continue;
+        };
+        match rule.body {
+            Body::Scripted(entries) => {
+                for mut entry in entries {
+                    sites.describe(&mut entry);
+                    pages.hiding.push(entry);
+                }
+            }
+            Body::Script(calls) => {
+                if let Some(names) = exceptions.selectors.get(ALL_SCRIPTLETS) {
+                    sites.leave_out(names);
+                }
+                let Some(sites) = sites.settled() else {
+                    continue;
+                };
+                for call in calls {
+                    let mut entry = json!({ "call": call });
+                    sites.describe(&mut entry);
+                    pages.scripts.push(entry);
+                }
+            }
+            Body::Hide(_) => {}
+        }
+    }
+    pages
+}
+
+fn cosmetic_lists(parsed: &Parsed, exceptions: &Exceptions, shared: &Shared) -> Vec<Vec<Value>> {
+    let mut generic: BTreeMap<Sites, Vec<&str>> = BTreeMap::new();
+    for selector in &parsed.generic {
+        if let Some(sites) = exceptions.sites_for(selector, &Sites::default()) {
+            generic.entry(sites).or_default().push(selector);
+        }
+    }
+    let mut specific: BTreeMap<Sites, Vec<&str>> = BTreeMap::new();
+    for (sites, selectors) in &parsed.specific {
+        for selector in selectors {
+            if let Some(sites) = exceptions.sites_for(selector, sites) {
+                specific.entry(sites).or_default().push(selector);
+            }
+        }
+    }
+    let lists = [(generic, &shared.no_generic_hiding), (specific, &shared.no_specific_hiding)];
+    lists.iter().flat_map(|(groups, off)| chunks(hiding_rules(groups), &[off.as_slice(), &shared.allowed_pages].concat())).collect()
+}
+
+pub fn convert_all(texts: &[&str]) -> Vec<Conversion> {
+    let cancelled = cancelled(texts);
+    let mut exceptions = Exceptions::default();
+    let mut parsed: Vec<Parsed> = texts.iter().map(|text| read(text, &cancelled, &mut exceptions)).collect();
+    let shared = gather(&mut parsed);
+    parsed
+        .into_iter()
+        .map(|mut list| {
+            let pages = page_rules(&mut list, &exceptions, &shared);
+            let cosmetic = cosmetic_lists(&list, &exceptions, &shared);
+            Conversion { network: network_lists(list.rules, &shared), cosmetic, pages, report: list.report }
+        })
+        .collect()
+}
+
+pub fn convert(text: &str) -> Conversion {
+    convert_all(&[text]).pop().unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests;

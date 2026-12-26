@@ -1,8 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use orbweave_core::filters;
+use orbweave_core::filters::{self, PageRules};
 use orbweave_core::settings::Settings;
 use orbweave_core::settings_browse::{self, COOKIE_NOTICES, FilterList, WebRtc};
 use orbweave_platform::{App, Autoplay, DangerousSites, Protections, UserScript, World};
@@ -44,11 +44,21 @@ pub struct Shields {
     pub ids: Vec<String>,
     pub cosmetic_ids: Vec<String>,
     pub notice_ids: Vec<String>,
+    pub pages: ListPages,
+    pub notice_pages: ListPages,
     pub loads: u64,
     pub stats: Vec<ListStat>,
     pub updating: bool,
     pub sites: HashMap<String, Option<String>>,
     pub dangerous: Dangerous,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct ListPages {
+    hiding: Option<String>,
+    scriptlets: Option<String>,
+    neutral: Option<String>,
+    parameters: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -111,7 +121,75 @@ struct Prepared {
     network: Vec<(String, String)>,
     cosmetic: Vec<(String, String)>,
     notices: Vec<(String, String)>,
+    pages: ListPages,
+    notice_pages: ListPages,
     stats: Vec<ListStat>,
+}
+
+fn listed(rules: &[Value], off: &[Value]) -> Option<String> {
+    if rules.is_empty() {
+        return None;
+    }
+    let mut sites: HashMap<&str, Vec<usize>> = HashMap::new();
+    let mut everywhere = Vec::new();
+    let mut kept = Vec::with_capacity(rules.len());
+    for (index, rule) in rules.iter().enumerate() {
+        match rule["in"].as_array() {
+            Some(names) => names.iter().filter_map(Value::as_str).for_each(|name| sites.entry(name).or_default().push(index)),
+            None => everywhere.push(index),
+        }
+        let mut rule = rule.clone();
+        if let Some(fields) = rule.as_object_mut() {
+            fields.remove("in");
+        }
+        kept.push(rule);
+    }
+    let sites: BTreeMap<&str, Vec<usize>> = sites.into_iter().collect();
+    let data = json!({ "rules": kept, "sites": sites, "everywhere": everywhere, "off": off });
+    Some(format!("{}({})", LIST_SITES.trim_end(), js_literal(&json!(data.to_string()))))
+}
+
+impl ListPages {
+    fn new(rules: &PageRules) -> Self {
+        let run = |script: &str, rules: &[Value], off: &[Value]| Some(format!("{}({});\n", script.trim_end(), listed(rules, off)?));
+        Self {
+            hiding: run(LIST_HIDING, &rules.hiding, &rules.hiding_off),
+            scriptlets: run(LIST_SCRIPTLETS, &rules.scripts, &rules.scripts_off),
+            neutral: run(LIST_NEUTRAL, &rules.neutral, &rules.scripts_off),
+            parameters: listed(&rules.parameters, &rules.scripts_off).map(|rules| {
+                let config = format!("{{ names: [], prefixes: [], redirectors: [], rules: {rules} }}");
+                format!("{}({config});\n", LINKS.trim_end())
+            }),
+        }
+    }
+
+    fn scripts(&self, privacy: &settings_browse::Privacy, hiding: bool) -> Vec<UserScript> {
+        let cleans = privacy.clean_links && cfg!(any(target_os = "linux", target_os = "windows"));
+        [
+            (self.scriptlets.as_ref(), World::Page),
+            (self.neutral.as_ref(), World::Agent),
+            (self.hiding.as_ref().filter(|_| hiding), World::Agent),
+            (self.parameters.as_ref().filter(|_| cleans), World::Agent),
+        ]
+        .into_iter()
+        .filter_map(|(source, world)| Some(UserScript { source: where_shielded(source?, &privacy.shields_off), world, all_frames: true }))
+        .collect()
+    }
+}
+
+fn applied_pages(privacy: &settings_browse::Privacy, shields: &Shields) -> Vec<UserScript> {
+    let mut scripts = Vec::new();
+    if privacy.block_trackers {
+        scripts.extend(shields.pages.scripts(privacy, privacy.cosmetic_filtering));
+    }
+    if privacy.block_cookie_notices {
+        scripts.extend(shields.notice_pages.scripts(privacy, true));
+    }
+    scripts
+}
+
+pub fn list_scripts(browser: &Browser) -> Vec<UserScript> {
+    applied_pages(&browser.settings.privacy, &browser.env.shields)
 }
 
 fn list_id(name: &str, kind: &str, index: usize, json: &str) -> String {
@@ -122,30 +200,37 @@ fn list_id(name: &str, kind: &str, index: usize, json: &str) -> String {
 
 fn prepare_lists(dir: &Path, lists: &[FilterList], updated: &HashMap<String, i64>) -> Prepared {
     let mut prepared = Prepared::default();
-    for list in lists.iter().filter(|list| list.enabled && valid_name(&list.name)) {
+    let wanted: Vec<&FilterList> = lists.iter().filter(|list| list.enabled && valid_name(&list.name)).collect();
+    let texts: Vec<Option<String>> = wanted.iter().map(|list| std::fs::read_to_string(list_path(dir, &list.name)).ok()).collect();
+    let mut converted = filters::convert_all(&texts.iter().flatten().map(String::as_str).collect::<Vec<_>>()).into_iter();
+    let (mut pages, mut notice_pages) = (PageRules::default(), PageRules::default());
+    for (list, text) in wanted.into_iter().zip(&texts) {
         let mut stat = ListStat { name: list.name.clone(), updated_ms: updated.get(&list.name).copied(), ..ListStat::default() };
-        match std::fs::read_to_string(list_path(dir, &list.name)) {
-            Ok(text) => {
-                let converted = filters::convert(&text);
-                stat.rules = converted.total;
-                stat.converted = converted.converted();
-                stat.skipped = converted.skipped;
+        match text.as_ref().and_then(|_| converted.next()) {
+            Some(converted) => {
+                stat.rules = converted.report.total();
+                stat.converted = converted.report.converted();
+                stat.skipped = converted.report.skipped();
                 let notices = list.name == COOKIE_NOTICES;
-                for (index, rules) in converted.network_lists().iter().enumerate() {
-                    let json = serde_json::to_string(rules).unwrap_or_else(|_| "[]".into());
-                    let target = if notices { &mut prepared.notices } else { &mut prepared.network };
-                    target.push((list_id(&list.name, "n", index, &json), json));
+                for (kind, lists) in [("n", converted.network), ("c", converted.cosmetic)] {
+                    let target = match (notices, kind) {
+                        (true, _) => &mut prepared.notices,
+                        (false, "n") => &mut prepared.network,
+                        (false, _) => &mut prepared.cosmetic,
+                    };
+                    for (index, rules) in lists.iter().enumerate() {
+                        let json = serde_json::to_string(rules).unwrap_or_else(|_| "[]".into());
+                        target.push((list_id(&list.name, kind, index, &json), json));
+                    }
                 }
-                for (index, rules) in converted.cosmetic_lists().iter().enumerate() {
-                    let json = serde_json::to_string(rules).unwrap_or_else(|_| "[]".into());
-                    let target = if notices { &mut prepared.notices } else { &mut prepared.cosmetic };
-                    target.push((list_id(&list.name, "c", index, &json), json));
-                }
+                if notices { notice_pages.join(converted.pages) } else { pages.join(converted.pages) }
             }
-            Err(_) => stat.error = Some(NOT_DOWNLOADED.into()),
+            None => stat.error = Some(NOT_DOWNLOADED.into()),
         }
         prepared.stats.push(stat);
     }
+    prepared.pages = ListPages::new(&pages);
+    prepared.notice_pages = ListPages::new(&notice_pages);
     prepared
 }
 
@@ -207,7 +292,7 @@ fn downloads_allowed() -> bool {
 }
 
 fn has_rules(text: &str) -> bool {
-    filters::convert(text).converted() > 0
+    filters::convert(text).report.converted() > 0
 }
 
 fn has_sites(text: &str) -> bool {
@@ -238,6 +323,10 @@ const GLOBAL_PRIVACY_CONTROL: &str = "(() => { try { Object.defineProperty(Navig
 
 const FARBLE: &str = include_str!("js/farble.js");
 const LINKS: &str = include_str!("js/links.js");
+const LIST_HIDING: &str = include_str!("js/list_hiding.js");
+const LIST_NEUTRAL: &str = include_str!("js/list_neutral.js");
+const LIST_SCRIPTLETS: &str = include_str!("js/list_scriptlets.js");
+const LIST_SITES: &str = include_str!("js/list_sites.js");
 const REFERRER: &str = include_str!("js/referrer.js");
 const SPELLING: &str = include_str!("js/spelling.js");
 const SHIELDED: &str = include_str!("js/shielded.js");
@@ -504,6 +593,7 @@ fn install(browser: &mut Browser, app: &mut App, load: u64, prepared: Prepared, 
     let network_ids: Vec<String> = prepared.network.iter().map(|(id, _)| id.clone()).collect();
     let cosmetic_ids: Vec<String> = prepared.cosmetic.iter().map(|(id, _)| id.clone()).collect();
     let notice_ids: Vec<String> = prepared.notices.iter().map(|(id, _)| id.clone()).collect();
+    let (pages, notice_pages) = (prepared.pages, prepared.notice_pages);
     let mut all = prepared.network;
     all.extend(prepared.cosmetic);
     all.extend(prepared.notices);
@@ -511,6 +601,8 @@ fn install(browser: &mut Browser, app: &mut App, load: u64, prepared: Prepared, 
         browser.env.shields.ids.clear();
         browser.env.shields.cosmetic_ids.clear();
         browser.env.shields.notice_ids.clear();
+        browser.env.shields.pages = pages;
+        browser.env.shields.notice_pages = notice_pages;
         refresh_all(browser, app);
         if then_update {
             update(browser, app);
@@ -529,6 +621,8 @@ fn install(browser: &mut Browser, app: &mut App, load: u64, prepared: Prepared, 
                         browser.env.shields.ids = network_ids;
                         browser.env.shields.cosmetic_ids = cosmetic_ids;
                         browser.env.shields.notice_ids = notice_ids;
+                        browser.env.shields.pages = pages;
+                        browser.env.shields.notice_pages = notice_pages;
                         refresh_all(browser, app);
                     }
                     Err(error) => {
@@ -548,6 +642,7 @@ fn install(browser: &mut Browser, app: &mut App, load: u64, prepared: Prepared, 
 pub fn refresh_all(browser: &mut Browser, app: &mut App) {
     for tab in browser.tabs.live_ids() {
         super::network::refresh_rules(browser, app, &tab, None);
+        super::push_config(browser, app, &tab);
     }
 }
 
@@ -786,9 +881,6 @@ fn shields_site() -> Command {
         ctx.browser.events.emit("settings.changed", json!({ "key": "privacy.shields_off" }));
         apply_privacy(ctx.browser, ctx.app);
         refresh_all(ctx.browser, ctx.app);
-        for tab in ctx.browser.tabs.live_ids() {
-            super::push_config(ctx.browser, ctx.app, &tab);
-        }
         responder.ok(status_value(ctx.browser, Some(site)));
     })
     .with_text(status_text)
@@ -907,7 +999,7 @@ mod tests {
     fn lists_are_prepared_from_downloaded_files_with_stable_ids() {
         let dir = std::env::temp_dir().join(format!("ow-shields-{}", orbweave_sys::random_u64()));
         std::fs::create_dir_all(&dir).expect("dir");
-        std::fs::write(list_path(&dir, "easylist"), "||ads.test^\n##.ad\n/regex[0-9]/\n").expect("write");
+        std::fs::write(list_path(&dir, "easylist"), "||ads.test^\n##.ad\n||ads.test^$csp=script-src\n").expect("write");
         let lists = vec![
             FilterList { name: "easylist".into(), url: "https://a.test/l.txt".into(), enabled: true },
             FilterList { name: "missing".into(), url: "https://a.test/m.txt".into(), enabled: true },

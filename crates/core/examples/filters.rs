@@ -14,19 +14,24 @@ fn main() {
         eprintln!("usage: filters [--out <folder>] <list.txt>...");
         std::process::exit(2);
     }
-    for input in &inputs {
-        let text = std::fs::read_to_string(input).expect("read the list");
+    let texts: Vec<String> = inputs.iter().map(|input| std::fs::read_to_string(input).expect("read the list")).collect();
+    let started = Instant::now();
+    let lists = filters::convert_all(&texts.iter().map(String::as_str).collect::<Vec<_>>());
+    println!("{} lists converted together in {:?}", lists.len(), started.elapsed());
+    for (input, list) in inputs.iter().zip(&lists) {
         let name = Path::new(input).file_stem().unwrap_or_default().to_string_lossy();
-        let started = Instant::now();
-        let converted = filters::convert(&text);
-        let took = started.elapsed();
-        println!(
-            "{name}: {} rules, {} applied, {} dropped, converted in {took:?}",
-            converted.total,
-            converted.converted(),
-            converted.skipped
-        );
-        for (kind, lists) in [("network", converted.network_lists()), ("cosmetic", converted.cosmetic_lists())] {
+        let report = &list.report;
+        println!("\n{name}: {} rules", report.total());
+        println!("  {:>6} exact", report.exact);
+        for (title, reasons) in [("approximate", &report.approximate), ("dropped", &report.dropped)] {
+            println!("  {:>6} {title}", reasons.values().sum::<usize>());
+            let mut reasons: Vec<_> = reasons.iter().collect();
+            reasons.sort_by_key(|(reason, count)| (std::cmp::Reverse(**count), **reason));
+            for (reason, count) in reasons {
+                println!("         {count:>6} {reason}");
+            }
+        }
+        for (kind, lists) in [("network", &list.network), ("cosmetic", &list.cosmetic)] {
             for (index, list) in lists.iter().enumerate() {
                 let json = serde_json::to_string(list).expect("json");
                 println!("  {kind} list {index}: {} engine rules, {} KiB", list.len(), json.len() / 1024);
@@ -35,5 +40,13 @@ fn main() {
                 }
             }
         }
+        let pages = &list.pages;
+        println!(
+            "  page scripts: {} hiding, {} scriptlets, {} replacements, {} parameters",
+            pages.hiding.len(),
+            pages.scripts.len(),
+            pages.neutral.len(),
+            pages.parameters.len()
+        );
     }
 }

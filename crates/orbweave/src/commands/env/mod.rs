@@ -228,6 +228,7 @@ pub fn tab_scripts(browser: &Browser, tab: &str) -> Vec<UserScript> {
     scripts.extend(user_scripts(browser, tab));
     scripts.extend(crate::commands::browse::engines::boost_scripts(&browser.settings));
     scripts.extend(shields::page_scripts(&browser.settings));
+    scripts.extend(shields::list_scripts(browser));
     scripts.extend(crate::commands::page::vault_prompt::scripts(browser, tab));
     scripts.extend(crate::commands::page::vault_autofill::scripts(browser, tab));
     scripts.extend(crate::commands::page::passkeys::scripts(browser, tab));
