@@ -249,6 +249,7 @@ fn download_directory(browser: &Browser, tab: &str) -> Option<std::path::PathBuf
 }
 
 pub fn refresh_download_directories(browser: &Browser, app: &mut App) {
+    orbweave_platform::slices::browse::set_ask_where_to_save(browser.settings.general.ask_where_to_save);
     for tab in browser.tabs.live_ids() {
         if let Some(webview) = browser.tabs.webview(&tab) {
             app.env_set_download_directory(webview, download_directory(browser, &tab));
@@ -258,6 +259,7 @@ pub fn refresh_download_directories(browser: &Browser, app: &mut App) {
 
 pub fn on_webview(browser: &mut Browser, app: &mut App, tab: &str, webview: WebViewId) {
     browser.env.configured.insert(webview);
+    orbweave_platform::slices::browse::set_ask_where_to_save(browser.settings.general.ask_where_to_save);
     app.env_set_download_directory(webview, download_directory(browser, tab));
 
     if let Some(config) = browser.env.configs.get(tab).cloned() {

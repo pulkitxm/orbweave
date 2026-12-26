@@ -131,8 +131,11 @@ pub fn on_event(browser: &mut Browser, app: &mut App, event: &Event) {
     }
 }
 
-pub fn on_platform(_browser: &mut Browser, _app: &mut App, event: BrowseEvent) {
-    match event {}
+pub fn on_platform(browser: &mut Browser, app: &mut App, event: BrowseEvent) {
+    match event {
+        BrowseEvent::SaveRequested(request) => downloads::choose_destination(browser, app, request),
+        BrowseEvent::SaveChosen { id, path } => downloads::chosen(browser, id, path),
+    }
 }
 
 pub fn loaded(browser: &mut Browser, app: &mut App, tab: &str) {

@@ -1,12 +1,13 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use orbweave_platform::{Event, WebViewId};
+use orbweave_platform::slices::browse::{Destination, SaveRequest};
+use orbweave_platform::{App, Event, Reply, WebViewId, WindowId};
 use orbweave_registry::{Field, Permission, Shape};
 use serde_json::{Value, json};
 
 use super::util::{spec, text};
 use crate::browser::Browser;
-use crate::command::{Command, Ctx};
+use crate::command::{Caller, Command, Ctx, Surface};
 use crate::error::{CommandError, ErrorCode};
 
 pub const KEEP: usize = 200;
@@ -18,6 +19,7 @@ pub struct Download {
     pub url: String,
     pub name: String,
     pub path: Option<PathBuf>,
+    pub chosen: Option<PathBuf>,
     pub received: u64,
     pub total: Option<u64>,
     pub state: &'static str,
@@ -87,6 +89,77 @@ pub fn json(browser: &Browser) -> Value {
     Value::Array(browser.browse.downloads.list.iter().rev().map(download_json).collect())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Saving {
+    pub setting: bool,
+    pub hidden: bool,
+    pub agent: bool,
+    pub background: bool,
+    pub visible: bool,
+}
+
+pub fn asks_where(saving: Saving) -> bool {
+    saving.setting && saving.visible && !saving.hidden && !saving.agent && !saving.background
+}
+
+pub fn started_in_window(caller: &Caller) -> bool {
+    matches!(caller, Caller::Human(Surface::Chrome(_) | Surface::Menu | Surface::Shortcut))
+}
+
+pub fn asking_window(browser: &Browser, tab: &str) -> Option<WindowId> {
+    let (_, entry) = browser.state.find_tab(tab)?;
+    let held = browser.agents.ids().filter_map(|id| browser.agents.get(id)).any(|session| session.tabs.iter().any(|held| held == tab));
+    let window = browser.windows.showing(tab).map(|window| window.id);
+    let saving = Saving {
+        setting: browser.settings.general.ask_where_to_save,
+        hidden: orbweave_platform::is_hidden(),
+        agent: entry.owner.is_some() || held,
+        background: entry.background,
+        visible: window.is_some(),
+    };
+    window.filter(|_| asks_where(saving))
+}
+
+pub fn ask(app: &mut App, window: WindowId, suggested: &Path, reply: Reply<Option<PathBuf>>) {
+    if let Some(dir) = suggested.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    app.choose_save_path(Some(window), suggested, reply);
+}
+
+pub fn choose_destination(browser: &mut Browser, app: &mut App, request: SaveRequest) {
+    let SaveRequest { webview, suggested, reply, .. } = request;
+    let Some(window) = tab_of(browser, webview).and_then(|tab| asking_window(browser, &tab)) else {
+        return reply(Destination::Usual);
+    };
+    ask(app, window, &suggested, Box::new(move |_app, answer| reply(destination(answer))));
+}
+
+fn destination(answer: Result<Option<PathBuf>, String>) -> Destination {
+    match answer {
+        Ok(Some(path)) => Destination::Chosen(path),
+        Ok(None) => Destination::Cancelled,
+        Err(error) => {
+            eprintln!("orbweave: saving to the downloads folder: {error}");
+            Destination::Usual
+        }
+    }
+}
+
+pub fn chosen(browser: &mut Browser, platform: u32, path: PathBuf) {
+    if let Some(download) = browser.browse.downloads.by_platform(platform) {
+        download.chosen = Some(path);
+    }
+}
+
+fn retry_destination(chosen: Option<&PathBuf>, caller: &Caller) -> Option<Destination> {
+    match chosen {
+        Some(path) => Some(Destination::Chosen(super::navigation::unique_path(path.clone()))),
+        None if started_in_window(caller) => None,
+        None => Some(Destination::Usual),
+    }
+}
+
 fn tab_of(browser: &Browser, webview: WebViewId) -> Option<String> {
     browser.tabs.tab_of(webview).map(str::to_owned)
 }
@@ -103,6 +176,7 @@ pub fn observe(browser: &mut Browser, event: &Event) {
                 url: url.clone(),
                 name: suggested_name.clone(),
                 path: None,
+                chosen: None,
                 received: 0,
                 total: None,
                 state: "in_progress",
@@ -341,7 +415,8 @@ fn retry() -> Command {
                     .with_hint("tab_open"),
             );
         };
-        if !ctx.app.start_download(webview, &download.url) {
+        let decided = retry_destination(download.chosen.as_ref(), ctx.caller);
+        if !ctx.app.start_download_to(webview, &download.url, decided) {
             return responder.fail(CommandError::unsupported("this platform cannot start downloads yet"));
         }
         responder.ok(download_json(&download));
@@ -360,6 +435,7 @@ mod tests {
             url: "https://a.test/f.zip".into(),
             name: "f.zip".into(),
             path: None,
+            chosen: None,
             received: 0,
             total: None,
             state,
@@ -377,6 +453,53 @@ mod tests {
         assert_eq!(downloads.clear_finished(), vec!["d1".to_owned(), "d3".to_owned()]);
         assert_eq!(downloads.list.len(), 1);
         assert!(downloads.by_platform(2).is_some());
+    }
+
+    const ASKED: Saving = Saving { setting: true, hidden: false, agent: false, background: false, visible: true };
+
+    #[test]
+    fn only_a_person_in_a_visible_tab_is_asked_where_to_save() {
+        for bits in 0..32u8 {
+            let bit = |index: u8| bits & (1 << index) != 0;
+            let saving = Saving { setting: bit(0), hidden: bit(1), agent: bit(2), background: bit(3), visible: bit(4) };
+            assert_eq!(asks_where(saving), saving == ASKED, "{saving:?}");
+        }
+    }
+
+    fn agent() -> Caller {
+        Caller::Agent(crate::command::Agent { id: "helper".into(), client: "cli".into(), connection: 1 })
+    }
+
+    #[test]
+    fn only_commands_from_a_window_count_as_started_there() {
+        for surface in [Surface::Chrome(WindowId(1)), Surface::Menu, Surface::Shortcut] {
+            assert!(started_in_window(&Caller::Human(surface)), "{surface:?}");
+        }
+        assert!(!started_in_window(&Caller::Human(Surface::Terminal)));
+        assert!(!started_in_window(&Caller::Human(Surface::Handoff)));
+        assert!(!started_in_window(&agent()));
+    }
+
+    #[test]
+    fn a_retry_reuses_the_chosen_place_and_only_a_person_can_be_asked() {
+        let dir = std::env::temp_dir().join(format!("ow-retry-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("f.zip");
+        let person = Caller::Human(Surface::Chrome(WindowId(1)));
+        assert_eq!(retry_destination(Some(&path), &person), Some(Destination::Chosen(path.clone())));
+        assert_eq!(retry_destination(Some(&path), &agent()), Some(Destination::Chosen(path.clone())));
+        std::fs::write(&path, b"x").unwrap();
+        assert_eq!(retry_destination(Some(&path), &person), Some(Destination::Chosen(dir.join("f (1).zip"))));
+        assert_eq!(retry_destination(None, &person), None);
+        assert_eq!(retry_destination(None, &agent()), Some(Destination::Usual));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn dialog_answers_become_destinations() {
+        assert_eq!(destination(Ok(Some("/a/b".into()))), Destination::Chosen("/a/b".into()));
+        assert_eq!(destination(Ok(None)), Destination::Cancelled);
+        assert_eq!(destination(Err("no dialog".into())), Destination::Usual);
     }
 
     #[test]

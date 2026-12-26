@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -221,8 +221,8 @@ fn save() -> Command {
         params: vec![tab_field(), Field::optional("output", "PDF file to write; defaults to the downloads folder", Shape::string())],
         output: Shape::object(vec![
             Field::required("tab", "Short tab id", Shape::string()),
-            Field::required("path", "File that was written", Shape::string()),
-            Field::required("bytes", "Size of the PDF in bytes", Shape::integer()),
+            Field::optional("path", "File that was written; missing when the person cancelled the save dialog", Shape::string()),
+            Field::optional("bytes", "Size of the PDF in bytes", Shape::integer()),
         ]),
         examples: &[ex!("Save a tab as a PDF", r#"{"tab":"t7","output":"page.pdf"}"#, "tab save t7 --output page.pdf")],
         ..spec(
@@ -235,12 +235,9 @@ fn save() -> Command {
             Permission::Sensitive,
         )
     };
-    Command::new(spec, run_save).with_text(|value| {
-        format!(
-            "saved {} ({} bytes)",
-            value.get("path").and_then(Value::as_str).unwrap_or_default(),
-            value.get("bytes").unwrap_or(&Value::Null)
-        )
+    Command::new(spec, run_save).with_text(|value| match value.get("path").and_then(Value::as_str) {
+        Some(path) => format!("saved {path} ({} bytes)", value.get("bytes").unwrap_or(&Value::Null)),
+        None => "not saved".to_owned(),
     })
 }
 
@@ -261,6 +258,9 @@ fn run_save(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         }
         None => unique_path(downloads_dir(ctx.browser).join(pdf_name(&ctx.browser.tab_title(&tab), &ctx.browser.tab_url(&tab)))),
     };
+    let window = (text(&args, "output").is_none() && super::downloads::started_in_window(ctx.caller))
+        .then(|| super::downloads::asking_window(ctx.browser, &tab))
+        .flatten();
     ctx.app.print_pdf(
         webview,
         Box::new(move |app, result| {
@@ -268,21 +268,35 @@ fn run_save(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
                 Ok(bytes) => bytes,
                 Err(error) => return responder.fail(CommandError::unsupported(format!("cannot render the PDF: {error}"))),
             };
-            if let Some(parent) = path.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            match std::fs::write(&path, &bytes) {
-                Ok(()) => {
-                    let shown = path.display().to_string();
-                    crate::browser::with(app, move |browser, app| super::window::toast(browser, app, "Page saved as PDF"));
-                    responder.ok(json!({ "tab": tab, "path": shown, "bytes": bytes.len() }));
-                }
-                Err(error) => {
-                    responder.fail(CommandError::new(ErrorCode::NotActionable, format!("cannot write {}: {error}", path.display())))
-                }
-            }
+            let Some(window) = window else {
+                return write_pdf(app, &tab, &path, &bytes, responder);
+            };
+            let suggested = path.clone();
+            super::downloads::ask(
+                app,
+                window,
+                &suggested,
+                Box::new(move |app, answer| match answer {
+                    Ok(Some(chosen)) => write_pdf(app, &tab, &chosen, &bytes, responder),
+                    Ok(None) => responder.ok(json!({ "tab": tab })),
+                    Err(_) => write_pdf(app, &tab, &path, &bytes, responder),
+                }),
+            );
         }),
     );
+}
+
+fn write_pdf(app: &mut App, tab: &str, path: &Path, bytes: &[u8], responder: Responder) {
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    match std::fs::write(path, bytes) {
+        Ok(()) => {
+            crate::browser::with(app, |browser, app| super::window::toast(browser, app, "Page saved as PDF"));
+            responder.ok(json!({ "tab": tab, "path": path.display().to_string(), "bytes": bytes.len() }));
+        }
+        Err(error) => responder.fail(CommandError::new(ErrorCode::NotActionable, format!("cannot write {}: {error}", path.display()))),
+    }
 }
 
 #[cfg(test)]

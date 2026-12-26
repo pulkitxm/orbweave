@@ -2,26 +2,29 @@ use std::ffi::c_int;
 use std::path::{Path, PathBuf};
 
 use super::desktop::file_uri;
-use super::dispatch;
 use super::ffi::{
-    FALSE, GError, Ptr, TRUE, connect, cstring, disconnect_data, g_app_info_launch_default_for_uri, g_error_free, g_object_ref,
-    g_object_unref, gtk_window_destroy, gtk_window_present, owned, take_error, webkit_print_operation_new, webkit_print_operation_print,
-    webkit_print_operation_set_print_settings,
+    FALSE, GError, Ptr, TRUE, connect, cstring, disconnect_data, g_app_info_launch_default_for_uri, g_error_free, g_file_new_for_path,
+    g_object_ref, g_object_unref, gtk_window_destroy, gtk_window_present, owned, take_error, webkit_print_operation_new,
+    webkit_print_operation_print, webkit_print_operation_set_print_settings,
 };
 use super::ffi_page::{
-    g_file_get_path, g_list_model_get_item, g_list_model_get_n_items, gtk_file_dialog_new, gtk_file_dialog_open,
-    gtk_file_dialog_open_finish, gtk_file_dialog_open_multiple, gtk_file_dialog_open_multiple_finish, gtk_print_unix_dialog_get_page_setup,
-    gtk_print_unix_dialog_get_settings, gtk_print_unix_dialog_new, gtk_print_unix_dialog_set_embed_page_setup,
-    gtk_print_unix_dialog_set_manual_capabilities, has_file_dialog, webkit_print_operation_set_page_setup, webkit_web_view_download_uri,
-    webkit_web_view_reload_bypass_cache,
+    g_file_get_path, g_list_model_get_item, g_list_model_get_n_items, gtk_dialog_error_quark, gtk_file_dialog_new, gtk_file_dialog_open,
+    gtk_file_dialog_open_finish, gtk_file_dialog_open_multiple, gtk_file_dialog_open_multiple_finish, gtk_file_dialog_save,
+    gtk_file_dialog_save_finish, gtk_file_dialog_set_initial_folder, gtk_file_dialog_set_initial_name,
+    gtk_print_unix_dialog_get_page_setup, gtk_print_unix_dialog_get_settings, gtk_print_unix_dialog_new,
+    gtk_print_unix_dialog_set_embed_page_setup, gtk_print_unix_dialog_set_manual_capabilities, has_file_dialog,
+    webkit_print_operation_set_page_setup, webkit_web_view_download_uri, webkit_web_view_reload_bypass_cache,
 };
 use super::navigation::error_text;
 use super::runtime;
 use super::window::headless_hosts;
+use super::{dispatch, download};
 use crate::launch::has_scheme;
+use crate::slices::browse::Destination;
 use crate::types::{Reply, WebViewId, WindowId};
 
 const RESPONSE_OK: c_int = -5;
+const DIALOG_ERROR_FAILED: c_int = 0;
 const PRINT_PAGE_SET: c_int = 1;
 const PRINT_COPIES: c_int = 1 << 1;
 const PRINT_COLLATE: c_int = 1 << 2;
@@ -102,6 +105,26 @@ unsafe extern "C" fn on_files_chosen(dialog: Ptr, result: Ptr, data: Ptr) {
     (job.reply)(chosen_paths(dialog, result, job.multiple));
 }
 
+fn chosen_save_path(dialog: Ptr, result: Ptr) -> Result<Option<PathBuf>, String> {
+    let mut error: *mut GError = std::ptr::null_mut();
+    let file = unsafe { gtk_file_dialog_save_finish(dialog, result, &mut error) };
+    if !file.is_null() {
+        return take_path(file).map(Some).ok_or_else(|| "the chosen place is not a local folder".to_string());
+    }
+    if error.is_null() {
+        return Ok(None);
+    }
+    let dismissed = unsafe { (*error).domain == gtk_dialog_error_quark() && (*error).code != DIALOG_ERROR_FAILED };
+    let message = take_error(error);
+    if dismissed { Ok(None) } else { Err(message) }
+}
+
+unsafe extern "C" fn on_save_path_chosen(dialog: Ptr, result: Ptr, data: Ptr) {
+    let reply = *unsafe { Box::from_raw(data.cast::<Reply<Option<PathBuf>>>()) };
+    let chosen = chosen_save_path(dialog, result);
+    runtime::schedule(move |app| reply(app, chosen));
+}
+
 impl super::App {
     fn dialog_parent(&self, window: Option<WindowId>) -> Ptr {
         window.and_then(|window| self.windows.get(&window)).map_or(std::ptr::null_mut(), |parts| parts.window)
@@ -149,12 +172,46 @@ impl super::App {
     }
 
     pub fn start_download(&mut self, id: WebViewId, url: &str) -> bool {
+        self.start_download_to(id, url, None)
+    }
+
+    pub fn start_download_to(&mut self, id: WebViewId, url: &str, decided: Option<Destination>) -> bool {
         let Some(view) = self.view(id).filter(|_| has_scheme(url)) else {
             return false;
         };
         let url = cstring(url);
-        unsafe { g_object_unref(webkit_web_view_download_uri(view, url.as_ptr())) };
+        let started = unsafe { webkit_web_view_download_uri(view, url.as_ptr()) };
+        if let Some(destination) = decided {
+            download::decide(started, destination);
+        }
+        unsafe { g_object_unref(started) };
         true
+    }
+
+    pub fn choose_save_path(&mut self, window: Option<WindowId>, suggested: &Path, reply: Reply<Option<PathBuf>>) {
+        if windows_stay_hidden() {
+            dispatch::fail_later(reply, "choosing where to save needs a visible window");
+            return;
+        }
+        if !has_file_dialog() {
+            dispatch::fail_later(reply, "choosing where to save needs GTK 4.10 or newer");
+            return;
+        }
+        let parent = self.dialog_parent(window);
+        let data = Box::into_raw(Box::new(reply)).cast();
+        unsafe {
+            let dialog = gtk_file_dialog_new();
+            if let Some(dir) = suggested.parent() {
+                let folder = g_file_new_for_path(cstring(&dir.to_string_lossy()).as_ptr());
+                gtk_file_dialog_set_initial_folder(dialog, folder);
+                g_object_unref(folder);
+            }
+            if let Some(name) = suggested.file_name() {
+                gtk_file_dialog_set_initial_name(dialog, cstring(&name.to_string_lossy()).as_ptr());
+            }
+            gtk_file_dialog_save(dialog, parent, std::ptr::null_mut(), Some(on_save_path_chosen), data);
+            g_object_unref(dialog);
+        }
     }
 
     pub fn choose_files(&mut self, window: Option<WindowId>, multiple: bool, reply: Box<dyn FnOnce(Vec<PathBuf>)>) {

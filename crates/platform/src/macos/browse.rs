@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::ptr::{self, NonNull};
 
@@ -12,6 +13,7 @@ use objc2_web_kit::WKDownload;
 use super::dispatch;
 use super::download;
 use super::strings::{ns, parse_url};
+use crate::slices::browse::Destination;
 use crate::types::{Reply, WebViewId, WindowId};
 
 impl super::App {
@@ -69,6 +71,10 @@ impl super::App {
     }
 
     pub fn start_download(&mut self, id: WebViewId, url: &str) -> bool {
+        self.start_download_to(id, url, None)
+    }
+
+    pub fn start_download_to(&mut self, id: WebViewId, url: &str, decided: Option<Destination>) -> bool {
         let Some(view) = self.web_view(id) else {
             return false;
         };
@@ -78,10 +84,50 @@ impl super::App {
         let mtm = self.main_thread();
         let request = NSURLRequest::requestWithURL(&address);
         let block = RcBlock::new(move |started: NonNull<WKDownload>| {
-            download::begin(mtm, id, unsafe { started.as_ref() });
+            download::begin_to(mtm, id, unsafe { started.as_ref() }, decided.clone());
         });
         unsafe { view.startDownloadUsingRequest_completionHandler(&request, &block) };
         true
+    }
+
+    pub fn choose_save_path(&mut self, window: Option<WindowId>, suggested: &Path, reply: Reply<Option<PathBuf>>) {
+        if crate::hidden::is_hidden() {
+            dispatch::fail_later(reply, "choosing where to save needs a visible window");
+            return;
+        }
+        let panel: Option<Retained<AnyObject>> =
+            AnyClass::get(c"NSSavePanel").and_then(|panel_class| unsafe { msg_send![panel_class, savePanel] });
+        let Some(panel) = panel else {
+            dispatch::fail_later(reply, "the save panel is not available");
+            return;
+        };
+        let target = window.and_then(|window| self.ns_window(window));
+        let reply = RefCell::new(Some(reply));
+        let held = panel.clone();
+        let block = RcBlock::new(move |response: isize| {
+            let path = if response == 1 { saved_path(&held) } else { None };
+            if let Some(reply) = reply.borrow_mut().take() {
+                super::runtime::schedule(move |app| reply(app, Ok(path)));
+            }
+        });
+        unsafe {
+            if let Some(dir) = suggested.parent() {
+                let dir = NSURL::fileURLWithPath(&ns(&dir.to_string_lossy()));
+                let _: () = msg_send![&*panel, setDirectoryURL: &*dir];
+            }
+            if let Some(name) = suggested.file_name() {
+                let _: () = msg_send![&*panel, setNameFieldStringValue: &*ns(&name.to_string_lossy())];
+            }
+            let _: () = msg_send![&*panel, setCanCreateDirectories: Bool::YES];
+            match target {
+                Some(window) => {
+                    let _: () = msg_send![&*panel, beginSheetModalForWindow: &*window, completionHandler: &*block];
+                }
+                None => {
+                    let _: () = msg_send![&*panel, beginWithCompletionHandler: &*block];
+                }
+            }
+        }
     }
 
     pub fn choose_files(&mut self, window: Option<WindowId>, multiple: bool, reply: Box<dyn FnOnce(Vec<PathBuf>)>) {
@@ -94,7 +140,7 @@ impl super::App {
             return;
         };
         let target = window.and_then(|window| self.ns_window(window));
-        let reply = std::cell::RefCell::new(Some(reply));
+        let reply = RefCell::new(Some(reply));
         unsafe {
             let panel: *mut AnyObject = msg_send![panel_class, openPanel];
             let Some(panel) = panel.as_ref() else {
@@ -124,6 +170,11 @@ impl super::App {
             }
         }
     }
+}
+
+fn saved_path(panel: &AnyObject) -> Option<PathBuf> {
+    let url: Option<Retained<NSURL>> = unsafe { msg_send![panel, URL] };
+    url.and_then(|url| url.path()).map(|path| PathBuf::from(path.to_string()))
 }
 
 fn selected_paths(panel: &AnyObject) -> Vec<PathBuf> {

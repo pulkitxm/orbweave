@@ -37,7 +37,7 @@ This list compares orbweave with the features people use in Chrome. Every gap is
 | Reading list | Built | Per Space, in the Library (`reading.*`), Cmd+Shift+D or the right-click menu |
 | History, search, clear | Built | `history.search`, `history.show`, `history.clear`, `privacy.record_history` |
 | Downloads list, open, reveal, retry | Built | `downloads.show`, `download.open`, `download.reveal`, `download.retry`. On Windows, programs and scripts are never opened |
-| Download location | Built | `general.downloads_dir`. Asking where to save each file (`general.ask_where_to_save`) is planned |
+| Download location | Built | `general.downloads_dir`. `general.ask_where_to_save` asks where to save each file with the system save dialog |
 | Import from other browsers | Built | Bookmarks and Arc Spaces (`import.*`), passwords from a CSV file (`vault.import`) |
 
 ## Pages

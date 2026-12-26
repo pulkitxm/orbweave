@@ -8,7 +8,7 @@ globalThis.OrbSettingsFields = [
       { "key": "general.auto_peek", "type": "toggle", "label": "Open links from pinned tabs in peek", "hint": "Links to other sites open over the pinned tab." },
       { "key": "general.system_context_menu", "type": "toggle", "label": "Use the system right-click menu", "hint": "Show the web engine menu instead of the orbweave menu. Shift and right-click always shows it." },
       { "key": "general.new_tab_url", "type": "text", "label": "New tab page", "placeholder": "Start page", "hint": "Address a new window opens. Leave empty for the start page." },
-      { "key": "general.ask_where_to_save", "type": "toggle", "label": "Ask where to save downloads", "hint": "Choose a folder for every file.", "on": [] },
+      { "key": "general.ask_where_to_save", "type": "toggle", "label": "Ask where to save downloads", "hint": "Choose a place for every file you download or save as PDF. Agents are never asked." },
       { "key": "general.downloads_dir", "type": "text", "nullable": true, "label": "Downloads folder", "placeholder": "System Downloads folder", "hint": "Where your downloads and saved pages go." },
       { "key": "general.spell_check", "type": "toggle", "label": "Check spelling as you type", "hint": "Underline misspelled words in text fields.", "on": ["macos", "linux"] },
       { "key": "general.user_agent", "type": "text", "nullable": true, "label": "User agent", "placeholder": "Web engine default", "hint": "How the browser names itself to sites. Applies to tabs opened or woken after the change." }

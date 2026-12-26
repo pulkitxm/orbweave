@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use crate::slices::browse::Destination;
 use crate::types::{Reply, WebViewId, WindowId};
 
 impl super::App {
@@ -15,6 +16,14 @@ impl super::App {
 
     pub fn start_download(&mut self, _id: WebViewId, _url: &str) -> bool {
         false
+    }
+
+    pub fn start_download_to(&mut self, _id: WebViewId, _url: &str, _decided: Option<Destination>) -> bool {
+        false
+    }
+
+    pub fn choose_save_path(&mut self, _window: Option<WindowId>, _suggested: &Path, reply: Reply<Option<PathBuf>>) {
+        reply(self, Err(super::UNSUPPORTED.to_string()));
     }
 
     pub fn choose_files(&mut self, _window: Option<WindowId>, _multiple: bool, reply: Box<dyn FnOnce(Vec<PathBuf>)>) {

@@ -20,7 +20,17 @@ status: building
 <h2 id="download-settings">Where files go</h2>
 <p>Files go to your system Downloads folder, or to the folder in <code>general.downloads_dir</code>. Pages you save as PDF with <kbd>Cmd+Shift+S</kbd> (<kbd>Ctrl+Shift+S</kbd>) go there too. If a file with the same name is there, orbweave adds a number instead of replacing it.</p>
 <pre data-lang="sh" data-title="Terminal"><code>$ orbweave settings set general.downloads_dir "~/Downloads/web"</code></pre>
-<p>Asking where to save each file (<code>general.ask_where_to_save</code>) is not available yet.</p>
+<h3 id="ask-where-to-save">Ask where to save each file</h3>
+<p>Turn on <code>general.ask_where_to_save</code> to pick a name and a folder for every file. The system save dialog opens with the suggested name, in the folder your files usually go to.</p>
+<pre data-lang="sh" data-title="Terminal"><code>$ orbweave settings set general.ask_where_to_save true</code></pre>
+<ul>
+<li><strong>Cancel</strong> in the dialog cancels the download. Nothing is saved and nothing is added to the list.</li>
+<li>If you choose a file that exists and agree to replace it, the old file stays until the new one is complete.</li>
+<li><strong>Retry</strong> uses the place you chose and does not ask again. If a file is there by then, orbweave adds a number.</li>
+<li><strong>Save As PDF</strong> from the menus and the shortcut asks too. <code>orbweave tab save</code> in a terminal does not: use <code>--output</code>.</li>
+<li>You are asked only for downloads in a tab you can see. Tabs that an agent opened or works in, background tabs and hidden or headless browsers never show the dialog. Their files go to the usual folder.</li>
+<li>On Linux the dialog needs GTK 4.10 or newer. With an older version, files go to the usual folder.</li>
+</ul>
 
 <h2>Agent downloads</h2>
 <p>Files that agents download go to a folder of their own, <code>orbweave/&lt;agent&gt;/</code> inside your Downloads folder. Set <code>env.downloads_dir</code> to use another place.</p>

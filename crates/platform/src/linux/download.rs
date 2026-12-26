@@ -11,18 +11,21 @@ use super::ffi::{
 use super::navigation::error_text;
 use super::registry;
 use super::runtime;
-use crate::files::{downloads_dir as home_downloads, unique_path};
+use crate::files::downloads_dir as home_downloads;
+use crate::slices::browse::{BrowseEvent, Destination, Landing, route};
 use crate::types::{Event, WebViewId};
 
 struct Record {
     id: u32,
     webview: WebViewId,
-    destination: Option<PathBuf>,
+    decided: Option<Destination>,
+    landing: Option<Landing>,
     error: Option<String>,
 }
 
 thread_local! {
     static RECORDS: RefCell<HashMap<usize, Record>> = RefCell::new(HashMap::new());
+    static DECIDED: RefCell<HashMap<usize, Destination>> = RefCell::new(HashMap::new());
     static NEXT_ID: Cell<u32> = const { Cell::new(0) };
     static DIRECTORIES: RefCell<HashMap<WebViewId, PathBuf>> = RefCell::new(HashMap::new());
 }
@@ -32,6 +35,19 @@ pub(crate) fn set_directory(webview: WebViewId, dir: Option<PathBuf>) {
         Some(dir) => dirs.insert(webview, dir),
         None => dirs.remove(&webview),
     });
+}
+
+pub(crate) fn decide(download: Ptr, destination: Destination) {
+    let started = RECORDS.with_borrow_mut(|records| match records.get_mut(&key(download)) {
+        Some(record) => {
+            record.decided = Some(destination.clone());
+            true
+        }
+        None => false,
+    });
+    if !started {
+        DECIDED.with_borrow_mut(|decided| decided.insert(key(download), destination));
+    }
 }
 
 pub(crate) fn cancel(id: u32) -> bool {
@@ -67,7 +83,8 @@ unsafe extern "C" fn on_download_started(_session: Ptr, download: Ptr, _data: Pt
     NEXT_ID.set(id);
     let webview = registry::id_for(unsafe { webkit_download_get_web_view(download) }).unwrap_or(WebViewId(0));
     unsafe { g_object_ref(download) };
-    RECORDS.with_borrow_mut(|records| records.insert(key(download), Record { id, webview, destination: None, error: None }));
+    let decided = DECIDED.with_borrow_mut(|decided| decided.remove(&key(download)));
+    RECORDS.with_borrow_mut(|records| records.insert(key(download), Record { id, webview, decided, landing: None, error: None }));
     let data = download;
     connect(download, c"decide-destination", on_decide_destination as Ptr, data);
     connect(download, c"received-data", on_received_data as Ptr, data);
@@ -79,32 +96,60 @@ fn record_id(download: Ptr) -> Option<u32> {
     RECORDS.with_borrow(|records| records.get(&key(download)).map(|record| record.id))
 }
 
+fn folder(webview: WebViewId) -> PathBuf {
+    DIRECTORIES.with_borrow(|dirs| dirs.get(&webview).cloned()).unwrap_or_else(downloads_dir)
+}
+
 unsafe extern "C" fn on_decide_destination(download: Ptr, suggested: *const c_char, _data: Ptr) -> c_int {
     let suggested = borrowed(suggested);
-    let webview = RECORDS.with_borrow(|records| records.get(&key(download)).map(|record| record.webview));
-    let dir = webview.and_then(|webview| DIRECTORIES.with_borrow(|dirs| dirs.get(&webview).cloned())).unwrap_or_else(downloads_dir);
-    if std::fs::create_dir_all(&dir).is_err() {
-        RECORDS.with_borrow_mut(|records| {
-            if let Some(record) = records.get_mut(&key(download)) {
-                record.error = Some("could not choose a download destination".to_string());
-            }
-        });
-        unsafe { webkit_download_cancel(download) };
+    let known =
+        RECORDS.with_borrow_mut(|records| records.get_mut(&key(download)).map(|record| (record.id, record.webview, record.decided.take())));
+    let Some((id, webview, decided)) = known else {
         return TRUE;
-    }
-    let path = unique_path(&dir, &suggested, |candidate| candidate.exists());
-    let target = cstring(&path.to_string_lossy());
-    unsafe { webkit_download_set_destination(download, target.as_ptr()) };
-    let url = borrowed(unsafe { webkit_uri_request_get_uri(webkit_download_get_request(download)) });
-    let started = RECORDS.with_borrow_mut(|records| {
-        let record = records.get_mut(&key(download))?;
-        record.destination = Some(path);
-        Some(Event::DownloadStarted { webview: record.webview, id: record.id, url, suggested_name: suggested })
-    });
-    if let Some(event) = started {
+    };
+    let url = request_url(download);
+    let name = suggested.clone();
+    let request = route(decided, webview, url, &folder(webview), &suggested, move |destination| place(download, id, &name, destination));
+    if let Some(event) = request {
         runtime::emit(event);
     }
     TRUE
+}
+
+fn request_url(download: Ptr) -> String {
+    borrowed(unsafe { webkit_uri_request_get_uri(webkit_download_get_request(download)) })
+}
+
+fn place(download: Ptr, id: u32, suggested: &str, destination: Destination) {
+    if record_id(download) != Some(id) {
+        return;
+    }
+    let webview = RECORDS.with_borrow(|records| records.get(&key(download)).map_or(WebViewId(0), |record| record.webview));
+    let (landing, chosen, refusal) = match destination {
+        Destination::Usual => (Landing::usual(&folder(webview), suggested), None, "could not choose a download destination"),
+        Destination::Chosen(path) => (Landing::chosen(path.clone()), Some(path), "could not choose a download destination"),
+        Destination::Cancelled => (None, None, "cancelled"),
+    };
+    let Some(landing) = landing else {
+        RECORDS.with_borrow_mut(|records| {
+            if let Some(record) = records.get_mut(&key(download)) {
+                record.error = Some(refusal.to_string());
+            }
+        });
+        unsafe { webkit_download_cancel(download) };
+        return;
+    };
+    let target = cstring(&landing.file.to_string_lossy());
+    unsafe { webkit_download_set_destination(download, target.as_ptr()) };
+    RECORDS.with_borrow_mut(|records| {
+        if let Some(record) = records.get_mut(&key(download)) {
+            record.landing = Some(landing);
+        }
+    });
+    runtime::emit(Event::DownloadStarted { webview, id, url: request_url(download), suggested_name: suggested.to_string() });
+    if let Some(path) = chosen {
+        runtime::emit(Event::Browse(BrowseEvent::SaveChosen { id, path }));
+    }
 }
 
 unsafe extern "C" fn on_received_data(download: Ptr, _length: u64, _data: Ptr) {
@@ -132,7 +177,7 @@ unsafe extern "C" fn on_finished(download: Ptr, data: Ptr) {
     };
     disconnect_data(download, data);
     unsafe { g_object_unref(download) };
-    let path = if record.error.is_none() { record.destination } else { None };
+    let path = if record.error.is_none() { record.landing.map(Landing::settle) } else { None };
     runtime::emit(Event::DownloadFinished { id: record.id, path, error: record.error });
 }
 

@@ -947,3 +947,47 @@ fn the_task_manager_lists_sleeps_and_closes_tabs_only_while_visible() {
     session.ok("tab.show", json!({ "tab": tasks }));
     eventually("the refresh to resume", || (lists().len() > paused).then_some(()));
 }
+
+#[test]
+fn asking_where_to_save_changes_nothing_for_agents_and_hidden_tabs() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let person = session.home().join("picked");
+    let shared = session.home().join("Downloads").join("orbweave");
+    session.ok("settings.set", json!({ "key": "general.downloads_dir", "value": "~/picked" }));
+
+    let visible = session.open(&pages.url("/page/visible"));
+    let background = session.ok("tab.open", json!({ "url": pages.url("/page/background"), "background": true }));
+    let agent = session.agent("tab.open", json!({ "url": pages.url("/page/agent") })).expect("the agent opens a tab");
+    let places = [
+        (visible.clone(), person.clone()),
+        (background["tab"].as_str().unwrap_or_default().to_owned(), shared.join("background")),
+        (agent["tab"].as_str().unwrap_or_default().to_owned(), shared.join("helper")),
+    ];
+    let finished = || {
+        let list = session.ok("downloads.list", json!({ "state": "complete" }))["downloads"].as_array().cloned().unwrap_or_default();
+        list.iter().filter_map(|item| item["path"].as_str().map(std::path::PathBuf::from)).collect::<Vec<_>>()
+    };
+    let landed = |path: std::path::PathBuf| {
+        eventually(&format!("a download at {}", path.display()), || finished().contains(&path).then_some(()));
+        assert_eq!(std::fs::read(&path).expect("the downloaded file"), b"synthetic report for the download test\n");
+    };
+
+    for (setting, name) in [(false, "report.txt"), (true, "report (1).txt")] {
+        session.ok("settings.set", json!({ "key": "general.ask_where_to_save", "value": setting }));
+        for (tab, folder) in &places {
+            session.ok("evaluate", json!({ "tab": tab, "js": format!("location.href = '{}'", pages.url("/report.txt")) }));
+            landed(folder.join(name));
+        }
+        let saved = session.ok("tab.save", json!({ "tab": visible }));
+        let expected = person.join(if setting { "visible (1).pdf" } else { "visible.pdf" });
+        assert_eq!(saved["path"], json!(expected.display().to_string()));
+    }
+
+    let shown = session.ok("downloads.show", json!({}))["downloads"].as_array().cloned().unwrap_or_default();
+    let last = shown.iter().find(|item| item["tab"] == json!(visible)).expect("the person's download is listed").clone();
+    session.ok("download.retry", json!({ "download": last["download"] }));
+    landed(person.join("report (2).txt"));
+    session.agent("download.retry", json!({ "download": last["download"] })).expect("the agent retries a download");
+    landed(person.join("report (3).txt"));
+}
