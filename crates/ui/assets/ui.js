@@ -29,7 +29,7 @@
   const KEY_NAMES = { Cmd: 'Meta', Ctrl: 'Control', Opt: 'Alt' };
   const FOLDER_COLORS = ['gray', 'red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'pink'];
   const DIALOG_BUTTONS = {
-    alert: [{ label: 'Dismiss', allow: true, primary: true }],
+    alert: [{ label: 'OK', allow: true, primary: true }],
     confirm: [
       { label: 'Cancel', allow: false },
       { label: 'Continue', allow: true, primary: true },
@@ -264,6 +264,7 @@
     el.shields = iconButton('shield', 'Shields', openShields, { props: { class: 'icon-btn url-shields', 'aria-haspopup': 'menu' } });
     el.url = h('div', { class: 'url-pill' }, [el.urlIcon, el.urlSecurity, el.urlInput, el.shields, el.urlProgress]);
     el.prompts = h('div', { class: 'prompts' });
+    el.floating = h('div', { class: 'prompts floating', hidden: '' });
     el.favorites = h('div', { class: 'favorites', role: 'toolbar', 'aria-label': 'Favorites' });
     el.parts = {
       header: h('div', { class: 'tree-part' }),
@@ -343,9 +344,11 @@
     el.palette = h('div', { class: 'palette float', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Command bar', hidden: true }, [h('div', { class: 'palette-head', icon: 'search' }, [el.paletteField, el.paletteClear]), el.paletteList, el.paletteNone]);
     el.menu = h('div', { class: 'menu float', role: 'menu', hidden: true });
     el.status = h('div', { class: 'visually-hidden', role: 'status', 'aria-live': 'polite' });
-    el.app.append(el.sidebar, el.page, el.quickBar, el.backdrop, el.peek, el.palette, el.menu, el.status);
+    el.app.append(el.sidebar, el.page, el.quickBar, el.backdrop, el.peek, el.floating, el.palette, el.menu, el.status);
     doc.body.appendChild(el.app);
-    ui.promptList = Diff.createKeyedList(el.prompts, (item) => (Agents.fromAgent(item.prompt) ? agentCard(item.prompt) : promptCard(item.prompt)), () => {});
+    const cards = (box) => ({ box, list: Diff.createKeyedList(box, (item) => (Agents.fromAgent(item.prompt) ? agentCard(item.prompt) : promptCard(item.prompt)), () => {}), opener: null, focused: null });
+    ui.sidebarCards = cards(el.prompts);
+    ui.floatingCards = cards(el.floating);
     ui.lists = Object.keys(el.parts).map((part) => [part, Diff.createKeyedList(el.parts[part], createRow, updateRow)]);
   }
 
@@ -539,26 +542,43 @@
   }
 
   function renderPrompts() {
-    const tab = activeId();
     const all = (ui.state && ui.state.prompts) || [];
     const fromAgents = all.filter((p) => Agents.fromAgent(p) && !ui.dismissed.has(p.id));
-    const list = fromAgents.concat(all.filter((p) => !Agents.fromAgent(p) && p.tab === tab));
-    const held = el.prompts.contains(doc.activeElement);
-    const delta = ui.promptList.apply(list.map((prompt) => ({ key: JSON.stringify(prompt), prompt, sig: '' })));
-    const first = el.prompts.querySelector('[data-focus]');
-    if (!first) delete el.prompts.dataset.focused;
-    if (held && !el.prompts.contains(doc.activeElement)) {
-      const next = first || el.prompts.querySelector('.prompt') || ui.promptOpener;
+    const place = Layout.placePrompts(all.filter((p) => !Agents.fromAgent(p)), windowInfo(), ui.kind === 'quick', activeId());
+    ui.floatingOver = place.over;
+    renderCards(ui.sidebarCards, fromAgents.concat(place.sidebar));
+    renderCards(ui.floatingCards, place.floating);
+    setHidden(el.floating, !place.over);
+  }
+
+  function renderCards(cards, prompts) {
+    const box = cards.box;
+    const held = box.contains(doc.activeElement);
+    const delta = cards.list.apply(prompts.map((prompt) => ({ key: JSON.stringify(prompt), prompt, sig: '' })));
+    const first = box.querySelector('[data-focus]');
+    const asking = first && first.closest('.prompt').getAttribute('aria-labelledby');
+    if (box === el.floating && prompts.length) setHidden(box, false);
+    if (held && !box.contains(doc.activeElement)) {
+      const next = first || box.querySelector('.prompt') || cards.opener;
       if (next && doc.contains(next)) next.focus();
-    } else if (first && !el.prompts.dataset.focused && !isBusy()) {
-      el.prompts.dataset.focused = '1';
-      ui.promptOpener = doc.activeElement;
+    } else if (first && cards.focused !== asking && !isBusy()) {
+      if (!held) cards.opener = doc.activeElement;
       first.focus();
     }
+    if (!first) cards.focused = null;
+    else if (box.contains(doc.activeElement)) cards.focused = asking;
     for (const key of delta.added) {
-      const card = ui.promptList.node(key);
+      const card = cards.list.node(key);
       if (!card.contains(doc.activeElement)) say(Array.from(card.querySelectorAll('p'), (line) => line.textContent).join(' '));
     }
+  }
+
+  function placeFloating(over) {
+    setStyle(el.floating, '--over-x', over.x + 'px');
+    setStyle(el.floating, '--over-y', over.y + 'px');
+    setStyle(el.floating, '--over-w', over.width + 'px');
+    setStyle(el.floating, '--over-h', over.height + 'px');
+    return Math.min(el.floating.offsetHeight, over.height);
   }
 
   function isBusy() {
@@ -648,7 +668,7 @@
       children.push(h('p', { id: id + '-title', class: 'prompt-title' }, [h('b', { text: origin }), prompt.kind === 'beforeunload' ? ' asks if you want to leave' : ' says']));
       if (prompt.message) children.push(h('p', { id: id + '-text', class: 'prompt-text', dir: 'auto', text: prompt.message }));
       if (prompt.kind === 'prompt') {
-        field = h('input', { type: 'text', class: 'prompt-field', 'aria-label': 'Answer' });
+        field = h('input', { type: 'text', class: 'prompt-field', 'aria-label': 'Answer', 'data-focus': '' });
         field.value = prompt.default || '';
         children.push(field);
       }
@@ -666,10 +686,11 @@
       if (field && allow) args.text = field.value;
       fire('permission.respond', args);
     };
+    const dialog = ['alert', 'confirm', 'beforeunload'].includes(prompt.kind);
     const actions = h(
       'div',
       { class: 'prompt-actions' },
-      buttons.map((b) => h('button', { class: 'btn small' + (b.primary && prompt.kind !== 'permission' ? ' primary' : ''), type: 'button', text: b.label, onclick: () => answer(b.allow, b.remember) })),
+      buttons.map((b) => h('button', { class: 'btn small' + (b.primary && prompt.kind !== 'permission' ? ' primary' : ''), type: 'button', 'data-focus': b.primary && dialog ? '' : null, text: b.label, onclick: () => answer(b.allow, b.remember) })),
     );
     children.push(actions);
     const card = h('div', { class: 'prompt', role: 'alertdialog', tabindex: '-1', 'aria-labelledby': id + '-title', 'aria-describedby': prompt.message || prompt.username ? id + '-text' : null, 'data-kind': prompt.kind }, children);
@@ -1631,7 +1652,9 @@
   function relayout() {
     if (!ui.state) return;
     const quick = ui.kind === 'quick';
-    const lane = (quick ? QUICK_BAR : ui.find.open || !el.agentBar.hidden ? TOP_LANE : 0) * ui.scale;
+    const bar = (quick ? QUICK_BAR : ui.find.open || !el.agentBar.hidden ? TOP_LANE : 0) * ui.scale;
+    const asks = !el.floating.hidden;
+    const lane = bar + (quick && asks ? placeFloating({ x: 0, y: bar, width: ui.viewport.width, height: ui.viewport.height - bar }) : 0);
     const foot = ui.foot;
     const framed = !quick && appearance().page_frame !== false;
     const radius = framed && ui.state.platform !== 'windows' ? PAGE_RADIUS : 0;
@@ -1665,8 +1688,17 @@
       setStyle(el.peek, '--peek-w', frame.card.width + 'px');
       setStyle(el.peek, '--peek-h', frame.card.height + 'px');
       peek = frame.web;
+      if (asks && ui.floatingOver === info.tab.id) {
+        const card = placeFloating(peek);
+        peek = Object.assign({}, peek, { y: peek.y + card, height: peek.height - card });
+      }
     }
-    const overlay = ui.palette.open || !!(ui.menu && ui.menu.overlay);
+    const shown = windowInfo().shown || [];
+    const overPane = asks && !quick && shown.includes(ui.floatingOver);
+    setStyle(el.floating, '--page-radius', radius + 'px');
+    setData(el.floating, 'over', overPane ? 'pane' : 'window');
+    if (overPane) placeFloating(Layout.panes(c, splitOf(activeId()).layout, shown.length)[shown.indexOf(ui.floatingOver)]);
+    const overlay = ui.palette.open || !!(ui.menu && ui.menu.overlay) || overPane;
     setHidden(el.backdrop, !((info && info.mode === 'panel') || ui.palette.open || layout.mode === 'overlay'));
     const message = Layout.message(layout, overlay, peek, slide, radius, quick ? 0 : Layout.buttons(layout, ui.viewport.width));
     if (!Layout.sameMessage(message, ui.sent)) {

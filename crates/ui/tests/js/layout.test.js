@@ -115,6 +115,21 @@
     eq(L.rowAt([0], 3), -1);
   });
 
+  test('every prompt of a page in view has a card, beside the tabs or over its page', () => {
+    const ask = (tab) => ({ id: 'p-' + tab, tab });
+    const prompts = [ask('hidden'), ask('peeked'), ask('active'), ask('pane'), ask('pane')];
+    const ids = (list) => list.map((prompt) => prompt.tab);
+    const place = (info, quick) => {
+      const found = L.placePrompts(prompts, info, quick, 'active');
+      return [ids(found.sidebar), found.over, ids(found.floating)];
+    };
+    eq(place({ shown: ['active'] }, false), [['active'], null, []]);
+    eq(place({ shown: ['active', 'pane'] }, false), [['active'], 'pane', ['pane', 'pane']]);
+    eq(place({ shown: ['active', 'pane'], peek: 'peeked' }, false), [['active'], 'peeked', ['peeked']]);
+    eq(place({ shown: ['active'] }, true), [[], 'active', ['active']]);
+    eq(L.placePrompts([], {}, false, null), { over: null, sidebar: [], floating: [] });
+  });
+
   test('only docking and hiding the sidebar slides the page', () => {
     const docked = L.compute({ width: 1200, height: 800, appearance: {} });
     const hidden = L.compute({ width: 1200, height: 800, appearance: { sidebar_hidden: true } });

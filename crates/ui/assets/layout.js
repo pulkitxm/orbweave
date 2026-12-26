@@ -114,6 +114,18 @@
     };
   }
 
+  function placePrompts(prompts, info, quick, active) {
+    const inSidebar = quick ? null : active;
+    const seen = [info.peek, active].concat(info.shown || []);
+    const first = prompts.find((prompt) => prompt.tab && prompt.tab !== inSidebar && seen.includes(prompt.tab));
+    const over = first ? first.tab : null;
+    return {
+      over,
+      sidebar: prompts.filter((prompt) => inSidebar && prompt.tab === inSidebar),
+      floating: prompts.filter((prompt) => over && prompt.tab === over),
+    };
+  }
+
   function slides(before, after) {
     if (!before || !after || before.mode === after.mode) return false;
     const docking = (mode) => mode === 'docked' || mode === 'hidden';
@@ -187,6 +199,7 @@
     message,
     sameMessage,
     slides,
+    placePrompts,
     offsets,
     rowAt,
     gridStep,

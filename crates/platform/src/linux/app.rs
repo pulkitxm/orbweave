@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
 
+use super::browse;
 use super::capture;
 use super::cookies;
 use super::desktop;
@@ -141,6 +142,7 @@ impl App {
     }
 
     pub fn quit(&mut self) {
+        browse::dismiss_all();
         unsafe { g_main_loop_quit(self.main_loop) };
     }
 
@@ -251,7 +253,8 @@ impl App {
             if surface.is_null() || display.is_null() {
                 return;
             }
-            let device = gdk_seat_get_pointer(gdk_display_get_default_seat(display));
+            let seat = gdk_display_get_default_seat(display);
+            let device = if seat.is_null() { seat } else { gdk_seat_get_pointer(seat) };
             if device.is_null() {
                 return;
             }
@@ -292,6 +295,7 @@ impl App {
 
     pub fn destroy_webview(&mut self, id: WebViewId) {
         menu::dismiss(id);
+        browse::dismiss_page(id);
         if let Some(entry) = self.webviews.remove(&id) {
             let parent = entry.parent;
             entry.teardown(id);

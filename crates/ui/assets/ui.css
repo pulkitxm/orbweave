@@ -229,6 +229,28 @@ textarea {
   }
 }
 
+.prompts.floating {
+  position: fixed;
+  z-index: 25;
+  left: var(--over-x);
+  top: var(--over-y);
+  width: var(--over-w);
+  max-height: var(--over-h);
+  margin: 0;
+  padding: var(--space-2);
+  align-items: center;
+  background: var(--surface-raised);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.prompts.floating[data-over="pane"] {
+  border-radius: var(--page-radius, 0) var(--page-radius, 0) 0 0;
+}
+
+.prompts.floating .prompt {
+  width: min(var(--w-form), 100%);
+}
+
 .prompt-title,
 .prompt-text {
   margin: 0 0 var(--space-2);
