@@ -55,8 +55,7 @@ description: orbweave on macOS 26+, Windows 11 and Linux with GTK 4 and WebKitGT
 <h3>Not built on Windows yet</h3>
 <ul>
 <li>Reading text from PDF files.</li>
-<li>Warnings about reported dangerous sites, HTTPS upgrades and the spell checking switch, because WebView2 has no public setting orbweave can use for them.</li>
-<li>The app itself has not been tested end to end on Windows. The platform layer is, on real WebView2 in CI.</li>
+<li>Warnings about reported dangerous sites and the spell checking switch, because WebView2 has no public setting orbweave can use for them.</li>
 </ul>
 
 <h2>Linux</h2>
@@ -86,17 +85,18 @@ description: orbweave on macOS 26+, Windows 11 and Linux with GTK 4 and WebKitGT
 <tr><td>Background agent tabs at full speed</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="part">While a window is open, or headless</td></tr>
 <tr><td>Isolated agent world</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
 <tr><td>Trusted native input</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="no">DOM events only</td></tr>
-<tr><td>Screenshots</td><td class="yes">Yes</td><td class="part">PNG only</td><td class="yes">Yes</td></tr>
-<tr><td>Recording</td><td class="yes">Yes</td><td class="no">No</td><td class="yes">Yes, with GStreamer</td></tr>
-<tr><td>Network log</td><td class="part">fetch and XHR</td><td class="part">fetch and XHR</td><td class="part">fetch and XHR</td></tr>
+<tr><td>Screenshots</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
+<tr><td>Recording</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes, with GStreamer</td></tr>
+<tr><td>Network log</td><td class="part">Page, fetch and XHR</td><td class="part">Page, fetch and XHR</td><td class="part">Page, fetch and XHR</td></tr>
 <tr><td>Tab sleep with history</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
-<tr><td>Ad and tracker blocking</td><td class="yes">Yes</td><td class="no">No</td><td class="yes">Yes</td></tr>
+<tr><td>Ad and tracker blocking</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
 <tr><td>Warnings about dangerous sites</td><td class="yes">Yes</td><td class="no">No</td><td class="no">No</td></tr>
 <tr><td>Saved passwords, cards, addresses</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes, with a Secret Service</td></tr>
 <tr><td>Backups with cookies</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
-<tr><td>HTTP authentication from the vault</td><td class="yes">Yes</td><td class="no">No</td><td class="yes">Yes</td></tr>
-<tr><td>Memory and CPU per page</td><td class="yes">Yes</td><td class="no">No</td><td class="no">No</td></tr>
-<tr><td>Web archive of a page</td><td class="yes">webarchive</td><td class="no">No</td><td class="yes">MHTML</td></tr>
+<tr><td>HTTP authentication from the vault</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
+<tr><td>Memory and CPU per page</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
+<tr><td>Text from PDF files</td><td class="yes">Yes</td><td class="no">No</td><td class="yes">Yes, with poppler</td></tr>
+<tr><td>Web archive of a page</td><td class="yes">webarchive</td><td class="yes">MHTML</td><td class="yes">MHTML</td></tr>
 <tr><td>Code signature check of updates</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="no">No, signed list only</td></tr>
 <tr><td>Set as default browser from the app</td><td class="no">No</td><td class="no">No</td><td class="no">No</td></tr>
 <tr><td>Browser extensions</td><td class="no">No</td><td class="no">No</td><td class="no">No</td></tr>
@@ -107,7 +107,7 @@ description: orbweave on macOS 26+, Windows 11 and Linux with GTK 4 and WebKitGT
 <ul>
 <li><strong>Linux background tabs.</strong> Agent tabs run at full speed on an invisible stage inside an open browser window. With no window open they keep working, but WebKit slows them down. A headless start does not have this limit.</li>
 <li><strong>Linux trusted input.</strong> GTK 4 cannot create trusted input events. Agent clicks are DOM events, which most sites accept and a few refuse.</li>
-<li><strong>Network log.</strong> On every OS it sees what pages load with <code>fetch</code> and XHR, not images, styles or scripts.</li>
+<li><strong>Network log.</strong> On every OS it sees the page itself and what it loads with <code>fetch</code> and XHR, not images, styles or scripts.</li>
 <li><strong>Engine differences.</strong> macOS and Linux render with WebKit and Windows with Chromium, so a site can behave differently.</li>
 <li><strong>Shortcuts</strong> work only while orbweave has focus. There are none for the whole system.</li>
 </ul>

@@ -7,7 +7,8 @@ use browse::{Session, eventually};
 use orbweave_net::http::{Exchange, Request, Response, Router, Server, ServerConfig};
 use serde_json::{Value, json};
 
-const SETTINGS: [&str; 4] = ["privacy.block_third_party_cookies", "privacy.safe_browsing", "privacy.trim_referrer", "general.spell_check"];
+const SETTINGS: [&str; 5] =
+    ["privacy.block_third_party_cookies", "privacy.safe_browsing", "privacy.trim_referrer", "privacy.https_upgrade", "general.spell_check"];
 
 const CROSS_SITE: &str = if cfg!(target_os = "windows") { "; SameSite=None; Secure" } else { "" };
 
@@ -560,4 +561,408 @@ fn clean_links_are_copied_without_tracking_parameters() {
         events["events"].as_array().and_then(|list| list.last()).map(|event| event["data"]["items"].clone())
     });
     assert!(items.as_array().is_some_and(|items| items.contains(&json!("Copy Clean Link"))), "{items}");
+}
+
+#[cfg(not(target_os = "macos"))]
+mod https_upgrade {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::{Shutdown, TcpListener, TcpStream};
+    use std::path::Path;
+    use std::process::{Child, Command, Stdio};
+    use std::sync::{Arc, Mutex, PoisonError};
+    use std::time::{Duration, Instant};
+
+    use serde_json::{Value, json};
+
+    use super::browse::{Session, eventually};
+    use super::support::TempDir;
+    use super::{eval, set, state};
+
+    const TRUSTED: [&str; 4] = ["good.example.com", "other.example.com", "bounce.example.com", "script.example.com"];
+    const SETTING: &str = "privacy.https_upgrade";
+
+    const SECURE_SERVER: &str = r"
+import socket, ssl, sys, threading
+certificate, key, pages = sys.argv[1:]
+context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+context.load_cert_chain(certificate, key)
+listener = socket.create_server(('127.0.0.1', 0))
+print(listener.getsockname()[1], flush=True)
+def serve(client):
+    try:
+        client.settimeout(20)
+        with context.wrap_socket(client, server_side=True) as secure:
+            request = b''
+            while b'\r\n\r\n' not in request:
+                more = secure.recv(4096)
+                if not more:
+                    return
+                request += more
+            with socket.create_connection(('127.0.0.1', int(pages))) as server:
+                server.sendall(request)
+                while answer := server.recv(65536):
+                    secure.sendall(answer)
+            secure.unwrap()
+    except OSError:
+        pass
+while True:
+    threading.Thread(target=serve, args=(listener.accept()[0],), daemon=True).start()
+";
+
+    type Log = Arc<Mutex<Vec<String>>>;
+
+    struct SecureServer {
+        port: u16,
+        process: Child,
+    }
+
+    impl SecureServer {
+        fn start(folder: &Path, name: &str, pages: u16) -> SecureServer {
+            certificate(folder, name);
+            let mut process = Command::new(if cfg!(target_os = "windows") { "python" } else { "python3" })
+                .args(["-c", SECURE_SERVER])
+                .arg(folder.join(format!("{name}.pem")))
+                .arg(folder.join(format!("{name}.key")))
+                .arg(pages.to_string())
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .spawn()
+                .expect("python serves https for this test");
+            let mut line = String::new();
+            BufReader::new(process.stdout.take().expect("stdout")).read_line(&mut line).expect("the port");
+            SecureServer { port: line.trim().parse().expect("a port"), process }
+        }
+    }
+
+    impl Drop for SecureServer {
+        fn drop(&mut self) {
+            let _ = self.process.kill();
+            let _ = self.process.wait();
+        }
+    }
+
+    struct Network {
+        port: u16,
+        log: Log,
+        certificates: TempDir,
+        _secure: [SecureServer; 2],
+    }
+
+    fn certificate(folder: &Path, name: &str) {
+        let names: Vec<String> = TRUSTED.iter().chain(&["badcert.example.com"]).map(|host| format!("DNS:{host}")).collect();
+        let made = Command::new("openssl")
+            .args(["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "2"])
+            .args(["-subj", "/CN=example.com", "-addext", &format!("subjectAltName={}", names.join(","))])
+            .arg("-keyout")
+            .arg(folder.join(format!("{name}.key")))
+            .arg("-out")
+            .arg(folder.join(format!("{name}.pem")))
+            .output()
+            .expect("the openssl command makes certificates for this test");
+        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    }
+
+    fn head(stream: &mut impl Read) -> Option<String> {
+        let mut bytes = Vec::new();
+        let mut byte = [0];
+        while !bytes.ends_with(b"\r\n\r\n") {
+            if stream.read(&mut byte).ok()? == 0 {
+                return None;
+            }
+            bytes.push(byte[0]);
+        }
+        String::from_utf8(bytes).ok()
+    }
+
+    fn answer(scheme: &str, host: &str, path: &str) -> String {
+        let link = |id: &str, href: &str| format!("<a id=\"{id}\" href=\"{href}\">{id}</a>");
+        let redirect = |to: String| format!("HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        let body = match (scheme, host, path) {
+            ("https", "bounce.example.com", _) => return redirect(format!("http://{host}{path}")),
+            (_, _, "/hop") => return redirect("http://good.example.com/hopped".into()),
+            ("https", "script.example.com", _) => format!("<script>location.href = 'http://{host}{path}'</script>"),
+            (_, _, "/links") => [
+                link("out", "http://good.example.com/linked"),
+                "<iframe id=\"frame\" name=\"inner\" src=\"http://good.example.com/framed\"></iframe>".into(),
+                "<a id=\"inside\" target=\"inner\" href=\"http://good.example.com/inside\">inside</a>".into(),
+                "<form id=\"post\" method=\"post\" action=\"http://good.example.com/posted\"><button>post</button></form>".into(),
+                "<form id=\"get\" action=\"http://good.example.com/searched\"><input name=\"q\" value=\"x\"><button>get</button></form>"
+                    .into(),
+            ]
+            .concat(),
+            _ => "<p>page</p>".into(),
+        };
+        let page = format!("<!doctype html><html><head><title>{scheme} {host}{path}</title></head><body>{body}</body></html>");
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
+            page.len()
+        )
+    }
+
+    fn pipe(mut from: TcpStream, mut to: TcpStream) {
+        let _ = std::io::copy(&mut from, &mut to);
+        let _ = to.shutdown(Shutdown::Write);
+    }
+
+    fn relay(mut client: TcpStream, port: u16) {
+        let server = TcpStream::connect(("127.0.0.1", port)).expect("the https server");
+        client.write_all(b"HTTP/1.1 200 OK\r\n\r\n").expect("answer CONNECT");
+        let (reader, writer) = (client.try_clone().expect("clone"), server.try_clone().expect("clone"));
+        std::thread::spawn(move || pipe(reader, writer));
+        std::thread::spawn(move || pipe(server, client));
+    }
+
+    fn listen(serve: impl Fn(TcpStream) + Clone + Send + 'static) -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("the test network");
+        let port = listener.local_addr().expect("address").port();
+        std::thread::spawn(move || {
+            for client in listener.incoming().flatten() {
+                let serve = serve.clone();
+                std::thread::spawn(move || serve(client));
+            }
+        });
+        port
+    }
+
+    fn serve_https(mut client: TcpStream, log: &Log) {
+        let Some(request) = head(&mut client) else {
+            return;
+        };
+        let mut words = request.split_whitespace();
+        let (method, path) = (words.next().unwrap_or_default(), words.next().unwrap_or_default());
+        let host = request.lines().find_map(|line| line.to_ascii_lowercase().strip_prefix("host:").map(|host| host.trim().to_owned()));
+        let host = host.unwrap_or_default();
+        log.lock().unwrap_or_else(PoisonError::into_inner).push(format!("{method} https://{host}{path}"));
+        let _ = client.write_all(answer("https", &host, path).as_bytes());
+    }
+
+    fn serve(mut client: TcpStream, trusted: u16, untrusted: u16, log: &Log) {
+        let Some(request) = head(&mut client) else {
+            return;
+        };
+        let mut words = request.split_whitespace();
+        let (method, target) = (words.next().unwrap_or_default(), words.next().unwrap_or_default());
+        let note = |line: String| log.lock().unwrap_or_else(PoisonError::into_inner).push(line);
+        if method == "CONNECT" {
+            let host = target.split(':').next().unwrap_or_default();
+            note(format!("CONNECT {host}"));
+            match host {
+                "silent.example.com" => {
+                    let _ = client.write_all(b"HTTP/1.1 200 OK\r\n\r\n");
+                    let _ = client.read_to_end(&mut Vec::new());
+                }
+                "dropped.example.com" => {}
+                "badcert.example.com" => relay(client, untrusted),
+                host if TRUSTED.contains(&host) => relay(client, trusted),
+                _ => drop(client.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")),
+            }
+            return;
+        }
+        note(format!("{method} {target}"));
+        let (host, path) = target.trim_start_matches("http://").split_once('/').unwrap_or_default();
+        let _ = client.write_all(answer("http", host, &format!("/{path}")).as_bytes());
+    }
+
+    impl Network {
+        fn start() -> Network {
+            let certificates = TempDir::new("certificates");
+            let log: Log = Arc::default();
+            let seen = Arc::clone(&log);
+            let pages = listen(move |client| serve_https(client, &seen));
+            let secure = ["trusted", "untrusted"].map(|name| SecureServer::start(certificates.path(), name, pages));
+            let (trusted, untrusted, seen) = (secure[0].port, secure[1].port, Arc::clone(&log));
+            let port = listen(move |client| serve(client, trusted, untrusted, &seen));
+            Network { port, log, certificates, _secure: secure }
+        }
+
+        fn launch(&self) -> Session {
+            Session::launch_with(&[("ORBWEAVE_TEST_NETWORK", &self.plan().to_string())], |_| {})
+        }
+
+        fn plan(&self) -> Value {
+            let pem = self.certificates.path().join("trusted.pem");
+            let trust: serde_json::Map<String, Value> = TRUSTED.iter().map(|host| ((*host).to_owned(), json!(pem))).collect();
+            json!({ "proxy": format!("http://127.0.0.1:{}", self.port), "trust": trust })
+        }
+
+        fn take(&self, host: &str) -> Vec<String> {
+            let mut log = self.log.lock().unwrap_or_else(PoisonError::into_inner);
+            let all = std::mem::take(&mut *log);
+            all.into_iter().filter(|line| line.contains(host) && !line.contains("favicon")).collect()
+        }
+
+        fn saw(&self, line: &str) {
+            eventually(line, || {
+                let log = self.log.lock().unwrap_or_else(PoisonError::into_inner);
+                log.iter().any(|seen| seen == line).then_some(())
+            });
+        }
+    }
+
+    fn open(session: &Session, url: &str) -> (String, Value) {
+        let opened = session.ok("tab.open", json!({ "url": url, "background": false }));
+        (opened["tab"].as_str().expect("tab id").to_owned(), opened["url"].clone())
+    }
+
+    fn navigate(session: &Session, tab: &str, url: &str) -> Value {
+        session.ok("navigate", json!({ "tab": tab, "url": url }))["url"].clone()
+    }
+
+    fn go(session: &Session, tab: &str, action: &str) -> Value {
+        session.ok("history.nav", json!({ "tab": tab, "action": action }));
+        eval(session, tab, "location.href")
+    }
+
+    fn arrives(session: &Session, tab: &str, url: &str) {
+        eventually(url, || {
+            (eval(session, tab, "document.readyState + ' ' + location.href") == json!(format!("complete {url}"))).then_some(())
+        });
+    }
+
+    fn events(session: &Session, tab: &str) -> Vec<(String, String)> {
+        let events = session.ok("events.read", json!({ "types": ["navigation", "load", "load_failed"] }));
+        let events = events["events"].as_array().cloned().unwrap_or_default();
+        let field = |event: &Value, name: &str| event["data"][name].as_str().unwrap_or_default().to_owned();
+        events
+            .iter()
+            .filter(|event| field(event, "tab") == tab)
+            .map(|event| (event["kind"].as_str().unwrap_or_default().to_owned(), field(event, "url")))
+            .collect()
+    }
+
+    #[test]
+    fn http_addresses_open_with_https_first() {
+        let network = Network::start();
+        let session = network.launch();
+        let (tab, url) = open(&session, "http://good.example.com/first");
+        assert_eq!(url, json!("https://good.example.com/first"));
+        let seen = network.take("good.example.com");
+        let pages: Vec<_> = seen.iter().filter(|line| line.starts_with("GET")).collect();
+        assert_eq!(pages, ["GET https://good.example.com/first"], "{seen:?}");
+        assert_eq!(navigate(&session, &tab, "http://other.example.com/second"), json!("https://other.example.com/second"));
+        assert_eq!(go(&session, &tab, "back"), json!("https://good.example.com/first"));
+        session.fails("history.nav", json!({ "tab": tab, "action": "back" }));
+        assert_eq!(go(&session, &tab, "forward"), json!("https://other.example.com/second"));
+
+        assert_eq!(state(&session, SETTING), json!("on"));
+        set(&session, SETTING, false);
+        assert_eq!(state(&session, SETTING), json!("off"));
+        assert_eq!(navigate(&session, &tab, "http://good.example.com/off"), json!("http://good.example.com/off"));
+        set(&session, SETTING, true);
+        assert_eq!(navigate(&session, &tab, "http://good.example.com/on"), json!("https://good.example.com/on"));
+    }
+
+    #[test]
+    fn hosts_without_https_open_over_http_and_are_remembered() {
+        let network = Network::start();
+        let session = network.launch();
+        for host in ["refused.example.com", "dropped.example.com", "badcert.example.com", "silent.example.com"] {
+            let (first, second) = (format!("http://{host}/first"), format!("http://{host}/second"));
+            let (tab, _) = open(&session, "http://good.example.com/start");
+            network.take(host);
+            let started = Instant::now();
+            assert_eq!(navigate(&session, &tab, &first), json!(first));
+            assert!(started.elapsed() < Duration::from_secs(12), "{host} took {:?}", started.elapsed());
+            let seen = network.take(host);
+            assert_eq!(seen.iter().filter(|line| line.starts_with("GET")).collect::<Vec<_>>(), [&format!("GET {first}")], "{seen:?}");
+            assert_eq!(seen[0], format!("CONNECT {host}"), "https is tried first");
+            let expected = [("navigation", "https://good.example.com/start"), ("load", "https://good.example.com/start")];
+            let expected: Vec<_> = expected.into_iter().chain([("navigation", first.as_str()), ("load", &first)]).collect();
+            let found = events(&session, &tab);
+            assert_eq!(found.iter().map(|(kind, url)| (kind.as_str(), url.as_str())).collect::<Vec<_>>(), expected);
+
+            assert_eq!(go(&session, &tab, "back"), json!("https://good.example.com/start"), "{host} is one entry");
+            assert_eq!(go(&session, &tab, "forward"), json!(first));
+            session.fails("history.nav", json!({ "tab": tab, "action": "forward" }));
+            network.take(host);
+            assert_eq!(open(&session, &second).1, json!(second), "{host}");
+            assert_eq!(network.take(host), [format!("GET {second}")], "{host} is remembered");
+        }
+        let error =
+            session.fails("navigate", json!({ "tab": open(&session, "about:blank").0, "url": "https://badcert.example.com/typed" }));
+        assert!(error.to_string().to_lowercase().contains("certificate"), "{error}");
+        assert!(!network.take("badcert.example.com").iter().any(|line| line.starts_with("GET")), "a typed https address stays https");
+    }
+
+    #[test]
+    fn sites_that_send_https_back_to_http_load() {
+        let network = Network::start();
+        let session = network.launch();
+        let (tab, url) = open(&session, "http://bounce.example.com/page");
+        assert_eq!(url, json!("http://bounce.example.com/page"));
+        let mut seen = network.take("bounce.example.com");
+        seen.dedup();
+        assert_eq!(seen, ["CONNECT bounce.example.com", "GET https://bounce.example.com/page", "GET http://bounce.example.com/page"]);
+        assert_eq!(navigate(&session, &tab, "http://bounce.example.com/next"), json!("http://bounce.example.com/next"));
+        assert_eq!(network.take("bounce.example.com"), ["GET http://bounce.example.com/next"]);
+
+        let (tab, _) = open(&session, "http://script.example.com/page");
+        arrives(&session, &tab, "http://script.example.com/page");
+        std::thread::sleep(Duration::from_secs(1));
+        let seen = network.take("script.example.com");
+        let pages: Vec<_> = seen.iter().filter(|line| line.starts_with("GET")).collect();
+        assert_eq!(pages, ["GET https://script.example.com/page", "GET http://script.example.com/page"], "{seen:?}");
+    }
+
+    #[test]
+    fn pages_upgrade_their_main_frame_and_nothing_else() {
+        let network = Network::start();
+        let session = network.launch();
+        let links = "http://refused.example.com/links";
+        let fresh = || {
+            let (tab, url) = open(&session, links);
+            assert_eq!(url, json!(links));
+            network.saw("GET http://good.example.com/framed");
+            network.take("");
+            tab
+        };
+        let run = |tab: &str, js: &str| eval(&session, tab, &format!("setTimeout(() => {{ {js} }}, 50); 0"));
+
+        let tab = fresh();
+        run(&tab, "document.getElementById('inside').click()");
+        network.saw("GET http://good.example.com/inside");
+        run(&tab, "document.getElementById('frame').src = 'http://good.example.com/moved'");
+        network.saw("GET http://good.example.com/moved");
+        assert_eq!(eval(&session, &tab, "location.href"), json!(links), "frames stay as they are");
+
+        run(&tab, "document.getElementById('out').click()");
+        arrives(&session, &tab, "https://good.example.com/linked");
+        assert_eq!(go(&session, &tab, "back"), json!(links));
+        run(&tab, "location.href = 'http://other.example.com/moved'");
+        arrives(&session, &tab, "https://other.example.com/moved");
+        assert_eq!(go(&session, &tab, "back"), json!(links));
+        run(&tab, "document.querySelector('#get button').click()");
+        arrives(&session, &tab, "https://good.example.com/searched?q=x");
+        assert_eq!(go(&session, &tab, "back"), json!(links));
+        run(&tab, "document.querySelector('#post button').click()");
+        arrives(&session, &tab, "http://good.example.com/posted");
+        network.saw("POST http://good.example.com/posted");
+
+        let (tab, _) = open(&session, "http://other.example.com/before");
+        navigate(&session, &tab, links);
+        run(&tab, "location.replace('http://good.example.com/replaced')");
+        arrives(&session, &tab, "https://good.example.com/replaced");
+        assert_eq!(go(&session, &tab, "back"), json!("https://other.example.com/before"), "replace keeps one entry");
+        assert_eq!(navigate(&session, &tab, "http://refused.example.com/hop"), json!("https://good.example.com/hopped"));
+        assert_eq!(go(&session, &tab, "back"), json!("https://other.example.com/before"));
+
+        network.take("");
+        let own = json!({ "tab": tab, "url": "http://good.example.com/own", "headers": { "X-Synthetic": "1" } });
+        assert_eq!(session.ok("navigate", own)["url"], json!("http://good.example.com/own"));
+        assert_eq!(network.take("good.example.com"), ["GET http://good.example.com/own"]);
+    }
+
+    #[test]
+    fn the_test_network_does_not_change_which_addresses_are_upgraded() {
+        let network = Network::start();
+        let session = network.launch();
+        for host in ["shop.test", "intranet", "printer.local", "db.internal", "192.0.2.7"] {
+            let url = format!("http://{host}/page");
+            assert_eq!(open(&session, &url).1, json!(url));
+            assert_eq!(network.take(host), [format!("GET {url}")]);
+        }
+        let url = "http://good.example.com:8080/page";
+        assert_eq!(open(&session, url).1, json!(url));
+        assert_eq!(network.take("good.example.com"), [format!("GET {url}")]);
+    }
 }

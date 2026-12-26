@@ -26,6 +26,8 @@ mod settle;
 mod shields;
 mod strings;
 mod system;
+mod test_network;
+mod upgrade;
 mod visited_ports;
 mod webview;
 mod window;

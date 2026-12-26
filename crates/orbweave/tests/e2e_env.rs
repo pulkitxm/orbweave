@@ -46,7 +46,6 @@ fn the_env_slice_is_part_of_the_catalogue() {
 }
 
 #[test]
-#[cfg_attr(target_os = "linux", ignore = "document responses are not reported on Linux yet")]
 fn the_network_log_discovers_apis_fetches_mocks_and_exports() {
     let fixture = Fixture::start();
     let env = Env::launch();

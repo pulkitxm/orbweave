@@ -41,14 +41,21 @@ use super::scripting;
 use super::settle::Settle;
 use super::shields;
 use super::strings::{hstring, read};
+use super::upgrade;
 use super::webview::Setup;
 use crate::chrome_url::is_chrome_url;
 use crate::devtools::{FileChooserRequest, binding_payload, file_chooser_request, file_input_params};
 use crate::formats::origin_of;
+use crate::https_upgrade::{upgrades, webview2_failure_counts};
 use crate::types::{DialogKind, Event, WebViewId};
 
 thread_local! {
-    static NAVIGATIONS: RefCell<HashMap<(WebViewId, u64), String>> = RefCell::new(HashMap::new());
+    static NAVIGATIONS: RefCell<HashMap<(WebViewId, u64), Navigation>> = RefCell::new(HashMap::new());
+}
+
+enum Navigation {
+    Loading { url: String, attempt: Option<u64> },
+    TakenOver,
 }
 
 const PROGRESS_STARTED: f64 = 0.1;
@@ -56,8 +63,20 @@ const PROGRESS_COMMITTED: f64 = 0.5;
 const PROGRESS_INTERACTIVE: f64 = 0.8;
 const PROGRESS_DONE: f64 = 1.0;
 
-fn source(webview: &ICoreWebView2) -> String {
+pub(crate) fn source(webview: &ICoreWebView2) -> String {
     read(|value| unsafe { webview.Source(value) }).unwrap_or_default()
+}
+
+pub(crate) fn attempt_loading(id: WebViewId, address: &str) -> Option<u64> {
+    let running = upgrades(|upgrades| upgrades.running(id));
+    let loads =
+        |navigation: &Navigation| matches!(navigation, Navigation::Loading { url, attempt } if *attempt == running && url == address);
+    running
+        .filter(|_| NAVIGATIONS.with_borrow(|navigations| navigations.iter().any(|((webview, _), found)| *webview == id && loads(found))))
+}
+
+fn is_attempt(id: WebViewId, navigation: u64) -> bool {
+    NAVIGATIONS.with_borrow(|navigations| matches!(navigations.get(&(id, navigation)), Some(Navigation::Loading { attempt: Some(_), .. })))
 }
 
 fn progress(id: WebViewId, value: f64) {
@@ -88,7 +107,12 @@ pub(crate) fn web_error_name(status: COREWEBVIEW2_WEB_ERROR_STATUS) -> &'static 
     }
 }
 
-fn starting(id: WebViewId, chrome: bool, args: &ICoreWebView2NavigationStartingEventArgs) -> windows::core::Result<()> {
+fn starting(
+    id: WebViewId,
+    chrome: bool,
+    webview: &ICoreWebView2,
+    args: &ICoreWebView2NavigationStartingEventArgs,
+) -> windows::core::Result<()> {
     let url = read(|value| unsafe { args.Uri(value) }).unwrap_or_default();
     if chrome && !is_chrome_url(&url) && !url.starts_with("about:") {
         unsafe { args.SetCancel(true)? };
@@ -101,8 +125,15 @@ fn starting(id: WebViewId, chrome: bool, args: &ICoreWebView2NavigationStartingE
         return Ok(());
     }
     let mut navigation = 0u64;
-    if unsafe { args.NavigationId(&mut navigation) }.is_ok() {
-        NAVIGATIONS.with_borrow_mut(|navigations| navigations.insert((id, navigation), url.clone()));
+    let numbered = unsafe { args.NavigationId(&mut navigation) }.is_ok();
+    let taken_over = !chrome && upgrade::takes_over(id, webview, args, &url);
+    if numbered {
+        let attempt = upgrades(|upgrades| upgrades.running(id));
+        let entry = if taken_over { Navigation::TakenOver } else { Navigation::Loading { url: url.clone(), attempt } };
+        NAVIGATIONS.with_borrow_mut(|navigations| navigations.insert((id, navigation), entry));
+    }
+    if taken_over {
+        return unsafe { args.SetCancel(true) };
     }
     if !chrome {
         shields::navigation_starting(id, &url);
@@ -114,22 +145,50 @@ fn starting(id: WebViewId, chrome: bool, args: &ICoreWebView2NavigationStartingE
     Ok(())
 }
 
+fn upgrade_ended(id: WebViewId, webview: &ICoreWebView2, requested: Option<&str>, attempt: Option<u64>, counts: bool) -> bool {
+    let Some(number) = attempt else {
+        if counts {
+            upgrades(|upgrades| upgrades.failed(id, None));
+        }
+        return false;
+    };
+    if upgrades(|upgrades| upgrades.running(id)) != Some(number) {
+        return upgrades(|upgrades| upgrades.superseded(id));
+    }
+    if !counts {
+        upgrades(|upgrades| upgrades.cancelled(id, number));
+        return false;
+    }
+    if let Some(plain) = upgrades(|upgrades| upgrades.failed(id, attempt)) {
+        upgrade::fall_back(id, webview, requested.unwrap_or_default().to_string(), plain);
+    }
+    true
+}
+
 fn completed(id: WebViewId, webview: &ICoreWebView2, args: &ICoreWebView2NavigationCompletedEventArgs) -> windows::core::Result<()> {
     let mut success = BOOL::default();
     unsafe { args.IsSuccess(&mut success)? };
     let mut navigation = 0u64;
-    let requested = unsafe { args.NavigationId(&mut navigation) }
+    let found = unsafe { args.NavigationId(&mut navigation) }
         .ok()
         .and_then(|()| NAVIGATIONS.with_borrow_mut(|navigations| navigations.remove(&(id, navigation))));
+    let (requested, attempt) = match found {
+        Some(Navigation::TakenOver) => return Ok(()),
+        Some(Navigation::Loading { url, attempt }) => (Some(url), attempt),
+        None => (None, None),
+    };
     let current = source(webview);
-    progress(id, PROGRESS_DONE);
-    page_process::refresh(id, webview);
     let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
     unsafe { args.WebErrorStatus(&mut status)? };
     let mut http = 0;
     if let Ok(args) = args.cast::<ICoreWebView2NavigationCompletedEventArgs2>() {
         let _ = unsafe { args.HttpStatusCode(&mut http) };
     }
+    if !success.as_bool() && upgrade_ended(id, webview, requested.as_deref(), attempt, webview2_failure_counts(status.0, http)) {
+        return Ok(());
+    }
+    progress(id, PROGRESS_DONE);
+    page_process::refresh(id, webview);
     page_auth::navigation_settled(id, success.as_bool(), http);
     let error_page = status == COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN && http >= 400;
     if success.as_bool() || error_page {
@@ -240,14 +299,26 @@ fn permission(id: WebViewId, args: ICoreWebView2PermissionRequestedEventArgs) ->
 fn attach_navigation(id: WebViewId, chrome: bool, webview: &ICoreWebView2, token: &mut i64) -> windows::core::Result<()> {
     unsafe {
         webview.add_NavigationStarting(
-            &NavigationStartingEventHandler::create(Box::new(move |_, args| match args {
-                Some(args) => starting(id, chrome, &args),
-                None => Ok(()),
+            &NavigationStartingEventHandler::create(Box::new(move |sender, args| match (sender, args) {
+                (Some(sender), Some(args)) => starting(id, chrome, &sender, &args),
+                _ => Ok(()),
             })),
             token,
         )?;
         webview.add_ContentLoading(
-            &ContentLoadingEventHandler::create(Box::new(move |sender, _| {
+            &ContentLoadingEventHandler::create(Box::new(move |sender, args| {
+                let mut error_page = BOOL::default();
+                let mut navigation = 0u64;
+                if let Some(args) = args {
+                    args.IsErrorPage(&mut error_page)?;
+                    args.NavigationId(&mut navigation)?;
+                }
+                if error_page.as_bool() && is_attempt(id, navigation) {
+                    return Ok(());
+                }
+                if !error_page.as_bool() {
+                    upgrades(|upgrades| upgrades.arrived(id));
+                }
                 if let Some(sender) = sender {
                     if !chrome {
                         shields::navigation_committed(id, &sender);
@@ -414,6 +485,7 @@ fn attach_channels(setup: &Setup, webview: &ICoreWebView2, token: &mut i64) -> w
         return Ok(());
     }
     page_auth::attach(id, webview, token)?;
+    upgrade::attach(id, webview, token)?;
     shields::attach(setup, webview, token)?;
     document_response::attach(id, webview, token)?;
     cdp::subscribe(webview, "Runtime.bindingCalled", move |event| {
@@ -484,6 +556,7 @@ pub(crate) fn forget(id: WebViewId) {
     page_auth::forget(id);
     page_process::forget(id);
     NAVIGATIONS.with_borrow_mut(|navigations| navigations.retain(|(webview, _), _| *webview != id));
+    upgrades(|upgrades| upgrades.forget(id));
     env::forget(id);
     scripting::forget(id);
     shields::forget(id);

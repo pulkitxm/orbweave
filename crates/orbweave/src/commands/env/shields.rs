@@ -236,6 +236,7 @@ fn wanted_protections(settings: &Settings) -> Protections {
         block_third_party_cookies: privacy.block_third_party_cookies,
         safe_browsing: privacy.safe_browsing,
         trim_referrer: privacy.trim_referrer,
+        https_upgrade: privacy.https_upgrade,
         global_privacy_control: privacy.global_privacy_control,
         spell_check: settings.general.spell_check,
         webrtc_proxied_only: privacy.webrtc == WebRtc::ProxiedOnly,
@@ -282,6 +283,7 @@ fn protection_values(settings: &Settings) -> Vec<Value> {
         ("privacy.block_third_party_cookies", settings.privacy.block_third_party_cookies),
         ("privacy.safe_browsing", settings.privacy.safe_browsing),
         ("privacy.trim_referrer", settings.privacy.trim_referrer),
+        ("privacy.https_upgrade", settings.privacy.https_upgrade),
         ("general.spell_check", settings.general.spell_check),
         ("privacy.webrtc", settings.privacy.webrtc == WebRtc::ProxiedOnly),
         ("privacy.autoplay", settings.privacy.autoplay != settings_browse::Autoplay::Allow),
@@ -690,6 +692,10 @@ mod tests {
         assert_eq!(protection_state("macos", "privacy.webrtc", true), "on");
         assert_eq!(protection_state("windows", "privacy.webrtc", false), "off");
         assert_eq!(protection_state("linux", "privacy.autoplay", true), "on");
+        for os in ["macos", "linux", "windows"] {
+            assert_eq!(protection_state(os, "privacy.https_upgrade", true), "on");
+            assert_eq!(protection_state(os, "privacy.https_upgrade", false), "off");
+        }
     }
 
     #[test]

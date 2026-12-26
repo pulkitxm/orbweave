@@ -3,6 +3,8 @@ use std::sync::OnceLock;
 
 use super::ffi::{AsyncReady, GError, GList, Ptr};
 
+pub(crate) type HeaderFunc = unsafe extern "C" fn(*const c_char, *const c_char, Ptr);
+
 const RTLD_NOW: c_int = 2;
 const LIBRARIES: [&CStr; 2] = [c"libwebkitgtk-6.0.so.4", c"libwebkitgtk-6.0.so"];
 
@@ -58,4 +60,8 @@ api! {
     fn webkit_website_data_manager_remove_finish(manager: Ptr, result: Ptr, error: *mut *mut GError) -> c_int;
     fn webkit_website_data_get_name(record: Ptr) -> *const c_char;
     fn webkit_website_data_unref(record: Ptr);
+    fn webkit_uri_response_get_uri(response: Ptr) -> *const c_char;
+    fn webkit_uri_response_get_status_code(response: Ptr) -> c_uint;
+    fn webkit_uri_response_get_mime_type(response: Ptr) -> *const c_char;
+    fn soup_message_headers_foreach(headers: Ptr, function: HeaderFunc, data: Ptr);
 }

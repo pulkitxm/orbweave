@@ -124,11 +124,16 @@ impl Session {
     }
 
     pub fn launch_seeded(seed: impl FnOnce(&Path)) -> Session {
+        Session::launch_with(&[], seed)
+    }
+
+    pub fn launch_with(variables: &[(&str, &str)], seed: impl FnOnce(&Path)) -> Session {
         let guard = LAUNCHES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let data = TempDir::new("browse-data");
         let home = TempDir::new("browse-home");
         seed(data.path());
         let child = support::home(&mut support::command(data.path()), home.path())
+            .envs(variables.iter().copied())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::inherit())

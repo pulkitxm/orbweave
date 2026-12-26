@@ -69,7 +69,7 @@ This list compares orbweave with the features people use in Chrome. Every gap is
 |---|---|---|
 | Clear browsing data | Built | `data.clear`, `site.data.clear`, `privacy.clear_history_on_exit`. WebView2 cannot list every site, so on Windows a site known only by its local storage is not listed, and clearing one site's cache empties the whole Space's HTTP cache |
 | Site settings and permissions | Built | `site.permissions`, `site.permissions.reset`, `permission.respond` |
-| HTTPS upgrades | Built | `privacy.https_upgrade`, on macOS. Linux and Windows planned |
+| HTTPS upgrades | Built | `privacy.https_upgrade`. macOS upgrades the sites WebKit knows. Linux and Windows try https first and fall back to http |
 | Ad and tracker blocking | Built | Shields with EasyList and EasyPrivacy, per-site control (`shields.*`), which Chrome does not offer. There is no count of blocked requests per tab: neither WKWebView nor WebKitGTK reports what a content rule list blocked through public API, and orbweave does not estimate it. On Windows orbweave matches the rules itself, and cross-site frames keep their placeholders |
 | Link tracking removal, Global Privacy Control, fingerprinting protection | Built | `privacy.clean_links`, `privacy.global_privacy_control`, `privacy.fingerprint_protection`. On Windows requests also carry the `Sec-GPC` header. On Linux and Windows, link cleaning covers opened addresses and clicked links, not redirects or addresses set by a page's script |
 | Bounce tracking | Built | Part of `privacy.clean_links`: an address of a known tracking redirector that carries its destination opens the destination directly. A short in-house list, http and https destinations only, with the same Linux and Windows limits as link cleaning |

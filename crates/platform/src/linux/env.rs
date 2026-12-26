@@ -1,18 +1,24 @@
-use std::ffi::{CStr, c_int};
+use std::ffi::{CStr, c_char, c_int};
 use std::path::{Path, PathBuf};
 
 use super::ffi::{
-    GError, Ptr, cstring, g_bus_get_sync, g_dbus_connection_call, g_error_free, g_object_unref, g_variant_new_string, g_variant_new_tuple,
-    gbool, webkit_network_session_get_cookie_manager, webkit_settings_set_user_agent,
+    FALSE, GError, Ptr, borrowed, connect, cstring, g_bus_get_sync, g_dbus_connection_call, g_error_free, g_object_unref,
+    g_variant_new_string, g_variant_new_tuple, gbool, webkit_network_session_get_cookie_manager,
+    webkit_response_policy_decision_get_response, webkit_settings_set_user_agent, webkit_uri_response_get_content_length,
+    webkit_uri_response_get_http_headers,
 };
 use super::ffi_env::{
-    g_variant_new_array, g_variant_new_int32, g_variant_new_uint32, webkit_settings_set_enable_javascript_markup,
-    webkit_web_view_get_settings,
+    g_variant_new_array, g_variant_new_int32, g_variant_new_uint32, soup_message_headers_foreach,
+    webkit_settings_set_enable_javascript_markup, webkit_uri_response_get_mime_type, webkit_uri_response_get_status_code,
+    webkit_uri_response_get_uri, webkit_web_view_get_settings,
 };
-use super::{cookies, download, filters, webview};
-use crate::slices::env::{CookieKey, NativeEmulation};
-use crate::types::{Reply, Store, UserScript, WebViewId};
+use super::ffi_filters::webkit_response_policy_decision_is_main_frame_main_resource;
+use super::registry::id_from;
+use super::{cookies, download, filters, runtime, webview};
+use crate::slices::env::{CookieKey, DocumentResponse, EnvEvent, NativeEmulation};
+use crate::types::{Event, Reply, Store, UserScript, WebViewId};
 
+const DECISION_RESPONSE: c_int = 2;
 const SESSION_BUS: c_int = 2;
 const NOTIFY_TIMEOUT_MS: c_int = 3000;
 const SERVER_CHOOSES_EXPIRY: i32 = -1;
@@ -63,6 +69,47 @@ fn send_notification(title: &str, body: &str) -> bool {
         g_object_unref(bus);
     }
     true
+}
+
+unsafe extern "C" fn on_header(name: *const c_char, value: *const c_char, data: Ptr) {
+    let headers = unsafe { &mut *data.cast::<Vec<(String, String)>>() };
+    headers.push((borrowed(name), borrowed(value)));
+}
+
+fn header_pairs(response: Ptr) -> Vec<(String, String)> {
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    let headers = unsafe { webkit_uri_response_get_http_headers(response) };
+    if !headers.is_null() {
+        unsafe { soup_message_headers_foreach(headers, on_header, (&raw mut pairs).cast()) };
+    }
+    pairs
+}
+
+fn document_response(response: Ptr) -> DocumentResponse {
+    unsafe {
+        DocumentResponse {
+            url: borrowed(webkit_uri_response_get_uri(response)),
+            status: u16::try_from(webkit_uri_response_get_status_code(response)).unwrap_or(0),
+            mime: borrowed(webkit_uri_response_get_mime_type(response)),
+            headers: header_pairs(response),
+            length: i64::try_from(webkit_uri_response_get_content_length(response)).ok(),
+        }
+    }
+}
+
+unsafe extern "C" fn on_response(_view: Ptr, decision: Ptr, kind: c_int, data: Ptr) -> c_int {
+    if kind == DECISION_RESPONSE && unsafe { webkit_response_policy_decision_is_main_frame_main_resource(decision) } != FALSE {
+        let response = unsafe { webkit_response_policy_decision_get_response(decision) };
+        if !response.is_null() {
+            let response = document_response(response);
+            runtime::emit(Event::Env(EnvEvent::DocumentResponse { webview: id_from(data), response }));
+        }
+    }
+    FALSE
+}
+
+pub(crate) fn connect_view(view: Ptr, data: Ptr) {
+    connect(view, c"decide-policy", on_response as Ptr, data);
 }
 
 impl super::App {

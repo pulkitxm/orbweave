@@ -52,7 +52,7 @@ globalThis.OrbSettingsFields = [
     "id": "privacy",
     "title": "Privacy",
     "fields": [
-      { "key": "privacy.https_upgrade", "type": "toggle", "label": "Upgrade to HTTPS", "hint": "Use HTTPS on sites known to support it. Applies to tabs opened or woken after the change.", "on": ["macos"] },
+      { "key": "privacy.https_upgrade", "type": "toggle", "label": "Upgrade to HTTPS", "hint": "Open sites over HTTPS when they support it, and over HTTP when they do not." },
       { "key": "privacy.block_trackers", "type": "toggle", "label": "Block trackers and ads", "hint": "Shields: use the filter lists below on every tab." },
       { "key": "privacy.cosmetic_filtering", "type": "toggle", "label": "Hide ad placeholders", "hint": "Hide the empty boxes left where ads were blocked." },
       {

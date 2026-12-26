@@ -35,6 +35,7 @@ pub(crate) fn register(widget: Ptr, id: WebViewId, chrome: bool, hosted: bool) {
 
 pub(crate) fn unregister(id: WebViewId) {
     super::download::set_directory(id, None);
+    crate::https_upgrade::upgrades(|upgrades| upgrades.forget(id));
     let record = RECORDS.with_borrow_mut(|records| records.remove(&id));
     if let Some(record) = record {
         WIDGETS.with_borrow_mut(|widgets| widgets.remove(&record.widget));

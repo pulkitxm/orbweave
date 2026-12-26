@@ -21,6 +21,9 @@ mod formats;
 mod gif;
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 mod history;
+#[cfg(any(target_os = "linux", target_os = "windows", test))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+mod https_upgrade;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod keymap;
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]

@@ -29,8 +29,10 @@ mod runtime;
 mod sandbox;
 mod scheme;
 mod settle;
+mod test_network;
 mod theme;
 mod ui;
+mod upgrade;
 mod webview;
 mod window;
 

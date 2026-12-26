@@ -9,16 +9,18 @@ use super::ffi::{
     webkit_response_policy_decision_is_mime_type_supported, webkit_uri_request_get_uri, webkit_uri_response_get_http_headers,
     webkit_web_view_get_estimated_load_progress, webkit_web_view_get_title, webkit_web_view_get_uri, webkit_web_view_is_playing_audio,
 };
-use super::ffi_filters::webkit_response_policy_decision_is_main_frame_main_resource;
-use super::filters::allow_navigation;
+use super::ffi_filters::{webkit_response_policy_decision_is_main_frame_main_resource, webkit_uri_response_get_status_code};
 use super::registry::{self, id_from};
 use super::runtime;
+use super::upgrade;
 use super::webview::trim_document_referrer;
 use crate::chrome_url::is_chrome_url;
 use crate::files::is_attachment_disposition;
+use crate::https_upgrade::{answer_counts_as_failure, upgrades, webkit_failure_counts};
 use crate::types::{Event, WebViewId};
 
 const LOAD_STARTED: c_int = 0;
+const LOAD_REDIRECTED: c_int = 1;
 const LOAD_COMMITTED: c_int = 2;
 const LOAD_FINISHED: c_int = 3;
 const DECISION_NAVIGATION: c_int = 0;
@@ -39,6 +41,7 @@ pub(crate) fn connect_view(view: Ptr, data: Ptr) {
     connect(view, c"load-changed", on_load_changed as Ptr, data);
     connect(view, c"load-failed", on_load_failed as Ptr, data);
     connect(view, c"decide-policy", on_decide_policy as Ptr, data);
+    connect(view, c"authenticate", on_challenge as Ptr, data);
     connect(view, c"create", on_create as Ptr, data);
     connect(view, c"notify::title", on_title as Ptr, data);
     connect(view, c"notify::uri", on_uri as Ptr, data);
@@ -53,9 +56,14 @@ unsafe extern "C" fn on_load_changed(view: Ptr, event: c_int, data: Ptr) {
     match event {
         LOAD_STARTED => {
             registry::set_load_failed(webview, false);
+            upgrades(|upgrades| upgrades.started(webview));
             runtime::emit(Event::NavigationStarted { webview, url });
         }
-        LOAD_COMMITTED => runtime::emit(Event::NavigationCommitted { webview, url }),
+        LOAD_REDIRECTED => upgrades(|upgrades| upgrades.answered(webview)),
+        LOAD_COMMITTED => {
+            upgrades(|upgrades| upgrades.arrived(webview));
+            runtime::emit(Event::NavigationCommitted { webview, url });
+        }
         LOAD_FINISHED if !registry::take_load_failed(webview) => runtime::emit(Event::LoadFinished { webview, url }),
         _ => {}
     }
@@ -76,10 +84,18 @@ fn is_quiet_failure(error: *const GError) -> bool {
     error_matches(error, network, NETWORK_CANCELLED) || error_matches(error, policy, FRAME_LOAD_INTERRUPTED)
 }
 
+fn failure_counts(error: *const GError) -> bool {
+    !error.is_null() && unsafe { webkit_failure_counts(&borrowed(g_quark_to_string((*error).domain)), (*error).code) }
+}
+
 unsafe extern "C" fn on_load_failed(view: Ptr, _event: c_int, failing: *const c_char, error: *mut GError, data: Ptr) -> c_int {
     let webview = id_from(data);
     registry::set_load_failed(webview, true);
     if is_quiet_failure(error) {
+        upgrade::stopped(webview);
+        return TRUE;
+    }
+    if failure_counts(error) && upgrade::fell_back(view, webview) {
         return TRUE;
     }
     let url = if failing.is_null() { current_url(view) } else { borrowed(failing) };
@@ -87,10 +103,10 @@ unsafe extern "C" fn on_load_failed(view: Ptr, _event: c_int, failing: *const c_
     TRUE
 }
 
-unsafe extern "C" fn on_decide_policy(_view: Ptr, decision: Ptr, kind: c_int, data: Ptr) -> c_int {
+unsafe extern "C" fn on_decide_policy(view: Ptr, decision: Ptr, kind: c_int, data: Ptr) -> c_int {
     match kind {
-        DECISION_NAVIGATION => navigation_policy(id_from(data), decision),
-        DECISION_RESPONSE => response_policy(id_from(data), decision),
+        DECISION_NAVIGATION => navigation_policy(view, id_from(data), decision),
+        DECISION_RESPONSE => response_policy(view, id_from(data), decision),
         _ => FALSE,
     }
 }
@@ -107,7 +123,7 @@ pub(crate) fn leaves_chrome(chrome: bool, url: &str) -> bool {
     chrome && !is_chrome_url(url) && !url.starts_with("about:")
 }
 
-fn navigation_policy(webview: WebViewId, decision: Ptr) -> c_int {
+fn navigation_policy(view: Ptr, webview: WebViewId, decision: Ptr) -> c_int {
     let action = unsafe { webkit_navigation_policy_decision_get_navigation_action(decision) };
     if action.is_null() {
         return FALSE;
@@ -129,7 +145,7 @@ fn navigation_policy(webview: WebViewId, decision: Ptr) -> c_int {
     if chrome {
         return FALSE;
     }
-    allow_navigation(decision, &url);
+    upgrade::decide(view, webview, decision, action, url);
     TRUE
 }
 
@@ -146,20 +162,36 @@ fn response_header(decision: Ptr, name: &CStr) -> Option<String> {
     (!value.is_null()).then(|| borrowed(value))
 }
 
+fn response_status(decision: Ptr) -> u32 {
+    let response = unsafe { webkit_response_policy_decision_get_response(decision) };
+    if response.is_null() { 0 } else { unsafe { webkit_uri_response_get_status_code(response) } }
+}
+
 fn is_attachment(decision: Ptr) -> bool {
     response_header(decision, c"Content-Disposition").is_some_and(|value| is_attachment_disposition(&value))
 }
 
-fn response_policy(webview: WebViewId, decision: Ptr) -> c_int {
+fn response_policy(view: Ptr, webview: WebViewId, decision: Ptr) -> c_int {
+    let supported = unsafe { webkit_response_policy_decision_is_mime_type_supported(decision) } != FALSE;
     if unsafe { webkit_response_policy_decision_is_main_frame_main_resource(decision) } != FALSE {
+        let started = upgrades(|upgrades| upgrades.running(webview)).is_some();
+        if started && answer_counts_as_failure(response_status(decision), supported) && upgrade::fell_back(view, webview) {
+            unsafe { webkit_policy_decision_ignore(decision) };
+            return TRUE;
+        }
+        upgrades(|upgrades| upgrades.arrived(webview));
         trim_document_referrer(webview, &response_header(decision, c"Referrer-Policy").unwrap_or_default());
     }
-    let supported = unsafe { webkit_response_policy_decision_is_mime_type_supported(decision) } != FALSE;
     if supported && !is_attachment(decision) {
         return FALSE;
     }
     unsafe { webkit_policy_decision_download(decision) };
     TRUE
+}
+
+unsafe extern "C" fn on_challenge(_view: Ptr, _request: Ptr, data: Ptr) -> c_int {
+    upgrades(|upgrades| upgrades.answered(id_from(data)));
+    FALSE
 }
 
 unsafe extern "C" fn on_create(_view: Ptr, action: Ptr, data: Ptr) -> Ptr {

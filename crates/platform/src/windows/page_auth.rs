@@ -118,6 +118,7 @@ pub(crate) fn attach(id: WebViewId, webview: &ICoreWebView2, token: &mut i64) ->
         let Some(args) = args else {
             return Ok(());
         };
+        crate::https_upgrade::upgrades(|upgrades| upgrades.answered(id));
         let url = read(|value| unsafe { args.Uri(value) }).unwrap_or_default();
         let header = read(|value| unsafe { args.Challenge(value) }).unwrap_or_default();
         let deferral = unsafe { args.GetDeferral()? };
