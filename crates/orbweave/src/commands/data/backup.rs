@@ -9,6 +9,7 @@ use orbweave_backup::{BackupOptions, Error as BackupError, run_backup};
 use orbweave_core::{AgentAccess, BackupPolicy, NamedTarget, Node, Settings, Space, State};
 use orbweave_platform::{App, Cookie, Store};
 use orbweave_registry::{Effects, Example, Field, Permission, Shape};
+use orbweave_sys::crypto::CryptoError;
 use serde_json::{Value, json};
 
 use super::jobs::background;
@@ -180,6 +181,7 @@ pub fn commands() -> Vec<Command> {
                     Field::required("cookies", "Cookies written", Shape::int_min(0)),
                     Field::required("settings", "Whether settings were replaced", Shape::Bool),
                     Field::optional("undo", "Pre-restore bundle that undoes this restore", Shape::string()),
+                    Field::optional("recoveryCode", "Shown once when a new keychain key was made for the undo bundle", Shape::string()),
                 ]),
                 permission: Permission::Sensitive,
                 effects: Effects { destructive: true, ..Effects::WRITE },
@@ -354,7 +356,13 @@ pub fn resolve_target(policy: &BackupPolicy, name: Option<&str>) -> Result<Targe
 }
 
 pub fn backup_failure(error: &BackupError) -> Failure {
-    let message = error.to_string();
+    let message = match error {
+        BackupError::Crypto(CryptoError::WrongPassword) => {
+            "this backup did not open: the password or recovery code is wrong, or the file is damaged; use the recovery code saved on the machine that made it".to_owned()
+        }
+        BackupError::Format(_) | BackupError::Crypto(CryptoError::Corrupt(_)) => format!("{error}; choose another backup"),
+        _ => error.to_string(),
+    };
     let code = match error {
         BackupError::PasswordRequired | BackupError::Crypto(_) => ErrorCode::NeedsHuman,
         BackupError::Unsupported(_) => ErrorCode::UnsupportedOnPlatform,
@@ -400,6 +408,12 @@ pub fn writing_key(given: Option<String>, needed: bool, may_create: bool) -> Res
             orbweave_sys::keychain::set(&service, KEYCHAIN_ACCOUNT, code.as_bytes()).map_err(|e| e.to_string())?;
             Ok(Key { password: Some(code.clone()), source: "keychain", recovery: Some(code) })
         }
+    }
+}
+
+pub fn forget_unused_key(recovery: Option<String>) {
+    if recovery.is_some() {
+        let _ = orbweave_sys::keychain::delete(&keychain_service(), KEYCHAIN_ACCOUNT);
     }
 }
 
@@ -628,7 +642,7 @@ pub fn guard_agent(caller: &Caller, policy: &BackupPolicy, target: &Target, args
 
 pub type Finished = Box<dyn FnOnce(&mut Browser, &mut App, Result<Value, Failure>)>;
 
-type Undo = Box<dyn FnOnce(&mut Browser, &mut App, Result<String, Failure>)>;
+type Undo = Box<dyn FnOnce(&mut Browser, &mut App, Result<Value, Failure>)>;
 
 pub fn start_backup(browser: &mut Browser, app: &mut App, request: Request, finish: Finished) {
     let spaces: Vec<(String, Store)> = browser
@@ -672,12 +686,20 @@ pub fn start_backup(browser: &mut Browser, app: &mut App, request: Request, fini
                     move || {
                         let key = writing_key(password, sealed, may_create)
                             .map_err(|e| Failure::Command(CommandError::new(ErrorCode::NeedsHuman, e).with_hint("ask_human")))?;
-                        let destination = destination_for(&target)?;
+                        let destination = match destination_for(&target) {
+                            Ok(destination) => destination,
+                            Err(failure) => {
+                                forget_unused_key(key.recovery);
+                                return Err(failure);
+                            }
+                        };
                         let cookies: usize = input.cookies.iter().map(|space| space.cookies.len()).sum();
                         let spaces = input.state.as_ref().map_or(0, |state| state.spaces.len());
                         let print = fingerprint(&input, &target, key.password.is_some());
                         let label = target.to_string();
-                        if let Some(previous) = unchanged(&last_runs(), &label, &print, destination.as_ref()) {
+                        let previous =
+                            if key.recovery.is_none() { unchanged(&last_runs(), &label, &print, destination.as_ref()) } else { None };
+                        if let Some(previous) = previous {
                             return Ok(json!({
                                 "name": previous,
                                 "target": label,
@@ -693,7 +715,17 @@ pub fn start_backup(browser: &mut Browser, app: &mut App, request: Request, fini
                             }));
                         }
                         let options = BackupOptions { password: key.password.clone(), compress: true };
-                        let report = run_backup(&input, destination.as_ref(), &options, keep).map_err(|e| backup_failure(&e))?;
+                        let report = match run_backup(&input, destination.as_ref(), &options, keep) {
+                            Ok(report) => report,
+                            Err(error) => {
+                                forget_unused_key(key.recovery);
+                                return Err(backup_failure(&error));
+                            }
+                        };
+                        let mut skipped = skipped;
+                        if let Some(reason) = report.prune_problem {
+                            skipped.push(json!({ "part": "prune", "reason": reason }));
+                        }
                         remember_run(&label, &print, &report.name);
                         let mut answer = json!({
                             "name": report.name,
@@ -994,18 +1026,15 @@ fn add_target(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         move || -> Result<Target, Failure> {
             let target = match target {
                 Target::GitHub(repo) => {
+                    let device = targets::devices::this_device().map_err(|e| backup_failure(&e))?.id;
                     let repo = if repo.is_empty() {
-                        let probe = GitHub::new("orbweave/probe", SystemRunner).map_err(|e| backup_failure(&e))?;
-                        probe.check().map_err(|e| backup_failure(&e))?;
+                        let probe = GitHub::new("orbweave/probe", &device, SystemRunner::default()).map_err(|e| backup_failure(&e))?;
                         targets::github::default_repo(&probe.login().map_err(|e| backup_failure(&e))?)
                     } else {
                         repo
                     };
-                    let github = GitHub::new(&repo, SystemRunner).map_err(|e| backup_failure(&e))?;
-                    github.check().map_err(|e| backup_failure(&e))?;
-                    if !github.ensure_repo().map_err(|e| backup_failure(&e))? {
-                        github.ensure_private().map_err(|e| backup_failure(&e))?;
-                    }
+                    let github = GitHub::new(&repo, &device, SystemRunner::default()).map_err(|e| backup_failure(&e))?;
+                    github.ensure_repo().map_err(|e| backup_failure(&e))?;
                     Target::GitHub(repo)
                 }
                 Target::Folder(path) => {
@@ -1289,12 +1318,11 @@ fn pre_restore(browser: &mut Browser, app: &mut App, password: Option<String>, m
         app,
         request,
         Box::new(move |browser, app, outcome| {
-            let name = outcome.map(|answer| field(&answer, "name").to_owned());
-            if let Ok(name) = &name {
+            if let Ok(answer) = &outcome {
                 let _ = prune_pre_restore(&FolderDestination::new(pre_restore_dir()), orbweave_sys::now_ms());
-                browser.events.emit("backup.pre_restore", json!({ "name": name }));
+                browser.events.emit("backup.pre_restore", json!({ "name": answer["name"] }));
             }
-            then(browser, app, name);
+            then(browser, app, outcome);
         }),
     );
 }
@@ -1436,8 +1464,11 @@ fn restore_bundle(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
                                 "spaces": spaces,
                                 "cookies": written,
                                 "settings": settings,
-                                "undo": undo,
+                                "undo": undo["name"],
                             });
+                            if !by_agent && !undo["recoveryCode"].is_null() {
+                                answer["recoveryCode"] = undo["recoveryCode"].clone();
+                            }
                             if !errors.is_empty() {
                                 answer["cookieErrors"] = json!(errors);
                             }
@@ -1482,10 +1513,17 @@ pub fn run_line(value: &Value) -> String {
         sealed,
         value.get("spaces").and_then(Value::as_u64).unwrap_or(0)
     );
+    if let Some(reason) = value["skipped"].as_array().into_iter().flatten().find(|entry| entry["part"] == "prune") {
+        line.push_str(&format!("\nold backups were not removed: {}", field(reason, "reason")));
+    }
+    push_recovery_code(&mut line, value);
+    line
+}
+
+fn push_recovery_code(line: &mut String, value: &Value) {
     if let Some(code) = value.get("recoveryCode").and_then(Value::as_str) {
         line.push_str(&format!("\nrecovery code (shown once, keep it safe): {code}"));
     }
-    line
 }
 
 pub fn list_lines(value: &Value) -> String {
@@ -1524,6 +1562,7 @@ pub fn restore_line(value: &Value) -> String {
     if !undo.is_empty() {
         line.push_str(&format!(" (undo: orbweave backup restore {undo})"));
     }
+    push_recovery_code(&mut line, value);
     line
 }
 

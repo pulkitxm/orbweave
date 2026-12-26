@@ -175,8 +175,7 @@ pub fn resolve(target: &Target, env: &Env) -> Result<Box<dyn Destination>> {
             Ok(Box::new(DeviceFolder::new(folder.path.join(APP_FOLDER), devices::this_device()?)))
         }
         Target::GitHub(repo) => {
-            let github = GitHub::new(repo, SystemRunner)?;
-            github.check()?;
+            let github = GitHub::new(repo, &devices::this_device()?.id, SystemRunner::default())?;
             github.ensure_private()?;
             Ok(Box::new(github))
         }

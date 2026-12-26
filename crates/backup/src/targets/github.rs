@@ -1,29 +1,77 @@
 use super::{Destination, MAX_SHARED_DEVICES, RemoteBundle, SYNC_DIR, SharedFiles, check_bundle_name, shared_device, sort_newest_first};
 use crate::bundle::EXTENSION;
 use crate::error::{Error, Result};
-use std::io;
+use crate::retention::{DAY_MS, select_expired};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 pub const GH: &str = "gh";
+pub const FILE_LIMIT: u64 = 2 << 30;
 const RELEASE_KIND: &str = "orbweave backup bundle";
 const SHA_LINE: &str = "sha256: ";
+const DEVICE_LINE: &str = "device: ";
 const SYNC_NOTES: &str = "Settings that your machines share. Each machine replaces only its own file.";
 const REPO_DESCRIPTION: &str = "orbweave browser backups";
+const FIRST_FILE: &str = "README.md";
+const FIRST_FILE_BASE64: &str = "T3Jid2VhdmUgYmFja3Vwcwo=";
+const UPLOADS: &str = "https://uploads.github.com/";
+const PAGE: usize = 100;
+const MAX_PAGES: usize = 20;
+const PATIENCE: Duration = Duration::from_secs(60);
+const SLOWEST_BYTES_PER_SECOND: u64 = 50_000;
+const PAUSES: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(3), Duration::from_secs(9)];
+const LONGEST_PAUSE: Duration = Duration::from_secs(90);
+const UNKNOWN_PAUSE: Duration = Duration::from_secs(60);
+const QUIET: [(&str, &str); 9] = [
+    ("GH_DEBUG", ""),
+    ("DEBUG", ""),
+    ("GH_FORCE_TTY", ""),
+    ("GH_PAGER", ""),
+    ("CLICOLOR_FORCE", "0"),
+    ("NO_COLOR", "1"),
+    ("GH_PROMPT_DISABLED", "1"),
+    ("GH_NO_UPDATE_NOTIFIER", "1"),
+    ("GH_NO_EXTENSION_UPDATE_NOTIFIER", "1"),
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandOutput {
     pub success: bool,
-    pub stdout: String,
+    pub stdout: Vec<u8>,
     pub stderr: String,
 }
 
 pub trait Runner {
-    fn run(&self, program: &str, args: &[String]) -> io::Result<CommandOutput>;
+    fn run(&self, args: &[String], output: Option<&Path>, bytes: u64) -> io::Result<CommandOutput>;
+
+    fn pause(&self, time: Duration) {
+        std::thread::sleep(time);
+    }
 }
 
-#[derive(Debug, Clone, Copy, Default)]
-pub struct SystemRunner;
+#[derive(Debug, Clone)]
+pub struct SystemRunner {
+    pub program: PathBuf,
+    pub patience: Duration,
+    pub env: Vec<(OsString, OsString)>,
+}
+
+impl Default for SystemRunner {
+    fn default() -> Self {
+        SystemRunner {
+            program: locate(GH).unwrap_or_else(|| PathBuf::from(GH)),
+            patience: PATIENCE,
+            env: QUIET.iter().map(|(name, value)| (name.into(), value.into())).collect(),
+        }
+    }
+}
 
 const EXTRA_DIRS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/home/linuxbrew/.linuxbrew/bin", "/snap/bin"];
 
@@ -46,15 +94,57 @@ pub fn locate(program: &str) -> Option<PathBuf> {
     locate_in(program, &dirs)
 }
 
+fn read_in_background(source: Option<impl Read + Send + 'static>) -> mpsc::Receiver<Vec<u8>> {
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut source) = source {
+            let _ = source.read_to_end(&mut bytes);
+        }
+        let _ = sender.send(bytes);
+    });
+    receiver
+}
+
+#[cfg(windows)]
+fn without_window(command: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    command.creation_flags(CREATE_NO_WINDOW);
+}
+
+#[cfg(not(windows))]
+fn without_window(_command: &mut Command) {}
+
 impl Runner for SystemRunner {
-    fn run(&self, program: &str, args: &[String]) -> io::Result<CommandOutput> {
-        let resolved = locate(program).unwrap_or_else(|| PathBuf::from(program));
-        let output = Command::new(resolved).args(args).stdin(Stdio::null()).output()?;
-        Ok(CommandOutput {
-            success: output.status.success(),
-            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        })
+    fn run(&self, args: &[String], output: Option<&Path>, bytes: u64) -> io::Result<CommandOutput> {
+        let limit = self.patience + Duration::from_secs(bytes / SLOWEST_BYTES_PER_SECOND);
+        let started = Instant::now();
+        let stdout = match output {
+            Some(path) => Stdio::from(File::create(path)?),
+            None => Stdio::piped(),
+        };
+        let mut command = Command::new(&self.program);
+        command.args(args).envs(self.env.iter().map(|(name, value)| (name, value)));
+        command.stdin(Stdio::null()).stdout(stdout).stderr(Stdio::piped());
+        without_window(&mut command);
+        let mut child = command.spawn()?;
+        let stdout = read_in_background(child.stdout.take());
+        let stderr = read_in_background(child.stderr.take());
+        let status = loop {
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            if started.elapsed() > limit {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        };
+        let rest =
+            |stream: mpsc::Receiver<Vec<u8>>| stream.recv_timeout(self.patience).map_err(|_| io::Error::from(io::ErrorKind::TimedOut));
+        Ok(CommandOutput { success: status.success(), stdout: rest(stdout)?, stderr: String::from_utf8_lossy(&rest(stderr)?).into_owned() })
     }
 }
 
@@ -75,117 +165,549 @@ fn tag_of(name: &str) -> &str {
     name.strip_suffix(&format!(".{EXTENSION}")).unwrap_or(name)
 }
 
-pub fn release_notes(name: &str, size: u64, sha256: &str) -> String {
+pub fn release_notes(name: &str, device: &str, size: u64, sha256: &str) -> String {
     let time = tag_of(name).strip_prefix("orbweave-").unwrap_or(tag_of(name));
-    format!("time: {time}\nkind: {RELEASE_KIND}\nsize: {size} bytes\n{SHA_LINE}{sha256}\n")
+    format!("time: {time}\nkind: {RELEASE_KIND}\n{DEVICE_LINE}{device}\nsize: {size} bytes\n{SHA_LINE}{sha256}\n")
+}
+
+fn unfinished_notes(device: &str) -> String {
+    format!("kind: {RELEASE_KIND}, not finished\n{DEVICE_LINE}{device}\n")
+}
+
+fn note<'a>(notes: &'a str, label: &str) -> Option<&'a str> {
+    notes.lines().find_map(|line| line.trim().strip_prefix(label)).map(str::trim)
 }
 
 pub fn notes_sha256(notes: &str) -> Option<String> {
-    notes
-        .lines()
-        .find_map(|line| line.trim().strip_prefix(SHA_LINE))
-        .map(|hex| hex.trim().to_ascii_lowercase())
-        .filter(|hex| hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+    note(notes, SHA_LINE).map(str::to_ascii_lowercase).filter(|hex| hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
-fn looks_logged_out(stderr: &str) -> bool {
-    let lower = stderr.to_ascii_lowercase();
-    lower.contains("gh auth login") || lower.contains("not logged") || lower.contains("authentication required")
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Next {
+    Stop,
+    Retry,
+    After(Duration),
 }
 
-fn looks_missing(stderr: &str) -> bool {
+#[derive(Debug)]
+struct Trouble {
+    error: Error,
+    next: Next,
+    status: u16,
+}
+
+impl Trouble {
+    fn stop(error: Error) -> Self {
+        Trouble { error, next: Next::Stop, status: 0 }
+    }
+
+    fn retry(message: &str) -> Self {
+        Trouble { error: Error::Gh(message.into()), next: Next::Retry, status: 0 }
+    }
+}
+
+impl From<io::Error> for Trouble {
+    fn from(error: io::Error) -> Self {
+        Trouble::stop(error.into())
+    }
+}
+
+type Attempt<T> = std::result::Result<T, Trouble>;
+
+#[derive(Debug, Default)]
+struct Reply {
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+impl Reply {
+    fn read_head(source: &mut impl BufRead) -> Option<Reply> {
+        let mut line = String::new();
+        source.read_line(&mut line).ok()?;
+        let status = line.strip_prefix("HTTP/")?.split_whitespace().nth(1)?.parse().ok()?;
+        let mut headers = Vec::new();
+        loop {
+            line.clear();
+            if source.read_line(&mut line).ok()? == 0 {
+                return None;
+            }
+            let text = line.trim_end();
+            if text.is_empty() {
+                return Some(Reply { status, headers, body: Vec::new() });
+            }
+            let (name, value) = text.split_once(':')?;
+            headers.push((name.to_ascii_lowercase(), value.trim().to_owned()));
+        }
+    }
+
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers.iter().find(|(known, _)| known == name).map(|(_, value)| value.as_str())
+    }
+
+    fn json(&self) -> Attempt<Value> {
+        serde_json::from_slice(&self.body).map_err(|_| Trouble::retry("GitHub sent an answer that is damaged or incomplete; try again"))
+    }
+
+    fn messages(&self) -> String {
+        let body: Value = serde_json::from_slice(&self.body).unwrap_or(Value::Null);
+        let errors = body["errors"].as_array().into_iter().flatten().flat_map(|error| [&error["code"], &error["message"]]);
+        let texts: Vec<&str> = [&body["message"]].into_iter().chain(errors).filter_map(Value::as_str).collect();
+        texts.join(", ")
+    }
+
+    fn says(&self, text: &str) -> bool {
+        self.messages().to_ascii_lowercase().contains(text)
+    }
+
+    fn pause(&self) -> Option<Duration> {
+        let number = |name: &str| self.header(name).and_then(|text| text.parse::<u64>().ok());
+        let spent = number("x-ratelimit-remaining") == Some(0);
+        if !(self.status == 429
+            || self.status == 403 && (spent || self.header("retry-after").is_some() || self.says("rate limit") || self.says("abuse")))
+        {
+            return None;
+        }
+        if let Some(seconds) = number("retry-after") {
+            return Some(Duration::from_secs(seconds));
+        }
+        let now = u64::try_from(orbweave_sys::now_ms() / 1000).unwrap_or(0);
+        number("x-ratelimit-reset")
+            .filter(|_| spent)
+            .map(|reset| Duration::from_secs(reset.saturating_sub(now) + 1))
+            .or(Some(UNKNOWN_PAUSE))
+    }
+}
+
+fn in_words(pause: Duration) -> String {
+    match pause.as_secs().div_ceil(60) {
+        0 | 1 => "a minute".into(),
+        minutes => format!("{minutes} minutes"),
+    }
+}
+
+fn unreachable(stderr: &str) -> Trouble {
     let lower = stderr.to_ascii_lowercase();
-    lower.contains("not found") || lower.contains("could not resolve")
+    if ["gh auth login", "gh_token environment variable", "not logged"].iter().any(|text| lower.contains(text)) {
+        return Trouble::stop(Error::GhNotLoggedIn("no account is saved for github.com".into()));
+    }
+    if ["unknown flag", "unknown command", "unknown shorthand"].iter().any(|text| lower.contains(text)) {
+        return Trouble::stop(Error::Gh("the installed GitHub CLI is too old; update it from https://cli.github.com and try again".into()));
+    }
+    if lower.contains("x509") || lower.contains("certificate") {
+        return Trouble::stop(Error::Gh(
+            "the connection to GitHub is not trusted; check the clock, the proxy and the certificates of this computer".into(),
+        ));
+    }
+    Trouble::retry("the connection to GitHub failed or broke off; check the internet connection and try again")
+}
+
+#[derive(Debug, Clone)]
+struct Asset {
+    id: u64,
+    name: String,
+    size: u64,
+    digest: Option<String>,
+    uploaded: bool,
+}
+
+impl Asset {
+    fn from(value: &Value) -> Option<Asset> {
+        Some(Asset {
+            id: value["id"].as_u64()?,
+            name: value["name"].as_str()?.to_owned(),
+            size: value["size"].as_u64()?,
+            digest: value["digest"].as_str().and_then(|text| text.strip_prefix("sha256:")).map(str::to_owned),
+            uploaded: value["state"] == "uploaded",
+        })
+    }
+
+    fn shared_by(&self) -> Option<&str> {
+        let (device, turn) = self.name.strip_suffix(".json")?.rsplit_once('.')?;
+        (turn.len() == 16 && turn.bytes().all(|b| b.is_ascii_hexdigit())).then_some(device).filter(|id| super::devices::valid_device_id(id))
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Release {
+    id: u64,
+    tag: String,
+    draft: bool,
+    notes: String,
+    upload_url: String,
+    assets: Vec<Asset>,
+}
+
+impl Release {
+    fn from(value: &Value) -> Option<Release> {
+        Some(Release {
+            id: value["id"].as_u64()?,
+            tag: value["tag_name"].as_str()?.to_owned(),
+            draft: value["draft"] == true,
+            notes: value["body"].as_str().unwrap_or_default().to_owned(),
+            upload_url: value["upload_url"].as_str()?.split('{').next()?.to_owned(),
+            assets: value["assets"].as_array()?.iter().filter_map(Asset::from).collect(),
+        })
+    }
+
+    fn device(&self) -> &str {
+        note(&self.notes, DEVICE_LINE).unwrap_or("unknown")
+    }
+
+    fn bundle(&self) -> Option<(RemoteBundle, &Asset, String)> {
+        let name = format!("{}.{EXTENSION}", self.tag);
+        let created_ms = check_bundle_name(&name).ok()?;
+        let asset = self.assets.iter().find(|asset| asset.uploaded && asset.name == name)?;
+        let sha256 = notes_sha256(&self.notes)?;
+        Some((RemoteBundle { name, created_ms, size: Some(asset.size) }, asset, sha256))
+    }
+
+    fn started_ms(&self) -> Option<i64> {
+        note(&self.notes, "kind: ").filter(|kind| kind.starts_with(RELEASE_KIND))?;
+        check_bundle_name(&format!("{}.{EXTENSION}", self.tag)).ok()
+    }
 }
 
 pub struct GitHub<R: Runner> {
     repo: String,
+    device: String,
     runner: R,
 }
 
 impl<R: Runner> GitHub<R> {
-    pub fn new(repo: &str, runner: R) -> Result<Self> {
+    pub fn new(repo: &str, device: &str, runner: R) -> Result<Self> {
         validate_repo(repo)?;
-        Ok(GitHub { repo: repo.to_owned(), runner })
+        Ok(GitHub { repo: repo.to_owned(), device: device.to_owned(), runner })
     }
 
     pub fn repo(&self) -> &str {
         &self.repo
     }
 
-    fn raw(&self, args: &[&str]) -> Result<CommandOutput> {
-        let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
-        self.runner
-            .run(GH, &args)
-            .map_err(|e| if e.kind() == io::ErrorKind::NotFound { Error::GhMissing } else { Error::Gh(e.to_string()) })
+    fn keep_trying<T>(&self, mut attempt: impl FnMut() -> Attempt<T>) -> Result<T> {
+        for pause in PAUSES {
+            let trouble = match attempt() {
+                Ok(value) => return Ok(value),
+                Err(trouble) => trouble,
+            };
+            match trouble.next {
+                Next::Retry => self.runner.pause(pause),
+                Next::After(wanted) if wanted <= LONGEST_PAUSE => self.runner.pause(wanted.max(pause)),
+                Next::After(_) | Next::Stop => return Err(trouble.error),
+            }
+        }
+        attempt().map_err(|trouble| trouble.error)
     }
 
-    fn gh(&self, args: &[&str]) -> Result<String> {
-        let out = self.raw(args)?;
-        if out.success {
-            return Ok(out.stdout);
+    fn send(&self, method: &str, path: &str, extra: &[&str], output: Option<&Path>, bytes: u64) -> Attempt<Reply> {
+        let args: Vec<String> = ["api", "--hostname", "github.com", "--include", "--method", method]
+            .iter()
+            .chain(extra)
+            .chain([&path])
+            .map(|arg| (*arg).to_owned())
+            .collect();
+        let ran = self.runner.run(&args, output, bytes).map_err(|error| match error.kind() {
+            io::ErrorKind::NotFound if output.and_then(Path::parent).is_none_or(Path::is_dir) => Trouble::stop(Error::GhMissing),
+            io::ErrorKind::TimedOut => {
+                Trouble::stop(Error::Gh("GitHub did not answer in time; check the internet connection and try again".into()))
+            }
+            _ => Trouble::from(error),
+        })?;
+        let reply = match output {
+            Some(path) => keep_body(path)?,
+            None => {
+                let mut source = ran.stdout.as_slice();
+                Reply::read_head(&mut source).map(|head| Reply { body: source.to_vec(), ..head })
+            }
+        };
+        let Some(reply) = reply else { return Err(unreachable(&ran.stderr)) };
+        if !(200..300).contains(&reply.status) {
+            return Err(self.refused(&reply));
         }
-        let message = out.stderr.trim().to_owned();
-        if looks_logged_out(&message) {
-            return Err(Error::GhNotLoggedIn(message));
+        if !ran.success {
+            return Err(unreachable(&ran.stderr));
         }
-        Err(Error::Gh(format!("`gh {}` failed: {message}", args.first().copied().unwrap_or_default())))
+        Ok(reply)
     }
 
-    pub fn check(&self) -> Result<()> {
-        self.gh(&["--version"])?;
-        let status = self.raw(&["auth", "status"])?;
-        if !status.success {
-            return Err(Error::GhNotLoggedIn(status.stderr.trim().to_owned()));
+    fn refused(&self, reply: &Reply) -> Trouble {
+        let repo = &self.repo;
+        let mut next = Next::Stop;
+        let error = if let Some(pause) = reply.pause() {
+            next = Next::After(pause);
+            Error::Gh(format!("GitHub limits how many requests an account can make; try again in {}", in_words(pause)))
+        } else {
+            match reply.status {
+                401 => Error::GhNotLoggedIn(
+                    "GitHub did not accept the saved login, it may have expired; if GH_TOKEN or GITHUB_TOKEN is set, replace that token"
+                        .into(),
+                ),
+                403 if reply.header("x-github-sso").is_some() => Error::Gh(format!(
+                    "the organization of {repo} wants single sign-on for this login; run `gh auth refresh` and authorize the organization"
+                )),
+                403 if reply.says("archived") => {
+                    Error::Gh(format!("{repo} is archived and read-only; unarchive it in its GitHub settings or choose another repository"))
+                }
+                403 => Error::Gh(format!(
+                    "the GitHub account may not change {repo}; use an account that can write to it, or run `gh auth refresh --scopes repo`"
+                )),
+                404 => Error::Target(format!(
+                    "{repo} was not found on GitHub; it does not exist or the account in use cannot see or change it, check with `gh auth status`"
+                )),
+                413 => too_large(),
+                422 if reply.says("too_large") || reply.says("size") => too_large(),
+                500.. => {
+                    next = Next::Retry;
+                    Error::Gh(format!(
+                        "GitHub has a problem right now (HTTP {}); try again later, https://www.githubstatus.com shows its state",
+                        reply.status
+                    ))
+                }
+                status => Error::Gh(format!("GitHub refused the request for {repo} (HTTP {status}); check the repository on github.com")),
+            }
+        };
+        Trouble { error, next, status: reply.status }
+    }
+
+    fn get(&self, path: &str) -> Attempt<Value> {
+        self.send("GET", path, &[], None, 0)?.json()
+    }
+
+    fn delete(&self, path: &str, gone: &[u16]) -> Attempt<()> {
+        match self.send("DELETE", path, &[], None, 0) {
+            Err(trouble) if !gone.contains(&trouble.status) => Err(trouble),
+            _ => Ok(()),
+        }
+    }
+
+    pub fn login(&self) -> Result<String> {
+        self.keep_trying(|| {
+            let user = self.get("user")?;
+            user["login"].as_str().map(str::to_owned).ok_or_else(|| Trouble::retry("GitHub did not say which account is in use; try again"))
+        })
+    }
+
+    fn found_private(&self) -> Attempt<bool> {
+        let repo = match self.get(&format!("repos/{}", self.repo)) {
+            Ok(repo) => repo,
+            Err(trouble) if trouble.status == 404 => return Ok(false),
+            Err(trouble) => return Err(trouble),
+        };
+        let name = repo["full_name"].as_str().unwrap_or_default();
+        if !name.eq_ignore_ascii_case(&self.repo) {
+            return Err(Trouble::stop(Error::Target(format!(
+                "{} has moved on GitHub; add the repository again under its new name with `orbweave backup target add github --repo <owner/name>`",
+                self.repo
+            ))));
+        }
+        let visibility = repo["visibility"].as_str().unwrap_or(if repo["private"] == true { "private" } else { "public" });
+        if repo["private"] != true || visibility != "private" {
+            return Err(Trouble::stop(Error::Target(format!(
+                "refusing to use {} because it is {visibility}; make it private in its GitHub settings or choose another repository",
+                self.repo
+            ))));
+        }
+        Ok(true)
+    }
+
+    pub fn ensure_private(&self) -> Result<bool> {
+        self.keep_trying(|| self.found_private())
+    }
+
+    pub fn ensure_repo(&self) -> Result<bool> {
+        self.keep_trying(|| self.ready())
+    }
+
+    fn ready(&self) -> Attempt<bool> {
+        if self.found_private()? {
+            return Ok(false);
+        }
+        let user = self.get("user")?;
+        let (owner, name) = self.repo.split_once('/').unwrap_or_default();
+        let own = user["login"].as_str().is_some_and(|login| login.eq_ignore_ascii_case(owner));
+        let path = if own { "user/repos".to_owned() } else { format!("orgs/{owner}/repos") };
+        let (name, about) = (format!("name={name}"), format!("description={REPO_DESCRIPTION}"));
+        match self.send("POST", &path, &["-f", &name, "-f", &about, "-F", "private=true", "-F", "auto_init=true"], None, 0) {
+            Err(trouble) if trouble.status == 422 => {
+                if self.found_private()? {
+                    return Ok(false);
+                }
+                Err(trouble)
+            }
+            Err(trouble) => Err(trouble),
+            Ok(_) if self.found_private()? => Ok(true),
+            Ok(_) => Err(Trouble::retry("GitHub has not finished making the repository; try again")),
+        }
+    }
+
+    fn releases(&self) -> Attempt<Vec<Release>> {
+        let mut releases = Vec::new();
+        for page in 1..=MAX_PAGES {
+            let value = self.get(&format!("repos/{}/releases?per_page={PAGE}&page={page}", self.repo))?;
+            let Some(listed) = value.as_array() else {
+                return Err(Trouble::retry("GitHub sent a list of backups that could not be read; try again"));
+            };
+            releases.extend(listed.iter().filter_map(Release::from));
+            if listed.len() < PAGE {
+                break;
+            }
+        }
+        Ok(releases)
+    }
+
+    fn create_release(&self, tag: &str, title: &str, notes: &str, more: &[&str]) -> Attempt<Release> {
+        let path = format!("repos/{}/releases", self.repo);
+        let (tag, title, notes) = (format!("tag_name={tag}"), format!("name={title}"), format!("body={notes}"));
+        let args = [&["-f", tag.as_str(), "-f", title.as_str(), "-f", notes.as_str()], more].concat();
+        let made = match self.send("POST", &path, &args, None, 0) {
+            Err(trouble) if trouble.status == 422 && self.start_empty_repo()? => self.send("POST", &path, &args, None, 0)?,
+            made => made?,
+        };
+        Release::from(&made.json()?).ok_or_else(|| Trouble::retry("GitHub sent a release that could not be read; try again"))
+    }
+
+    fn start_empty_repo(&self) -> Attempt<bool> {
+        match self.get(&format!("repos/{}/commits?per_page=1", self.repo)) {
+            Ok(_) => return Ok(false),
+            Err(trouble) if trouble.status != 409 => return Err(trouble),
+            Err(_) => {}
+        }
+        let content = format!("content={FIRST_FILE_BASE64}");
+        let path = format!("repos/{}/contents/{FIRST_FILE}", self.repo);
+        match self.send("PUT", &path, &["-f", "message=Start", "-f", &content], None, 0) {
+            Err(trouble) if !matches!(trouble.status, 409 | 422) => Err(trouble),
+            _ => Ok(true),
+        }
+    }
+
+    fn send_file(&self, release: &Release, name: &str, file: &Path, size: u64) -> Attempt<Asset> {
+        if !release.upload_url.starts_with(UPLOADS) {
+            return Err(Trouble::stop(Error::Gh("GitHub named an unknown address for uploads; update orbweave and try again".into())));
+        }
+        let path = format!("{}?name={name}", release.upload_url);
+        let file = file.to_string_lossy();
+        let sent = self.send("POST", &path, &["-H", "Content-Type: application/octet-stream", "--input", &file], None, size)?;
+        Asset::from(&sent.json()?)
+            .filter(|asset| asset.uploaded && asset.size == size)
+            .ok_or_else(|| Trouble::retry("the upload to GitHub was not complete; try again"))
+    }
+
+    fn fetch(&self, asset: &Asset, to: &Path) -> Attempt<String> {
+        let path = format!("repos/{}/releases/assets/{}", self.repo, asset.id);
+        let fetched = self.send("GET", &path, &["-H", "Accept: application/octet-stream"], Some(to), asset.size).and_then(|_| {
+            if std::fs::metadata(to)?.len() != asset.size {
+                return Err(Trouble::retry("the download from GitHub was not complete; try again"));
+            }
+            let sha256 = orbweave_sys::hash::hex(&orbweave_sys::hash::sha256_file(to)?);
+            if asset.digest.as_ref().is_some_and(|digest| *digest != sha256) {
+                return Err(Trouble::retry("the download from GitHub was damaged on the way; try again"));
+            }
+            Ok(sha256)
+        });
+        if fetched.is_err() {
+            let _ = std::fs::remove_file(to);
+        }
+        fetched
+    }
+
+    fn drop_release(&self, release: &Release) -> Attempt<()> {
+        self.delete(&format!("repos/{}/releases/{}", self.repo, release.id), &[404])?;
+        self.delete(&format!("repos/{}/git/refs/tags/{}", self.repo, release.tag), &[404, 409, 422])
+    }
+
+    fn upload_once(&self, name: &str, bundle: &Path, size: u64, sha256: &str) -> Attempt<()> {
+        self.ready()?;
+        let tag = tag_of(name);
+        for release in self.releases()?.into_iter().filter(|release| release.tag == tag) {
+            if release.bundle().is_some_and(|(_, _, known)| known == sha256) {
+                return Ok(());
+            }
+            if release.device() != self.device || notes_sha256(&release.notes).is_some() {
+                return Err(Trouble::stop(Error::Target("another machine made a backup at the same moment; back up again".into())));
+            }
+            self.delete(&format!("repos/{}/releases/{}", self.repo, release.id), &[404])?;
+        }
+        let release = self.create_release(tag, tag, &unfinished_notes(&self.device), &["-F", "draft=true"])?;
+        self.send_file(&release, name, bundle, size)?;
+        let notes = format!("body={}", release_notes(name, &self.device, size, sha256));
+        self.send("PATCH", &format!("repos/{}/releases/{}", self.repo, release.id), &["-f", &notes, "-F", "draft=false"], None, 0)?;
+        Ok(())
+    }
+
+    fn write_shared_once(&self, device: &str, file: &Path, size: u64) -> Attempt<()> {
+        self.ready()?;
+        let releases: Vec<Release> = self.releases()?.into_iter().filter(|release| release.tag == SYNC_DIR).collect();
+        let release = match releases.iter().min_by_key(|release| (release.draft, release.id)) {
+            Some(release) => release.clone(),
+            None => self
+                .create_release(SYNC_DIR, "Settings sync", SYNC_NOTES, &["-F", "draft=false", "-f", "make_latest=false"])
+                .map_err(|trouble| if trouble.status == 422 { Trouble { next: Next::Retry, ..trouble } } else { trouble })?,
+        };
+        let sent = self.send_file(&release, &format!("{device}.{:016x}.json", orbweave_sys::random_u64()), file, size)?;
+        for old in
+            releases.iter().flat_map(|release| &release.assets).filter(|asset| asset.id < sent.id && asset.shared_by() == Some(device))
+        {
+            let _ = self.delete(&format!("repos/{}/releases/assets/{}", self.repo, old.id), &[404]);
         }
         Ok(())
     }
 
-    pub fn login(&self) -> Result<String> {
-        let login = self.gh(&["api", "user", "--jq", ".login"])?.trim().to_owned();
-        if login.is_empty() {
-            return Err(Error::Gh("gh api user returned no login".into()));
+    fn read_shared_once(&self, into_dir: &Path) -> Attempt<SharedFiles> {
+        if !self.found_private()? {
+            return Ok(Vec::new());
         }
-        Ok(login)
-    }
-
-    pub fn ensure_private(&self) -> Result<()> {
-        let view = self.raw(&["repo", "view", &self.repo, "--json", "visibility", "--jq", ".visibility"])?;
-        if !view.success {
-            let lower = view.stderr.to_ascii_lowercase();
-            if looks_logged_out(&lower) {
-                return Err(Error::GhNotLoggedIn(view.stderr.trim().to_owned()));
+        let releases = self.releases()?;
+        let mut newest: BTreeMap<&str, &Asset> = BTreeMap::new();
+        for asset in releases.iter().filter(|release| release.tag == SYNC_DIR).flat_map(|release| &release.assets) {
+            let Some(device) = asset.shared_by().filter(|_| asset.uploaded) else { continue };
+            if newest.get(device).is_none_or(|known| known.id < asset.id) {
+                newest.insert(device, asset);
             }
-            if lower.contains("could not resolve") || lower.contains("not found") {
-                return Ok(());
-            }
-            return Err(Error::Gh(format!("could not look up {}: {}", self.repo, view.stderr.trim())));
         }
-        match view.stdout.trim().to_ascii_lowercase().as_str() {
-            "private" => Ok(()),
-            other => Err(Error::Target(format!(
-                "refusing to upload: repository {} is {}",
-                self.repo,
-                if other.is_empty() { "not private" } else { other }
-            ))),
+        std::fs::create_dir_all(into_dir)?;
+        let mut files = Vec::new();
+        for (device, asset) in newest.into_iter().take(MAX_SHARED_DEVICES) {
+            let path = into_dir.join(super::shared_name(device));
+            let fetched = if asset.size > crate::sync::MAX_SHARED_FILE {
+                Err(crate::sync::too_large())
+            } else {
+                self.fetch(asset, &path)
+                    .map_err(|trouble| if trouble.status == 404 { Trouble { next: Next::Retry, ..trouble } } else { trouble })?;
+                Ok(path)
+            };
+            files.push((device.to_owned(), fetched));
         }
+        Ok(files)
     }
+}
 
-    pub fn ensure_repo(&self) -> Result<bool> {
-        let view = self.raw(&["repo", "view", &self.repo, "--json", "name"])?;
-        if view.success {
-            return Ok(false);
-        }
-        let lower = view.stderr.to_ascii_lowercase();
-        if looks_logged_out(&lower) {
-            return Err(Error::GhNotLoggedIn(view.stderr.trim().to_owned()));
-        }
-        if !(lower.contains("could not resolve") || lower.contains("not found")) {
-            return Err(Error::Gh(format!("could not look up {}: {}", self.repo, view.stderr.trim())));
-        }
-        self.gh(&["repo", "create", &self.repo, "--private", "--add-readme", "--description", REPO_DESCRIPTION])?;
-        Ok(true)
+fn too_large() -> Error {
+    Error::Target("GitHub takes files under 2 GB and this backup is larger; choose a folder or a cloud drive for it".into())
+}
+
+fn keep_body(path: &Path) -> io::Result<Option<Reply>> {
+    let mut source = BufReader::new(File::open(path)?);
+    let Some(mut reply) = Reply::read_head(&mut source) else { return Ok(None) };
+    if !(200..300).contains(&reply.status) {
+        source.take(1 << 20).read_to_end(&mut reply.body)?;
+        return Ok(Some(reply));
     }
+    let start = source.stream_position()?;
+    let mut file = File::options().read(true).write(true).open(path)?;
+    let mut chunk = vec![0; 256 * 1024];
+    let mut kept = 0;
+    loop {
+        file.seek(SeekFrom::Start(start + kept))?;
+        let count = file.read(&mut chunk)?;
+        if count == 0 {
+            break;
+        }
+        file.seek(SeekFrom::Start(kept))?;
+        file.write_all(&chunk[..count])?;
+        kept += count as u64;
+    }
+    file.set_len(kept)?;
+    Ok(Some(reply))
 }
 
 impl<R: Runner> Destination for GitHub<R> {
@@ -196,179 +718,93 @@ impl<R: Runner> Destination for GitHub<R> {
     fn upload(&self, bundle: &Path) -> Result<String> {
         let name = bundle.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         check_bundle_name(&name)?;
-        if !self.ensure_repo()? {
-            self.ensure_private()?;
-        }
         let size = std::fs::metadata(bundle)?.len();
+        if size >= FILE_LIMIT {
+            return Err(too_large());
+        }
         let sha256 = orbweave_sys::hash::hex(&orbweave_sys::hash::sha256_file(bundle)?);
-        let notes = release_notes(&name, size, &sha256);
-        let tag = tag_of(&name);
-        let path = bundle.to_string_lossy();
-        self.gh(&["release", "create", tag, &path, "--repo", &self.repo, "--title", tag, "--notes", &notes])?;
+        self.keep_trying(|| self.upload_once(&name, bundle, size, &sha256))?;
         Ok(name)
     }
 
     fn list(&self) -> Result<Vec<RemoteBundle>> {
-        let json = self.gh(&["release", "list", "--repo", &self.repo, "--limit", "1000", "--json", "tagName"])?;
-        let releases: Vec<serde_json::Value> =
-            serde_json::from_str(json.trim()).map_err(|e| Error::Gh(format!("unexpected release list output: {e}")))?;
-        let mut bundles: Vec<RemoteBundle> = releases
-            .iter()
-            .filter_map(|r| r.get("tagName")?.as_str())
-            .filter_map(|tag| {
-                let name = format!("{tag}.{EXTENSION}");
-                check_bundle_name(&name).ok().map(|created_ms| RemoteBundle { name, created_ms, size: None })
-            })
-            .collect();
+        Ok(self.list_all()?.into_iter().filter(|(device, _)| *device == self.device).map(|(_, bundle)| bundle).collect())
+    }
+
+    fn list_all(&self) -> Result<Vec<(String, RemoteBundle)>> {
+        let releases = self.keep_trying(|| self.releases())?;
+        let mut bundles: Vec<RemoteBundle> = releases.iter().filter_map(|release| Some(release.bundle()?.0)).collect();
         sort_newest_first(&mut bundles);
-        Ok(bundles)
+        let device = |name: &str| releases.iter().find(|release| release.tag == tag_of(name)).map(Release::device).unwrap_or("unknown");
+        Ok(bundles.into_iter().map(|bundle| (device(&bundle.name).to_owned(), bundle)).collect())
     }
 
     fn download(&self, name: &str, into_dir: &Path) -> Result<PathBuf> {
         check_bundle_name(name)?;
-        let tag = tag_of(name);
-        let view = self.gh(&["release", "view", tag, "--repo", &self.repo, "--json", "body"])?;
-        let body = serde_json::from_str::<serde_json::Value>(view.trim())
-            .ok()
-            .and_then(|value| value.get("body").and_then(serde_json::Value::as_str).map(str::to_owned))
-            .ok_or_else(|| Error::Gh(format!("unexpected release view output for {tag}")))?;
-        let expected = notes_sha256(&body).ok_or_else(|| Error::Gh(format!("release {tag} has no SHA-256 in its notes")))?;
         std::fs::create_dir_all(into_dir)?;
-        let dir = into_dir.to_string_lossy();
-        self.gh(&["release", "download", tag, "--repo", &self.repo, "--dir", &dir, "--pattern", name, "--clobber"])?;
         let path = into_dir.join(name);
-        if !path.is_file() {
-            return Err(Error::Gh(format!("release {tag} has no asset named {name}")));
-        }
-        let actual = orbweave_sys::hash::hex(&orbweave_sys::hash::sha256_file(&path)?);
-        if actual != expected {
-            let _ = std::fs::remove_file(&path);
-            return Err(Error::Gh(format!("{name} does not match the SHA-256 in its release notes")));
-        }
+        self.keep_trying(|| {
+            let releases = self.releases()?;
+            let (_, asset, sha256) = releases
+                .iter()
+                .filter(|release| release.tag == tag_of(name))
+                .find_map(Release::bundle)
+                .ok_or_else(|| Trouble::stop(Error::Target(format!("{name} was not found in {}", self.describe()))))?;
+            if self.fetch(asset, &path)? != sha256 {
+                let _ = std::fs::remove_file(&path);
+                return Err(Trouble::stop(Error::Gh(format!(
+                    "{name} does not match the SHA-256 in its release notes, so it was changed or damaged; restore another backup"
+                ))));
+            }
+            Ok(())
+        })?;
         Ok(path)
     }
 
     fn remove(&self, name: &str) -> Result<()> {
         check_bundle_name(name)?;
-        self.gh(&["release", "delete", tag_of(name), "--repo", &self.repo, "--yes", "--cleanup-tag"])?;
-        Ok(())
+        self.keep_trying(|| {
+            for release in self.releases()?.iter().filter(|release| release.tag == tag_of(name)) {
+                self.drop_release(release)?;
+            }
+            Ok(())
+        })
+    }
+
+    fn prune(&self, keep: usize) -> Result<Vec<String>> {
+        let releases = self.keep_trying(|| self.releases())?;
+        let own: Vec<&Release> = releases.iter().filter(|release| release.device() == self.device).collect();
+        let names: Vec<String> = own.iter().filter_map(|release| Some(release.bundle()?.0.name)).collect();
+        let expired = select_expired(&names, keep);
+        let old = orbweave_sys::now_ms() - DAY_MS;
+        for release in own {
+            let unwanted = match release.bundle() {
+                Some((bundle, _, _)) => expired.contains(&bundle.name),
+                None => release.started_ms().is_some_and(|started| started < old),
+            };
+            if unwanted {
+                self.keep_trying(|| self.drop_release(release))?;
+            }
+        }
+        Ok(expired)
     }
 
     fn write_shared(&self, device: &str, file: &Path) -> Result<()> {
         if file.file_name().and_then(|name| name.to_str()).and_then(shared_device) != Some(device) {
             return Err(Error::Target("a shared file is named after its machine".into()));
         }
-        if !self.ensure_repo()? {
-            self.ensure_private()?;
-        }
-        let path = file.to_string_lossy();
-        let sent = self.raw(&["release", "upload", SYNC_DIR, &path, "--repo", &self.repo, "--clobber"])?;
-        if sent.success {
-            return Ok(());
-        }
-        if !looks_missing(&sent.stderr) {
-            return Err(Error::Gh(format!("could not upload the shared settings: {}", sent.stderr.trim())));
-        }
-        self.gh(&[
-            "release",
-            "create",
-            SYNC_DIR,
-            &path,
-            "--repo",
-            &self.repo,
-            "--title",
-            "Settings sync",
-            "--notes",
-            SYNC_NOTES,
-            "--latest=false",
-        ])?;
-        Ok(())
+        let size = std::fs::metadata(file)?.len();
+        self.keep_trying(|| self.write_shared_once(device, file, size))
     }
 
     fn read_shared(&self, into_dir: &Path) -> Result<SharedFiles> {
-        let view = self.raw(&["release", "view", SYNC_DIR, "--repo", &self.repo, "--json", "assets"])?;
-        if !view.success && looks_missing(&view.stderr) {
-            return Ok(Vec::new());
-        }
-        if !view.success {
-            return Err(Error::Gh(format!("could not read the shared settings: {}", view.stderr.trim())));
-        }
-        let release: serde_json::Value =
-            serde_json::from_str(view.stdout.trim()).map_err(|e| Error::Gh(format!("unexpected release view output: {e}")))?;
-        std::fs::create_dir_all(into_dir)?;
-        let dir = into_dir.to_string_lossy();
-        let assets = release["assets"].as_array().into_iter().flatten();
-        Ok(assets
-            .filter_map(|asset| asset["name"].as_str().filter(|name| shared_device(name).is_some()).map(|name| (name, asset)))
-            .take(MAX_SHARED_DEVICES)
-            .map(|(name, asset)| {
-                let fetched = if asset["size"].as_u64().is_none_or(|size| size > crate::sync::MAX_SHARED_FILE) {
-                    Err(crate::sync::too_large())
-                } else {
-                    self.gh(&["release", "download", SYNC_DIR, "--repo", &self.repo, "--dir", &dir, "--pattern", name, "--clobber"])
-                        .map(|_| into_dir.join(name))
-                };
-                (shared_device(name).unwrap_or_default().to_owned(), fetched)
-            })
-            .collect())
+        self.keep_trying(|| self.read_shared_once(into_dir))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::retention::bundle_file_name;
-    use std::cell::RefCell;
-
-    #[derive(Default)]
-    struct Fake {
-        calls: RefCell<Vec<Vec<String>>>,
-        replies: RefCell<Vec<(Vec<&'static str>, io::Result<CommandOutput>)>>,
-    }
-
-    impl Fake {
-        fn reply(self, prefix: &[&'static str], success: bool, stdout: &str, stderr: &str) -> Self {
-            self.replies.borrow_mut().push((prefix.to_vec(), Ok(CommandOutput { success, stdout: stdout.into(), stderr: stderr.into() })));
-            self
-        }
-
-        fn missing(self) -> Self {
-            self.replies.borrow_mut().push((vec![], Err(io::Error::new(io::ErrorKind::NotFound, "no gh"))));
-            self
-        }
-    }
-
-    impl Runner for &Fake {
-        fn run(&self, program: &str, args: &[String]) -> io::Result<CommandOutput> {
-            assert_eq!(program, GH);
-            self.calls.borrow_mut().push(args.to_vec());
-            let mut replies = self.replies.borrow_mut();
-            let at = replies.iter().position(|(prefix, _)| prefix.iter().zip(args).all(|(p, a)| p == a) && prefix.len() <= args.len());
-            match at {
-                Some(i) => replies.remove(i).1,
-                None => Ok(CommandOutput { success: true, stdout: String::new(), stderr: String::new() }),
-            }
-        }
-    }
-
-    #[test]
-    fn private_repos_are_required() {
-        let fake = Fake::default().reply(&["repo", "view"], true, "PUBLIC\n", "");
-        let err = GitHub::new("me/b", &fake).unwrap().ensure_private().unwrap_err();
-        assert!(err.to_string().contains("refusing to upload"), "{err}");
-        let fake = Fake::default().reply(&["repo", "view"], true, "PRIVATE\n", "");
-        assert!(GitHub::new("me/b", &fake).unwrap().ensure_private().is_ok());
-        let fake = Fake::default().reply(&["repo", "view"], false, "", "GraphQL: Could not resolve to a Repository");
-        assert!(GitHub::new("me/b", &fake).unwrap().ensure_private().is_ok());
-    }
-
-    #[test]
-    fn the_login_names_the_default_repository() {
-        let fake = Fake::default().reply(&["api", "user"], true, "ada\n", "");
-        let login = GitHub::new("x/y", &fake).unwrap().login().unwrap();
-        assert_eq!(default_repo(&login), "ada/orbweave-backup");
-        assert!(validate_repo(&default_repo(&login)).is_ok());
-    }
 
     #[test]
     fn programs_are_found_in_the_given_folders() {
@@ -382,138 +818,34 @@ mod tests {
     }
 
     #[test]
-    fn missing_gh_and_logged_out_are_reported() {
-        let fake = Fake::default().missing();
-        assert!(matches!(GitHub::new("me/b", &fake).unwrap().check(), Err(Error::GhMissing)));
-        let fake = Fake::default().reply(&["auth", "status"], false, "", "You are not logged into any GitHub hosts. Run gh auth login");
-        assert!(matches!(GitHub::new("me/b", &fake).unwrap().check(), Err(Error::GhNotLoggedIn(_))));
-        assert!(GitHub::new("not a repo", &fake).is_err());
-    }
-
-    #[test]
-    fn upload_creates_private_repo_when_missing() {
-        let fake = Fake::default().reply(&["repo", "view"], false, "", "GraphQL: Could not resolve to a Repository with the name 'me/b'.");
-        let gh = GitHub::new("me/b", &fake).unwrap();
-        let name = bundle_file_name(1_798_118_130_042);
-        let dir = std::env::temp_dir().join(format!("ow-gh-up-{}", orbweave_sys::random_u64()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join(&name);
-        std::fs::write(&path, b"sealed bytes").unwrap();
-        assert_eq!(gh.upload(&path).unwrap(), name);
-        std::fs::remove_dir_all(&dir).unwrap();
-        let calls = fake.calls.borrow();
-        assert_eq!(calls[1], ["repo", "create", "me/b", "--private", "--add-readme", "--description", REPO_DESCRIPTION]);
-        let tag = "orbweave-20261224T131530.042Z";
-        assert_eq!(calls[2][..3], ["release", "create", tag]);
-        assert_eq!(calls[2][3], path.to_string_lossy());
-        assert!(calls[2].windows(2).any(|w| w == ["--repo", "me/b"]));
-        let notes = calls[2].windows(2).find(|w| w[0] == "--notes").map(|w| w[1].clone()).expect("notes");
-        let sha = orbweave_sys::hash::hex(&orbweave_sys::hash::sha256(b"sealed bytes"));
-        assert_eq!(notes, format!("time: 20261224T131530.042Z\nkind: orbweave backup bundle\nsize: 12 bytes\nsha256: {sha}\n"));
-        assert_eq!(notes_sha256(&notes), Some(sha));
-    }
-
-    #[test]
-    fn notes_without_a_valid_sha_are_rejected() {
-        assert_eq!(notes_sha256("orbweave backup bundle"), None);
-        assert_eq!(notes_sha256("sha256: abc"), None);
-        let sha = "AB".repeat(32);
-        assert_eq!(notes_sha256(&format!("size: 1 bytes\r\n  sha256: {sha}  \r\n")), Some(sha.to_ascii_lowercase()));
-    }
-
-    #[test]
-    fn existing_repo_is_not_recreated() {
-        let fake = Fake::default().reply(&["repo", "view"], true, "{\"name\":\"b\"}", "");
-        let gh = GitHub::new("me/b", &fake).unwrap();
-        assert!(!gh.ensure_repo().unwrap());
-        assert_eq!(fake.calls.borrow().len(), 1);
-    }
-
-    #[test]
-    fn list_prune_and_remove() {
-        let tags: Vec<String> = (1..=4).map(|d| tag_of(&bundle_file_name(d * 3_600_000)).to_owned()).collect();
-        let json = serde_json::to_string(
-            &tags.iter().map(|t| serde_json::json!({ "tagName": t })).chain([serde_json::json!({ "tagName": "v1.0" })]).collect::<Vec<_>>(),
-        )
-        .unwrap();
-        let fake = Fake::default().reply(&["release", "list"], true, &json, "");
-        let gh = GitHub::new("me/b", &fake).unwrap();
-        let removed = gh.prune(2).unwrap();
-        assert_eq!(removed, vec![format!("{}.owbk", tags[1]), format!("{}.owbk", tags[0])]);
-        let calls = fake.calls.borrow();
-        assert_eq!(calls[1], ["release", "delete", tags[1].as_str(), "--repo", "me/b", "--yes", "--cleanup-tag"]);
-        assert_eq!(calls.len(), 3);
-    }
-
-    fn viewed(sha: &str) -> String {
-        serde_json::json!({ "body": release_notes("x", 1, sha) }).to_string()
-    }
-
-    #[test]
-    fn download_checks_the_asset_arrived_and_matches_its_sha() {
-        let name = bundle_file_name(86_400_000);
-        let good = orbweave_sys::hash::hex(&orbweave_sys::hash::sha256(b"x"));
-        let dir = std::env::temp_dir().join(format!("ow-gh-{}", orbweave_sys::random_u64()));
-        let fake = Fake::default().reply(&["release", "view"], true, &viewed(&good), "");
-        let gh = GitHub::new("me/b", &fake).unwrap();
-        assert!(matches!(gh.download(&name, &dir), Err(Error::Gh(_))));
-
-        std::fs::write(dir.join(&name), b"x").unwrap();
-        let fake = Fake::default().reply(&["release", "view"], true, &viewed(&good), "");
-        let gh = GitHub::new("me/b", &fake).unwrap();
-        assert_eq!(gh.download(&name, &dir).unwrap(), dir.join(&name));
-        assert_eq!(fake.calls.borrow()[0][..2], ["release", "view"]);
-        assert!(fake.calls.borrow()[1].windows(2).any(|w| w == ["--pattern", name.as_str()]));
-
-        let fake = Fake::default().reply(&["release", "view"], true, &viewed(&"0".repeat(64)), "");
-        let gh = GitHub::new("me/b", &fake).unwrap();
-        let err = gh.download(&name, &dir).unwrap_err();
-        assert!(err.to_string().contains("SHA-256"), "{err}");
-        assert!(!dir.join(&name).exists(), "a mismatched download is removed");
-
-        std::fs::write(dir.join(&name), b"x").unwrap();
-        let fake = Fake::default().reply(&["release", "view"], true, r#"{"body":"orbweave backup bundle"}"#, "");
-        let gh = GitHub::new("me/b", &fake).unwrap();
-        assert!(gh.download(&name, &dir).unwrap_err().to_string().contains("no SHA-256"));
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn shared_settings_live_in_one_release() {
-        let dir = std::env::temp_dir().join(format!("ow-gh-sync-{}", orbweave_sys::random_u64()));
-        let own = dir.join("laptop-0001.json");
-        let fake = Fake::default().reply(&["repo", "view"], true, "{}", "").reply(&["repo", "view"], true, "PRIVATE\n", "").reply(
-            &["release", "upload"],
-            false,
-            "",
-            "release not found",
+    fn notes_carry_the_machine_and_a_valid_sha() {
+        let sha = "ab".repeat(32);
+        let notes = release_notes("orbweave-20261224T131530.042Z.owbk", "laptop-0001", 12, &sha);
+        assert_eq!(
+            notes,
+            format!("time: 20261224T131530.042Z\nkind: orbweave backup bundle\ndevice: laptop-0001\nsize: 12 bytes\nsha256: {sha}\n")
         );
-        GitHub::new("me/b", &fake).unwrap().write_shared("laptop-0001", &own).unwrap();
-        assert_eq!(fake.calls.borrow().last().unwrap()[..3], ["release", "create", "sync"]);
-        let fake = Fake::default().reply(&["repo", "view"], true, "{}", "").reply(&["repo", "view"], true, "PUBLIC\n", "");
-        assert!(GitHub::new("me/b", &fake).unwrap().write_shared("laptop-0001", &own).is_err());
-        assert!(fake.calls.borrow().iter().all(|call| call[0] != "release"));
-        assert!(GitHub::new("me/b", &fake).unwrap().write_shared("desktop-0001", &own).is_err());
-
-        let fake = Fake::default().reply(&["release", "view"], false, "", "release not found");
-        assert!(GitHub::new("me/b", &fake).unwrap().read_shared(&dir).unwrap().is_empty());
-        let fake = Fake::default().reply(&["release", "view"], false, "", "HTTP 500");
-        assert!(GitHub::new("me/b", &fake).unwrap().read_shared(&dir).is_err());
-        let assets =
-            r#"{"assets":[{"name":"laptop-0001.json","size":10},{"name":"../x.json","size":1},{"name":"huge-0001.json","size":99999999}]}"#;
-        let fake = Fake::default().reply(&["release", "view"], true, assets, "");
-        let found = GitHub::new("me/b", &fake).unwrap().read_shared(&dir).unwrap();
-        assert_eq!(found.len(), 2);
-        assert_eq!(found[0].1.as_ref().unwrap(), &own);
-        assert!(found[1].1.is_err());
-        assert_eq!(fake.calls.borrow().len(), 2);
-        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(notes_sha256(&notes), Some(sha.clone()));
+        assert_eq!(notes_sha256(&format!("size: 1 bytes\r\n  sha256: {}  \r\n", sha.to_uppercase())), Some(sha));
+        assert_eq!(notes_sha256(&unfinished_notes("laptop-0001")), None);
+        assert_eq!(notes_sha256("sha256: abc"), None);
     }
 
     #[test]
-    fn command_failures_carry_stderr() {
-        let fake = Fake::default().reply(&["release", "list"], false, "", "HTTP 500: boom");
-        let err = GitHub::new("me/b", &fake).unwrap().list().unwrap_err();
-        assert!(err.to_string().contains("HTTP 500"));
+    fn names_are_checked() {
+        assert!(validate_repo(&default_repo("ada")).is_ok());
+        for bad in ["not a repo", "ada", "ada/..", "-x/y", "a/b/c", "ada/x?y"] {
+            assert!(validate_repo(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn answers_that_break_off_in_the_headers_are_not_answers() {
+        for text in ["", "HTTP/2.0 200 OK\nA: b\r\n", "<html>", "HTTP/2.0\n\r\n"] {
+            assert!(Reply::read_head(&mut text.as_bytes()).is_none(), "{text:?}");
+        }
+        let mut source = "HTTP/2.0 403 Forbidden\nRetry-After: 7\r\n\r\nbody".as_bytes();
+        let reply = Reply::read_head(&mut source).unwrap();
+        assert_eq!((reply.status, reply.pause(), source), (403, Some(Duration::from_secs(7)), b"body".as_slice()));
     }
 }
