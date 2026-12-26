@@ -57,6 +57,7 @@ options:
   --settle S          seconds to wait after pages load (default 15 idle, 10 memory)
   --window S          memory sampling window in seconds (default 10)
   --tabs LIST         tab counts, such as 1,10,30 (memory) or 20 (sleep)
+  --own-sites         open every tab from its own site, N.localhost (memory, sleep)
   --sleep-after S     bench tab sleep timer in seconds (sleep, default 30)
   --browsers LIST     orbweave,chromium,chrome,firefox,brave,epiphany,orbweave-open (default: all)
   --browser-path B=P  use the browser B at the path P
@@ -77,6 +78,7 @@ pub struct Options {
     pub window_s: u64,
     pub tabs: Option<Vec<usize>>,
     pub sleep_after_s: u64,
+    pub own_sites: bool,
     pub browsers: Option<Vec<Browser>>,
     pub browser_paths: Vec<(Browser, PathBuf)>,
     pub app: Option<PathBuf>,
@@ -100,6 +102,7 @@ pub fn parse(args: &[String]) -> Result<Options, String> {
         window_s: 10,
         tabs: None,
         sleep_after_s: 30,
+        own_sites: false,
         browsers: None,
         browser_paths: Vec::new(),
         app: None,
@@ -148,6 +151,7 @@ pub fn parse(args: &[String]) -> Result<Options, String> {
             }
             "--out" => options.out = Some(PathBuf::from(value("--out")?)),
             "--seed" => options.seed = Some(number(value("--seed")?, "--seed")?),
+            "--own-sites" => options.own_sites = true,
             "--strict" => options.strict = true,
             "--html" => options.html = true,
             other if other.starts_with("--") => return Err(format!("unknown option {other}")),
@@ -220,7 +224,12 @@ impl Ctx {
         if tabs <= 1 {
             return vec![self.server.url(BLANK, tag, 0)];
         }
-        (0..tabs).map(|i| self.server.url(self.page(i), tag, i)).collect()
+        (0..tabs).map(|i| self.tab_url(tag, i)).collect()
+    }
+
+    pub fn tab_url(&self, tag: &str, index: usize) -> String {
+        let host = if self.options.own_sites { format!("{index}.localhost") } else { server::HOST.to_owned() };
+        self.server.url_at(&host, self.page(index), tag, index)
     }
 
     pub fn page(&self, index: usize) -> &'static str {
@@ -462,6 +471,8 @@ mod tests {
         assert_eq!(options.tabs, Some(vec![1, 10, 30]));
         assert_eq!(options.browsers, Some(vec![Browser::Orbweave, Browser::Chrome]));
         assert!(options.strict);
+        assert!(!options.own_sites);
+        assert!(parse(&words("sleep --own-sites")).unwrap().own_sites);
         assert_eq!(options.duration_s, 5);
         assert!(parse(&words("memory --runs many")).is_err());
         assert!(parse(&words("memory --browsers safari")).is_err());

@@ -12,6 +12,7 @@ mod env;
 mod environment;
 mod events;
 mod input;
+mod memory_pressure;
 mod menu;
 mod page;
 mod page_auth;

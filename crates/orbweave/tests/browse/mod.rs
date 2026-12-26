@@ -83,6 +83,9 @@ impl Pages {
                 let kind = req.param("kind").unwrap_or_default().to_owned();
                 ex.respond(foreign(&kind))
             })
+            .get("/form", |_req: Request, ex: &mut Exchange<'_>| {
+                ex.respond(html("form", "<input id=\"text\" value=\"set\"><input type=\"hidden\" id=\"hidden\"><input type=\"checkbox\" id=\"box\" checked><textarea id=\"area\">kept</textarea><select id=\"first\"><option>a</option><option>b</option></select><select id=\"preset\"><option>a</option><option selected>b</option></select><div id=\"editor\" contenteditable></div><iframe id=\"frame\" srcdoc=\"<input id='inner'>\"></iframe>"))
+            })
             .get("/hop", |_req: Request, ex: &mut Exchange<'_>| {
                 ex.respond(html("hop", "<p>hop</p><script>if (performance.getEntriesByType('navigation')[0].type === 'navigate') { setTimeout(function () { location.href = '/page/landed'; }, 1500); }</script>"))
             })
@@ -237,6 +240,28 @@ impl Session {
             assert!(started.elapsed() < support::READY_WAIT, "the browser did not become ready");
             std::thread::sleep(Duration::from_millis(100));
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn page_processes(&self) -> usize {
+        let mut parents = std::collections::HashMap::new();
+        let mut pages = Vec::new();
+        for entry in std::fs::read_dir("/proc").expect("the process list").flatten() {
+            let Some(pid) = entry.file_name().to_str().and_then(|name| name.parse::<u32>().ok()) else { continue };
+            let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else { continue };
+            let Some((name, rest)) = stat.rsplit_once(')') else { continue };
+            let mut fields = rest.split_whitespace();
+            if fields.next() == Some("Z") {
+                continue;
+            }
+            parents.insert(pid, fields.next().and_then(|parent| parent.parse::<u32>().ok()).unwrap_or(0));
+            if name.ends_with("(WebKitWebProces") {
+                pages.push(pid);
+            }
+        }
+        let browser = self.child.as_ref().expect("the browser is running").id();
+        let ours = |pid: &u32| std::iter::successors(Some(*pid), |pid| parents.get(pid).copied()).any(|pid| pid == browser);
+        pages.iter().filter(|pid| ours(pid)).count()
     }
 
     pub fn data_file(&self, name: &str) -> PathBuf {

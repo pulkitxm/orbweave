@@ -1,5 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
+use std::ffi::c_int;
 
 use crate::types::Event;
 
@@ -8,6 +9,14 @@ use super::app::App;
 enum Work {
     Event(Event),
     Job(Box<dyn FnOnce(&mut App)>),
+}
+
+const MALLOC_MMAP_THRESHOLD: c_int = -3;
+const LARGE_ALLOCATION: c_int = 128 * 1024;
+
+unsafe extern "C" {
+    fn mallopt(parameter: c_int, value: c_int) -> c_int;
+    fn malloc_trim(keep: usize) -> c_int;
 }
 
 type Handler = Box<dyn FnMut(&mut App, Event)>;
@@ -23,7 +32,12 @@ thread_local! {
     static DRAINING: Cell<bool> = const { Cell::new(false) };
 }
 
+pub(crate) fn return_free_memory() {
+    unsafe { malloc_trim(0) };
+}
+
 pub(crate) fn install(app: App, handler: Handler) {
+    unsafe { mallopt(MALLOC_MMAP_THRESHOLD, LARGE_ALLOCATION) };
     RUNTIME.set(Some(Runtime { app, handler }));
 }
 

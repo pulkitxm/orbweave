@@ -97,6 +97,7 @@ pub fn on_start(browser: &mut Browser, app: &mut App) {
     let path = browser.persist.dir().join(orbweave_core::history::HISTORY_FILE);
     browser.browse.history = Some(orbweave_core::history::History::open(path));
     shortcuts::install_menus(browser, app);
+    app.watch_memory_pressure();
 }
 
 pub fn on_quit(browser: &mut Browser) {
@@ -145,6 +146,7 @@ pub fn on_event(browser: &mut Browser, app: &mut App, event: &Event) {
 
 pub fn on_platform(browser: &mut Browser, app: &mut App, event: BrowseEvent) {
     match event {
+        BrowseEvent::MemoryPressure(pressure) => lifecycle::relieve(browser, app, pressure),
         BrowseEvent::SaveRequested(request) => downloads::choose_destination(browser, app, request),
         BrowseEvent::SaveChosen { id, path } => downloads::chosen(browser, id, path),
     }

@@ -262,6 +262,7 @@ pub(crate) fn prepare(lists: Vec<(String, String)>, reply: Reply<()>) {
         if prepared {
             prune(ids);
         }
+        super::dispatch::idle(super::runtime::return_free_memory);
     });
 }
 
