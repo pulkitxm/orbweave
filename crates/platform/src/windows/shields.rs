@@ -6,11 +6,10 @@ use std::time::Duration;
 
 use serde_json::json;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BALANCED, COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_NONE, COREWEBVIEW2_WEB_RESOURCE_CONTEXT,
-    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT, COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS,
-    COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL, COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_SERVICE_WORKER,
-    COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_SHARED_WORKER, ICoreWebView2, ICoreWebView2_13, ICoreWebView2_22,
-    ICoreWebView2Environment, ICoreWebView2HttpRequestHeaders, ICoreWebView2Profile3, ICoreWebView2WebResourceRequestedEventArgs,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
+    COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS, COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL,
+    COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_SERVICE_WORKER, COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_SHARED_WORKER,
+    ICoreWebView2, ICoreWebView2_22, ICoreWebView2Environment, ICoreWebView2HttpRequestHeaders, ICoreWebView2WebResourceRequestedEventArgs,
     ICoreWebView2WebResourceRequestedEventArgs2,
 };
 use webview2_com::{NavigationStartingEventHandler, WebResourceRequestedEventHandler};
@@ -290,19 +289,12 @@ pub(crate) fn attach(setup: &Setup, webview: &ICoreWebView2, token: &mut i64) ->
 
 fn protect(webview: &ICoreWebView2) {
     let block = crate::protections().block_third_party_cookies;
-    let level = if block { COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BALANCED } else { COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_NONE };
-    let profile = webview
-        .cast::<ICoreWebView2_13>()
-        .and_then(|webview| unsafe { webview.Profile() })
-        .and_then(|profile| profile.cast::<ICoreWebView2Profile3>());
-    if let Ok(profile) = profile {
-        let _ = unsafe { profile.SetPreferredTrackingPreventionLevel(level) };
-    }
     let controls = json!({
         "enableThirdPartyCookieRestriction": block,
         "disableThirdPartyCookieMetadata": false,
         "disableThirdPartyCookieHeuristics": false,
     });
+    cdp::fire(webview, "Network.enable", &json!({ "maxTotalBufferSize": 0, "maxResourceBufferSize": 0 }));
     cdp::fire(webview, "Network.setCookieControls", &controls);
 }
 

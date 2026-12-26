@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 
 const SETTINGS: [&str; 4] = ["privacy.block_third_party_cookies", "privacy.safe_browsing", "privacy.trim_referrer", "general.spell_check"];
 
+const CROSS_SITE: &str = if cfg!(target_os = "windows") { "; SameSite=None; Secure" } else { "" };
+
 #[derive(Debug, Clone)]
 struct Visit {
     path: String,
@@ -29,9 +31,7 @@ fn page(headers: &[(&str, &str)], head: &str, body: &str) -> Response {
 const AUTOPLAY_SCRIPT: &str = include_str!("../src/commands/env/js/autoplay.js");
 const SHIELDED_SCRIPT: &str = include_str!("../src/commands/env/js/shielded.js");
 const WEBRTC_SCRIPT: &str = include_str!("../src/commands/env/js/webrtc.js");
-const MEDIA: &str = "for (const kind of ['audible', 'muted']) { const media = document.createElement('video'); media.src = '/tone.wav'; media.muted = kind === 'muted'; document.body.append(media); media.play().then(() => 'played', (error) => error.name).then((result) => { document.documentElement.dataset[kind] = result; }); }";
-#[cfg(target_os = "linux")]
-const PLAYERS: &str = "Array.from(document.querySelectorAll('video'), (media) => ['muted', 'paused', 'readyState', 'networkState', 'currentTime'].map((key) => key + ' ' + media[key]).concat(media.error ? media.error.message : 'no error').join(', ')).join('; ')";
+const MEDIA: &str = "for (const kind of ['audible', 'muted']) { const media = document.createElement('video'); media.src = '/tone.wav'; media.muted = kind === 'muted'; media.play().then(() => 'played', (error) => error.name).then((result) => { document.documentElement.dataset[kind] = result; }); }";
 const FAKE_CALLS: &str = "window.RTCPeerConnection = class RTCPeerConnection { constructor(given) { this.given = given; } setConfiguration(given) { this.given = given; } getConfiguration() { return this.given; } }";
 
 fn tone() -> Vec<u8> {
@@ -130,7 +130,7 @@ impl Recorder {
             .get("/plain", |_req: Request, ex: &mut Exchange<'_>| ex.respond(page(&[], "", "<p>plain</p>")))
             .get("/seen/{name}", move |req: Request, ex: &mut Exchange<'_>| {
                 let name = req.param("name").unwrap_or_default().to_owned();
-                let cookie = format!("{name}=synthetic; Path=/");
+                let cookie = format!("{name}=synthetic; Path=/{CROSS_SITE}");
                 let visit = Visit { path: name, referrer: req.header("referer").unwrap_or_default().to_owned() };
                 log.lock().unwrap_or_else(PoisonError::into_inner).push(visit);
                 ex.respond(page(&[("Set-Cookie", &cookie)], "", "<p>seen</p>"))
@@ -244,7 +244,7 @@ fn lax_pages_send_only_their_origin_to_other_sites() {
     assert_eq!(recorder.next("meta").referrer, origin, "an open tab trims again at its next load");
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn third_party_cookies_follow_the_setting_in_open_tabs() {
     let recorder = Recorder::start();
@@ -389,20 +389,11 @@ fn cookie_notices_are_blocked_only_while_their_switch_is_on() {
 
 #[cfg(target_os = "linux")]
 fn autoplayed(session: &Session, tab: &str, url: &str) -> Value {
-    const TRIES: usize = 3;
-    for _ in 0..TRIES {
-        visit(session, tab, url);
-        let started = std::time::Instant::now();
-        while started.elapsed() < std::time::Duration::from_secs(10) {
-            let found = eval(session, tab, "[document.documentElement.dataset.audible, document.documentElement.dataset.muted].join()");
-            if found.as_str().is_some_and(|text| !text.starts_with(',') && !text.ends_with(',')) {
-                return found;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(200));
-        }
-        eprintln!("a sound never started at {url}: {}", eval(session, tab, PLAYERS));
-    }
-    panic!("no sound was played or refused at {url} in {TRIES} loads");
+    visit(session, tab, url);
+    eventually("both sounds to be tried", || {
+        let found = eval(session, tab, "[document.documentElement.dataset.audible, document.documentElement.dataset.muted].join()");
+        found.as_str().is_some_and(|text| !text.starts_with(',') && !text.ends_with(',')).then_some(found)
+    })
 }
 
 #[cfg(target_os = "linux")]
