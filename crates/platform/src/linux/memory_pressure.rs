@@ -3,10 +3,10 @@ use std::io::Write;
 use std::os::fd::{AsRawFd, IntoRawFd};
 
 use super::ffi::{FALSE, Ptr, TRUE, connect};
-use super::ffi_env::{g_memory_monitor_dup_default, g_unix_fd_add_full};
+use super::ffi_env::{g_memory_monitor_dup_default, g_unix_fd_add_full, webkit_web_view_terminate_web_process};
 use super::runtime;
 use crate::slices::browse::{BrowseEvent, MemoryPressure};
-use crate::types::Event;
+use crate::types::{Event, WebViewId};
 
 const PRESSURE_FILE: &str = "/proc/pressure/memory";
 const SOME_TASKS_STALL: &[u8] = b"some 200000 2000000\0";
@@ -52,6 +52,12 @@ impl super::App {
         if watched.is_err() {
             let monitor = unsafe { g_memory_monitor_dup_default() };
             connect(monitor, c"low-memory-warning", on_warning as Ptr, std::ptr::null_mut());
+        }
+    }
+
+    pub fn end_page_process(&mut self, id: WebViewId) {
+        if let Some(view) = self.view(id) {
+            unsafe { webkit_web_view_terminate_web_process(view) };
         }
     }
 }

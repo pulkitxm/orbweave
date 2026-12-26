@@ -31,6 +31,9 @@ pub fn sleep_tab(browser: &mut Browser, app: &mut App, tab: &str) {
         let url = browser.tab_url(tab);
         browser.browse.lifecycle.sessions.insert(tab.to_owned(), (url, bytes));
     }
+    if let Some(webview) = browser.tabs.webview(tab) {
+        app.end_page_process(webview);
+    }
     browser.release_webview(app, tab);
 }
 

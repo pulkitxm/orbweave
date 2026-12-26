@@ -300,6 +300,21 @@ fn engines_boosts_and_shortcuts_round_trip() {
     assert_ne!(replies[2]["result"]["isError"], json!(true), "{}", replies[2]);
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn a_sleeping_tab_ends_its_page_process() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let sleepy = session.open(&pages.url("/page/sleepy"));
+    session.open(&pages.url("/page/cover"));
+    let awake = session.page_processes();
+    assert_eq!(session.ok("tab.sleep", json!({ "tab": sleepy }))["state"], json!("asleep"));
+    eventually("the page process to end", || (session.page_processes() + 1 == awake).then_some(()));
+    session.ok("tab.wake", json!({ "tab": sleepy }));
+    eventually("the woken tab to load", || url_of(&session, &sleepy).ends_with("/page/sleepy").then_some(()));
+    eventually("a new page process", || (session.page_processes() == awake).then_some(()));
+}
+
 #[test]
 fn a_page_holds_input_only_after_a_field_changed() {
     let pages = Pages::start();

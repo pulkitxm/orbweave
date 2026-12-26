@@ -2,7 +2,7 @@ use std::ffi::c_void;
 
 use super::runtime;
 use crate::slices::browse::{BrowseEvent, MemoryPressure};
-use crate::types::Event;
+use crate::types::{Event, WebViewId};
 
 #[repr(C)]
 struct DispatchObject {
@@ -46,6 +46,8 @@ impl super::App {
             dispatch_resume(source);
         }
     }
+
+    pub fn end_page_process(&mut self, _id: WebViewId) {}
 }
 
 #[cfg(test)]

@@ -66,5 +66,6 @@ api! {
     fn webkit_uri_response_get_mime_type(response: Ptr) -> *const c_char;
     fn g_unix_fd_add_full(priority: c_int, fd: c_int, condition: c_uint, function: UnixFdFunc, data: Ptr, notify: Ptr) -> c_uint;
     fn g_memory_monitor_dup_default() -> Ptr;
+    fn webkit_web_view_terminate_web_process(view: Ptr);
     fn soup_message_headers_foreach(headers: Ptr, function: HeaderFunc, data: Ptr);
 }

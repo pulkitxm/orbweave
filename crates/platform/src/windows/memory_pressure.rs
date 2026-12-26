@@ -7,7 +7,7 @@ use windows::Win32::System::Threading::{INFINITE, WaitForSingleObject};
 use super::dispatch::Proxy;
 use super::runtime;
 use crate::slices::browse::{BrowseEvent, MemoryPressure};
-use crate::types::Event;
+use crate::types::{Event, WebViewId};
 
 const REPEAT: Duration = Duration::from_secs(2);
 
@@ -26,4 +26,6 @@ impl super::App {
         let proxy = self.proxy();
         let _ = std::thread::Builder::new().name("memory-pressure".into()).spawn(move || wait_for_low_memory(&proxy));
     }
+
+    pub fn end_page_process(&mut self, _id: WebViewId) {}
 }

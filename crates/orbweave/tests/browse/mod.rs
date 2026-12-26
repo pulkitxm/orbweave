@@ -198,6 +198,28 @@ impl Session {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    pub fn page_processes(&self) -> usize {
+        let mut parents = std::collections::HashMap::new();
+        let mut pages = Vec::new();
+        for entry in std::fs::read_dir("/proc").expect("the process list").flatten() {
+            let Some(pid) = entry.file_name().to_str().and_then(|name| name.parse::<u32>().ok()) else { continue };
+            let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else { continue };
+            let Some((name, rest)) = stat.rsplit_once(')') else { continue };
+            let mut fields = rest.split_whitespace();
+            if fields.next() == Some("Z") {
+                continue;
+            }
+            parents.insert(pid, fields.next().and_then(|parent| parent.parse::<u32>().ok()).unwrap_or(0));
+            if name.ends_with("(WebKitWebProces") {
+                pages.push(pid);
+            }
+        }
+        let browser = self.child.as_ref().expect("the browser is running").id();
+        let ours = |pid: &u32| std::iter::successors(Some(*pid), |pid| parents.get(pid).copied()).any(|pid| pid == browser);
+        pages.iter().filter(|pid| ours(pid)).count()
+    }
+
     pub fn data_file(&self, name: &str) -> PathBuf {
         self.data.path().join(name)
     }
