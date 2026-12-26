@@ -16,8 +16,9 @@ use crate::error::{CommandError, ErrorCode};
 pub const STOPPED_PAGE: &str = "stopped.html";
 
 const LOOK_AFTER: Duration = Duration::from_secs(2);
-const ANSWER_WITHIN: Duration = Duration::from_secs(8);
-const ARRIVE_WITHIN: Duration = Duration::from_secs(30);
+const TURN: Duration = Duration::from_secs(1);
+const TURNS_TO_ANSWER: u32 = 8;
+const TURNS_TO_LOAD: u32 = 30;
 
 pub struct Stopped {
     hung: Option<LiveTab>,
@@ -173,15 +174,27 @@ fn check(browser: &mut Browser, app: &mut App, tab: &str) {
     }
     let answered = Rc::new(Cell::new(false));
     ask(app, tab, webview, Some(answered.clone()));
-    let arriving = browser.tabs.live(tab).is_some_and(|live| live.arriving);
-    let tab = tab.to_owned();
+    let loading = browser.tabs.live(tab).is_some_and(|live| live.loading);
+    let turns = if loading { TURNS_TO_LOAD } else { TURNS_TO_ANSWER };
+    wait(browser, tab.to_owned(), webview, answered, turns);
+}
+
+fn wait(browser: &mut Browser, tab: String, webview: WebViewId, answered: Rc<Cell<bool>>, turns: u32) {
     browser.timers.after(
-        if arriving { ARRIVE_WITHIN } else { ANSWER_WITHIN },
+        TURN,
         Box::new(move |browser, app| {
+            if answered.get() {
+                return;
+            }
+            let same = browser.tabs.webview(&tab) == Some(webview);
+            if same && turns > 1 {
+                return wait(browser, tab, webview, answered, turns - 1);
+            }
             let Some(state) = browser.page.tabs.get_mut(&tab) else {
                 return;
             };
-            if std::mem::take(&mut state.watched) && !answered.get() && browser.tabs.webview(&tab) == Some(webview) {
+            state.watched = false;
+            if same {
                 match dialog_blocks(browser, &tab) {
                     Some(_) => watch(browser, &tab),
                     None => hung(browser, app, &tab),
