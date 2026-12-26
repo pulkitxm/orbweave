@@ -301,6 +301,6 @@ pub struct CommandSpec {
 
 - **Bundle format.** An in-house container: a header, a JSON manifest, and named entries, compressed with the OS compressor and sealed with OS encryption when it holds sessions (Apple Encrypted Archive on macOS, CNG AES-GCM on Windows, libgcrypt AES-GCM on Linux).
 - **Contents.** Settings, spaces and layout, history, permissions, and per-Space cookies exported through the platform API. Optionally, a Space's website data folder copied while it is closed, minus caches.
-- **Targets.** A folder; iCloud Drive (`~/Library/Mobile Documents/com~apple~CloudDocs/orbweave` on macOS, the iCloud Drive folder on Windows); OneDrive, Dropbox, Google Drive and Box detected from their standard paths; a private GitHub repository through `gh` (releases as encrypted assets, optional plain settings history).
+- **Targets.** A folder; iCloud Drive (`~/Library/Mobile Documents/com~apple~CloudDocs/orbweave` on macOS, the iCloud Drive folder on Windows); OneDrive, Dropbox, Google Drive and Box detected from their standard paths; a private GitHub repository through `gh` (`gh api`: one release per encrypted bundle, and one sync release with one encrypted settings file per machine).
 - **Schedules.** Five-field cron expressions parsed here. Runs inside the browser and installs an OS job (launchd, systemd timer or cron, Task Scheduler) that calls `orbweave backup run`.
 - **Import.** Bookmarks and history from Chrome, Edge, Brave, Firefox and Safari, and spaces and pinned tabs from Arc's sidebar file.

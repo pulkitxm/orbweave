@@ -35,10 +35,10 @@ not_found: backup target: Dropbox was not found on this computer; try backup_tar
 <thead><tr><th>Provider</th><th>macOS</th><th>Windows</th><th>Linux</th></tr></thead>
 <tbody>
 <tr><td>iCloud Drive</td><td><code>~/Library/Mobile Documents/com~apple~CloudDocs</code></td><td><code>iCloud Drive</code> or <code>iCloudDrive</code> in your user folder</td><td class="no">Not detected</td></tr>
-<tr><td>OneDrive</td><td><code>~/Library/CloudStorage/OneDrive*</code></td><td>The folder named by <code>%OneDriveConsumer%</code>, <code>%OneDriveCommercial%</code> or <code>%OneDrive%</code></td><td><code>~/OneDrive</code></td></tr>
-<tr><td>Dropbox</td><td>The folders named in <code>~/.dropbox/info.json</code>, or <code>~/Library/CloudStorage/Dropbox*</code></td><td>The folders named in <code>Dropbox\info.json</code> under <code>%APPDATA%</code> or <code>%LOCALAPPDATA%</code></td><td>The folders named in <code>~/.dropbox/info.json</code>, or <code>~/Dropbox</code></td></tr>
-<tr><td>Google Drive</td><td><code>~/Library/CloudStorage/GoogleDrive*/My Drive</code></td><td>A drive letter with a <code>My Drive</code> folder</td><td><code>~/Google Drive</code></td></tr>
-<tr><td>Box</td><td><code>~/Library/CloudStorage/Box*</code></td><td><code>Box</code> in your user folder</td><td class="no">Not detected</td></tr>
+<tr><td>OneDrive</td><td><code>~/Library/CloudStorage/OneDrive*</code>, without team libraries</td><td>The folder named by <code>%OneDriveConsumer%</code>, <code>%OneDriveCommercial%</code> or <code>%OneDrive%</code></td><td><code>~/OneDrive</code></td></tr>
+<tr><td>Dropbox</td><td>The folders named in <code>~/.dropbox/info.json</code>, or <code>~/Library/CloudStorage/Dropbox*</code> and <code>~/Dropbox (Name)</code></td><td>The folders named in <code>Dropbox\info.json</code> under <code>%APPDATA%</code> or <code>%LOCALAPPDATA%</code></td><td>The folders named in <code>~/.dropbox/info.json</code>, or <code>~/Dropbox</code></td></tr>
+<tr><td>Google Drive</td><td><code>My Drive</code> in <code>~/Library/CloudStorage/GoogleDrive*</code>, <code>/Volumes/GoogleDrive</code> or your home folder</td><td><code>My Drive</code> on a drive letter, in your user folder or where an administrator put it</td><td class="no">Not detected</td></tr>
+<tr><td>Box</td><td><code>~/Library/CloudStorage/Box*</code> or <code>~/Box</code></td><td><code>Box</code> in your user folder or where an administrator put it</td><td class="no">Not detected</td></tr>
 <tr><td>Any folder</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
 </tbody>
 </table>

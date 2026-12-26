@@ -150,7 +150,7 @@
       }
       case 'time': {
         const label = h('span', { class: 'value' });
-        const now = h('button', { class: 'btn', type: 'button', text: 'Back up now', onclick: () => run('backup.run', {}, view.errors.get(spec.key)).catch(() => {}) });
+        const now = h('button', { class: 'btn', type: 'button', text: 'Back up now', onclick: () => run('backup.run', {}, view.errors.get(spec.key)).then((value) => value && value.recoveryCode && view.showCode(value.recoveryCode)).catch(() => {}) });
         return { node: h('span', { class: 'target' }, [label, now]), set: (v) => (label.textContent = Model.relativeTime(v, Date.now())), input: null };
       }
       default:
@@ -291,6 +291,32 @@
     const button = h('button', { class: 'btn', type: 'button', text: 'Choose browser', onclick: () => run('import.show', {}, error).catch(() => {}) });
     const text = [h('div', { class: 'field-label', text: 'Import from another browser' }), h('div', { class: 'field-hint', text: 'Bring over bookmarks, and Spaces from Arc. You see what comes over before anything changes.' }), error];
     return h('div', { class: 'field' }, [h('div', { class: 'field-text' }, text), h('div', { class: 'field-control' }, [button])]);
+  }
+
+  function codeRow() {
+    const error = message('error');
+    const code = h('output', { class: 'mono recovery-code', 'aria-label': 'Your recovery code' });
+    const button = h('button', { class: 'btn', type: 'button' });
+    view.showCode = (value) => {
+      setText(code, value);
+      setText(button, value ? 'Hide code' : 'Show code');
+    };
+    button.addEventListener('click', () => {
+      if (code.textContent) return view.showCode('');
+      run('backup.code', {}, error)
+        .then((value) => view.showCode(value.recoveryCode))
+        .catch(() => {});
+    });
+    view.showCode('');
+    return h('div', { class: 'field' }, [
+      h('div', { class: 'field-text' }, [
+        h('div', { class: 'field-label', text: 'Recovery code' }),
+        h('div', { class: 'field-hint', text: 'Opens your backups on another machine. Keep it in a password manager: without it they cannot be read if this machine is lost.' }),
+        code,
+        error,
+      ]),
+      h('div', { class: 'field-control' }, [button]),
+    ]);
   }
 
   function syncRow() {
@@ -1011,7 +1037,7 @@
     const rows = new Map(s.id === 'general' ? [['Other browsers', [browserRow()]]] : []);
     for (const spec of s.fields.filter((field) => field.type !== 'panel')) rows.set(spec.group, (rows.get(spec.group) || []).concat(fieldRow(spec)));
     if (s.id === 'privacy') rows.get('History and site data').push(historyDanger());
-    if (s.id === 'backups') rows.get('Destination and sync').push(syncRow());
+    if (s.id === 'backups') rows.get('Destination and sync').push(codeRow(), syncRow());
     return Array.from(rows, ([title, list]) => group(title, list));
   }
 

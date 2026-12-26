@@ -16,7 +16,7 @@ use orbweave_sys::crypto::CryptoError;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::backup::{self, KEYCHAIN_ACCOUNT, NO_KEY_YET, keychain_service};
+use super::backup::{self, KEYCHAIN_ACCOUNT, NO_KEY_YET, forget_unused_key, keychain_service};
 use super::jobs::background;
 use super::{Spec, field, settings, spaces, text};
 use crate::browser::Browser;
@@ -580,12 +580,6 @@ fn apply(browser: &mut Browser, app: &mut App, round: Round, gathered: Gathered)
     observe(browser);
     store(browser);
     publish(browser, round, own_file, key, recovery);
-}
-
-fn forget_unused_key(recovery: Option<String>) {
-    if recovery.is_some() {
-        let _ = orbweave_sys::keychain::delete(&keychain_service(), KEYCHAIN_ACCOUNT);
-    }
 }
 
 fn remember_devices(saved: &mut Saved, seen: Vec<Seen>, own: &str) {

@@ -79,6 +79,17 @@
   font-family: var(--font-mono);
 }
 
+.recovery-code {
+  display: block;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.recovery-code:empty {
+  display: none;
+}
+
 .error {
   display: block;
   font-size: var(--type-sm);

@@ -15,3 +15,8 @@ orbweave-core.workspace = true
 
 [lints]
 workspace = true
+
+[[bin]]
+name = "gh-stand-in"
+path = "tests/stand_in/gh.rs"
+test = false

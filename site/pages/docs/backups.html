@@ -84,7 +84,7 @@ cookies/&lt;space-id&gt;.json</code></pre>
 </table>
 <h3>Keychain key or password</h3>
 <ul>
-<li><strong>Keychain key</strong> (default). The first sealed backup makes a random key, stores it in the OS keychain and prints it once as a recovery code. Keep the code in a password manager: another machine needs it to open your backups. Later backups run without a prompt.</li>
+<li><strong>Keychain key</strong> (default). The first sealed backup makes a random key, stores it in the OS keychain and prints it once as a recovery code. To see it again, open Backups in settings or run <code>orbweave backup code</code> in your own terminal; agents cannot. Keep the code in a password manager: another machine needs it to open your backups. Later backups run without a prompt.</li>
 <li><strong>Password.</strong> With <code>--password</code> nothing is stored, and you need the same password to restore. Scheduled backups always use the keychain key.</li>
 </ul>
 <p>A bundle with cookies is always sealed, and so is anything sent to GitHub. If you turn off <strong>Encrypt backups</strong>, only bundles without cookies are written plain. On Linux without a Secret Service there is no place for the key, so use <code>--password</code>.</p>

@@ -231,11 +231,11 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | Slice | Commands |
 |---|---|
 | browse | 92 |
-| data | 44 |
+| data | 45 |
 | surfaces | 30 |
 | page | 85 |
 | env | 45 |
-| total | 296 |
+| total | 297 |
 
 ### browse (92 commands)
 
@@ -334,10 +334,11 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `zoom.out` | Manage | `orbweave zoom out` | `zoom_out` | full | shortcuts |
 | `zoom.reset` | Manage | `orbweave zoom reset` | `zoom_reset` | full | shortcuts |
 
-### data (44 commands)
+### data (45 commands)
 
 | Registry id | Permission | CLI | MCP tool | Profile | Source |
 |---|---|---|---|---|---|
+| `backup.code` | Admin | `orbweave backup code` | `backup_code` | full | backups |
 | `backup.list` | Read | `orbweave backup list` | `backup_list` | full | backups |
 | `backup.prune` | Sensitive | `orbweave backup prune` | `backup_prune` | full | backups |
 | `backup.restore` | Sensitive | `orbweave backup restore` | `backup_restore` | full | backups |

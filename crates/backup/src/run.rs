@@ -26,6 +26,7 @@ pub struct RunReport {
     pub manifest: Manifest,
     pub skipped: Vec<Skipped>,
     pub pruned: Vec<String>,
+    pub prune_problem: Option<String>,
 }
 
 pub fn create_backup(input: &BackupInput, out_dir: &Path, options: &BackupOptions) -> Result<Created> {
@@ -44,8 +45,12 @@ pub fn run_backup(input: &BackupInput, destination: &dyn Destination, options: &
     std::fs::create_dir_all(&scratch)?;
     let outcome = create_backup(input, &scratch, options).and_then(|created| {
         let name = destination.upload(&created.path)?;
-        let pruned = destination.prune(keep)?;
-        Ok(RunReport { name, destination: destination.describe(), manifest: created.manifest, skipped: created.skipped, pruned })
+        let (pruned, prune_problem) = match destination.prune(keep) {
+            Ok(pruned) => (pruned, None),
+            Err(error) => (Vec::new(), Some(error.to_string())),
+        };
+        let destination = destination.describe();
+        Ok(RunReport { name, destination, manifest: created.manifest, skipped: created.skipped, pruned, prune_problem })
     });
     let _ = std::fs::remove_dir_all(&scratch);
     outcome
