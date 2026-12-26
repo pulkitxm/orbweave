@@ -215,8 +215,10 @@ mod tests {
         }
         state.spaces[0].active_tab = None;
         let due = next_archive(&state, &settings, &[]).unwrap();
-        assert!(state.archive_stale(1, due - 1, &[]).is_empty());
-        assert_eq!(state.archive_stale(1, due, &[]).len(), 1);
+        assert!(state.stale_tabs(1, due - 1, &[]).is_empty());
+        let stale = state.stale_tabs(1, due, &[]);
+        assert_eq!(stale.len(), 1);
+        state.archive_tab(&stale[0], due).unwrap();
         let pruned = next_archive(&state, &settings, &[]).unwrap();
         let keep_ms = i64::from(settings.tabs.archive_keep_days) * DAY_MS;
         state.prune_archive(keep_ms, pruned - 1);

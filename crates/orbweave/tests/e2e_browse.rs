@@ -347,6 +347,33 @@ fn a_page_holds_input_only_after_a_field_changed() {
     assert_eq!(holds(&format!("{} field.value = \"token\"", field("hidden")), "return 0"), json!(false));
 }
 
+fn fell_asleep(session: &Session, tab: &str) -> bool {
+    let slept = session.ok("events.read", json!({ "types": ["tab_slept"] }));
+    slept["events"].as_array().is_some_and(|events| events.iter().any(|event| event["data"]["tab"] == json!(tab)))
+}
+
+#[test]
+fn typed_text_keeps_a_tab_awake_until_it_is_gone() {
+    let pages = Pages::start();
+    let log = support::TempDir::new("sleep-log");
+    let log = log.path().join("bench.jsonl").display().to_string();
+    let session = Session::launch_with(&[("ORBWEAVE_BENCH_LOG", &log), ("ORBWEAVE_BENCH_TAB_SLEEP_AFTER_S", "2")], |_| {});
+    let typed = session.open(&pages.url("/form"));
+    let write = |text: &str| {
+        let js = format!("document.getElementById(\"text\").value = \"{text}\"; return 0");
+        session.ok("evaluate", json!({ "tab": typed, "js": js }));
+    };
+    write("half a letter");
+    let plain = session.open(&pages.url("/page/plain"));
+    session.open(&pages.url("/page/cover"));
+    eventually("the untouched tab to sleep on the timer", || fell_asleep(&session, &plain).then_some(()));
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(!fell_asleep(&session, &typed), "the timer spares a tab with typed text");
+    assert_eq!(session.ok("tabs.sleep.others", json!({}))["slept"], json!([]));
+    write("set");
+    eventually("the tab to sleep once the text is gone", || fell_asleep(&session, &typed).then_some(()));
+}
+
 #[test]
 fn sleep_dialogs_downloads_windows_and_pages() {
     let pages = Pages::start();
