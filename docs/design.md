@@ -313,7 +313,9 @@ Every clickable control has a hover fill, a stronger pressed fill and a focus ri
 
 - **Permission prompts** anchor to the URL pill because they speak for the site. The origin is bold. Buttons are specific verbs: Allow camera, Block. Neither is autofocused; Escape dismisses for now and grants nothing. The prompt is scoped to its tab and never blocks the rest of the browser.
 - **Agent approval prompts** state who is asking, the exact action and the target in plain words: `Fill 3 fields on example.com and submit`. A disclosure shows the raw command in mono. Buttons: Allow once, Allow on this site, Deny. Deny holds initial focus. A prompt never approves on a timer; if the request expires it changes to an expired state with no buttons that act.
-- Both use `--surface-raised`, `--radius-lg`, `--w-form` at most, and `role="alertdialog"` with a name and description.
+- **Page dialogs** (alert, confirm, prompt, leaving a page) take the keyboard, because the page waits for them, and give it back once answered.
+- A prompt from a page that is not the active tab appears with its page: under the header of a peek or a quick window, where the page moves down to make room, or over the top of a split pane.
+- All use `--surface-raised`, `--radius-lg`, `--w-form` at most, and `role="alertdialog"` with a name and description.
 
 ### Agent activity indicators
 
