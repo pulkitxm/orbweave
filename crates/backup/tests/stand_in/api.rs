@@ -37,7 +37,7 @@ struct Asset {
     name: String,
     state: String,
     size: u64,
-    digest: String,
+    digest: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -282,7 +282,7 @@ impl Server<'_> {
         let (path, query) = split_url(&request.url);
         let parts: Vec<&str> = path.split('/').collect();
         let Some(mut repo) = self.repo(&format!("{}/{}", parts[1], parts[2])) else { return };
-        let asset = Asset { id: self.next_id(), name: value_of(&query, "name"), state: "starter".into(), size: 0, digest: String::new() };
+        let asset = Asset { id: self.next_id(), name: value_of(&query, "name"), state: "starter".into(), size: 0, digest: None };
         if let Some(release) = repo.releases.iter_mut().find(|release| parts[4] == release.id.to_string()) {
             release.assets.push(asset);
         }
@@ -422,7 +422,7 @@ impl Server<'_> {
                 if repo.releases[at].assets.iter().any(|asset| asset.name == name) {
                     return Reply::invalid("ReleaseAsset", "name", "already_exists");
                 }
-                let digest = format!("sha256:{}", orbweave_sys::hash::hex(&orbweave_sys::hash::sha256(&request.body)));
+                let digest = Some(format!("sha256:{}", orbweave_sys::hash::hex(&orbweave_sys::hash::sha256(&request.body))));
                 let asset = Asset { id: self.next_id(), name, state: "uploaded".into(), size, digest };
                 std::fs::create_dir_all(self.world.join("assets")).unwrap();
                 std::fs::write(self.world.join("assets").join(asset.id.to_string()), &request.body).unwrap();

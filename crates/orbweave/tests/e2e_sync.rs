@@ -1,5 +1,8 @@
 mod support;
+#[path = "../../backup/tests/stand_in/world.rs"]
+mod world;
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -8,22 +11,29 @@ use orbweave_core::sync::Document;
 use orbweave_net::endpoint::RunDir;
 use serde_json::{Value, json};
 use support::{BINARY, Fixture, READY_WAIT, TempDir, person};
+use world::{TOKEN, World};
 
 const QUIET_ENV: [(&str, &str); 3] = [
     ("ORBWEAVE_SCHEDULER", "off"),
     ("ORBWEAVE_UPDATE_BASE", "https://127.0.0.1:9/"),
     ("ORBWEAVE_KEYCHAIN_SERVICE", "orbweave.backup.e2e-never-created"),
 ];
+const PASSPHRASE: &str = "correct horse";
 const PATIENCE: Duration = Duration::from_secs(40);
 
 struct Machine {
     child: Option<Child>,
     data: TempDir,
+    env: Vec<(&'static str, OsString)>,
 }
 
 impl Machine {
     fn launch(name: &str) -> Machine {
-        let mut machine = Machine { child: None, data: TempDir::new(name) };
+        Machine::launch_with(name, Vec::new())
+    }
+
+    fn launch_with(name: &str, env: Vec<(&'static str, OsString)>) -> Machine {
+        let mut machine = Machine { child: None, data: TempDir::new(name), env };
         machine.start();
         machine
     }
@@ -38,7 +48,7 @@ impl Machine {
 
     fn command(&self) -> Command {
         let mut command = support::command(self.data.path());
-        command.envs(QUIET_ENV);
+        command.envs(QUIET_ENV).envs(self.env.iter().map(|(name, value)| (name, value)));
         command
     }
 
@@ -69,6 +79,18 @@ impl Machine {
         assert!(run.ok(), "orbweave {} failed: {} {}", args.join(" "), run.stdout, run.stderr);
         let json = run.stdout.lines().rev().find(|line| line.trim_start().starts_with(['{', '[']));
         json.and_then(|json| serde_json::from_str(json).ok()).unwrap_or(Value::Null)
+    }
+
+    fn refused(&self, args: &[&str]) -> String {
+        let mut command = self.command();
+        command.args(args).arg("--no-launch");
+        let run = person(&command);
+        assert!(!run.ok(), "orbweave {} went through: {}", args.join(" "), run.stdout);
+        let text = run.stdout + &run.stderr;
+        for secret in [TOKEN, PASSPHRASE] {
+            assert!(!text.contains(secret), "{text}");
+        }
+        text
     }
 
     fn agent(&self, args: &[&str]) -> Result<Value, String> {
@@ -274,4 +296,85 @@ fn sync_says_what_is_missing_and_agents_cannot_pass_a_code() {
     machine.set("backup.encrypt", "false");
     assert!(machine.agent(&["backup", "sync"]).is_ok());
     assert!(machine.shared_file(folder.path()).exists());
+}
+
+fn github_env(world: &World) -> Vec<(&'static str, OsString)> {
+    let cargo = option_env!("CARGO").unwrap_or("cargo");
+    let target = Path::new(BINARY).ancestors().nth(2).unwrap();
+    let built = Command::new(cargo)
+        .args(["build", "--quiet", "--package", "orbweave-backup", "--bin", "gh-stand-in", "--target-dir"])
+        .arg(target)
+        .status();
+    assert!(built.is_ok_and(|status| status.success()), "the stand-in for gh was not built");
+    let program = target.join("debug").join(format!("gh-stand-in{}", std::env::consts::EXE_SUFFIX));
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let dirs = [world.install(&program)].into_iter().chain(std::env::split_paths(&path));
+    vec![("PATH", std::env::join_paths(dirs).unwrap()), ("STAND_IN_WORLD", world.root.clone().into())]
+}
+
+#[test]
+fn a_new_machine_restores_from_github_and_failures_change_nothing() {
+    const REPO: &str = "ada/orbweave-backup";
+    let world = World::new("browser");
+    let env = github_env(&world);
+    let first = Machine::launch_with("github-first", env.clone());
+    world.empty_repo("ada/open", "public");
+    let public = first.refused(&["backup", "target", "add", "github", "--repo", "ada/open"]);
+    assert!(public.contains("refusing") && public.contains("make it private"), "{public}");
+    let added = first.human(&["backup", "target", "add", "github", "--default"]);
+    assert_eq!(added["target"], json!(format!("github:{REPO}")));
+    assert_eq!(world.repo(REPO)["visibility"], json!("private"));
+    first.human(&["space", "create", "Trips"]);
+    let run = first.human(&["backup", "run", "--password", PASSPHRASE]);
+    let name = run["name"].as_str().unwrap().to_owned();
+    assert_eq!((&run["sealed"], &run["key"]), (&json!(true), &json!("password")));
+
+    first.set("backup.sync_settings", "true");
+    first.agent(&["backup", "sync"]).unwrap_err();
+    assert_eq!(world.assets(REPO).len(), 1, "settings are never shared on GitHub without a key");
+
+    let second = Machine::launch_with("github-second", env);
+    second.human(&["backup", "target", "add", "github", "--default"]);
+    let latest = second.refused(&["backup", "restore", "latest", "--password", PASSPHRASE]);
+    assert!(latest.contains("no backups from this device"), "{latest}");
+    let restore = ["backup", "restore", &name, "--password", PASSPHRASE];
+    wait_for("the state to be saved", PATIENCE, || !second.file("state.json").is_null());
+    let before = (second.human(&["spaces", "list"]), second.settings());
+    let wrong = second.refused(&["backup", "restore", &name, "--password", "wrong"]);
+    assert!(wrong.contains("recovery code is wrong") && wrong.contains("machine that made it"), "{wrong}");
+    let fault = |rest: Value| {
+        let mut fault = json!({ "method": "GET", "path": "/releases", "times": 99, "mode": "status", "message": TOKEN });
+        rest.as_object().unwrap().iter().for_each(|(key, value)| fault[key] = value.clone());
+        world.faults(json!([fault]));
+    };
+    for (rest, part) in [
+        (json!({ "status": 401 }), "gh auth login"),
+        (json!({ "status": 403 }), "may not change"),
+        (json!({ "status": 404 }), "gh auth status"),
+        (json!({ "status": 429, "headers": [["Retry-After", "1800"]] }), "try again in 30 minutes"),
+    ] {
+        fault(rest);
+        let refused = second.refused(&restore);
+        assert!(refused.contains(part), "{refused}");
+    }
+    world.faults(json!([]));
+    let (_, stored) = world.assets(REPO).remove(0);
+    let good = std::fs::read(&stored).unwrap();
+    let mut bad = good.clone();
+    let last = bad.len() - 40;
+    bad[last] ^= 1;
+    std::fs::write(&stored, bad).unwrap();
+    world.change_repo(REPO, |repo| repo["releases"][0]["assets"][0]["digest"] = Value::Null);
+    let tampered = second.refused(&restore);
+    assert!(tampered.contains("restore another backup"), "{tampered}");
+    std::fs::write(&stored, good).unwrap();
+    assert_eq!((second.human(&["spaces", "list"]), second.settings()), before);
+
+    let restored = second.human(&restore);
+    assert_eq!(restored["scope"], json!("whole"));
+    wait_for("the restored Space to be saved", PATIENCE, || !second.space("Trips").is_null());
+    for machine in [&first, &second] {
+        let left = std::fs::read_dir(machine.data.path().join("staging")).into_iter().flatten().count();
+        assert_eq!(left, 0, "downloads and staging folders are cleaned up");
+    }
 }
