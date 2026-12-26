@@ -4,6 +4,8 @@ use crate::slices::browse::Destination;
 use crate::types::{Reply, WebViewId, WindowId};
 
 impl super::App {
+    pub fn watch_memory_pressure(&mut self) {}
+
     pub fn open_path(&mut self, _path: &Path) -> bool {
         false
     }

@@ -16,6 +16,7 @@ mod filters;
 mod fullscreen;
 mod input;
 mod layout;
+mod memory_pressure;
 mod menu;
 mod messages;
 mod navigation;

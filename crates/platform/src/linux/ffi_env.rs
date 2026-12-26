@@ -4,6 +4,7 @@ use std::sync::OnceLock;
 use super::ffi::{AsyncReady, GError, GList, Ptr};
 
 pub(crate) type HeaderFunc = unsafe extern "C" fn(*const c_char, *const c_char, Ptr);
+pub(crate) type UnixFdFunc = unsafe extern "C" fn(c_int, c_uint, Ptr) -> c_int;
 
 const RTLD_NOW: c_int = 2;
 const LIBRARIES: [&CStr; 2] = [c"libwebkitgtk-6.0.so.4", c"libwebkitgtk-6.0.so"];
@@ -63,5 +64,7 @@ api! {
     fn webkit_uri_response_get_uri(response: Ptr) -> *const c_char;
     fn webkit_uri_response_get_status_code(response: Ptr) -> c_uint;
     fn webkit_uri_response_get_mime_type(response: Ptr) -> *const c_char;
+    fn g_unix_fd_add_full(priority: c_int, fd: c_int, condition: c_uint, function: UnixFdFunc, data: Ptr, notify: Ptr) -> c_uint;
+    fn g_memory_monitor_dup_default() -> Ptr;
     fn soup_message_headers_foreach(headers: Ptr, function: HeaderFunc, data: Ptr);
 }

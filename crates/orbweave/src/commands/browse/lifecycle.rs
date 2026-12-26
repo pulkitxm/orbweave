@@ -1,8 +1,11 @@
-use std::collections::{HashMap, HashSet};
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::rc::Rc;
 use std::time::Duration;
 
 use orbweave_core::lifecycle::{self as policy, TICK_SECONDS, TabFacts};
-use orbweave_platform::{Parent, Rect, WebViewId};
+use orbweave_platform::slices::browse::MemoryPressure;
+use orbweave_platform::{App, Parent, Rect, WebViewId, World};
 use orbweave_registry::{Field, Permission, Shape};
 use serde_json::{Value, json};
 
@@ -18,9 +21,10 @@ pub struct Lifecycle {
     last_audible: HashMap<String, i64>,
     slept: HashSet<String>,
     sessions: HashMap<String, (String, Vec<u8>)>,
+    checking: HashSet<String>,
 }
 
-pub fn sleep_tab(browser: &mut Browser, app: &mut orbweave_platform::App, tab: &str) {
+pub fn sleep_tab(browser: &mut Browser, app: &mut App, tab: &str) {
     if let Some(webview) = browser.tabs.webview(tab).filter(|_| !warned(browser, tab))
         && let Some(bytes) = app.session_state(webview)
     {
@@ -54,7 +58,7 @@ pub fn decode_sessions(value: &Value) -> HashMap<String, (String, Vec<u8>)> {
         .collect()
 }
 
-pub fn save_sessions(browser: &mut Browser, app: &mut orbweave_platform::App) {
+pub fn save_sessions(browser: &mut Browser, app: &mut App) {
     let kept = crate::browser::persist::persistable(&browser.state);
     let mut sessions: HashMap<String, (String, Vec<u8>)> = browser
         .browse
@@ -90,7 +94,7 @@ pub fn load_sessions(browser: &mut Browser) {
     }
 }
 
-pub fn archive_unrestored(browser: &mut Browser, app: &mut orbweave_platform::App) {
+pub fn archive_unrestored(browser: &mut Browser, app: &mut App) {
     if browser.settings.general.restore_session {
         return;
     }
@@ -109,7 +113,7 @@ pub fn restore_order(space: &orbweave_core::Space, limit: usize) -> Vec<String> 
     tabs.into_iter().take(limit).map(|tab| tab.id.clone()).collect()
 }
 
-pub fn wake_restored(browser: &mut Browser, app: &mut orbweave_platform::App) {
+pub fn wake_restored(browser: &mut Browser, app: &mut App) {
     if browser.settings.tabs.lazy_restore {
         return;
     }
@@ -187,6 +191,7 @@ pub fn facts(browser: &Browser, tab: &str) -> Option<TabFacts> {
         audible: live.is_some_and(|live| live.audible),
         last_audible_ms: lifecycle.last_audible.get(tab).copied(),
         hidden_since_ms: lifecycle.hidden_since.get(tab).copied().unwrap_or(entry.last_active_ms).max(entry.last_active_ms),
+        unsaved: false,
     })
 }
 
@@ -204,9 +209,74 @@ pub fn sleep_timeout_ms(policy: &orbweave_core::TabPolicy, bench_sleep_after_s: 
     }
 }
 
-pub fn tick(browser: &mut Browser, app: &mut orbweave_platform::App, now: i64) {
-    let awake: Vec<TabFacts> =
-        browser.state.all_tabs().iter().map(|(_, tab)| tab.id.clone()).filter_map(|tab| facts(browser, &tab)).filter(|f| f.awake).collect();
+fn awake_facts(browser: &Browser) -> Vec<TabFacts> {
+    browser.state.all_tabs().iter().filter_map(|(_, tab)| facts(browser, &tab.id)).filter(|facts| facts.awake).collect()
+}
+
+pub const HOLDS_INPUT: &str = r#"
+const buttons = ["hidden", "submit", "button", "reset", "image"];
+const changed = (field) => {
+  if (field.localName === "select") {
+    const options = [...field.options];
+    if (field.multiple) return options.some((option) => option.selected !== option.defaultSelected);
+    const preset = options.findLastIndex((option) => option.defaultSelected);
+    return options.length > 0 && field.selectedIndex !== Math.max(0, preset);
+  }
+  if (field.type === "checkbox" || field.type === "radio") return field.checked !== field.defaultChecked;
+  return !buttons.includes(field.type) && field.value !== field.defaultValue;
+};
+const holds = (root) =>
+  [...root.querySelectorAll("*")].some((element) => {
+    if (["input", "textarea", "select"].includes(element.localName)) return changed(element);
+    if (element.isContentEditable) return element.textContent.trim() !== "";
+    if (element.localName === "iframe" && element.contentDocument) return holds(element.contentDocument);
+    return element.shadowRoot ? holds(element.shadowRoot) : false;
+  });
+return holds(document);
+"#;
+
+type Queue = Rc<RefCell<VecDeque<String>>>;
+
+pub fn relieve(browser: &mut Browser, app: &mut App, pressure: MemoryPressure) {
+    let pressure = match pressure {
+        MemoryPressure::Low => policy::MemoryPressure::Low,
+        MemoryPressure::Critical => policy::MemoryPressure::Critical,
+    };
+    let checking = &browser.browse.lifecycle.checking;
+    let awake: Vec<TabFacts> = awake_facts(browser).into_iter().filter(|facts| !checking.contains(&facts.id)).collect();
+    let relief = policy::relief(&browser.settings.tabs, &awake, orbweave_sys::now_ms(), pressure);
+    let queue: Queue = Rc::new(RefCell::new(relief.candidates.into()));
+    for _ in 0..relief.count {
+        sleep_next(browser, app, &queue);
+    }
+}
+
+fn sleep_next(browser: &mut Browser, app: &mut App, queue: &Queue) {
+    let next = || queue.borrow_mut().pop_front();
+    let Some((tab, webview)) = std::iter::from_fn(next).find_map(|tab| browser.tabs.webview(&tab).map(|webview| (tab, webview))) else {
+        return;
+    };
+    browser.browse.lifecycle.checking.insert(tab.clone());
+    let queue = queue.clone();
+    let checked = move |app: &mut App, unsaved: Result<String, String>| {
+        crate::browser::with(app, move |browser, app| {
+            browser.browse.lifecycle.checking.remove(&tab);
+            let unsaved = unsaved.as_deref() != Ok("false");
+            let blocked = facts(browser, &tab).is_none_or(|facts| {
+                policy::blocker(&browser.settings.tabs, &TabFacts { unsaved, ..facts }, orbweave_sys::now_ms(), false).is_some()
+            });
+            if blocked {
+                sleep_next(browser, app, &queue);
+            } else {
+                sleep_tab(browser, app, &tab);
+            }
+        });
+    };
+    app.eval(webview, World::Agent, HOLDS_INPUT, Box::new(checked));
+}
+
+pub fn tick(browser: &mut Browser, app: &mut App, now: i64) {
+    let awake = awake_facts(browser);
     let timeout_ms = sleep_timeout_ms(&browser.settings.tabs, crate::bench::tab_sleep_after_s());
     for tab in policy::to_sleep_after(&browser.settings.tabs, &awake, now, timeout_ms) {
         sleep_tab(browser, app, &tab);
@@ -321,7 +391,7 @@ fn wake() -> Command {
     Command::new(spec, run_wake).with_text(state_text)
 }
 
-pub fn wake_hidden(browser: &mut Browser, app: &mut orbweave_platform::App, tab: &str) -> bool {
+pub fn wake_hidden(browser: &mut Browser, app: &mut App, tab: &str) -> bool {
     if browser.tabs.is_live(tab) {
         return true;
     }

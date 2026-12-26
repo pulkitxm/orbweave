@@ -39,8 +39,15 @@ impl fmt::Debug for SaveRequest {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemoryPressure {
+    Low,
+    Critical,
+}
+
 #[derive(Debug)]
 pub enum BrowseEvent {
+    MemoryPressure(MemoryPressure),
     SaveRequested(SaveRequest),
     SaveChosen { id: u32, path: PathBuf },
 }

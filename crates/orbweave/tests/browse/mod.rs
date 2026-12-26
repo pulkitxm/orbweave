@@ -53,6 +53,9 @@ impl Pages {
                 );
                 ex.respond(html("foreign", &body))
             })
+            .get("/form", |_req: Request, ex: &mut Exchange<'_>| {
+                ex.respond(html("form", "<input id=\"text\" value=\"set\"><input type=\"hidden\" id=\"hidden\"><input type=\"checkbox\" id=\"box\" checked><textarea id=\"area\">kept</textarea><select id=\"first\"><option>a</option><option>b</option></select><select id=\"preset\"><option>a</option><option selected>b</option></select><div id=\"editor\" contenteditable></div><iframe id=\"frame\" srcdoc=\"<input id='inner'>\"></iframe>"))
+            })
             .get("/hop", |_req: Request, ex: &mut Exchange<'_>| {
                 ex.respond(html("hop", "<p>hop</p><script>if (performance.getEntriesByType('navigation')[0].type === 'navigate') { setTimeout(function () { location.href = '/page/landed'; }, 1500); }</script>"))
             })

@@ -301,6 +301,38 @@ fn engines_boosts_and_shortcuts_round_trip() {
 }
 
 #[test]
+fn a_page_holds_input_only_after_a_field_changed() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let tab = session.open(&pages.url("/form"));
+    let holds = |change: &str, undo: &str| {
+        let run = |js: &str| session.ok("evaluate", json!({ "tab": tab, "js": js }))["value"].clone();
+        run(change);
+        let held = run(orbweave::commands::browse::lifecycle::HOLDS_INPUT);
+        run(undo);
+        held
+    };
+    assert_eq!(holds("return 0", "return 0"), json!(false));
+    let field = |id: &str| format!("const field = document.getElementById(\"{id}\");");
+    for (id, change, undo) in [
+        ("text", "field.value = \"typed\"", "field.value = \"set\""),
+        ("box", "field.checked = false", "field.checked = true"),
+        ("area", "field.value = \"\"", "field.value = \"kept\""),
+        ("first", "field.selectedIndex = 1", "field.selectedIndex = 0"),
+        ("preset", "field.selectedIndex = 0", "field.selectedIndex = 1"),
+        ("editor", "field.textContent = \"draft\"", "field.textContent = \"\""),
+        (
+            "frame",
+            "field.contentDocument.getElementById(\"inner\").value = \"typed\"",
+            "field.contentDocument.getElementById(\"inner\").value = \"\"",
+        ),
+    ] {
+        assert_eq!(holds(&format!("{} {change}", field(id)), &format!("{} {undo}", field(id))), json!(true), "{id}");
+    }
+    assert_eq!(holds(&format!("{} field.value = \"token\"", field("hidden")), "return 0"), json!(false));
+}
+
+#[test]
 fn sleep_dialogs_downloads_windows_and_pages() {
     let pages = Pages::start();
     let session = Session::launch();

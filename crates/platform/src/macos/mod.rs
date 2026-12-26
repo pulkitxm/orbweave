@@ -9,6 +9,7 @@ mod download;
 mod env;
 mod input;
 mod launch;
+mod memory_pressure;
 mod menu;
 mod messages;
 mod navigation;
