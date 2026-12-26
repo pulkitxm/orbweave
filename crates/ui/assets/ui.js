@@ -473,8 +473,9 @@
     const hadFocus = el.prompts.contains(doc.activeElement);
     fill(el.prompts, list.map((p) => (Agents.fromAgent(p) ? agentCard(p) : promptCard(p))));
     const deny = el.prompts.querySelector('[data-focus]');
-    if (deny && (hadFocus || !el.prompts.dataset.focused)) {
-      el.prompts.dataset.focused = '1';
+    const asking = deny && deny.closest('.prompt').getAttribute('aria-labelledby');
+    if (deny && (hadFocus || el.prompts.dataset.focused !== asking)) {
+      el.prompts.dataset.focused = asking;
       deny.focus();
     }
     if (!deny) delete el.prompts.dataset.focused;
@@ -563,7 +564,7 @@
       children.push(h('p', { id: id + '-title', class: 'prompt-title' }, [h('b', { text: origin }), prompt.kind === 'beforeunload' ? ' asks if you want to leave' : ' says']));
       if (prompt.message) children.push(h('p', { id: id + '-text', class: 'prompt-text', text: prompt.message }));
       if (prompt.kind === 'prompt') {
-        field = h('input', { type: 'text', class: 'prompt-field', 'aria-label': 'Answer' });
+        field = h('input', { type: 'text', class: 'prompt-field', 'aria-label': 'Answer', 'data-focus': '' });
         field.value = prompt.default || '';
         children.push(field);
       }
@@ -581,10 +582,11 @@
       if (field && allow) args.text = field.value;
       fire('permission.respond', args);
     };
+    const dialog = ['alert', 'confirm', 'beforeunload'].includes(prompt.kind);
     const actions = h(
       'div',
       { class: 'prompt-actions' },
-      buttons.map((b) => h('button', { class: 'btn small' + (b.primary && prompt.kind !== 'permission' ? ' primary' : ''), type: 'button', text: b.label, onclick: () => answer(b.allow, b.remember) })),
+      buttons.map((b) => h('button', { class: 'btn small' + (b.primary && prompt.kind !== 'permission' ? ' primary' : ''), type: 'button', 'data-focus': b.primary && dialog ? '' : null, text: b.label, onclick: () => answer(b.allow, b.remember) })),
     );
     children.push(actions);
     const card = h('div', { class: 'prompt', role: 'alertdialog', 'aria-labelledby': id + '-title', 'aria-describedby': prompt.message || prompt.username ? id + '-text' : null, 'data-kind': prompt.kind }, children);

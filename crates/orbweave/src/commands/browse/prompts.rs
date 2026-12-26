@@ -1,16 +1,20 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use orbweave_platform::{App, DialogKind, WebViewId};
+use orbweave_platform::{App, DialogKind, WebViewId, WindowId};
 use orbweave_registry::{Field, Permission, Shape};
 use serde_json::{Value, json};
 
 use super::util::{flag, spec, text};
+use super::window::post;
 use crate::browser::Browser;
+use crate::browser::windows::WindowKind;
 use crate::command::{Command, Ctx, Responder};
 use crate::commands::page::vault_prompt::{self, Logins};
 use crate::commands::page::vault_store::Login;
 use crate::error::CommandError;
+
+const CARDS_TAKE_THE_KEYBOARD: bool = cfg!(target_os = "linux");
 
 pub enum Answer {
     Permission(Box<dyn FnOnce(bool)>),
@@ -53,10 +57,10 @@ pub fn dialog_kind(kind: DialogKind) -> &'static str {
 
 pub fn permission_label(kind: &str) -> String {
     match kind {
-        "camera" => "Allow camera".to_owned(),
-        "microphone" => "Allow microphone".to_owned(),
-        "camera_and_microphone" | "camera-and-microphone" => "Allow camera and microphone".to_owned(),
-        other => format!("Allow {}", other.replace(['_', '-'], " ")),
+        "geolocation" => "location".to_owned(),
+        "device_info" => "device information".to_owned(),
+        "other" => "device".to_owned(),
+        other => other.replace(['_', '-'], " "),
     }
 }
 
@@ -100,13 +104,18 @@ fn push(browser: &mut Browser, prompt: Prompt) {
     browser.windows.mark_dirty();
 }
 
-pub fn permission(browser: &mut Browser, _app: &mut App, webview: WebViewId, origin: &str, kind: &str, reply: Box<dyn FnOnce(bool)>) {
+pub fn permission(browser: &mut Browser, app: &mut App, webview: WebViewId, origin: &str, kind: &str, reply: Box<dyn FnOnce(bool)>) {
     let Some(tab) = tab_of(browser, webview) else {
         return reply(false);
     };
     let remembered = browser.state.find_tab(&tab).and_then(|(space, _)| space.site_permission(origin, kind));
     if let Some(decision) = remembered {
         return reply(decision);
+    }
+    if browser.settings.appearance.sidebar_hidden
+        && let Place::Sidebar(window, _) = place_of(browser, &tab)
+    {
+        reveal_card(browser, app, window);
     }
     let id = browser.browse.prompts.next_id();
     push(
@@ -123,6 +132,35 @@ pub fn permission(browser: &mut Browser, _app: &mut App, webview: WebViewId, ori
     );
 }
 
+enum Place {
+    Sidebar(WindowId, WebViewId),
+    Page,
+    Later,
+}
+
+fn place_of(browser: &Browser, tab: &str) -> Place {
+    match browser.windows.showing(tab) {
+        None => Place::Later,
+        Some(window) if window.kind == WindowKind::Main && window.active_tab.as_deref() == Some(tab) && window.peek.is_none() => {
+            Place::Sidebar(window.id, window.chrome)
+        }
+        Some(_) => Place::Page,
+    }
+}
+
+fn reveal_card(browser: &Browser, app: &mut App, window: WindowId) {
+    post(browser, app, Some(window), &json!({ "type": "focus", "target": "sidebar" }));
+}
+
+fn return_keyboard(browser: &Browser, app: &mut App, tab: &str) {
+    if CARDS_TAKE_THE_KEYBOARD
+        && matches!(place_of(browser, tab), Place::Sidebar(..))
+        && let Some(page) = browser.tabs.webview(tab)
+    {
+        app.focus_webview(page);
+    }
+}
+
 pub fn dialog(
     browser: &mut Browser,
     app: &mut App,
@@ -135,6 +173,16 @@ pub fn dialog(
     let Some(tab) = tab_of(browser, webview) else {
         return reply(None);
     };
+    match place_of(browser, &tab) {
+        Place::Page if app.show_dialog_in_page(webview) => return,
+        Place::Sidebar(window, chrome) => {
+            if CARDS_TAKE_THE_KEYBOARD {
+                app.focus_webview(chrome);
+            }
+            reveal_card(browser, app, window);
+        }
+        Place::Page | Place::Later => {}
+    }
     let origin = origin_of(&browser.tab_url(&tab));
     let id = browser.browse.prompts.next_id();
     push(
@@ -280,6 +328,9 @@ fn run_respond(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
             ctx.browser.changed();
         }
     }
+    if matches!(prompt.answer, Answer::Dialog(_)) {
+        return_keyboard(ctx.browser, ctx.app, &prompt.tab);
+    }
     settle(prompt, allow, text(&args, "text").map(str::to_owned));
     ctx.browser.events.emit("prompt_answered", json!({ "prompt": id, "allow": allow }));
     ctx.browser.windows.mark_dirty();
@@ -339,7 +390,7 @@ mod tests {
         assert_eq!(listed[0]["kind"], "confirm");
         assert_eq!(listed[0]["label"], "");
         assert_eq!(listed[1]["kind"], "permission");
-        assert_eq!(listed[1]["label"], "Allow camera");
+        assert_eq!(listed[1]["label"], "camera");
     }
 
     #[test]
@@ -362,8 +413,9 @@ mod tests {
 
     #[test]
     fn labels_and_origins() {
-        assert_eq!(permission_label("camera"), "Allow camera");
-        assert_eq!(permission_label("geolocation"), "Allow geolocation");
+        assert_eq!(permission_label("camera"), "camera");
+        assert_eq!(permission_label("camera_and_microphone"), "camera and microphone");
+        assert_eq!(permission_label("geolocation"), "location");
         assert_eq!(origin_of("https://a.test:8443/x?y"), "https://a.test:8443");
     }
 }
