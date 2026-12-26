@@ -113,7 +113,9 @@ pub fn tab_lists(browser: &Browser, tab: &str) -> Vec<(String, String)> {
 }
 
 pub fn ready(browser: &Browser) -> bool {
-    !browser.env.shields.ids.is_empty() || !browser.env.shields.notice_ids.is_empty()
+    let shields = &browser.env.shields;
+    let listed = [&shields.ids, &shields.cosmetic_ids, &shields.notice_ids].iter().any(|ids| !ids.is_empty());
+    listed || shields.pages != ListPages::default() || shields.notice_pages != ListPages::default()
 }
 
 #[derive(Default)]
