@@ -294,6 +294,7 @@ api! {
     fn gtk_widget_set_can_target(widget: Ptr, can_target: c_int);
     fn gtk_widget_set_can_focus(widget: Ptr, can_focus: c_int);
     fn gtk_widget_set_focusable(widget: Ptr, focusable: c_int);
+    fn gtk_widget_set_sensitive(widget: Ptr, sensitive: c_int);
     fn gtk_widget_set_opacity(widget: Ptr, opacity: c_double);
     fn gtk_widget_set_overflow(widget: Ptr, overflow: c_int);
     fn gtk_widget_add_css_class(widget: Ptr, class: *const c_char);

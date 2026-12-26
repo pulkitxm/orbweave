@@ -12,7 +12,8 @@ use super::ffi::{
     gtk_popover_set_pointing_to, gtk_shortcut_controller_add_shortcut, gtk_shortcut_controller_new, gtk_shortcut_controller_set_scope,
     gtk_shortcut_new, gtk_widget_add_controller, gtk_widget_compute_point, gtk_widget_get_height, gtk_widget_get_mapped,
     gtk_widget_get_native, gtk_widget_get_width, gtk_widget_insert_action_group, gtk_widget_set_halign, gtk_widget_set_parent,
-    gtk_widget_unparent, gtk_window_fullscreen, gtk_window_is_fullscreen, gtk_window_minimize, gtk_window_unfullscreen,
+    gtk_widget_set_sensitive, gtk_widget_unparent, gtk_window_fullscreen, gtk_window_is_fullscreen, gtk_window_minimize,
+    gtk_window_unfullscreen,
 };
 use super::runtime;
 use crate::types::{Event, Menu, MenuEntry, Modifiers, Shortcut, StandardItem, WebViewId};
@@ -368,6 +369,7 @@ fn close_open() {
     if let Some((_, popover)) = OPEN.take() {
         disconnect_data(popover, popover);
         unsafe {
+            gtk_widget_set_sensitive(popover, FALSE);
             gtk_widget_unparent(popover);
             g_object_unref(popover);
         }
