@@ -17,11 +17,13 @@ const IDLE: Duration = Duration::from_millis(1000);
 const AWAY: Duration = Duration::from_secs(5);
 const FRESH: Duration = Duration::from_secs(1);
 const INFO_GAP: Duration = Duration::from_secs(1);
-const QUIET: Duration = Duration::from_millis(250);
+const REPAINT: Duration = Duration::from_millis(40);
+const QUIET: Duration = Duration::from_millis(400);
 const LOOK_AROUND: Duration = Duration::from_millis(500);
-const LOOK_ANYWAY: Duration = Duration::from_secs(1);
+const LOOK_ANYWAY: Duration = Duration::from_secs(2);
 const FIRST_ANSWER: Duration = Duration::from_millis(100);
 const ANSWER: Duration = Duration::from_secs(2);
+const REST: u32 = 15;
 const TRIALS: u64 = 3;
 const PIECE: usize = 16 * 1024;
 const SMALL_CHANGE: usize = 4;
@@ -116,6 +118,7 @@ pub struct Painter<'a> {
     hunting: bool,
     input_at: Instant,
     whole_at: Instant,
+    whole_cost: Duration,
     page: String,
     lines: Vec<String>,
     shown_text: Option<String>,
@@ -141,6 +144,7 @@ impl<'a> Painter<'a> {
             hunting: false,
             input_at: Instant::now(),
             whole_at: Instant::now(),
+            whole_cost: Duration::ZERO,
             page: String::new(),
             lines: Vec::new(),
             shown_text: None,
@@ -189,7 +193,7 @@ impl<'a> Painter<'a> {
             self.hunting &= changed.is_none();
             self.read_info(changed.is_some());
             let first = if self.mode == Mode::Text { TEXT_RETRY } else { FIRST_RETRY };
-            let delay = pace.after(changed, fresh, first, if wanted.away { AWAY } else { IDLE });
+            let delay = pace.after(changed, fresh, first, if wanted.away { AWAY } else { IDLE.max(self.whole_cost * REST) });
             next = (Instant::now() + delay).max(started + FRAME);
         }
     }
@@ -252,13 +256,14 @@ impl<'a> Painter<'a> {
                     self.unchecked.get_or_insert_with(Instant::now);
                     return self.present(&drawing.out, drawing.cells);
                 }
-                Part::Same if !self.hunting => return Ok(None),
+                Part::Same if !self.hunting || self.input_at.elapsed() < REPAINT => return Ok(None),
                 Part::Same | Part::Missed => {}
             }
         }
         self.whole_at = Instant::now();
         self.unchecked = None;
         let png = self.screenshot(None)?;
+        self.whole_cost = self.whole_at.elapsed();
         self.turned = wanted.turned;
         match self.canvas.draw(&png, &surface)? {
             Some(drawing) => self.present(&drawing.out, drawing.cells),

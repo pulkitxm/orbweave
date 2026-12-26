@@ -188,7 +188,7 @@ def measure(options, base, mode, size, env, browser):
             for name, press in (("key ms", b"\x1b[B" if mode == "text" else b"x"), ("click ms", b"\x1b[<0;40;12M\x1b[<0;40;12m"))[: 1 if mode == "text" else 2]:
                 spans = []
                 for turn in range(options.presses):
-                    time.sleep(0.12 + 0.017 * (turn % 5))
+                    time.sleep(0.05 + 0.07 * (turn % 6))
                     start = len(terminal.log)
                     spans.append(terminal.first_update(start, terminal.send(press)))
                     terminal.quiet(0.1)
