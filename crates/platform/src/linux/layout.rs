@@ -1,24 +1,55 @@
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
-use std::ffi::c_int;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ffi::{c_int, c_uint};
 
 use super::dispatch;
 use super::ffi::{
-    GdkRectangle, Ptr, gtk_box_new, gtk_custom_layout_new, gtk_widget_allocate, gtk_widget_get_first_child, gtk_widget_get_next_sibling,
-    gtk_widget_get_parent, gtk_widget_measure, gtk_widget_queue_allocate, gtk_widget_set_layout_manager, gtk_widget_size_allocate,
+    GdkRectangle, Ptr, cstring, gdk_display_get_default, gtk_box_new, gtk_css_provider_load_from_data, gtk_css_provider_new,
+    gtk_custom_layout_new, gtk_style_context_add_provider_for_display, gtk_widget_add_css_class, gtk_widget_allocate,
+    gtk_widget_get_first_child, gtk_widget_get_next_sibling, gtk_widget_get_parent, gtk_widget_measure, gtk_widget_queue_allocate,
+    gtk_widget_remove_css_class, gtk_widget_set_layout_manager, gtk_widget_set_overflow, gtk_widget_size_allocate,
 };
 use super::runtime;
-use crate::types::{Event, Rect, WindowId};
+use crate::types::{Corners, Event, Rect, WindowId};
 
 const HORIZONTAL: c_int = 0;
 const VERTICAL: c_int = 1;
+const OVERFLOW_VISIBLE: c_int = 0;
+const OVERFLOW_HIDDEN: c_int = 1;
+const STYLE_PRIORITY_APPLICATION: c_uint = 600;
 
 type Watched = HashMap<usize, (WindowId, (c_int, c_int))>;
+
+type Rounding = (Corners, c_int);
+
+const SQUARE: Rounding = (Corners::All, 0);
+
+struct Styles {
+    provider: Ptr,
+    used: BTreeSet<Rounding>,
+}
+
+impl Styles {
+    fn install() -> Self {
+        let provider = unsafe { gtk_css_provider_new() };
+        unsafe { gtk_style_context_add_provider_for_display(gdk_display_get_default(), provider, STYLE_PRIORITY_APPLICATION) };
+        Self { provider, used: BTreeSet::new() }
+    }
+
+    fn include(&mut self, rounding: Rounding) {
+        if self.used.insert(rounding) {
+            let css = cstring(&corner_css(&self.used));
+            unsafe { gtk_css_provider_load_from_data(self.provider, css.as_ptr(), -1) };
+        }
+    }
+}
 
 thread_local! {
     static FRAMES: RefCell<HashMap<usize, Rect>> = RefCell::new(HashMap::new());
     static FILLED: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
     static WATCHED: RefCell<Watched> = RefCell::new(HashMap::new());
+    static ROUNDED: RefCell<HashMap<usize, Rounding>> = RefCell::new(HashMap::new());
+    static STYLES: RefCell<Styles> = RefCell::new(Styles::install());
 }
 
 fn key(widget: Ptr) -> usize {
@@ -51,16 +82,60 @@ pub(crate) fn set_frame(widget: Ptr, frame: Rect) {
 pub(crate) fn forget(widget: Ptr) {
     FRAMES.with_borrow_mut(|frames| frames.remove(&key(widget)));
     FILLED.with_borrow_mut(|filled| filled.remove(&key(widget)));
+    ROUNDED.with_borrow_mut(|rounded| rounded.remove(&key(widget)));
+}
+
+fn corner_class((corners, radius): Rounding) -> String {
+    match corners {
+        Corners::All => format!("orbweave-corners-{radius}"),
+        Corners::Bottom => format!("orbweave-bottom-corners-{radius}"),
+    }
+}
+
+fn corner_css(used: &BTreeSet<Rounding>) -> String {
+    let rule = |rounding: &Rounding| {
+        let top = if rounding.0 == Corners::Bottom { 0 } else { rounding.1 };
+        format!(".{} {{ border-radius: {top}px {top}px {bottom}px {bottom}px; }}\n", corner_class(*rounding), bottom = rounding.1)
+    };
+    used.iter().map(rule).collect()
+}
+
+fn round(widget: Ptr, previous: Rounding, next: Rounding) {
+    if previous == next {
+        return;
+    }
+    if previous.1 > 0 {
+        let class = cstring(&corner_class(previous));
+        unsafe { gtk_widget_remove_css_class(widget, class.as_ptr()) };
+    }
+    if next.1 > 0 {
+        STYLES.with_borrow_mut(|styles| styles.include(next));
+        let class = cstring(&corner_class(next));
+        unsafe { gtk_widget_add_css_class(widget, class.as_ptr()) };
+    }
+    unsafe { gtk_widget_set_overflow(widget, if next.1 > 0 { OVERFLOW_HIDDEN } else { OVERFLOW_VISIBLE }) };
+}
+
+fn is_filled(widget: Ptr) -> bool {
+    FILLED.with_borrow(|filled| filled.contains(&key(widget)))
+}
+
+pub(crate) fn set_corner_radius(widget: Ptr, radius: f64, corners: Corners) {
+    let next = (corners, pixels(radius));
+    let previous = ROUNDED.with_borrow_mut(|rounded| rounded.insert(key(widget), next)).unwrap_or(SQUARE);
+    if !is_filled(widget) {
+        round(widget, previous, next);
+    }
 }
 
 pub(crate) fn set_filled(widget: Ptr, filled: bool) {
-    FILLED.with_borrow_mut(|set| {
-        if filled {
-            set.insert(key(widget));
-        } else {
-            set.remove(&key(widget));
-        }
-    });
+    let changed = FILLED.with_borrow_mut(|set| if filled { set.insert(key(widget)) } else { set.remove(&key(widget)) });
+    let rounding = ROUNDED.with_borrow(|rounded| rounded.get(&key(widget)).copied()).unwrap_or(SQUARE);
+    match (changed, filled) {
+        (true, true) => round(widget, rounding, SQUARE),
+        (true, false) => round(widget, SQUARE, rounding),
+        (false, _) => {}
+    }
 }
 
 pub(crate) fn allocate_detached(container: Ptr, width: f64, height: f64) {
@@ -116,8 +191,7 @@ fn child_minimum(child: Ptr) -> (c_int, c_int) {
 unsafe extern "C" fn allocate(widget: Ptr, width: c_int, height: c_int, _baseline: c_int) {
     let mut child = unsafe { gtk_widget_get_first_child(widget) };
     while !child.is_null() {
-        let filled = FILLED.with_borrow(|filled| filled.contains(&key(child)));
-        let frame = if filled { None } else { FRAMES.with_borrow(|frames| frames.get(&key(child)).copied()) };
+        let frame = if is_filled(child) { None } else { FRAMES.with_borrow(|frames| frames.get(&key(child)).copied()) };
         let rectangle = placement(frame, (width, height), child_minimum(child));
         unsafe { gtk_widget_size_allocate(child, &rectangle, -1) };
         child = unsafe { gtk_widget_get_next_sibling(child) };
@@ -153,6 +227,14 @@ mod tests {
     fn children_without_frames_fill_the_parent() {
         let placed = placement(None, (640, 480), (0, 0));
         assert_eq!((placed.x, placed.y, placed.width, placed.height), (0, 0, 640, 480));
+    }
+
+    #[test]
+    fn every_radius_in_use_has_one_style_rule() {
+        let css = corner_css(&BTreeSet::from([(Corners::Bottom, 15), (Corners::All, 10)]));
+        let all = ".orbweave-corners-10 { border-radius: 10px 10px 10px 10px; }\n";
+        let bottom = ".orbweave-bottom-corners-15 { border-radius: 0px 0px 15px 15px; }\n";
+        assert_eq!(css, format!("{all}{bottom}"));
     }
 
     #[test]

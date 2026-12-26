@@ -1419,7 +1419,7 @@
     const lane = quick ? QUICK_BAR : ui.find.open || !el.agentBar.hidden ? TOP_LANE : 0;
     const foot = ui.toasts.length ? FOOT_LANE : 0;
     const framed = !quick && appearance().page_frame !== false;
-    const radius = framed && ui.state.platform === 'macos' ? PAGE_RADIUS : 0;
+    const radius = framed && ui.state.platform !== 'windows' ? PAGE_RADIUS : 0;
     const look = quick ? Object.assign({}, appearance(), { sidebar_hidden: true }) : appearance();
     const layout = Layout.compute({ width: ui.viewport.width, height: ui.viewport.height, appearance: look, revealed: ui.revealed && !quick, sidebarWidth: ui.localWidth, framed, lane, foot });
     const slide = Layout.slides(ui.layout, layout) ? slideMs() : 0;

@@ -312,7 +312,12 @@ impl App {
 
     pub fn set_window_buttons(&mut self, _id: WindowId, _offset: Option<f64>) {}
 
-    pub fn set_corner_radius(&mut self, _id: WebViewId, _radius: f64, _corners: Corners) {}
+    pub fn set_corner_radius(&mut self, id: WebViewId, radius: f64, corners: Corners) {
+        if let Some(entry) = self.webviews.get(&id) {
+            let parked = matches!(entry.parent, Parent::Host(_));
+            layout::set_corner_radius(entry.view, if parked { 0.0 } else { radius }, corners);
+        }
+    }
 
     pub fn set_visible(&mut self, id: WebViewId, visible: bool) {
         if !visible {
@@ -338,6 +343,9 @@ impl App {
         menu::dismiss(id);
         webview::move_to(entry.view, target);
         entry.parent = parent;
+        if matches!(parent, Parent::Host(_)) {
+            layout::set_corner_radius(entry.view, 0.0, Corners::All);
+        }
         registry::set_hosted(id, matches!(parent, Parent::Host(_)));
         unsafe { gtk_widget_queue_allocate(target) };
         self.refresh(previous);
