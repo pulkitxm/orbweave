@@ -95,7 +95,7 @@ pub fn launch(options: LaunchOptions) -> ExitCode {
     }
     let lock = match run_dir.acquire_lock() {
         Ok(lock) => lock,
-        Err(LockError::AlreadyRunning) => return crate::client::handoff(&run_dir, &options.urls),
+        Err(LockError::AlreadyRunning) => return crate::client::handoff(&run_dir, &options),
         Err(LockError::Io(error)) => {
             eprintln!("orbweave: instance lock failed: {error}");
             return ExitCode::from(1);
@@ -247,7 +247,6 @@ impl Browser {
         match event {
             Event::Ready => self.start(app),
             Event::QuitRequested => self.quit(app),
-            Event::OpenUrls(_) if crate::bench::repeats_launch_urls() => {}
             Event::OpenUrls(urls) => self.open_urls(app, urls, Surface::Handoff),
             Event::ThemeChanged { dark } => {
                 self.dark = dark;

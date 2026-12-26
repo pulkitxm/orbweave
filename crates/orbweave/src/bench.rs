@@ -89,10 +89,6 @@ pub fn enabled() -> bool {
     BENCH.get().is_some()
 }
 
-pub fn repeats_launch_urls() -> bool {
-    enabled() && !cfg!(target_vendor = "apple")
-}
-
 pub fn tab_sleep_after_s() -> Option<u64> {
     BENCH.get().and_then(|bench| bench.sleep_after_s)
 }
@@ -210,7 +206,6 @@ mod tests {
     #[test]
     fn marks_cost_nothing_and_commands_pass_through_when_bench_mode_is_off() {
         assert!(!enabled());
-        assert!(!repeats_launch_urls());
         let mut built = false;
         mark_with("never", || {
             built = true;

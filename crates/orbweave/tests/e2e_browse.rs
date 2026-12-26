@@ -385,6 +385,29 @@ fn a_dialog_in_a_users_tab_answers_page_tools_at_once() {
 }
 
 #[test]
+fn addresses_and_files_given_at_launch_open_once() {
+    let pages = Pages::start();
+    let mut session = Session::launch();
+    let file = session.scratch("fern care.html");
+    std::fs::write(&file, "<title>Fern care</title><p>Water them.").expect("a page");
+    let file = file.to_str().expect("a path").to_owned();
+    let open = |session: &Session, part: &str| {
+        let list = session.ok("tabs.list", json!({}));
+        list["tabs"].as_array().into_iter().flatten().filter(|tab| tab["url"].as_str().is_some_and(|url| url.contains(part))).count()
+    };
+    let (first, second, third) = (pages.url("/page/first"), pages.url("/page/second"), pages.url("/page/third"));
+
+    session.relaunch_at(&[&first, &file]);
+    eventually("both to open", || (open(&session, "/page/first") > 0 && open(&session, "fern%20care.html") > 0).then_some(()));
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!((open(&session, "/page/first"), open(&session, "fern%20care.html")), (1, 1));
+
+    session.launch_again(&[&second]);
+    session.launch_again(&["--new-window", &third]);
+    eventually("the later addresses", || (open(&session, "/page/second") == 1 && open(&session, "/page/third") == 1).then_some(()));
+}
+
+#[test]
 fn a_dialog_that_holds_up_a_load_ends_the_wait() {
     let pages = Pages::start();
     let session = Session::launch();

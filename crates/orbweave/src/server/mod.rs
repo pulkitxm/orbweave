@@ -21,7 +21,7 @@ use orbweave_platform::{App, Proxy};
 use orbweave_registry::Permission;
 use serde_json::{Value, json};
 
-use crate::browser::{self, Browser};
+use crate::browser::{self, Browser, windows};
 use crate::catalogue::Catalogue;
 use crate::command::{Agent, Caller, Responder, Surface};
 use crate::commands::surfaces::skills;
@@ -209,9 +209,15 @@ impl Shared {
         }
     }
 
-    pub fn open(&self, urls: Vec<String>) {
+    pub fn open(&self, urls: Vec<String>, new_window: bool) {
         self.proxy.send(Box::new(move |app: &mut App| {
-            browser::with(app, move |browser, app| browser.open_urls(app, urls, Surface::Handoff));
+            browser::with(app, move |browser, app| {
+                if new_window {
+                    windows::open_window(browser, app, urls);
+                } else {
+                    browser.open_urls(app, urls, Surface::Handoff);
+                }
+            });
         }));
     }
 }
@@ -291,7 +297,7 @@ impl VendorHandler for Vendor {
                     .and_then(Value::as_array)
                     .map(|urls| urls.iter().filter_map(Value::as_str).map(str::to_owned).collect())
                     .unwrap_or_default();
-                self.0.open(urls);
+                self.0.open(urls, params["newWindow"] == json!(true));
                 Ok(json!({ "ok": true }))
             }
             PING => Ok(json!({ "pid": std::process::id(), "version": env!("CARGO_PKG_VERSION") })),

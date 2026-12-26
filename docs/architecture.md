@@ -17,7 +17,7 @@ One binary, `orbweave`, with these roles chosen by its arguments (`docs/app.md` 
 
 | Invocation | Role |
 |---|---|
-| `orbweave` or `orbweave <url> ...` | The browser. If one is already running for this data directory, hand the URLs to it and exit. |
+| `orbweave` or `orbweave <url or file> ...` | The browser. If one is already running for this data directory, hand the addresses to it and exit. `--new-window` opens them in another window. |
 | `orbweave serve [--agents-only] [--headless]` | The browser started for agents, without a window until a human asks for one. |
 | `orbweave <command> ...` | A CLI client. Finds the running browser through the endpoint file, launching it if needed, sends one registry command, prints the result. `orbweave open <url>` is the alias of `orbweave tab open <url>`. |
 | `orbweave mcp` | An MCP stdio bridge: pipes newline-delimited JSON-RPC between stdin/stdout and the browser's local socket. |

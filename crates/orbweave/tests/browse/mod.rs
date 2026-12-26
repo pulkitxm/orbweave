@@ -192,9 +192,14 @@ impl Session {
     }
 
     pub fn relaunch(&mut self) {
+        self.relaunch_at(&[]);
+    }
+
+    pub fn relaunch_at(&mut self, words: &[&str]) {
         self.ok("app.quit", json!({}));
         assert!(self.exited(Duration::from_secs(20)), "app.quit did not end the process");
         let child = support::home(&mut support::command(self.data.path()), self.home.path())
+            .args(words)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::inherit())
@@ -202,6 +207,15 @@ impl Session {
             .unwrap_or_else(|error| panic!("cannot start {}: {error}", support::BINARY));
         self.child = Some(child);
         self.wait_ready();
+    }
+
+    pub fn launch_again(&self, words: &[&str]) {
+        let status = support::home(&mut support::command(self.data.path()), self.home.path())
+            .args(words)
+            .stdin(Stdio::null())
+            .status()
+            .unwrap_or_else(|error| panic!("cannot start {}: {error}", support::BINARY));
+        assert!(status.success(), "{words:?} was not handed to the running browser");
     }
 
     fn run_dir(&self) -> RunDir {

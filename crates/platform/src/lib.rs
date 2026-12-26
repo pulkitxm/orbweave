@@ -30,6 +30,7 @@ mod https_upgrade;
 mod keymap;
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 mod launch;
+pub use launch::file_url;
 #[cfg(any(target_os = "linux", target_os = "windows", test))]
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 mod overlay_layout;

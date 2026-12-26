@@ -89,7 +89,7 @@ fn window_new() -> Command {
         )
     };
     Command::new(spec, |ctx, _args, responder| {
-        let window = windows::open_window(ctx.browser, ctx.app);
+        let window = windows::open_window(ctx.browser, ctx.app, Vec::new());
         let tab = ctx.browser.windows.by_id(window).and_then(|entry| entry.active_tab.clone());
         responder.ok(json!({ "window": window.0, "tab": tab }));
     })

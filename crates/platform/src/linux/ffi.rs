@@ -238,7 +238,6 @@ api! {
     ) -> c_uint;
     fn g_app_info_launch_default_for_uri(uri: *const c_char, context: Ptr, error: *mut *mut GError) -> c_int;
     fn g_file_new_for_path(path: *const c_char) -> Ptr;
-    fn g_file_new_for_commandline_arg(arg: *const c_char) -> Ptr;
     fn g_file_get_uri(file: Ptr) -> *mut c_char;
 
     fn gtk_init_check() -> c_int;

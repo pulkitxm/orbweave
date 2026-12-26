@@ -11,6 +11,7 @@ use super::regex::Regex;
 use super::{DialogRule, engine};
 use crate::browser::Browser;
 use crate::browser::tabs::OpenTab;
+use crate::browser::windows;
 use crate::command::{Caller, Command, Ctx, Responder};
 use crate::commands::env::dangerous;
 use crate::error::{CommandError, ErrorCode, Failure};
@@ -345,7 +346,7 @@ fn describe_loaded(browser: &Browser, tab: &str) -> Value {
 fn open(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let url = text(&args, "url").unwrap_or_default().to_owned();
     let hidden = ctx.caller.is_agent() || ctx.browser.windows.main().is_none();
-    let background = args.get("background").and_then(Value::as_bool).unwrap_or(hidden);
+    let background = ctx.browser.options.agents_only || args.get("background").and_then(Value::as_bool).unwrap_or(hidden);
     let wait = text(&args, "waitUntil").unwrap_or("load").to_owned();
     let want_snapshot = args.get("snapshot").and_then(Value::as_bool).unwrap_or(false);
     let limit = timeout(&args, NAV_TIMEOUT);
@@ -365,6 +366,9 @@ fn open(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     }
     if !background && ctx.caller.is_agent() && !ctx.browser.settings.agents.background_tabs {
         return responder.fail(CommandError::denied("agents may not open visible tabs here").with_hint("tab_open with background true"));
+    }
+    if !background && ctx.browser.windows.main().is_none() {
+        windows::open_main(ctx.browser, ctx.app);
     }
     let request = OpenTab { url, space: Some(space.clone()), background, owner: owner.clone(), section: Some(Section::Today) };
     let tab = match ctx.browser.open_tab(ctx.app, request) {
