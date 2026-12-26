@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 
 const SETTINGS: [&str; 4] = ["privacy.block_third_party_cookies", "privacy.safe_browsing", "privacy.trim_referrer", "general.spell_check"];
 
+const CROSS_SITE: &str = if cfg!(target_os = "windows") { "; SameSite=None; Secure" } else { "" };
+
 #[derive(Debug, Clone)]
 struct Visit {
     path: String,
@@ -130,7 +132,7 @@ impl Recorder {
             .get("/plain", |_req: Request, ex: &mut Exchange<'_>| ex.respond(page(&[], "", "<p>plain</p>")))
             .get("/seen/{name}", move |req: Request, ex: &mut Exchange<'_>| {
                 let name = req.param("name").unwrap_or_default().to_owned();
-                let cookie = format!("{name}=synthetic; Path=/");
+                let cookie = format!("{name}=synthetic; Path=/{CROSS_SITE}");
                 let visit = Visit { path: name, referrer: req.header("referer").unwrap_or_default().to_owned() };
                 log.lock().unwrap_or_else(PoisonError::into_inner).push(visit);
                 ex.respond(page(&[("Set-Cookie", &cookie)], "", "<p>seen</p>"))
@@ -244,7 +246,7 @@ fn lax_pages_send_only_their_origin_to_other_sites() {
     assert_eq!(recorder.next("meta").referrer, origin, "an open tab trims again at its next load");
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn third_party_cookies_follow_the_setting_in_open_tabs() {
     let recorder = Recorder::start();

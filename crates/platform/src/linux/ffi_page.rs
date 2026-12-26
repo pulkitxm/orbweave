@@ -114,6 +114,12 @@ api! {
     fn soup_message_headers_replace(headers: Ptr, name: *const c_char, value: *const c_char);
     fn webkit_web_view_save(view: Ptr, mode: c_int, cancellable: Ptr, callback: Option<AsyncReady>, data: Ptr);
     fn webkit_web_view_save_finish(view: Ptr, result: Ptr, error: *mut *mut GError) -> Ptr;
+    fn webkit_web_context_set_web_process_extensions_directory(context: Ptr, directory: *const c_char);
+    fn webkit_user_message_new(name: *const c_char, parameters: Ptr) -> Ptr;
+    fn webkit_user_message_get_fd_list(message: Ptr) -> Ptr;
+    fn webkit_web_view_send_message_to_page(view: Ptr, message: Ptr, cancellable: Ptr, callback: Option<AsyncReady>, data: Ptr);
+    fn webkit_web_view_send_message_to_page_finish(view: Ptr, result: Ptr, error: *mut *mut GError) -> Ptr;
+    fn g_unix_fd_list_get(list: Ptr, index: c_int, error: *mut *mut GError) -> c_int;
     fn webkit_web_view_get_inspector(view: Ptr) -> Ptr;
     fn webkit_web_inspector_show(inspector: Ptr);
     fn webkit_authentication_request_get_host(request: Ptr) -> *const c_char;

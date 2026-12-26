@@ -2,6 +2,14 @@ use std::path::PathBuf;
 
 use crate::types::{Rect, WebViewId};
 
+#[cfg(target_os = "linux")]
+pub use crate::linux::pdf_text_hint;
+
+#[cfg(not(target_os = "linux"))]
+pub fn pdf_text_hint() -> Option<&'static str> {
+    None
+}
+
 #[derive(Debug)]
 pub enum EnvEvent {
     DocumentResponse { webview: WebViewId, response: DocumentResponse },

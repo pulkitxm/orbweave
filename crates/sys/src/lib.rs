@@ -4,7 +4,8 @@ pub mod codesign;
 pub mod compress;
 pub mod crypto;
 #[cfg(all(unix, not(target_vendor = "apple")))]
-mod dylib;
+#[doc(hidden)]
+pub mod dylib;
 pub mod fsx;
 pub mod hash;
 pub mod hmac;

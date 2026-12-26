@@ -235,6 +235,97 @@ fn downloads_land_in_the_agent_folder_and_risky_files_are_held() {
     assert!(none.stderr.starts_with("timeout: "), "{}", none.stderr);
 }
 
+fn synthetic_pdf(pages: &[&str], trailer: &str) -> Vec<u8> {
+    let kids: Vec<String> = (0..pages.len()).map(|index| format!("{} 0 R", 4 + index * 2)).collect();
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        format!("<< /Type /Pages /Kids [{}] /Count {} >>", kids.join(" "), pages.len()),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
+    ];
+    for (index, text) in pages.iter().enumerate() {
+        let content = format!("BT /F1 24 Tf 72 700 Td ({text}) Tj ET");
+        objects.push(format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents {} 0 R >>",
+            5 + index * 2
+        ));
+        objects.push(format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()));
+    }
+    let mut pdf = String::from("%PDF-1.4\n");
+    let mut table = String::from("0000000000 65535 f \n");
+    for (index, object) in objects.iter().enumerate() {
+        table.push_str(&format!("{:010} 00000 n \n", pdf.len()));
+        pdf.push_str(&format!("{} 0 obj\n{object}\nendobj\n", index + 1));
+    }
+    let (start, size) = (pdf.len(), objects.len() + 1);
+    pdf.push_str(&format!("xref\n0 {size}\n{table}trailer\n<< /Size {size} /Root 1 0 R {trailer} >>\nstartxref\n{start}\n%%EOF\n"));
+    pdf.into_bytes()
+}
+
+#[cfg(target_os = "linux")]
+fn reads_pdf_text() -> bool {
+    use std::ffi::{c_char, c_int, c_void};
+
+    #[cfg_attr(target_env = "gnu", link(name = "dl"))]
+    unsafe extern "C" {
+        fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
+    }
+    const RTLD_NOW: c_int = 2;
+    !unsafe { dlopen(c"libpoppler-glib.so.8".as_ptr(), RTLD_NOW) }.is_null()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn reads_pdf_text() -> bool {
+    cfg!(target_os = "macos")
+}
+
+#[test]
+fn pdf_files_are_read_as_text_or_refused_with_a_hint() {
+    let env = Env::launch();
+    let folder = env.agent_folder();
+    std::fs::create_dir_all(&folder).expect("the agent folder");
+    let write = |name: &str, bytes: &[u8]| std::fs::write(folder.join(name), bytes).expect("a PDF fixture");
+    write("two pages #1.pdf", &synthetic_pdf(&["Quarterly report", "Second page"], ""));
+    write("fake.pdf", b"plain words, not a document");
+    let key = "41".repeat(32);
+    let lock = format!("/ID [<00> <00>] /Encrypt << /Filter /Standard /V 1 /R 2 /P -4 /O <{key}> /U <{key}> >>");
+    write("locked.pdf", &synthetic_pdf(&["Hidden words"], &lock));
+
+    let refused = |name: &str, hint: &str| {
+        let run = env.fails(&["file", "read", name]);
+        assert!(
+            run.stderr.starts_with("unsupported_on_platform: this PDF has no extractable text on this platform"),
+            "{name}: {}",
+            run.stderr
+        );
+        assert!(run.stderr.contains(hint), "{name}: {}", run.stderr);
+        assert!(!run.stderr.contains("Hidden words"), "{name}: {}", run.stderr);
+    };
+    if reads_pdf_text() {
+        for mode in ["text", "markdown"] {
+            let read = env.json(&["file", "read", "two pages #1.pdf", "--as", mode]);
+            let content = read["content"].as_str().unwrap_or_default();
+            let (first, second) = (content.find("Quarterly report"), content.find("Second page"));
+            assert!(first.is_some() && first < second, "{read}");
+            assert_eq!(read["mime"], "application/pdf");
+            assert_eq!(read["truncated"], false);
+        }
+        refused("fake.pdf", "file_read --as meta");
+        if cfg!(target_os = "linux") {
+            refused("locked.pdf", "file_read --as meta");
+        }
+    } else {
+        let hint = if cfg!(target_os = "linux") { "libpoppler-glib8t64" } else { "file_read --as meta" };
+        for name in ["two pages #1.pdf", "fake.pdf", "locked.pdf"] {
+            refused(name, hint);
+        }
+    }
+    let missing = env.fails(&["file", "read", "absent.pdf"]);
+    assert!(missing.stderr.starts_with("not_found: "), "{}", missing.stderr);
+    let meta = env.json(&["file", "read", "two pages #1.pdf", "--as", "meta"]);
+    assert_eq!(meta["mime"], "application/pdf");
+    assert!(meta["content"].is_null(), "{meta}");
+}
+
 #[test]
 fn cookies_storage_sessions_and_indexeddb_round_trip() {
     let fixture = Fixture::start();

@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use orbweave_platform::slices::env::pdf_text_hint;
 use orbweave_platform::{App, Event};
 use orbweave_registry::{Effects, Example, Field, Permission, Shape};
 use serde::Serialize;
@@ -593,7 +594,8 @@ fn read_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
                 Some(text) => text,
                 None => {
                     return responder.fail(
-                        CommandError::unsupported("this PDF has no extractable text on this platform").with_hint("file_read --as meta"),
+                        CommandError::unsupported("this PDF has no extractable text on this platform")
+                            .with_hint(pdf_text_hint().unwrap_or("file_read --as meta")),
                     );
                 }
             }

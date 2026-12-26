@@ -68,6 +68,7 @@ if (location.search === "?seed") {
   localStorage.setItem("seed", "kept");
 }
 </script></body></html>"#;
+    const BALLAST_SEEN: u64 = 80 * 1024 * 1024;
     const TEST_AGENT: &str = "orbweave-test-agent/1.0";
 
     const STAFF_TOKEN: &str = "YWRhOmNvcnJlY3Q=";
@@ -1076,6 +1077,7 @@ if (location.search === "?seed") {
         });
         queue_data_steps();
         queue_emulation_steps();
+        queue_usage_steps();
         queue_download_steps();
         step("notifications reach the desktop service without markup", |app| {
             if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none() {
@@ -1154,6 +1156,7 @@ if (location.search === "?seed") {
             let restored = id(|state| state.restored);
             app.destroy_webview(restored);
             check(app.url(restored).is_none(), "destroyed view is gone");
+            check(app.page_usage(restored).is_none(), "a destroyed view has no process");
             next(app);
         });
     }
@@ -1325,6 +1328,53 @@ if (location.search === "?seed") {
 
     fn download_dir() -> PathBuf {
         std::env::temp_dir().join(format!("orbweave-download-folder-{}", std::process::id()))
+    }
+
+    fn memory(app: &App, webview: WebViewId) -> u64 {
+        app.page_usage(webview).map_or(0, |usage| usage.memory_bytes)
+    }
+
+    fn expect_own_memory(app: &mut App) {
+        let before = (memory(app, extra()), memory(app, page()));
+        app.eval(
+            extra(),
+            World::Page,
+            "window.ballast = new Uint8Array(100 * 1024 * 1024).fill(7); return ballast.length;",
+            Box::new(move |app, result| {
+                check(result.is_ok(), &format!("ballast {result:?}"));
+                let after = (memory(app, extra()), memory(app, page()));
+                check(after.0 > before.0 + BALLAST_SEEN, &format!("the page that allocates grows: {before:?} {after:?}"));
+                check(after.1 < before.1 + BALLAST_SEEN / 2, &format!("the other page does not: {before:?} {after:?}"));
+                next(app);
+            }),
+        );
+    }
+
+    fn queue_usage_steps() {
+        step("every loaded page reports its process", |app| {
+            check(app.page_usage(WebViewId(9999)).is_none(), "unknown pages have no process");
+            wait_until(app, "page usage", |app| [page(), extra()].iter().all(|webview| memory(app, *webview) > 1_000_000));
+        });
+        step("memory belongs to the page that allocates it", expect_own_memory);
+        step("another site can move the page to another process", |app| {
+            let before = loads(extra());
+            app.load_url(extra(), &site_url("/site").replace(SITE_HOST, "localhost"));
+            wait_until(app, "page usage on another site", move |app| loads(extra()) > before && app.page_usage(extra()).is_some());
+        });
+        step("the new process is the one measured", expect_own_memory);
+        step("a busy page uses CPU time", |app| {
+            let before = app.page_usage(extra()).map_or(0, |usage| usage.cpu_ms);
+            app.eval(
+                extra(),
+                World::Page,
+                "const end = performance.now() + 500; while (performance.now() < end); return true;",
+                Box::new(move |app, result| {
+                    let after = app.page_usage(extra()).map_or(0, |usage| usage.cpu_ms);
+                    check(result.is_ok() && after >= before + 200, &format!("cpu {before} ms, then {after} ms"));
+                    next(app);
+                }),
+            );
+        });
     }
 
     fn queue_download_steps() {

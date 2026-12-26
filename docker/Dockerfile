@@ -10,7 +10,7 @@ FROM debian:bookworm-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       ca-certificates tini xvfb xauth \
-      libgtk-4-1 libwebkitgtk-6.0-4 \
+      libgtk-4-1 libwebkitgtk-6.0-4 libpoppler-glib8 \
       gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
       fonts-liberation fonts-dejavu-core fonts-noto-color-emoji \
  && rm -rf /var/lib/apt/lists/* \

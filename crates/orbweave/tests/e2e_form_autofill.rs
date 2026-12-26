@@ -69,13 +69,13 @@ fn installed(app: &App, tab: &str) -> Value {
     eval(app, tab, "Object.getOwnPropertyNames(window).some((name) => name.endsWith(':autofill'))")
 }
 
-fn choose(app: &App, tab: &str, form: &str, id: &str, fields: &[(&str, &str)], loaded: &str) {
+fn choose(app: &App, tab: &str, form: &str, id: &str, fields: &[(&str, &str)], document: &str) {
     let (names, kinds): (Vec<&str>, Vec<&str>) = fields.iter().copied().unzip();
     let js = format!(
         "const kinds = {}; \
          const found = await __orbweave.run({{ op: 'eval', args: {{}} }}, async () => {}.map((name) => document.querySelector(`[name=${{name}}]`))); \
          const fields = found.value.map((item, at) => [item.ref, kinds[at]]); \
-         window.webkit.messageHandlers.agent.postMessage(JSON.stringify({{ ow: 'env', k: 'autofill', ask: 'fill', form: {form:?}, id: {id:?}, fields, loaded: {loaded} }})); \
+         window.webkit.messageHandlers.agent.postMessage(JSON.stringify({{ ow: 'env', k: 'autofill', ask: 'fill', form: {form:?}, id: {id:?}, fields, document: {document} }})); \
          return true;",
         json!(kinds),
         json!(names),
@@ -83,7 +83,7 @@ fn choose(app: &App, tab: &str, form: &str, id: &str, fields: &[(&str, &str)], l
     eval(app, tab, &js);
 }
 
-const LOADED: &str = "String(performance.timeOrigin)";
+const DOCUMENT: &str = "__orbweave.document";
 
 fn values(app: &App, tab: &str, names: &[&str]) -> Value {
     eval(app, tab, &format!("{}.map((name) => document.querySelector(`[name=${{name}}]`).value)", json!(names)))
@@ -116,7 +116,7 @@ fn an_address_fills_visible_empty_fields_and_never_submits() {
     let tab = open(&app, &pages.url("/checkout"));
     assert_eq!(installed(&app, &tab), json!(true));
     eval(&app, &tab, "document.querySelector('[name=city]').value = 'Paris'; return true;");
-    choose(&app, &tab, "address", "home", ADDRESS, LOADED);
+    choose(&app, &tab, "address", "home", ADDRESS, DOCUMENT);
     let names = ["name", "email", "street", "city", "country", "tel"];
     let wanted = json!(["Ada Lovelace", "ada@example.com", STREET, "Paris", "GB", ""]);
     eventually("the address to be filled", || (values(&app, &tab, &names) == wanted).then_some(()));
@@ -131,7 +131,7 @@ fn a_card_is_filled_from_the_keychain_and_its_number_stays_there() {
     person(&app, "trace.start", json!({ "path": trace, "screenshots": "off" }));
     let id = save_card(&app);
     let tab = open(&app, &pages.url("/checkout"));
-    choose(&app, &tab, "card", &id, CARD, LOADED);
+    choose(&app, &tab, "card", &id, CARD, DOCUMENT);
     eventually("the card to be filled", || number_filled(&app, &tab).then_some(()));
     eventually("the expiry to be filled", || {
         (values(&app, &tab, &["owner", "month", "expiry", "code"]) == json!(["Ada Lovelace", "08", "08/31", ""])).then_some(())
@@ -156,7 +156,7 @@ fn a_filled_number_never_reaches_a_recording_or_the_network_log() {
     let tab = open(&app, &pages.url("/checkout"));
     person(&app, "macro.record.start", json!({ "name": "pay", "tab": tab }));
     person(&app, "network.capture", json!({ "tab": tab, "bodies": true }));
-    choose(&app, &tab, "card", &id, CARD, LOADED);
+    choose(&app, &tab, "card", &id, CARD, DOCUMENT);
     eventually("the card to be filled", || number_filled(&app, &tab).then_some(()));
     eval(
         &app,
@@ -212,13 +212,13 @@ fn stale_unknown_and_agent_tab_choices_are_refused() {
     let id = save_card(&app);
     let tab = open(&app, &pages.url("/checkout"));
     choose(&app, &tab, "address", "home", ADDRESS, "'1'");
-    choose(&app, &tab, "address", "nowhere", ADDRESS, LOADED);
-    choose(&app, &tab, "card", &id, &[("number", "cc-number"), ("code", "cc-csc")], LOADED);
+    choose(&app, &tab, "address", "nowhere", ADDRESS, DOCUMENT);
+    choose(&app, &tab, "card", &id, &[("number", "cc-number"), ("code", "cc-csc")], DOCUMENT);
     let agent = app.open(&pages.url("/checkout"));
     eventually("the form to load", || (eval(&app, &agent, "document.querySelector('form') !== null") == json!(true)).then_some(()));
     assert_eq!(installed(&app, &agent), json!(false));
-    choose(&app, &agent, "address", "home", ADDRESS, LOADED);
-    choose(&app, &agent, "card", &id, CARD, LOADED);
+    choose(&app, &agent, "address", "home", ADDRESS, DOCUMENT);
+    choose(&app, &agent, "card", &id, CARD, DOCUMENT);
     std::thread::sleep(SETTLE);
     for tab in [&tab, &agent] {
         assert_eq!(values(&app, tab, &["name", "email", "number", "code"]), json!(["", "", "", ""]), "{tab}");
@@ -231,8 +231,8 @@ fn each_switch_turns_off_its_own_form() {
     let app = launch(true, false);
     let id = save_card(&app);
     let tab = open(&app, &pages.url("/checkout"));
-    choose(&app, &tab, "card", &id, CARD, LOADED);
-    choose(&app, &tab, "address", "home", ADDRESS, LOADED);
+    choose(&app, &tab, "card", &id, CARD, DOCUMENT);
+    choose(&app, &tab, "address", "home", ADDRESS, DOCUMENT);
     eventually("the address to be filled", || (values(&app, &tab, &["email"]) == json!(["ada@example.com"])).then_some(()));
     std::thread::sleep(SETTLE);
     assert_eq!(values(&app, &tab, &["number"]), json!([""]));

@@ -271,16 +271,15 @@
     const { id, items } = choices[index];
     gesture = -Infinity;
     close();
-    const loaded = String(performance.timeOrigin);
     if (target.form) {
       const left = items.filter((item) => rules.visible(item.el) && unfilled(item.el));
       const refs = await refsOf(left.map((item) => item.el));
-      send({ ask: "fill", form: target.form, id, fields: left.map((item, at) => [refs[at], item.kind]), loaded });
+      send({ ask: "fill", form: target.form, id, fields: left.map((item, at) => [refs[at], item.kind]), document: __orbweave.document });
       return;
     }
     const names = Object.keys(target).filter((name) => target[name]);
     const refs = await refsOf(names.map((name) => target[name]));
-    send({ ask: "fill", id, fields: Object.fromEntries(names.map((name, at) => [name, refs[at]])), loaded });
+    send({ ask: "fill", id, fields: Object.fromEntries(names.map((name, at) => [name, refs[at]])), document: __orbweave.document });
   }
 
   function swallow(event) {

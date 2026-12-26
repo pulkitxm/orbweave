@@ -393,7 +393,7 @@ struct Complaint {
 
 fn complaint(probe: &Value) -> Option<Complaint> {
     let message = probe.get("error").and_then(Value::as_str)?.to_owned();
-    Some(Complaint { page: probe.get("loaded").and_then(Value::as_str).unwrap_or_default().to_owned(), message })
+    Some(Complaint { page: probe.get("document").and_then(Value::as_str).unwrap_or_default().to_owned(), message })
 }
 
 fn fresh(earlier: &mut Option<Complaint>, shown: Option<&Complaint>) -> bool {
@@ -932,7 +932,7 @@ mod tests {
 
     #[test]
     fn an_error_left_from_an_earlier_try_is_not_an_answer() {
-        let shown = |page: &str, message: &str| complaint(&json!({ "loaded": page, "error": message }));
+        let shown = |page: &str, message: &str| complaint(&json!({ "document": page, "error": message }));
         let mut earlier = shown("1", "Wrong password");
         assert!(!fresh(&mut earlier, shown("1", "Wrong password").as_ref()));
         assert!(fresh(&mut earlier.clone(), shown("2", "Wrong password").as_ref()), "a new page says it again");

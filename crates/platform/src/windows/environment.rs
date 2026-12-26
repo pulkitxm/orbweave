@@ -31,6 +31,7 @@ fn options() -> ICoreWebView2EnvironmentOptions {
     unsafe {
         options.set_additional_browser_arguments(browser_arguments(BROWSER_ARGUMENTS, crate::protections()));
         options.set_exclusive_user_data_folder_access(false);
+        options.set_enable_tracking_prevention(false);
         scheme.set_treat_as_secure(true);
         scheme.set_has_authority_component(true);
         options.set_scheme_registrations(vec![Some(ICoreWebView2CustomSchemeRegistration::from(scheme))]);

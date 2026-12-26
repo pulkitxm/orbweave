@@ -20,6 +20,8 @@ mod menu;
 mod messages;
 mod navigation;
 mod page;
+mod page_process;
+mod pdf;
 mod private;
 mod record;
 mod registry;
@@ -38,6 +40,7 @@ use std::io::Write;
 pub use app::App;
 
 pub use dispatch::Proxy;
+pub use pdf::pdf_text_hint;
 pub use scheme::set_chrome_resolver;
 
 use crate::launch::{LaunchItem, launch_items};
@@ -90,7 +93,9 @@ pub fn run(handler: impl FnMut(&mut App, Event) + 'static) -> ! {
         eprintln!("orbweave-platform: GTK could not open a display; set DISPLAY or WAYLAND_DISPLAY");
         std::process::exit(1);
     }
-    scheme::register(unsafe { webkit_web_context_get_default() });
+    let context = unsafe { webkit_web_context_get_default() };
+    scheme::register(context);
+    page_process::install(context);
     let main_loop = unsafe { g_main_loop_new(std::ptr::null_mut(), FALSE) };
     runtime::install(App::new(main_loop), Box::new(handler));
     unsafe {

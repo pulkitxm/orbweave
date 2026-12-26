@@ -58,7 +58,7 @@ fn installed(app: &App, tab: &str) -> Value {
     eval(app, tab, "Object.getOwnPropertyNames(window).some((name) => name.endsWith(':autofill'))")
 }
 
-fn send_fill(id: &str, fields: &[(&str, &str)], loaded: &str) -> String {
+fn send_fill(id: &str, fields: &[(&str, &str)], document: &str) -> String {
     let names: Vec<String> = fields.iter().map(|(name, _)| format!("{name:?}")).collect();
     let elements: Vec<&str> = fields.iter().map(|(_, element)| *element).collect();
     format!(
@@ -66,7 +66,7 @@ fn send_fill(id: &str, fields: &[(&str, &str)], loaded: &str) -> String {
          const found = await __orbweave.run({{ op: 'eval', args: {{}} }}, async () => [{}]); \
          const fields = {{}}; \
          names.forEach((name, at) => {{ const item = found.value[at]; fields[name] = Array.isArray(item) ? item.map((one) => one.ref) : item.ref; }}); \
-         window.webkit.messageHandlers.agent.postMessage(JSON.stringify({{ ow: 'env', k: 'autofill', ask: 'fill', id: {id:?}, fields, loaded: {loaded} }})); \
+         window.webkit.messageHandlers.agent.postMessage(JSON.stringify({{ ow: 'env', k: 'autofill', ask: 'fill', id: {id:?}, fields, document: {document} }})); \
          return true;",
         names.join(", "),
         elements.join(", ")
@@ -74,7 +74,7 @@ fn send_fill(id: &str, fields: &[(&str, &str)], loaded: &str) -> String {
 }
 
 fn login_fill(id: &str) -> String {
-    send_fill(id, &[("username", EMAIL_FIELD), ("password", PASSWORD_FIELD)], "String(performance.timeOrigin)")
+    send_fill(id, &[("username", EMAIL_FIELD), ("password", PASSWORD_FIELD)], "__orbweave.document")
 }
 
 fn form_values(app: &App, tab: &str) -> Value {
@@ -119,10 +119,10 @@ fn a_one_time_code_is_filled_from_the_vault() {
     let app = launch(&pages, true);
     let tab = open(&app, &pages.url("/otp"));
     let code = format!("[{CODE_FIELD}]");
-    eval(&app, &tab, &send_fill("elsewhere", &[("code", &code)], "String(performance.timeOrigin)"));
+    eval(&app, &tab, &send_fill("elsewhere", &[("code", &code)], "__orbweave.document"));
     std::thread::sleep(SETTLE);
     assert_eq!(eval(&app, &tab, &format!("{CODE_FIELD}.value.length")), json!(0));
-    eval(&app, &tab, &send_fill("acme", &[("code", &code)], "String(performance.timeOrigin)"));
+    eval(&app, &tab, &send_fill("acme", &[("code", &code)], "__orbweave.document"));
     eventually("the code to be filled", || {
         (eval(&app, &tab, &format!("/^[0-9]{{6}}$/.test({CODE_FIELD}.value)")) == json!(true)).then_some(())
     });

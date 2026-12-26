@@ -48,7 +48,7 @@ Rules-Requires-Root: no
 Package: orbweave
 Architecture: amd64 arm64
 Depends: \${shlibs:Depends}, \${misc:Depends}, libgtk-4-1, libwebkitgtk-6.0-4, glib-networking, libsoup-3.0-0, libsecret-1-0, libgcrypt20, zlib1g, libglib2.0-0t64 | libglib2.0-0, libssl3t64 | libssl3
-Recommends: gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-libav, xvfb
+Recommends: gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-libav, libpoppler-glib8t64 | libpoppler-glib8, xvfb
 Provides: www-browser
 Description: agent-first browser with Spaces
 ${paragraph(DESCRIPTION)}

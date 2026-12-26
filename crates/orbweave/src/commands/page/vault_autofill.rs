@@ -37,7 +37,7 @@ enum Fields {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Ask {
     List { code: bool },
-    Fill { id: String, fields: Fields, loaded: String },
+    Fill { id: String, fields: Fields, document: String },
 }
 
 pub fn field_ref(value: &Value) -> Option<String> {
@@ -62,7 +62,7 @@ fn parse(record: &Value) -> Option<Ask> {
                     password: given.get("password").and_then(field_ref),
                 },
             };
-            Some(Ask::Fill { id: text("id")?, fields, loaded: text("loaded")? })
+            Some(Ask::Fill { id: text("id")?, fields, document: text("document")? })
         }
         _ => None,
     }
@@ -115,13 +115,13 @@ pub fn answer_script(channel: &str, origin: &str, answer: &Value) -> String {
     )
 }
 
-fn fill_script(origin: &str, loaded: &str, pairs: &[(String, String)]) -> String {
+fn fill_script(origin: &str, document: &str, pairs: &[(String, String)]) -> String {
     format!(
-        "if (location.origin !== {} || String(performance.timeOrigin) !== {}) throw new Error(\"the page changed\");\n\
+        "if (location.origin !== {} || __orbweave.document !== {}) throw new Error(\"the page changed\");\n\
          for (const [ref, value] of {}) await __orbweave.run({{ op: \"fill\", args: {{ ref, value, timeout_ms: {FILL_TIMEOUT} }} }});\n\
          return true;",
         js_literal(origin),
-        js_literal(loaded),
+        js_literal(document),
         js_literal(pairs)
     )
 }
@@ -148,16 +148,16 @@ pub fn on_record(browser: &mut Browser, app: &mut App, tab: &str, webview: WebVi
                 app.eval(webview, World::Agent, &answer_script(&browser.env.channel, &origin, &answer), Box::new(|_, _| {}));
             }
         }
-        Ask::Fill { id, fields, loaded } => {
+        Ask::Fill { id, fields, document } => {
             let Some(entry) = login_for_page(&browser.settings.page, &page, &id).cloned() else {
                 return;
             };
-            fill(browser, app, tab, &entry, &fields, &origin, &loaded);
+            fill(browser, app, tab, &entry, &fields, &origin, &document);
         }
     }
 }
 
-fn fill(browser: &mut Browser, app: &mut App, tab: &str, entry: &VaultEntry, fields: &Fields, origin: &str, loaded: &str) {
+fn fill(browser: &mut Browser, app: &mut App, tab: &str, entry: &VaultEntry, fields: &Fields, origin: &str, document: &str) {
     let pairs = match values(entry, fields, &secret_value) {
         Ok(pairs) => pairs,
         Err(error) => return crate::commands::browse::window::toast(browser, app, &error.message),
@@ -177,7 +177,7 @@ fn fill(browser: &mut Browser, app: &mut App, tab: &str, entry: &VaultEntry, fie
             remember_secret(browser, tab, &code, format!("[vault:{}/totp]", entry.id));
         }
     }
-    let body = orbweave_engine::call_body(&Request::Eval(EvalArgs { body: fill_script(origin, loaded, &pairs), args: Value::Null }));
+    let body = orbweave_engine::call_body(&Request::Eval(EvalArgs { body: fill_script(origin, document, &pairs), args: Value::Null }));
     let id = entry.id.clone();
     engine::call_eval(
         browser,
@@ -264,19 +264,19 @@ mod tests {
     fn records_need_known_shapes() {
         assert_eq!(parse(&json!({ "ask": "list" })), Some(Ask::List { code: false }));
         assert_eq!(parse(&json!({ "ask": "list", "code": true })), Some(Ask::List { code: true }));
-        let fill = |fields: Value| parse(&json!({ "ask": "fill", "id": "c1", "loaded": "1.5", "fields": fields }));
+        let fill = |fields: Value| parse(&json!({ "ask": "fill", "id": "c1", "document": "1.5", "fields": fields }));
         assert_eq!(
             fill(json!({ "username": "e1", "password": "e2" })),
-            Some(Ask::Fill { id: "c1".into(), fields: login(Some("e1"), Some("e2")), loaded: "1.5".into() })
+            Some(Ask::Fill { id: "c1".into(), fields: login(Some("e1"), Some("e2")), document: "1.5".into() })
         );
         assert_eq!(
             fill(json!({ "code": ["e3"] })),
-            Some(Ask::Fill { id: "c1".into(), fields: Fields::Code(vec!["e3".into()]), loaded: "1.5".into() })
+            Some(Ask::Fill { id: "c1".into(), fields: Fields::Code(vec!["e3".into()]), document: "1.5".into() })
         );
         assert_eq!(fill(json!({ "code": ["css:input"] })), None);
         assert_eq!(
             fill(json!({ "password": "label:Password" })),
-            Some(Ask::Fill { id: "c1".into(), fields: login(None, None), loaded: "1.5".into() })
+            Some(Ask::Fill { id: "c1".into(), fields: login(None, None), document: "1.5".into() })
         );
         assert_eq!(parse(&json!({ "ask": "fill", "id": "c1", "fields": { "password": "e2" } })), None);
         assert_eq!(parse(&json!({ "ask": "reveal", "id": "c1" })), None);
@@ -307,7 +307,7 @@ mod tests {
         assert!(answer.contains("location.origin === \"https://example.com\""));
         let fill = fill_script("https://example.com", "1.5", &[("e2".into(), "a\"b\u{2028}".into())]);
         assert!(fill.contains("location.origin !== \"https://example.com\""));
-        assert!(fill.contains("String(performance.timeOrigin) !== \"1.5\""));
+        assert!(fill.contains("__orbweave.document !== \"1.5\""));
         assert!(fill.contains(r#"[["e2","a\"b\u2028"]]"#));
     }
 

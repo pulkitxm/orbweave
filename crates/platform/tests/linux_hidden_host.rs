@@ -332,20 +332,18 @@ mod scenario {
             move |app| {
                 let dialog = gtk::windows(FILE_DIALOG)[0];
                 let response = if pick.is_some() { RESPONSE_ACCEPT } else { RESPONSE_CANCEL };
-                let ready = move || pick.as_ref().is_none_or(|path| gtk::selects(dialog, path));
-                wait_then(app, "the selection", ready, move |app| {
-                    gtk::respond(dialog, response);
-                    let settled = Rc::clone(&chosen);
-                    wait_then(
-                        app,
-                        "the chosen files",
-                        move || settled.borrow().is_some(),
-                        move |app| {
-                            let paths = chosen.borrow_mut().take().unwrap_or_default();
-                            check(paths == expected, &format!("chosen {paths:?}"));
-                            next(app);
-                        },
-                    );
+                let settled = Rc::clone(&chosen);
+                let answered = move || {
+                    let open = settled.borrow().is_none() && gtk::windows(FILE_DIALOG).contains(&dialog);
+                    if open && pick.as_ref().is_none_or(|path| gtk::selects(dialog, path)) {
+                        gtk::respond(dialog, response);
+                    }
+                    settled.borrow().is_some()
+                };
+                wait_then(app, "the chosen files", answered, move |app| {
+                    let paths = chosen.borrow_mut().take().unwrap_or_default();
+                    check(paths == expected, &format!("chosen {paths:?}"));
+                    next(app);
                 });
             },
         );
@@ -571,26 +569,18 @@ mod gtk {
         gtk!(g_file_new_for_path(path.as_ptr() => *const c_char) -> Ptr)
     }
 
-    fn select_file(dialog: Ptr, path: &Path) {
-        let file = file(path);
-        gtk!(gtk_file_chooser_set_file(dialog => Ptr, file => Ptr, std::ptr::null_mut() => Ptr) -> c_int);
-        gtk!(g_object_unref(file => Ptr) -> ());
-    }
-
     pub fn selects(dialog: Ptr, path: &Path) -> bool {
-        let selected = has_selected_file(dialog);
+        let wanted = file(path);
+        let current = gtk!(gtk_file_chooser_get_file(dialog => Ptr) -> Ptr);
+        let selected = !current.is_null() && gtk!(g_file_equal(current => Ptr, wanted => Ptr) -> c_int) != 0;
         if !selected {
-            select_file(dialog, path);
+            gtk!(gtk_file_chooser_set_file(dialog => Ptr, wanted => Ptr, std::ptr::null_mut() => Ptr) -> c_int);
         }
+        if !current.is_null() {
+            gtk!(g_object_unref(current => Ptr) -> ());
+        }
+        gtk!(g_object_unref(wanted => Ptr) -> ());
         selected
-    }
-
-    fn has_selected_file(dialog: Ptr) -> bool {
-        let file = gtk!(gtk_file_chooser_get_file(dialog => Ptr) -> Ptr);
-        if !file.is_null() {
-            gtk!(g_object_unref(file => Ptr) -> ());
-        }
-        !file.is_null()
     }
 
     pub fn print_to_file(dialog: Ptr, path: &Path) {
