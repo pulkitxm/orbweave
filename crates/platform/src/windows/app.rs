@@ -250,6 +250,7 @@ impl App {
         let success = finished.is_some();
         if let (Some(url), Some(live)) = (finished, &live) {
             let title = read(|value| unsafe { live.webview.DocumentTitle(value) }).unwrap_or_default();
+            super::visited_ports::remember(entry.store, &live.webview, &url);
             entry.history.get_or_insert_with(History::default).visit(&url, &title);
             entry.visits += 1;
             entry.current_url = Some(url).filter(|url| !url.is_empty());

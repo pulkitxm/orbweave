@@ -26,6 +26,7 @@ mod settle;
 mod shields;
 mod strings;
 mod system;
+mod visited_ports;
 mod webview;
 mod window;
 

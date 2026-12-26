@@ -18,6 +18,7 @@ use super::cdp::{self, Countdown};
 use super::cookies;
 use super::dispatch::{Pending, fail_later};
 use super::strings::{error_text, read};
+use super::visited_ports;
 use crate::env_sites::{chosen, cookie_host, database_origin, holds_data, origin_host, origins_to_clear, page_origin, storage_types};
 use crate::slices::data::SiteData;
 use crate::types::{Reply, Store};
@@ -29,15 +30,19 @@ struct Space {
     webview: ICoreWebView2,
     pages: Vec<(ICoreWebView2, String)>,
     databases: Vec<String>,
+    ports: Vec<String>,
 }
 
 fn profile(webview: &ICoreWebView2) -> windows::core::Result<ICoreWebView2Profile> {
     unsafe { webview.cast::<ICoreWebView2_13>()?.Profile() }
 }
 
+pub(crate) fn profile_folder(webview: &ICoreWebView2) -> Option<PathBuf> {
+    profile(webview).ok().and_then(|profile| read(|value| unsafe { profile.ProfilePath(value) })).map(PathBuf::from)
+}
+
 fn databases(webview: &ICoreWebView2) -> Vec<String> {
-    let folder = profile(webview).ok().and_then(|profile| read(|value| unsafe { profile.ProfilePath(value) }));
-    let entries = folder.and_then(|folder| std::fs::read_dir(PathBuf::from(folder).join("IndexedDB")).ok());
+    let entries = profile_folder(webview).and_then(|folder| std::fs::read_dir(folder.join("IndexedDB")).ok());
     entries.into_iter().flatten().flatten().filter_map(|entry| database_origin(&entry.file_name().to_string_lossy())).collect()
 }
 
@@ -179,7 +184,8 @@ impl Space {
                 Ok(hosts) => hosts,
                 Err(error) => return pending.settle(Err(error)),
             };
-            let origins = origins_to_clear(&sites, &self.origins(), &hosts);
+            let known = [self.origins(), self.ports.clone()].concat();
+            let origins = origins_to_clear(&sites, &known, &hosts);
             let mut names = Vec::new();
             if kinds.contains(&SiteData::Storage) {
                 names.extend(self.origins().iter().map(|origin| origin_host(origin)).filter(|host| chosen(host, &sites)));
@@ -213,7 +219,8 @@ impl super::App {
                 Ok(webview) => {
                     let pages = app.store_pages(store).into_iter().filter_map(page).collect();
                     let databases = if matches!(store, Store::Persistent(_)) { databases(&webview) } else { Vec::new() };
-                    act(Space { webview, pages, databases }, pending);
+                    let ports = visited_ports::known(store, &webview);
+                    act(Space { webview, pages, databases, ports }, pending);
                 }
                 Err(error) => pending.settle(Err(error)),
             }),
@@ -228,6 +235,12 @@ impl super::App {
         if kinds.is_empty() {
             return fail_later(reply, "no kinds of site data were chosen");
         }
-        self.with_space(store, reply, move |space, pending| space.clear(sites, kinds, pending));
+        self.with_space(store, reply, move |space, pending| {
+            if kinds.contains(&SiteData::Storage) {
+                let open: Vec<String> = space.pages.iter().map(|(_, origin)| origin.clone()).collect();
+                visited_ports::forget(store, &space.webview, &sites, &open);
+            }
+            space.clear(sites, kinds, pending);
+        });
     }
 }
