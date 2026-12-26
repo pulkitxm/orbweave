@@ -999,6 +999,21 @@ fn the_start_page_searches_and_opens_addresses_in_its_own_tab() {
 }
 
 #[test]
+fn a_page_a_person_opens_shows_and_one_an_agent_opens_stays_hidden() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let tab = |opened: &Value| opened["tab"].as_str().expect("tab id").to_owned();
+    let mine = tab(&session.ok("tab.open", json!({ "url": pages.url("/page/mine") })));
+    let theirs = tab(&session.agent("tab.open", json!({ "url": pages.url("/page/theirs") })).expect("open an agent tab"));
+    let listed = session.ok("tabs.list", json!({}));
+    let hidden = |id: &str| {
+        listed["tabs"].as_array().expect("tabs").iter().find(|entry| entry["tab"] == json!(id)).map(|entry| entry["background"].clone())
+    };
+    assert_eq!(hidden(&mine), Some(json!(false)), "{listed}");
+    assert_eq!(hidden(&theirs), Some(json!(true)), "{listed}");
+}
+
+#[test]
 fn a_built_in_page_opened_in_the_background_gets_its_data_once_shown() {
     let session = Session::launch();
     session.ok("favorite.add", json!({ "url": "https://example.com/" }));
