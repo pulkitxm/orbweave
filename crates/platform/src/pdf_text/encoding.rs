@@ -52,7 +52,12 @@ pub(super) fn numbered_glyph(number: u8) -> Option<String> {
         15 | 31 => "ffl",
         16 => "“",
         17 => "”",
+        18 => "„",
+        19 => "«",
+        20 => "»",
         21 => "–",
+        22 => "\u{2014}",
+        25 => "ı",
         0x80.. => {
             let row = CORK_UPPER.get(usize::from(number - 0x80) / 32)?;
             return row.chars().nth(usize::from(number) % 32).map(String::from);
@@ -60,6 +65,21 @@ pub(super) fn numbered_glyph(number: u8) -> Option<String> {
         _ => return Encoding::WinAnsi.char(number).map(String::from),
     };
     Some(text.into())
+}
+
+const DOCUMENT_ACCENTS: [char; 8] = ['˘', 'ˇ', 'ˆ', '˙', '˝', '˛', '˚', '˜'];
+const DOCUMENT_UPPER: [char; 31] = [
+    '•', '†', '‡', '…', '\u{2014}', '–', 'ƒ', '⁄', '‹', '›', '−', '‰', '„', '“', '”', '‘', '’', '‚', '™', 'ﬁ', 'ﬂ', 'Ł', 'Œ', 'Š', 'Ÿ',
+    'Ž', 'ı', 'ł', 'œ', 'š', 'ž',
+];
+
+pub(super) fn document_char(code: u8) -> char {
+    match code {
+        0x18..=0x1f => DOCUMENT_ACCENTS[usize::from(code - 0x18)],
+        0x80..=0x9e => DOCUMENT_UPPER[usize::from(code - 0x80)],
+        0xa0 => '€',
+        _ => code as char,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,6 +159,13 @@ mod tests {
             assert_eq!(numbered_glyph(number).as_deref(), Some(text), "{number}");
         }
         assert_eq!(numbered_glyph(5), None);
+    }
+
+    #[test]
+    fn document_strings_have_their_own_encoding() {
+        for (code, ch) in [(0x1b, '˙'), (0x41, 'A'), (0x80, '•'), (0x8d, '“'), (0x9e, 'ž'), (0xa0, '€'), (0xe9, 'é')] {
+            assert_eq!(document_char(code), ch, "{code}");
+        }
     }
 
     #[test]

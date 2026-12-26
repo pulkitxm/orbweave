@@ -4,6 +4,9 @@ use std::ffi::c_void;
 unsafe extern "C" {
     fn CC_SHA1(data: *const c_void, len: u32, md: *mut u8) -> *mut u8;
     fn CC_SHA256(data: *const c_void, len: u32, md: *mut u8) -> *mut u8;
+    fn CC_SHA384(data: *const c_void, len: u32, md: *mut u8) -> *mut u8;
+    fn CC_SHA512(data: *const c_void, len: u32, md: *mut u8) -> *mut u8;
+    fn CC_MD5(data: *const c_void, len: u32, md: *mut u8) -> *mut u8;
 }
 
 #[cfg(target_vendor = "apple")]
@@ -19,6 +22,30 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
     let mut out = [0u8; 32];
     let len = u32::try_from(data.len()).expect("sha256 input over 4 GiB");
     unsafe { CC_SHA256(data.as_ptr().cast(), len, out.as_mut_ptr()) };
+    out
+}
+
+#[cfg(target_vendor = "apple")]
+pub fn sha384(data: &[u8]) -> [u8; 48] {
+    let mut out = [0u8; 48];
+    let len = u32::try_from(data.len()).expect("sha384 input over 4 GiB");
+    unsafe { CC_SHA384(data.as_ptr().cast(), len, out.as_mut_ptr()) };
+    out
+}
+
+#[cfg(target_vendor = "apple")]
+pub fn sha512(data: &[u8]) -> [u8; 64] {
+    let mut out = [0u8; 64];
+    let len = u32::try_from(data.len()).expect("sha512 input over 4 GiB");
+    unsafe { CC_SHA512(data.as_ptr().cast(), len, out.as_mut_ptr()) };
+    out
+}
+
+#[cfg(target_vendor = "apple")]
+pub fn md5(data: &[u8]) -> [u8; 16] {
+    let mut out = [0u8; 16];
+    let len = u32::try_from(data.len()).expect("md5 input over 4 GiB");
+    unsafe { CC_MD5(data.as_ptr().cast(), len, out.as_mut_ptr()) };
     out
 }
 
@@ -55,6 +82,21 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
     bcrypt_hash(0x41, data)
 }
 
+#[cfg(target_os = "windows")]
+pub fn sha384(data: &[u8]) -> [u8; 48] {
+    bcrypt_hash(0x51, data)
+}
+
+#[cfg(target_os = "windows")]
+pub fn sha512(data: &[u8]) -> [u8; 64] {
+    bcrypt_hash(0x61, data)
+}
+
+#[cfg(target_os = "windows")]
+pub fn md5(data: &[u8]) -> [u8; 16] {
+    bcrypt_hash(0x21, data)
+}
+
 #[cfg(all(unix, not(target_vendor = "apple")))]
 #[link(name = "glib-2.0")]
 unsafe extern "C" {
@@ -87,6 +129,21 @@ pub fn sha1(data: &[u8]) -> [u8; 20] {
 #[cfg(all(unix, not(target_vendor = "apple")))]
 pub fn sha256(data: &[u8]) -> [u8; 32] {
     glib_hash(2, data)
+}
+
+#[cfg(all(unix, not(target_vendor = "apple")))]
+pub fn sha384(data: &[u8]) -> [u8; 48] {
+    glib_hash(4, data)
+}
+
+#[cfg(all(unix, not(target_vendor = "apple")))]
+pub fn sha512(data: &[u8]) -> [u8; 64] {
+    glib_hash(3, data)
+}
+
+#[cfg(all(unix, not(target_vendor = "apple")))]
+pub fn md5(data: &[u8]) -> [u8; 16] {
+    glib_hash(0, data)
 }
 
 #[cfg(target_vendor = "apple")]
@@ -263,6 +320,20 @@ mod tests {
     fn sha256_known_vector() {
         assert_eq!(hex(&sha256(b"abc")), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
         assert_eq!(hex(&sha256(b"")), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    }
+
+    #[test]
+    fn longer_and_older_hashes_match_known_vectors() {
+        assert_eq!(
+            hex(&sha384(b"abc")),
+            "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7"
+        );
+        assert_eq!(
+            hex(&sha512(b"abc")),
+            "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
+        );
+        assert_eq!(hex(&md5(b"")), "d41d8cd98f00b204e9800998ecf8427e");
+        assert_eq!(hex(&md5(b"message digest")), "f96b697d7cb7938d525a2f31aaf161d0");
     }
 
     #[test]

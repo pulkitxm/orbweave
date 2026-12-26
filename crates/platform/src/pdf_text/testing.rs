@@ -1,4 +1,10 @@
 use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
+use std::time::Duration;
+
+use super::budget::Budget;
+use super::document::{Document, find};
+use super::lock::Lock;
 
 pub(super) const DYNAMIC: [u8; 686] = [
     120, 218, 93, 214, 77, 142, 219, 48, 12, 5, 224, 189, 79, 145, 19, 24, 226, 175, 164, 227, 76, 59, 93, 116, 83, 160, 29, 204, 253, 75,
@@ -189,9 +195,38 @@ pub(super) fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
     out
 }
 
+pub(super) const LOCKS: [&str; 6] = [
+    "/Filter /Standard /P -4 /V 1 /R 2 /Length 40
+        /O <59aebc0b228d02a1dd1afd7be52ad249afdc6fd71ef9234a49bfa56eb72c801a>
+        /U <e69bc0cf9f6337b05cc44f45af3035f2bf8f06d538eab0bd65a8159abdd0799e>",
+    "/Filter /Standard /P -4 /V 2 /R 3 /Length 128
+        /O <65fbeeb76e4691b7dc4babe5b911ce87196f39d0cfda0f00920838327413a714>
+        /U <e50572901b42359d9b07b36d80f979250122456a91bae5134273a6db134c87c4>",
+    "/Filter /Standard /P -4 /V 4 /R 4 /Length 128 /CF << /StdCF << /AuthEvent /DocOpen /CFM /V2 /Length 16 >> >>
+        /StmF /StdCF /StrF /StdCF /O <65fbeeb76e4691b7dc4babe5b911ce87196f39d0cfda0f00920838327413a714>
+        /U <e50572901b42359d9b07b36d80f979250122456a91bae5134273a6db134c87c4>",
+    "/Filter /Standard /P -4 /V 4 /R 4 /Length 128 /CF << /StdCF << /AuthEvent /DocOpen /CFM /AESV2 /Length 16 >> >>
+        /StmF /StdCF /StrF /StdCF /O <65fbeeb76e4691b7dc4babe5b911ce87196f39d0cfda0f00920838327413a714>
+        /U <e50572901b42359d9b07b36d80f979250122456a91bae5134273a6db134c87c4>",
+    "/Filter /Standard /P -4 /V 4 /R 4 /Length 128 /CF << /StdCF << /AuthEvent /DocOpen /CFM /AESV2 /Length 16 >> >>
+        /StmF /StdCF /StrF /StdCF /EncryptMetadata false
+        /O <65fbeeb76e4691b7dc4babe5b911ce87196f39d0cfda0f00920838327413a714>
+        /U <9928dd0a1cc7dd7890b2ccd3945bfd620122456a91bae5134273a6db134c87c4>",
+    "/Filter /Standard /P -4 /V 5 /R 6 /Length 256 /CF << /StdCF << /AuthEvent /DocOpen /CFM /AESV3 /Length 32 >> >>
+        /StmF /StdCF /StrF /StdCF
+        /O <12ab018783bad899f0a779966d9a5aeae400f38f627537e4e3edd0649063ef33baf03a4cba67ba49d676a4e49b981344>
+        /U <d49033c8fcaa8335202039c3f06195998120b1761fa91c6de959dfbc13afd85c53fc5cffdaead8971fb4cb2be4345d0c>
+        /UE <1a5088da0383f6a692586f26834f62aaf9edbd315cc85fa580d677a2a7d05cfe>",
+];
+
+pub(super) fn lock_trailer(lock: &str) -> String {
+    format!("/ID [<31415926535897932384626433832795> <00>] /Encrypt << {lock} >>")
+}
+
 #[derive(Default, Clone)]
 pub(super) struct Builder {
     objects: BTreeMap<u32, Vec<u8>>,
+    lock: Option<Rc<Lock>>,
 }
 
 pub(super) const FONT: &str = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>";
@@ -203,7 +238,37 @@ pub(super) fn sample(pages: &[&str]) -> (Builder, u32) {
     (builder, root)
 }
 
+fn sealed_strings(lock: &Lock, owner: u32, source: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut rest = source;
+    while let Some(open) = find(rest, b"(", 0) {
+        let close = open + find(&rest[open..], b")", 0).expect("a closed string");
+        out.extend(&rest[..open]);
+        let sealed: String = lock.seal(false, owner, &rest[open + 1..close]).iter().map(|byte| format!("{byte:02x}")).collect();
+        out.extend(format!("<{sealed}>").bytes());
+        rest = &rest[close + 1..];
+    }
+    out.extend(rest);
+    out
+}
+
+fn sealed_body(lock: &Lock, owner: u32, body: &[u8]) -> Vec<u8> {
+    let Some(start) = find(body, b"stream\n", 0) else { return sealed_strings(lock, owner, body) };
+    let head = &body[..find(body, b"/Length", 0).expect("a length")];
+    let data = &body[start + 7..body.len() - b"\nendstream".len()];
+    let mut dict = sealed_strings(lock, owner, head);
+    dict.drain(..2);
+    stream(std::str::from_utf8(&dict).expect("a dictionary"), &lock.seal(true, owner, data))
+}
+
 impl Builder {
+    pub(super) fn lock(&mut self, lock: &str) -> String {
+        let trailer = lock_trailer(lock);
+        let data = self.classic(1, &trailer);
+        self.lock = Document::open(&data, &Budget::new(Duration::from_secs(60))).expect("an open lock").lock();
+        trailer
+    }
+
     pub(super) fn set(&mut self, number: u32, body: Vec<u8>) {
         self.objects.insert(number, body);
     }
@@ -241,7 +306,7 @@ impl Builder {
         for (number, body) in &self.objects {
             offsets.insert(*number, out.len());
             out.extend(format!("{number} 0 obj\n").bytes());
-            out.extend(body);
+            out.extend(self.lock.as_ref().map_or_else(|| body.clone(), |lock| sealed_body(lock, *number, body)));
             out.extend(b"\nendobj\n");
         }
         offsets
@@ -282,7 +347,7 @@ impl Builder {
 
     fn pack(&self) -> (Self, u32, Vec<u32>) {
         let (mut head, mut body, mut inside) = (String::new(), Vec::new(), Vec::new());
-        let mut rest = Self::default();
+        let mut rest = Self { lock: self.lock.clone(), ..Self::default() };
         for (number, object) in &self.objects {
             if object.ends_with(b"endstream") {
                 rest.set(*number, object.clone());

@@ -20,6 +20,7 @@ pub(super) struct Stream {
     pub(super) dict: Dict,
     pub(super) start: usize,
     pub(super) end: usize,
+    pub(super) owner: (u32, u32),
 }
 
 impl Dict {

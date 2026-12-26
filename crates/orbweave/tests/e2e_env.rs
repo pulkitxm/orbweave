@@ -271,7 +271,13 @@ fn pdf_files_are_read_as_text_or_refused_with_a_hint() {
     let key = "41".repeat(32);
     let lock = format!("/ID [<00> <00>] /Encrypt << /Filter /Standard /V 1 /R 2 /P -4 /O <{key}> /U <{key}> >>");
     write("locked.pdf", &synthetic_pdf(&["Hidden words"], &lock));
-
+    let owner = "65fbeeb76e4691b7dc4babe5b911ce87196f39d0cfda0f00920838327413a714";
+    let user = "e50572901b42359d9b07b36d80f979250122456a91bae5134273a6db134c87c4";
+    let open = format!(
+        "/ID [<31415926535897932384626433832795> <00>] /Encrypt << /Filter /Standard /V 4 /R 4 /Length 128 /P -4 /O <{owner}> /U <{user}>
+        /CF << /StdCF << /AuthEvent /DocOpen /CFM /AESV2 /Length 16 >> >> /StmF /Identity /StrF /Identity >>"
+    );
+    write("protected.pdf", &synthetic_pdf(&["Protected words"], &open));
     write("scan.pdf", &synthetic_pdf(&["", ""], ""));
 
     for mode in ["text", "markdown"] {
@@ -282,6 +288,8 @@ fn pdf_files_are_read_as_text_or_refused_with_a_hint() {
         assert_eq!(read["mime"], "application/pdf");
         assert_eq!(read["truncated"], false);
     }
+    let protected = env.json(&["file", "read", "protected.pdf"]);
+    assert_eq!(protected["content"].as_str().map(str::trim), Some("Protected words"), "{protected}");
     let mut unreadable = vec!["fake.pdf", "scan.pdf"];
     if !cfg!(target_os = "macos") {
         unreadable.push("locked.pdf");
@@ -294,6 +302,7 @@ fn pdf_files_are_read_as_text_or_refused_with_a_hint() {
             run.stderr
         );
         assert!(run.stderr.contains("file_read --as meta"), "{name}: {}", run.stderr);
+        assert_eq!(run.stderr.contains("the file opens only with its password"), name == "locked.pdf", "{name}: {}", run.stderr);
         assert!(!run.stderr.contains("Hidden words"), "{name}: {}", run.stderr);
     }
     let missing = env.fails(&["file", "read", "absent.pdf"]);
