@@ -7,7 +7,7 @@ status: building
 <h2>No telemetry</h2>
 <p>orbweave does not collect usage data, crash reports or identifiers. The requests it makes for itself are:</p>
 <ul>
-<li>Downloading the two filter lists for Shields from <code>easylist.to</code>.</li>
+<li>Downloading the filter lists for Shields: two from <code>easylist.to</code>, and one from <code>secure.fanboy.co.nz</code> if you block cookie notices.</li>
 <li>Checking for updates, and downloading one.</li>
 <li>Uploading <a href="/docs/backups/">backups</a> to a place you set up.</li>
 </ul>
@@ -17,12 +17,13 @@ status: building
 <p>Every Space has its own cookies, storage and cache, so a tracker cannot use them to link what you do in two Spaces. See <a href="/docs/spaces/">Spaces</a>.</p>
 
 <h2 id="tracking-protection">Privacy settings</h2>
-<p>All of these are in Settings, Privacy, unless noted. Everything here is on by default.</p>
+<p>All of these are in Settings, Privacy, unless noted. They are on by default, except the ones marked <em>Off by default</em>.</p>
 <table>
 <thead><tr><th>Setting</th><th>What it does</th><th>macOS</th><th>Windows</th><th>Linux</th></tr></thead>
 <tbody>
 <tr><td>Block trackers and ads<br><code>privacy.block_trackers</code></td><td>Blocks requests on the EasyList and EasyPrivacy lists</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
 <tr><td>Hide ad placeholders<br><code>privacy.cosmetic_filtering</code></td><td>Hides the empty boxes that blocked ads leave</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
+<tr><td>Block cookie notices<br><code>privacy.block_cookie_notices</code></td><td>Hides cookie banners with the EasyList Cookie List. Off by default</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
 <tr><td>Upgrade to HTTPS<br><code>privacy.https_upgrade</code></td><td>Uses HTTPS for sites the engine knows support it</td><td class="yes">Yes</td><td class="no">No</td><td class="no">No</td></tr>
 <tr><td>Remove tracking from links<br><code>privacy.clean_links</code></td><td>Removes click IDs such as <code>utm_</code>, <code>fbclid</code> and <code>gclid</code>, and skips known redirect pages that record the click</td><td class="yes">Yes</td><td class="part">Partly</td><td class="part">Partly</td></tr>
 <tr><td>Block third-party cookies<br><code>privacy.block_third_party_cookies</code></td><td>Stops sites embedded in a page from using cookies to track you</td><td class="yes">Always on</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
@@ -30,6 +31,9 @@ status: building
 <tr><td>Warn about dangerous sites<br><code>privacy.safe_browsing</code></td><td>Warns before a reported phishing or malware page opens</td><td class="yes">Yes</td><td class="no">No</td><td class="no">No</td></tr>
 <tr><td>Block fingerprinting<br><code>privacy.fingerprint_protection</code></td><td>Adds small changes to canvas, WebGL and audio readouts and the reported number of CPU cores, different per site and per launch</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
 <tr><td>Send Global Privacy Control<br><code>privacy.global_privacy_control</code></td><td>Tells sites not to sell or share your data</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
+<tr><td>WebRTC addresses<br><code>privacy.webrtc</code></td><td>With <code>proxied_only</code>, calls go through a relay server, so a site cannot simply read your network addresses. Off by default (<code>default</code>)</td><td class="part">Partly</td><td class="part">Partly</td><td class="yes">Not needed</td></tr>
+<tr><td>Autoplay<br><code>privacy.autoplay</code></td><td>What may play before you click: <code>allow</code>, <code>block_audible</code> (default) or <code>block</code></td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
+<tr><td>Sites to forget when closed<br><code>privacy.forget_on_close</code></td><td>Removes a site's cookies and storage in a Space when its last tab there closes. Empty by default</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
 <tr><td>Record history<br><code>privacy.record_history</code></td><td>Keeps the pages you visit in your <a href="/docs/downloads-history/#history">history</a></td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
 </tbody>
 </table>
@@ -42,13 +46,47 @@ status: building
 <li><strong>Clear history on quit</strong> (<code>privacy.clear_history_on_exit</code>) is off by default. Turn it on to start with an empty history each time.</li>
 </ul>
 
+<h3 id="webrtc">WebRTC address protection</h3>
+<p>Video calls and some other pages use WebRTC, which can show a site the addresses of your network. <code>proxied_only</code> asks for relayed connections only. No engine offers this as a setting an app can change while it runs, so the protection differs:</p>
+<table>
+<thead><tr><th>OS</th><th>How it works</th><th>Limits</th></tr></thead>
+<tbody>
+<tr><td>macOS</td><td>A script changes <code>RTCPeerConnection</code> in every page before the page's own scripts run</td><td>A page that sets out to undo the script can</td></tr>
+<tr><td>Windows</td><td>The same script, and an engine option that turns off direct UDP connections</td><td>A page can undo the script. The engine option applies after you restart orbweave</td></tr>
+<tr><td>Linux</td><td>WebKitGTK gives pages no WebRTC, so there is nothing to protect and calls do not work</td><td>The setting changes nothing</td></tr>
+</tbody>
+</table>
+<p>The relay server still sees your address, and so does every site you open. Only a VPN or a proxy hides it. Calls on sites that offer no relay stop working while this is on; put Shields down for such a site to leave the script out there.</p>
+
+<h3 id="autoplay">Autoplay</h3>
+<table>
+<thead><tr><th>OS</th><th>How it works</th><th>When a change applies</th><th>Allowed on sites with Shields down</th></tr></thead>
+<tbody>
+<tr><td>macOS</td><td>WebKit's own setting</td><td>In tabs opened or woken after it</td><td class="no">No</td></tr>
+<tr><td>Windows</td><td>WebView2 holds back sound until you click. <code>block</code> adds a script that also stops silent video, which a page can undo. <code>allow</code> is an engine option</td><td>Next load. To or from <code>allow</code>: after a restart</td><td class="part">Silent video only</td></tr>
+<tr><td>Linux</td><td>WebKitGTK's own setting</td><td>Next load</td><td class="yes">Yes</td></tr>
+</tbody>
+</table>
+
+<h3 id="forget">Forget a site when it is closed</h3>
+<p>Click the shield in the address pill and choose <strong>Forget</strong>, or use <code>orbweave shields forget example.com --state on</code>. About a second after the last tab of that site in a Space closes, its cookies and storage in that Space are removed. History and saved passwords stay.</p>
+<ul>
+<li>A tab counts as open while it is asleep, pinned, or waiting to be restored at the next start. A site counts as open until every tab that visited it since orbweave started has closed, even if the tab has moved on.</li>
+<li>Engines keep data per main domain, so <code>mail.example.com</code> is kept while <code>example.com</code> is open. Forgetting one can also remove data of the other on macOS and Linux.</li>
+<li>If orbweave quits before the data is gone, it is removed at the next start.</li>
+</ul>
+
+<h3 id="clean-link">Copy a clean link</h3>
+<p>Right-click a page or a link and choose <strong>Copy Clean Link</strong>, or run <strong>Copy clean link</strong> in the command bar, to copy the address without tracking parameters. It works on every OS, also when <code>privacy.clean_links</code> is off.</p>
+
 <h2>Shields</h2>
-<p>Shields is the name for blocking by filter lists, on macOS and Linux. If a site breaks, click the shield in the address pill to put Shields down for that site. The page reloads. Click it again to put them back up.</p>
+<p>Shields is the name for blocking by filter lists: ads, trackers and, if you turn it on, cookie notices. If a site breaks, click the shield in the address pill to put Shields down for that site. The page reloads. Click it again to put them back up.</p>
 <p>The lists are downloaded on the first launch, so nothing is blocked until that finishes. After that, orbweave looks for new lists when it starts, if the ones it has are older than 24 hours.</p>
 <table>
 <thead><tr><th>Setting</th><th>Default</th><th>What it holds</th></tr></thead>
 <tbody>
 <tr><td><code>privacy.filter_lists</code></td><td>EasyList and EasyPrivacy</td><td>The lists to use, with an <code>https</code> address each</td></tr>
+<tr><td><code>privacy.block_cookie_notices</code></td><td>Off</td><td>Adds the EasyList Cookie List, also when tracker blocking is off</td></tr>
 <tr><td><code>privacy.filter_update_hours</code></td><td>24</td><td>How old a list may get</td></tr>
 <tr><td><code>privacy.shields_off</code></td><td>Empty</td><td>Sites where Shields are down</td></tr>
 </tbody>
@@ -58,11 +96,13 @@ status: building
 <tbody>
 <tr><td>See what is on</td><td><code>orbweave shields status</code></td><td><code>shields_status</code></td></tr>
 <tr><td>Turn Shields off for a site</td><td><code>orbweave shields site example.com --state down</code></td><td><code>shields_site</code></td></tr>
+<tr><td>Forget a site when it is closed</td><td><code>orbweave shields forget example.com --state on</code></td><td><code>shields_forget</code>, after you approve</td></tr>
+<tr><td>Copy a clean link</td><td><code>orbweave tab copy clean</code></td><td>None: only you can use it</td></tr>
 <tr><td>Download the lists now</td><td><code>orbweave shields update</code></td><td><code>shields_update</code></td></tr>
 <tr><td>Change a setting</td><td><code>orbweave settings set privacy.clean_links false</code></td><td><code>settings_set</code>, after you approve</td></tr>
 </tbody>
 </table>
-<p>For four settings that depend on the engine, <code>shields status</code> also prints what your OS does with them: <code>on</code>, <code>off</code>, <code>always on</code> or <code>unsupported</code>. When an agent wants to put Shields down, you are asked first.</p>
+<p>For settings that depend on the engine, <code>shields status</code> also prints what your OS does with them: <code>on</code>, <code>off</code>, <code>always on</code> or <code>unsupported</code>. When an agent wants to put Shields down, you are asked first.</p>
 
 <h2>Site permissions</h2>
 <p>Camera, microphone, location and similar requests appear as a card in the sidebar. Agent tabs never ask. See <a href="/docs/site-permissions/">Site permissions</a>.</p>

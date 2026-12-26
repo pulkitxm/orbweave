@@ -1,19 +1,25 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::ffi::c_int;
 use std::rc::Rc;
 use std::time::Duration;
 
 use super::dispatch::{Pending, fail_later};
-use super::ffi::{GError, Ptr, borrowed, cstring, g_bytes_new, g_bytes_unref, take_error, webkit_user_script_unref};
+use super::ffi::{
+    GError, GValue, Ptr, borrowed, cstring, g_bytes_new, g_bytes_unref, g_object_new_with_properties, g_object_unref, g_value_init,
+    g_value_set_enum, g_value_unset, take_error, webkit_user_script_unref,
+};
 use super::ffi_filters::{
-    g_strfreev, webkit_user_content_filter_store_fetch_identifiers, webkit_user_content_filter_store_fetch_identifiers_finish,
+    g_strfreev, webkit_autoplay_policy_get_type, webkit_policy_decision_use_with_policies,
+    webkit_user_content_filter_store_fetch_identifiers, webkit_user_content_filter_store_fetch_identifiers_finish,
     webkit_user_content_filter_store_load, webkit_user_content_filter_store_load_finish, webkit_user_content_filter_store_new,
     webkit_user_content_filter_store_remove, webkit_user_content_filter_store_save, webkit_user_content_filter_store_save_finish,
     webkit_user_content_filter_unref, webkit_user_content_manager_add_filter, webkit_user_content_manager_remove_all_filters,
-    webkit_user_content_manager_remove_filter_by_id, webkit_user_content_manager_remove_script,
+    webkit_user_content_manager_remove_filter_by_id, webkit_user_content_manager_remove_script, webkit_website_policies_get_type,
 };
 use super::private::private_dir;
 use super::webview::add_user_script;
+use crate::Autoplay;
 use crate::types::{Reply, UserScript, WebViewId};
 
 const APPLY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -80,6 +86,33 @@ pub(crate) fn set_referrer_script(webview: WebViewId, script: Option<&UserScript
         }
         entry.referrer_script = script.map(|script| add_user_script(entry.manager, script));
     });
+}
+
+fn website_policies(autoplay: Autoplay) -> Ptr {
+    let mut value = GValue::zeroed();
+    unsafe {
+        g_value_init(&mut value, webkit_autoplay_policy_get_type());
+        g_value_set_enum(&mut value, autoplay_policy(autoplay));
+        let policies = g_object_new_with_properties(webkit_website_policies_get_type(), 1, [c"autoplay".as_ptr()].as_ptr(), &value);
+        g_value_unset(&mut value);
+        policies
+    }
+}
+
+fn autoplay_policy(autoplay: Autoplay) -> c_int {
+    match autoplay {
+        Autoplay::Allow => 0,
+        Autoplay::BlockAudible => 1,
+        Autoplay::Block => 2,
+    }
+}
+
+pub(crate) fn allow_navigation(decision: Ptr, url: &str) {
+    let policies = website_policies(crate::protections::autoplay_for(url));
+    unsafe {
+        webkit_policy_decision_use_with_policies(decision, policies);
+        g_object_unref(policies);
+    }
 }
 
 fn store() -> Result<Ptr, String> {
@@ -243,4 +276,14 @@ pub(crate) fn apply(webview: WebViewId, lists: Vec<(String, String)>, reply: Rep
         install(webview, generation, &ids);
         pending.settle(result);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn autoplay_values_match_the_engine() {
+        assert_eq!([Autoplay::Allow, Autoplay::BlockAudible, Autoplay::Block].map(autoplay_policy), [0, 1, 2]);
+    }
 }

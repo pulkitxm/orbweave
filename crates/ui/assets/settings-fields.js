@@ -68,13 +68,14 @@ globalThis.OrbSettingsFields = [
           { "name": "url", "label": "List address", "kind": "text", "pattern": "^https:/{2}\\S+$", "error": "Use an address that starts with https" }
         ]
       },
+      { "key": "privacy.block_cookie_notices", "type": "toggle", "label": "Block cookie notices", "hint": "Hide cookie banners with the EasyList Cookie List. A few sites need an answer to work: put Shields down there." },
       { "key": "privacy.filter_update_hours", "type": "number", "label": "Update filter lists every", "min": 1, "max": 720, "unit": "hours", "hint": "Lists older than this are downloaded again." },
       {
         "key": "privacy.shields_off",
         "type": "list",
         "shape": "strings",
         "label": "Sites without Shields",
-        "hint": "Ads and trackers are allowed on these sites.",
+        "hint": "Ads, trackers and cookie notices are allowed on these sites.",
         "add": "Add site",
         "columns": [{ "name": "site", "label": "Site without Shields", "kind": "site", "placeholder": "example.com", "error": "Enter a site such as example.com" }]
       },
@@ -84,6 +85,17 @@ globalThis.OrbSettingsFields = [
       { "key": "privacy.trim_referrer", "type": "toggle", "label": "Trim the referrer", "hint": "Tell other sites which site you came from, never the full address." },
       { "key": "privacy.block_third_party_cookies", "type": "toggle", "label": "Block third-party cookies", "hint": "Stop sites embedded in a page from tracking you with cookies.", "on": ["linux", "windows"], "notes": { "macos": "Always on in macOS." } },
       { "key": "privacy.safe_browsing", "type": "toggle", "label": "Warn about dangerous sites", "hint": "Show a warning before a reported phishing or malware site opens.", "on": ["macos"] },
+      { "key": "privacy.webrtc", "type": "select", "label": "WebRTC addresses", "options": [{ "value": "default", "label": "Engine default" }, { "value": "proxied_only", "label": "Relays only" }], "hint": "Make calls go through a relay server so a site cannot read your network addresses. Calls on sites without a relay stop working. Applies when a page next loads.", "on": ["macos", "windows"], "notes": { "linux": "Not needed on Linux: pages there have no WebRTC." } },
+      { "key": "privacy.autoplay", "type": "select", "label": "Autoplay", "options": [{ "value": "allow", "label": "Allow" }, { "value": "block_audible", "label": "Block sound" }, { "value": "block", "label": "Block all" }], "hint": "What media may start before you click. Applies when a page next loads, on macOS in tabs opened or woken after the change. On Windows, Allow applies after a restart." },
+      {
+        "key": "privacy.forget_on_close",
+        "type": "list",
+        "shape": "strings",
+        "label": "Sites to forget when closed",
+        "hint": "When the last tab of a site in a Space closes, its cookies and storage in that Space are removed.",
+        "add": "Add site",
+        "columns": [{ "name": "site", "label": "Site to forget", "kind": "site", "placeholder": "example.com", "error": "Enter a site such as example.com" }]
+      },
       { "key": "privacy.record_history", "type": "toggle", "label": "Record history", "hint": "Remember the pages you visit so you can search them." },
       { "key": "privacy.clear_history_on_exit", "type": "toggle", "label": "Clear history on quit", "hint": "Delete every visit in every Space each time orbweave quits." }
     ]

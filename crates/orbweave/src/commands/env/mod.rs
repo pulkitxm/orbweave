@@ -1,5 +1,6 @@
 pub mod downloads;
 pub mod emulate;
+pub mod forget;
 pub mod headless;
 pub mod js;
 pub mod jsonpath;
@@ -90,6 +91,7 @@ pub struct State {
     pub configured: HashSet<WebViewId>,
     pub forks: HashMap<String, String>,
     pub shields: shields::Shields,
+    pub forget: forget::Forget,
 }
 
 impl Default for State {
@@ -109,6 +111,7 @@ impl Default for State {
             configured: HashSet::new(),
             forks: HashMap::new(),
             shields: shields::Shields::default(),
+            forget: forget::Forget::default(),
         }
     }
 }
@@ -143,6 +146,7 @@ pub fn commands() -> Vec<Command> {
     all.extend(macros::commands());
     all.extend(watch::commands());
     all.extend(shields::commands());
+    all.extend(forget::commands());
     all
 }
 
@@ -278,6 +282,7 @@ pub fn on_start(browser: &mut Browser, app: &mut App) {
     watch::on_start(browser, app);
     shields::on_start(browser, app);
     shields::check_hourly(browser);
+    forget::on_start(browser);
 }
 
 fn on_message(browser: &mut Browser, app: &mut App, webview: WebViewId, json: &str) {
@@ -333,6 +338,7 @@ pub fn on_event(browser: &mut Browser, app: &mut App, event: &Event) {
         Event::NavigationCommitted { webview, url } => {
             if let Some(tab) = browser.tabs.tab_of(*webview).map(str::to_owned) {
                 shields::on_navigation(browser, app, &tab, url);
+                forget::on_navigation(browser, &tab, url);
             }
         }
         _ => {}
@@ -397,6 +403,7 @@ mod tests {
             ("route", Permission::Manage),
             ("session.fork", Permission::Sensitive),
             ("storage.get", Permission::Sensitive),
+            ("shields.forget", Permission::Sensitive),
             ("shields.site", Permission::Sensitive),
             ("shields.status", Permission::Read),
             ("shields.update", Permission::Manage),

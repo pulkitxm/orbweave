@@ -16,7 +16,7 @@ fn url_of(session: &Session, tab: &str) -> String {
 fn every_browse_command_is_in_the_catalogue_and_the_registry() {
     let catalogue = Catalogue::load();
     let browse: Vec<&str> = catalogue.owners.iter().filter(|(_, slice)| **slice == Slice::Browse).map(|(id, _)| *id).collect();
-    assert_eq!(browse.len(), 90);
+    assert_eq!(browse.len(), 91);
     for id in browse {
         assert!(catalogue.registry.get(id).is_some(), "{id} has no handler");
     }
@@ -702,7 +702,11 @@ fn right_clicks_build_the_orbweave_menu_instead_of_following_links() {
         session.ok("events.read", json!({ "types": ["context_menu"] }))["events"].as_array().and_then(|list| list.last().cloned())
     });
     let items: Vec<&str> = menu["data"]["items"].as_array().map(|list| list.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
-    assert_eq!(items, ["Open Link in New Tab", "Copy Link Address", "Copy Link Text", "Add Link to Reading List", "Inspect"], "{menu}");
+    assert_eq!(
+        items,
+        ["Open Link in New Tab", "Copy Link Address", "Copy Clean Link", "Copy Link Text", "Add Link to Reading List", "Inspect"],
+        "{menu}"
+    );
     assert_eq!(menu["data"]["shown"], json!(false), "hidden runs never draw a menu: {menu}");
     std::thread::sleep(Duration::from_millis(500));
     let url = session.ok("tabs.list", json!({}))["tabs"]

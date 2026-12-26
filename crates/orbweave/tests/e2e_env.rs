@@ -42,7 +42,7 @@ fn the_env_slice_is_part_of_the_catalogue() {
     assert!(catalogue.owners.values().all(|slice| Slice::ALL.contains(slice)));
     assert_eq!(Slice::Env.name(), "env");
     let env_commands = catalogue.owners.values().filter(|slice| **slice == Slice::Env).count();
-    assert_eq!(env_commands, 44);
+    assert_eq!(env_commands, 45);
 }
 
 #[test]

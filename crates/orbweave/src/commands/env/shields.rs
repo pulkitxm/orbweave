@@ -4,12 +4,12 @@ use std::time::Duration;
 
 use orbweave_core::filters;
 use orbweave_core::settings::Settings;
-use orbweave_core::settings_browse::FilterList;
-use orbweave_platform::{App, Protections, UserScript, World};
+use orbweave_core::settings_browse::{self, COOKIE_NOTICES, FilterList, WebRtc};
+use orbweave_platform::{App, Autoplay, Protections, UserScript, World};
 use orbweave_registry::{Effects, Example, Field, Permission, Shape};
 use serde_json::{Value, json};
 
-use super::util::text;
+use super::util::{js_literal, text};
 use super::{spec, tab_param};
 use crate::browser::Browser;
 use crate::command::{Command, Ctx};
@@ -36,6 +36,8 @@ pub struct ListStat {
 pub struct Shields {
     pub ids: Vec<String>,
     pub cosmetic_ids: Vec<String>,
+    pub notice_ids: Vec<String>,
+    pub loads: u64,
     pub stats: Vec<ListStat>,
     pub updating: bool,
     pub sites: HashMap<String, Option<String>>,
@@ -58,7 +60,22 @@ fn valid_name(name: &str) -> bool {
 }
 
 pub fn site_enabled(browser: &Browser, site: Option<&str>) -> bool {
-    browser.settings.privacy.block_trackers && site.is_none_or(|site| !browser.settings.privacy.shields_off.iter().any(|off| off == site))
+    let privacy = &browser.settings.privacy;
+    (privacy.block_trackers || privacy.block_cookie_notices) && site.is_none_or(|site| !privacy.shields_off.iter().any(|off| off == site))
+}
+
+fn applied_ids(privacy: &settings_browse::Privacy, shields: &Shields) -> Vec<String> {
+    let mut ids = Vec::new();
+    if privacy.block_trackers {
+        ids.extend(shields.ids.iter().cloned());
+        if privacy.cosmetic_filtering {
+            ids.extend(shields.cosmetic_ids.iter().cloned());
+        }
+    }
+    if privacy.block_cookie_notices {
+        ids.extend(shields.notice_ids.iter().cloned());
+    }
+    ids
 }
 
 pub fn tab_lists(browser: &Browser, tab: &str) -> Vec<(String, String)> {
@@ -66,21 +83,18 @@ pub fn tab_lists(browser: &Browser, tab: &str) -> Vec<(String, String)> {
     if !site_enabled(browser, site.as_deref()) {
         return Vec::new();
     }
-    let shields = &browser.env.shields;
-    let mut out: Vec<(String, String)> = shields.ids.iter().map(|id| (id.clone(), String::new())).collect();
-    if browser.settings.privacy.cosmetic_filtering {
-        out.extend(shields.cosmetic_ids.iter().map(|id| (id.clone(), String::new())));
-    }
-    out
+    applied_ids(&browser.settings.privacy, &browser.env.shields).into_iter().map(|id| (id, String::new())).collect()
 }
 
 pub fn ready(browser: &Browser) -> bool {
-    !browser.env.shields.ids.is_empty()
+    !browser.env.shields.ids.is_empty() || !browser.env.shields.notice_ids.is_empty()
 }
 
+#[derive(Default)]
 struct Prepared {
     network: Vec<(String, String)>,
     cosmetic: Vec<(String, String)>,
+    notices: Vec<(String, String)>,
     stats: Vec<ListStat>,
 }
 
@@ -91,7 +105,7 @@ fn list_id(name: &str, kind: &str, index: usize, json: &str) -> String {
 }
 
 fn prepare_lists(dir: &Path, lists: &[FilterList], updated: &HashMap<String, i64>) -> Prepared {
-    let mut prepared = Prepared { network: Vec::new(), cosmetic: Vec::new(), stats: Vec::new() };
+    let mut prepared = Prepared::default();
     for list in lists.iter().filter(|list| list.enabled && valid_name(&list.name)) {
         let mut stat = ListStat { name: list.name.clone(), updated_ms: updated.get(&list.name).copied(), ..ListStat::default() };
         match std::fs::read_to_string(list_path(dir, &list.name)) {
@@ -100,13 +114,16 @@ fn prepare_lists(dir: &Path, lists: &[FilterList], updated: &HashMap<String, i64
                 stat.rules = converted.total;
                 stat.converted = converted.converted();
                 stat.skipped = converted.skipped;
+                let notices = list.name == COOKIE_NOTICES;
                 for (index, rules) in converted.network_lists().iter().enumerate() {
                     let json = serde_json::to_string(rules).unwrap_or_else(|_| "[]".into());
-                    prepared.network.push((list_id(&list.name, "n", index, &json), json));
+                    let target = if notices { &mut prepared.notices } else { &mut prepared.network };
+                    target.push((list_id(&list.name, "n", index, &json), json));
                 }
                 for (index, rules) in converted.cosmetic_lists().iter().enumerate() {
                     let json = serde_json::to_string(rules).unwrap_or_else(|_| "[]".into());
-                    prepared.cosmetic.push((list_id(&list.name, "c", index, &json), json));
+                    let target = if notices { &mut prepared.notices } else { &mut prepared.cosmetic };
+                    target.push((list_id(&list.name, "c", index, &json), json));
                 }
             }
             Err(_) => stat.error = Some("not downloaded yet".into()),
@@ -160,14 +177,37 @@ const GLOBAL_PRIVACY_CONTROL: &str = "(() => { try { Object.defineProperty(Navig
 const FARBLE: &str = include_str!("js/farble.js");
 const LINKS: &str = include_str!("js/links.js");
 const REFERRER: &str = include_str!("js/referrer.js");
+const SHIELDED: &str = include_str!("js/shielded.js");
+const WEBRTC: &str = include_str!("js/webrtc.js");
+const AUTOPLAY: &str = include_str!("js/autoplay.js");
 
 fn session_key() -> u64 {
     static KEY: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *KEY.get_or_init(orbweave_sys::random_u64)
 }
 
-pub fn page_scripts(settings: &Settings) -> Vec<UserScript> {
+fn where_shielded(script: &str, unshielded: &[String]) -> String {
+    if unshielded.is_empty() {
+        return script.to_owned();
+    }
+    format!("if ({}({})) {script}", SHIELDED.trim_end(), js_literal(&json!({ "off": unshielded })))
+}
+
+fn guard_scripts(os: &str, privacy: &settings_browse::Privacy) -> Vec<String> {
     let mut scripts = Vec::new();
+    if os != "linux" && privacy.webrtc == WebRtc::ProxiedOnly {
+        scripts.push(super::js::installer(WEBRTC, &json!({ "iceTransportPolicy": "relay" })));
+    }
+    if os == "windows" && privacy.autoplay == settings_browse::Autoplay::Block {
+        scripts.push(super::js::installer(AUTOPLAY, &json!({})));
+    }
+    scripts.iter().map(|script| where_shielded(script, &privacy.shields_off)).collect()
+}
+
+pub fn page_scripts(settings: &Settings) -> Vec<UserScript> {
+    let guards = guard_scripts(std::env::consts::OS, &settings.privacy);
+    let mut scripts: Vec<UserScript> =
+        guards.into_iter().map(|source| UserScript { source, world: World::Page, all_frames: true }).collect();
     if settings.privacy.fingerprint_protection {
         let source = super::js::installer(FARBLE, &json!({ "key": format!("{:016x}", session_key()) }));
         scripts.push(UserScript { source, world: World::Page, all_frames: true });
@@ -190,16 +230,31 @@ pub fn page_scripts(settings: &Settings) -> Vec<UserScript> {
     scripts
 }
 
-pub fn apply_privacy(browser: &Browser, app: &mut App) {
-    let privacy = &browser.settings.privacy;
-    orbweave_platform::set_link_cleaning(privacy.clean_links);
-    let protections = Protections {
+fn wanted_protections(settings: &Settings) -> Protections {
+    let privacy = &settings.privacy;
+    Protections {
         block_third_party_cookies: privacy.block_third_party_cookies,
         safe_browsing: privacy.safe_browsing,
         trim_referrer: privacy.trim_referrer,
         global_privacy_control: privacy.global_privacy_control,
-        spell_check: browser.settings.general.spell_check,
-    };
+        spell_check: settings.general.spell_check,
+        webrtc_proxied_only: privacy.webrtc == WebRtc::ProxiedOnly,
+        autoplay: match privacy.autoplay {
+            settings_browse::Autoplay::Allow => Autoplay::Allow,
+            settings_browse::Autoplay::BlockAudible => Autoplay::BlockAudible,
+            settings_browse::Autoplay::Block => Autoplay::Block,
+        },
+    }
+}
+
+pub fn before_engine_starts(settings: &Settings) {
+    orbweave_platform::set_protections(wanted_protections(settings));
+}
+
+pub fn apply_privacy(browser: &Browser, app: &mut App) {
+    orbweave_platform::set_link_cleaning(browser.settings.privacy.clean_links);
+    orbweave_platform::set_unshielded_sites(&browser.settings.privacy.shields_off);
+    let protections = wanted_protections(&browser.settings);
     if protections == orbweave_platform::protections() {
         return;
     }
@@ -214,6 +269,7 @@ pub fn apply_privacy(browser: &Browser, app: &mut App) {
 fn protection_state(os: &str, setting: &str, enabled: bool) -> &'static str {
     match (os, setting) {
         ("macos", "privacy.block_third_party_cookies") => "fixed_on",
+        ("linux", "privacy.webrtc") => "fixed_on",
         ("linux" | "windows", "privacy.safe_browsing") | ("windows", "general.spell_check") => "unsupported",
         ("macos" | "linux" | "windows", _) if enabled => "on",
         ("macos" | "linux" | "windows", _) => "off",
@@ -227,6 +283,8 @@ fn protection_values(settings: &Settings) -> Vec<Value> {
         ("privacy.safe_browsing", settings.privacy.safe_browsing),
         ("privacy.trim_referrer", settings.privacy.trim_referrer),
         ("general.spell_check", settings.general.spell_check),
+        ("privacy.webrtc", settings.privacy.webrtc == WebRtc::ProxiedOnly),
+        ("privacy.autoplay", settings.privacy.autoplay != settings_browse::Autoplay::Allow),
     ]
     .into_iter()
     .map(|(setting, enabled)| json!({ "setting": setting, "state": protection_state(std::env::consts::OS, setting, enabled) }))
@@ -235,11 +293,11 @@ fn protection_values(settings: &Settings) -> Vec<Value> {
 
 pub fn on_start(browser: &mut Browser, app: &mut App) {
     apply_privacy(browser, app);
-    if !browser.settings.privacy.block_trackers {
+    let lists = browser.settings.privacy.active_lists();
+    if lists.is_empty() {
         return;
     }
     let dir = folder(browser);
-    let lists = browser.settings.privacy.filter_lists.clone();
     let refresh = downloads_allowed() && stale(&dir, &lists, browser.settings.privacy.filter_update_hours);
     load(browser, app, refresh);
 }
@@ -249,7 +307,7 @@ pub fn check_hourly(browser: &mut Browser) {
         Duration::from_secs(3600),
         Box::new(|browser, app| {
             let privacy = &browser.settings.privacy;
-            if privacy.block_trackers && stale(&folder(browser), &privacy.filter_lists, privacy.filter_update_hours) {
+            if stale(&folder(browser), &privacy.active_lists(), privacy.filter_update_hours) {
                 update(browser, app);
             }
             check_hourly(browser);
@@ -259,19 +317,24 @@ pub fn check_hourly(browser: &mut Browser) {
 
 fn load(browser: &mut Browser, _app: &mut App, then_update: bool) {
     let dir = folder(browser);
-    let lists = browser.settings.privacy.filter_lists.clone();
+    let lists = browser.settings.privacy.active_lists();
+    browser.env.shields.loads += 1;
+    let load = browser.env.shields.loads;
     let proxy = browser.proxy();
     std::thread::spawn(move || {
         let updated: HashMap<String, i64> =
             lists.iter().filter_map(|list| modified_ms(&list_path(&dir, &list.name)).map(|at| (list.name.clone(), at))).collect();
         let prepared = prepare_lists(&dir, &lists, &updated);
         proxy.send(Box::new(move |app| {
-            crate::browser::with(app, move |browser, app| install(browser, app, prepared, then_update));
+            crate::browser::with(app, move |browser, app| install(browser, app, load, prepared, then_update));
         }));
     });
 }
 
-fn install(browser: &mut Browser, app: &mut App, prepared: Prepared, then_update: bool) {
+fn install(browser: &mut Browser, app: &mut App, load: u64, prepared: Prepared, then_update: bool) {
+    if browser.env.shields.loads != load {
+        return;
+    }
     let errors: HashMap<String, Option<String>> =
         browser.env.shields.stats.iter().map(|stat| (stat.name.clone(), stat.error.clone())).collect();
     let mut stats = prepared.stats;
@@ -283,11 +346,14 @@ fn install(browser: &mut Browser, app: &mut App, prepared: Prepared, then_update
     browser.env.shields.stats = stats;
     let network_ids: Vec<String> = prepared.network.iter().map(|(id, _)| id.clone()).collect();
     let cosmetic_ids: Vec<String> = prepared.cosmetic.iter().map(|(id, _)| id.clone()).collect();
+    let notice_ids: Vec<String> = prepared.notices.iter().map(|(id, _)| id.clone()).collect();
     let mut all = prepared.network;
     all.extend(prepared.cosmetic);
+    all.extend(prepared.notices);
     if all.is_empty() {
         browser.env.shields.ids.clear();
         browser.env.shields.cosmetic_ids.clear();
+        browser.env.shields.notice_ids.clear();
         refresh_all(browser, app);
         if then_update {
             update(browser, app);
@@ -298,10 +364,14 @@ fn install(browser: &mut Browser, app: &mut App, prepared: Prepared, then_update
         all,
         Box::new(move |app, result| {
             crate::browser::with(app, move |browser, app| {
+                if browser.env.shields.loads != load {
+                    return;
+                }
                 match result {
                     Ok(()) => {
                         browser.env.shields.ids = network_ids;
                         browser.env.shields.cosmetic_ids = cosmetic_ids;
+                        browser.env.shields.notice_ids = notice_ids;
                         refresh_all(browser, app);
                     }
                     Err(error) => {
@@ -330,8 +400,7 @@ pub fn update(browser: &mut Browser, _app: &mut App) {
     }
     browser.env.shields.updating = true;
     let dir = folder(browser);
-    let lists: Vec<FilterList> =
-        browser.settings.privacy.filter_lists.iter().filter(|list| list.enabled && valid_name(&list.name)).cloned().collect();
+    let lists: Vec<FilterList> = browser.settings.privacy.active_lists().into_iter().filter(|list| valid_name(&list.name)).collect();
     let proxy = browser.proxy();
     std::thread::spawn(move || {
         let results: Vec<(String, Option<String>)> = lists.iter().map(|list| (list.name.clone(), download(&dir, list).err())).collect();
@@ -349,12 +418,17 @@ pub fn update(browser: &mut Browser, _app: &mut App) {
                     "shields_updated",
                     json!({ "lists": results.iter().map(|(name, error)| json!({ "name": name, "error": error })).collect::<Vec<_>>() }),
                 );
-                if results.iter().any(|(_, error)| error.is_none()) {
-                    load(browser, app, false);
+                let missed = newly_listed(&browser.settings.privacy.active_lists(), &results);
+                if missed || results.iter().any(|(_, error)| error.is_none()) {
+                    load(browser, app, missed);
                 }
             });
         }));
     });
+}
+
+fn newly_listed(lists: &[FilterList], results: &[(String, Option<String>)]) -> bool {
+    lists.iter().any(|list| valid_name(&list.name) && !results.iter().any(|(name, _)| *name == list.name))
 }
 
 pub fn on_navigation(browser: &mut Browser, app: &mut App, tab: &str, url: &str) {
@@ -385,21 +459,21 @@ fn stat_json(stat: &ListStat, list: Option<&FilterList>) -> Value {
     })
 }
 
-fn status_value(browser: &Browser, site: Option<String>) -> Value {
-    let lists: Vec<Value> = browser
-        .env
-        .shields
-        .stats
-        .iter()
-        .map(|stat| stat_json(stat, browser.settings.privacy.filter_lists.iter().find(|list| list.name == stat.name)))
-        .collect();
+pub fn status_value(browser: &Browser, site: Option<String>) -> Value {
+    let active = browser.settings.privacy.active_lists();
+    let forget = &browser.settings.privacy.forget_on_close;
+    let lists: Vec<Value> =
+        browser.env.shields.stats.iter().map(|stat| stat_json(stat, active.iter().find(|list| list.name == stat.name))).collect();
     json!({
         "enabled": browser.settings.privacy.block_trackers,
         "ready": ready(browser),
         "supported": cfg!(any(target_os = "macos", target_os = "linux", target_os = "windows")),
         "updating": browser.env.shields.updating,
         "cosmetic": browser.settings.privacy.cosmetic_filtering,
+        "cookieNotices": browser.settings.privacy.block_cookie_notices,
         "lists": lists,
+        "forgetOnClose": site.as_ref().is_some_and(|site| forget.contains(site)),
+        "sitesForgotten": forget,
         "site": site,
         "siteEnabled": site_enabled(browser, site.as_deref()),
         "sitesOff": browser.settings.privacy.shields_off,
@@ -407,7 +481,7 @@ fn status_value(browser: &Browser, site: Option<String>) -> Value {
     })
 }
 
-fn site_arg(ctx: &Ctx<'_>, args: &Value) -> Result<Option<String>, CommandError> {
+pub fn site_arg(ctx: &Ctx<'_>, args: &Value) -> Result<Option<String>, CommandError> {
     if let Some(site) = text(args, "site") {
         return Ok(Some(site_key(&format!("https://{site}/")).unwrap_or_else(|| site.to_ascii_lowercase())));
     }
@@ -418,13 +492,14 @@ fn site_arg(ctx: &Ctx<'_>, args: &Value) -> Result<Option<String>, CommandError>
     Ok(tab.and_then(|tab| site_key(&ctx.browser.tab_url(&tab))))
 }
 
-fn status_shape() -> Shape {
+pub fn status_shape() -> Shape {
     Shape::object(vec![
         Field::required("enabled", "Tracker and ad blocking is on", Shape::Bool),
         Field::required("ready", "Filter lists are compiled and applied to tabs", Shape::Bool),
         Field::required("supported", "This platform can apply filter lists", Shape::Bool),
         Field::required("updating", "Lists are being downloaded", Shape::Bool),
         Field::required("cosmetic", "Element hiding rules are applied", Shape::Bool),
+        Field::required("cookieNotices", "Cookie notices are blocked", Shape::Bool),
         Field::required(
             "lists",
             "Filter lists with their rule counts",
@@ -441,6 +516,8 @@ fn status_shape() -> Shape {
         Field::optional("site", "Site of the tab or the site asked about", Shape::string()),
         Field::required("siteEnabled", "Shields are up on that site", Shape::Bool),
         Field::required("sitesOff", "Sites with Shields down", Shape::array(Shape::string())),
+        Field::required("forgetOnClose", "That site's cookies and storage are removed when its last tab closes", Shape::Bool),
+        Field::required("sitesForgotten", "Sites forgotten when their last tab closes", Shape::array(Shape::string())),
         Field::required(
             "protections",
             "Engine protections and what this platform does with their settings",
@@ -481,7 +558,7 @@ fn shields_status() -> Command {
     .with_text(status_text)
 }
 
-fn status_text(value: &Value) -> String {
+pub fn status_text(value: &Value) -> String {
     let mut lines = vec![format!(
         "shields {} ({})",
         if value["enabled"] == json!(true) { "on" } else { "off" },
@@ -489,6 +566,9 @@ fn status_text(value: &Value) -> String {
     )];
     if let Some(site) = value["site"].as_str() {
         lines.push(format!("{site}: {}", if value["siteEnabled"] == json!(true) { "shields up" } else { "shields down" }));
+        if value["forgetOnClose"] == json!(true) {
+            lines.push(format!("{site}: forgotten when its last tab closes"));
+        }
     }
     for list in value["lists"].as_array().into_iter().flatten() {
         let mut line = format!("{} {} of {} rules", list["name"].as_str().unwrap_or_default(), list["converted"], list["rules"]);
@@ -550,7 +630,11 @@ fn shields_site() -> Command {
         ctx.browser.settings = settings;
         ctx.browser.changed();
         ctx.browser.events.emit("settings.changed", json!({ "key": "privacy.shields_off" }));
+        apply_privacy(ctx.browser, ctx.app);
         refresh_all(ctx.browser, ctx.app);
+        for tab in ctx.browser.tabs.live_ids() {
+            super::push_config(ctx.browser, ctx.app, &tab);
+        }
         responder.ok(status_value(ctx.browser, Some(site)));
     })
     .with_text(status_text)
@@ -602,6 +686,48 @@ mod tests {
         assert_eq!(protection_state("windows", cookies, false), "off");
         assert_eq!(protection_state("windows", "privacy.safe_browsing", true), "unsupported");
         assert_eq!(protection_state("windows", "general.spell_check", true), "unsupported");
+        assert_eq!(protection_state("linux", "privacy.webrtc", false), "fixed_on");
+        assert_eq!(protection_state("macos", "privacy.webrtc", true), "on");
+        assert_eq!(protection_state("windows", "privacy.webrtc", false), "off");
+        assert_eq!(protection_state("linux", "privacy.autoplay", true), "on");
+    }
+
+    #[test]
+    fn cookie_notice_rules_follow_their_own_switch() {
+        let ids = |name: &str| vec![name.to_owned()];
+        let shields = Shields { ids: ids("n"), cosmetic_ids: ids("c"), notice_ids: ids("k"), ..Shields::default() };
+        let mut privacy = settings_browse::Privacy::default();
+        assert_eq!(applied_ids(&privacy, &shields), ["n", "c"]);
+        privacy.block_cookie_notices = true;
+        privacy.cosmetic_filtering = false;
+        assert_eq!(applied_ids(&privacy, &shields), ["n", "k"]);
+        privacy.block_trackers = false;
+        assert_eq!(applied_ids(&privacy, &shields), ["k"]);
+        privacy.block_cookie_notices = false;
+        assert!(applied_ids(&privacy, &shields).is_empty());
+    }
+
+    #[test]
+    fn a_list_added_during_a_download_is_downloaded_next() {
+        let lists = settings_browse::Privacy { block_cookie_notices: true, ..Default::default() }.active_lists();
+        let result = |name: &str| (name.to_owned(), None);
+        assert!(newly_listed(&lists, &[result("easylist"), result("easyprivacy")]));
+        assert!(!newly_listed(&lists, &[result("easylist"), result("easyprivacy"), result(COOKIE_NOTICES)]));
+    }
+
+    #[test]
+    fn guard_scripts_run_only_where_the_engine_has_no_setting() {
+        let mut privacy = settings_browse::Privacy::default();
+        for os in ["macos", "windows", "linux"] {
+            assert!(guard_scripts(os, &privacy).is_empty(), "{os} adds no script by default");
+        }
+        privacy.webrtc = WebRtc::ProxiedOnly;
+        privacy.autoplay = settings_browse::Autoplay::Block;
+        assert_eq!(["macos", "windows", "linux"].map(|os| guard_scripts(os, &privacy).len()), [1, 2, 0]);
+        assert!(guard_scripts("macos", &privacy)[0].starts_with("(function"));
+        privacy.shields_off = vec!["example.com".into()];
+        let guarded = guard_scripts("macos", &privacy).remove(0);
+        assert!(guarded.starts_with("if ((function") && guarded.contains(r#"({"off":["example.com"]})) (function"#), "{guarded}");
     }
 
     #[test]

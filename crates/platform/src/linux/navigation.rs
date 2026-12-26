@@ -10,6 +10,7 @@ use super::ffi::{
     webkit_web_view_get_estimated_load_progress, webkit_web_view_get_title, webkit_web_view_get_uri, webkit_web_view_is_playing_audio,
 };
 use super::ffi_filters::webkit_response_policy_decision_is_main_frame_main_resource;
+use super::filters::allow_navigation;
 use super::registry::{self, id_from};
 use super::runtime;
 use super::webview::trim_document_referrer;
@@ -125,7 +126,11 @@ fn navigation_policy(webview: WebViewId, decision: Ptr) -> c_int {
         unsafe { webkit_policy_decision_ignore(decision) };
         return TRUE;
     }
-    FALSE
+    if chrome {
+        return FALSE;
+    }
+    allow_navigation(decision, &url);
+    TRUE
 }
 
 fn response_header(decision: Ptr, name: &CStr) -> Option<String> {

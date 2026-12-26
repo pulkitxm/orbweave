@@ -76,6 +76,7 @@ pub fn entries(target: &Target, back: bool, forward: bool, search: Option<&Searc
     if let Some(link) = &target.link {
         group(vec![action(LINK_IN_TAB, "Open Link in New Tab", "tab.open", json!({ "url": link }))], &mut out);
         let mut copies = vec![action("context.link.copy", "Copy Link Address", "clipboard.copy", json!({ "text": link }))];
+        copies.push(action("context.link.clean", "Copy Clean Link", "clipboard.copy", json!({ "text": super::tabs::clean_link(link) })));
         if let Some(text) = target.link_text.as_ref().filter(|text| *text != link) {
             copies.push(action("context.link.text", "Copy Link Text", "clipboard.copy", json!({ "text": text })));
         }
@@ -140,6 +141,7 @@ pub fn entries(target: &Target, back: bool, forward: bool, search: Option<&Searc
                 action("context.save", "Save As PDF...", "tab.save", json!({})),
                 action("context.print", "Print...", "tab.print", json!({})),
                 action("context.copy.url", "Copy Page Address", "tab.copy.url", json!({})),
+                action("context.copy.clean", "Copy Clean Link", "tab.copy.clean", json!({})),
                 action("context.reader", "Reader View", "tab.reader", json!({})),
                 action("context.reading", "Add to Reading List", "reading.add", json!({})),
             ],
@@ -246,6 +248,7 @@ mod tests {
                 "context.save",
                 "context.print",
                 "context.copy.url",
+                "context.copy.clean",
                 "context.reader",
                 "context.reading",
                 "-",
@@ -274,6 +277,7 @@ mod tests {
                 LINK_IN_TAB,
                 "-",
                 "context.link.copy",
+                "context.link.clean",
                 "context.link.text",
                 "-",
                 "context.link.reading",
@@ -284,6 +288,23 @@ mod tests {
                 "context.inspect"
             ]
         );
+    }
+
+    #[test]
+    fn clean_links_leave_tracking_parameters_out() {
+        let link = "https://a.test/x?id=7&utm_source=mail&fbclid=abc#part";
+        let copied = |link: &str| {
+            let list = entries(&Target { link: Some(link.into()), ..Target::default() }, true, true, None);
+            let args = |wanted: &str| {
+                list.iter().find_map(|entry| match entry {
+                    Entry::Action { key, args, .. } if key == wanted => Some(args["text"].clone()),
+                    _ => None,
+                })
+            };
+            (args("context.link.copy").unwrap(), args("context.link.clean").unwrap())
+        };
+        assert_eq!(copied(link), (json!(link), json!("https://a.test/x?id=7#part")));
+        assert_eq!(copied("https://a.test/x?id=7"), (json!("https://a.test/x?id=7"), json!("https://a.test/x?id=7")));
     }
 
     #[test]

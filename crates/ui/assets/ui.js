@@ -400,7 +400,11 @@
 
   function shieldsUp(site) {
     const privacy = settings().privacy || {};
-    return privacy.block_trackers !== false && !(privacy.shields_off || []).includes(site);
+    return blocksLists(privacy) && !(privacy.shields_off || []).includes(site);
+  }
+
+  function blocksLists(privacy) {
+    return privacy.block_trackers !== false || !!privacy.block_cookie_notices;
   }
 
   function openShields(event) {
@@ -408,7 +412,9 @@
     const site = Format.siteKey((tab && tab.url) || '');
     if (!site) return;
     const up = shieldsUp(site);
-    const blocking = (settings().privacy || {}).block_trackers !== false;
+    const privacy = settings().privacy || {};
+    const blocking = blocksLists(privacy);
+    const forgets = (privacy.forget_on_close || []).includes(site);
     const rect = el.shields.getBoundingClientRect();
     openMenu(
       rect.left,
@@ -422,6 +428,12 @@
           run: () => run('shields.site', { site, state: up ? 'down' : 'up' }).then(() => fire('history.nav', { tab: tab.id, action: 'reload' })).catch(() => {}),
         },
         blocking ? null : { label: 'Tracker blocking is off in settings', icon: 'warning', disabled: true, run: () => {} },
+        {
+          label: 'Forget ' + site + ' when closed',
+          icon: 'trash',
+          checked: forgets,
+          run: () => fire('shields.forget', { site, state: forgets ? 'off' : 'on' }),
+        },
         null,
         { label: 'Privacy settings', icon: 'gear', run: () => fire('settings.show', { section: 'privacy' }) },
       ],
