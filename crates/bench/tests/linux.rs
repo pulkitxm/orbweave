@@ -69,7 +69,8 @@ fn page_loads_are_measured_over_the_local_corpus() {
     assert!(doc["machine"]["os"].is_string() && doc["machine"]["kernel"].is_string());
     assert!(doc["browsers"][0]["version"].as_str().is_some_and(|version| version.starts_with("orbweave ")));
     let pages = median(&doc, "article-1", "load.load_event_ns") + median(&doc, "docs", "load.load_event_ns");
-    assert_eq!(median(&doc, "all_pages", "load.load_event_total_ns"), pages);
+    let total = median(&doc, "all_pages", "load.load_event_total_ns");
+    assert!((total - pages).abs() < 1.0, "{total} is not the sum of the pages, {pages}");
     assert!(median(&doc, "article-1", "load.request_to_load_ns") > 0.0);
     assert!(table.contains("| all_pages | load.load_event_total_ns | orbweave | 1 |"), "{table}");
 }
