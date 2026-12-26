@@ -344,7 +344,7 @@
         refOf.set(el, ref);
         const print = hint ? { tag: el.localName, role: hint.role, name: hint.name } : roles.fingerprint(el);
         const doc = el.ownerDocument;
-        records.set(ref, { holder: weak ? new WeakRef(el) : el, print, doc: weak && doc ? new WeakRef(doc) : doc });
+        records.set(ref, { holder: weak ? new WeakRef(el) : el, print, doc: weak && doc ? new WeakRef(doc) : doc, node: nodeId(el) });
         if (refSequence % 500 === 0) prune();
       }
       return ref;
@@ -354,15 +354,48 @@
     }
     function prune() {
       for (const [ref, record] of records) {
-        const el = weak ? record.holder.deref() : record.holder;
-        if (!el) records.delete(ref);
+        if (!held(record)) records.delete(ref);
       }
+    }
+    function held(record) {
+      return weak ? record.holder.deref() : record.holder;
+    }
+    function printKey(tag, role, name) {
+      return [tag, role || "", name].join("\n");
+    }
+    function adopt(nodes) {
+      const live = new Map();
+      for (const node of nodes) {
+        const key = printKey(node.el.localName, node.role, node.name);
+        live.set(key, (live.get(key) || 0) + 1);
+      }
+      const fresh = nodes.filter((node) => node.name && !refOf.has(node.el) && live.get(printKey(node.el.localName, node.role, node.name)) === 1);
+      if (!fresh.length) return;
+      const lost = new Map();
+      for (const [ref, record] of records) {
+        const el = held(record);
+        if ((el && el.isConnected) || !record.print.name) continue;
+        const key = printKey(record.print.tag, record.print.role, record.print.name);
+        lost.set(key, lost.has(key) ? null : ref);
+      }
+      for (const node of fresh) {
+        const ref = lost.get(printKey(node.el.localName, node.role, node.name));
+        const record = ref ? records.get(ref) : null;
+        const doc = record && (weak && record.doc ? record.doc.deref() : record.doc);
+        if (!record || doc !== node.el.ownerDocument) continue;
+        record.holder = weak ? new WeakRef(node.el) : node.el;
+        refOf.set(node.el, ref);
+        nodeIds.set(node.el, record.node);
+      }
+    }
+    function resume(floor) {
+      refSequence = Math.max(refSequence, floor);
     }
     function deref(ref) {
       if (!isRef(ref)) throw fail("invalid_args", "bad ref " + ref);
       const record = records.get(ref);
-      if (!record) throw fail("not_found", "unknown ref " + ref + "; take a new snapshot");
-      const el = weak ? record.holder.deref() : record.holder;
+      if (!record) throw fail("not_found", "unknown ref @" + ref);
+      const el = held(record);
       if (el && el.isConnected) return el;
       const doc = weak && record.doc ? record.doc.deref() : record.doc;
       const again = doc ? roles.refind(record.print, doc) : null;
@@ -371,9 +404,9 @@
         refOf.set(again, ref);
         return again;
       }
-      throw fail("detached", ref + " is no longer in the page; take a new snapshot");
+      throw fail("detached", "@" + ref + " (" + [record.print.role || record.print.tag, record.print.name ? text.quote(record.print.name) : ""].join(" ").trim() + ") is no longer on the page");
     }
-    return { isRef, nodeId, refFor, existing, deref };
+    return { isRef, nodeId, refFor, existing, adopt, resume, issued: () => refSequence, deref };
   })();
 
   const roles = (() => {
@@ -616,7 +649,7 @@
     function embeddedValue(el, role) {
       if (role === "textbox" || role === "searchbox") {
         if (el.localName === "input" || el.localName === "textarea") return String(el.value == null ? "" : el.value);
-        return norm(el.textContent);
+        return norm(el.innerText == null ? el.textContent : el.innerText);
       }
       if (role === "combobox" || role === "listbox") {
         if (el.localName === "select") {
@@ -803,6 +836,11 @@
     const LEAVES = new Set(["img", "cell", "columnheader", "rowheader", "gridcell", "progressbar", "meter", "separator", "timer", "marquee"]);
     const VALUED = new Set(["textbox", "searchbox", "combobox", "spinbutton", "slider", "listbox"]);
     const OPAQUE = new Set(["textarea", "select", "input", "img", "svg", "video", "audio", "canvas", "math", "datalist", "object", "embed"]);
+    const LABELLED = new Set(["row", "listitem", "article"]);
+    const LABEL_MAX = 80;
+    const NOTES_MAX = 2000;
+    const NOTES_SHOWN = 6;
+    const DIFF_REPEAT = 5;
     const store = new Map();
     let sequence = 0;
 
@@ -856,7 +894,7 @@
       else if (!role && interactive) node.label = el.hasAttribute("onclick") || cursorPointer(el, ctx.styles) ? "clickable" : "focusable";
       node.name = names.accessibleName(el, role, ctx.styles);
       if (!node.name && interactive && !role) node.name = names.contentName(el, ctx.styles);
-      if (interactive || role === "iframe" || ctx.options.refsAll) node.ref = refs.refFor(el, { role, name: node.name });
+      node.wanted = interactive || role === "iframe" || ctx.options.refsAll;
       if (VALUED.has(role)) {
         const value = names.embeddedValue(el, role);
         const secret = el.localName === "input" && (el.getAttribute("type") || "").toLowerCase() === "password";
@@ -868,7 +906,51 @@
         const href = shortHref(el);
         if (href) node.extra.push(href);
       }
+      if (node.states.includes("invalid")) {
+        const problem = describedBy(el, ctx.styles);
+        if (problem) node.extra.push("error=" + text.quote(clip(problem, 120)));
+      }
       return node;
+    }
+    function describedBy(el, styles) {
+      const ids = ((el.getAttribute("aria-errormessage") || "") + " " + (el.getAttribute("aria-describedby") || "")).split(/\s+/).filter(Boolean);
+      const root = el.getRootNode ? el.getRootNode() : el.ownerDocument;
+      const parts = [];
+      for (const id of ids) {
+        const node = root && typeof root.getElementById === "function" ? root.getElementById(id) : null;
+        if (node && visibility.isVisible(node, styles)) parts.push(norm(node.textContent));
+      }
+      return parts.filter(Boolean).join(" ");
+    }
+    function announces(el, role) {
+      if (role === "alert" || role === "status") return true;
+      const live = role ? null : el.getAttribute("aria-live");
+      return live === "polite" || live === "assertive";
+    }
+    function tidy(list, ctx) {
+      const out = [];
+      for (const item of list) {
+        if (item.kind === "text") {
+          if (!item.quiet) out.push(item);
+          else if (ctx.notes.length < NOTES_MAX) ctx.notes.push(clip(norm(item.text), TEXT_MAX));
+          continue;
+        }
+        const said = norm(item.children.filter((child) => child.kind === "text").map((child) => child.text).join(" "));
+        const wordless = () => item.children.filter((child) => child.kind !== "text");
+        if (item.announces) {
+          if (said && item.name && item.name !== said) item.value = clip(said, TEXT_MAX);
+          else if (said) item.name = clip(said, TEXT_MAX);
+          if (said.length <= TEXT_MAX || ctx.options.interactive) item.children = wordless();
+          if (!said && !item.children.length) continue;
+        } else if (ctx.options.interactive && said && !item.name && LABELLED.has(item.role)) {
+          item.name = clip(said, LABEL_MAX);
+          item.children = wordless();
+        }
+        item.children = tidy(item.children, ctx);
+        ctx.kept.push(item);
+        out.push(item);
+      }
+      return out;
     }
     function keepStructural(role, children, options) {
       if (!role) return false;
@@ -880,12 +962,12 @@
     }
     function collect(node, ctx) {
       if (node.nodeType === TEXT_NODE) {
-        if (ctx.options.interactive || ctx.options.outline) return [];
+        if (ctx.options.outline) return [];
         const value = String(node.data).replace(/\s+/g, " ");
         if (!value) return [];
         const parent = node.parentElement;
         if (value !== " " && ctx.options.viewport && parent && placeOf(parent, ctx) !== "inside") return [];
-        return [{ kind: "text", text: value }];
+        return [{ kind: "text", text: value, quiet: ctx.options.interactive }];
       }
       if (node.nodeType === DOCUMENT_NODE) return collect(node.body || node.documentElement, ctx);
       if (node.nodeType === FRAGMENT_NODE) return collectChildren(node, ctx);
@@ -915,7 +997,9 @@
         return [made];
       }
       const interactive = isInteractive(el, role, ctx.styles);
-      let keep = interactive || keepStructural(role, children, ctx.options);
+      const spoken = announces(el, role) && (role || ctx.options.interactive);
+      const solid = ctx.options.interactive && !spoken ? children.filter((child) => !child.quiet) : children;
+      let keep = interactive || (spoken && !role ? children.length > 0 : keepStructural(role, solid, ctx.options));
       if (keep && ctx.options.viewport && (interactive || LEAVES.has(role) || role === "heading")) {
         const place = placeOf(el, ctx);
         if (place !== "inside") {
@@ -926,6 +1010,11 @@
       }
       if (!keep) return children;
       const made = makeNode(el, role, interactive, ctx);
+      if (spoken) {
+        made.announces = true;
+        if (!role) made.label = "status";
+      }
+      if (interactive || VALUED.has(role)) children = children.filter((child) => !child.quiet);
       if (frame && crossOrigin) made.extra.push("cross-origin", frameHost(el));
       if (names.NAME_FROM_CONTENT.has(role) && made.name) made.children = children.filter((child) => child.kind !== "text");
       else made.children = made.name ? children.filter((child) => child.kind !== "text" || norm(child.text) !== made.name) : children;
@@ -959,7 +1048,7 @@
           const last = out[out.length - 1];
           const joinable = item.kind === "text" && last && last.kind === "text" && !last.sealed && !(block && first);
           if (joinable) last.text += item.text;
-          else out.push(item.kind === "text" ? { kind: "text", text: item.text } : item);
+          else out.push(item.kind === "text" ? { kind: "text", text: item.text, quiet: item.quiet } : item);
           first = false;
         }
         if (block && out.length && out[out.length - 1].kind === "text") out[out.length - 1].sealed = true;
@@ -970,15 +1059,26 @@
           cleaned.push(item);
           continue;
         }
-        if (norm(item.text)) cleaned.push({ kind: "text", text: item.text, sealed: item.sealed });
+        if (norm(item.text)) cleaned.push({ kind: "text", text: item.text, sealed: item.sealed, quiet: item.quiet });
       }
       return cleaned;
     }
     function build(root, options) {
       const doc = dom.docOf(root);
-      const ctx = { options, styles: new Map(), places: new Map(), active: dom.deepActive(doc), above: 0, below: 0 };
-      const nodes = collect(root, ctx);
-      return { nodes, above: ctx.above, below: ctx.below };
+      const ctx = { options, styles: new Map(), places: new Map(), active: dom.deepActive(doc), above: 0, below: 0, notes: [], kept: [] };
+      const nodes = tidy(collect(root, ctx), ctx);
+      const wanted = ctx.kept.filter((node) => node.wanted);
+      if (root === doc.body && doc === document) refs.adopt(wanted);
+      for (const node of ctx.kept) node.id = refs.nodeId(node.el);
+      const order = (list) => {
+        for (const node of list) {
+          if (node.kind !== "el") continue;
+          if (node.wanted) node.ref = refs.refFor(node.el, { role: node.role, name: node.name });
+          order(node.children);
+        }
+      };
+      order(nodes);
+      return { nodes, above: ctx.above, below: ctx.below, notes: ctx.notes };
     }
     function partsOf(node) {
       const parts = [node.label];
@@ -1029,7 +1129,15 @@
       const maxLines = options.maxLines;
       let omitted = 0;
       let refCount = 0;
-      const walk = (list, depth, parent) => {
+      const register = (list, parent) => {
+        for (const item of list) {
+          if (item.kind !== "el") continue;
+          entries.set(item.id, { parts: partsOf(item), parent, ref: item.ref });
+          register(item.children, item.id);
+        }
+      };
+      register(nodes, null);
+      const walk = (list, depth) => {
         for (const item of collapse(list, options.repeat)) {
           if (lines.length >= maxLines) {
             omitted += 1 + (item.children ? countNodes(item.children) : 0);
@@ -1047,16 +1155,15 @@
           }
           const parts = partsOf(item);
           if (item.ref) refCount++;
-          entries.set(item.id, { parts, parent, ref: item.ref });
           if (item.children.length && depth + 1 >= maxDepth) {
             lines.push(indent + parts.join(" ") + " (+" + countNodes(item.children) + ")");
             continue;
           }
           lines.push(indent + parts.join(" "));
-          walk(item.children, depth + 1, item.id);
+          walk(item.children, depth + 1);
         }
       };
-      walk(nodes, 0, null);
+      walk(nodes, 0);
       return { lines, entries, omitted, refCount };
     }
     function anchorOf(entries, id) {
@@ -1064,16 +1171,70 @@
       if (!entry) return null;
       return entry.ref ? "@" + entry.ref : entry.parts.slice(0, 2).join(" ");
     }
+    function unfocused(parts) {
+      return parts.filter((part) => part !== "focused");
+    }
+    function sameElsewhere(previous, current) {
+      const waiting = new Map();
+      for (const [id, entry] of previous) {
+        if (current.has(id) || entry.ref) continue;
+        const line = entry.parts.join(" ");
+        if (!waiting.has(line)) waiting.set(line, []);
+        waiting.get(line).push(id);
+      }
+      const paired = new Set();
+      for (const [id, entry] of current) {
+        if (previous.has(id) || entry.ref) continue;
+        const twins = waiting.get(entry.parts.join(" "));
+        if (!twins || !twins.length) continue;
+        paired.add(id);
+        paired.add(twins.shift());
+      }
+      return paired;
+    }
+    function folder(entries, sign) {
+      const seen = new Map();
+      const hidden = new Set();
+      return {
+        folds(id, entry) {
+          if (entry.parent != null && hidden.has(entry.parent)) {
+            hidden.add(id);
+            return true;
+          }
+          const key = entry.parent + " " + entry.parts[0];
+          const group = seen.get(key) || { count: 0, label: entry.parts[0], parent: entry.parent };
+          group.count++;
+          seen.set(key, group);
+          if (group.count <= DIFF_REPEAT) return false;
+          hidden.add(id);
+          return true;
+        },
+        lines() {
+          const out = [];
+          for (const group of seen.values()) {
+            if (group.count <= DIFF_REPEAT) continue;
+            const anchor = group.parent == null ? null : anchorOf(entries, group.parent);
+            out.push(sign + " ... " + (group.count - DIFF_REPEAT) + " more " + group.label + (anchor ? " in " + anchor : ""));
+          }
+          return out;
+        },
+      };
+    }
     function diff(previous, current) {
       const lines = [];
       let added = 0;
       let changed = 0;
       let removed = 0;
       const addedDepth = new Map();
+      const paired = sameElsewhere(previous, current);
+      const adding = folder(current, "+");
+      const removing = folder(previous, "-");
       for (const [id, entry] of current) {
+        if (paired.has(id)) continue;
         const old = previous.get(id);
         if (!old) {
           added++;
+          if (adding.folds(id, entry)) continue;
           const parentDepth = entry.parent != null && addedDepth.has(entry.parent) ? addedDepth.get(entry.parent) : -1;
           const depth = parentDepth + 1;
           addedDepth.set(id, depth);
@@ -1085,21 +1246,37 @@
           lines.push(line);
           continue;
         }
-        const before = old.parts.join(" ");
-        const after = entry.parts.join(" ");
-        if (before !== after) {
+        const before = unfocused(old.parts);
+        const after = unfocused(entry.parts);
+        if (before.join(" ") !== after.join(" ")) {
           changed++;
-          const gone = old.parts.filter((part) => entry.parts.indexOf(part) === -1);
-          lines.push("~ " + after + (gone.length ? " (was " + gone.join(" ") + ")" : ""));
+          const gone = before.filter((part) => after.indexOf(part) === -1);
+          lines.push("~ " + entry.parts.join(" ") + (gone.length ? " (was " + gone.join(" ") + ")" : ""));
         }
       }
+      lines.push(...adding.lines());
       for (const [id, entry] of previous) {
-        if (current.has(id)) continue;
-        if (entry.parent != null && previous.has(entry.parent) && !current.has(entry.parent)) continue;
+        if (current.has(id) || paired.has(id)) continue;
+        if (entry.parent != null && previous.has(entry.parent) && !current.has(entry.parent) && !paired.has(entry.parent)) continue;
         removed++;
+        if (removing.folds(id, entry)) continue;
         lines.push("- " + entry.parts.join(" "));
       }
+      lines.push(...removing.lines());
       return { lines, added, changed, removed };
+    }
+    function spokenSince(previous, current, lines) {
+      const known = new Set(previous);
+      const shown = lines.join("\n");
+      const fresh = [];
+      for (const note of current) {
+        if (known.has(note) || shown.includes(text.quote(note))) continue;
+        known.add(note);
+        fresh.push(note);
+      }
+      const out = fresh.slice(0, NOTES_SHOWN).map((note) => "+ text " + text.quote(clip(note, 120)));
+      if (fresh.length > NOTES_SHOWN) out.push("+ ... " + (fresh.length - NOTES_SHOWN) + " more text");
+      return { lines: out, count: fresh.length };
     }
     function remember(id, entries) {
       store.set(id, entries);
@@ -1187,12 +1364,15 @@
         footer.push("(collapsed to fit " + opts.maxTokens + " tokens" + (fitted.folded.length ? ": within " + fitted.folded.join(", ") + " to expand" : "") + ")");
         rendered.omitted = Math.max(rendered.omitted, 1);
       }
-      remember(id, rendered.entries);
+      remember(id, { entries: rendered.entries, notes: built.notes });
       const result = { id, url: String(doc.URL || ""), title: norm(doc.title), refs: rendered.refCount, lines: rendered.lines.length, truncated: rendered.omitted > 0, diff: false, base: null, text: "" };
       if (base != null) {
         const previous = store.get(base);
         if (previous) {
-          const delta = diff(previous, rendered.entries);
+          const delta = diff(previous.entries, rendered.entries);
+          const said = spokenSince(previous.notes, built.notes, delta.lines);
+          delta.added += said.count;
+          delta.lines.push(...said.lines);
           const small = delta.lines.length <= Math.max(10, rendered.lines.length * 0.4);
           if (small) {
             const summary = delta.lines.length ? "(+" + delta.added + " ~" + delta.changed + " -" + delta.removed + ")" : "(no changes)";
@@ -1213,9 +1393,35 @@
     function describe(el) {
       const role = roles.roleOf(el);
       const styles = new Map();
-      const node = makeNode(el, role, isInteractive(el, role, styles), { options: { refsAll: false }, styles, active: dom.deepActive(dom.docOf(el)) });
-      if (!node.ref) node.ref = refs.refFor(el, { role, name: node.name });
+      const node = makeNode(el, role, isInteractive(el, role, styles), { options: { refsAll: false }, styles, active: null });
+      node.ref = refs.refFor(el, { role, name: node.name });
+      if (!node.name && node.value == null) node.name = clip(names.contentName(el, styles), VALUE_MAX);
       return partsOf(node).join(" ");
+    }
+    const PLACES = new Set(["row", "listitem", "article", "dialog", "alertdialog", "form", "group", "region", "figure", "tabpanel", "treeitem", "search", "navigation"]);
+    function placeName(el, own) {
+      const styles = new Map();
+      for (let node = dom.flatParent(el); node; node = dom.flatParent(node)) {
+        if (node.nodeType !== ELEMENT_NODE) continue;
+        const role = roles.roleOf(node);
+        if (!role || !PLACES.has(role)) continue;
+        const heading = typeof node.querySelector === "function" ? node.querySelector("h1,h2,h3,h4,h5,h6,[role=heading]") : null;
+        const name = names.accessibleName(node, role, styles) || (heading ? norm(heading.textContent) : "") || clip(names.contentName(node, styles), VALUE_MAX);
+        if (name && name !== own) return role + " " + text.quote(name);
+      }
+      return "";
+    }
+    function describeAll(list) {
+      const lines = list.map(describe);
+      const bare = lines.map((line) => line.replace(/ @(f\d+)?e\d+/, ""));
+      return lines.map((line, index) => {
+        if (bare.filter((other) => other === bare[index]).length < 2) return line;
+        const place = placeName(list[index], names.accessibleName(list[index]));
+        return place ? line + " in " + place : line;
+      });
+    }
+    function resume(floor) {
+      sequence = Math.max(sequence, floor);
     }
     const MEANINGFUL = new Set(["dialog", "alertdialog", "alert", "banner", "navigation", "main", "complementary", "contentinfo", "form", "region", "menu", "listbox", "tooltip"]);
     function meaningful(el) {
@@ -1227,12 +1433,14 @@
       }
       return el;
     }
-    return { take, build, render, diff, partsOf, collapse, describe, meaningful, isInteractive, options };
+    return { take, build, render, diff, partsOf, collapse, describe, describeAll, resume, issued: () => sequence, meaningful, isInteractive, options };
   })();
 
   const targets = (() => {
     const PREFIX = /^(role|label|text|placeholder|testid|css|xy):([\s\S]*)$/;
     const REF = /^@?((?:f\d+)?e\d+)$/;
+    const QUOTED = /^("[^"]+"|'[^']+')$/;
+    const ANCHORS = 30;
     function unquote(value) {
       const trimmed = String(value).trim();
       if (trimmed.length >= 2 && (trimmed[0] === '"' || trimmed[0] === "'") && trimmed[trimmed.length - 1] === trimmed[0]) {
@@ -1264,10 +1472,12 @@
           rest = rest.slice(0, nth.index).trim();
           changed = true;
         }
-        const scoped = /\s+within\s+@?((?:f\d+)?e\d+)\s*$/.exec(rest);
-        if (scoped) {
-          spec.within = scoped[1];
-          rest = rest.slice(0, scoped.index).trim();
+        const cut = rest.lastIndexOf(" within ");
+        const scoped = cut > 0 ? rest.slice(cut + 8).trim() : "";
+        if (REF.test(scoped) || QUOTED.test(scoped) || PREFIX.test(scoped)) {
+          const ref = REF.exec(scoped);
+          spec.within = ref ? ref[1] : scoped;
+          rest = rest.slice(0, cut).trim();
           changed = true;
         }
       }
@@ -1332,9 +1542,43 @@
       throw fail("invalid_args", (label || "target") + " needs a target such as @e12, label:Email or css:#id");
     }
     function scopeOf(spec, source) {
-      if (spec.within) return refs.deref(spec.within);
-      if (source && source.within != null) return within(source);
-      return document.documentElement;
+      const base = source && source.within != null ? within(source) : document.documentElement;
+      if (!spec.within) return base;
+      const ref = REF.exec(spec.within);
+      return ref ? refs.deref(ref[1]) : around(spec, base);
+    }
+    function around(spec, base) {
+      const outer = parse(spec.within);
+      const inner = Object.assign({}, spec, { within: null, nth: null });
+      const anchors = finder.collect(outer, base).slice(0, ANCHORS);
+      if (!anchors.length) throw fail("not_found", "no element matches " + spec.within + finder.nearby(outer, base));
+      let best = null;
+      for (const anchor of anchors) {
+        let steps = 0;
+        for (let node = anchor; node; node = dom.flatParent(node)) {
+          if (node.nodeType !== ELEMENT_NODE) continue;
+          if (best && steps >= best.steps) break;
+          if (finder.collect(inner, node).length) {
+            best = { node, steps };
+            break;
+          }
+          steps++;
+        }
+      }
+      if (!best) throw fail("not_found", "no element matches " + spec.raw + finder.nearby(spec, base));
+      return best.node;
+    }
+    function matching(source) {
+      try {
+        const target = args.string(source, "target", null);
+        const spec = target == null || source.ref != null || source.selector != null ? null : parse(target);
+        if (!spec || spec.kind === "ref" || spec.kind === "xy" || spec.nth != null) return [resolve(source)];
+        return finder.collect(spec, scopeOf(spec, source));
+      } catch (error) {
+        const normalized = errors.normalize(error, "internal");
+        if (normalized.code === "invalid_args") throw normalized;
+        return [];
+      }
     }
     function locate(spec, source) {
       if (spec.kind === "ref") return refs.deref(spec.value);
@@ -1352,7 +1596,7 @@
       }
       if (!found.length) throw fail("not_found", "no element matches " + spec.raw + finder.nearby(spec, scopeOf(spec, source)));
       if (found.length > 1) {
-        throw fail("ambiguous", spec.raw + " matched " + found.length + " elements: " + found.slice(0, 3).map((el) => snapshot.describe(el)).join("; ") + "; add >> nth=N or use a ref");
+        throw fail("ambiguous", spec.raw + " matched " + found.length + " elements: " + snapshot.describeAll(found.slice(0, 4)).join("; ") + (found.length > 4 ? "; and " + (found.length - 4) + " more" : ""));
       }
       return found[0];
     }
@@ -1369,12 +1613,13 @@
       if (!found.length) throw fail("not_found", "no element matches " + value);
       return found[0];
     }
-    return { resolve, scope, within, parse, given, locate };
+    return { resolve, scope, scopeOf, matching, within, parse, given, locate };
   })();
 
   const finder = (() => {
     const TEST_ATTRIBUTES = ["data-testid", "data-test-id", "data-test", "data-qa", "data-cy"];
     const CONTROLS = new Set(["input", "select", "textarea"]);
+    const FIND_PATIENCE = 3000;
     function ownTextMatches(el, test) {
       if (!test(el.textContent || "")) return false;
       for (const child of Array.from(el.children || [])) if (test(child.textContent || "")) return false;
@@ -1464,17 +1709,18 @@
         if (ownTextMatches(el, exact)) tiers[4].push(el);
         else if (ownTextMatches(el, partial)) tiers[5].push(el);
       });
+      if (tiers[0].length || tiers[1].length) tiers[5] = [];
       const out = [];
       tiers.forEach((list, index) => {
         for (const el of list) out.push({ el, why: reasons[index] });
       });
       return out;
     }
-    function nearby(spec, scope) {
+    function similar(spec, scope) {
       const wanted = norm(spec.name || spec.value || "").toLowerCase();
-      if (!wanted) return "";
+      if (!wanted) return [];
       const words = wanted.split(" ").filter((word) => word.length > 2);
-      if (!words.length) return "";
+      if (!words.length) return [];
       const styles = new Map();
       const hits = [];
       eachCandidate(scope, (el) => {
@@ -1484,29 +1730,49 @@
         const name = norm(names.accessibleName(el, role, styles)).toLowerCase();
         if (name && words.some((word) => name.includes(word))) hits.push(el);
       });
-      if (!hits.length) return "";
-      return "; did you mean " + hits.map((el) => snapshot.describe(el)).join(" or ");
+      return hits.map((el) => snapshot.describe(el));
+    }
+    function nearby(spec, scope) {
+      const lines = similar(spec, scope);
+      return lines.length ? "; did you mean " + lines.join(" or ") : "";
+    }
+    function listed(hits) {
+      const lines = snapshot.describeAll(hits.map((hit) => hit.el));
+      return hits.map((hit, index) => ({ ref: refs.refFor(hit.el), line: lines[index], why: hit.why }));
     }
     function findQuery(input) {
       const query = args.string(input, "query", "");
       const limit = Math.max(1, args.number(input, "limit", 5));
-      const scope = targets.within(input);
       const spec = targets.parse(query);
       if (spec.kind === "ref") {
         const el = refs.deref(spec.value);
         return { matches: [{ ref: refs.refFor(el), line: snapshot.describe(el), why: "ref" }], total: 1 };
       }
       if (spec.kind === "query") {
-        const hits = ranked(spec.value, spec.within ? refs.deref(spec.within) : scope, new Map());
-        return { matches: hits.slice(0, limit).map((hit) => ({ ref: refs.refFor(hit.el), line: snapshot.describe(hit.el), why: hit.why })), total: hits.length };
+        const hits = ranked(spec.value, targets.scopeOf(spec, input), new Map());
+        const picked = spec.nth != null ? hits.slice(spec.nth, spec.nth + 1) : hits;
+        return { matches: listed(picked.slice(0, limit)), total: picked.length };
       }
       if (spec.kind === "xy") {
         const el = targets.locate(spec, {});
         return { matches: [{ ref: refs.refFor(el), line: snapshot.describe(el), why: "point" }], total: 1 };
       }
-      const found = collect(spec, spec.within ? refs.deref(spec.within) : scope);
+      const found = collect(spec, targets.scopeOf(spec, input));
       const picked = spec.nth != null ? found.slice(spec.nth, spec.nth + 1) : found;
-      return { matches: picked.slice(0, limit).map((el) => ({ ref: refs.refFor(el), line: snapshot.describe(el), why: spec.kind })), total: picked.length };
+      return { matches: listed(picked.slice(0, limit).map((el) => ({ el, why: spec.kind }))), total: picked.length };
+    }
+    async function findSoon(input) {
+      const started = clock.now();
+      telemetry.watchResources();
+      for (;;) {
+        const result = find(input);
+        if (result.total) return result;
+        if (telemetry.settled() || clock.now() - started >= FIND_PATIENCE) {
+          if (input.query != null) result.near = similar(targets.parse(args.string(input, "query", "")), document.documentElement);
+          return result;
+        }
+        await clock.sleep(100);
+      }
     }
     function find(input) {
       if (input.query != null) return findQuery(input);
@@ -1557,7 +1823,7 @@
       const matches = found.slice(0, limit).map((el) => ({ ref: refs.refFor(el), line: snapshot.describe(el) }));
       return { matches, total: found.length };
     }
-    return { find, collect, nearby, ranked };
+    return { find, findSoon, collect, nearby, ranked };
   })();
 
   const input = (() => {
@@ -1813,6 +2079,10 @@
       selection.addRange(range);
       return range;
     }
+    function caretToEnd(el) {
+      const range = selectContents(el);
+      if (range && typeof range.collapse === "function") range.collapse(false);
+    }
     function fillEditable(el, value) {
       if (typeof el.focus === "function") el.focus({ preventScroll: true });
       const range = selectContents(el);
@@ -1992,11 +2262,12 @@
       } else if (allowed) emulate(el, info, mods);
       el.dispatchEvent(keyEvent(el, "keyup", info, mods));
     }
-    return { BUTTONS, modifiers, fire, hitAt, hoverTo, click, fill, typeChar, press, parseCombo, keyInfo, inputEvent, plainEvent, setNative, isTextField, focusFromClick };
+    return { BUTTONS, modifiers, fire, hitAt, hoverTo, click, fill, typeChar, press, parseCombo, keyInfo, inputEvent, plainEvent, setNative, isTextField, focusFromClick, caretToEnd };
   })();
 
   const actionability = (() => {
     const BACKOFF = [0, 20, 50, 100, 100, 250, 500];
+    const FINAL_PATIENCE = 500;
     function rectKey(rect) {
       return [rect.left, rect.top, rect.width, rect.height].map((value) => Math.round(value * 10)).join(",");
     }
@@ -2047,7 +2318,7 @@
       if (needs.editable) {
         const editable = input.isTextField(el) || dom.isEditable(el) || el.localName === "select";
         if (!editable) return { ok: false, code: "not_editable", message: snapshot.describe(el) + " is not editable" };
-        if (states.isReadOnly(el)) return { ok: false, code: "not_editable", message: snapshot.describe(el) + " is read-only" };
+        if (states.isReadOnly(el)) return { ok: false, code: "not_editable", message: snapshot.describe(el) + " is read-only", final: true };
       }
       if (!needs.point) return { ok: true, target, point: null };
       let point = actionPoint(target, options.position);
@@ -2100,7 +2371,7 @@
           if (normalized.code === "ambiguous") throw normalized;
           last = normalized;
         }
-        if (clock.now() - started >= timeout) throw fail(last.code, last.message);
+        if (clock.now() - started >= (last.final ? Math.min(timeout, FINAL_PATIENCE) : timeout)) throw fail(last.code, last.message);
         await clock.sleep(BACKOFF[Math.min(attempt, BACKOFF.length - 1)]);
       }
     }
@@ -2215,6 +2486,10 @@
     function quietFor() {
       return clock.now() - lastActivity;
     }
+    function settled() {
+      const state = document.readyState;
+      return state !== "loading" && state !== "interactive" && inflight() === 0 && quietFor() >= 250;
+    }
     function readConsole(source) {
       const level = args.string(source, "level", null);
       const since = args.number(source, "since", 0);
@@ -2260,33 +2535,44 @@
       if (args.flag(source, "clear", false)) dialogs.length = 0;
       return result;
     }
-    return { install, receive, inflight, watchResources, quietFor, readConsole, readNetwork, dialogOp };
+    return { install, receive, inflight, watchResources, quietFor, settled, readConsole, readNetwork, dialogOp };
   })();
 
   const waiting = (() => {
-    function elementState(el, state, styles) {
-      if (state === "attached") return !!el;
-      if (state === "detached") return !el;
-      if (state === "hidden") return !el || !visibility.isVisible(el, styles);
-      if (state === "enabled") return !!el && !states.isDisabled(el);
-      if (state === "disabled") return !!el && states.isDisabled(el);
-      return !!el && visibility.isVisible(el, styles);
+    const ROUTE_PATIENCE = 400;
+    let address = String(location.href);
+    function routeShown() {
+      const words = () => (document.body ? document.body.textContent : "");
+      const moved = String(location.href) !== address;
+      address = String(location.href);
+      const before = moved ? words() : null;
+      const since = clock.now();
+      return () => !moved || clock.now() - since >= ROUTE_PATIENCE || words() !== before;
     }
-    function lookup(source) {
-      try {
-        return targets.resolve(source);
-      } catch (error) {
-        const normalized = errors.normalize(error, "internal");
-        if (normalized.code === "invalid_args") throw normalized;
-        return null;
-      }
+    function inState(found, state, styles) {
+      const pick = (test) => {
+        const el = found.find(test);
+        return el ? { ref: refs.refFor(el) } : null;
+      };
+      if (state === "detached") return found.length ? null : { ref: null };
+      if (state === "hidden") return found.some((el) => visibility.isVisible(el, styles)) ? null : { ref: null };
+      if (state === "attached") return pick(() => true);
+      if (state === "enabled") return pick((el) => !states.isDisabled(el));
+      if (state === "disabled") return pick((el) => states.isDisabled(el));
+      return pick((el) => visibility.isVisible(el, styles));
     }
     function textPresent(doc, test, styles) {
       const root = doc.body || doc.documentElement;
-      if (!root || !test(root.textContent || "")) return null;
+      if (!root) return null;
       let found = null;
+      const roots = new Map();
+      const holds = (node) => {
+        if (!roots.has(node)) roots.set(node, test((node.nodeType === DOCUMENT_NODE ? node.body || node.documentElement : node).textContent || ""));
+        return roots.get(node);
+      };
       dom.eachElement(root, (el) => {
         if (found) return false;
+        if (!holds(el.getRootNode())) return;
         if (el.localName === "script" || el.localName === "style") return;
         for (const child of Array.from(el.childNodes || [])) {
           if (child.nodeType === TEXT_NODE && test(child.data) && visibility.isVisible(el, styles)) {
@@ -2306,10 +2592,7 @@
         const wanted = state || "visible";
         list.push({
           label: (source.ref || source.selector || source.target) + " " + wanted,
-          test: (styles) => {
-            const el = lookup(source);
-            return elementState(el, wanted, styles) ? { ref: el ? refs.refFor(el) : null } : null;
-          },
+          test: (styles) => inState(targets.matching(source), wanted, styles),
         });
       }
       const wantedText = args.string(source, "text", null);
@@ -2341,9 +2624,10 @@
       if (args.flag(source, "network_idle", false)) {
         const idle = Math.max(0, args.number(source, "idle_ms", 500));
         telemetry.watchResources();
+        const shown = routeShown();
         list.push({
           label: "network idle " + idle + "ms",
-          test: () => (document.readyState === "complete" && telemetry.inflight() === 0 && telemetry.quietFor() >= idle ? {} : null),
+          test: () => (document.readyState === "complete" && telemetry.inflight() === 0 && telemetry.quietFor() >= idle && shown() ? {} : null),
         });
       }
       const expression = args.string(source, "function", null);
@@ -2512,7 +2796,10 @@
       const parts = [];
       let last = "\n";
       let pendingSpace = false;
+      let tight = 0;
+      let marked = false;
       const push = (piece) => {
+        marked = false;
         parts.push(piece);
         last = piece[piece.length - 1];
       };
@@ -2550,10 +2837,21 @@
           pendingSpace = false;
           push(value);
         },
+        item(marker, write) {
+          this.newline(1);
+          this.raw(marker);
+          marked = true;
+          tight++;
+          write();
+          tight--;
+          marked = false;
+        },
         space() {
           pendingSpace = true;
         },
-        newline(count) {
+        newline(wanted) {
+          if (marked) return;
+          const count = tight ? 1 : wanted;
           pendingSpace = false;
           while (parts.length) {
             const piece = parts[parts.length - 1];
@@ -2613,9 +2911,7 @@
       const indent = "  ".repeat(ctx.depth);
       for (const item of dom.flatChildren(el)) {
         if (item.nodeType !== ELEMENT_NODE || item.localName !== "li" || hidden(item, ctx.styles)) continue;
-        out.newline(1);
-        out.raw(indent + (ordered ? index++ + ". " : "- "));
-        walk(item, out, Object.assign({}, ctx, { depth: ctx.depth + 1 }));
+        out.item(indent + (ordered ? index++ + ". " : "- "), () => walk(item, out, Object.assign({}, ctx, { depth: ctx.depth + 1 })));
       }
       out.newline(ctx.depth ? 1 : 2);
     }
@@ -3465,14 +3761,41 @@
       const buttons = clickables(container, styles);
       return buttons.find((el) => CLOSE.test(labelOf(el, styles)) || /close|dismiss/i.test(el.getAttribute("aria-label") || "") || /close|dismiss/i.test(String(el.className || ""))) || null;
     }
+    function blocker(styles, tried) {
+      const view = document.defaultView || host;
+      let found = null;
+      for (let node = input.hitAt(document, (view.innerWidth || 0) / 2, (view.innerHeight || 0) / 2); node; node = dom.flatParent(node)) {
+        if (node.nodeType === ELEMENT_NODE && node.localName !== "body" && node.localName !== "html" && covering(node, styles)) found = node;
+      }
+      return found && !tried.has(found) && !found.querySelector("main") ? found : null;
+    }
     async function overlays(source) {
       const kinds = args.list(source, "kinds") || ["all"];
       const consent = args.string(source, "consent", "reject");
       const want = (kind) => kinds.includes("all") || kinds.includes(kind);
       const closed = [];
+      const tried = new Set();
+      const waiting = () => {
+        const styles = new Map();
+        const open = (want("cookies") ? cookieBanners(styles) : []).concat(want("modals") || want("newsletter") ? modals(styles) : []);
+        return open.some((el) => !tried.has(el));
+      };
+      for (let round = 0; round < 4; round++) {
+        const before = closed.length;
+        await sweep(want, consent, closed, tried);
+        if (closed.length === before) break;
+        for (let look = 0; look < 12 && !waiting(); look++) await clock.sleep(50);
+      }
+      const left = new Map();
+      const remaining = (want("cookies") ? cookieBanners(left).length : 0) + (want("modals") ? modals(left).filter((el) => covering(el, left)).length : 0);
+      return { closed, remaining };
+    }
+    async function sweep(want, consent, closed, tried) {
       const styles = new Map();
       if (want("cookies")) {
         for (const banner of cookieBanners(styles)) {
+          if (tried.has(banner)) continue;
+          tried.add(banner);
           const buttons = clickables(banner, styles);
           const preferred = consent === "accept" ? ACCEPT : REJECT;
           let button = buttons.find((el) => preferred.test(labelOf(el, styles)));
@@ -3496,7 +3819,8 @@
           const newsletter = NEWSLETTER.test(modal.textContent || "");
           const kind = newsletter ? "newsletter" : "modals";
           if (!want(kind)) continue;
-          if (closed.some((entry) => entry.ref === refs.existing(modal))) continue;
+          if (tried.has(modal)) continue;
+          tried.add(modal);
           const button = closeButton(modal, fresh);
           if (button) {
             press(button);
@@ -3509,10 +3833,14 @@
           closed.push({ kind, ref: refs.refFor(modal), action: modal.isConnected && visibility.isVisible(modal, new Map()) ? "not_closed" : "closed", button: "Escape" });
         }
       }
+      const cover = want("modals") && !closed.length ? blocker(new Map(), tried) : null;
+      const button = cover ? closeButton(cover, new Map()) || clickables(cover, new Map()).find((el) => REJECT.test(labelOf(el, new Map()))) : null;
+      if (button) {
+        tried.add(cover);
+        press(button);
+        closed.push({ kind: "modals", ref: refs.refFor(cover), action: "closed", button: labelOf(button, new Map()) });
+      }
       await clock.frame();
-      const left = new Map();
-      const remaining = (want("cookies") ? cookieBanners(left).length : 0) + (want("modals") ? modals(left).filter((el) => covering(el, left)).length : 0);
-      return { closed, remaining };
     }
     function annotate(source) {
       const layerId = "__orbweave_marks";
@@ -3908,6 +4236,7 @@
   })();
 
   const operations = (() => {
+    const SUGGEST_PATIENCE = 1500;
     const POINTER = { visible: true, enabled: true, stable: true, point: true, hit: true };
     function mouseOptions(source) {
       const button = args.string(source, "button", "left");
@@ -3939,7 +4268,7 @@
       return { ref: refs.refFor(found.el), focused: active === found.el };
     }
     function reportValue(el) {
-      if (dom.isEditable(el) && !input.isTextField(el)) return clip(norm(el.textContent), 200);
+      if (dom.isEditable(el) && !input.isTextField(el)) return clip(String(el.innerText == null ? el.textContent : el.innerText).trim(), 200);
       const type = (el.getAttribute("type") || "").toLowerCase();
       if (type === "password") return el.value ? "***" : "";
       return String(el.value == null ? "" : el.value);
@@ -3948,8 +4277,28 @@
       const value = args.string(source, "value", null);
       if (value == null) throw fail("invalid_args", "fill needs value");
       const found = await actionability.wait(source, { visible: true, enabled: true, editable: true });
-      input.fill(found.el, value);
+      await typeAhead(found.el, () => input.fill(found.el, value));
       return { ref: refs.refFor(found.el), value: reportValue(found.el) };
+    }
+    function suggests(el) {
+      return input.isTextField(el) && roles.roleOf(el) === "combobox" && !el.hasAttribute("list") && !states.isReadOnly(el);
+    }
+    function optionsOf(owner, styles) {
+      const controls = owner.getAttribute("aria-controls") || owner.getAttribute("aria-owns");
+      const scope = (controls && owner.ownerDocument.getElementById(controls.split(/\s+/)[0])) || owner.ownerDocument.documentElement;
+      const options = [];
+      dom.eachElement(scope, (el) => {
+        if (roles.roleOf(el) === "option" && el.localName !== "option" && visibility.isVisible(el, styles)) options.push(el);
+      });
+      return options;
+    }
+    async function typeAhead(el, change) {
+      const listing = () => optionsOf(el, new Map()).map((option) => norm(option.textContent)).join("\n");
+      const before = suggests(el) ? listing() : null;
+      await change();
+      if (before == null || !el.value) return;
+      const started = clock.now();
+      for (let now = listing(); (!now || now === before) && clock.now() - started < SUGGEST_PATIENCE; now = listing()) await clock.sleep(50);
     }
     async function clear(source) {
       const found = await actionability.wait(source, { visible: true, enabled: true, editable: true });
@@ -3965,11 +4314,14 @@
         el = (await actionability.wait(source, { visible: true, enabled: true, editable: true })).el;
         if (dom.deepActive(el.ownerDocument) !== el && typeof el.focus === "function") el.focus({ preventScroll: true });
         if (input.isTextField(el)) attempt(() => el.setSelectionRange(String(el.value).length, String(el.value).length));
+        else input.caretToEnd(el);
       } else el = dom.deepActive(document) || document.body;
-      for (const ch of Array.from(value)) {
-        input.typeChar(el, ch);
-        if (delay) await clock.sleep(delay);
-      }
+      await typeAhead(el, async () => {
+        for (const ch of Array.from(value)) {
+          input.typeChar(el, ch);
+          if (delay) await clock.sleep(delay);
+        }
+      });
       return { ref: refs.refFor(el), value: reportValue(el) };
     }
     async function press(source) {
@@ -4027,7 +4379,8 @@
       }
       const picked = [];
       for (const item of wanted) {
-        const option = await findOption(el, item, args.number(source, "timeout_ms", ACTION_TIMEOUT));
+        const timeout = args.number(source, "timeout_ms", ACTION_TIMEOUT);
+        const option = suggests(el) ? await suggested(el, item, timeout) : await findOption(el, item, timeout);
         const optionRef = refs.refFor(option);
         const reached = await actionability.wait({ ref: optionRef, timeout_ms: args.number(source, "timeout_ms", ACTION_TIMEOUT) }, POINTER);
         input.click(reached.target, reached.point.x, reached.point.y, { button: 0, count: 1, mods: {} });
@@ -4035,22 +4388,21 @@
       }
       return { ref: refs.refFor(el), values: picked, labels: picked };
     }
+    async function suggested(el, wanted, timeout) {
+      try {
+        return await findOption(el, wanted, 200);
+      } catch (error) {
+        input.fill(el, wanted);
+        return findOption(el, wanted, timeout);
+      }
+    }
     async function findOption(owner, wanted, timeout) {
       const started = clock.now();
       const test = text.matcher(wanted, true);
       const loose = text.matcher(wanted, false);
-      const controls = owner.getAttribute("aria-controls") || owner.getAttribute("aria-owns");
       for (;;) {
         const styles = new Map();
-        let scope = owner.ownerDocument.documentElement;
-        if (controls) {
-          const target = owner.ownerDocument.getElementById(controls.split(/\s+/)[0]);
-          if (target) scope = target;
-        }
-        const options = [];
-        dom.eachElement(scope, (el) => {
-          if (roles.roleOf(el) === "option" && visibility.isVisible(el, styles)) options.push(el);
-        });
+        const options = optionsOf(owner, styles);
         const exact = options.find((el) => test(names.accessibleName(el, "option", styles)));
         const partial = exact || options.find((el) => loose(names.accessibleName(el, "option", styles)));
         if (partial) return partial;
@@ -4157,29 +4509,61 @@
       }
       return data;
     }
+    function isFileInput(el) {
+      return el.localName === "input" && (el.getAttribute("type") || "").toLowerCase() === "file";
+    }
+    function fileInputs(scope) {
+      const found = [];
+      dom.eachElement(scope, (el) => {
+        if (isFileInput(el) && !states.isDisabled(el)) found.push(el);
+      });
+      return found;
+    }
+    function ownFileInput(el) {
+      if (isFileInput(el)) return el;
+      if (el.localName === "label" && el.control && isFileInput(el.control)) return el.control;
+      return fileInputs(el)[0] || null;
+    }
+    function nearFileInput(el) {
+      for (let node = dom.flatParent(el); node; node = dom.flatParent(node)) {
+        if (node.nodeType !== ELEMENT_NODE) continue;
+        const found = fileInputs(node);
+        if (found.length) return found.length === 1 ? found[0] : null;
+      }
+      return null;
+    }
     async function upload(source) {
       const files = args.list(source, "files");
       if (!files || !files.length) throw fail("invalid_args", "upload needs files");
+      const mode = args.string(source, "mode", "auto");
       const found = await actionability.wait(source, { visible: false, enabled: true });
       const el = found.el;
       const view = dom.viewOf(el);
       const data = transfer(view, files);
-      if (el.localName === "input" && (el.getAttribute("type") || "").toLowerCase() === "file") {
-        if (files.length > 1 && !el.multiple) throw fail("invalid_args", "this file input accepts a single file");
-        el.files = data.files;
-        el.dispatchEvent(input.plainEvent(el, "input"));
-        el.dispatchEvent(input.plainEvent(el, "change"));
-        return { ref: refs.refFor(el), mode: "input", files: Array.from(el.files).map((file) => file.name) };
+      const attach = (field) => {
+        if (files.length > 1 && !field.multiple) throw fail("invalid_args", "this file input accepts a single file");
+        field.files = data.files;
+        field.dispatchEvent(input.plainEvent(field, "input"));
+        field.dispatchEvent(input.plainEvent(field, "change"));
+        return { ref: refs.refFor(field), mode: "input", files: Array.from(field.files).map((file) => file.name) };
+      };
+      const own = mode === "drop" ? null : ownFileInput(el);
+      if (own) return attach(own);
+      if (mode !== "input") {
+        const rect = el.getBoundingClientRect();
+        const x = rect.left + rect.width / 2;
+        const y = rect.top + rect.height / 2;
+        const drag = (type) => el.dispatchEvent(new view.DragEvent(type, { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, dataTransfer: data }));
+        drag("dragenter");
+        if (!drag("dragover")) {
+          drag("drop");
+          return { ref: refs.refFor(el), mode: "drop", accepted: true, files: files.map((file) => file.name) };
+        }
+        drag("dragleave");
       }
-      const rect = el.getBoundingClientRect();
-      const x = rect.left + rect.width / 2;
-      const y = rect.top + rect.height / 2;
-      const drag = (type) => el.dispatchEvent(new view.DragEvent(type, { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, dataTransfer: data }));
-      drag("dragenter");
-      const accepted = !drag("dragover");
-      if (accepted) drag("drop");
-      else drag("dragleave");
-      return { ref: refs.refFor(el), mode: "drop", accepted, files: files.map((file) => file.name) };
+      const near = mode === "drop" ? null : nearFileInput(el);
+      if (near) return attach(near);
+      throw fail("not_actionable", snapshot.describe(el) + " takes no files and no single file input belongs to it");
     }
     async function drag(source) {
       const from = args.object(source.from, "from");
@@ -4294,6 +4678,7 @@
       const fields = [];
       for (const form of described.forms) for (const field of form.fields) fields.push(field);
       const results = [];
+      const filled = [];
       for (const key of Object.keys(values)) {
         const value = values[key];
         const hits = smartFill.matchField(key.replace(/^@/, ""), fields);
@@ -4315,7 +4700,9 @@
           else if (field.type === "radio") await setChecked({ ref: field.ref }, true);
           else if (field.type === "select" || field.type === "select-multiple") await select({ ref: field.ref, values: Array.isArray(value) ? value.map(String) : [String(value)] });
           else if (field.type === "file") throw fail("invalid_args", "use upload for file inputs");
+          else if (suggests(refs.deref(field.ref))) await complete(refs.deref(field.ref), String(value));
           else await fill({ ref: field.ref, value: String(value) });
+          filled.push(field.ref);
           results.push({ key, ref: field.ref, status: "filled" });
         } catch (error) {
           const normalized = errors.normalize(error, "internal");
@@ -4324,13 +4711,31 @@
       }
       const after = extraction.forms(source);
       const missing = [];
-      for (const form of after.forms) for (const field of form.fields) if (smartFill.missingRequired(field, form.fields)) missing.push(field.ref);
-      const submit = after.forms.map((form) => form.submit[0]).filter(Boolean)[0] || null;
-      return { results, missing_required: missing, submit: submit ? submit.ref : null };
+      const touched = after.forms.filter((form) => form.fields.some((field) => filled.includes(field.ref)));
+      const relevant = touched.length ? touched : after.forms;
+      for (const form of relevant) for (const field of form.fields) if (smartFill.missingRequired(field, form.fields)) missing.push(field.ref);
+      return { results, missing_required: missing, submit: submitFor(relevant, filled) };
+    }
+    async function complete(el, value) {
+      const ref = refs.refFor(el);
+      await fill({ ref, value });
+      if (optionsOf(el, new Map()).length) await select({ ref, value });
+    }
+    function submitFor(groups, filled) {
+      const count = (form) => form.fields.filter((field) => filled.includes(field.ref)).length;
+      const form = groups.filter((group) => group.submit.length).sort((a, b) => count(b) - count(a))[0];
+      if (!form) return null;
+      const last = form.fields.map((field) => field.ref).filter((ref) => filled.includes(ref)).pop();
+      if (form.ref || !last) return form.submit[0].ref;
+      for (let node = refs.deref(last); node; node = dom.flatParent(node)) {
+        const button = form.submit.find((item) => dom.contains(node, refs.deref(item.ref)));
+        if (button) return button.ref;
+      }
+      return null;
     }
     return {
       snapshot: (source) => snapshot.take(source),
-      find: (source) => finder.find(source),
+      find: (source) => finder.findSoon(source),
       click: (source) => pointer(source, 1),
       dblclick: (source) => pointer(source, 2),
       hover,
@@ -4386,7 +4791,11 @@
     }
   }
 
-  const api = { run, version: 1, document: String(Math.random()) };
+  function resume(refFloor, snapshotFloor) {
+    refs.resume(refFloor);
+    snapshot.resume(snapshotFloor);
+  }
+  const api = { run, resume, mark: () => [refs.issued(), snapshot.issued()], version: 1, document: String(Math.random()) };
   try {
     Object.defineProperty(host, "__orbweave", { value: api, configurable: false, enumerable: false, writable: false });
   } catch (error) {

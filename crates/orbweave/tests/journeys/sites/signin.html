@@ -1,0 +1,40 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Sign in to Harbor</title><style>.code input{width:2em}</style></head>
+<body><main id="app"></main>
+<script>
+const app = document.getElementById("app");
+let email = "";
+const post = (path, body) => fetch(path, { method: "POST", body: JSON.stringify(body) });
+function first() {
+  app.innerHTML = '<h1>Sign in to Harbor</h1><form><label>Work email <input name="email" type="email" autocomplete="username"></label><button>Next</button></form>';
+  app.querySelector("form").onsubmit = (event) => {
+    event.preventDefault();
+    email = event.target.elements.email.value;
+    setTimeout(second, 300);
+  };
+}
+function second(error) {
+  app.innerHTML = '<h1>Welcome back</h1><p></p><form><label>Password <input name="password" type="password" autocomplete="current-password"></label><button>Sign in</button></form><p role="alert"></p>';
+  app.querySelector("p").textContent = email;
+  if (typeof error === "string") app.querySelector("[role=alert]").textContent = error;
+  app.querySelector("form").onsubmit = async (event) => {
+    event.preventDefault();
+    const reply = await post("/signin/password", { email, password: event.target.elements.password.value });
+    if (reply.ok) third();
+    else second("Wrong email or password");
+  };
+}
+function third() {
+  app.innerHTML = '<h1>Two-step verification</h1><p>Enter the code from your authenticator app</p><form class="code">' + [1, 2, 3, 4, 5, 6].map((n) => '<input inputmode="numeric" maxlength="1" autocomplete="' + (n === 1 ? "one-time-code" : "off") + '" aria-label="Digit ' + n + '">').join("") + '</form><p role="alert"></p>';
+  const boxes = [...app.querySelectorAll("input")];
+  boxes.forEach((box, i) => (box.oninput = async () => {
+    if (box.value && boxes[i + 1]) boxes[i + 1].focus();
+    const code = boxes.map((item) => item.value).join("");
+    if (code.length < 6) return;
+    const reply = await post("/signin/code", { code });
+    if (reply.ok) location.href = "/signin/home";
+    else app.querySelector("[role=alert]").textContent = "That code is not valid";
+  }));
+  boxes[0].focus();
+}
+first();
+</script></body></html>

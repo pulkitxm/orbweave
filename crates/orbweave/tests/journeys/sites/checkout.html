@@ -1,0 +1,32 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Checkout</title><style>label{display:block;margin:8px 0}.error{color:#b00}</style></head>
+<body><main><h1>Checkout</h1><form id="form" novalidate>
+<label>Full name <input name="name" autocomplete="name" required></label>
+<label>Email <input name="email" type="email" autocomplete="email" required></label>
+<label>Street address <input name="street" autocomplete="street-address" required></label>
+<label>Postcode <input name="postcode" autocomplete="postal-code" required aria-describedby="postcode-error"></label><p class="error" id="postcode-error"></p>
+<label>Country <select name="country" autocomplete="country"><option value="">Choose a country</option><option value="IN">India</option><option value="FR">France</option></select></label>
+<fieldset><legend>Delivery</legend><label><input type="radio" name="delivery" value="standard" checked> Standard, 5 days</label><label><input type="radio" name="delivery" value="express"> Express, next day</label></fieldset>
+<label><input type="checkbox" name="terms"> I agree to the terms</label>
+<button type="submit">Place order</button><p role="alert" class="error" id="error"></p></form></main>
+<script>
+const form = document.getElementById("form");
+form.onsubmit = async (event) => {
+  event.preventDefault();
+  const data = Object.fromEntries(new FormData(form));
+  const postcode = form.elements.postcode;
+  const bad = !/^\d{6}$/.test(data.postcode);
+  postcode.setAttribute("aria-invalid", String(bad));
+  document.getElementById("postcode-error").textContent = bad ? "Enter a 6 digit postcode" : "";
+  const missing = !data.name || !data.email || !data.street || !data.country || !data.terms;
+  document.getElementById("error").textContent = bad || missing ? "Check the form and try again" : "";
+  if (bad || missing) return;
+  const button = form.querySelector("button");
+  button.disabled = true;
+  button.textContent = "Placing order";
+  const items = JSON.parse(localStorage.getItem("cart") || "[]").map((item) => item.name);
+  const reply = await fetch("/shop/orders", { method: "POST", body: JSON.stringify({ ...data, items }) });
+  const order = await reply.json();
+  localStorage.removeItem("cart");
+  location.href = "/shop/orders/" + order.id;
+};
+</script></body></html>

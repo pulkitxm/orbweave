@@ -76,7 +76,7 @@ $ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: applicatio
     <tr><td><code>504</code></td><td><code>timeout</code></td></tr>
   </tbody>
 </table>
-<pre data-title="error bodies"><code>{"error":{"code":"stale_ref","message":"unknown ref e999; take a new snapshot","hint":"page navigated or the ref is old; run snapshot or find"}}
+<pre data-title="error bodies"><code>{"error":{"code":"stale_ref","message":"unknown ref @e999","hint":"find or snapshot; refs from an earlier page no longer work"}}
 {"usage":"invalid arguments for click: bogus"}</code></pre>
 
 <h2>JSON-RPC over HTTP</h2>

@@ -1,0 +1,27 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Draft</title><style>#body{border:1px solid #999;min-height:120px;padding:8px}</style></head>
+<body><main><h1 id="heading" contenteditable="true" role="textbox" aria-label="Title">Untitled</h1>
+<div role="toolbar" aria-label="Format"><button id="bold" aria-pressed="false">Bold</button></div>
+<div id="body" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Story"><p>Start writing</p></div>
+<p role="status" id="status">No changes</p><button id="publish" disabled>Publish</button><section id="out"></section></main>
+<script>
+const $ = (id) => document.getElementById(id);
+let timer = 0;
+function changed() {
+  $("status").textContent = "Saving";
+  $("publish").disabled = true;
+  clearTimeout(timer);
+  timer = setTimeout(() => {
+    $("status").textContent = "Saved " + $("body").textContent.length + " characters";
+    $("publish").disabled = false;
+  }, 400);
+}
+$("heading").oninput = changed;
+$("body").oninput = changed;
+$("bold").onmousedown = (event) => event.preventDefault();
+$("bold").onclick = () => document.execCommand("bold");
+$("publish").onclick = () => {
+  $("out").innerHTML = "<h2></h2><div></div>";
+  $("out").firstChild.textContent = "Published " + $("heading").textContent;
+  $("out").lastChild.innerHTML = $("body").innerHTML;
+};
+</script></body></html>

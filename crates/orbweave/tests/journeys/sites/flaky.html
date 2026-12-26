@@ -1,0 +1,15 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Status board</title></head>
+<body><main><h1>Status board</h1><button id="save">Save settings</button> <button id="report">Build report</button><p role="alert" id="error"></p><p role="status" id="status"></p><a href="/flaky/slow">Slow page</a> <a href="/flaky/broken">Broken page</a></main>
+<script>
+const say = (id, value) => (document.getElementById(id).textContent = value);
+document.getElementById("save").onclick = async () => {
+  say("error", "");
+  const reply = await fetch("/flaky/save", { method: "POST" });
+  if (reply.ok) say("status", "Settings saved");
+  else say("error", "Saving failed, try again");
+};
+document.getElementById("report").onclick = async () => {
+  say("status", "Building");
+  say("status", (await (await fetch("/flaky/report")).json()).title);
+};
+</script></body></html>

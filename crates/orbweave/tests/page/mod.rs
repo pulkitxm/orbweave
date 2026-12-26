@@ -220,6 +220,7 @@ impl App {
             std::fs::write(data.path().join("state.json"), state.to_string()).expect("write state");
         }
         let mut launcher = command(data.path());
+        launcher.env("ORBWEAVE_DOWNLOADS_DIR", files.path().join("downloads"));
         if let Some(vault) = vault {
             let path = files.path().join("vault.json");
             std::fs::write(&path, vault.to_string()).expect("write vault seed");

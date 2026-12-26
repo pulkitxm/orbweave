@@ -65,7 +65,7 @@ t9 docs.example.com/q4</code></pre>
 <p>A write lease is held by one agent. Read leases can be shared. A lease lasts 60 seconds after the agent's last call on the tab, unless <code>--ttl</code> says otherwise. Each agent has its own current tab.</p>
 
 <h2>Sleeping and cleanup</h2>
-<p>Agent tabs do not go to sleep and are not archived on their own, so an agent should close what it opened with <code>orbweave close t7</code>. After a browser restart agent tabs come back asleep. A sleeping tab wakes when it is used; the page reloads and old refs stop working. Rules for your own tabs are in <a href="/docs/tab-lifecycle/#tabs-that-never-sleep">Tab lifecycle</a>.</p>
+<p>Agent tabs do not go to sleep and are not archived on their own. When an MCP agent without a fixed name disconnects, its hidden tabs close and its leases end; tabs that were shown, released, taken over or transferred stay. An agent with a fixed name, and every CLI caller, should close what it opened with <code>orbweave tab close t7</code>. After a browser restart agent tabs come back asleep. A sleeping tab wakes when it is used; the page reloads and old refs stop working. Rules for your own tabs are in <a href="/docs/tab-lifecycle/#tabs-that-never-sleep">Tab lifecycle</a>.</p>
 
 <h2>Related</h2>
 <div class="cards">

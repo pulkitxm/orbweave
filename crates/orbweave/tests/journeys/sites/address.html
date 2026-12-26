@@ -1,0 +1,3 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Address</title></head>
+<body><form><label>Company <input name="company"></label> <label>Tax number <input name="tax"></label> <button>Save address</button></form><p role="status" id="s"></p>
+<script>document.querySelector("form").onsubmit = (event) => { event.preventDefault(); document.getElementById("s").textContent = "Saved address for " + event.target.elements.company.value; };</script></body></html>

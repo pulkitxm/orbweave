@@ -48,6 +48,13 @@ pub fn op_body(op: &str, args: &Value) -> String {
     wrap(&js_literal(&json!({ "op": op, "args": args })), None)
 }
 
+pub fn resume_script(mark: (u64, u64)) -> String {
+    format!(
+        "if (typeof __orbweave !== \"undefined\" && typeof __orbweave.resume === \"function\") __orbweave.resume({}, {});\n",
+        mark.0, mark.1
+    )
+}
+
 fn wrap(payload: &str, compiled: Option<&str>) -> String {
     let mut body = String::new();
     body.push_str("if (typeof __orbweave === \"undefined\" || typeof __orbweave.run !== \"function\") return ");
@@ -63,10 +70,10 @@ fn wrap(payload: &str, compiled: Option<&str>) -> String {
     if compiled.is_some() {
         body.push_str(", __orbweaveCompiled");
     }
-    body.push_str(") });\n} catch (error) {\n");
+    body.push_str("), mark: __orbweave.mark() });\n} catch (error) {\n");
     body.push_str("  const code = error && typeof error.code === \"string\" ? error.code : \"internal\";\n");
     body.push_str("  const message = error && error.message !== undefined ? String(error.message) : String(error);\n");
-    body.push_str("  return JSON.stringify({ ok: false, error: { code, message } });\n}\n");
+    body.push_str("  return JSON.stringify({ ok: false, error: { code, message }, mark: __orbweave.mark() });\n}\n");
     body
 }
 
@@ -98,6 +105,7 @@ mod tests {
         let body = call_body(&request);
         assert!(body.contains(r#"await __orbweave.run({"op":"snapshot","args":{"interactive":true}})"#), "{body}");
         assert!(body.contains("ok: false, error: { code, message }"));
+        assert!(body.contains("mark: __orbweave.mark()"));
         assert!(body.starts_with("if (typeof __orbweave === \"undefined\""));
         assert!(body.contains("not_ready"));
         assert!(!body.contains("__orbweaveCompiled"));
