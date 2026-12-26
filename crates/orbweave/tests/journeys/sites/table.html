@@ -6,7 +6,9 @@
 let page = 1;
 async function load() {
   document.getElementById("page").textContent = "Loading";
-  const data = await (await fetch("/table/rows?page=" + page)).json();
+  const wanted = page;
+  const data = await (await fetch("/table/rows?page=" + wanted)).json();
+  if (wanted !== page) return;
   document.getElementById("rows").replaceChildren(...data.rows.map((row) => {
     const tr = document.createElement("tr");
     tr.innerHTML = '<td></td><td class="qty"></td><td><button>Delete</button></td>';

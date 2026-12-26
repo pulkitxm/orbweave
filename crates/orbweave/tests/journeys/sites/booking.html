@@ -15,6 +15,7 @@ $("city").oninput = () => {
   timer = setTimeout(async () => {
     const q = $("city").value;
     const found = q.length < 2 ? [] : await (await fetch("/booking/cities?q=" + encodeURIComponent(q))).json();
+    if (q !== $("city").value) return;
     $("cities").replaceChildren(...found.map((name) => {
       const li = document.createElement("li");
       li.setAttribute("role", "option");
