@@ -123,6 +123,7 @@ fn expected_state(key: &str, on: bool) -> &'static str {
     match key {
         "privacy.block_third_party_cookies" if cfg!(target_os = "macos") => "fixed_on",
         "privacy.safe_browsing" if !cfg!(target_os = "macos") => "unsupported",
+        "general.spell_check" if cfg!(windows) => "unsupported",
         _ if on => "on",
         _ => "off",
     }

@@ -3,7 +3,7 @@ mod support;
 
 use std::time::Duration;
 
-use browse::{Pages, Session, eventually, ids, user_tabs};
+use browse::{Pages, Session, downloaded, eventually, ids, user_tabs};
 use orbweave::catalogue::{Catalogue, Slice};
 use orbweave_core::{AgentAccess, ArchivedTab, Section, State, Tab};
 use serde_json::{Value, json};
@@ -324,13 +324,12 @@ fn sleep_dialogs_downloads_windows_and_pages() {
     assert_eq!(user_tabs(&session).len(), before + 1, "a pop-up without a click is blocked");
 
     session.ok("tab.open", json!({ "url": pages.url("/report.txt"), "background": false, "waitUntil": "none" }));
-    let done = eventually("the download to finish", || {
-        let listed = session.ok("downloads.show", json!({}));
-        listed["downloads"]
-            .as_array()
-            .and_then(|list| list.iter().find(|d| d["name"] == json!("report.txt") && d["state"] == json!("done")).cloned())
-    });
-    let file = session.home().join("Downloads").join("report.txt");
+    let done = downloaded(&session, "report.txt");
+    let file = std::path::PathBuf::from(done["path"].as_str().expect("where the download landed"));
+    assert_eq!(file.parent().and_then(|dir| dir.file_name()), Some("Downloads".as_ref()), "{done}");
+    if !cfg!(windows) {
+        assert!(file.starts_with(session.home()), "{done}");
+    }
     assert_eq!(std::fs::read_to_string(&file).expect("the download landed in Downloads"), "synthetic report for the download test\n");
     let download_id = done["download"].as_str().expect("download id").to_owned();
     let finished = eventually("the download_done event", || {

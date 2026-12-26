@@ -305,6 +305,21 @@ pub fn eventually<T>(what: &str, mut probe: impl FnMut() -> Option<T>) -> T {
     }
 }
 
+#[allow(dead_code)]
+pub fn downloaded(session: &Session, name: &str) -> Value {
+    let started = Instant::now();
+    loop {
+        let listed = session.ok("downloads.show", json!({}));
+        let found = listed["downloads"].as_array().and_then(|list| list.iter().find(|item| item["name"] == json!(name)));
+        match found {
+            Some(item) if item["state"] == json!("done") => return item.clone(),
+            Some(item) if item["state"] != json!("in_progress") => panic!("{name} did not download: {item}"),
+            _ => assert!(started.elapsed() < WAIT, "timed out waiting for {name}: {listed}, tabs {:?}", user_tabs(session)),
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
 pub fn ids(value: &Value, list: &str, key: &str) -> Vec<String> {
     value[list].as_array().map(|items| items.iter().filter_map(|item| item[key].as_str().map(str::to_owned)).collect()).unwrap_or_default()
 }
