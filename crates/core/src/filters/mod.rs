@@ -90,12 +90,16 @@ fn cancelled(texts: &[&str]) -> HashSet<String> {
     candidates.map(network::identity).filter(|(_, cancels)| *cancels).map(|(rule, _)| rule).collect()
 }
 
-fn read(text: &str, cancelled: &HashSet<String>, exceptions: &mut Exceptions) -> Parsed {
-    let mut parsed = Parsed::default();
-    for line in lines(text) {
+fn is_exception(line: &str) -> bool {
+    line.starts_with("@@") || line.contains("#@")
+}
+
+fn read<'a>(lines: impl Iterator<Item = &'a str>, cancelled: &HashSet<String>) -> (Parsed, Exceptions) {
+    let (mut parsed, mut exceptions) = (Parsed::default(), Exceptions::default());
+    for line in lines {
         let fate = match cosmetic::parse(line) {
             Some(Ok(rule)) => {
-                add_cosmetic(rule, &mut parsed, exceptions);
+                add_cosmetic(rule, &mut parsed, &mut exceptions);
                 Fate::Exact
             }
             Some(Err(reason)) => Fate::Dropped(reason),
@@ -103,7 +107,7 @@ fn read(text: &str, cancelled: &HashSet<String>, exceptions: &mut Exceptions) ->
         };
         parsed.report.note(fate);
     }
-    parsed
+    (parsed, exceptions)
 }
 
 fn add_network(line: &str, cancelled: &HashSet<String>, rules: &mut Rules) -> Fate {
@@ -168,28 +172,7 @@ fn page_guard() -> [Value; 2] {
     ]
 }
 
-struct Shared {
-    exceptions: Vec<Value>,
-    page_exceptions: Vec<Value>,
-    allowed_pages: Vec<Value>,
-    no_generic_hiding: Vec<Value>,
-    no_specific_hiding: Vec<Value>,
-}
-
-fn gather(parsed: &mut [Parsed]) -> Shared {
-    let mut all = |field: fn(&mut Rules) -> &mut Vec<Value>| -> Vec<Value> {
-        parsed.iter_mut().flat_map(|list| std::mem::take(field(&mut list.rules))).collect()
-    };
-    Shared {
-        exceptions: all(|rules| &mut rules.exceptions),
-        page_exceptions: all(|rules| &mut rules.page_exceptions),
-        allowed_pages: all(|rules| &mut rules.allowed_pages),
-        no_generic_hiding: all(|rules| &mut rules.no_generic_hiding),
-        no_specific_hiding: all(|rules| &mut rules.no_specific_hiding),
-    }
-}
-
-fn network_lists(rules: Rules, shared: &Shared) -> Vec<Vec<Value>> {
+fn network_lists(rules: Rules, shared: &Rules) -> Vec<Vec<Value>> {
     let Rules { uneven, blocks, important, page_blocks, .. } = rules;
     let mut out = Vec::new();
     let requests = [uneven, blocks].concat();
@@ -218,7 +201,7 @@ fn off_pages(lists: &[&[Value]]) -> Vec<Value> {
         .collect()
 }
 
-fn page_rules(parsed: &mut Parsed, exceptions: &Exceptions, shared: &Shared) -> PageRules {
+fn page_rules(parsed: &mut Parsed, exceptions: &Exceptions, shared: &Rules) -> PageRules {
     let mut pages = PageRules {
         neutral: std::mem::take(&mut parsed.rules.neutral),
         parameters: std::mem::take(&mut parsed.rules.parameters),
@@ -238,6 +221,9 @@ fn page_rules(parsed: &mut Parsed, exceptions: &Exceptions, shared: &Shared) -> 
                 }
             }
             Body::Script(calls) => {
+                if exceptions.everywhere.contains(ALL_SCRIPTLETS) {
+                    continue;
+                }
                 if let Some(names) = exceptions.selectors.get(ALL_SCRIPTLETS) {
                     sites.leave_out(names);
                 }
@@ -256,7 +242,7 @@ fn page_rules(parsed: &mut Parsed, exceptions: &Exceptions, shared: &Shared) -> 
     pages
 }
 
-fn cosmetic_lists(parsed: &Parsed, exceptions: &Exceptions, shared: &Shared) -> Vec<Vec<Value>> {
+fn cosmetic_lists(parsed: &Parsed, exceptions: &Exceptions, shared: &Rules) -> Vec<Vec<Value>> {
     let mut generic: BTreeMap<Sites, Vec<&str>> = BTreeMap::new();
     for selector in &parsed.generic {
         if let Some(sites) = exceptions.sites_for(selector, &Sites::default()) {
@@ -275,23 +261,30 @@ fn cosmetic_lists(parsed: &Parsed, exceptions: &Exceptions, shared: &Shared) -> 
     lists.iter().flat_map(|(groups, off)| chunks(hiding_rules(groups), &[off.as_slice(), &shared.allowed_pages].concat())).collect()
 }
 
-pub fn convert_all(texts: &[&str]) -> Vec<Conversion> {
-    let cancelled = cancelled(texts);
-    let mut exceptions = Exceptions::default();
-    let mut parsed: Vec<Parsed> = texts.iter().map(|text| read(text, &cancelled, &mut exceptions)).collect();
-    let shared = gather(&mut parsed);
-    parsed
-        .into_iter()
-        .map(|mut list| {
-            let pages = page_rules(&mut list, &exceptions, &shared);
-            let cosmetic = cosmetic_lists(&list, &exceptions, &shared);
-            Conversion { network: network_lists(list.rules, &shared), cosmetic, pages, report: list.report }
-        })
-        .collect()
+pub struct Converter {
+    cancelled: HashSet<String>,
+    exceptions: Exceptions,
+    shared: Rules,
+}
+
+impl Converter {
+    pub fn new(texts: &[&str]) -> Self {
+        let cancelled = cancelled(texts);
+        let lines = texts.iter().flat_map(|text| lines(text)).filter(|line| is_exception(line));
+        let (parsed, exceptions) = read(lines, &cancelled);
+        Self { cancelled, exceptions, shared: parsed.rules }
+    }
+
+    pub fn convert(&self, text: &str) -> Conversion {
+        let (mut parsed, _) = read(lines(text), &self.cancelled);
+        let pages = page_rules(&mut parsed, &self.exceptions, &self.shared);
+        let cosmetic = cosmetic_lists(&parsed, &self.exceptions, &self.shared);
+        Conversion { network: network_lists(parsed.rules, &self.shared), cosmetic, pages, report: parsed.report }
+    }
 }
 
 pub fn convert(text: &str) -> Conversion {
-    convert_all(&[text]).pop().unwrap_or_default()
+    Converter::new(&[text]).convert(text)
 }
 
 #[cfg(test)]

@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use orbweave_core::filters::{self, PageRules};
+use orbweave_core::filters::{self, Converter, PageRules};
 use orbweave_core::settings::Settings;
 use orbweave_core::settings_browse::{self, COOKIE_NOTICES, FilterList, WebRtc};
 use orbweave_platform::{App, Autoplay, DangerousSites, Protections, UserScript, World};
@@ -204,11 +204,11 @@ fn prepare_lists(dir: &Path, lists: &[FilterList], updated: &HashMap<String, i64
     let mut prepared = Prepared::default();
     let wanted: Vec<&FilterList> = lists.iter().filter(|list| list.enabled && valid_name(&list.name)).collect();
     let texts: Vec<Option<String>> = wanted.iter().map(|list| std::fs::read_to_string(list_path(dir, &list.name)).ok()).collect();
-    let mut converted = filters::convert_all(&texts.iter().flatten().map(String::as_str).collect::<Vec<_>>()).into_iter();
+    let converter = Converter::new(&texts.iter().flatten().map(String::as_str).collect::<Vec<_>>());
     let (mut pages, mut notice_pages) = (PageRules::default(), PageRules::default());
     for (list, text) in wanted.into_iter().zip(&texts) {
         let mut stat = ListStat { name: list.name.clone(), updated_ms: updated.get(&list.name).copied(), ..ListStat::default() };
-        match text.as_ref().and_then(|_| converted.next()) {
+        match text.as_ref().map(|text| converter.convert(text)) {
             Some(converted) => {
                 stat.rules = converted.report.total();
                 stat.converted = converted.report.converted();
@@ -972,6 +972,33 @@ mod tests {
         assert_eq!(applied_ids(&privacy, &shields), ["k"]);
         privacy.block_cookie_notices = false;
         assert!(applied_ids(&privacy, &shields).is_empty());
+    }
+
+    #[test]
+    fn page_scripts_of_lists_follow_their_switches() {
+        let pages = |text: &str| ListPages::new(&filters::convert(text).pages);
+        assert_eq!(pages("||ads.test^\n##.ad\n"), ListPages::default(), "plain rules need no script");
+        let shields = Shields {
+            pages: pages("a.test##p:has-text(x)\na.test##+js(aopr, y)\n/z.js$script,redirect=noop.js\n"),
+            notice_pages: pages("b.test##p:has-text(\u{2028}x)\n"),
+            ..Shields::default()
+        };
+        let mut privacy = settings_browse::Privacy::default();
+        let worlds =
+            |privacy: &settings_browse::Privacy| applied_pages(privacy, &shields).iter().map(|script| script.world).collect::<Vec<_>>();
+        assert_eq!(worlds(&privacy), [World::Page, World::Agent, World::Agent]);
+        privacy.cosmetic_filtering = false;
+        privacy.block_cookie_notices = true;
+        assert_eq!(worlds(&privacy), [World::Page, World::Agent, World::Agent]);
+        privacy.block_trackers = false;
+        let scripts = applied_pages(&privacy, &shields);
+        assert_eq!(scripts.len(), 1);
+        assert!(scripts[0].source.contains("b.test") && !scripts[0].source.contains('\u{2028}'));
+        privacy.shields_off = vec!["example.com".into()];
+        assert!(applied_pages(&privacy, &shields)[0].source.starts_with("if ((function"));
+        for source in [LIST_HIDING, LIST_NEUTRAL, LIST_SCRIPTLETS, LIST_SITES] {
+            assert!(!source.lines().any(|line| line.trim_start().starts_with("//")) && !source.contains('\u{2014}'));
+        }
     }
 
     #[test]

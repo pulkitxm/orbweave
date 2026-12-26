@@ -331,9 +331,6 @@ pub(super) fn parse(line: &str) -> Result<Rule, &'static str> {
         return Err("address parameters left in place");
     }
     rule.sites = rule.sites.settled().ok_or("its sites leave each other out")?;
-    if hides && !(named == 0 || exception) {
-        return Err("unknown option");
-    }
     Ok(rule)
 }
 
@@ -452,15 +449,15 @@ impl Rule {
             fate = Fate::Approximate(SUBDOMAIN);
         }
         let entry = |trigger: Value, action: &Value| json!({ "trigger": trigger, "action": action });
-        for (types, normal, special) in [(types & USUAL, true, false), (types & (PAGE | POPUP), false, true)] {
+        for (types, normal) in [(types & USUAL, true), (types & (PAGE | POPUP), false)] {
             if types == 0 {
                 continue;
             }
             let target = match (self.exception, normal) {
                 (true, true) => &mut rules.exceptions,
                 (true, false) => &mut rules.page_exceptions,
-                (false, true) if self.important => &mut rules.important,
                 (false, true) if uneven => &mut rules.uneven,
+                (false, true) if self.important => &mut rules.important,
                 (false, true) => &mut rules.blocks,
                 (false, false) => &mut rules.page_blocks,
             };
@@ -468,7 +465,7 @@ impl Rule {
             for condition in self.sites.conditions() {
                 target.extend(self.triggers(types, &condition).into_iter().map(|trigger| entry(trigger, action)));
             }
-            if uneven && !self.exception && !special && !self.important {
+            if uneven && !self.exception {
                 for condition in inside(&self.sites.outside) {
                     target.extend(self.triggers(types, &condition).into_iter().map(|trigger| entry(trigger, &ignore)));
                 }

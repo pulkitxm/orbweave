@@ -3,6 +3,11 @@ use super::*;
 const HOST: &str = "^[^:]+://+([^:/]+\\.)?";
 const SEPARATOR: &str = "[^a-zA-Z0-9_.%-]";
 
+fn convert_all(texts: &[&str]) -> Vec<Conversion> {
+    let converter = Converter::new(texts);
+    texts.iter().map(|text| converter.convert(text)).collect()
+}
+
 fn exact(text: &str) -> Conversion {
     let converted = convert(text);
     assert_eq!((converted.report.approximated(), converted.report.skipped()), (0, 0), "{text}: {:?}", converted.report);
@@ -133,6 +138,17 @@ fn sites_that_leave_out_a_subdomain_never_block_there() {
     let rules = &converted.network[0];
     assert_eq!((&rules[0]["trigger"]["if-domain"], &rules[0]["action"]["type"]), (&json!(["*a.test"]), &json!("block")));
     assert_eq!((&rules[1]["trigger"]["if-domain"], &rules[1]["action"]["type"]), (&json!(["*b.a.test"]), &json!("ignore-previous-rules")));
+    for line in [
+        "||t.test^$script,important,domain=a.test|~b.a.test",
+        "||t.test^$popup,domain=a.test|~b.a.test",
+        "||t.test^$document,domain=a.test|~b.a.test",
+    ] {
+        let rules = convert(line).network.concat();
+        let block = rules.iter().position(|rule| rule["action"]["type"] == "block").expect(line);
+        let (block, ignore) = (&rules[block], &rules[block + 1]);
+        assert_eq!((&ignore["trigger"]["if-domain"], &ignore["action"]["type"]), (&json!(["*b.a.test"]), &json!("ignore-previous-rules")));
+        assert_eq!(block["trigger"]["resource-type"], ignore["trigger"]["resource-type"], "{line}");
+    }
     assert!(one("||t.test^$domain=a.test|~other.test").get("unless-domain").is_none());
     assert_eq!(one("||t.test^$domain=~a.test")["unless-domain"], json!(["*a.test"]));
     let entity = blocks(&exact("||t.test^$domain=a.test|shop.*"));
@@ -271,7 +287,7 @@ fn scriptlets_keep_one_name_and_their_arguments() {
         calls("a.test##+js(aopr, x)\na.test##+js(aopr, y)\na.test#@#+js(abort-on-property-read, x)"),
         [json!(["abort-on-property-read", "y"])]
     );
-    assert!(calls("a.test##+js(aopr, x)\na.test#@#+js()").is_empty());
+    assert!(calls("a.test##+js(aopr, x)\na.test#@#+js()").is_empty() && calls("a.test##+js(aopr, x)\n#@#+js()").is_empty());
     assert_eq!(
         calls("a.test#$#abort-on-property-read x.y; override-property-read z 'a b'"),
         [json!(["abort-on-property-read", "x.y"]), json!(["set-constant", "z", "a b"])]

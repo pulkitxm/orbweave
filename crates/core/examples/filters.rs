@@ -16,12 +16,15 @@ fn main() {
     }
     let texts: Vec<String> = inputs.iter().map(|input| std::fs::read_to_string(input).expect("read the list")).collect();
     let started = Instant::now();
-    let lists = filters::convert_all(&texts.iter().map(String::as_str).collect::<Vec<_>>());
-    println!("{} lists converted together in {:?}", lists.len(), started.elapsed());
-    for (input, list) in inputs.iter().zip(&lists) {
+    let converter = filters::Converter::new(&texts.iter().map(String::as_str).collect::<Vec<_>>());
+    println!("exceptions of {} lists read in {:?}", texts.len(), started.elapsed());
+    for (input, text) in inputs.iter().zip(&texts) {
+        let started = Instant::now();
+        let list = converter.convert(text);
+        let took = started.elapsed();
         let name = Path::new(input).file_stem().unwrap_or_default().to_string_lossy();
         let report = &list.report;
-        println!("\n{name}: {} rules", report.total());
+        println!("\n{name}: {} rules, converted in {took:?}", report.total());
         println!("  {:>6} exact", report.exact);
         for (title, reasons) in [("approximate", &report.approximate), ("dropped", &report.dropped)] {
             println!("  {:>6} {title}", reasons.values().sum::<usize>());
