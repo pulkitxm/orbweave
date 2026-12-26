@@ -213,7 +213,7 @@ globalThis.OrbSettingsFields = [
       { "key": "backup.include_sessions", "type": "toggle", "label": "Include logins and cookies", "hint": "Restoring then keeps you signed in. These backups are always encrypted." },
       { "key": "backup.include_history", "type": "toggle", "label": "Include history", "hint": "Back up the pages you visited." },
       { "key": "backup.encrypt", "type": "toggle", "label": "Encrypt backups", "hint": "Backups that hold logins, and backups on GitHub, are encrypted even when this is off." },
-      { "key": "backup.sync_settings", "type": "toggle", "label": "Sync settings", "hint": "Share settings between machines that use the same destination.", "on": [] },
+      { "key": "backup.sync_settings", "type": "toggle", "label": "Sync settings", "hint": "Share settings, Spaces, pinned tabs, favorites, search engines, Boosts and shortcuts between machines that use the same destination." },
       { "key": "backup.last_backup_ms", "type": "time", "label": "Last backup", "hint": "When a backup last finished." }
     ]
   },

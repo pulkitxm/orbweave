@@ -15,6 +15,22 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 pub const APP_FOLDER: &str = "orbweave";
+pub const SYNC_DIR: &str = "sync";
+pub const MAX_SHARED_DEVICES: usize = 64;
+
+pub type SharedFiles = Vec<(String, Result<PathBuf>)>;
+
+pub fn shared_name(device: &str) -> String {
+    format!("{device}.json")
+}
+
+pub fn shared_device(name: &str) -> Option<&str> {
+    name.strip_suffix(".json").filter(|id| devices::valid_device_id(id))
+}
+
+fn not_shared() -> Error {
+    Error::Target("backups on this computer cannot be shared; choose a folder, a cloud drive or GitHub".into())
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
@@ -113,6 +129,14 @@ pub trait Destination {
     fn list(&self) -> Result<Vec<RemoteBundle>>;
     fn download(&self, name: &str, into_dir: &Path) -> Result<PathBuf>;
     fn remove(&self, name: &str) -> Result<()>;
+
+    fn write_shared(&self, _device: &str, _file: &Path) -> Result<()> {
+        Err(not_shared())
+    }
+
+    fn read_shared(&self, _into_dir: &Path) -> Result<SharedFiles> {
+        Err(not_shared())
+    }
 
     fn prune(&self, keep: usize) -> Result<Vec<String>> {
         let names: Vec<String> = self.list()?.into_iter().map(|b| b.name).collect();

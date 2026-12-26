@@ -48,16 +48,49 @@ not_found: backup target: Dropbox was not found on this computer; try backup_tar
 <p>In a cloud provider's folder, orbweave uses a subfolder named <code>orbweave</code>. In a folder target it uses the folder you gave. Inside, each machine has its own place:</p>
 <pre data-title="target folder"><code>devices/&lt;device-id&gt;/device.json
 devices/&lt;device-id&gt;/backups/index.json
-devices/&lt;device-id&gt;/backups/orbweave-20261225T223926.156Z.owbk</code></pre>
-<p>One backup is one file. <code>index.json</code> lists the bundles; Space names and URLs are only inside the bundles.</p>
+devices/&lt;device-id&gt;/backups/orbweave-20261225T223926.156Z.owbk
+sync/&lt;device-id&gt;.json</code></pre>
+<p>One backup is one file. <code>index.json</code> lists the bundles; Space names and URLs are only inside the bundles. The <code>sync</code> folder is there only when <a href="#sync">settings sync</a> is on.</p>
 
 <h2>Several machines and conflicts</h2>
 <ul>
-<li><strong>One writer per file.</strong> Each machine writes only in its own <code>devices/&lt;device-id&gt;</code> folder, so two machines never write the same file.</li>
+<li><strong>One writer per file.</strong> Each machine writes only its own files, so two machines never write the same file.</li>
 <li><strong>Every machine can read every backup.</strong> <code>orbweave backup list --all-devices</code> also shows the bundles of your other machines. <a href="/docs/restore/">Restore</a> one of them by name.</li>
 <li><strong>Pruning is per machine.</strong> A machine removes only its own bundles.</li>
 </ul>
-<p>Settings are not synced between machines. A restore is the only way to carry them over.</p>
+
+<h2 id="sync">Sync settings between machines</h2>
+<p>Turn on <strong>Sync settings</strong> under <strong>Settings</strong>, <strong>Backups</strong> on each machine, with the same <strong>Destination</strong>: a folder, a cloud drive or <a href="/docs/github-backups/">GitHub</a>. Each machine writes only its own file, <code>sync/&lt;device-id&gt;.json</code>, and reads the others. On GitHub the files are assets of one release named <code>sync</code>.</p>
+<table>
+<thead><tr><th>Shared</th><th>Never in the file</th></tr></thead>
+<tbody>
+<tr><td>General, tab, appearance and privacy settings, and the switches for saving and filling passwords, addresses and cards</td><td>Cookies, website data, history, open Today tabs</td></tr>
+<tr><td>Spaces with their names, icons, themes and order</td><td>Passwords, passkeys, cards, addresses, and the names of saved logins</td></tr>
+<tr><td>Pinned tabs, folders and favorites</td><td>Agent settings and permissions, tokens, site permissions</td></tr>
+<tr><td>Search engines, Boosts and shortcuts</td><td>Folders on this machine, backup destinations, window state, the user agent</td></tr>
+</tbody>
+</table>
+<p>Only what is on a fixed list is shared. An address that is not http or https, or that carries a user name, a password or a token, stays on its machine.</p>
+<ul>
+<li><strong>The newest change wins, setting by setting.</strong> Changes on two machines to different settings are both kept. A delete counts as a change and is remembered for 90 days. A machine that was away longer can bring back what was deleted meanwhile.</li>
+<li><strong>The first sync takes over what is already shared.</strong> Where a new machine differs, the shared value wins. What exists only on the new machine is added. Spaces are matched by name.</li>
+<li><strong>Deleting a Space deletes it everywhere,</strong> with its cookies and site data on each machine. Its Today tabs go to the archive. A pinned tab that is removed elsewhere while it is open here moves to Today.</li>
+<li><strong>A Boost from another machine starts turned off,</strong> because it runs script in pages. orbweave tells you, and you turn it on. A Boost that is changed elsewhere is turned off again.</li>
+<li><strong>It syncs at start and a few seconds after a change.</strong> An open browser does not watch for changes from other machines. Use <strong>Sync now</strong> or <code>orbweave backup sync</code> to fetch them right away.</li>
+</ul>
+<p>Restoring a backup counts as a change, so the restored settings go to your other machines too.</p>
+<h3>Encryption and the recovery code</h3>
+<p>The files are encrypted like backups: when <strong>Encrypt backups</strong> is on, and always on GitHub. A second machine cannot read them until you enter the recovery code of the first one, once, in the <strong>Settings sync</strong> row:</p>
+<pre data-lang="sh" data-title="Terminal"><code># first machine: makes a key if there is none and shows its recovery code once
+$ orbweave backup sync
+
+# second machine
+$ orbweave backup sync --password "the code"
+
+# last sync, machines and the last error
+$ orbweave backup status</code></pre>
+<p>Encrypted files are read by the same kind of system: a Mac opens files from Macs, and Windows and Linux open each other's. To sync a Mac with a Windows or Linux machine, use a folder or cloud drive with encryption turned off. The file then shows your Space names and pinned addresses to anyone who can read the folder.</p>
+<p>A file that cannot be read, is cut short, or comes from a newer orbweave is skipped, and the row says why. Your settings stay as they are. Turning sync off leaves the file in the destination; delete it there if you do not want it.</p>
 
 <h2>Security of cloud targets</h2>
 <ul>

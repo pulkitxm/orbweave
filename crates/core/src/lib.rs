@@ -11,6 +11,7 @@ pub mod settings_page;
 pub mod space_policy;
 pub mod state;
 pub mod store;
+pub mod sync;
 
 pub use ids::{new_id, now_ms};
 pub use settings::*;

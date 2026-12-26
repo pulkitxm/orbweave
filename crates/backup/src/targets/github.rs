@@ -1,4 +1,4 @@
-use super::{Destination, RemoteBundle, check_bundle_name, sort_newest_first};
+use super::{Destination, MAX_SHARED_DEVICES, RemoteBundle, SYNC_DIR, SharedFiles, check_bundle_name, shared_device, sort_newest_first};
 use crate::bundle::EXTENSION;
 use crate::error::{Error, Result};
 use std::io;
@@ -8,6 +8,7 @@ use std::process::{Command, Stdio};
 pub const GH: &str = "gh";
 const RELEASE_KIND: &str = "orbweave backup bundle";
 const SHA_LINE: &str = "sha256: ";
+const SYNC_NOTES: &str = "Settings that your machines share. Each machine replaces only its own file.";
 const REPO_DESCRIPTION: &str = "orbweave browser backups";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,6 +91,11 @@ pub fn notes_sha256(notes: &str) -> Option<String> {
 fn looks_logged_out(stderr: &str) -> bool {
     let lower = stderr.to_ascii_lowercase();
     lower.contains("gh auth login") || lower.contains("not logged") || lower.contains("authentication required")
+}
+
+fn looks_missing(stderr: &str) -> bool {
+    let lower = stderr.to_ascii_lowercase();
+    lower.contains("not found") || lower.contains("could not resolve")
 }
 
 pub struct GitHub<R: Runner> {
@@ -246,6 +252,65 @@ impl<R: Runner> Destination for GitHub<R> {
         check_bundle_name(name)?;
         self.gh(&["release", "delete", tag_of(name), "--repo", &self.repo, "--yes", "--cleanup-tag"])?;
         Ok(())
+    }
+
+    fn write_shared(&self, device: &str, file: &Path) -> Result<()> {
+        if file.file_name().and_then(|name| name.to_str()).and_then(shared_device) != Some(device) {
+            return Err(Error::Target("a shared file is named after its machine".into()));
+        }
+        if !self.ensure_repo()? {
+            self.ensure_private()?;
+        }
+        let path = file.to_string_lossy();
+        let sent = self.raw(&["release", "upload", SYNC_DIR, &path, "--repo", &self.repo, "--clobber"])?;
+        if sent.success {
+            return Ok(());
+        }
+        if !looks_missing(&sent.stderr) {
+            return Err(Error::Gh(format!("could not upload the shared settings: {}", sent.stderr.trim())));
+        }
+        self.gh(&[
+            "release",
+            "create",
+            SYNC_DIR,
+            &path,
+            "--repo",
+            &self.repo,
+            "--title",
+            "Settings sync",
+            "--notes",
+            SYNC_NOTES,
+            "--latest=false",
+        ])?;
+        Ok(())
+    }
+
+    fn read_shared(&self, into_dir: &Path) -> Result<SharedFiles> {
+        let view = self.raw(&["release", "view", SYNC_DIR, "--repo", &self.repo, "--json", "assets"])?;
+        if !view.success && looks_missing(&view.stderr) {
+            return Ok(Vec::new());
+        }
+        if !view.success {
+            return Err(Error::Gh(format!("could not read the shared settings: {}", view.stderr.trim())));
+        }
+        let release: serde_json::Value =
+            serde_json::from_str(view.stdout.trim()).map_err(|e| Error::Gh(format!("unexpected release view output: {e}")))?;
+        std::fs::create_dir_all(into_dir)?;
+        let dir = into_dir.to_string_lossy();
+        let assets = release["assets"].as_array().into_iter().flatten();
+        Ok(assets
+            .filter_map(|asset| asset["name"].as_str().filter(|name| shared_device(name).is_some()).map(|name| (name, asset)))
+            .take(MAX_SHARED_DEVICES)
+            .map(|(name, asset)| {
+                let fetched = if asset["size"].as_u64().is_none_or(|size| size > crate::sync::MAX_SHARED_FILE) {
+                    Err(crate::sync::too_large())
+                } else {
+                    self.gh(&["release", "download", SYNC_DIR, "--repo", &self.repo, "--dir", &dir, "--pattern", name, "--clobber"])
+                        .map(|_| into_dir.join(name))
+                };
+                (shared_device(name).unwrap_or_default().to_owned(), fetched)
+            })
+            .collect())
     }
 }
 
@@ -410,6 +475,38 @@ mod tests {
         let fake = Fake::default().reply(&["release", "view"], true, r#"{"body":"orbweave backup bundle"}"#, "");
         let gh = GitHub::new("me/b", &fake).unwrap();
         assert!(gh.download(&name, &dir).unwrap_err().to_string().contains("no SHA-256"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn shared_settings_live_in_one_release() {
+        let dir = std::env::temp_dir().join(format!("ow-gh-sync-{}", orbweave_sys::random_u64()));
+        let own = dir.join("laptop-0001.json");
+        let fake = Fake::default().reply(&["repo", "view"], true, "{}", "").reply(&["repo", "view"], true, "PRIVATE\n", "").reply(
+            &["release", "upload"],
+            false,
+            "",
+            "release not found",
+        );
+        GitHub::new("me/b", &fake).unwrap().write_shared("laptop-0001", &own).unwrap();
+        assert_eq!(fake.calls.borrow().last().unwrap()[..3], ["release", "create", "sync"]);
+        let fake = Fake::default().reply(&["repo", "view"], true, "{}", "").reply(&["repo", "view"], true, "PUBLIC\n", "");
+        assert!(GitHub::new("me/b", &fake).unwrap().write_shared("laptop-0001", &own).is_err());
+        assert!(fake.calls.borrow().iter().all(|call| call[0] != "release"));
+        assert!(GitHub::new("me/b", &fake).unwrap().write_shared("desktop-0001", &own).is_err());
+
+        let fake = Fake::default().reply(&["release", "view"], false, "", "release not found");
+        assert!(GitHub::new("me/b", &fake).unwrap().read_shared(&dir).unwrap().is_empty());
+        let fake = Fake::default().reply(&["release", "view"], false, "", "HTTP 500");
+        assert!(GitHub::new("me/b", &fake).unwrap().read_shared(&dir).is_err());
+        let assets =
+            r#"{"assets":[{"name":"laptop-0001.json","size":10},{"name":"../x.json","size":1},{"name":"huge-0001.json","size":99999999}]}"#;
+        let fake = Fake::default().reply(&["release", "view"], true, assets, "");
+        let found = GitHub::new("me/b", &fake).unwrap().read_shared(&dir).unwrap();
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].1.as_ref().unwrap(), &own);
+        assert!(found[1].1.is_err());
+        assert_eq!(fake.calls.borrow().len(), 2);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

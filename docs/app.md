@@ -230,11 +230,11 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | Slice | Commands |
 |---|---|
 | browse | 91 |
-| data | 41 |
+| data | 43 |
 | surfaces | 30 |
 | page | 85 |
 | env | 45 |
-| total | 292 |
+| total | 294 |
 
 ### browse (91 commands)
 
@@ -332,7 +332,7 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `zoom.out` | Manage | `orbweave zoom out` | `zoom_out` | full | shortcuts |
 | `zoom.reset` | Manage | `orbweave zoom reset` | `zoom_reset` | full | shortcuts |
 
-### data (41 commands)
+### data (43 commands)
 
 | Registry id | Permission | CLI | MCP tool | Profile | Source |
 |---|---|---|---|---|---|
@@ -343,6 +343,8 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `backup.schedule.list` | Read | `orbweave backup schedule list` | `backup_schedule_list` | full | backups |
 | `backup.schedule.remove` | Sensitive | `orbweave backup schedule remove` | `backup_schedule_remove` | full | backups |
 | `backup.schedule.set` | Sensitive | `orbweave backup schedule set` | `backup_schedule_set` | full | backups |
+| `backup.status` | Read | `orbweave backup status` | `backup_status` | full | backups |
+| `backup.sync` | Manage | `orbweave backup sync` | `backup_sync` | full | backups |
 | `backup.target.add` | Sensitive | `orbweave backup target add` | `backup_target_add` | full | backups |
 | `backup.target.remove` | Sensitive | `orbweave backup target remove` | `backup_target_remove` | full | backups |
 | `backup.targets` | Read | `orbweave backup targets` | `backup_targets` | full | backups |

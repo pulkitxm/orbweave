@@ -9,7 +9,7 @@
   const REVEAL_MS = 30000;
   const EXPORT_WARNING = 'Anyone who opens this file can read every password. Delete it when you are done.';
 
-  const view = { settings: null, spaces: [], platform: null, update: null, updates: null, controls: new Map(), errors: new Map(), hints: new Map(), sections: new Map(), links: new Map(), query: null, matches: null, unmatched: null, engines: null, boosts: null, shortcuts: null, shortcutList: null, history: null, passwords: null, addresses: null, cards: null };
+  const view = { sync: null, syncRow: null, settings: null, spaces: [], platform: null, update: null, updates: null, controls: new Map(), errors: new Map(), hints: new Map(), sections: new Map(), links: new Map(), query: null, matches: null, unmatched: null, engines: null, boosts: null, shortcuts: null, shortcutList: null, history: null, passwords: null, addresses: null, cards: null };
 
   function fill(node, list) {
     node.replaceChildren(...list.filter((child) => child != null && child !== false));
@@ -263,6 +263,45 @@
       h('div', { class: 'field-text' }, [h('div', { class: 'field-label', text: 'Browsing history' }), h('div', { class: 'field-hint', text: 'Removes every visit in every Space.' }), error]),
       h('div', { class: 'field-control' }, [button]),
     ]);
+  }
+
+  function syncRow() {
+    const state = h('div', { class: 'field-hint', 'aria-live': 'polite' });
+    const devices = h('div', { class: 'field-hint' });
+    const boosts = h('div', { class: 'field-hint' });
+    const error = message('error');
+    const note = message('note');
+    const code = h('input', { type: 'text', class: 'mono', placeholder: 'Recovery code', 'aria-label': 'Recovery code of another machine', spellcheck: 'false', autocomplete: 'off', hidden: true });
+    const now = h('button', { class: 'btn', type: 'button', text: 'Sync now' });
+    now.addEventListener('click', () => {
+      const password = code.hidden ? '' : code.value.trim();
+      note.textContent = '';
+      run('backup.sync', password ? { password } : {}, error)
+        .then((value) => {
+          code.value = '';
+          note.textContent = Model.syncNote(value);
+        })
+        .catch(() => {});
+    });
+    const node = h('div', { class: 'field', hidden: true }, [
+      h('div', { class: 'field-text' }, [h('div', { class: 'field-label', text: 'Settings sync' }), state, devices, boosts, note, error]),
+      h('div', { class: 'field-control' }, [h('span', { class: 'target' }, [code, now])]),
+    ]);
+    view.syncRow = { node, state, devices, boosts, error, code, now };
+    return node;
+  }
+
+  function renderSync() {
+    const row = view.syncRow;
+    const shown = Model.syncState(view.sync, Date.now());
+    row.node.hidden = !shown;
+    if (!shown) return;
+    row.state.textContent = shown.state;
+    row.error.textContent = shown.error;
+    row.boosts.textContent = shown.boosts;
+    row.code.hidden = !shown.needsCode;
+    row.now.disabled = shown.running;
+    fill(row.devices, shown.devices.map((text) => h('div', { text })));
   }
 
   function engineForm() {
@@ -907,6 +946,7 @@
     if (s.id === 'updates') return updatesSection(s.title);
     const rows = s.fields.filter((spec) => spec.type !== 'panel').map(fieldRow);
     if (s.id === 'privacy') rows.push(historyDanger());
+    if (s.id === 'backups') rows.push(syncRow());
     const panels = s.fields.filter((spec) => spec.type === 'panel').map((spec) => panel(spec, s.fields.length > 1));
     return section(s.id, s.title, (rows.length ? [h('div', { class: 'card' }, rows)] : []).concat(panels));
   }
@@ -966,6 +1006,7 @@
     renderPasswords();
     renderAutofill();
     renderUpdates();
+    renderSync();
     sift();
   }
 
@@ -980,6 +1021,7 @@
       view.spaces = message.state.spaces || [];
       view.platform = message.state.platform || null;
       applyMotion();
+      view.sync = message.state.sync || null;
       view.update = (message.state.update && message.state.update.status) || null;
       render();
       if (first) {

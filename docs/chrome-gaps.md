@@ -88,7 +88,7 @@ This list compares orbweave with the features people use in Chrome. Every gap is
 
 | Chrome feature | Status | orbweave |
 |---|---|---|
-| Google account sync | Out of scope | No account system. Encrypted backups of settings and sessions go to iCloud, cloud drives and GitHub (`backup.*`); merging settings between machines (`backup.sync_settings`) is planned |
+| Google account sync | Out of scope | No account system. Encrypted backups of settings and sessions go to iCloud, cloud drives and GitHub (`backup.*`); machines that use the same destination share settings and Space layout through it (`backup.sync_settings`, `backup.sync`) |
 | Send tab to your devices | Out of scope | No account system to route it |
 | Cast | Out of scope | Not available to OS engines |
 | Built-in AI assistant, Lens, Live Caption | Out of scope | Agents connect through the CLI, MCP and skills instead |

@@ -1,4 +1,6 @@
-use super::{Destination, FolderDestination, RemoteBundle, check_bundle_name};
+use super::{
+    Destination, FolderDestination, MAX_SHARED_DEVICES, RemoteBundle, SYNC_DIR, SharedFiles, check_bundle_name, shared_device, shared_name,
+};
 use crate::error::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -171,6 +173,38 @@ impl Destination for DeviceFolder {
         self.own().remove(name)?;
         self.write_index()
     }
+
+    fn write_shared(&self, device: &str, file: &Path) -> Result<()> {
+        let dir = self.root.join(SYNC_DIR);
+        std::fs::create_dir_all(&dir)?;
+        orbweave_sys::paths::write_atomic(&dir.join(shared_name(device)), &std::fs::read(file)?)?;
+        Ok(())
+    }
+
+    fn read_shared(&self, into_dir: &Path) -> Result<SharedFiles> {
+        let entries = match std::fs::read_dir(self.root.join(SYNC_DIR)) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error.into()),
+        };
+        std::fs::create_dir_all(into_dir)?;
+        let mut names: Vec<String> = entries
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.path().is_file())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| shared_device(name).is_some())
+            .collect();
+        names.sort();
+        names.truncate(MAX_SHARED_DEVICES);
+        Ok(names
+            .iter()
+            .map(|name| {
+                let copy = into_dir.join(name);
+                let copied = crate::sync::copy_limited(&self.root.join(SYNC_DIR).join(name), &copy).map(|()| copy);
+                (shared_device(name).unwrap_or_default().to_owned(), copied)
+            })
+            .collect())
+    }
 }
 
 #[cfg(test)]
@@ -195,6 +229,32 @@ mod tests {
         assert!(!valid_device_id("../x"));
         assert!(!valid_device_id("short"));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn shared_files_are_kept_per_machine_and_strays_are_ignored() {
+        let root = temp("shared");
+        let into = root.join("into");
+        let laptop = DeviceFolder::new(&root, device("laptop-0001"));
+        assert!(laptop.read_shared(&into).unwrap().is_empty());
+        let file = root.join("own");
+        std::fs::create_dir_all(&root).unwrap();
+        for (id, text) in [("laptop-0001", "one"), ("desktop-0001", "two"), ("laptop-0001", "three")] {
+            std::fs::write(&file, text).unwrap();
+            laptop.write_shared(id, &file).unwrap();
+        }
+        let dir = root.join(SYNC_DIR);
+        std::fs::write(dir.join("laptop-0001 (conflicted copy).json"), "x").unwrap();
+        std::fs::write(dir.join("notes.txt"), "x").unwrap();
+        std::fs::create_dir(dir.join("folder-0001.json")).unwrap();
+        std::fs::write(dir.join("large-0001.json"), vec![0u8; crate::sync::MAX_SHARED_FILE as usize + 1]).unwrap();
+        let mut found = laptop.read_shared(&into).unwrap();
+        assert_eq!(found.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["desktop-0001", "laptop-0001", "large-0001"]);
+        assert!(found.pop().unwrap().1.is_err());
+        assert_eq!(std::fs::read_to_string(found.pop().unwrap().1.unwrap()).unwrap(), "three");
+        assert!(FolderDestination::new(&root).read_shared(&into).is_err());
+        assert!(laptop.list_all().unwrap().is_empty());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

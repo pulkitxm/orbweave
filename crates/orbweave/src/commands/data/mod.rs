@@ -5,6 +5,7 @@ pub mod schedule;
 pub mod settings;
 pub mod site;
 pub mod spaces;
+pub mod sync;
 pub mod update;
 
 use orbweave_platform::slices::DataEvent;
@@ -20,6 +21,7 @@ use crate::error::Failure;
 pub struct State {
     pub jobs: jobs::Jobs,
     pub schedules: schedule::Timers,
+    pub sync: sync::Sync,
     pub update: update::Wiring,
 }
 
@@ -80,6 +82,7 @@ pub fn commands() -> Vec<Command> {
     all.extend(import::commands());
     all.extend(backup::commands());
     all.extend(schedule::commands());
+    all.extend(sync::commands());
     all.extend(update::commands());
     all
 }
@@ -90,6 +93,7 @@ pub fn on_start(browser: &mut Browser, app: &mut App) {
         return;
     }
     schedule::on_start(browser, app);
+    sync::on_start(browser);
     update::on_start(browser, app);
 }
 

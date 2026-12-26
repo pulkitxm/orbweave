@@ -246,7 +246,7 @@ fn get(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     responder.send(read(&ctx.browser.settings, &key).map(|value| json!({ "key": key, "value": value })));
 }
 
-fn applied(ctx: &mut Ctx<'_>, settings: Settings) {
+pub fn applied(ctx: &mut Ctx<'_>, settings: Settings) {
     let menu_changed = ctx.browser.settings.general.system_context_menu != settings.general.system_context_menu;
     let backup_changed = ctx.browser.settings.backup != settings.backup;
     let (old, new) = (&ctx.browser.settings.privacy, &settings.privacy);
