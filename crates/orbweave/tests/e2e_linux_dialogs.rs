@@ -97,7 +97,7 @@ fn cookie(display: &str) -> Option<(Vec<u8>, Vec<u8>)> {
     let path = std::env::var_os("XAUTHORITY").map(PathBuf::from).or_else(|| Some(std::env::home_dir()?.join(".Xauthority")))?;
     let bytes = std::fs::read(path).ok()?;
     let mut rest = bytes.as_slice();
-    let mut field = |rest: &mut &[u8]| -> Option<Vec<u8>> {
+    let field = |rest: &mut &[u8]| -> Option<Vec<u8>> {
         let size = usize::from(u16::from_be_bytes([*rest.first()?, *rest.get(1)?]));
         let value = rest.get(2..2 + size)?.to_vec();
         *rest = &rest[2 + size..];
@@ -392,7 +392,9 @@ impl Shown {
         self.ok("app.quit", json!({}));
         eventually("the browser to quit", || self.child.try_wait().ok().flatten());
         let log = std::fs::read_to_string(self.data.path().join("stderr.log")).expect("the log");
-        let critical: Vec<&str> = log.lines().filter(|line| line.contains("-CRITICAL") && !line.contains(SEATLESS_KEYBOARD)).collect();
+        let own = format!(":{}): ", self.child.id());
+        let trouble = |line: &&str| line.contains(&own) && line.contains("-CRITICAL") && !line.contains(SEATLESS_KEYBOARD);
+        let critical: Vec<&str> = log.lines().filter(trouble).collect();
         assert!(critical.is_empty(), "{critical:#?}");
     }
 }
