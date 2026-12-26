@@ -38,7 +38,7 @@ The harness looks for orbweave, Chromium, Google Chrome, Firefox, Brave and Epip
 
 Every launch gets a new temporary profile that is deleted afterwards. On Linux the home and XDG directories point into that profile too, so a browser cannot reach a real one. Safari is never started, because it cannot run without the real profile. Snap packages are skipped, because their confinement does not accept a temporary profile.
 
-Browsers take turns in a random order that `--seed` repeats. On Linux they open normal windows on the current display. orbweave runs from a copy in the temporary folder, because macOS asks for permission before an app may read an external disk. On macOS nothing appears on screen: orbweave runs in hidden mode, with its interface and offscreen windows, and the others run headless, which leaves out their own interface and so favors them.
+Browsers take turns in a random order that `--seed` repeats. On Linux they open normal windows on the current display. orbweave runs from a copy in the temporary folder, because macOS asks for permission before an app may read an external disk. On macOS nothing appears on screen: orbweave runs in hidden mode, with its interface and offscreen windows, and the others run headless, which leaves out their own interface and so favors them. Headless Chromium accepts one address when it starts, so the harness opens its other tabs through the debugging port.
 
 ## Results
 
