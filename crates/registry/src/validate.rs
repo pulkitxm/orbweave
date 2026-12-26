@@ -3,7 +3,7 @@ use std::fmt;
 use serde_json::{Map, Number, Value};
 
 use crate::shape::{Field, Shape};
-use crate::text::did_you_mean;
+use crate::text::{clip, did_you_mean};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidationError {
@@ -76,10 +76,10 @@ fn check_int(min: Option<i64>, max: Option<i64>, value: Value, path: &str) -> Re
     {
         return Err(error(path, format!("must be at most {max}, got {integer}")));
     }
-    if number.is_f64() {
-        return Ok(i64::try_from(integer).map(Value::from).unwrap_or(value));
+    match i64::try_from(integer) {
+        Ok(integer) => Ok(Value::from(integer)),
+        Err(_) => Err(error(path, format!("must be at most {}, got {integer}", i64::MAX))),
     }
-    Ok(value)
 }
 
 fn integer_of(number: &Number) -> Option<i128> {
@@ -137,7 +137,7 @@ fn check_enum(values: &[&'static str], value: Value, path: &str) -> Result<Value
         return Ok(value);
     }
     let hint = did_you_mean(text, values.iter().copied(), "");
-    Err(error(path, format!("must be one of {}, got {text:?}{hint}", values.join(", "))))
+    Err(error(path, format!("must be one of {}, got {:?}{hint}", values.join(", "), clip(text))))
 }
 
 fn check_array(
@@ -220,7 +220,7 @@ fn check_map(values: &Shape, value: Value, path: &mut String) -> Result<Value, V
 fn push(path: &mut String, segment: &str) -> usize {
     let mark = path.len();
     path.push('/');
-    path.push_str(&segment.replace('~', "~0").replace('/', "~1"));
+    path.push_str(&clip(segment).replace('~', "~0").replace('/', "~1"));
     mark
 }
 
@@ -261,6 +261,25 @@ mod tests {
 
     fn failure(fields: &[Field], value: Value) -> String {
         validate_fields(fields, value).unwrap_err().to_string()
+    }
+
+    #[test]
+    fn hostile_input_is_not_echoed_back_in_full() {
+        let huge = "k".repeat(1024 * 1024);
+        let fields = [Field::optional("mode", "Mode", Shape::one_of(&["fast", "slow"]))];
+        let mut unknown = Map::new();
+        unknown.insert(huge.clone(), Value::Null);
+        let failure = validate_fields(&fields, Value::Object(unknown)).unwrap_err();
+        assert!(failure.to_string().len() < 300);
+        let failure = validate_fields(&fields, serde_json::json!({ "mode": huge })).unwrap_err();
+        assert!(failure.to_string().len() < 300);
+    }
+
+    #[test]
+    fn integers_beyond_the_signed_range_are_rejected() {
+        assert!(validate(&Shape::int_min(0), Value::from(u64::MAX)).is_err());
+        assert_eq!(validate(&Shape::integer(), Value::from(i64::MAX)), Ok(Value::from(i64::MAX)));
+        assert_eq!(validate(&Shape::integer(), Value::from(i64::MIN)), Ok(Value::from(i64::MIN)));
     }
 
     #[test]
@@ -316,7 +335,6 @@ mod tests {
         let value = validate(&Shape::integer(), json!(4.0)).unwrap();
         assert_eq!(value, json!(4));
         assert!(value.is_i64());
-        assert_eq!(validate(&Shape::integer(), json!(u64::MAX)).unwrap(), json!(u64::MAX));
     }
 
     #[test]

@@ -2,7 +2,7 @@ use serde_json::{Map, Number, Value};
 
 use crate::command::CommandSpec;
 use crate::shape::{Field, Shape};
-use crate::text::{did_you_mean, flag_name};
+use crate::text::{clip, did_you_mean, flag_name};
 use crate::validate::ValidationError;
 
 use super::UsageError;
@@ -142,7 +142,7 @@ pub fn parse_args(program: &str, spec: &CommandSpec, words: &[&str]) -> Result<V
         if is_json_args(spec, name) {
             let raw = next_value()?;
             let Ok(Value::Object(entries)) = read_json_args(raw) else {
-                return Err(fail(format!("--{name} expects a JSON object, got {raw:?}")));
+                return Err(fail(format!("--{name} expects a JSON object, got {:?}", clip(raw))));
             };
             collected.args.extend(entries);
             continue;
@@ -182,7 +182,7 @@ impl<'a> Positionals<'a> {
             Some(field) => field,
             None => {
                 let Some(name) = self.slots.next() else {
-                    return Err(format!("unexpected argument {word:?}"));
+                    return Err(format!("unexpected argument {:?}", clip(word)));
                 };
                 let Some(field) = spec.param(name) else {
                     return Err(format!("positional {name} is not a declared parameter"));
@@ -204,9 +204,9 @@ pub fn coerce(shape: &Shape, raw: &str, label: &str) -> Result<Value, String> {
         Shape::Bool => match raw {
             "true" | "yes" | "1" | "on" => Ok(Value::Bool(true)),
             "false" | "no" | "0" | "off" => Ok(Value::Bool(false)),
-            _ => Err(format!("{label} expects true or false, got {raw:?}")),
+            _ => Err(format!("{label} expects true or false, got {:?}", clip(raw))),
         },
-        Shape::Int { .. } => raw.parse::<i64>().map(Value::from).map_err(|_| format!("{label} expects an integer, got {raw:?}")),
+        Shape::Int { .. } => raw.parse::<i64>().map(Value::from).map_err(|_| format!("{label} expects an integer, got {:?}", clip(raw))),
         Shape::Num { .. } => {
             if let Ok(integer) = raw.parse::<i64>() {
                 return Ok(Value::from(integer));
@@ -215,7 +215,7 @@ pub fn coerce(shape: &Shape, raw: &str, label: &str) -> Result<Value, String> {
                 .ok()
                 .and_then(Number::from_f64)
                 .map(Value::Number)
-                .ok_or_else(|| format!("{label} expects a number, got {raw:?}"))
+                .ok_or_else(|| format!("{label} expects a number, got {:?}", clip(raw)))
         }
         Shape::Str { .. } => Ok(Value::String(raw.to_string())),
         Shape::Enum(values) => {
@@ -223,7 +223,7 @@ pub fn coerce(shape: &Shape, raw: &str, label: &str) -> Result<Value, String> {
                 Ok(Value::String(raw.to_string()))
             } else {
                 let hint = did_you_mean(raw, values.iter().copied(), "");
-                Err(format!("{label} must be one of {}, got {raw:?}{hint}", values.join(", ")))
+                Err(format!("{label} must be one of {}, got {:?}{hint}", values.join(", "), clip(raw)))
             }
         }
         Shape::Array { .. } | Shape::Object(_) | Shape::Map(_) => {
@@ -236,7 +236,7 @@ pub fn coerce(shape: &Shape, raw: &str, label: &str) -> Result<Value, String> {
 fn unknown_flag(spec: &CommandSpec, name: &str, word: &str) -> String {
     let names = flag_names(spec);
     let hint = did_you_mean(name, names.iter().map(String::as_str), "--");
-    format!("unknown flag {word}{hint}")
+    format!("unknown flag {}{hint}", clip(word))
 }
 
 fn describe_validation(spec: &CommandSpec, error: &ValidationError) -> String {
