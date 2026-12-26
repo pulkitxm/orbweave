@@ -1,4 +1,5 @@
 pub mod backup;
+pub mod choose;
 pub mod import;
 pub mod import_page;
 pub mod jobs;
@@ -20,6 +21,7 @@ use crate::error::Failure;
 
 #[derive(Default)]
 pub struct State {
+    pub choosing: bool,
     pub jobs: jobs::Jobs,
     pub schedules: schedule::Timers,
     pub sync: sync::Sync,
@@ -79,6 +81,7 @@ pub fn commands() -> Vec<Command> {
     let mut all = Vec::new();
     all.extend(spaces::commands());
     all.extend(settings::commands());
+    all.extend(choose::commands());
     all.extend(site::commands());
     all.extend(import::commands());
     all.extend(import_page::commands());

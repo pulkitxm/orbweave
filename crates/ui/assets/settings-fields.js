@@ -10,7 +10,7 @@ globalThis.OrbSettingsFields = [
       { "key": "general.auto_peek", "group": "Links and menus", "type": "toggle", "label": "Open links from pinned tabs in peek", "hint": "Links to other sites open over the pinned tab." },
       { "key": "general.system_context_menu", "group": "Links and menus", "type": "toggle", "label": "Use the system right-click menu", "hint": "Show the web engine menu instead of the orbweave menu. Shift and right-click always shows it." },
       { "key": "general.ask_where_to_save", "group": "Downloads", "type": "toggle", "label": "Ask where to save downloads", "hint": "Choose a place for every file you download or save as PDF. Agents are never asked." },
-      { "key": "general.downloads_dir", "group": "Downloads", "type": "text", "nullable": true, "label": "Downloads folder", "placeholder": "System Downloads folder", "hint": "Where your downloads and saved pages go." },
+      { "key": "general.downloads_dir", "group": "Downloads", "type": "folder", "label": "Downloads folder", "placeholder": "System Downloads folder", "hint": "Where your downloads and saved pages go." },
       { "key": "general.spell_check", "group": "Language", "type": "toggle", "label": "Check spelling as you type", "hint": "Underline misspelled words in text fields. On Windows a change applies when a page next loads." },
       { "key": "general.translate_to", "group": "Language", "type": "text", "label": "Translate pages to", "placeholder": "System language", "hint": "Language code such as en or pt-BR. Leave empty to use your system language. Pages are translated on this computer." },
       { "key": "general.user_agent", "group": "Advanced", "type": "text", "nullable": true, "label": "User agent", "placeholder": "Web engine default", "hint": "How the browser names itself to sites. Applies to tabs opened or woken after the change." }
@@ -211,8 +211,9 @@ globalThis.OrbSettingsFields = [
         "label": "Folders agents may upload from",
         "hint": "When the list is empty, agents may upload any file you can read.",
         "add": "Add folder",
+        "choose": true,
         "columns": [
-          { "name": "folder", "label": "Upload folder", "kind": "text", "pattern": "^(/|[A-Za-z]:[\\\\/])", "error": "Enter the full path of a folder" }
+          { "name": "folder", "label": "Upload folder", "kind": "text" }
         ]
       },
       {
@@ -228,8 +229,8 @@ globalThis.OrbSettingsFields = [
           { "name": "command", "label": "Program and arguments", "kind": "words", "error": "Enter a program to run" }
         ]
       },
-      { "key": "env.downloads_dir", "group": "Files", "type": "text", "nullable": true, "label": "Agent files folder", "placeholder": "System Downloads folder", "hint": "Each agent saves its files in its own folder in here." },
-      { "key": "env.recordings_dir", "group": "Files", "type": "text", "nullable": true, "label": "Recordings folder", "placeholder": "Agent files folder", "hint": "Where recordings go when an agent does not name a full path." },
+      { "key": "env.downloads_dir", "group": "Files", "type": "folder", "label": "Agent files folder", "placeholder": "System Downloads folder", "hint": "Each agent saves its files in its own folder in here." },
+      { "key": "env.recordings_dir", "group": "Files", "type": "folder", "label": "Recordings folder", "placeholder": "Agent files folder", "hint": "Where recordings go when an agent does not name a full path." },
       { "key": "env.max_download_mb", "group": "Files", "type": "number", "label": "Hold agent downloads above", "min": 1, "max": 100000, "unit": "MB", "hint": "Larger files wait until you agree to keep them." },
       { "key": "agents.port", "group": "Connection", "type": "number", "label": "HTTP port", "min": 0, "max": 65535, "hint": "0 picks a free port. The HTTP server moves to a new port at once." }
     ]

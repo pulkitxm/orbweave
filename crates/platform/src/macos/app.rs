@@ -182,6 +182,7 @@ impl App {
         for child in children {
             self.destroy_webview(child);
         }
+        super::pick::dismiss_window(id);
         if let Some(parts) = self.windows.remove(&id) {
             parts.window.setDelegate(None);
             parts.window.close();

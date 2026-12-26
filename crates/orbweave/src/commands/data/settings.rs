@@ -318,14 +318,14 @@ fn set(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         Ok(previous) => previous,
         Err(failure) => return responder.send(Err(failure)),
     };
-    match write(&ctx.browser.settings, &key, value) {
-        Ok((settings, value)) => {
-            applied(ctx, settings);
-            ctx.browser.events.emit("settings.changed", json!({ "key": key }));
-            responder.ok(json!({ "key": key, "value": value, "previous": previous }));
-        }
-        Err(failure) => responder.send(Err(failure)),
-    }
+    responder.send(store(ctx, &key, value).map(|value| json!({ "key": key, "value": value, "previous": previous })));
+}
+
+pub fn store(ctx: &mut Ctx<'_>, key: &str, value: Value) -> Result<Value, Failure> {
+    let (settings, value) = write(&ctx.browser.settings, key, value)?;
+    applied(ctx, settings);
+    ctx.browser.events.emit("settings.changed", json!({ "key": key }));
+    Ok(value)
 }
 
 fn reset(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {

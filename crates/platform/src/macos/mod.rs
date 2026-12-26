@@ -15,6 +15,7 @@ mod messages;
 mod navigation;
 mod observer;
 mod page;
+mod pick;
 mod runtime;
 mod scheme;
 mod session;

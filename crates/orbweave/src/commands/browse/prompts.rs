@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use orbweave_platform::{App, DialogKind, WebViewId, WindowId};
+use orbweave_platform::{App, DialogKind, Pick, WebViewId, WindowId};
 use orbweave_registry::{Field, Permission, Shape};
 use serde_json::{Value, json};
 
@@ -222,7 +222,17 @@ pub fn offer_login(browser: &mut Browser, tab: &str, kind: &str, login: Login, c
 
 pub fn file_chooser(browser: &mut Browser, app: &mut App, webview: WebViewId, multiple: bool, reply: Box<dyn FnOnce(Vec<PathBuf>)>) {
     let window = tab_of(browser, webview).and_then(|tab| browser.windows.showing(&tab).map(|window| window.id));
-    app.choose_files(window, multiple, reply);
+    let pick = Pick::Files { multiple, types: Vec::new() };
+    app.pick(
+        window,
+        pick,
+        Box::new(move |_app, paths| {
+            reply(paths.unwrap_or_else(|error| {
+                eprintln!("orbweave: no file was chosen: {error}");
+                Vec::new()
+            }))
+        }),
+    );
 }
 
 pub fn forget_tab(browser: &mut Browser, tab: &str) {

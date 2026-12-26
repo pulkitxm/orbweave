@@ -258,6 +258,13 @@ struct Shown {
     _guard: MutexGuard<'static, ()>,
 }
 
+fn ask(run_dir: &RunDir, id: &str, args: Value) -> Value {
+    let endpoint = run_dir.live_endpoint().ok().flatten().unwrap_or_else(|| panic!("{id}: the browser is gone"));
+    let hello = json!({ "client": "cli", "human": true });
+    let mut connection = Connection::open(&endpoint, &hello).expect("connect to the browser");
+    connection.request(RUN, json!({ "id": id, "args": args })).unwrap_or_else(|error| panic!("{id}: {error}"))
+}
+
 fn eventually<T>(what: &str, mut probe: impl FnMut() -> Option<T>) -> T {
     let started = Instant::now();
     loop {
@@ -300,10 +307,7 @@ impl Shown {
     }
 
     fn call(&self, id: &str, args: Value) -> Value {
-        let endpoint = self.run_dir().live_endpoint().ok().flatten().unwrap_or_else(|| panic!("{id}: the browser is gone"));
-        let hello = json!({ "client": "cli", "human": true });
-        let mut connection = Connection::open(&endpoint, &hello).expect("connect to the browser");
-        connection.request(RUN, json!({ "id": id, "args": args })).unwrap_or_else(|error| panic!("{id}: {error}"))
+        ask(&self.run_dir(), id, args)
     }
 
     fn ok(&self, id: &str, args: Value) -> Value {
@@ -480,6 +484,31 @@ fn a_save_dialog_closes_with_its_window() {
         shown.wait_dialogs(count, "a save dialog");
     }
     shown.close_window();
+    shown.finish();
+}
+
+#[test]
+fn a_setting_is_chosen_in_the_system_dialog() {
+    let Some(mut shown) = Shown::launch(false) else { return };
+    let key = "general.downloads_dir";
+    let folder = shown.data.path().join("chosen");
+    std::fs::create_dir_all(&folder).expect("create the folder");
+    shown.open("plain");
+    shown.ok("settings.set", json!({ "key": key, "value": folder }));
+    let choose = |shown: &mut Shown, act: &dyn Fn(&mut Shown)| {
+        let run_dir = shown.run_dir();
+        let waiting = std::thread::spawn(move || ask(&run_dir, "settings.choose", json!({ "key": key })));
+        shown.wait_dialogs(1, "the folder dialog");
+        let second = shown.call("settings.choose", json!({ "key": key }));
+        assert_eq!(second["error"]["code"], "dialog_open", "{second}");
+        act(shown);
+        waiting.join().expect("the command answers")
+    };
+    assert_eq!(choose(&mut shown, &|shown| shown.press(ESCAPE)), json!({ "ok": { "key": key } }));
+    shown.wait_dialogs(0, "the cancelled dialog to close");
+    assert_eq!(choose(&mut shown, &|shown| shown.press(RETURN)), json!({ "ok": { "key": key, "path": folder } }));
+    shown.wait_dialogs(0, "the answered dialog to close");
+    assert_eq!(choose(&mut shown, &|shown| shown.close_window()), json!({ "ok": { "key": key } }));
     shown.finish();
 }
 

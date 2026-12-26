@@ -21,7 +21,8 @@ mod scenario {
     use super::gtk;
     use orbweave_platform::slices::env::{Overlay, RecorderOptions, VideoFormat};
     use orbweave_platform::{
-        App, Content, Event, HostId, Parent, Rect, Store, WebViewId, WebViewOptions, WindowId, WindowOptions, World, run, set_hidden,
+        App, Content, Event, FileType, HostId, Parent, Pick, Rect, Store, WebViewId, WebViewOptions, WindowId, WindowOptions, World, run,
+        set_hidden,
     };
 
     const HOST_SIZE: (f64, f64) = (640.0, 400.0);
@@ -276,7 +277,7 @@ mod scenario {
             });
         });
         step("quitting does not wait for an open dialog", |app| {
-            app.choose_files(Some(window()), false, Box::new(|_| {}));
+            app.pick(Some(window()), files(false), Box::new(|_, _| {}));
             wait_then(app, "the last file dialog", || !gtk::windows(FILE_DIALOG).is_empty(), next);
         });
     }
@@ -312,11 +313,42 @@ mod scenario {
         }
     }
 
+    fn files(multiple: bool) -> Pick {
+        Pick::Files { multiple, types: vec![FileType { name: "Text files".into(), extensions: vec!["txt".into()] }] }
+    }
+
+    fn choose_folder(app: &mut App) {
+        let wanted = scratch("picked");
+        std::fs::create_dir_all(&wanted).unwrap_or_else(|error| fail(&format!("picked folder: {error}")));
+        let chosen = Rc::new(RefCell::new(None));
+        let answer = Rc::clone(&chosen);
+        let pick = Pick::Folder { start: Some(wanted.join("gone")) };
+        app.pick(Some(window()), pick, Box::new(move |_, paths| *answer.borrow_mut() = Some(paths)));
+        let open = || !gtk::windows(FILE_DIALOG).is_empty();
+        wait_then(app, "the folder dialog", open, move |app| {
+            let dialog = gtk::windows(FILE_DIALOG)[0];
+            let settled = Rc::clone(&chosen);
+            let expected = wanted.clone();
+            let answered = move || {
+                let open = settled.borrow().is_none() && gtk::windows(FILE_DIALOG).contains(&dialog) && gtk::shows_folder(dialog);
+                if open && gtk::selects(dialog, &expected) {
+                    gtk::respond(dialog, RESPONSE_ACCEPT);
+                }
+                settled.borrow().is_some()
+            };
+            wait_then(app, "the chosen folder", answered, move |app| {
+                let paths = chosen.borrow_mut().take();
+                check(paths == Some(Ok(vec![wanted])), &format!("chosen {paths:?}"));
+                next(app);
+            });
+        });
+    }
+
     fn choose(app: &mut App, multiple: bool, pick: Option<PathBuf>) {
         let expected: Vec<PathBuf> = pick.iter().cloned().collect();
         let chosen = Rc::new(RefCell::new(None));
         let answer = Rc::clone(&chosen);
-        app.choose_files(Some(window()), multiple, Box::new(move |paths| *answer.borrow_mut() = Some(paths)));
+        app.pick(Some(window()), files(multiple), Box::new(move |_, paths| *answer.borrow_mut() = paths.ok()));
         wait_then(
             app,
             "the file dialog",
@@ -358,7 +390,7 @@ mod scenario {
         };
         let answered = Rc::new(RefCell::new(None));
         let answer = Rc::clone(&answered);
-        app.choose_files(Some(window()), delay % 4 == 0, Box::new(move |paths| *answer.borrow_mut() = Some(paths)));
+        app.pick(Some(window()), files(delay % 4 == 0), Box::new(move |_, paths| *answer.borrow_mut() = paths.ok()));
         later(app, Duration::from_millis(delay), move |app| {
             gtk::windows(FILE_DIALOG).into_iter().for_each(|dialog| gtk::respond(dialog, RESPONSE_CANCEL));
             wait_then(
@@ -397,6 +429,7 @@ mod scenario {
         });
         step("one file can be chosen", |app| choose(app, false, Some(scratch("note.txt"))));
         step("several files can be chosen", |app| choose(app, true, Some(scratch("note.txt"))));
+        step("a folder can be chosen", choose_folder);
         step("a cancelled file dialog chooses nothing", |app| choose(app, false, None));
         step("a file dialog can close while it still reads its folder", close_while_reading);
         step("a cancelled print dialog prints nothing", |app| {
@@ -452,12 +485,12 @@ mod scenario {
             let extra = app.create_window(WindowOptions { title: "extra".into(), frame: None, min_size: (400.0, 300.0) });
             let answers = Rc::new(RefCell::new(Vec::new()));
             for multiple in [false, true] {
-                let files = Rc::clone(&answers);
-                app.choose_files(Some(extra), multiple, Box::new(move |paths| files.borrow_mut().push(paths.is_empty())));
+                let chosen = Rc::clone(&answers);
+                app.pick(Some(extra), files(multiple), Box::new(move |_, paths| chosen.borrow_mut().push(paths == Ok(Vec::new()))));
             }
             let saved = Rc::clone(&answers);
-            let save = Box::new(move |_: &mut App, chosen| saved.borrow_mut().push(chosen == Ok(None)));
-            app.choose_save_path(Some(extra), &scratch("report.txt"), save);
+            let save = Pick::Save { suggested: scratch("report.txt"), types: Vec::new() };
+            app.pick(Some(extra), save, Box::new(move |_, paths| saved.borrow_mut().push(paths == Ok(Vec::new()))));
             app.print(page(), Some(extra), Box::new(|_, result| check(result.is_ok(), "print in the extra window")));
             let open = || gtk::windows(FILE_DIALOG).len() == 3 && gtk::windows(PRINT_DIALOG).len() == 1;
             wait_then(app, "four dialogs", open, move |app| {
@@ -472,7 +505,11 @@ mod scenario {
         step("the hidden app opens no dialog", |app| {
             set_hidden(true);
             app.eval(page(), World::Page, "window.print(); return 1;", Box::new(|_, _| {}));
-            app.choose_files(Some(window()), false, Box::new(|paths| check(paths.is_empty(), "no files while hidden")));
+            app.pick(
+                Some(window()),
+                files(false),
+                Box::new(|_, paths| check(paths == Err("choosing files needs a visible window".into()), "no files while hidden")),
+            );
             check(app.show_inspector(page(), false).is_err(), "no inspector while hidden");
             check(!app.open_path(&scratch("note.txt")), "no app started while hidden");
             app.print(

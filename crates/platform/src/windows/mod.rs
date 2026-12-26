@@ -19,6 +19,7 @@ mod page_auth;
 mod page_download;
 mod page_image;
 mod page_process;
+mod pick;
 mod record;
 mod runtime;
 mod scheme;

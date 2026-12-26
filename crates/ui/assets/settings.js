@@ -79,6 +79,34 @@
     else c.input.removeAttribute('aria-invalid');
   }
 
+  function chooser(key, name, errorNode, chosen, text) {
+    const button = h('button', { class: 'btn', type: 'button' });
+    caption(button, text || 'Choose', name);
+    const ask = () => {
+      if (isBusy(button)) return Promise.resolve();
+      setBusy(button, true);
+      return run('settings.choose', { key }, errorNode())
+        .then((value) => value && value.path && chosen && chosen(value.path))
+        .catch(() => {})
+        .then(() => setBusy(button, false));
+    };
+    button.addEventListener('click', ask);
+    return { button, ask };
+  }
+
+  function folderParts(spec) {
+    const error = () => view.errors.get(spec.key);
+    const shown = h('div', { class: 'field-hint mono', dir: 'auto' });
+    const { button: choose, ask } = chooser(spec.key, spec.label, error);
+    const reveal = h('button', { class: 'btn', type: 'button', onclick: () => run('settings.choose', { key: spec.key, reveal: true }, error()).catch(() => {}) });
+    caption(reveal, 'Reveal', spec.label);
+    const show = (path) => {
+      setText(shown, path || spec.placeholder || '');
+      reveal.hidden = !path;
+    };
+    return { shown, choose, ask, reveal, show };
+  }
+
   function control(spec, describedBy) {
     const aria = { 'aria-label': spec.label, 'aria-describedby': describedBy };
     switch (spec.type) {
@@ -107,6 +135,16 @@
         input.addEventListener('change', () => submit(spec, input.value));
         return { node: input, set: (v) => (input.value = v == null ? '' : String(v)), input };
       }
+      case 'folder': {
+        const folder = folderParts(spec);
+        const clear = h('button', { class: 'btn', type: 'button', onclick: () => run('settings.set', { key: spec.key, value: null }, view.errors.get(spec.key)).then(() => folder.choose.focus()).catch(() => {}) });
+        caption(clear, 'Use default', spec.label);
+        const set = (v) => {
+          folder.show(v);
+          clear.hidden = !v;
+        };
+        return { node: h('span', { class: 'target' }, [folder.choose, folder.reveal, clear]), set, input: null, first: folder.choose, shown: folder.shown };
+      }
       case 'engine': {
         const select = h('select', aria);
         select.addEventListener('change', () => submit(spec, select.value));
@@ -124,18 +162,24 @@
       case 'target': {
         const kind = h('select', aria, Model.TARGETS.map((t) => h('option', { value: t.value, text: t.label })));
         const detail = h('input', { type: 'text', spellcheck: 'false' });
+        const folder = folderParts(spec);
         const wanted = () => Model.TARGET_DETAILS[kind.value];
-        const show = () => {
-          detail.hidden = !wanted();
-          if (!wanted()) return;
+        const typed = () => wanted() && !wanted().choose;
+        const show = (path) => {
+          const picks = !!wanted() && !!wanted().choose;
+          detail.hidden = !typed();
+          folder.choose.hidden = !picks;
+          folder.show(picks ? path : '');
+          if (!typed()) return;
           detail.setAttribute('placeholder', wanted().placeholder);
           detail.setAttribute('aria-label', wanted().label);
         };
         const send = () => submit(spec, Object.assign({ kind: kind.value }, wanted() ? { [wanted().name]: detail.value } : {}));
         kind.addEventListener('change', () => {
-          show();
+          show('');
           detail.value = '';
-          if (wanted()) detail.focus();
+          if (typed()) detail.focus();
+          else if (wanted()) folder.ask().then(() => set(Model.get(view.settings, spec.key)));
           else send();
         });
         detail.addEventListener('change', send);
@@ -143,10 +187,10 @@
           if (doc.activeElement === detail) return;
           const value = v || { kind: 'local' };
           kind.value = value.kind;
-          show();
-          detail.value = wanted() ? value[wanted().name] || '' : '';
+          show(value.path);
+          detail.value = typed() ? value[wanted().name] || '' : '';
         };
-        return { node: h('span', { class: 'target' }, [kind, detail]), set, input: kind };
+        return { node: h('span', { class: 'target' }, [kind, detail, folder.choose, folder.reveal]), set, input: kind, shown: folder.shown };
       }
       case 'time': {
         const label = h('span', { class: 'value' });
@@ -162,13 +206,13 @@
     return 'field-' + key.replace(/\./g, '-');
   }
 
-  function fieldText(spec) {
+  function fieldText(spec, shown) {
     const id = fieldId(spec.key);
     const error = h('span', { class: 'error', id: id + '-error', 'aria-live': 'polite' });
     const hint = h('div', { class: 'field-hint', id: id + '-hint', text: Model.hint(spec, view.platform) });
     view.errors.set(spec.key, error);
     view.hints.set(spec.key, { spec, hint });
-    return h('div', { class: 'field-text' }, [h('div', { class: 'field-label', id: id + '-label', text: spec.label }), hint, error]);
+    return h('div', { class: 'field-text' }, [h('div', { class: 'field-label', id: id + '-label', text: spec.label }), hint, shown, error]);
   }
 
   function fieldRow(spec) {
@@ -177,7 +221,7 @@
     const c = control(spec, id + '-hint ' + id + '-error');
     c.box = h('div', { class: 'field-control' }, [c.node]);
     view.controls.set(spec.key, c);
-    return h('div', { class: 'field field-' + spec.type, id, 'data-key': spec.key }, [fieldText(spec), c.box]);
+    return h('div', { class: 'field field-' + spec.type, id, 'data-key': spec.key }, [fieldText(spec, c.shown), c.box]);
   }
 
   function columnInput(column) {
@@ -192,7 +236,8 @@
 
   function listGroup(spec) {
     const id = fieldId(spec.key);
-    const inputs = Object.fromEntries(spec.columns.map((column) => [column.name, columnInput(column)]));
+    const typed = spec.choose ? [] : spec.columns;
+    const inputs = Object.fromEntries(typed.map((column) => [column.name, columnInput(column)]));
     const names = Object.keys(inputs);
     const list = h('div', { class: 'list-items', tabindex: '-1', role: 'group', 'aria-label': spec.label });
     const text = fieldText(spec);
@@ -203,7 +248,7 @@
       return run(message.command, message.args, error);
     };
     const mark = (wrong) => names.forEach((name) => (name === wrong ? inputs[name].setAttribute('aria-invalid', 'true') : inputs[name].removeAttribute('aria-invalid')));
-    const reset = () => spec.columns.forEach((column) => (inputs[column.name].value = column.kind === 'select' ? column.options[0].value : ''));
+    const reset = () => typed.forEach((column) => (inputs[column.name].value = column.kind === 'select' ? column.options[0].value : ''));
     const onsubmit = (event) => {
       event.preventDefault();
       const added = Model.listAdd(spec, current(), Object.fromEntries(names.map((name) => [name, inputs[name].value])));
@@ -241,10 +286,11 @@
       }
       place(list, Model.listRows(spec, value, view.spaces).map(itemRow));
     };
-    const form = h('form', { class: 'list-form', 'aria-label': spec.add + ', ' + spec.label, onsubmit }, names.map((name) => inputs[name]).concat([h('button', { class: 'btn', type: 'submit', text: spec.add })]));
+    const choose = spec.choose && chooser(spec.key, spec.label, () => error, null, spec.add).button;
+    const form = choose ? h('div', { class: 'list-form' }, [choose]) : h('form', { class: 'list-form', 'aria-label': spec.add + ', ' + spec.label, onsubmit }, names.map((name) => inputs[name]).concat([h('button', { class: 'btn', type: 'submit', text: spec.add })]));
     const box = h('div', {}, [list, form]);
     reset();
-    view.controls.set(spec.key, { set, input: null, box, first: inputs[names[0]] });
+    view.controls.set(spec.key, { set, input: null, box, first: choose || inputs[names[0]] });
     return h('div', { class: 'field-group', id, 'data-key': spec.key, role: 'group', 'aria-labelledby': id + '-label', 'aria-describedby': id + '-hint' }, [h('div', { class: 'field' }, [text]), box]);
   }
 
@@ -780,29 +826,33 @@
     }).node;
   }
 
-  function fileRow(label, hint, action, start) {
+  function fileRow(key, label, hint, action, start, changed) {
     const note = message('note');
     const error = message('error');
-    const path = h('input', { type: 'text', placeholder: 'Full path of a CSV file', 'aria-label': label + ' file', spellcheck: 'false', autocomplete: 'off' });
+    const shown = h('div', { class: 'field-hint mono', dir: 'auto', text: 'No file chosen' });
+    let file = '';
     const button = h('button', { class: 'btn', type: 'button', text: action });
     const say = (text) => (note.textContent = text);
+    const { button: choose } = chooser(key, 'a file: ' + label, () => error, (path) => {
+      file = path;
+      setText(shown, path);
+      say('');
+      if (changed) changed();
+    });
     button.addEventListener('click', () => {
       if (isBusy(button)) return;
-      const file = path.value.trim();
       say('');
-      error.textContent = file ? '' : 'Enter the path of a CSV file';
-      if (file) path.removeAttribute('aria-invalid');
-      else path.setAttribute('aria-invalid', 'true');
+      error.textContent = file ? '' : 'Choose a CSV file first';
       if (file) start({ file, button, error, say });
-      else path.focus();
+      else choose.focus();
     });
-    const node = h('div', { class: 'field file' }, [h('div', { class: 'field-text' }, [h('div', { class: 'field-label', text: label }), h('div', { class: 'field-hint', text: hint }), note, error]), h('div', { class: 'field-control' }, [path, button])]);
-    return { node, path, button };
+    const node = h('div', { class: 'field file' }, [h('div', { class: 'field-text' }, [h('div', { class: 'field-label', text: label }), h('div', { class: 'field-hint', text: hint }), shown, note, error]), h('div', { class: 'field-control' }, [choose, button])]);
+    return { node, button };
   }
 
   function importRow() {
     const hint = 'Adds every login in a CSV file from another browser or password manager.';
-    return fileRow('Import passwords', hint, 'Import', ({ file, button, error, say }) => {
+    return fileRow('passwords.import', 'Import passwords', hint, 'Import', ({ file, button, error, say }) => {
       setBusy(button, true);
       run('vault.import', { path: file }, error)
         .then((counts) => say(Model.importNote(counts)))
@@ -812,7 +862,7 @@
   }
 
   function exportRow() {
-    const row = fileRow('Export passwords', 'Writes every saved login to a CSV file that is not encrypted.', 'Export', ({ file, button, error, say }) => {
+    const row = fileRow('passwords.export', 'Export passwords', 'Writes every saved login to a CSV file that is not encrypted.', 'Export', ({ file, button, error, say }) => {
       if (button.dataset.confirm !== 'true') {
         button.dataset.confirm = 'true';
         button.textContent = 'Export without encryption';
@@ -824,12 +874,11 @@
         .then((result) => say(Model.exportNote(result)))
         .catch(() => {})
         .then(() => setBusy(button, false));
-    });
+    }, () => disarm());
     const disarm = () => {
       row.button.dataset.confirm = 'false';
       row.button.textContent = 'Export';
     };
-    row.path.addEventListener('input', disarm);
     return row.node;
   }
 

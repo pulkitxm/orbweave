@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 const NEVER_EDITED_BY_HAND: &[&str] = &["backup.schedules", "backup.targets"];
 const LISTED_WITH_THE_LOGINS: &str = "page.passkeys";
-const CONTROLS: &[&str] = &["toggle", "number", "select", "text", "engine", "target", "time", "panel", "list"];
+const CONTROLS: &[&str] = &["toggle", "number", "select", "text", "folder", "engine", "target", "time", "panel", "list"];
 const WRITE_DOCS: &str = "ORBWEAVE_WRITE_DOCS";
 
 fn sections() -> Vec<Value> {

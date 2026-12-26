@@ -3,6 +3,7 @@ mod support;
 
 use browse::{Pages, Session, downloaded, eventually, user_tabs};
 use serde_json::{Value, json};
+use support::TempDir;
 
 fn set(session: &Session, key: &str, value: Value) {
     session.ok("settings.set", json!({ "key": key, "value": value }));
@@ -89,4 +90,123 @@ fn launch_and_quit_settings_are_followed() {
     assert!(ids.contains(&json!(pinned)) && !ids.contains(&json!(today)), "{ids:?}");
     let kept = session.ok("history.search", json!({ "query": "today" }));
     assert!(!kept.to_string().contains("/page/today"), "{kept}");
+}
+
+struct Dialogs {
+    folder: TempDir,
+    session: Session,
+}
+
+impl Dialogs {
+    fn launch() -> Dialogs {
+        let folder = TempDir::new("dialog-answers");
+        let session = Session::launch_with(&[("ORBWEAVE_TEST_PICK", &folder.path().to_string_lossy())], |_| {});
+        Dialogs { folder, session }
+    }
+
+    fn asked(&self) -> Value {
+        let read = || serde_json::from_slice(&std::fs::read(self.folder.path().join("asked.json")).ok()?).ok();
+        eventually("the dialog", read)
+    }
+
+    fn answer(&self, paths: &[&str]) {
+        let draft = self.folder.path().join("draft.json");
+        std::fs::write(&draft, json!(paths).to_string()).expect("write the answer");
+        std::fs::rename(draft, self.folder.path().join("answer.json")).expect("give the answer");
+    }
+
+    fn during(&self, key: &str, act: impl FnOnce(Value)) -> Result<Value, Value> {
+        std::thread::scope(|scope| {
+            let waiting = scope.spawn(|| self.session.call("settings.choose", json!({ "key": key })));
+            act(self.asked());
+            waiting.join().expect("the command answers")
+        })
+    }
+
+    fn choose(&self, key: &str, paths: &[&str]) -> (Value, Value) {
+        let mut asked = Value::Null;
+        let reply = self.during(key, |request| {
+            asked = request;
+            self.answer(paths);
+        });
+        (asked, reply.unwrap_or_else(|error| panic!("{key}: {error}")))
+    }
+
+    fn setting(&self, key: &str) -> Value {
+        self.session.ok("settings.get", json!({ "key": key }))["value"].clone()
+    }
+}
+
+#[test]
+fn a_chosen_folder_is_stored_in_its_setting() {
+    let dialogs = Dialogs::launch();
+    let folder = dialogs.session.scratch("chosen");
+    std::fs::create_dir_all(&folder).expect("create the folder");
+    let folder = folder.to_str().expect("a text path");
+    for key in ["general.downloads_dir", "env.downloads_dir", "env.recordings_dir"] {
+        let (asked, reply) = dialogs.choose(key, &[folder]);
+        assert_eq!(asked, json!({ "pick": "folder", "start": null }), "{key}");
+        assert_eq!(reply, json!({ "key": key, "path": folder }));
+        assert_eq!(dialogs.setting(key), json!(folder));
+        assert_eq!(dialogs.choose(key, &[]), (json!({ "pick": "folder", "start": folder }), json!({ "key": key })));
+        assert_eq!(dialogs.setting(key), json!(folder), "closing the dialog changed {key}");
+    }
+    dialogs.choose("page.upload_roots", &[folder]);
+    dialogs.choose("page.upload_roots", &["/srv/shared"]);
+    dialogs.choose("page.upload_roots", &[folder]);
+    assert_eq!(dialogs.setting("page.upload_roots"), json!([folder, "/srv/shared"]));
+    dialogs.choose("backup.target", &[folder]);
+    assert_eq!(dialogs.setting("backup.target"), json!({ "kind": "folder", "path": folder }));
+}
+
+#[test]
+fn password_files_are_chosen_but_not_stored() {
+    let dialogs = Dialogs::launch();
+    let before = dialogs.setting("");
+    let (asked, reply) = dialogs.choose("passwords.import", &["/tmp/in.csv"]);
+    assert_eq!(asked, json!({ "pick": "files", "multiple": false, "types": ["csv"] }));
+    assert_eq!(reply["path"], json!("/tmp/in.csv"));
+    let target = dialogs.session.scratch("out.csv");
+    let target = target.to_str().expect("a text path");
+    let (asked, reply) = dialogs.choose("passwords.export", &[target]);
+    assert_eq!((&asked["pick"], &asked["types"]), (&json!("save"), &json!(["csv"])));
+    assert_eq!(reply["path"], json!(target));
+    assert_eq!(dialogs.setting(""), before);
+    std::fs::write(target, "kept").expect("write the file");
+    let refused = dialogs.during("passwords.export", |_| dialogs.answer(&[target])).expect_err("the file exists");
+    assert!(refused["message"].as_str().is_some_and(|message| message.contains("already exists")), "{refused}");
+}
+
+#[test]
+fn one_dialog_opens_at_a_time_and_closes_with_its_window() {
+    let dialogs = Dialogs::launch();
+    let key = "general.downloads_dir";
+    let reply = dialogs.during(key, |_| {
+        let second = dialogs.session.fails("settings.choose", json!({ "key": "env.recordings_dir" }));
+        assert_eq!(second["code"], json!("dialog_open"), "{second}");
+        dialogs.session.ok("tabs.list", json!({}));
+        dialogs.session.ok("window.close", json!({}));
+    });
+    assert_eq!(reply, Ok(json!({ "key": key })));
+    assert_eq!(dialogs.setting(key), Value::Null);
+    let refused = dialogs.session.fails("settings.choose", json!({ "key": key }));
+    assert!(refused["message"].as_str().is_some_and(|message| message.contains("needs an open window")), "{refused}");
+    dialogs.session.ok("window.new", json!({}));
+    dialogs.choose(key, &["/srv/web"]);
+    assert_eq!(dialogs.setting(key), json!("/srv/web"));
+}
+
+#[test]
+fn only_people_choose_and_only_known_places_are_shown() {
+    let session = Session::launch();
+    let refused = session.agent("settings.choose", json!({ "key": "general.downloads_dir" })).expect_err("agents are refused");
+    assert_eq!(refused["code"], json!("denied_by_policy"), "{refused}");
+    let hidden = session.fails("settings.choose", json!({ "key": "general.downloads_dir" }));
+    assert!(hidden["message"].as_str().is_some_and(|message| message.contains("needs a visible window")), "{hidden}");
+    session.fails("settings.choose", json!({ "key": "appearance.mode" }));
+    session.fails("settings.choose", json!({ "key": "passwords.import", "reveal": true }));
+    let reveal = json!({ "key": "general.downloads_dir", "reveal": true });
+    assert_eq!(session.fails("settings.choose", reveal.clone())["code"], json!("not_found"));
+    set(&session, "general.downloads_dir", json!("~/not-there"));
+    assert_eq!(session.fails("settings.choose", reveal)["code"], json!("not_found"));
 }

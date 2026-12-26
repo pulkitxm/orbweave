@@ -10,6 +10,7 @@
     number: (spec) => spec.min,
     select: (spec) => spec.options[0].value,
     text: () => '',
+    folder: () => null,
     engine: () => 'ddg',
     target: () => ({ kind: 'local' }),
     time: () => null,
@@ -250,11 +251,67 @@
 
   test('a wrong list entry is explained next to the list', () => {
     open(null, (page) => {
-      page.find('Upload folder').value = 'Documents';
-      page.submit('Add folder, ' + spec('page.upload_roots').label);
+      const list = spec('env.watch_commands');
+      page.find('Command name').value = 'a b';
+      page.submit('Add command, ' + list.label);
       eq(page.sent('settings.set'), []);
-      ok(node(page, 'page.upload_roots').textContent.includes('Enter the full path of a folder'));
-      eq(page.find('Upload folder').getAttribute('aria-invalid'), 'true');
+      ok(node(page, 'env.watch_commands').textContent.includes(list.columns[0].error));
+      eq(page.find('Command name').getAttribute('aria-invalid'), 'true');
+    });
+  });
+
+  test('a folder setting shows its folder and opens the system dialog', () => {
+    open({ 'general.downloads_dir': '/home/ada/web' }, (page) => {
+      const row = node(page, 'general.downloads_dir');
+      ok(row.textContent.includes('/home/ada/web'));
+      eq(row.all((n) => n.tagName === 'input').length, 0);
+      const choose = page.find('Choose Downloads folder');
+      let finish = null;
+      page.replies['settings.choose'] = () => ({ wait: (resolve) => (finish = resolve) });
+      page.click('Choose Downloads folder');
+      page.click('Choose Downloads folder');
+      eq(page.sent('settings.choose'), [{ key: 'general.downloads_dir' }]);
+      eq(choose.getAttribute('aria-disabled'), 'true');
+      finish({ key: 'general.downloads_dir' });
+      drainMicrotasks();
+      eq(choose.getAttribute('aria-disabled'), null);
+      page.replies['settings.choose'] = () => ({ error: 'there is no folder at /home/ada/web' });
+      page.click('Reveal Downloads folder');
+      eq(page.sent('settings.choose').pop(), { key: 'general.downloads_dir', reveal: true });
+      ok(row.textContent.includes('there is no folder at /home/ada/web'));
+      page.click('Use default Downloads folder');
+      eq(page.sent('settings.set'), [{ key: 'general.downloads_dir', value: null }]);
+    });
+    open(null, (page) => {
+      ok(node(page, 'env.recordings_dir').textContent.includes('Agent files folder'));
+      eq(['Reveal', 'Use default'].map((name) => page.find(name + ' Recordings folder').hidden), [true, true]);
+    });
+  });
+
+  test('upload folders are added with the system dialog', () => {
+    open({ 'page.upload_roots': ['/srv/a'] }, (page) => {
+      const label = spec('page.upload_roots').label;
+      page.click('Add folder ' + label);
+      eq(page.sent('settings.choose'), [{ key: 'page.upload_roots' }]);
+      page.click('Remove /srv/a');
+      eq(page.sent('settings.set'), [{ key: 'page.upload_roots', value: [] }]);
+    });
+  });
+
+  test('a backup folder is chosen, not typed', () => {
+    open(null, (page) => {
+      const kind = page.find('Destination');
+      const shows = (name) => !page.find(name).hidden;
+      eq(['Choose Destination', 'Reveal Destination'].map(shows), [false, false]);
+      page.replies['settings.choose'] = () => ({ key: 'backup.target' });
+      kind.value = 'folder';
+      kind.fire('change');
+      drainMicrotasks();
+      eq([page.sent('settings.choose'), page.sent('settings.set')], [[{ key: 'backup.target' }], []]);
+      eq(kind.value, 'local');
+      page.state({ settings: defaults({ 'backup.target': { kind: 'folder', path: '/nas/orbweave' } }), platform: 'linux', spaces: [] });
+      eq([kind.value, shows('Choose Destination'), shows('Reveal Destination')], ['folder', true, true]);
+      ok(node(page, 'backup.target').textContent.includes('/nas/orbweave'));
     });
   });
 

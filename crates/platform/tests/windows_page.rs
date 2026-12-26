@@ -19,7 +19,7 @@ mod scenario {
     use orbweave_platform::slices::PageEvent;
     use orbweave_platform::slices::page::{AuthAnswer, AuthChallenge, ImageFormat, PrintOptions, Rgba};
     use orbweave_platform::{
-        App, Content, Event, HostId, Parent, Rect, Store, UserScript, WebViewId, WebViewOptions, World, run, set_chrome_resolver,
+        App, Content, Event, HostId, Parent, Pick, Rect, Store, UserScript, WebViewId, WebViewOptions, World, run, set_chrome_resolver,
         set_hidden,
     };
 
@@ -300,8 +300,8 @@ mod scenario {
         step("nothing opens while hidden", |app| {
             let chosen = Rc::new(RefCell::new(None));
             let answer = Rc::clone(&chosen);
-            app.choose_files(None, true, Box::new(move |paths| *answer.borrow_mut() = Some(paths)));
-            check(*chosen.borrow() == Some(Vec::new()), "file choosing ends at once with no files");
+            let files = Pick::Files { multiple: true, types: Vec::new() };
+            app.pick(None, files, Box::new(move |_, paths| *answer.borrow_mut() = Some(paths)));
             check(app.show_inspector(page(), false) == Err("the inspector needs a visible window".into()), "inspector refused");
             let note = scratch("note.txt");
             std::fs::write(&note, "note").unwrap_or_else(|error| fail(&format!("note: {error}")));
@@ -310,7 +310,8 @@ mod scenario {
             app.print(
                 page(),
                 None,
-                Box::new(|app, result| {
+                Box::new(move |app, result| {
+                    check(chosen.take() == Some(Err("choosing files needs a visible window".into())), "no files are chosen");
                     check(result == Err("printing needs a visible window".into()), &format!("print {result:?}"));
                     next(app);
                 }),

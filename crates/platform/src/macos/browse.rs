@@ -1,13 +1,11 @@
-use std::cell::RefCell;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::ptr::{self, NonNull};
 
 use block2::RcBlock;
 use objc2::msg_send;
-use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool};
 use objc2_app_kit::NSWorkspace;
-use objc2_foundation::{NSArray, NSURL, NSURLRequest};
+use objc2_foundation::{NSURL, NSURLRequest};
 use objc2_web_kit::WKDownload;
 
 use super::dispatch;
@@ -89,95 +87,4 @@ impl super::App {
         unsafe { view.startDownloadUsingRequest_completionHandler(&request, &block) };
         true
     }
-
-    pub fn choose_save_path(&mut self, window: Option<WindowId>, suggested: &Path, reply: Reply<Option<PathBuf>>) {
-        if crate::hidden::is_hidden() {
-            dispatch::fail_later(reply, "choosing where to save needs a visible window");
-            return;
-        }
-        let panel: Option<Retained<AnyObject>> =
-            AnyClass::get(c"NSSavePanel").and_then(|panel_class| unsafe { msg_send![panel_class, savePanel] });
-        let Some(panel) = panel else {
-            dispatch::fail_later(reply, "the save panel is not available");
-            return;
-        };
-        let target = window.and_then(|window| self.ns_window(window));
-        let reply = RefCell::new(Some(reply));
-        let held = panel.clone();
-        let block = RcBlock::new(move |response: isize| {
-            let path = if response == 1 { saved_path(&held) } else { None };
-            if let Some(reply) = reply.borrow_mut().take() {
-                super::runtime::schedule(move |app| reply(app, Ok(path)));
-            }
-        });
-        unsafe {
-            if let Some(dir) = suggested.parent() {
-                let dir = NSURL::fileURLWithPath(&ns(&dir.to_string_lossy()));
-                let _: () = msg_send![&*panel, setDirectoryURL: &*dir];
-            }
-            if let Some(name) = suggested.file_name() {
-                let _: () = msg_send![&*panel, setNameFieldStringValue: &*ns(&name.to_string_lossy())];
-            }
-            let _: () = msg_send![&*panel, setCanCreateDirectories: Bool::YES];
-            match target {
-                Some(window) => {
-                    let _: () = msg_send![&*panel, beginSheetModalForWindow: &*window, completionHandler: &*block];
-                }
-                None => {
-                    let _: () = msg_send![&*panel, beginWithCompletionHandler: &*block];
-                }
-            }
-        }
-    }
-
-    pub fn choose_files(&mut self, window: Option<WindowId>, multiple: bool, reply: Box<dyn FnOnce(Vec<PathBuf>)>) {
-        if crate::hidden::is_hidden() {
-            reply(Vec::new());
-            return;
-        }
-        let Some(panel_class) = AnyClass::get(c"NSOpenPanel") else {
-            reply(Vec::new());
-            return;
-        };
-        let target = window.and_then(|window| self.ns_window(window));
-        let reply = RefCell::new(Some(reply));
-        unsafe {
-            let panel: *mut AnyObject = msg_send![panel_class, openPanel];
-            let Some(panel) = panel.as_ref() else {
-                if let Some(reply) = reply.borrow_mut().take() {
-                    reply(Vec::new());
-                }
-                return;
-            };
-            let panel: Retained<AnyObject> = Retained::retain(ptr::from_ref(panel).cast_mut()).expect("open panel");
-            let _: () = msg_send![&*panel, setCanChooseFiles: Bool::YES];
-            let _: () = msg_send![&*panel, setCanChooseDirectories: Bool::NO];
-            let _: () = msg_send![&*panel, setAllowsMultipleSelection: Bool::new(multiple)];
-            let held = panel.clone();
-            let block = RcBlock::new(move |response: isize| {
-                let paths = if response == 1 { selected_paths(&held) } else { Vec::new() };
-                if let Some(reply) = reply.borrow_mut().take() {
-                    reply(paths);
-                }
-            });
-            match target {
-                Some(window) => {
-                    let _: () = msg_send![&*panel, beginSheetModalForWindow: &*window, completionHandler: &*block];
-                }
-                None => {
-                    let _: () = msg_send![&*panel, beginWithCompletionHandler: &*block];
-                }
-            }
-        }
-    }
-}
-
-fn saved_path(panel: &AnyObject) -> Option<PathBuf> {
-    let url: Option<Retained<NSURL>> = unsafe { msg_send![panel, URL] };
-    url.and_then(|url| url.path()).map(|path| PathBuf::from(path.to_string()))
-}
-
-fn selected_paths(panel: &AnyObject) -> Vec<PathBuf> {
-    let urls: Option<Retained<NSArray<NSURL>>> = unsafe { msg_send![panel, URLs] };
-    urls.map(|urls| urls.iter().filter_map(|url| url.path().map(|path| PathBuf::from(path.to_string()))).collect()).unwrap_or_default()
 }

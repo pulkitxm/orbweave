@@ -23,6 +23,7 @@ mod navigation;
 mod page;
 mod page_process;
 mod pdf;
+mod pick;
 mod private;
 mod record;
 mod registry;

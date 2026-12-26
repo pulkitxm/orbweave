@@ -233,11 +233,11 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | Slice | Commands |
 |---|---|
 | browse | 92 |
-| data | 45 |
+| data | 46 |
 | surfaces | 30 |
 | page | 85 |
 | env | 45 |
-| total | 297 |
+| total | 298 |
 
 ### browse (92 commands)
 
@@ -336,7 +336,7 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `zoom.out` | Manage | `orbweave zoom out` | `zoom_out` | full | shortcuts |
 | `zoom.reset` | Manage | `orbweave zoom reset` | `zoom_reset` | full | shortcuts |
 
-### data (45 commands)
+### data (46 commands)
 
 | Registry id | Permission | CLI | MCP tool | Profile | Source |
 |---|---|---|---|---|---|
@@ -363,6 +363,7 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `import.list` | Read | `orbweave import list` | `import_list` | full | import |
 | `import.safari` | Admin | `orbweave import safari` | `import_safari` | full | import |
 | `import.show` | Admin | `orbweave import show` | `import_show` | full | import |
+| `settings.choose` | Admin | `orbweave settings choose` | `settings_choose` | full | tab-lifecycle |
 | `settings.get` | Read | `orbweave settings get` | `settings_get` | full | tab-lifecycle |
 | `settings.reset` | Sensitive | `orbweave settings reset` | `settings_reset` | full | tab-lifecycle |
 | `settings.set` | Sensitive | `orbweave settings set` | `settings_set` | full | tab-lifecycle |

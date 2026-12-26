@@ -19,7 +19,7 @@
   ];
 
   const TARGET_DETAILS = {
-    folder: { name: 'path', label: 'Backup folder', placeholder: 'Folder path', error: 'Choose a folder' },
+    folder: { name: 'path', label: 'Backup folder', choose: true, error: 'Choose a folder' },
     github: { name: 'repo', label: 'GitHub repository', placeholder: 'owner/repository', error: 'Enter a repository as owner/repository' },
   };
 
