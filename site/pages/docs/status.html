@@ -2,7 +2,7 @@ title: Project status
 description: Where orbweave is today: what works in the current release on each OS, what is still missing, and how to follow development on GitHub.
 ---
 <div class="callout warn"><p><strong>orbweave is not ready for personal use yet.</strong> Its author plans to use it as a personal daily browser, so releases are early builds, not a final release. Bugs get fixed as they are found. Expect rough edges and data formats that may change between releases.</p></div>
-<p>The current release is <a href="https://github.com/pulkitxm/orbweave/releases/latest">0.1.2</a>. It is the browser, the CLI, the MCP server and the HTTP API in one binary, built for macOS (universal), Windows 11 (x64 and arm64) and Linux (x64 and arm64). macOS is the most complete platform and the only one tested end to end so far.</p>
+<p>The current release is <a href="https://github.com/pulkitxm/orbweave/releases/latest">0.1.2</a>. It is the browser, the CLI, the MCP server and the HTTP API in one binary, built for macOS (universal), Windows 11 (x64 and arm64) and Linux (x64 and arm64). macOS is the most complete platform. The end-to-end tests run on all three.</p>
 <p>Every docs page carries a status badge: <strong>shipped</strong> means it is in a release, <strong>building</strong> means part of it works and part is still being built, and <strong>planned</strong> means designed but not started. Overview and reference pages carry no badge.</p>
 
 <h2>What works today</h2>
@@ -37,14 +37,14 @@ description: Where orbweave is today: what works in the current release on each 
 <tr><td>Device emulation, user scripts, notifications, web inspector</td><td>Implemented with tests, not part of the end-to-end walkthrough</td></tr>
 </tbody>
 </table>
-<p>On Linux the app runs its end-to-end tests in CI, on X11, on Wayland and in the container image, and tests for features it does not have yet are skipped by name. On Windows only the platform layer is tested on real WebView2, and the app has not been tested end to end yet. Expect bugs, and expect the features listed under known gaps to return <code>unsupported</code>.</p>
+<p>The app runs its end-to-end tests in CI on macOS, on Linux (X11 and Wayland) and on Windows with real WebView2. Tests for features a system does not have yet are skipped there. The container image has a shorter test of its own. Expect bugs, and expect the features listed under known gaps to return <code>unsupported</code>.</p>
 
 <h2>Known gaps</h2>
 <ul>
-<li><strong>Windows and Linux:</strong> reading text from PDF files returns <code>unsupported</code>. The full end-to-end test suites run on macOS and Linux.</li>
-<li><strong>Linux:</strong> <code>emulate</code> sets the user agent and turns page scripts off, but reports the color scheme, print media and device pixel ratio as unsupported, because WebKitGTK has no setting for them on a single tab. Page archives are MHTML, and the console command opens the inspector without switching to its Console tab.</li>
+<li><strong>Text from PDF files:</strong> not available on Windows. On Linux it needs the poppler library, and the error names the package to install.</li>
+<li><strong>Linux:</strong> <code>emulate</code> sets the user agent and turns page scripts off, but reports the color scheme, print media and device pixel ratio as unsupported, because WebKitGTK has no setting for them on a single tab. HTTPS upgrades are missing. Page archives are MHTML, and the console command opens the inspector without switching to its Console tab.</li>
 <li><strong>Windows:</strong> warnings about dangerous sites, HTTPS upgrades and the spell checking switch are missing. The inspector opens without switching to its Console tab, and the print dialog has not been tried by hand.</li>
-<li><strong>Site data on Windows:</strong> WebView2 cannot list every site with data. The list comes from cookies, databases and open pages, so a site that only kept local storage is missing from it. Clearing a whole Space still removes everything. Clearing one site covers the site itself on its standard ports, plus the subdomains and other ports in that list, and clearing one site's cache empties the HTTP cache of the whole Space.</li>
+<li><strong>Site data on Windows:</strong> WebView2 cannot list every site with data. The list comes from cookies, databases and open pages, so a site that only kept local storage is missing from it. Clearing a whole Space still removes everything. Clearing one site covers the site itself on its standard ports, the subdomains in that list and every other port orbweave has opened, and clearing one site's cache empties the HTTP cache of the whole Space.</li>
 <li><strong>Camera and location prompts</strong> need the bundled app; the bare binary denies them.</li>
 <li><strong>Benchmarks:</strong> the harness exists, but no measured results are published yet. Numbers on the <a href="/benchmarks/">benchmarks</a> page are targets.</li>
 <li><strong>Signing:</strong> the macOS app is signed ad hoc and not notarized, so the first launch needs a click in System Settings. See <a href="/docs/install/#first-launch">first launch</a>.</li>

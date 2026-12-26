@@ -12,6 +12,7 @@ RUN apt-get update \
       glib-networking \
       gstreamer1.0-plugins-good \
       libgtk-4-1 \
+      libpoppler-glib8t64 \
       libwebkitgtk-6.0-4 \
       tini \
       xauth \

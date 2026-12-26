@@ -15,7 +15,7 @@ status: building
 </tbody>
 </table>
 <p>Older OS releases are not supported. That keeps one code path per platform.</p>
-<p>On Linux the binary links GTK 4 and WebKitGTK 6.0 at load time, so those libraries must be installed even for CLI-only use. Distribution packages pull them in as dependencies. The shell installer checks for them and prints the right install command for your distro.</p>
+<p>On Linux the binary loads GTK 4 and WebKitGTK 6.0 when the browser starts, and says so if they are missing. The command line alone, for example against a remote browser, needs only GLib. Distribution packages pull them in as dependencies. The shell installer checks for them and prints the right install command for your distro.</p>
 
 <h2>macOS</h2>
 <table>

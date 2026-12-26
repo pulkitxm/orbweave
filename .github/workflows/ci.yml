@@ -70,7 +70,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libglib2.0-dev pkg-config libgtk-4-dev libwebkitgtk-6.0-dev xvfb dbus-x11 bubblewrap xdg-dbus-proxy libgl1-mesa-dri weston
+          sudo apt-get install -y libglib2.0-dev pkg-config libgtk-4-dev libwebkitgtk-6.0-dev xvfb dbus-x11 bubblewrap xdg-dbus-proxy libgl1-mesa-dri weston libpoppler-glib8t64
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --workspace --all-targets
