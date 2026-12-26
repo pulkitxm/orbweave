@@ -1,3 +1,5 @@
+use super::canvas::scroll_region;
+
 const WIDE: &[(u32, u32)] = &[
     (0x1100, 0x115f),
     (0x231a, 0x231b),
@@ -159,6 +161,31 @@ pub fn wrap(text: &str, cols: usize) -> Vec<String> {
     lines
 }
 
+pub fn text_rows(shown: &mut Vec<String>, page: Vec<String>, shift: i64) -> String {
+    let distance = usize::try_from(shift.unsigned_abs()).unwrap_or(usize::MAX);
+    let mut out = String::new();
+    if shown.len() == page.len() && distance > 0 && distance < page.len() {
+        let mut moved = shown.clone();
+        if shift > 0 {
+            moved.rotate_left(distance);
+            moved[page.len() - distance..].fill(String::new());
+        } else {
+            moved.rotate_right(distance);
+            moved[..distance].fill(String::new());
+        }
+        let kept = |lines: &[String]| lines.iter().zip(&page).filter(|(old, new)| old == new).count();
+        if kept(&moved) > kept(shown) {
+            out = scroll_region(shift as i32, page.len() as u16);
+            *shown = moved;
+        }
+    }
+    for (row, line) in page.iter().enumerate().filter(|(row, line)| shown.get(*row) != Some(line)) {
+        out.push_str(&format!("\x1b[{};1H{line}", row + 1));
+    }
+    *shown = page;
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -178,6 +205,20 @@ mod tests {
         assert_eq!(wrap("a漢字b", 4), vec!["a漢", "字b"]);
         assert_eq!(wrap("cafe\u{301}s", 4), vec!["cafe\u{301}", "s"]);
         assert_eq!(wrap("漢字", 1), vec!["漢", "字"]);
+    }
+
+    #[test]
+    fn only_rows_that_changed_are_written() {
+        let page = |first: u32| (first..first + 6).map(|line| format!("line {line}")).collect::<Vec<_>>();
+        let mut shown = Vec::new();
+        assert_eq!(text_rows(&mut shown, page(0), 0).matches("line").count(), 6);
+        assert_eq!(text_rows(&mut shown, page(0), 0), "");
+        assert_eq!(text_rows(&mut shown, page(2), 2), "\x1b[1;6r\x1b[2S\x1b[r\x1b[5;1Hline 6\x1b[6;1Hline 7");
+        assert_eq!(text_rows(&mut shown, page(1), -1), "\x1b[1;6r\x1b[1T\x1b[r\x1b[1;1Hline 1");
+        assert_eq!(text_rows(&mut shown, page(40), 39).matches("line").count(), 6);
+        let mut changed = page(40);
+        changed[3] = "other".into();
+        assert_eq!(text_rows(&mut shown, changed, 0), "\x1b[4;1Hother");
     }
 
     #[test]

@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use super::canvas::{Canvas, Part, Surface};
 use super::frame::Area;
-use super::text::{fit, wrap};
+use super::text::{fit, text_rows, wrap};
 use super::{Mode, Remote, surface_for, tty, viewport_for};
 
 const FRAME: Duration = Duration::from_millis(16);
@@ -121,7 +121,8 @@ pub struct Painter<'a> {
     whole_cost: Duration,
     page: String,
     lines: Vec<String>,
-    shown_text: Option<String>,
+    shown_text: Vec<String>,
+    shown_offset: usize,
     info: String,
     info_stale: bool,
     info_read: Option<Instant>,
@@ -147,7 +148,8 @@ impl<'a> Painter<'a> {
             whole_cost: Duration::ZERO,
             page: String::new(),
             lines: Vec::new(),
-            shown_text: None,
+            shown_text: Vec::new(),
+            shown_offset: 0,
             info: String::new(),
             info_stale: true,
             info_read: None,
@@ -210,7 +212,7 @@ impl<'a> Painter<'a> {
         }
         self.canvas = Canvas::new(self.mode, self.regions);
         self.lines = wrap(&self.page, usize::from(size.cols));
-        self.shown_text = None;
+        self.shown_text.clear();
         self.shown_line.clear();
         self.send(if self.mode == Mode::Kitty { "\x1b[2J\x1b_Ga=d,d=A,q=2\x1b\\" } else { "\x1b[2J" })
     }
@@ -318,18 +320,12 @@ impl<'a> Painter<'a> {
             self.view.update(|state| state.wanted.offset = state.wanted.offset.min(last));
         }
         let offset = offset.min(last);
-        let mut out = String::from("\x1b[H");
-        for row in 0..rows {
-            let line = self.lines.get(offset + row).map(String::as_str).unwrap_or_default();
-            out.push_str(&fit(line, cols));
-            out.push_str("\r\n");
-        }
-        if self.shown_text.as_ref() == Some(&out) {
-            return Ok(());
-        }
-        self.send_and_settle(&out)?;
-        self.shown_text = Some(out);
-        Ok(())
+        let line = |row: usize| fit(self.lines.get(offset + row).map(String::as_str).unwrap_or_default(), cols);
+        let page: Vec<String> = (0..rows).map(line).collect();
+        let shift = offset as i64 - self.shown_offset as i64;
+        let out = text_rows(&mut self.shown_text, page, shift);
+        self.shown_offset = offset;
+        if out.is_empty() { Ok(()) } else { self.send_and_settle(&out) }
     }
 
     fn read_info(&mut self, changed: bool) {

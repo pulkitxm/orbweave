@@ -17,7 +17,7 @@ import threading
 import time
 
 SIZES = {"small": (80, 24, 8, 16), "large": (200, 60, 8, 16), "dense": (200, 60, 16, 32)}
-IMAGE = re.compile(rb"\x1b\[H|\x1b_G[^;\x1b]*a=[Tp]|\x1b\]1337;File=|\x1bP[0-9;]*q|\x1b\[\d*S|\x1b\[K")
+IMAGE = re.compile(rb"\x1b\[H|\x1b\[\d+;1H[^\x1b]|\x1b_G[^;\x1b]*a=[Tp]|\x1b\]1337;File=|\x1bP[0-9;]*q|\x1b\[\d*S|\x1b\[K")
 STATUS = b"\x1b[7m"
 TICK = os.sysconf("SC_CLK_TCK")
 FRAME_GAP = 0.004

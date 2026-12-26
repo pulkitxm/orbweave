@@ -110,7 +110,7 @@ fn framed(moves: &str, images: &str, areas: &[Area]) -> String {
     if moves.is_empty() && areas.len() < 2 { images.to_owned() } else { format!("{START_FRAME}{moves}{images}{END_FRAME}") }
 }
 
-fn scroll_region(shift: i32, rows: u16) -> String {
+pub fn scroll_region(shift: i32, rows: u16) -> String {
     if shift == 0 {
         return String::new();
     }
