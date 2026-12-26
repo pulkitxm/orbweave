@@ -119,6 +119,9 @@ pub fn run_action(
             engine_args["native"] = json!(true);
         }
         let webview = live.webview;
+        if matches!(native, Native::Click { .. }) {
+            app.mark_clicked(webview);
+        }
         engine::call(
             browser,
             app,

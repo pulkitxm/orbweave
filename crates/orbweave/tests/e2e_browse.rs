@@ -1005,19 +1005,19 @@ fn translation_stays_on_while_the_reader_stays_on_the_site() {
     let tab = session.open(&pages.url("/foreign/repeats"));
     session.ok("tab.translate", json!({ "tab": tab }));
     let first = copies(&session, &tab);
-    click_in_page(&session, &tab, "#link");
+    session.ok("click", json!({ "tab": tab, "target": "css:#link" }));
     shows(&session, &tab, "fresh", "NEUE SEITE");
     assert_eq!(copies(&session, &tab), first);
-    eventually("the way back", || session.call("history.nav", json!({ "tab": tab, "action": "back" })).ok());
+    session.ok("history.nav", json!({ "tab": tab, "action": "back" }));
     shows(&session, &tab, "link", "WEITER");
     assert_eq!(copies(&session, &tab), first);
-    eventually("the way forward", || session.call("history.nav", json!({ "tab": tab, "action": "forward" })).ok());
+    session.ok("history.nav", json!({ "tab": tab, "action": "forward" }));
     shows(&session, &tab, "home", "STARTSEITE");
-    click_in_page(&session, &tab, "#home");
+    session.ok("click", json!({ "tab": tab, "target": "css:#home" }));
     shows(&session, &tab, "home", "an english page");
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(text_of(&session, &tab, "home"), "an english page", "a page in the reader's language is left alone");
-    click_in_page(&session, &tab, "#back");
+    session.ok("click", json!({ "tab": tab, "target": "css:#back" }));
     shows(&session, &tab, "fresh", "NEUE SEITE");
 
     let elsewhere = pages.url("/foreign/linked").replace("127.0.0.1", "localhost");
