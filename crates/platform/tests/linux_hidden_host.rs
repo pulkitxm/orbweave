@@ -332,20 +332,18 @@ mod scenario {
             move |app| {
                 let dialog = gtk::windows(FILE_DIALOG)[0];
                 let response = if pick.is_some() { RESPONSE_ACCEPT } else { RESPONSE_CANCEL };
-                let ready = move || pick.as_ref().is_none_or(|path| gtk::selects(dialog, path));
-                wait_then(app, "the selection", ready, move |app| {
-                    gtk::respond(dialog, response);
-                    let settled = Rc::clone(&chosen);
-                    wait_then(
-                        app,
-                        "the chosen files",
-                        move || settled.borrow().is_some(),
-                        move |app| {
-                            let paths = chosen.borrow_mut().take().unwrap_or_default();
-                            check(paths == expected, &format!("chosen {paths:?}"));
-                            next(app);
-                        },
-                    );
+                let settled = Rc::clone(&chosen);
+                let answered = move || {
+                    let open = settled.borrow().is_none() && gtk::windows(FILE_DIALOG).contains(&dialog);
+                    if open && pick.as_ref().is_none_or(|path| gtk::selects(dialog, path)) {
+                        gtk::respond(dialog, response);
+                    }
+                    settled.borrow().is_some()
+                };
+                wait_then(app, "the chosen files", answered, move |app| {
+                    let paths = chosen.borrow_mut().take().unwrap_or_default();
+                    check(paths == expected, &format!("chosen {paths:?}"));
+                    next(app);
                 });
             },
         );
