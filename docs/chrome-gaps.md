@@ -50,7 +50,7 @@ This list compares orbweave with the features people use in Chrome. Every gap is
 | Copy link, copy as Markdown | Built | `tab.copy.url`, `tab.copy.markdown` |
 | PDF viewer | Engine | WebKit shows PDFs in the tab. Agents read the text of a PDF file with `file_read` on every system |
 | Picture in picture | Engine, unverified | WebKit video picture in picture |
-| Spell check | Built | `general.spell_check`, on by default. Linux uses the dictionary of your locale and is tested; macOS uses the system spell checker. Windows planned |
+| Spell check | Built | `general.spell_check`, on by default. Linux uses the dictionary of your locale and is tested; macOS uses the system spell checker. WebView2 has no switch for it, so on Windows a script turns it off per field from the next page load |
 | Translate | Planned | On-device translation through the OS translation framework |
 | Reader mode | Built | `tab.reader`, Cmd+Opt+R or the right-click menu: the article alone in a clean column |
 | Extensions | Out of scope | OS engines cannot run Chrome extensions. Boosts (`boost.*`) cover per-site CSS and JavaScript, Shields cover blockers, and agents cover automation |

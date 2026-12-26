@@ -81,12 +81,12 @@
 
   test('a setting that does nothing here is off limits and says why', () => {
     open(null, (page) => {
-      const spelling = root.OrbSettingsPage.view.controls.get('general.spell_check');
-      ok(spelling.box.getAttribute('inert') !== null);
-      ok(node(page, 'general.spell_check').textContent.includes('Not available on Windows.'));
+      ok(root.OrbSettingsPage.view.controls.get('privacy.webrtc').box.getAttribute('inert') !== null);
+      ok(node(page, 'privacy.webrtc').textContent.includes('Not needed on Linux'));
       eq(root.OrbSettingsPage.view.controls.get('privacy.safe_browsing').box.getAttribute('inert'), null);
-    }, 'windows');
-    open(null, () => eq(root.OrbSettingsPage.view.controls.get('general.spell_check').box.getAttribute('inert'), null), 'macos');
+    }, 'linux');
+    open(null, () => eq(root.OrbSettingsPage.view.controls.get('privacy.webrtc').box.getAttribute('inert'), null), 'windows');
+    ok(S.hint({ hint: 'Soon.', on: ['macos'] }, 'windows').endsWith('Not available on Windows.'));
     ok(S.hint({ hint: 'Soon.', on: [] }, 'macos').endsWith('Not available yet.'));
     eq(S.works(spec('backup.sync_settings'), 'linux'), true);
     ok(S.hint(spec('privacy.block_third_party_cookies'), 'macos').endsWith('Always on in macOS.'));

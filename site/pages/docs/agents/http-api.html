@@ -8,7 +8,7 @@ status: shipped
 <p>When the browser starts, it writes its run files into the <code>run</code> folder of its data directory on every OS: <code>endpoint.json</code>, <code>token</code> and <code>instance.lock</code>, plus the IPC socket on macOS and Linux. Clients read them instead of guessing ports.</p>
 <pre data-title="&lt;data_dir&gt;/run/endpoint.json"><code>{
   "pid": 41237,
-  "version": "0.1.2",
+  "version": "0.1.3",
   "ipc_protocol": 1,
   "started_ms": 1766592000000,
   "ipc": "/Users/ada/Library/Application Support/orbweave/run/orbweave.sock",
@@ -45,7 +45,7 @@ $ TOKEN=$(cat "$RUN/token")</code></pre>
     <tr><td><code>/api/v1/events</code></td><td><code>GET</code></td><td>Server-Sent Events stream of browser and agent events.</td></tr>
     <tr><td><code>/mcp</code></td><td><code>POST</code></td><td>MCP Streamable HTTP endpoint (JSON-RPC 2.0).</td></tr>
     <tr><td><code>/ws</code></td><td><code>GET</code> with upgrade</td><td>WebSocket carrying JSON-RPC for commands and event subscriptions.</td></tr>
-    <tr><td><code>/healthz</code></td><td><code>GET</code></td><td>The process is up: <code>{"ok":true,"version":"0.1.2"}</code>. No token.</td></tr>
+    <tr><td><code>/healthz</code></td><td><code>GET</code></td><td>The process is up: <code>{"ok":true,"version":"0.1.3"}</code>. No token.</td></tr>
     <tr><td><code>/readyz</code></td><td><code>GET</code></td><td>The browser answers: <code>{"ready":true}</code>, or <code>503</code>. No token.</td></tr>
   </tbody>
 </table>

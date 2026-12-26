@@ -184,7 +184,6 @@ fn state(session: &Session, key: &str) -> Value {
 fn expected_state(key: &str, on: bool) -> &'static str {
     match key {
         "privacy.block_third_party_cookies" if cfg!(target_os = "macos") => "fixed_on",
-        "general.spell_check" if cfg!(windows) => "unsupported",
         "privacy.webrtc" if cfg!(target_os = "linux") => "fixed_on",
         _ if on => "on",
         _ => "off",
@@ -294,6 +293,25 @@ fn misspelled_words_are_marked_while_spell_check_is_on() {
     assert!(typed("still-off.png") == plain, "the page looks the same while the setting is off");
     set(&session, "general.spell_check", true);
     assert!(typed("on-again.png") == marked, "the marks come back without a restart");
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn fields_are_not_spell_checked_while_the_setting_is_off() {
+    let recorder = Recorder::start();
+    let session = Session::launch();
+    let tab = session.open(&recorder.url("/plain"));
+    let checked = || {
+        visit(&session, &tab, &recorder.url("/plain"));
+        visit(&session, &tab, &recorder.url("/editor"));
+        eval(&session, &tab, "document.getElementById('text').spellcheck")
+    };
+
+    assert_eq!(checked(), json!(true));
+    set(&session, "general.spell_check", false);
+    assert_eq!(checked(), json!(false));
+    set(&session, "general.spell_check", true);
+    assert_eq!(checked(), json!(true));
 }
 
 #[test]
