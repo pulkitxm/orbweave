@@ -239,6 +239,7 @@ const GLOBAL_PRIVACY_CONTROL: &str = "(() => { try { Object.defineProperty(Navig
 const FARBLE: &str = include_str!("js/farble.js");
 const LINKS: &str = include_str!("js/links.js");
 const REFERRER: &str = include_str!("js/referrer.js");
+const SPELLING: &str = include_str!("js/spelling.js");
 const SHIELDED: &str = include_str!("js/shielded.js");
 const WEBRTC: &str = include_str!("js/webrtc.js");
 const AUTOPLAY: &str = include_str!("js/autoplay.js");
@@ -289,6 +290,9 @@ pub fn page_scripts(settings: &Settings) -> Vec<UserScript> {
         let config = json!({ "lax": orbweave_platform::LAX_POLICIES, "policy": orbweave_platform::TRIMMED_POLICY });
         scripts.push(UserScript { source: super::js::installer(REFERRER, &config), world: World::Agent, all_frames: true });
     }
+    if cfg!(target_os = "windows") && !settings.general.spell_check {
+        scripts.push(UserScript { source: super::js::installer(SPELLING, &json!({})), world: World::Agent, all_frames: true });
+    }
     scripts
 }
 
@@ -337,7 +341,6 @@ fn protection_state(os: &str, setting: &str, enabled: bool) -> &'static str {
     match (os, setting) {
         ("macos", "privacy.block_third_party_cookies") => "fixed_on",
         ("linux", "privacy.webrtc") => "fixed_on",
-        ("windows", "general.spell_check") => "unsupported",
         ("macos" | "linux" | "windows", _) if enabled => "on",
         ("macos" | "linux" | "windows", _) => "off",
         _ => "unsupported",
@@ -851,7 +854,7 @@ mod tests {
         assert_eq!(protection_state("windows", "privacy.trim_referrer", true), "on");
         assert_eq!(protection_state("windows", cookies, false), "off");
         assert_eq!(protection_state("windows", "privacy.safe_browsing", false), "off");
-        assert_eq!(protection_state("windows", "general.spell_check", true), "unsupported");
+        assert_eq!(protection_state("windows", "general.spell_check", false), "off");
         assert_eq!(protection_state("linux", "privacy.webrtc", false), "fixed_on");
         assert_eq!(protection_state("macos", "privacy.webrtc", true), "on");
         assert_eq!(protection_state("windows", "privacy.webrtc", false), "off");
