@@ -1,14 +1,11 @@
 use std::fs::File;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, IntoRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 
 use orbweave::client::term::tty;
-use orbweave_net::endpoint::{EndpointInfo, InstanceLock, RunDir};
-use orbweave_net::ipc::{IpcListener, IpcStream};
 use serde_json::{Value, json};
 use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
 use windows::Win32::System::Console::{
@@ -24,10 +21,9 @@ use windows::Win32::System::Threading::{
 };
 use windows::core::{BOOL, PCWSTR, PWSTR};
 
+use super::standin::{LIMIT, StandIn, eventually};
 use super::support::{self, TempDir};
 
-const LIMIT: Duration = Duration::from_secs(60);
-const POLL: Duration = Duration::from_millis(50);
 const SHELL: &str = "conpty::shell_inside_the_pseudo_console";
 const PLAN: &str = "ORBWEAVE_TEST_CONSOLE_PLAN";
 const FAILURE: &str = "failure.txt";
@@ -35,74 +31,6 @@ const CONTROL_C_EXIT: i32 = 0xc000_013a_u32 as i32;
 const WESTERN_PAGE: u32 = 437;
 const COLS: i16 = 100;
 const ROWS: i16 = 30;
-const PIXEL: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
-
-fn eventually<T>(what: &str, mut check: impl FnMut() -> Option<T>) -> T {
-    let started = Instant::now();
-    loop {
-        if let Some(found) = check() {
-            return found;
-        }
-        assert!(started.elapsed() < LIMIT, "{what} did not happen within {LIMIT:?}");
-        std::thread::sleep(POLL);
-    }
-}
-
-type Calls = Arc<Mutex<Vec<(String, Value)>>>;
-
-struct StandIn {
-    calls: Calls,
-    _lock: InstanceLock,
-}
-
-fn answer(id: &str) -> Value {
-    match id {
-        "tab.open" => json!({ "tab": "t1" }),
-        "page.info" => json!({ "title": "Term fixture", "url": "https://example.com/" }),
-        "markdown" => json!({ "markdown": "# Term fixture\n\nplain caf\u{e9} text" }),
-        "screenshot" => json!({ "image": { "data": PIXEL } }),
-        _ => json!({}),
-    }
-}
-
-fn serve(stream: IpcStream, calls: &Calls) -> std::io::Result<()> {
-    let mut writer = stream.try_clone()?;
-    for line in BufReader::new(stream).lines() {
-        let request: Value = serde_json::from_str(&line?)?;
-        let Some(number) = request.get("id") else { continue };
-        let id = request["params"]["id"].as_str().unwrap_or_default().to_owned();
-        let reply = json!({ "jsonrpc": "2.0", "id": number, "result": { "ok": answer(&id) } });
-        calls.lock().unwrap().push((id, request["params"]["args"].clone()));
-        writeln!(writer, "{reply}")?;
-        writer.flush()?;
-    }
-    Ok(())
-}
-
-impl StandIn {
-    fn start(data: &Path) -> StandIn {
-        let dir = RunDir::new(data.join("run"));
-        let lock = dir.acquire_lock().unwrap();
-        let listener = IpcListener::bind(&dir.ipc_endpoint()).unwrap();
-        dir.write_endpoint(&EndpointInfo::for_current_process(dir.ipc_endpoint(), None)).unwrap();
-        let calls = Calls::default();
-        let seen = calls.clone();
-        std::thread::spawn(move || {
-            while let Ok(stream) = listener.accept() {
-                let _ = serve(stream, &seen);
-            }
-        });
-        StandIn { calls, _lock: lock }
-    }
-
-    fn find(&self, id: &str, matches: impl Fn(&Value) -> bool) -> Value {
-        eventually(id, || self.calls.lock().unwrap().iter().find(|(name, args)| name == id && matches(args)).map(|(_, args)| args.clone()))
-    }
-
-    fn was_asked(&self, id: &str) -> bool {
-        self.calls.lock().unwrap().iter().any(|(name, _)| name == id)
-    }
-}
 
 fn pipe() -> (File, File) {
     let (mut read, mut write) = (HANDLE::default(), HANDLE::default());
@@ -311,7 +239,7 @@ fn text_mode_reads_scrolls_opens_addresses_and_restores_the_console() {
     let report = terminal.report();
     assert_eq!(report["exit"], json!(0), "{report}");
     assert_restored(&report);
-    assert!(browser.was_asked("tab.close"));
+    assert_eq!(browser.count("tab.close"), 1);
 }
 
 #[test]
@@ -338,7 +266,7 @@ fn the_mode_is_settled_even_when_the_console_draws_no_images() {
     let browser = StandIn::start(data.path());
     let mut terminal = Terminal::open(data.path(), &json!({ "data": data.path(), "args": [] }));
     browser.find("page.info", |_| true);
-    assert!(browser.was_asked("markdown") != browser.was_asked("screenshot"));
+    assert!((browser.count("markdown") > 0) != (browser.count("screenshot") > 0));
     terminal.press("\x03");
     let report = terminal.report();
     assert_eq!(report["exit"], json!(0), "{report}");
