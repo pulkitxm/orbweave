@@ -57,6 +57,7 @@ pub const SHARED_SETTINGS: &[&str] = &[
     "privacy.block_third_party_cookies",
     "privacy.safe_browsing",
     "privacy.trim_referrer",
+    "privacy.separate_caches",
     "privacy.block_cookie_notices",
     "privacy.webrtc",
     "privacy.autoplay",

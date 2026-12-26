@@ -110,6 +110,7 @@ globalThis.OrbSettingsFields = [
       { "key": "privacy.fingerprint_protection", "group": "Tracking", "type": "toggle", "label": "Block fingerprinting", "hint": "Give each site slightly different canvas, WebGL and audio readouts so they cannot track you across sites." },
       { "key": "privacy.clean_links", "group": "Tracking", "type": "toggle", "label": "Remove tracking from links", "hint": "Strip click IDs such as utm_ and fbclid, and skip known tracking redirects." },
       { "key": "privacy.trim_referrer", "group": "Tracking", "type": "toggle", "label": "Trim the referrer", "hint": "Tell other sites which site you came from, never the full address." },
+      { "key": "privacy.separate_caches", "group": "Tracking", "type": "toggle", "label": "Keep other sites out of the cache", "hint": "Sites embedded in pages cannot recognise you by files they stored. Pages load slower, since those files are downloaded every time.", "on": ["linux"] },
       { "key": "privacy.global_privacy_control", "group": "Tracking", "type": "toggle", "label": "Send Global Privacy Control", "hint": "Tell sites not to sell or share your data." },
       { "key": "privacy.safe_browsing", "group": "Security", "type": "toggle", "label": "Warn about dangerous sites", "hint": "Show a warning before a reported phishing or malware site opens." },
       { "key": "privacy.https_upgrade", "group": "Security", "type": "toggle", "label": "Upgrade to HTTPS", "hint": "Open sites over HTTPS when they support it, and over HTTP when they do not." },

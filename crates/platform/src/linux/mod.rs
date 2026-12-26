@@ -52,6 +52,7 @@ pub use scheme::set_chrome_resolver;
 use crate::types::Event;
 use ffi::{FALSE, Ptr, TRUE, g_main_loop_new, g_main_loop_run, g_unix_signal_add, gtk_init_check, webkit_web_context_get_default};
 
+const CORES_VARIABLE: &str = "WTF_numberOfProcessorCores";
 const SIGNAL_INTERRUPT: c_int = 2;
 const SIGNAL_TERMINATE: c_int = 15;
 
@@ -64,8 +65,24 @@ unsafe extern "C" fn on_quit_signal(_data: Ptr) -> c_int {
     TRUE
 }
 
+fn common_core_count(cores: usize) -> usize {
+    match cores {
+        0..4 => 2,
+        4..8 => 4,
+        _ => 8,
+    }
+}
+
+fn report_common_core_count() {
+    let cores = common_core_count(std::thread::available_parallelism().map_or(1, usize::from));
+    unsafe { std::env::set_var(CORES_VARIABLE, cores.to_string()) };
+}
+
 pub fn run(handler: impl FnMut(&mut App, Event) + 'static) -> ! {
     sandbox::prepare();
+    if crate::protections().fingerprint_protection {
+        report_common_core_count();
+    }
     if let Err(error) = ffi::load() {
         eprintln!("orbweave-platform: {error}");
         std::process::exit(1);
@@ -93,4 +110,14 @@ pub fn run(handler: impl FnMut(&mut App, Event) + 'static) -> ! {
     unsafe { g_main_loop_run(main_loop) };
     let _ = std::io::stdout().flush();
     unsafe { _exit(0) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::common_core_count;
+
+    #[test]
+    fn pages_see_one_of_three_core_counts() {
+        assert_eq!([1, 2, 3, 4, 6, 8, 12, 64].map(common_core_count), [2, 2, 2, 4, 4, 8, 8, 8]);
+    }
 }

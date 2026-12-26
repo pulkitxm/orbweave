@@ -105,6 +105,10 @@ impl Condition {
         Condition(Some(("if-top-url", json!(filters))))
     }
 
+    pub(super) fn in_frame(names: &[String]) -> Self {
+        Condition(Some(("if-frame-url", json!(names.iter().flat_map(|name| address_filters(name)).collect::<Vec<_>>()))))
+    }
+
     pub(super) fn add_to(&self, trigger: &mut Value) {
         if let Some((name, value)) = &self.0 {
             trigger[*name] = value.clone();

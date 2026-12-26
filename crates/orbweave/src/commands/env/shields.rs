@@ -59,6 +59,7 @@ pub struct ListPages {
     scriptlets: Option<String>,
     neutral: Option<String>,
     parameters: Option<String>,
+    policies: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -144,11 +145,12 @@ fn listed(rules: &[Value], off: &[Value]) -> Option<String> {
         if let Some(fields) = rule.as_object_mut() {
             fields.remove("in");
         }
-        kept.push(rule);
+        kept.push(rule.to_string());
     }
     let sites: BTreeMap<&str, Vec<usize>> = sites.into_iter().collect();
-    let data = json!({ "rules": kept, "sites": sites, "everywhere": everywhere, "off": off });
-    Some(format!("{}({})", LIST_SITES.trim_end(), js_literal(&json!(data.to_string()))))
+    let index = json!({ "sites": sites, "everywhere": everywhere, "off": off });
+    let [index, lines] = [index.to_string(), kept.join("\n")].map(|text| js_literal(&json!(text)));
+    Some(format!("{}({index}, {lines})", LIST_SITES.trim_end()))
 }
 
 impl ListPages {
@@ -158,6 +160,7 @@ impl ListPages {
             hiding: run(LIST_HIDING, &rules.hiding, &rules.hiding_off),
             scriptlets: run(LIST_SCRIPTLETS, &rules.scripts, &rules.scripts_off),
             neutral: run(LIST_NEUTRAL, &rules.neutral, &rules.scripts_off),
+            policies: run(LIST_POLICIES, &rules.policies, &rules.scripts_off),
             parameters: listed(&rules.parameters, &rules.scripts_off).map(|rules| {
                 let config = format!("{{ names: [], prefixes: [], redirectors: [], rules: {rules} }}");
                 format!("{}({config});\n", LINKS.trim_end())
@@ -168,6 +171,7 @@ impl ListPages {
     fn scripts(&self, privacy: &settings_browse::Privacy, hiding: bool) -> Vec<UserScript> {
         let cleans = privacy.clean_links && cfg!(any(target_os = "linux", target_os = "windows"));
         [
+            (self.policies.as_ref(), World::Agent),
             (self.scriptlets.as_ref(), World::Page),
             (self.neutral.as_ref(), World::Agent),
             (self.hiding.as_ref().filter(|_| hiding), World::Agent),
@@ -324,9 +328,11 @@ fn stale(dir: &Path, lists: &[FilterList], hours: u32) -> bool {
 const GLOBAL_PRIVACY_CONTROL: &str = "(() => { try { Object.defineProperty(Navigator.prototype, \"globalPrivacyControl\", { get() { return true; }, configurable: true, enumerable: true }); } catch (_) {} })();";
 
 const FARBLE: &str = include_str!("js/farble.js");
+const FRAMED_WORKERS: &str = include_str!("js/framed_workers.js");
 const LINKS: &str = include_str!("js/links.js");
 const LIST_HIDING: &str = include_str!("js/list_hiding.js");
 const LIST_NEUTRAL: &str = include_str!("js/list_neutral.js");
+const LIST_POLICIES: &str = include_str!("js/list_policies.js");
 const LIST_SCRIPTLETS: &str = include_str!("js/list_scriptlets.js");
 const LIST_SITES: &str = include_str!("js/list_sites.js");
 const REFERRER: &str = include_str!("js/referrer.js");
@@ -335,9 +341,12 @@ const SHIELDED: &str = include_str!("js/shielded.js");
 const WEBRTC: &str = include_str!("js/webrtc.js");
 const AUTOPLAY: &str = include_str!("js/autoplay.js");
 
-fn session_key() -> u64 {
-    static KEY: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    *KEY.get_or_init(orbweave_sys::random_u64)
+fn space_key(space: &str) -> [u32; 2] {
+    static SESSION: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    let session = SESSION.get_or_init(orbweave_sys::random_u64);
+    let digest = orbweave_sys::sha256(format!("{session:016x} {space}").as_bytes());
+    let word = |index: usize| u32::from_le_bytes(std::array::from_fn(|byte| digest[index * 4 + byte]));
+    [word(0), word(1)]
 }
 
 fn where_shielded(script: &str, unshielded: &[String]) -> String {
@@ -358,13 +367,17 @@ fn guard_scripts(os: &str, privacy: &settings_browse::Privacy) -> Vec<String> {
     scripts.iter().map(|script| where_shielded(script, &privacy.shields_off)).collect()
 }
 
-pub fn page_scripts(settings: &Settings) -> Vec<UserScript> {
+pub fn page_scripts(settings: &Settings, space: &str) -> Vec<UserScript> {
     let guards = guard_scripts(std::env::consts::OS, &settings.privacy);
     let mut scripts: Vec<UserScript> =
         guards.into_iter().map(|source| UserScript { source, world: World::Page, all_frames: true }).collect();
     if settings.privacy.fingerprint_protection {
-        let source = super::js::installer(FARBLE, &json!({ "key": format!("{:016x}", session_key()) }));
+        let config = json!({ "key": space_key(space), "signal": settings.privacy.global_privacy_control });
+        let source = super::js::installer(FARBLE, &config);
         scripts.push(UserScript { source, world: World::Page, all_frames: true });
+    }
+    if cfg!(target_os = "linux") && settings.privacy.block_third_party_cookies {
+        scripts.push(UserScript { source: super::js::installer(FRAMED_WORKERS, &json!({})), world: World::Page, all_frames: true });
     }
     if settings.privacy.global_privacy_control {
         scripts.push(UserScript { source: GLOBAL_PRIVACY_CONTROL.into(), world: World::Page, all_frames: true });
@@ -393,8 +406,10 @@ fn wanted_protections(settings: &Settings) -> Protections {
         block_third_party_cookies: privacy.block_third_party_cookies,
         safe_browsing: privacy.safe_browsing,
         trim_referrer: privacy.trim_referrer,
+        separate_caches: privacy.separate_caches,
         https_upgrade: privacy.https_upgrade,
         global_privacy_control: privacy.global_privacy_control,
+        fingerprint_protection: privacy.fingerprint_protection,
         spell_check: settings.general.spell_check,
         webrtc_proxied_only: privacy.webrtc == WebRtc::ProxiedOnly,
         autoplay: match privacy.autoplay {
@@ -996,7 +1011,20 @@ mod tests {
         assert!(scripts[0].source.contains("b.test") && !scripts[0].source.contains('\u{2028}'));
         privacy.shields_off = vec!["example.com".into()];
         assert!(applied_pages(&privacy, &shields)[0].source.starts_with("if ((function"));
-        for source in [LIST_HIDING, LIST_NEUTRAL, LIST_SCRIPTLETS, LIST_SITES] {
+        for source in [LIST_HIDING, LIST_NEUTRAL, LIST_POLICIES, LIST_SCRIPTLETS, LIST_SITES] {
+            assert!(!source.lines().any(|line| line.trim_start().starts_with("//")) && !source.contains('\u{2014}'));
+        }
+    }
+
+    #[test]
+    fn every_space_has_its_own_stable_fingerprint_keys() {
+        assert_eq!(space_key("s_a"), space_key("s_a"));
+        assert_ne!(space_key("s_a"), space_key("s_b"));
+        let settings = Settings::default();
+        let farbled = |space: &str| page_scripts(&settings, space).into_iter().find(|script| script.source.contains("getImageData"));
+        assert!(farbled("s_a").is_some_and(|script| script.world == World::Page && script.all_frames));
+        assert_ne!(farbled("s_a").map(|script| script.source), farbled("s_b").map(|script| script.source));
+        for source in [FARBLE, FRAMED_WORKERS] {
             assert!(!source.lines().any(|line| line.trim_start().starts_with("//")) && !source.contains('\u{2014}'));
         }
     }
@@ -1028,7 +1056,7 @@ mod tests {
     fn lists_are_prepared_from_downloaded_files_with_stable_ids() {
         let dir = std::env::temp_dir().join(format!("ow-shields-{}", orbweave_sys::random_u64()));
         std::fs::create_dir_all(&dir).expect("dir");
-        std::fs::write(list_path(&dir, "easylist"), "||ads.test^\n##.ad\n||ads.test^$csp=script-src\n").expect("write");
+        std::fs::write(list_path(&dir, "easylist"), "||ads.test^\n##.ad\n||ads.test^$permissions=camera=()\n").expect("write");
         let lists = vec![
             FilterList { name: "easylist".into(), url: "https://a.test/l.txt".into(), enabled: true },
             FilterList { name: "missing".into(), url: "https://a.test/m.txt".into(), enabled: true },

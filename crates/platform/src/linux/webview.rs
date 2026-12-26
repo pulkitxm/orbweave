@@ -1,10 +1,10 @@
-use std::ffi::{CString, c_char, c_int};
+use std::ffi::{CStr, CString, c_char, c_int};
 use std::sync::Once;
 
 use super::capture;
 use super::env;
 use super::ffi::{
-    GValue, GdkRgba, Ptr, borrowed, cstring, disconnect_data, g_object_new_with_properties, g_object_ref, g_object_ref_sink,
+    FALSE, GValue, GdkRgba, Ptr, borrowed, cstring, disconnect_data, g_object_new_with_properties, g_object_ref, g_object_ref_sink,
     g_object_unref, g_value_init, g_value_set_object, g_value_unset, gbool, gtk_widget_set_parent, gtk_widget_unparent,
     webkit_network_session_get_cookie_manager, webkit_network_session_get_type, webkit_settings_get_type, webkit_settings_new,
     webkit_settings_set_enable_back_forward_navigation_gestures, webkit_settings_set_enable_developer_extras,
@@ -16,8 +16,9 @@ use super::ffi::{
     webkit_web_view_set_background_color, webkit_web_view_stop_loading,
 };
 use super::ffi_filters::{
-    g_get_language_names, webkit_cookie_manager_set_accept_policy, webkit_network_session_set_itp_enabled,
-    webkit_web_context_set_spell_checking_enabled, webkit_web_context_set_spell_checking_languages,
+    g_get_language_names, webkit_cookie_manager_set_accept_policy, webkit_feature_get_identifier, webkit_feature_list_get,
+    webkit_feature_list_get_length, webkit_network_session_set_itp_enabled, webkit_settings_get_all_features,
+    webkit_settings_set_feature_enabled, webkit_web_context_set_spell_checking_enabled, webkit_web_context_set_spell_checking_languages,
 };
 use super::filters;
 use super::fullscreen;
@@ -40,6 +41,7 @@ const INJECT_TOP_FRAME: c_int = 1;
 const AT_DOCUMENT_START: c_int = 0;
 const ACCEPT_ALWAYS: c_int = 0;
 const ACCEPT_NO_THIRD_PARTY: c_int = 2;
+const AD_CLICK_REPORTS: &CStr = c"PrivateClickMeasurement";
 const FALLBACK_LANGUAGE: &str = "en_US";
 
 pub(crate) struct WebViewEntry {
@@ -119,6 +121,7 @@ pub(crate) fn protect(session: Ptr) {
         webkit_cookie_manager_set_accept_policy(cookies, if block { ACCEPT_NO_THIRD_PARTY } else { ACCEPT_ALWAYS });
     }
     check_spelling(protections.spell_check);
+    page_process::protect_requests();
 }
 
 pub(crate) fn trim_document_referrer(webview: WebViewId, policy: &str) {
@@ -145,6 +148,20 @@ fn register_handlers(manager: Ptr, chrome: bool, data: Ptr) {
     }
 }
 
+fn stop_ad_click_reports(settings: Ptr) {
+    thread_local! {
+        static REPORTS: Option<Ptr> = unsafe {
+            let features = webkit_settings_get_all_features();
+            (0..webkit_feature_list_get_length(features))
+                .map(|index| webkit_feature_list_get(features, index))
+                .find(|feature| CStr::from_ptr(webkit_feature_get_identifier(*feature)) == AD_CLICK_REPORTS)
+        };
+    }
+    if let Some(reports) = REPORTS.with(|reports| *reports) {
+        unsafe { webkit_settings_set_feature_enabled(settings, reports, FALSE) };
+    }
+}
+
 fn settings(options: &WebViewOptions, chrome: bool) -> Ptr {
     let settings = unsafe { webkit_settings_new() };
     unsafe {
@@ -155,6 +172,7 @@ fn settings(options: &WebViewOptions, chrome: bool) -> Ptr {
             webkit_settings_set_user_agent(settings, agent.as_ptr());
         }
     }
+    stop_ad_click_reports(settings);
     settings
 }
 

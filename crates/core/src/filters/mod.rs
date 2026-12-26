@@ -25,6 +25,7 @@ pub struct PageRules {
     pub scripts: Vec<Value>,
     pub neutral: Vec<Value>,
     pub parameters: Vec<Value>,
+    pub policies: Vec<Value>,
     pub hiding_off: Vec<Value>,
     pub scripts_off: Vec<Value>,
 }
@@ -35,6 +36,7 @@ impl PageRules {
         self.scripts.extend(other.scripts);
         self.neutral.extend(other.neutral);
         self.parameters.extend(other.parameters);
+        self.policies.extend(other.policies);
         self.hiding_off = other.hiding_off;
         self.scripts_off = other.scripts_off;
     }
@@ -94,8 +96,9 @@ fn is_exception(line: &str) -> bool {
     line.starts_with("@@") || line.contains("#@")
 }
 
-fn read<'a>(lines: impl Iterator<Item = &'a str>, cancelled: &HashSet<String>) -> (Parsed, Exceptions) {
+fn read<'a>(lines: impl Iterator<Item = &'a str>, cancelled: &HashSet<String>, by_frame: bool) -> (Parsed, Exceptions) {
     let (mut parsed, mut exceptions) = (Parsed::default(), Exceptions::default());
+    parsed.rules.by_frame = by_frame;
     for line in lines {
         let fate = match cosmetic::parse(line) {
             Some(Ok(rule)) => {
@@ -205,6 +208,7 @@ fn page_rules(parsed: &mut Parsed, exceptions: &Exceptions, shared: &Rules) -> P
     let mut pages = PageRules {
         neutral: std::mem::take(&mut parsed.rules.neutral),
         parameters: std::mem::take(&mut parsed.rules.parameters),
+        policies: std::mem::take(&mut parsed.rules.policies),
         hiding_off: off_pages(&[&shared.allowed_pages, &shared.no_specific_hiding]),
         scripts_off: off_pages(&[&shared.allowed_pages]),
         ..PageRules::default()
@@ -269,14 +273,18 @@ pub struct Converter {
 
 impl Converter {
     pub fn new(texts: &[&str]) -> Self {
+        Self::matching(texts, cfg!(target_os = "linux"))
+    }
+
+    fn matching(texts: &[&str], by_frame: bool) -> Self {
         let cancelled = cancelled(texts);
         let lines = texts.iter().flat_map(|text| lines(text)).filter(|line| is_exception(line));
-        let (parsed, exceptions) = read(lines, &cancelled);
+        let (parsed, exceptions) = read(lines, &cancelled, by_frame);
         Self { cancelled, exceptions, shared: parsed.rules }
     }
 
     pub fn convert(&self, text: &str) -> Conversion {
-        let (mut parsed, _) = read(lines(text), &self.cancelled);
+        let (mut parsed, _) = read(lines(text), &self.cancelled, self.shared.by_frame);
         let pages = page_rules(&mut parsed, &self.exceptions, &self.shared);
         let cosmetic = cosmetic_lists(&parsed, &self.exceptions, &self.shared);
         Conversion { network: network_lists(parsed.rules, &self.shared), cosmetic, pages, report: parsed.report }

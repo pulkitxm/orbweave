@@ -88,5 +88,10 @@ api! {
     fn webkit_cookie_manager_set_accept_policy(manager: Ptr, policy: c_int);
     fn webkit_web_context_set_spell_checking_enabled(context: Ptr, enabled: c_int);
     fn webkit_web_context_set_spell_checking_languages(context: Ptr, languages: *const *const c_char);
+    fn webkit_settings_get_all_features() -> Ptr;
+    fn webkit_settings_set_feature_enabled(settings: Ptr, feature: Ptr, enabled: c_int);
+    fn webkit_feature_list_get(list: Ptr, index: usize) -> Ptr;
+    fn webkit_feature_list_get_length(list: Ptr) -> usize;
+    fn webkit_feature_get_identifier(feature: Ptr) -> *const c_char;
     fn g_get_language_names() -> *const *const c_char;
 }
