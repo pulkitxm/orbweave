@@ -1,10 +1,14 @@
-use super::CryptoError;
 use super::framed::{Cipher, SALT_LEN, TAG_LEN};
+use super::{CryptoError, RawCipher};
 use crate::dylib::Library;
 use std::ffi::{c_char, c_int, c_uint, c_ulong, c_void};
 use std::sync::OnceLock;
 
+const CIPHER_AES128: c_int = 7;
 const CIPHER_AES256: c_int = 9;
+const CIPHER_ARCFOUR: c_int = 301;
+const MODE_CBC: c_int = 3;
+const MODE_STREAM: c_int = 4;
 const MODE_GCM: c_int = 9;
 const KDF_PBKDF2: c_int = 34;
 const MD_SHA256: c_int = 8;
@@ -73,15 +77,20 @@ struct CipherHandle<'a> {
 }
 
 impl<'a> CipherHandle<'a> {
-    fn new(api: &'a Api, key: &[u8; 32], nonce: &[u8; 12], aad: &[u8]) -> Result<Self, CryptoError> {
+    fn open(api: &'a Api, algorithm: c_int, mode: c_int, key: &[u8], iv: &[u8]) -> Result<Self, CryptoError> {
         let mut handle = std::ptr::null_mut();
-        check(unsafe { (api.cipher_open)(&mut handle, CIPHER_AES256, MODE_GCM, 0) }, "gcry_cipher_open")?;
+        check(unsafe { (api.cipher_open)(&mut handle, algorithm, mode, 0) }, "gcry_cipher_open")?;
         let cipher = CipherHandle { api, handle };
-        unsafe {
-            check((api.cipher_setkey)(handle, key.as_ptr().cast(), key.len()), "gcry_cipher_setkey")?;
-            check((api.cipher_setiv)(handle, nonce.as_ptr().cast(), nonce.len()), "gcry_cipher_setiv")?;
-            check((api.cipher_authenticate)(handle, aad.as_ptr().cast(), aad.len()), "gcry_cipher_authenticate")?;
+        check(unsafe { (api.cipher_setkey)(handle, key.as_ptr().cast(), key.len()) }, "gcry_cipher_setkey")?;
+        if !iv.is_empty() {
+            check(unsafe { (api.cipher_setiv)(handle, iv.as_ptr().cast(), iv.len()) }, "gcry_cipher_setiv")?;
         }
+        Ok(cipher)
+    }
+
+    fn new(api: &'a Api, key: &[u8; 32], nonce: &[u8; 12], aad: &[u8]) -> Result<Self, CryptoError> {
+        let cipher = Self::open(api, CIPHER_AES256, MODE_GCM, key, nonce)?;
+        check(unsafe { (api.cipher_authenticate)(cipher.handle, aad.as_ptr().cast(), aad.len()) }, "gcry_cipher_authenticate")?;
         Ok(cipher)
     }
 }
@@ -90,6 +99,18 @@ impl Drop for CipherHandle<'_> {
     fn drop(&mut self) {
         unsafe { (self.api.cipher_close)(self.handle) };
     }
+}
+
+pub fn raw_cipher(cipher: RawCipher, key: &[u8], iv: &[u8], data: &mut [u8]) -> Result<(), CryptoError> {
+    let api = api()?;
+    let (algorithm, mode) = match cipher {
+        RawCipher::Rc4 => (CIPHER_ARCFOUR, MODE_STREAM),
+        _ if key.len() == 16 => (CIPHER_AES128, MODE_CBC),
+        _ => (CIPHER_AES256, MODE_CBC),
+    };
+    let handle = CipherHandle::open(api, algorithm, mode, key, iv)?;
+    let run = if cipher == RawCipher::AesCbcEncrypt { api.cipher_encrypt } else { api.cipher_decrypt };
+    check(unsafe { run(handle.handle, data.as_mut_ptr().cast(), data.len(), std::ptr::null(), 0) }, "the libgcrypt cipher")
 }
 
 pub struct AesGcm {
