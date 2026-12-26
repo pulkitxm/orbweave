@@ -11,7 +11,7 @@ use windows::core::Result as WinResult;
 
 use super::runtime;
 use super::strings::{hstring, read};
-use crate::files::downloads_dir;
+use crate::files::{downloads_dir, without_counter};
 use crate::formats::{file_name_of, url_file_name};
 use crate::slices::browse::{BrowseEvent, Destination, Landing, ask_where_to_save, route};
 use crate::types::{Event, WebViewId};
@@ -107,7 +107,12 @@ pub(crate) fn begin_to(
     let operation = unsafe { args.DownloadOperation()? };
     let url = read(|value| unsafe { operation.Uri(value) }).unwrap_or_default();
     let proposed = read(|value| unsafe { args.ResultFilePath(value) }).unwrap_or_default();
-    let suggested = file_name_of(&proposed).or_else(|| url_file_name(&url)).unwrap_or_else(|| "download".to_string());
+    let named = url_file_name(&url);
+    let taken = |name: &str| Path::new(&proposed).with_file_name(name).exists();
+    let suggested = file_name_of(&proposed)
+        .map(|name| if named.as_ref() == Some(&name) { name } else { without_counter(&name, taken) })
+        .or(named)
+        .unwrap_or_else(|| "download".to_string());
     let chosen = DIRECTORIES.with_borrow(|dirs| dirs.get(&webview).cloned());
     let dir = chosen
         .or_else(|| Path::new(&proposed).parent().filter(|dir| dir.is_absolute()).map(Path::to_path_buf))
