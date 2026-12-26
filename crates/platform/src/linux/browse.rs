@@ -125,6 +125,14 @@ unsafe extern "C" fn on_save_path_chosen(dialog: Ptr, result: Ptr, data: Ptr) {
     runtime::schedule(move |app| reply(app, chosen));
 }
 
+fn open_in(dialog: Ptr, folder: &Path) {
+    unsafe {
+        let folder = g_file_new_for_path(cstring(&folder.to_string_lossy()).as_ptr());
+        gtk_file_dialog_set_initial_folder(dialog, folder);
+        g_object_unref(folder);
+    }
+}
+
 impl super::App {
     fn dialog_parent(&self, window: Option<WindowId>) -> Ptr {
         window.and_then(|window| self.windows.get(&window)).map_or(std::ptr::null_mut(), |parts| parts.window)
@@ -202,9 +210,7 @@ impl super::App {
         unsafe {
             let dialog = gtk_file_dialog_new();
             if let Some(dir) = suggested.parent() {
-                let folder = g_file_new_for_path(cstring(&dir.to_string_lossy()).as_ptr());
-                gtk_file_dialog_set_initial_folder(dialog, folder);
-                g_object_unref(folder);
+                open_in(dialog, dir);
             }
             if let Some(name) = suggested.file_name() {
                 gtk_file_dialog_set_initial_name(dialog, cstring(&name.to_string_lossy()).as_ptr());
@@ -232,6 +238,9 @@ impl super::App {
         let null = std::ptr::null_mut();
         unsafe {
             let dialog = gtk_file_dialog_new();
+            if let Some(home) = std::env::home_dir() {
+                open_in(dialog, &home);
+            }
             if multiple {
                 gtk_file_dialog_open_multiple(dialog, parent, null, Some(on_files_chosen), data);
             } else {
