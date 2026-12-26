@@ -46,7 +46,7 @@ impl Headers {
     }
 
     pub fn has_token(&self, name: &str, token: &str) -> bool {
-        self.get_all(name).flat_map(|v| v.split(',')).any(|t| t.trim().eq_ignore_ascii_case(token))
+        self.get_all(name).flat_map(|v| v.split(',')).any(|t| t.trim_matches([' ', '\t']).eq_ignore_ascii_case(token))
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {

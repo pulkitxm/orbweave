@@ -539,6 +539,14 @@ mod tests {
     }
 
     #[test]
+    fn a_first_line_without_an_end_is_cut_off() {
+        let mut endless = BufReader::new(io::repeat(b'a').take(MAX_LINE_BYTES as u64 + 1024 * 1024));
+        assert_eq!(read_first_line(&mut endless).unwrap().len(), MAX_LINE_BYTES + 1);
+        let mut normal = BufReader::new(&b"one\ntwo\n"[..]);
+        assert_eq!(read_first_line(&mut normal).unwrap(), b"one\n");
+    }
+
+    #[test]
     fn sessions_turn_into_callers() {
         let human = Session::from_hello(&json!({ "client": "cli", "human": true }), 1);
         assert_eq!(human.caller(), Caller::Human(Surface::Terminal));

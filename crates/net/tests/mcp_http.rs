@@ -335,3 +335,16 @@ fn vendor_methods_work_over_http() {
         post(http.local_addr(), &ClientRequest::post("/mcp").bearer(TOKEN).json(&rpc(1, "orbweave/hello", json!({ "client": "x" }))));
     assert_eq!(body["result"]["client"], "x");
 }
+
+#[test]
+fn repeated_modern_headers_are_a_mismatch() {
+    let (http, _, _) = start(false);
+    let addr = http.local_addr();
+    let body = rpc(1, "tools/call", modern(json!({ "name": "echo", "arguments": {} })));
+    assert_eq!(post(addr, &modern_request(&body)).0.status, 200);
+    for (name, value) in [("MCP-Protocol-Version", "2025-11-25"), ("Mcp-Method", "tools/list"), ("Mcp-Name", "slow")] {
+        let (response, error) = post(addr, &modern_request(&body).header(name, value));
+        assert_eq!((response.status, &error["error"]["code"]), (400, &json!(-32020)), "{name}");
+        assert_eq!(error["id"], 1);
+    }
+}

@@ -210,6 +210,7 @@ impl Drop for DisconnectWatch {
 
 const WATCH_POLL: Duration = Duration::from_secs(1);
 const ROOM_WAIT: Duration = Duration::from_millis(250);
+const ROOM_POLL: Duration = Duration::from_micros(50);
 const DRAIN_TIME: Duration = Duration::from_millis(500);
 
 struct Shared {
@@ -338,7 +339,7 @@ fn run_or_make_room(pool: &ElasticPool, shared: &Shared, job: Job) -> bool {
             Ok(()) => return true,
             Err(back) => job = back,
         }
-        thread::sleep(Duration::from_millis(1));
+        thread::sleep(ROOM_POLL);
     }
     false
 }

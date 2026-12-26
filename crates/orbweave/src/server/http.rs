@@ -303,7 +303,7 @@ impl Api {
             let _ = sender.send_text(&value.to_string());
         };
         let id = request.id.to_value();
-        let params = request.params;
+        let params = if request.params.is_null() { json!({}) } else { request.params };
         match request.method.as_str() {
             WS_INVOKE => {
                 let registry = &self.shared.catalogue.registry;
@@ -594,5 +594,51 @@ mod tests {
         assert_eq!(remote_token(&run_dir, Some(&format!("token-file:{}", file.display()))).unwrap(), "secret-value");
         assert!(remote_token(&run_dir, Some("token-env:ORBWEAVE_TEST_NO_SUCH_VAR")).is_err());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn empty_and_shared_remote_tokens_are_not_used() {
+        let dir = std::env::temp_dir().join(format!("ow-remote-weak-{}", orbweave_sys::random_u64()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let run_dir = RunDir::new(&dir);
+        let file = dir.join("empty");
+        std::fs::write(&file, " \n").unwrap();
+        assert!(remote_token(&run_dir, Some(&format!("token-file:{}", file.display()))).is_err());
+        std::fs::write(dir.join(REMOTE_TOKEN_FILE), "short").unwrap();
+        assert!(remote_token(&run_dir, None).unwrap().len() >= 32);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = || std::fs::metadata(dir.join(REMOTE_TOKEN_FILE)).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(), 0o600);
+            let private = remote_token(&run_dir, None).unwrap();
+            std::fs::set_permissions(dir.join(REMOTE_TOKEN_FILE), std::fs::Permissions::from_mode(0o644)).unwrap();
+            assert_ne!(remote_token(&run_dir, None).unwrap(), private);
+            assert_eq!(mode(), 0o600);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn websocket_messages_follow_json_rpc() {
+        let request = parse_ws(r#"{"jsonrpc":"2.0","id":1,"method":"m"}"#).unwrap().unwrap();
+        assert_eq!(request.method, "m");
+        assert_eq!(parse_ws(r#"{"jsonrpc":"2.0","method":"m"}"#), Ok(None));
+        let code = |text: &str| parse_ws(text).unwrap_err()["error"]["code"].clone();
+        assert_eq!(code("{"), -32700);
+        assert_eq!(code("[]"), -32600);
+        assert_eq!(code(r#"{"jsonrpc":"2.0","id":null,"method":"m"}"#), -32600);
+        assert_eq!(code(r#"{"jsonrpc":"2.0","id":{},"method":"m"}"#), -32600);
+        assert_eq!(code(r#"{"id":1,"method":"m"}"#), -32600);
+    }
+
+    #[test]
+    fn requests_in_flight_are_counted() {
+        let running = Arc::new(AtomicUsize::new(0));
+        let turns: Vec<Turn> = (0..MAX_WS_IN_FLIGHT).map(|_| Turn::take(&running).unwrap()).collect();
+        assert!(Turn::take(&running).is_none());
+        drop(turns);
+        assert!(Turn::take(&running).is_some());
+        assert_eq!(running.load(Ordering::SeqCst), 0);
     }
 }

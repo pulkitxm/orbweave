@@ -166,7 +166,7 @@ pub(crate) fn message_framing(headers: &Headers) -> Result<BodyFraming, HttpErro
         if !lengths.is_empty() {
             return Err(HttpError::Status(400, "both content-length and transfer-encoding"));
         }
-        if headers.count("transfer-encoding") > 1 || !te.trim().eq_ignore_ascii_case("chunked") {
+        if headers.count("transfer-encoding") > 1 || !te.eq_ignore_ascii_case("chunked") {
             return Err(HttpError::Status(501, "unsupported transfer-encoding"));
         }
         return Ok(BodyFraming::Chunked);
