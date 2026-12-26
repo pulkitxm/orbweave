@@ -424,3 +424,20 @@ fn typing_captures_only_the_part_that_changes_and_then_checks_the_rest() {
     terminal.wait_after(start, "\x1b[3;51H\x1bP0;1;0q\"1;1;10;20#0;2;0;94;0");
     terminal.quit();
 }
+
+#[test]
+fn tmux_draws_sixel_only_when_its_own_terminal_does() {
+    use std::os::unix::fs::PermissionsExt;
+    for (features, shown) in [("256,RGB,sixel", "\x1bP0;1;0q"), ("256,RGB", "plain caf\u{e9} text")] {
+        let data = TempDir::new("pty-tmux");
+        let _browser = StandIn::start(data.path());
+        let tmux = data.path().join("tmux");
+        std::fs::write(&tmux, format!("#!/bin/sh\necho {features}\n")).unwrap();
+        std::fs::set_permissions(&tmux, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = format!("{}:/usr/bin:/bin", data.path().display());
+        let env = [("TMUX", "/tmp/tmux-0/default,1,0"), ("PATH", path.as_str())];
+        let mut terminal = Terminal::start(data.path(), &[], &env, Some(SIXEL));
+        terminal.wait_for(shown);
+        terminal.quit();
+    }
+}

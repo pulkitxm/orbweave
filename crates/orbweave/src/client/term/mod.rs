@@ -44,6 +44,14 @@ pub fn multiplexed(env: &dyn Fn(&str) -> Option<String>) -> bool {
     env("TMUX").is_some() || env("STY").is_some() || term.starts_with("tmux") || term.starts_with("screen")
 }
 
+fn tmux_passes_sixel() -> bool {
+    if std::env::var_os("TMUX").is_none() {
+        return true;
+    }
+    let asked = std::process::Command::new("tmux").args(["display-message", "-p", "#{client_termfeatures}"]).output();
+    asked.map_or(true, |reply| !reply.status.success() || String::from_utf8_lossy(&reply.stdout).contains("sixel"))
+}
+
 pub fn wheel_step(viewport: (f64, f64), rows: u16) -> f64 {
     let row = viewport.1 / f64::from(rows.max(1));
     (WHEEL_STEP / row).round().max(1.0) * row
@@ -403,7 +411,7 @@ fn show(
     } else {
         probe::Replies::default()
     };
-    let mode = choose(forced, detected, replies.sixel);
+    let mode = choose(forced, detected, replies.sixel && tmux_passes_sixel());
     let cell = replies.cell_in(size);
     let size = measured(size, cell);
     let _screen = Screen::enter(&raw).map_err(|error| error.to_string())?;
