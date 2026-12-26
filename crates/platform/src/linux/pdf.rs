@@ -6,9 +6,9 @@ use std::sync::OnceLock;
 use orbweave_sys::dylib::Library;
 
 use super::ffi::{GError, Ptr};
+use crate::pdf_text;
 
 const LIBRARIES: [&CStr; 1] = [c"libpoppler-glib.so.8"];
-const INSTALL_HINT: &str = "install libpoppler-glib8t64 (libpoppler-glib8 on older Debian and Ubuntu, poppler-glib on Fedora and Arch)";
 
 struct Poppler {
     _library: Library,
@@ -103,12 +103,15 @@ fn poppler() -> Option<&'static Poppler> {
     POPPLER.get()
 }
 
-pub(crate) fn text(path: &Path) -> Option<String> {
-    poppler()?.read(path)
+fn text_with(poppler: Option<&Poppler>, path: &Path) -> Option<String> {
+    match poppler {
+        Some(poppler) => poppler.read(path),
+        None => pdf_text::text(path),
+    }
 }
 
-pub fn pdf_text_hint() -> Option<&'static str> {
-    poppler().is_none().then_some(INSTALL_HINT)
+pub(crate) fn text(path: &Path) -> Option<String> {
+    text_with(poppler(), path)
 }
 
 #[cfg(test)]
@@ -127,15 +130,22 @@ mod tests {
     }
 
     #[test]
-    fn the_hint_names_the_package_only_while_the_library_is_missing() {
-        assert!(INSTALL_HINT.contains("libpoppler-glib8t64"));
-        assert_eq!(pdf_text_hint().is_none(), Library::open(&LIBRARIES).is_ok());
+    fn unreadable_paths_have_no_text() {
+        for poppler in [None, poppler()] {
+            for path in ["/nonexistent/report.pdf", "relative.pdf", "/nul\0byte.pdf", "/"] {
+                assert_eq!(text_with(poppler, Path::new(path)), None, "{path}");
+            }
+        }
     }
 
     #[test]
-    fn unreadable_paths_have_no_text() {
-        assert_eq!(text(Path::new("/nonexistent/report.pdf")), None);
-        assert_eq!(text(Path::new("relative.pdf")), None);
-        assert_eq!(text(Path::new("/nul\0byte.pdf")), None);
+    fn files_are_read_without_the_library() {
+        let path = std::env::temp_dir().join(format!("orbweave-pdf-{}.pdf", std::process::id()));
+        std::fs::write(&path, pdf_text::sample_file("Quarterly report")).expect("a PDF fixture");
+        let read = [None, poppler()].map(|poppler| text_with(poppler, &path));
+        let _ = std::fs::remove_file(&path);
+        for text in read {
+            assert_eq!(text.as_deref().map(str::trim), Some("Quarterly report"));
+        }
     }
 }

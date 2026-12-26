@@ -18,6 +18,7 @@ use super::page_image;
 use super::page_process;
 use super::scripting;
 use super::strings::{error_text, hstring};
+use crate::https_upgrade::upgrades;
 use crate::launch::has_scheme;
 use crate::page_rules::{archive_bytes, header_block, page_inches};
 use crate::slices::page::{AuthAnswer, ImageFormat, PageUsage, PrintOptions, Rgba};
@@ -135,6 +136,7 @@ impl super::App {
                 if let Some(entry) = self.webviews.get_mut(&id) {
                     entry.restoring.clear();
                 }
+                upgrades(|upgrades| upgrades.open_untouched(id));
                 navigate_with_headers(&live.webview, url, &block).is_ok()
             }
             Access::Pending => {

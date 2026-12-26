@@ -21,7 +21,7 @@ description: Where orbweave is today: what works in the current release on each 
 <tr><td>Tab sleeping and auto-archive</td><td>Works</td></tr>
 <tr><td>Reader view for articles</td><td>Works</td></tr>
 <tr><td>Reading list, per Space</td><td>Works</td></tr>
-<tr><td>Shields: EasyList and EasyPrivacy blocking, hidden ad placeholders, per-site control, link cleaning, Global Privacy Control, fingerprinting protection</td><td>macOS, Linux and Windows</td></tr>
+<tr><td>Shields: EasyList and EasyPrivacy blocking, hidden ad placeholders, per-site control, link cleaning, warnings about dangerous sites, Global Privacy Control, fingerprinting protection</td><td>macOS, Linux and Windows</td></tr>
 <tr><td>Cookie notice blocking, autoplay control, forgetting a site when it is closed, Copy Clean Link</td><td>macOS, Linux and Windows</td></tr>
 <tr><td><a href="/docs/privacy/#webrtc">WebRTC address protection</a>, by a script a page can undo</td><td>macOS and Windows. Pages on Linux have no WebRTC</td></tr>
 <tr><td>Right-click menu drawn by orbweave from registry commands</td><td>macOS, Windows and Linux; the system menu is one setting away</td></tr>
@@ -41,9 +41,9 @@ description: Where orbweave is today: what works in the current release on each 
 
 <h2>Known gaps</h2>
 <ul>
-<li><strong>Text from PDF files:</strong> not available on Windows. On Linux it needs the poppler library, and the error names the package to install.</li>
-<li><strong>Linux:</strong> <code>emulate</code> sets the user agent and turns page scripts off, but reports the color scheme, print media and device pixel ratio as unsupported, because WebKitGTK has no setting for them on a single tab. HTTPS upgrades are missing. Page archives are MHTML, and the console command opens the inspector without switching to its Console tab.</li>
-<li><strong>Windows:</strong> warnings about dangerous sites, HTTPS upgrades and the spell checking switch are missing. The inspector opens without switching to its Console tab, and the print dialog has not been tried by hand.</li>
+<li><strong>Text from PDF files:</strong> locked files cannot be read on Windows, or on Linux without the poppler library. Text in filled form fields and notes is not read by the built-in reader.</li>
+<li><strong>Linux:</strong> <code>emulate</code> sets the user agent and turns page scripts off, but reports the color scheme, print media and device pixel ratio as unsupported, because WebKitGTK has no setting for them on a single tab. Page archives are MHTML, and the console command opens the inspector without switching to its Console tab.</li>
+<li><strong>Windows:</strong> the spell checking switch is missing. The inspector opens without switching to its Console tab, and the print dialog has not been tried by hand.</li>
 <li><strong>Site data on Windows:</strong> WebView2 cannot list every site with data. The list comes from cookies, databases and open pages, so a site that only kept local storage is missing from it. Clearing a whole Space still removes everything. Clearing one site covers the site itself on its standard ports, the subdomains in that list and every other port orbweave has opened, and clearing one site's cache empties the HTTP cache of the whole Space.</li>
 <li><strong>Camera and location prompts</strong> need the bundled app; the bare binary denies them.</li>
 <li><strong>Benchmarks:</strong> the harness exists, but no measured results are published yet. Numbers on the <a href="/benchmarks/">benchmarks</a> page are targets.</li>

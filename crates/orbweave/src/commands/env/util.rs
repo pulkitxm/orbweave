@@ -101,6 +101,9 @@ pub fn live_webview(browser: &Browser, tab: &str) -> Result<WebViewId, CommandEr
 
 pub fn target(ctx: &Ctx<'_>, args: &Value, permission: Permission) -> Result<(String, WebViewId), CommandError> {
     let tab = resolve_tab(ctx.browser, ctx.caller, args, permission)?;
+    if let Some(refusal) = super::dangerous::agent_refusal(ctx.browser, ctx.caller, &tab) {
+        return Err(refusal);
+    }
     let webview = live_webview(ctx.browser, &tab)?;
     Ok((tab, webview))
 }

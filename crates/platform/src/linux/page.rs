@@ -32,6 +32,7 @@ use super::page_process;
 use super::registry::{id_from, is_hosted};
 use super::runtime;
 use super::webview;
+use crate::https_upgrade::upgrades;
 use crate::launch::has_scheme;
 use crate::slices::PageEvent;
 use crate::slices::page::{AuthAnswer, AuthChallenge, ImageFormat, PageUsage, PrintOptions, Rgba};
@@ -373,7 +374,12 @@ impl super::App {
         let Some(view) = self.view(id).filter(|_| has_scheme(url)) else {
             return false;
         };
-        let address = cstring(&webview::cleaned(url));
+        let clean = webview::cleaned(url);
+        if webview::warned(id, url) || webview::warned(id, &clean) {
+            return true;
+        }
+        let address = cstring(&clean);
+        upgrades(|upgrades| upgrades.open_untouched(id));
         unsafe {
             let request = webkit_uri_request_new(address.as_ptr());
             let fields = webkit_uri_request_get_http_headers(request);

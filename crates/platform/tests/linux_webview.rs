@@ -20,7 +20,7 @@ mod scenario {
     use super::gtk;
     use orbweave_platform::slices::PageEvent;
     use orbweave_platform::slices::data::SiteData;
-    use orbweave_platform::slices::env::{CookieKey, NativeEmulation};
+    use orbweave_platform::slices::env::{CookieKey, DocumentResponse, EnvEvent, NativeEmulation};
     use orbweave_platform::slices::page::{AuthAnswer, AuthChallenge, ImageFormat, PrintOptions, Rgba};
     use orbweave_platform::{
         App, Content, Cookie, DialogKind, Event, HostId, Key, Menu, MenuEntry, MenuItem, Modifiers, Parent, Rect, StandardItem, Store,
@@ -69,6 +69,7 @@ if (location.search === "?seed") {
 }
 </script></body></html>"#;
     const BALLAST_SEEN: u64 = 80 * 1024 * 1024;
+    const FRAMED_PAGE: &str = "<!doctype html><title>Framed</title><iframe src=\"/site\"></iframe>";
     const TEST_AGENT: &str = "orbweave-test-agent/1.0";
 
     const STAFF_TOKEN: &str = "YWRhOmNvcnJlY3Q=";
@@ -86,6 +87,7 @@ if (location.search === "?seed") {
         downloads_started: Vec<(u32, String)>,
         downloads_finished: Vec<(u32, Option<PathBuf>, Option<String>)>,
         loads: HashMap<WebViewId, usize>,
+        responses: Vec<(WebViewId, DocumentResponse)>,
         chrome_messages: Vec<String>,
         agent_messages: Vec<String>,
         dialogs: Vec<(DialogKind, String)>,
@@ -303,6 +305,7 @@ if (location.search === "?seed") {
                 with_state(|state| state.challenges.push(challenge));
                 app.answer_http_auth(id, answer);
             }
+            Event::Env(EnvEvent::DocumentResponse { webview, response }) => with_state(|state| state.responses.push((webview, response))),
             Event::MenuCommand(id) => with_state(|state| state.menu_commands.push(id)),
             Event::DownloadStarted { id, suggested_name, .. } => with_state(|state| state.downloads_started.push((id, suggested_name))),
             Event::DownloadFinished { id, path, error } => with_state(|state| state.downloads_finished.push((id, path, error))),
@@ -1078,6 +1081,7 @@ if (location.search === "?seed") {
         queue_data_steps();
         queue_emulation_steps();
         queue_usage_steps();
+        queue_response_steps();
         queue_download_steps();
         step("notifications reach the desktop service without markup", |app| {
             if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none() {
@@ -1326,6 +1330,48 @@ if (location.search === "?seed") {
         });
     }
 
+    fn take_responses(webview: WebViewId) -> Vec<DocumentResponse> {
+        with_state(|state| std::mem::take(&mut state.responses))
+            .into_iter()
+            .filter(|(id, _)| *id == webview)
+            .map(|(_, response)| response)
+            .collect()
+    }
+
+    fn header_values<'a>(response: &'a DocumentResponse, wanted: &str) -> Vec<&'a str> {
+        response.headers.iter().filter(|(name, _)| name.eq_ignore_ascii_case(wanted)).map(|(_, value)| value.as_str()).collect()
+    }
+
+    fn queue_response_steps() {
+        step("a redirect to a page with a frame loads", |app| {
+            take_responses(extra());
+            visit(app, "/moved");
+        });
+        step("only the final document is reported", |app| {
+            let responses = take_responses(extra());
+            check(responses.len() == 1, &format!("document responses {responses:?}"));
+            let response = &responses[0];
+            check(response.url == site_url("/framed"), "the address after the redirect");
+            check(response.status == 404 && response.mime == "text/html", "status and type");
+            check(response.length == Some(FRAMED_PAGE.len() as i64), "length");
+            check(header_values(response, "x-check").join(", ") == "one, two", "every header value");
+            next(app);
+        });
+        step("a page without HTTP loads", |app| {
+            let before = loads(extra());
+            app.load_url(extra(), &data_url(PAGE_B));
+            wait_until(app, "the data page", move |_| loads(extra()) > before);
+        });
+        step("a page without HTTP has no headers", |app| {
+            let responses = take_responses(extra());
+            check(
+                responses.len() == 1 && responses[0].mime == "text/html" && responses[0].headers.is_empty(),
+                &format!("data page {responses:?}"),
+            );
+            next(app);
+        });
+    }
+
     fn download_dir() -> PathBuf {
         std::env::temp_dir().join(format!("orbweave-download-folder-{}", std::process::id()))
     }
@@ -1389,6 +1435,11 @@ if (location.search === "?seed") {
             check(path.as_ref().is_some_and(|path| path.starts_with(download_dir())), &format!("download path {path:?}"));
             let body = path.and_then(|path| std::fs::read_to_string(path).ok());
             check(body.as_deref() == Some(ATTACHMENT_BODY), &format!("download body {body:?}"));
+            let responses = take_responses(extra());
+            check(
+                responses.len() == 1 && responses[0].url == site_url("/report.txt") && responses[0].status == 200,
+                &format!("a response that downloads is reported {responses:?}"),
+            );
             next(app);
         });
         step("a slow download starts", |app| {
@@ -1459,6 +1510,10 @@ if (location.search === "?seed") {
         let page = "Content-Type: text/html";
         let (status, headers, body) = match path {
             "/echo" => ("200 OK", page, format!("<title>Echo</title><pre>{}</pre>", request.to_ascii_lowercase())),
+            "/moved" => ("302 Found", "Location: /framed", String::new()),
+            "/framed" => {
+                ("404 Not Found", "Content-Type: text/html; charset=utf-8\r\nX-Check: one\r\nX-Check: two", FRAMED_PAGE.to_string())
+            }
             "/staff" if request.contains(&format!("Basic {STAFF_TOKEN}")) => ("200 OK", page, "<title>Staff</title>".to_string()),
             "/staff" => (
                 "401 Unauthorized",

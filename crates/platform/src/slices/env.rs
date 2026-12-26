@@ -1,18 +1,20 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::types::{Rect, WebViewId};
 
-#[cfg(target_os = "linux")]
-pub use crate::linux::pdf_text_hint;
-
-#[cfg(not(target_os = "linux"))]
-pub fn pdf_text_hint() -> Option<&'static str> {
-    None
+pub fn pdf_text(path: &Path) -> Option<String> {
+    #[cfg(target_os = "macos")]
+    return crate::macos::pdf_text(path);
+    #[cfg(target_os = "linux")]
+    return crate::linux::pdf_text(path);
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    return crate::pdf_text::text(path);
 }
 
 #[derive(Debug)]
 pub enum EnvEvent {
     DocumentResponse { webview: WebViewId, response: DocumentResponse },
+    DangerousSite { webview: WebViewId, url: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

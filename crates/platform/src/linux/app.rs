@@ -100,6 +100,7 @@ impl App {
                 Store::Ephemeral(_) => unsafe { webkit_network_session_new_ephemeral() },
             };
             download::connect_session(session);
+            super::test_network::apply(session);
             session
         })
     }

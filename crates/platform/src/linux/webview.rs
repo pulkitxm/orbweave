@@ -2,6 +2,7 @@ use std::ffi::{CString, c_char, c_int};
 use std::sync::Once;
 
 use super::capture;
+use super::env;
 use super::ffi::{
     GValue, GdkRgba, Ptr, borrowed, cstring, disconnect_data, g_object_new_with_properties, g_object_ref, g_object_ref_sink,
     g_object_unref, g_value_init, g_value_set_object, g_value_unset, gbool, gtk_widget_set_parent, gtk_widget_unparent,
@@ -12,7 +13,7 @@ use super::ffi::{
     webkit_user_content_manager_register_script_message_handler_with_reply, webkit_user_content_manager_remove_all_scripts,
     webkit_user_content_manager_unregister_script_message_handler, webkit_user_script_new, webkit_user_script_new_for_world,
     webkit_user_script_unref, webkit_web_context_get_default, webkit_web_view_get_find_controller, webkit_web_view_get_type,
-    webkit_web_view_load_uri, webkit_web_view_set_background_color, webkit_web_view_stop_loading,
+    webkit_web_view_set_background_color, webkit_web_view_stop_loading,
 };
 use super::ffi_filters::{
     g_get_language_names, webkit_cookie_manager_set_accept_policy, webkit_network_session_set_itp_enabled,
@@ -27,7 +28,9 @@ use super::page;
 use super::page_process;
 use super::registry;
 use super::ui;
+use super::upgrade;
 use crate::chrome_url::chrome_url;
+use crate::dangerous_sites;
 use crate::launch::has_scheme;
 use crate::script::{AGENT_HANDLER, AGENT_WORLD, CHROME_HANDLER};
 use crate::types::{Content, Parent, UserScript, WebViewId, WebViewOptions, World};
@@ -79,6 +82,7 @@ pub(crate) fn add_user_scripts(manager: Ptr, scripts: &[UserScript]) {
 
 pub(crate) fn replace_scripts(manager: Ptr, scripts: &[UserScript]) {
     unsafe { webkit_user_content_manager_remove_all_scripts(manager) };
+    add_user_scripts(manager, &[upgrade::script()]);
     add_user_scripts(manager, scripts);
 }
 
@@ -187,6 +191,9 @@ pub(crate) fn build(build: Build<'_>) -> (WebViewEntry, bool) {
     let chrome = matches!(options.content, Content::Chrome { .. });
     let data = registry::data(build.id);
     let manager = unsafe { webkit_user_content_manager_new() };
+    if !chrome {
+        add_user_scripts(manager, &[upgrade::script()]);
+    }
     add_user_scripts(manager, &options.user_scripts);
     register_handlers(manager, chrome, data);
     filters::attach(build.id, manager, build.session);
@@ -199,6 +206,8 @@ pub(crate) fn build(build: Build<'_>) -> (WebViewEntry, bool) {
         unsafe { webkit_web_view_set_background_color(view, &clear) };
     }
     registry::register(view, build.id, chrome, matches!(options.parent, Parent::Host(_)));
+    dangerous_sites::opened(build.id, options.store);
+    env::connect_view(view, data);
     navigation::connect_view(view, data);
     ui::connect_view(view, data);
     page::connect_view(view, data);
@@ -225,12 +234,22 @@ pub(crate) fn cleaned(address: &str) -> String {
     clean.unwrap_or_else(|| address.to_owned())
 }
 
+pub(crate) fn warned(webview: WebViewId, address: &str) -> bool {
+    let blocked = dangerous_sites::opens_dangerous_site(webview, address);
+    if blocked {
+        upgrade::warn(webview, address);
+    }
+    blocked
+}
+
 pub(crate) fn load_address(view: Ptr, address: &str) -> bool {
     if !has_scheme(address) {
         return false;
     }
-    let address = cstring(&cleaned(address));
-    unsafe { webkit_web_view_load_uri(view, address.as_ptr()) };
+    let clean = cleaned(address);
+    if !registry::id_for(view).is_some_and(|webview| warned(webview, address) || warned(webview, &clean)) {
+        upgrade::open(view, &clean);
+    }
     true
 }
 

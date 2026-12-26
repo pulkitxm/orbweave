@@ -1,4 +1,4 @@
-use std::ffi::{CStr, c_char, c_int};
+use std::ffi::{CStr, c_char, c_int, c_uint};
 use std::sync::OnceLock;
 
 use super::ffi::{AsyncReady, GError, Ptr};
@@ -71,6 +71,16 @@ api! {
     fn webkit_user_content_manager_remove_all_filters(manager: Ptr);
     fn webkit_user_content_manager_remove_script(manager: Ptr, script: Ptr);
     fn webkit_response_policy_decision_is_main_frame_main_resource(decision: Ptr) -> c_int;
+    fn webkit_navigation_action_is_redirect(action: Ptr) -> c_int;
+    fn webkit_uri_response_get_status_code(response: Ptr) -> c_uint;
+    fn webkit_uri_request_get_http_method(request: Ptr) -> *const c_char;
+    fn webkit_web_view_is_loading(view: Ptr) -> c_int;
+    fn webkit_web_view_evaluate_javascript_finish(view: Ptr, result: Ptr, error: *mut *mut GError) -> Ptr;
+    fn webkit_network_proxy_settings_new(proxy: *const c_char, direct: *const *const c_char) -> Ptr;
+    fn webkit_network_proxy_settings_free(settings: Ptr);
+    fn webkit_network_session_set_proxy_settings(session: Ptr, mode: c_int, settings: Ptr);
+    fn webkit_network_session_allow_tls_certificate_for_host(session: Ptr, certificate: Ptr, host: *const c_char);
+    fn g_tls_certificate_new_from_file(path: *const c_char, error: *mut *mut GError) -> Ptr;
     fn webkit_autoplay_policy_get_type() -> usize;
     fn webkit_website_policies_get_type() -> usize;
     fn webkit_policy_decision_use_with_policies(decision: Ptr, policies: Ptr);

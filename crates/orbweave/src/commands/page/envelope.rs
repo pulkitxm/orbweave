@@ -9,6 +9,7 @@ use super::common::{Live, SETTLE_CAP, elapsed_ms, short_url, text};
 use super::engine;
 use crate::browser::Browser;
 use crate::command::Responder;
+use crate::commands::env::dangerous::refusal;
 use crate::error::{ErrorCode, Failure};
 
 const FIRST_LOOK: Duration = Duration::from_millis(120);
@@ -219,6 +220,9 @@ pub fn finish(browser: &mut Browser, app: &mut App, action: Action, outcome: Res
         how,
         marks,
         Box::new(move |browser, app, settle_ms| {
+            if let Some(refusal) = refusal(browser, &tab) {
+                return responder.fail(refusal);
+            }
             let marks = action.marks.clone();
             let mut envelope = json!({
                 "ok": true,

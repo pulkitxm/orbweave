@@ -48,7 +48,7 @@ This list compares orbweave with the features people use in Chrome. Every gap is
 | Zoom, remembered per site | Built | `zoom.in`, `zoom.out`, `zoom.reset` |
 | Print, save page, view source | Built | `tab.print`, `tab.save`, `tab.view.source`. The print dialog is on macOS, Linux and Windows |
 | Copy link, copy as Markdown | Built | `tab.copy.url`, `tab.copy.markdown` |
-| PDF viewer | Engine | WebKit shows PDFs in the tab. Agents read the text of a PDF file with `file_read` on macOS, and on Linux when poppler is installed |
+| PDF viewer | Engine | WebKit shows PDFs in the tab. Agents read the text of a PDF file with `file_read` on every system |
 | Picture in picture | Engine, unverified | WebKit video picture in picture |
 | Spell check | Built | `general.spell_check`, on by default. Linux uses the dictionary of your locale and is tested; macOS uses the system spell checker. Windows planned |
 | Translate | Planned | On-device translation through the OS translation framework |
@@ -69,17 +69,17 @@ This list compares orbweave with the features people use in Chrome. Every gap is
 |---|---|---|
 | Clear browsing data | Built | `data.clear`, `site.data.clear`, `privacy.clear_history_on_exit`. WebView2 cannot list every site, so on Windows a site known only by its local storage is not listed, and clearing one site's cache empties the whole Space's HTTP cache |
 | Site settings and permissions | Built | `site.permissions`, `site.permissions.reset`, `permission.respond` |
-| HTTPS upgrades | Built | `privacy.https_upgrade`, on macOS. Linux and Windows planned |
+| HTTPS upgrades | Built | `privacy.https_upgrade`. macOS upgrades the sites WebKit knows. Linux and Windows try https first and fall back to http |
 | Ad and tracker blocking | Built | Shields with EasyList and EasyPrivacy, per-site control (`shields.*`), which Chrome does not offer. There is no count of blocked requests per tab: neither WKWebView nor WebKitGTK reports what a content rule list blocked through public API, and orbweave does not estimate it. On Windows orbweave matches the rules itself, and cross-site frames keep their placeholders |
-| Link tracking removal, Global Privacy Control, fingerprinting protection | Built | `privacy.clean_links`, `privacy.global_privacy_control`, `privacy.fingerprint_protection`. On Windows requests also carry the `Sec-GPC` header. On Linux and Windows, link cleaning covers opened addresses and clicked links, not redirects or addresses set by a page's script |
-| Bounce tracking | Built | Part of `privacy.clean_links`: an address of a known tracking redirector that carries its destination opens the destination directly. A short in-house list, http and https destinations only, with the same Linux and Windows limits as link cleaning |
+| Link tracking removal, Global Privacy Control, fingerprinting protection | Built | `privacy.clean_links`, `privacy.global_privacy_control`, `privacy.fingerprint_protection`. On Windows requests also carry the `Sec-GPC` header. On Windows, link cleaning covers opened addresses and clicked links, not redirects or addresses set by a page's script |
+| Bounce tracking | Built | Part of `privacy.clean_links`: an address of a known tracking redirector that carries its destination opens the destination directly. A short in-house list, http and https destinations only, with the same Windows limits as link cleaning |
 | Cookie notice blocking | Built | `privacy.block_cookie_notices`, off by default: the EasyList Cookie List through the same code as the other lists |
 | WebRTC address protection | Built, partly | `privacy.webrtc`: relayed connections only, by a page script on macOS and Windows that a page can undo, plus a start-up option on Windows. WebKitGTK pages have no WebRTC |
 | Autoplay | Built | `privacy.autoplay`: `allow`, `block_audible` or `block`. Per site through Shields on Linux only |
 | Forget a site when closed | Built | `shields.forget`, `privacy.forget_on_close`: cookies and storage go when the site's last tab in a Space closes |
 | Referrer trimming | Built | `privacy.trim_referrer`: other sites see only the origin, even when a page asks for more. |
 | Third-party cookie blocking | Built | WebKit Intelligent Tracking Prevention. `privacy.block_third_party_cookies` switches it on Linux. On macOS it is always on: WebKit has no public switch, so the setting has no effect there and `shields.status` reports `fixed_on`. On Windows it uses the cookie controls of the WebView2 debugging protocol. The tracking prevention of WebView2 is off: orbweave has its own lists, and WebView2 delayed some starts by 5 seconds to load its own |
-| Safe Browsing warnings | Engine, unverified | `privacy.safe_browsing` controls WebKit fraudulent website warnings on macOS. WebKitGTK has no such service, so `shields.status` reports `unsupported` on Linux. On Windows it is off on purpose: SmartScreen would send the addresses you open to Microsoft |
+| Safe Browsing warnings | Built | `privacy.safe_browsing`. macOS uses WebKit fraudulent website warnings (engine, unverified). On Linux and Windows orbweave checks page addresses locally against the URLhaus malware list and a phishing list, and shows its own warning, which only a person can pass. SmartScreen stays off on Windows: it would send the addresses you open to Microsoft |
 | Password manager | Built | Passwords live in the OS keychain; save offers, filling on sign-in forms, a Passwords section in settings, CSV import and export (`vault.*`) |
 | Passkeys | Partial | `passkey.agent` for agents; signing in to sites with passkeys needs Apple's browser passkey entitlement, which is planned |
 | Address and card autofill | Built | Fill profiles and saved cards are offered on address and payment forms; card numbers live in the OS keychain, and an Addresses and cards section in settings manages both (`profile.*`, `card.*`). Payment fields inside frames from another site are not filled |

@@ -10,6 +10,7 @@ use super::engine;
 use crate::browser::Browser;
 use crate::browser::hosts::HOST_SIZE;
 use crate::command::{Caller, Ctx, Responder};
+use crate::commands::env::dangerous::agent_refusal;
 use crate::error::{CommandError, ErrorCode, Failure, Outcome};
 
 pub const ACTION_TIMEOUT: u64 = 5000;
@@ -265,6 +266,19 @@ pub fn wake(browser: &mut Browser, app: &mut App, tab: &str, then: Then<bool>) {
 }
 
 pub fn with_live(
+    ctx: &mut Ctx<'_>,
+    args: &Value,
+    access: Access,
+    responder: Responder,
+    then: impl FnOnce(&mut Browser, &mut App, Live, Responder) + 'static,
+) {
+    with_page(ctx, args, access, responder, move |browser, app, live, responder| match agent_refusal(browser, &live.caller, &live.tab) {
+        Some(refusal) => responder.fail(refusal),
+        None => then(browser, app, live, responder),
+    });
+}
+
+pub fn with_page(
     ctx: &mut Ctx<'_>,
     args: &Value,
     access: Access,

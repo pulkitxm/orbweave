@@ -508,6 +508,11 @@ fn check(browser: &mut Browser, app: &mut App, id: String) {
             observed(browser, app, &id, Err(error.into()));
             return schedule(browser, id, Duration::from_millis(interval(&watcher)));
         };
+        if let Some(refusal) = super::dangerous::refusal(browser, tab) {
+            browser.env.watchers.running.retain(|running| running != &id);
+            observed(browser, app, &id, Err(refusal.message));
+            return schedule(browser, id, Duration::from_millis(interval(&watcher)));
+        }
         let every = interval(&watcher);
         return util::run_op(
             app,

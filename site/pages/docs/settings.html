@@ -7,7 +7,7 @@ $ orbweave settings set tabs.sleep_after_minutes 30
 $ orbweave settings reset tabs.sleep_after_minutes
 $ orbweave settings show --setting appearance.mode</code></pre>
 <p>Changes take effect at once unless the setting says otherwise. Resetting a section or everything keeps your saved logins, addresses, cards and Boosts. Agents can read settings, and can change them after you approve. Passwords, card numbers and tokens are never stored in settings.</p>
-<p>Only you can change these settings and sections: <code>agents</code>, <code>backup</code>, <code>boosts</code>, <code>env</code>, <code>general.default_search</code>, <code>general.downloads_dir</code>, <code>general.shortcuts</code>, <code>page</code>, <code>search_engines</code>.</p>
+<p>Only you can change these settings and sections: <code>agents</code>, <code>backup</code>, <code>boosts</code>, <code>env</code>, <code>general.default_search</code>, <code>general.downloads_dir</code>, <code>general.shortcuts</code>, <code>page</code>, <code>privacy.safe_browsing</code>, <code>search_engines</code>.</p>
 
 <h2>General</h2>
 <table>
@@ -66,7 +66,7 @@ $ orbweave settings show --setting appearance.mode</code></pre>
 <table>
 <thead><tr><th>Setting</th><th>Key</th><th>Default</th><th>Values</th></tr></thead>
 <tbody>
-<tr><td><strong>Upgrade to HTTPS</strong><br>Use HTTPS on sites known to support it. Applies to tabs opened or woken after the change. macOS only.</td><td><code>privacy.https_upgrade</code></td><td>On</td><td><code>true</code> or <code>false</code></td></tr>
+<tr><td><strong>Upgrade to HTTPS</strong><br>Open sites over HTTPS when they support it, and over HTTP when they do not.</td><td><code>privacy.https_upgrade</code></td><td>On</td><td><code>true</code> or <code>false</code></td></tr>
 <tr><td><strong>Block trackers and ads</strong><br>Shields: use the filter lists below on every tab.</td><td><code>privacy.block_trackers</code></td><td>On</td><td><code>true</code> or <code>false</code></td></tr>
 <tr><td><strong>Hide ad placeholders</strong><br>Hide the empty boxes left where ads were blocked.</td><td><code>privacy.cosmetic_filtering</code></td><td>On</td><td><code>true</code> or <code>false</code></td></tr>
 <tr><td><strong>Filter lists</strong><br>Lists of ads and trackers that Shields blocks.</td><td><code>privacy.filter_lists</code></td><td>easylist, easyprivacy</td><td>List, as JSON</td></tr>
@@ -78,7 +78,7 @@ $ orbweave settings show --setting appearance.mode</code></pre>
 <tr><td><strong>Send Global Privacy Control</strong><br>Tell sites not to sell or share your data.</td><td><code>privacy.global_privacy_control</code></td><td>On</td><td><code>true</code> or <code>false</code></td></tr>
 <tr><td><strong>Trim the referrer</strong><br>Tell other sites which site you came from, never the full address.</td><td><code>privacy.trim_referrer</code></td><td>On</td><td><code>true</code> or <code>false</code></td></tr>
 <tr><td><strong>Block third-party cookies</strong><br>Stop sites embedded in a page from tracking you with cookies. Linux and Windows only. Always on in macOS.</td><td><code>privacy.block_third_party_cookies</code></td><td>On</td><td><code>true</code> or <code>false</code></td></tr>
-<tr><td><strong>Warn about dangerous sites</strong><br>Show a warning before a reported phishing or malware site opens. macOS only.</td><td><code>privacy.safe_browsing</code></td><td>On</td><td><code>true</code> or <code>false</code></td></tr>
+<tr><td><strong>Warn about dangerous sites</strong><br>Show a warning before a reported phishing or malware site opens.</td><td><code>privacy.safe_browsing</code></td><td>On</td><td><code>true</code> or <code>false</code></td></tr>
 <tr><td><strong>WebRTC addresses</strong><br>Make calls go through a relay server so a site cannot read your network addresses. Calls on sites without a relay stop working. Applies when a page next loads. macOS and Windows only. Not needed on Linux: pages there have no WebRTC.</td><td><code>privacy.webrtc</code></td><td><code>default</code></td><td><code>default</code>, <code>proxied_only</code></td></tr>
 <tr><td><strong>Autoplay</strong><br>What media may start before you click. Applies when a page next loads, on macOS in tabs opened or woken after the change. On Windows, Allow applies after a restart.</td><td><code>privacy.autoplay</code></td><td><code>block_audible</code></td><td><code>allow</code>, <code>block_audible</code>, <code>block</code></td></tr>
 <tr><td><strong>Sites to forget when closed</strong><br>When the last tab of a site in a Space closes, its cookies and storage in that Space are removed.</td><td><code>privacy.forget_on_close</code></td><td>Empty</td><td>List, as JSON</td></tr>

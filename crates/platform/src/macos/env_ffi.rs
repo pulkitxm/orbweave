@@ -4,7 +4,7 @@ use std::ffi::c_void;
 use std::path::Path;
 
 use block2::RcBlock;
-use objc2::rc::{Allocated, Retained};
+use objc2::rc::{Allocated, Retained, autoreleasepool};
 use objc2::runtime::{AnyObject, Bool, Sel};
 use objc2::{msg_send, sel};
 use objc2_foundation::{NSError, NSString};
@@ -221,12 +221,14 @@ pub unsafe fn cg_image_of(image: &AnyObject) -> CGImageRef {
 
 pub fn pdf_text(path: &Path) -> Option<String> {
     let class = class(c"PDFDocument")?;
-    let url = file_url(path);
-    let allocated: Allocated<AnyObject> = unsafe { msg_send![class, alloc] };
-    let document: Option<Retained<AnyObject>> = unsafe { msg_send![allocated, initWithURL: &*url] };
-    let document = document?;
-    let text: Option<Retained<NSString>> = unsafe { msg_send![&*document, string] };
-    text.map(|text| text.to_string())
+    autoreleasepool(|_| {
+        let url = file_url(path);
+        let allocated: Allocated<AnyObject> = unsafe { msg_send![class, alloc] };
+        let document: Option<Retained<AnyObject>> = unsafe { msg_send![allocated, initWithURL: &*url] };
+        let document = document?;
+        let text: Option<Retained<NSString>> = unsafe { msg_send![&*document, string] };
+        text.map(|text| text.to_string())
+    })
 }
 
 pub fn notify(title: &str, body: &str) -> bool {

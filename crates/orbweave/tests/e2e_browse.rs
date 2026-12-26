@@ -630,6 +630,67 @@ fn clicked_links_lose_tracking_parameters_and_frames_keep_theirs() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn redirects_and_scripted_moves_lose_tracking_parameters() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let start = pages.url("/page/start");
+    let tab = session.open(&start);
+    let probe = |js: &str| session.ok("evaluate", json!({ "tab": tab, "js": js }))["value"].clone();
+    let arrives = |path: &str| {
+        let url = pages.url(path);
+        eventually(&url, || (probe("document.readyState + ' ' + location.href") == json!(format!("complete {url}"))).then_some(()));
+    };
+    let run = |js: &str| probe(&format!("setTimeout(() => {{ {js} }}, 50); 0"));
+    let back = || session.ok("history.nav", json!({ "tab": tab, "action": "back" }));
+
+    session.ok("navigate", json!({ "tab": tab, "url": pages.url("/redirect") }));
+    arrives("/page/landed?id=1");
+    back();
+    arrives("/page/start");
+    run("location.href = '/page/pushed?id=2&utm_source=x'");
+    arrives("/page/pushed?id=2");
+    run("location.replace('/page/replaced?utm_source=x')");
+    arrives("/page/replaced");
+    back();
+    arrives("/page/start");
+    run("location.href = '/redirect'");
+    arrives("/page/landed?id=1");
+    run("location.replace('/redirect?again=1')");
+    std::thread::sleep(Duration::from_millis(1000));
+    arrives("/page/landed?id=1");
+    back();
+    arrives("/page/start");
+    session.fails("history.nav", json!({ "tab": tab, "action": "back" }));
+
+    session.ok("settings.set", json!({ "key": "privacy.clean_links", "value": false }));
+    session.ok("navigate", json!({ "tab": tab, "url": pages.url("/redirect") }));
+    arrives("/page/landed?id=1&utm_source=x");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_page_that_insists_on_tracking_parameters_still_works() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let tab = session.open(&pages.url("/insists"));
+    let probe = |js: &str| session.ok("evaluate", json!({ "tab": tab, "js": js }))["value"].clone();
+    let shows = |url: &str| {
+        eventually(url, || (probe("document.readyState + ' ' + location.href") == json!(format!("complete {url}"))).then_some(()));
+    };
+    let insisted = pages.url("/insists?utm_source=x");
+    shows(&insisted);
+    std::thread::sleep(Duration::from_millis(500));
+    shows(&insisted);
+
+    session.ok("navigate", json!({ "tab": tab, "url": pages.url("/scripted") }));
+    let scripted = pages.url("/scripted?utm_source=x");
+    shows(&scripted);
+    std::thread::sleep(Duration::from_millis(500));
+    shows(&scripted);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn compiled_filter_lists_are_cached_replaced_and_switched_off() {
     let pages = Pages::start();
     let mut session = Session::launch_seeded(|data| {

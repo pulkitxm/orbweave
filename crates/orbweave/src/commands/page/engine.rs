@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use super::common::{Then, deadline, remaining};
 use crate::browser::Browser;
+use crate::commands::env::dangerous::{refusal, script_refusal};
 use crate::error::{CommandError, ErrorCode, Failure};
 
 const READY_WAIT: u64 = 10_000;
@@ -96,7 +97,7 @@ pub fn call_eval(browser: &mut Browser, app: &mut App, tab: &str, world: World, 
 }
 
 fn run_body(browser: &mut Browser, app: &mut App, tab: &str, world: World, body: String, until: Instant, done: Then<Value>) {
-    if let Some(error) = super::dialog_blocks(browser, tab) {
+    if let Some(error) = super::dialog_blocks(browser, tab).or_else(|| script_refusal(browser, tab)) {
         return done(browser, app, Err(Failure::Command(error)));
     }
     let Some(webview) = browser.tabs.webview(tab) else {
@@ -118,9 +119,16 @@ fn run_body(browser: &mut Browser, app: &mut App, tab: &str, world: World, body:
                 match parsed {
                     Err(error) if retryable(&error) && remaining(until) > 0 && browser.tabs.webview(&tab).is_some() => {
                         let done = pending.done;
-                        browser
-                            .timers
-                            .after(RETRY, Box::new(move |browser, app| run_body(browser, app, &tab, world, retry_body, until, done)));
+                        browser.timers.after(
+                            RETRY,
+                            Box::new(move |browser, app| {
+                                let replaced = browser.tabs.webview(&tab) != Some(webview);
+                                match refusal(browser, &tab).filter(|_| replaced) {
+                                    Some(refusal) => done(browser, app, Err(Failure::Command(refusal))),
+                                    None => run_body(browser, app, &tab, world, retry_body, until, done),
+                                }
+                            }),
+                        );
                     }
                     Err(error) => {
                         let mut failure = failure(error);

@@ -29,8 +29,10 @@ mod runtime;
 mod sandbox;
 mod scheme;
 mod settle;
+mod test_network;
 mod theme;
 mod ui;
+mod upgrade;
 mod webview;
 mod window;
 
@@ -40,7 +42,7 @@ use std::io::Write;
 pub use app::App;
 
 pub use dispatch::Proxy;
-pub use pdf::pdf_text_hint;
+pub(crate) use pdf::text as pdf_text;
 pub use scheme::set_chrome_resolver;
 
 use crate::launch::{LaunchItem, launch_items};

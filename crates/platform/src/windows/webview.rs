@@ -17,11 +17,14 @@ use super::events;
 use super::runtime;
 use super::scripting;
 use super::strings::{error_text, hstring};
+use super::upgrade;
 use super::window::pixel_size;
 use crate::chrome_url::chrome_url;
-use crate::devtools::{agent_shim, binding_params, new_document_script};
+use crate::dangerous_sites;
+use crate::devtools::{agent_shim, binding_params, frame_guard, new_document_script};
 use crate::history::History;
-use crate::types::{Content, Event, Parent, Rect, Store, UserScript, WebViewId, WebViewOptions};
+use crate::https_upgrade;
+use crate::types::{Content, Parent, Rect, Store, UserScript, WebViewId, WebViewOptions};
 use crate::uuid::uuid_string;
 
 pub(crate) type Job = Box<dyn FnOnce(&mut App)>;
@@ -212,6 +215,12 @@ fn install_scripts(setup: &Setup, webview: &ICoreWebView2, countdown: &std::rc::
     if !setup.chrome {
         add_devtools(webview, "Runtime.addBinding", binding_params(&setup.world), countdown);
         add_devtools(webview, "Page.addScriptToEvaluateOnNewDocument", new_document_script(&agent_shim(), Some(&setup.world)), countdown);
+        add_devtools(
+            webview,
+            "Page.addScriptToEvaluateOnNewDocument",
+            new_document_script(&frame_guard(https_upgrade::SCRIPT, false), Some(&setup.world)),
+            countdown,
+        );
         add_devtools(webview, "Page.setInterceptFileChooserDialog", serde_json::json!({ "enabled": true }), countdown);
     }
     scripting::attach(setup.id, webview, &setup.world, &setup.user_scripts, countdown);
@@ -302,9 +311,10 @@ pub(crate) fn apply_visibility(entry: &WebViewEntry) {
 }
 
 pub(crate) fn navigate(webview: &ICoreWebView2, id: WebViewId, address: &str) {
-    let clean = if crate::link_cleaning() { crate::clean_url(address) } else { None };
-    let address = clean.as_deref().unwrap_or(address);
-    if let Err(error) = unsafe { webview.Navigate(&hstring(address)) } {
-        runtime::emit(Event::LoadFailed { webview: id, url: address.to_string(), error: error_text(&error) });
+    if dangerous_sites::opens_dangerous_site(id, address) {
+        upgrade::warn(id, address);
+        return;
     }
+    let clean = if crate::link_cleaning() { crate::clean_url(address) } else { None };
+    upgrade::open(webview, id, clean.as_deref().unwrap_or(address));
 }

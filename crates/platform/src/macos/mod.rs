@@ -33,6 +33,7 @@ use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
 
 pub use app::App;
 pub use dispatch::Proxy;
+pub(crate) use env::pdf_text;
 pub use scheme::set_chrome_resolver;
 
 use crate::types::Event;
