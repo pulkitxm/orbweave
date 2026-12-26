@@ -101,6 +101,11 @@ impl Server {
             Err(_) if self.is_vendor(&rpc.method) => Protocol::legacy(LEGACY_VERSIONS[0]),
             Err(e) => return exchange.respond(json_message(http_status(&e, None), &jsonrpc::failure(Some(&rpc.id), &e))),
         };
+        let repeated = ["mcp-protocol-version", "mcp-method", "mcp-name"].into_iter().find(|name| request.headers.count(name) > 1);
+        if let Some(name) = repeated {
+            let error = super::header_mismatch(&format!("{name} was sent more than once"));
+            return exchange.respond(json_message(400, &jsonrpc::failure(Some(&rpc.id), &error)));
+        }
         let meta = HttpMeta {
             protocol_version: request.header("mcp-protocol-version"),
             method: request.header("mcp-method"),

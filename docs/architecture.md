@@ -291,7 +291,7 @@ pub struct CommandSpec {
 
 ## Networking (`orbweave-net`)
 
-- `http::Server` on `std::net::TcpListener`: elastic thread pool, keep-alive, chunked bodies, limits on header and body size, `Host` and `Origin` checks, bearer token auth, SSE, WebSocket upgrade.
+- `http::Server` on `std::net::TcpListener`: elastic thread pool, keep-alive, chunked bodies, limits on header and body size, a time limit on request heads, eviction of the oldest idle connection when all workers are busy, `Host` and `Origin` checks, bearer token auth, SSE, WebSocket upgrade.
 - `jsonrpc`: message types, batching rejected, error codes.
 - `mcp::Server`: dual era. Modern `2026-07-28` (stateless, `server/discover`, `_meta` versioning, `resultType`, `subscriptions/listen`) and legacy `2025-11-25`, `2025-06-18`, `2025-03-26` through `initialize`. It is generic over a `ToolProvider` trait so it does not depend on the registry crate.
 - `ipc`: Unix domain socket or named pipe listener and client, newline-delimited JSON-RPC, used by the CLI and the MCP bridge.

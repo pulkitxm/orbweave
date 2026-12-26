@@ -14,8 +14,8 @@ use orbweave_net::endpoint::EndpointInfo;
 use orbweave_net::ipc::{IpcListener, IpcStream};
 use orbweave_net::jsonrpc::Error as RpcError;
 use orbweave_net::mcp::{
-    CacheHint, CallContext, CallError, Caller as McpCaller, Content, ResourceError, ResourceProvider, ResourceRead, Server, ServerInfo,
-    ToolProvider, ToolResult, Transport, VendorHandler,
+    CacheHint, CallContext, CallError, Caller as McpCaller, Content, MAX_LINE_BYTES, ResourceError, ResourceProvider, ResourceRead, Server,
+    ServerInfo, ToolProvider, ToolResult, Transport, VendorHandler,
 };
 use orbweave_platform::{App, Proxy};
 use orbweave_registry::Permission;
@@ -413,14 +413,7 @@ pub fn start(browser: &mut Browser, app: &mut App) -> Option<Handle> {
         eprintln!("orbweave: cannot start the IPC server: {error}");
         return None;
     }
-    let token = match browser.boot.run_dir.load_or_create_token() {
-        Ok(token) => Some(token),
-        Err(error) => {
-            eprintln!("orbweave: cannot create the token file: {error}");
-            None
-        }
-    };
-    let local = if browser.settings.agents.enabled { http::start_local(&shared, &mcp, browser.settings.agents.port, token) } else { None };
+    let local = local_api(browser, &shared, &mcp);
     let (remote, scope) = match browser.options.listen.clone() {
         Some(addr) => http::start_remote(&shared, &mcp, &browser.boot.run_dir, &addr, &browser.options),
         None => (None, Permission::Read),
@@ -433,6 +426,19 @@ pub fn start(browser: &mut Browser, app: &mut App) -> Option<Handle> {
     Some(Handle { shared, mcp, http: local, remote })
 }
 
+fn local_api(browser: &Browser, shared: &Arc<Shared>, mcp: &Arc<Server>) -> Option<orbweave_net::http::Server> {
+    if !browser.settings.agents.enabled {
+        return None;
+    }
+    match browser.boot.run_dir.load_or_create_token() {
+        Ok(token) => http::start_local(shared, mcp, browser.settings.agents.port, token),
+        Err(error) => {
+            eprintln!("orbweave: the HTTP API stays off because the token file cannot be written: {error}");
+            None
+        }
+    }
+}
+
 pub fn restart_local(browser: &mut Browser) {
     let Some(mut handle) = browser.surfaces.server.take() else {
         return;
@@ -440,10 +446,7 @@ pub fn restart_local(browser: &mut Browser) {
     if let Some(mut http) = handle.http.take() {
         http.shutdown();
     }
-    if browser.settings.agents.enabled {
-        let token = browser.boot.run_dir.load_or_create_token().ok();
-        handle.http = http::start_local(&handle.shared, &handle.mcp, browser.settings.agents.port, token);
-    }
+    handle.http = local_api(browser, &handle.shared, &handle.mcp);
     let endpoint = EndpointInfo::for_current_process(browser.boot.run_dir.ipc_endpoint(), handle.http_url());
     if let Err(error) = browser.boot.run_dir.write_endpoint(&endpoint) {
         eprintln!("orbweave: cannot write endpoint.json: {error}");
@@ -489,6 +492,12 @@ fn accept(listener: &IpcListener, shared: &Arc<Shared>, mcp: &Arc<Server>) {
     }
 }
 
+fn read_first_line(reader: &mut impl BufRead) -> io::Result<Vec<u8>> {
+    let mut first = Vec::new();
+    reader.take(MAX_LINE_BYTES as u64 + 1).read_until(b'\n', &mut first)?;
+    Ok(first)
+}
+
 pub fn parse_hello(line: &[u8]) -> Option<Value> {
     let message: Value = serde_json::from_slice(line).ok()?;
     (message.get("method").and_then(Value::as_str) == Some(HELLO) && message.get("id").is_none())
@@ -502,8 +511,7 @@ fn serve(shared: &Arc<Shared>, mcp: &Arc<Server>, stream: IpcStream) -> io::Resu
     }
     let writer = stream.try_clone()?;
     let mut reader = BufReader::new(stream);
-    let mut first = Vec::new();
-    reader.read_until(b'\n', &mut first)?;
+    let first = read_first_line(&mut reader)?;
     let connection = shared.connections.fetch_add(1, Ordering::SeqCst) + 1;
     let principal = format!("c{connection}");
     let hello = parse_hello(&first);
@@ -534,6 +542,14 @@ mod tests {
         assert_eq!(parse_hello(request), None);
         assert_eq!(parse_hello(br#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#), None);
         assert_eq!(parse_hello(b"not json"), None);
+    }
+
+    #[test]
+    fn a_first_line_without_an_end_is_cut_off() {
+        let mut endless = BufReader::new(io::repeat(b'a').take(MAX_LINE_BYTES as u64 + 1024 * 1024));
+        assert_eq!(read_first_line(&mut endless).unwrap().len(), MAX_LINE_BYTES + 1);
+        let mut normal = BufReader::new(&b"one\ntwo\n"[..]);
+        assert_eq!(read_first_line(&mut normal).unwrap(), b"one\n");
     }
 
     #[test]

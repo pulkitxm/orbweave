@@ -25,10 +25,10 @@ Every OS uses the same layout under the data directory (`~/Library/Application S
 |---|---|
 | `run/instance.lock` | Held by the running browser. A second browser launch that cannot take it hands its URLs over and exits. |
 | `run/endpoint.json` | PID, version, IPC name, and the HTTP address when the HTTP listener is on. A client trusts it only while the PID is alive and the lock is held. |
-| `run/token` | Bearer token for HTTP, mode 0600. Created on start, rotated by `orbweave agents token rotate`. |
+| `run/token` | Bearer token for HTTP, mode 0600. Created on start, replaced if it is a link or readable by others, rotated by `orbweave agents token rotate`, which also closes open streams. |
 | `run/orbweave.sock` | The IPC socket on macOS and Linux (a short path under the temp directory when the full path is too long). Windows uses the named pipe `\\.\pipe\orbweave-<digest>`. |
 
-`XDG_RUNTIME_DIR` is not used. The local HTTP API is loopback only and plain HTTP. The only unauthenticated routes are `GET /healthz` and `GET /readyz`. A non-loopback listener needs `--listen` and its own tokens, read only by default.
+`XDG_RUNTIME_DIR` is not used. The local HTTP API is loopback only and plain HTTP. It does not start when the token file cannot be written. The run directory must not be a symbolic link. The only unauthenticated routes are `GET /healthz` and `GET /readyz`. A non-loopback listener needs `--listen` and its own tokens, read only by default.
 
 ### Hidden mode
 
