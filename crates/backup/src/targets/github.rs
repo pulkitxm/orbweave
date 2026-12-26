@@ -27,6 +27,7 @@ const MAX_PAGES: usize = 20;
 const PATIENCE: Duration = Duration::from_secs(60);
 const SLOWEST_BYTES_PER_SECOND: u64 = 50_000;
 const PAUSES: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(3), Duration::from_secs(9)];
+const SHARED_LOOKS: usize = 10;
 const LONGEST_PAUSE: Duration = Duration::from_secs(90);
 const UNKNOWN_PAUSE: Duration = Duration::from_secs(60);
 const QUIET: [(&str, &str); 9] = [
@@ -652,32 +653,47 @@ impl<R: Runner> GitHub<R> {
         Ok(())
     }
 
+    fn newest_shared(&self) -> Attempt<BTreeMap<String, Asset>> {
+        let mut newest: BTreeMap<String, Asset> = BTreeMap::new();
+        for asset in self.releases()?.into_iter().filter(|release| release.tag == SYNC_DIR).flat_map(|release| release.assets) {
+            let Some(device) = asset.shared_by().filter(|_| asset.uploaded).map(str::to_owned) else { continue };
+            if newest.get(&device).is_none_or(|known| known.id < asset.id) {
+                newest.insert(device, asset);
+            }
+        }
+        Ok(newest)
+    }
+
     fn read_shared_once(&self, into_dir: &Path) -> Attempt<SharedFiles> {
         if !self.found_private()? {
             return Ok(Vec::new());
         }
-        let releases = self.releases()?;
-        let mut newest: BTreeMap<&str, &Asset> = BTreeMap::new();
-        for asset in releases.iter().filter(|release| release.tag == SYNC_DIR).flat_map(|release| &release.assets) {
-            let Some(device) = asset.shared_by().filter(|_| asset.uploaded) else { continue };
-            if newest.get(device).is_none_or(|known| known.id < asset.id) {
-                newest.insert(device, asset);
+        std::fs::create_dir_all(into_dir)?;
+        let mut files = BTreeMap::new();
+        for _ in 0..SHARED_LOOKS {
+            let mut replaced = false;
+            for (device, asset) in self.newest_shared()?.into_iter().take(MAX_SHARED_DEVICES) {
+                if files.contains_key(&device) {
+                    continue;
+                }
+                if asset.size > crate::sync::MAX_SHARED_FILE {
+                    files.insert(device, Err(crate::sync::too_large()));
+                    continue;
+                }
+                let path = into_dir.join(super::shared_name(&device));
+                match self.fetch(&asset, &path) {
+                    Ok(_) => {
+                        files.insert(device, Ok(path));
+                    }
+                    Err(trouble) if trouble.status == 404 => replaced = true,
+                    Err(trouble) => return Err(trouble),
+                }
+            }
+            if !replaced {
+                return Ok(files.into_iter().collect());
             }
         }
-        std::fs::create_dir_all(into_dir)?;
-        let mut files = Vec::new();
-        for (device, asset) in newest.into_iter().take(MAX_SHARED_DEVICES) {
-            let path = into_dir.join(super::shared_name(device));
-            let fetched = if asset.size > crate::sync::MAX_SHARED_FILE {
-                Err(crate::sync::too_large())
-            } else {
-                self.fetch(asset, &path)
-                    .map_err(|trouble| if trouble.status == 404 { Trouble { next: Next::Retry, ..trouble } } else { trouble })?;
-                Ok(path)
-            };
-            files.push((device.to_owned(), fetched));
-        }
-        Ok(files)
+        Err(Trouble::retry("other machines are changing the shared settings right now; try again"))
     }
 }
 
