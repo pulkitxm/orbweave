@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use orbweave_platform::slices::env::pdf_text;
+use orbweave_platform::slices::env::{PdfRefusal, pdf_text};
 use orbweave_platform::{App, Event};
 use orbweave_registry::{Effects, Example, Field, Permission, Shape};
 use serde::Serialize;
@@ -573,6 +573,15 @@ pub fn strip_html(html: &str) -> String {
     decoded.lines().map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n")
 }
 
+fn unreadable_pdf(refusal: PdfRefusal) -> CommandError {
+    let hint = match refusal {
+        PdfRefusal::NoText => "file_read --as meta",
+        PdfRefusal::NeedsPassword => "the file opens only with its password; file_read --as meta",
+        PdfRefusal::UnknownEncryption => "the file is encrypted in a way that cannot be read; file_read --as meta",
+    };
+    CommandError::unsupported("this PDF has no extractable text on this platform").with_hint(hint)
+}
+
 fn read_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let raw = text(&args, "path").unwrap_or_default();
     let path = match resolve_file(ctx.browser, ctx.caller, raw) {
@@ -594,12 +603,10 @@ fn read_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
             return background(
                 ctx.browser,
                 "read-pdf",
-                move || pdf_text(&path).filter(|text| !text.trim().is_empty()),
+                move || pdf_text(&path),
                 move |_, _, text| match text {
-                    Some(text) => responder.ok(with_content(out, &text, max)),
-                    None => responder.fail(
-                        CommandError::unsupported("this PDF has no extractable text on this platform").with_hint("file_read --as meta"),
-                    ),
+                    Ok(text) => responder.ok(with_content(out, &text, max)),
+                    Err(refusal) => responder.fail(unreadable_pdf(refusal)),
                 },
             );
         }

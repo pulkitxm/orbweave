@@ -4,10 +4,12 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 use super::budget::Budget;
-use super::filters::{Stage, decode, kind_of};
+use super::filters::{Kind, Stage, decode, kind_of};
+use super::lock::Lock;
 use super::object::{Dict, Object, Stream};
 use super::parser::{Parser, Token, is_space};
 use super::repair;
+use crate::slices::env::PdfRefusal;
 
 const MAX_NUMBER: u32 = 8_388_607;
 const MAX_ENTRIES: usize = 2_000_000;
@@ -48,6 +50,8 @@ pub(super) struct Document<'a> {
     repaired: Cell<bool>,
     loads: Cell<usize>,
     packed: RefCell<PackedCache>,
+    lock: RefCell<Option<Rc<Lock>>>,
+    refusal: Cell<Option<PdfRefusal>>,
 }
 
 pub(super) fn find(data: &[u8], wanted: &[u8], from: usize) -> Option<usize> {
@@ -67,7 +71,7 @@ fn big_endian(bytes: &[u8]) -> u64 {
 }
 
 impl<'a> Document<'a> {
-    pub(super) fn open(data: &'a [u8], budget: &'a Budget) -> Option<Self> {
+    pub(super) fn open(data: &'a [u8], budget: &'a Budget) -> Result<Self, PdfRefusal> {
         let document = Self {
             data,
             budget,
@@ -76,15 +80,36 @@ impl<'a> Document<'a> {
             repaired: Cell::new(false),
             loads: Cell::new(0),
             packed: RefCell::default(),
+            lock: RefCell::default(),
+            refusal: Cell::new(None),
         };
-        if document.read_sections().is_none() || !document.has_root() {
+        let complete = document.read_sections().is_some();
+        document.unlock();
+        if document.refusal.get().is_none() && (!complete || !document.has_root()) {
             document.repair();
         }
-        document.readable().then_some(document)
+        if document.readable() { Ok(document) } else { Err(document.refusal.get().unwrap_or(PdfRefusal::NoText)) }
+    }
+
+    fn unlock(&self) {
+        let (source, id) = {
+            let trailer = self.trailer.borrow();
+            (trailer.get(b"Encrypt").clone(), trailer.get(b"ID").clone())
+        };
+        if source == Object::Null || self.lock.borrow().is_some() {
+            return;
+        }
+        let id = self.resolve(&id).array().and_then(|parts| self.resolve(parts.first()?).text().map(<[u8]>::to_vec));
+        let lock = match self.resolve(&source).dict() {
+            Some(dict) => Lock::open(self, dict, &id.unwrap_or_default()),
+            None => Err(PdfRefusal::UnknownEncryption),
+        };
+        self.refusal.set(lock.as_ref().err().copied());
+        *self.lock.borrow_mut() = lock.ok().map(Rc::new);
     }
 
     pub(super) fn readable(&self) -> bool {
-        !self.trailer.borrow().has(b"Encrypt") && !self.budget.exhausted()
+        self.refusal.get().is_none() && !self.budget.exhausted()
     }
 
     fn has_root(&self) -> bool {
@@ -196,7 +221,7 @@ impl<'a> Document<'a> {
 
     pub(super) fn merge_trailer(&self, older: &Dict) {
         let mut trailer = self.trailer.borrow_mut();
-        for key in [&b"Root"[..], b"Encrypt"] {
+        for key in [&b"Root"[..], b"Encrypt", b"ID"] {
             if !trailer.has(key) && older.has(key) {
                 trailer.0.push((key.to_vec(), older.get(key).clone()));
             }
@@ -213,6 +238,7 @@ impl<'a> Document<'a> {
         for trailer in found.trailers.iter().rev() {
             self.merge_trailer(trailer);
         }
+        self.unlock();
         for (stream, at) in found.packed {
             if self.entry(stream) == Some(Entry::At(at)) {
                 self.unpack(stream, at, &found.objects);
@@ -269,7 +295,13 @@ impl<'a> Document<'a> {
     fn load_entry(&self, number: u32) -> Option<Object> {
         match self.entry(number)? {
             Entry::Free => None,
-            Entry::At(at) => self.object_at(at).filter(|(found, _)| *found == number).map(|(_, object)| object),
+            Entry::At(at) => {
+                let ((_, generation), mut object) = self.object_at(at).filter(|((found, _), _)| *found == number)?;
+                if let Some(lock) = self.lock() {
+                    lock.strings(self, (number, generation), &mut object);
+                }
+                Some(object)
+            }
             Entry::Inside { stream, index } => {
                 let packed = self.packed(stream)?;
                 let direct = packed.index.get(index).filter(|(found, _)| *found == number);
@@ -279,24 +311,28 @@ impl<'a> Document<'a> {
         }
     }
 
-    pub(super) fn object_at(&self, at: usize) -> Option<(u32, Object)> {
+    pub(super) fn lock(&self) -> Option<Rc<Lock>> {
+        self.lock.borrow().clone()
+    }
+
+    pub(super) fn object_at(&self, at: usize) -> Option<((u32, u32), Object)> {
         let mut parser = self.parser(at);
-        let (Token::Int(number), Token::Int(_), Token::Keyword(word)) = (parser.token()?, parser.token()?, parser.token()?) else {
+        let (Token::Int(number), Token::Int(generation), Token::Keyword(word)) = (parser.token()?, parser.token()?, parser.token()?) else {
             return None;
         };
-        let number = u32::try_from(number).ok()?;
+        let owner = (u32::try_from(number).ok()?, u32::try_from(generation).unwrap_or(0));
         let extra = word.strip_prefix(b"obj")?.len();
         parser.at -= extra;
         let dict = match parser.value() {
             Some(Object::Dict(dict)) => dict,
-            other => return Some((number, other.unwrap_or(Object::Null))),
+            other => return Some((owner, other.unwrap_or(Object::Null))),
         };
         if parser.token() != Some(Token::Keyword(b"stream")) {
-            return Some((number, Object::Dict(dict)));
+            return Some((owner, Object::Dict(dict)));
         }
         let start = parser.at + self.line_end(parser.at);
         let end = self.stream_end(start, &dict);
-        Some((number, Object::Stream(Stream { dict, start, end })))
+        Some((owner, Object::Stream(Stream { dict, start, end, owner })))
     }
 
     fn line_end(&self, at: usize) -> usize {
@@ -326,7 +362,7 @@ impl<'a> Document<'a> {
             return Some(packed.clone());
         }
         let Entry::At(at) = self.entry(stream)? else { return None };
-        let (number, object) = self.object_at(at)?;
+        let ((number, _), object) = self.object_at(at)?;
         let object = object.stream().filter(|_| number == stream)?;
         let data = self.decoded(object)?;
         let first = self.get(&object.dict, b"First").index()?;
@@ -378,6 +414,7 @@ impl<'a> Document<'a> {
         let params = self.get(&stream.dict, b"DecodeParms");
         let params = params.array().unwrap_or(std::slice::from_ref(params.as_ref()));
         let mut stages = Vec::new();
+        let mut own_lock = None;
         for (index, filter) in filters.iter().enumerate() {
             let filter = self.resolve(filter);
             if *filter == Object::Null {
@@ -385,6 +422,10 @@ impl<'a> Document<'a> {
             }
             let mut stage = Stage::new(kind_of(filter.name()?)?);
             let params = self.resolve(params.get(index).unwrap_or(&Object::Null));
+            if stage.kind == Kind::Plain {
+                let name = params.dict().and_then(|params| self.get(params, b"Name").name().map(<[u8]>::to_vec));
+                own_lock.get_or_insert(name.unwrap_or_else(|| b"Identity".to_vec()));
+            }
             if let Some(params) = params.dict() {
                 let read = |key: &[u8], default: usize| self.get(params, key).index().unwrap_or(default);
                 stage.predictor = read(b"Predictor", 1);
@@ -395,7 +436,16 @@ impl<'a> Document<'a> {
             }
             stages.push(stage);
         }
-        decode(self.data.get(stream.start..stream.end)?, &stages, self.budget)
+        let data = self.data.get(stream.start..stream.end)?;
+        let Some(lock) = self.lock() else { return decode(data, &stages, self.budget) };
+        if data.len() > self.budget.stream_limit() || !self.budget.spend(data.len()) {
+            self.budget.exhaust();
+            return None;
+        }
+        self.budget.decoded(data.len());
+        let mut data = data.to_vec();
+        lock.stream(own_lock.as_deref(), stream.owner, &mut data)?;
+        decode(&data, &stages, self.budget)
     }
 }
 
@@ -408,7 +458,7 @@ mod tests {
 
     fn with<T>(data: &[u8], check: impl FnOnce(&Document<'_>) -> T) -> Option<T> {
         let budget = Budget::new(Duration::from_secs(60));
-        Document::open(data, &budget).map(|document| check(&document))
+        Document::open(data, &budget).ok().map(|document| check(&document))
     }
 
     fn contents(document: &Document<'_>, number: u32) -> Option<Vec<u8>> {
