@@ -9,7 +9,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use super::standin::{StandIn, eventually};
+use serde_json::json;
+
+use super::standin::{Picture, StandIn, eventually};
 use super::support::{self, TempDir};
 
 const COLS: u16 = 60;
@@ -179,43 +181,9 @@ impl Drop for Terminal {
     }
 }
 
-fn checksum(bytes: &[u8]) -> u32 {
-    !bytes.iter().fold(u32::MAX, |sum, byte| {
-        (0..8).fold(sum ^ u32::from(*byte), |sum, _| if sum & 1 == 1 { 0xedb8_8320 ^ (sum >> 1) } else { sum >> 1 })
-    })
-}
-
-fn chunk(png: &mut Vec<u8>, kind: &[u8; 4], body: &[u8]) {
-    png.extend((body.len() as u32).to_be_bytes());
-    let named = [kind.as_slice(), body].concat();
-    png.extend(&named);
-    png.extend(checksum(&named).to_be_bytes());
-}
-
-fn image(cols: u16, rows: u16, color: impl Fn(usize, usize) -> [u8; 3]) -> String {
+fn image(cols: u16, rows: u16, color: impl Fn(usize, usize) -> [u8; 3]) -> Picture {
     let (width, height) = (usize::from(cols * CELL.0), usize::from((rows - 1) * CELL.1));
-    let raw: Vec<u8> =
-        (0..height).flat_map(|y| std::iter::once(0).chain((0..width).flat_map(|x| color(x, y)).collect::<Vec<_>>())).collect();
-    let mut data = vec![0x78, 0x01];
-    let blocks = raw.chunks(0xffff).count();
-    for (index, block) in raw.chunks(0xffff).enumerate() {
-        let length = block.len() as u16;
-        data.push(u8::from(index + 1 == blocks));
-        data.extend(length.to_le_bytes());
-        data.extend((!length).to_le_bytes());
-        data.extend(block);
-    }
-    let (low, high) = raw.iter().fold((1u32, 0u32), |(low, high), byte| {
-        let low = (low + u32::from(*byte)) % 65_521;
-        (low, (high + low) % 65_521)
-    });
-    data.extend((high << 16 | low).to_be_bytes());
-    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
-    let header = [(width as u32).to_be_bytes(), (height as u32).to_be_bytes()].concat();
-    chunk(&mut png, b"IHDR", &[header.as_slice(), &[8, 2, 0, 0, 0]].concat());
-    chunk(&mut png, b"IDAT", &data);
-    chunk(&mut png, b"IEND", &[]);
-    orbweave_sys::base64::encode(&png)
+    Picture { width, height, rgb: (0..height).flat_map(|y| (0..width).map(move |x| (x, y))).flat_map(|(x, y)| color(x, y)).collect() }
 }
 
 fn noise(seed: usize) -> impl Fn(usize, usize) -> [u8; 3] {
@@ -366,7 +334,7 @@ fn keys_reach_the_page_while_the_terminal_reads_nothing_and_stale_frames_are_dro
     assert!(browser.count("screenshot") - captures <= 2, "no frame is captured for a terminal that is behind");
     let start = terminal.shown();
     terminal.read(true);
-    let last = image(COLS, ROWS, noise(19));
+    let last = image(COLS, ROWS, noise(19)).encoded(None);
     terminal.wait_after(start, &last[last.len() - 100..]);
     let whole = format!("c={COLS},r={}", ROWS - 1);
     assert!(terminal.text()[start..].matches(&whole).count() <= 3);
@@ -427,4 +395,32 @@ fn a_scroll_moves_the_screen_except_inside_a_multiplexer() {
         terminal.quit();
         assert_eq!(terminal.text().contains("\x1b[1;20r"), mode == "sixel" && moved.is_some());
     }
+}
+
+#[test]
+fn typing_captures_only_the_part_that_changes_and_then_checks_the_rest() {
+    let spots = |near: u8, far: u8| {
+        image(COLS, ROWS, move |x, y| match (x / 10, y / 20) {
+            (20..24, 10) => [near, 0, 0],
+            (50, 2) => [0, far, 0],
+            _ => [250; 3],
+        })
+    };
+    let data = TempDir::new("pty-parts");
+    let browser = StandIn::start(data.path());
+    browser.show(|page| page.image = spots(1, 1));
+    let mut terminal = Terminal::start(data.path(), &["--mode", "sixel"], &[], Some(SIXEL));
+    terminal.wait_for("Term fixture");
+    let start = terminal.shown();
+    browser.show(|page| page.image = spots(120, 1));
+    terminal.press("a");
+    terminal.wait_after(start, "\x1b[11;21H\x1bP0;1;0q\"1;1;40;20#0;2;47;0;0");
+    let start = terminal.shown();
+    browser.show(|page| page.image = spots(240, 240));
+    terminal.press("b");
+    let clip = browser.find("screenshot", |args| args["clip"].is_object())["clip"].clone();
+    assert_eq!(clip, json!({ "x": 120.0, "y": 180.0, "width": 200.0, "height": 60.0 }));
+    terminal.wait_after(start, "\x1b[11;21H\x1bP0;1;0q\"1;1;40;20#0;2;94;0;0");
+    terminal.wait_after(start, "\x1b[3;51H\x1bP0;1;0q\"1;1;10;20#0;2;0;94;0");
+    terminal.quit();
 }

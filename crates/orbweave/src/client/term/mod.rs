@@ -156,6 +156,7 @@ impl Session<'_> {
         let rows = self.rows();
         let page = isize::try_from(rows).unwrap_or(1);
         let viewport = viewport_for(self.size);
+        let mut turned = 0;
         let (id, args) = match input {
             Input::Ready => {
                 self.view.update(|state| state.answered += 1);
@@ -192,7 +193,9 @@ impl Session<'_> {
             }
             Input::Click { .. } => return Ok(true),
             Input::Wheel { col, row, turns } => {
-                let dy = f64::from(turns) * wheel_step(viewport, rows);
+                let step = wheel_step(viewport, rows);
+                let dy = f64::from(turns) * step;
+                turned = (dy * f64::from(rows) / viewport.1).round() as i32;
                 let (x, y) = point(col, row.min(rows), self.size.cols, rows, viewport);
                 ("mouse.wheel", json!({ "x": x, "y": y, "dy": dy }))
             }
@@ -203,13 +206,16 @@ impl Session<'_> {
             Input::Back => ("history.nav", json!({ "action": "back" })),
             Input::Forward => ("history.nav", json!({ "action": "forward" })),
         };
-        self.send(id, args)?;
+        self.send(id, args, turned)?;
         Ok(true)
     }
 
-    fn send(&mut self, id: &str, args: Value) -> Result<(), String> {
+    fn send(&mut self, id: &str, args: Value, turned: i32) -> Result<(), String> {
         let result = self.remote.run(id, args);
-        self.view.update(|state| state.wanted.inputs += 1);
+        self.view.update(|state| {
+            state.wanted.inputs += 1;
+            state.wanted.turned = state.wanted.turned.wrapping_add(turned);
+        });
         result.map(drop)
     }
 
@@ -227,7 +233,7 @@ impl Session<'_> {
                 let url = typed.trim();
                 if !url.is_empty() {
                     self.view.update(|state| state.wanted.offset = 0);
-                    self.send("navigate", json!({ "url": url }))?;
+                    self.send("navigate", json!({ "url": url }), 0)?;
                 }
                 return Ok(());
             }

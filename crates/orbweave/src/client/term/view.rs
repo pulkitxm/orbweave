@@ -4,7 +4,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::canvas::Canvas;
+use super::canvas::{Canvas, Part, Surface};
+use super::frame::Area;
 use super::text::{fit, wrap};
 use super::{Mode, Remote, surface_for, tty, viewport_for};
 
@@ -15,12 +16,16 @@ const STEADY: Duration = Duration::from_millis(250);
 const IDLE: Duration = Duration::from_millis(1000);
 const AWAY: Duration = Duration::from_secs(5);
 const FRESH: Duration = Duration::from_secs(1);
-const INFO_GAP: Duration = Duration::from_millis(200);
+const INFO_GAP: Duration = Duration::from_secs(1);
+const QUIET: Duration = Duration::from_millis(250);
+const LOOK_AROUND: Duration = Duration::from_millis(500);
+const LOOK_ANYWAY: Duration = Duration::from_secs(1);
 const FIRST_ANSWER: Duration = Duration::from_millis(100);
 const ANSWER: Duration = Duration::from_secs(2);
 const TRIALS: u64 = 3;
 const PIECE: usize = 16 * 1024;
 const SMALL_CHANGE: usize = 4;
+const SMALLEST_CLIP: usize = 16;
 const MAX_FAILURES: u32 = 5;
 const ASK_READY: &str = "\x1b[5n";
 
@@ -28,6 +33,7 @@ const ASK_READY: &str = "\x1b[5n";
 pub struct Wanted {
     pub size: tty::Size,
     pub inputs: u64,
+    pub turned: i32,
     pub away: bool,
     pub offset: usize,
     pub line: Option<String>,
@@ -105,6 +111,11 @@ pub struct Painter<'a> {
     size: tty::Size,
     viewport: (f64, f64),
     canvas: Canvas,
+    unchecked: Option<Instant>,
+    turned: i32,
+    hunting: bool,
+    input_at: Instant,
+    whole_at: Instant,
     page: String,
     lines: Vec<String>,
     shown_text: Option<String>,
@@ -125,6 +136,11 @@ impl<'a> Painter<'a> {
             size: tty::Size::default(),
             viewport: (0.0, 0.0),
             canvas: Canvas::new(mode, regions),
+            unchecked: None,
+            turned: 0,
+            hunting: false,
+            input_at: Instant::now(),
+            whole_at: Instant::now(),
             page: String::new(),
             lines: Vec::new(),
             shown_text: None,
@@ -140,7 +156,6 @@ impl<'a> Painter<'a> {
         let _finish = Finish(self.view);
         let mut pace = Pace::default();
         let mut seen = 0;
-        let mut fresh_until = Instant::now();
         let mut next = Instant::now();
         loop {
             let wanted = self.view.read(|state| state.wanted.clone());
@@ -155,7 +170,8 @@ impl<'a> Painter<'a> {
                 seen = wanted.inputs;
                 pace = Pace::default();
                 next = Instant::now();
-                fresh_until = next + FRESH;
+                self.input_at = next;
+                self.hunting = true;
                 self.info_stale = true;
             }
             self.draw_line(&wanted).map_err(|error| error.to_string())?;
@@ -167,10 +183,13 @@ impl<'a> Painter<'a> {
                 self.view.wait(next - started, |state| state.wanted != wanted);
                 continue;
             }
-            let changed = self.capture()?;
+            let fresh = self.input_at.elapsed() < FRESH;
+            self.hunting &= fresh;
+            let changed = self.capture(&wanted)?;
+            self.hunting &= changed.is_none();
             self.read_info(changed.is_some());
             let first = if self.mode == Mode::Text { TEXT_RETRY } else { FIRST_RETRY };
-            let delay = pace.after(changed, started < fresh_until, first, if wanted.away { AWAY } else { IDLE });
+            let delay = pace.after(changed, fresh, first, if wanted.away { AWAY } else { IDLE });
             next = (Instant::now() + delay).max(started + FRAME);
         }
     }
@@ -192,8 +211,8 @@ impl<'a> Painter<'a> {
         self.send(if self.mode == Mode::Kitty { "\x1b[2J\x1b_Ga=d,d=A,q=2\x1b\\" } else { "\x1b[2J" })
     }
 
-    fn capture(&mut self) -> Result<Option<usize>, String> {
-        let taken = if self.mode == Mode::Text { self.capture_text() } else { self.capture_image() };
+    fn capture(&mut self, wanted: &Wanted) -> Result<Option<usize>, String> {
+        let taken = if self.mode == Mode::Text { self.capture_text() } else { self.capture_image(wanted) };
         match taken {
             Ok(changed) => {
                 self.failures = 0;
@@ -219,14 +238,71 @@ impl<'a> Painter<'a> {
         Ok(Some(usize::from(self.size.cols) * usize::from(self.rows())))
     }
 
-    fn capture_image(&mut self) -> Result<Option<usize>, String> {
+    fn capture_image(&mut self, wanted: &Wanted) -> Result<Option<usize>, String> {
         let surface = surface_for(self.size);
-        let width = if self.mode == Mode::Sixel { surface.width } else { self.viewport.0 as usize };
-        let shot = self.remote.run("screenshot", json!({ "format": "png", "scale": "device", "maxWidth": width }))?;
-        let data = shot["image"]["data"].as_str().unwrap_or_default();
-        let Some(drawing) = self.canvas.draw(data, &surface)? else { return Ok(None) };
-        self.send_and_settle(&drawing.out).map_err(|error| error.to_string())?;
-        Ok(Some(drawing.cells))
+        let turned = wanted.turned.wrapping_sub(self.turned);
+        if turned != 0 {
+            if let Some(cells) = self.capture_scroll(turned, &surface)? {
+                return Ok(Some(cells));
+            }
+        } else if let Some(area) = self.canvas.busy_area(&surface).filter(|_| !self.should_look_around()) {
+            let png = self.screenshot(Some(&area)).unwrap_or_default();
+            match self.canvas.draw_part(&png, &area, &surface) {
+                Part::Drawn(drawing) => {
+                    self.unchecked.get_or_insert_with(Instant::now);
+                    return self.present(&drawing.out, drawing.cells);
+                }
+                Part::Same if !self.hunting => return Ok(None),
+                Part::Same | Part::Missed => {}
+            }
+        }
+        self.whole_at = Instant::now();
+        self.unchecked = None;
+        let png = self.screenshot(None)?;
+        self.turned = wanted.turned;
+        match self.canvas.draw(&png, &surface)? {
+            Some(drawing) => self.present(&drawing.out, drawing.cells),
+            None => Ok(None),
+        }
+    }
+
+    fn capture_scroll(&mut self, turned: i32, surface: &Surface) -> Result<Option<usize>, String> {
+        let Some(area) = self.canvas.new_rows(turned, surface).filter(|_| !self.overdue()) else {
+            return Ok(None);
+        };
+        let png = self.screenshot(Some(&area)).unwrap_or_default();
+        let Some((shift, drawing)) = self.canvas.draw_scroll(&png, &area, turned, surface) else { return Ok(None) };
+        self.turned = self.turned.wrapping_add(shift);
+        self.unchecked.get_or_insert_with(Instant::now);
+        self.present(&drawing.out, drawing.cells)
+    }
+
+    fn overdue(&self) -> bool {
+        self.unchecked.is_some_and(|since| since.elapsed() > LOOK_ANYWAY)
+    }
+
+    fn should_look_around(&self) -> bool {
+        if self.input_at.elapsed() < QUIET { self.overdue() && !self.hunting } else { self.whole_at.elapsed() > LOOK_AROUND }
+    }
+
+    fn present(&self, out: &str, cells: usize) -> Result<Option<usize>, String> {
+        self.send_and_settle(out).map_err(|error| error.to_string())?;
+        Ok(Some(cells))
+    }
+
+    fn screenshot(&mut self, area: Option<&Area>) -> Result<String, String> {
+        let width = if self.mode == Mode::Sixel { surface_for(self.size).width } else { self.viewport.0 as usize };
+        let mut args = json!({ "format": "png", "scale": "device", "maxWidth": width });
+        if let (Some(area), Some(page_width)) = (area, self.canvas.page_width()) {
+            let css = |pixels: usize| pixels as f64 * self.viewport.0 / page_width as f64;
+            args["clip"] = json!({ "x": css(area.x), "y": css(area.y), "width": css(area.width), "height": css(area.height) });
+            args["maxWidth"] = json!(area.width.max(SMALLEST_CLIP));
+        }
+        let mut shot = self.remote.run("screenshot", args)?;
+        match shot["image"]["data"].take() {
+            Value::String(data) => Ok(data),
+            _ => Err("the browser sent no image".to_owned()),
+        }
     }
 
     fn paint_text(&mut self, offset: usize) -> io::Result<()> {

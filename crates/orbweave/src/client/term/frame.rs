@@ -56,7 +56,7 @@ impl Area {
             && self.row + self.rows >= other.row + other.rows
     }
 
-    fn joined(&self, other: &Area) -> Area {
+    pub fn joined(&self, other: &Area) -> Area {
         let col = self.col.min(other.col);
         let row = self.row.min(other.row);
         let x = self.x.min(other.x);
@@ -109,19 +109,35 @@ impl Frame {
         &self.rgb[start..start + area.width * 3]
     }
 
-    pub fn scaled(self, width: usize, height: usize) -> Frame {
-        if (self.width, self.height) == (width, height) {
-            return self;
-        }
+    pub fn scaled(&self, area: &Area, width: usize, height: usize) -> Frame {
         let mut rgb = Vec::with_capacity(width * height * 3);
+        let columns: Vec<usize> = (0..width).map(|x| x * area.width / width.max(1) * 3).collect();
         for y in 0..height {
-            let row = y * self.height / height * self.width;
-            for x in 0..width {
-                let start = (row + x * self.width / width) * 3;
-                rgb.extend_from_slice(&self.rgb[start..start + 3]);
+            let line = self.line(area, y * area.height / height);
+            if width == area.width {
+                rgb.extend_from_slice(line);
+            } else {
+                rgb.extend(columns.iter().flat_map(|&at| [line[at], line[at + 1], line[at + 2]]));
             }
         }
-        Frame { width, height, rgb, color_chunks: self.color_chunks }
+        Frame { width, height, rgb, color_chunks: Vec::new() }
+    }
+
+    pub fn paste(&mut self, part: &Frame, area: &Area) {
+        for (offset, line) in part.rgb.chunks_exact(area.width * 3).enumerate() {
+            let start = ((area.y + offset) * self.width + area.x) * 3;
+            self.rgb[start..start + line.len()].copy_from_slice(line);
+        }
+    }
+
+    pub fn cells(&self, col: u16, row: u16, cols: u16, rows: u16, screen: (u16, u16)) -> Option<Area> {
+        let (all_cols, all_rows) = (usize::from(screen.0), usize::from(screen.1));
+        if !self.width.is_multiple_of(all_cols) || !self.height.is_multiple_of(all_rows) {
+            return None;
+        }
+        let (width, height) = (self.width / all_cols, self.height / all_rows);
+        let [x, y, w, h] = [col, row, cols, rows].map(usize::from);
+        Some(Area { col, row, cols, rows, x: x * width, y: y * height, width: w * width, height: h * height })
     }
 
     pub fn decode_png(bytes: &[u8]) -> Option<Frame> {
@@ -507,7 +523,20 @@ mod tests {
     #[test]
     fn scaling_repeats_the_nearest_pixel() {
         let frame = Frame { width: 2, height: 1, rgb: vec![1, 1, 1, 2, 2, 2], color_chunks: Vec::new() };
-        assert_eq!(frame.scaled(4, 2).rgb, [[1; 6], [2; 6], [1; 6], [2; 6]].concat());
+        assert_eq!(frame.scaled(&frame.whole(1, 1), 4, 2).rgb, [[1; 6], [2; 6], [1; 6], [2; 6]].concat());
+        let right = Area { x: 1, width: 1, ..frame.whole(1, 1) };
+        assert_eq!(frame.scaled(&right, 2, 1).rgb, [2; 6]);
+    }
+
+    #[test]
+    fn a_part_is_pasted_on_whole_cells() {
+        let mut frame = blank(80, 100);
+        let area = frame.cells(2, 1, 3, 2, (10, 5)).unwrap();
+        assert_eq!((area.x, area.y, area.width, area.height), (16, 20, 24, 40));
+        let before = frame.clone();
+        frame.paste(&Frame { rgb: vec![0; 24 * 40 * 3], ..blank(24, 40) }, &area);
+        assert_eq!(before.change(&frame, 10, 5), Change::Areas(vec![area]));
+        assert_eq!(frame.cells(0, 0, 1, 1, (9, 5)), None);
     }
 
     #[cfg(unix)]

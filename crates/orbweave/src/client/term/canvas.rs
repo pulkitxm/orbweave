@@ -10,6 +10,8 @@ const START_FRAME: &str = "\x1b[?2026h";
 const END_FRAME: &str = "\x1b[?2026l";
 const MAX_LAYERS: usize = 64;
 const SIXEL_LIMIT: usize = 1000;
+const BUSY_MARGIN: (u16, u16) = (8, 1);
+const OVERLAP: u16 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Surface {
@@ -24,6 +26,12 @@ pub struct Surface {
 pub struct Drawing {
     pub out: String,
     pub cells: usize,
+}
+
+pub enum Part {
+    Missed,
+    Same,
+    Drawn(Drawing),
 }
 
 struct Layer {
@@ -54,6 +62,8 @@ pub struct Canvas {
     mode: Mode,
     digest: Option<[u8; 32]>,
     shown: Option<Frame>,
+    busy: Option<Area>,
+    scrolls_whole: bool,
     layers: Vec<Layer>,
     next_layer: u32,
 }
@@ -91,6 +101,11 @@ fn kitty_move(layer: &Layer) -> String {
     format!("{}\x1b_Ga=p,i={id},p=1,z={id},q=2,C=1,x=0,y={hidden},w={width},h={height},c={cols},r={rows}\x1b\\", cursor(area))
 }
 
+fn decoded_part(png: &str, area: &Area) -> Option<Frame> {
+    let part = Frame::decode_png(&base64::decode(png).ok()?)?;
+    ((part.width, part.height) == (area.width, area.height)).then_some(part)
+}
+
 fn framed(moves: &str, images: &str, areas: &[Area]) -> String {
     if moves.is_empty() && areas.len() < 2 { images.to_owned() } else { format!("{START_FRAME}{moves}{images}{END_FRAME}") }
 }
@@ -108,13 +123,31 @@ fn iterm_image(png: &str, area: &Area) -> String {
     format!("{}\x1b]1337;File=inline=1;width={cols};height={rows};preserveAspectRatio=0:{png}\x07", cursor(area))
 }
 
-fn sixel_images(frame: &Frame, areas: &[Area]) -> String {
-    areas.iter().flat_map(|area| area.split(SIXEL_LIMIT)).map(|area| cursor(&area) + &sixel::encode(frame, &area)).collect()
+fn sixel_images(frame: &Frame, areas: &[Area], surface: &Surface) -> String {
+    let cell = (surface.width / usize::from(surface.cols), surface.height / usize::from(surface.rows));
+    let mut out = String::new();
+    for area in areas {
+        let image = frame.scaled(area, usize::from(area.cols) * cell.0, usize::from(area.rows) * cell.1);
+        for part in image.whole(area.cols, area.rows).split(SIXEL_LIMIT) {
+            out.push_str(&cursor(&Area { col: area.col + part.col, row: area.row + part.row, ..part }));
+            out.push_str(&sixel::encode(&image, &part));
+        }
+    }
+    out
 }
 
 impl Canvas {
     pub fn new(mode: Mode, regions: bool) -> Canvas {
-        Canvas { regions, mode, digest: None, shown: None, layers: Vec::new(), next_layer: BASE_LAYER + 1 }
+        Canvas {
+            regions,
+            mode,
+            digest: None,
+            shown: None,
+            busy: None,
+            scrolls_whole: false,
+            layers: Vec::new(),
+            next_layer: BASE_LAYER + 1,
+        }
     }
 
     pub fn draw(&mut self, png: &str, surface: &Surface) -> Result<Option<Drawing>, String> {
@@ -125,12 +158,89 @@ impl Canvas {
         self.digest = Some(digest);
         let frame = base64::decode(png).ok().and_then(|bytes| Frame::decode_png(&bytes));
         let next = match (frame, self.mode) {
-            (Some(frame), Mode::Sixel) => frame.scaled(surface.width, surface.height),
             (Some(frame), _) => frame,
             (None, Mode::Sixel) => return Err("the screenshot is not a readable PNG".into()),
             (None, _) => Frame { width: 0, height: 0, rgb: Vec::new(), color_chunks: Vec::new() },
         };
         let (shift, change) = self.change(&next, surface);
+        self.learn(shift, &change, surface);
+        Ok(self.show(Some(png), next, change, shift, surface))
+    }
+
+    pub fn page_width(&self) -> Option<usize> {
+        self.shown.as_ref().map(|frame| frame.width)
+    }
+
+    pub fn busy_area(&self, surface: &Surface) -> Option<Area> {
+        let busy = self.busy.filter(|busy| busy.cells() * 2 < usize::from(surface.cols) * usize::from(surface.rows))?;
+        let (col, row) = (busy.col.saturating_sub(BUSY_MARGIN.0), busy.row.saturating_sub(BUSY_MARGIN.1));
+        let cols = (busy.col + busy.cols + BUSY_MARGIN.0).min(surface.cols) - col;
+        let rows = (busy.row + busy.rows + BUSY_MARGIN.1).min(surface.rows) - row;
+        self.shown.as_ref()?.cells(col, row, cols, rows, (surface.cols, surface.rows))
+    }
+
+    pub fn new_rows(&self, rows: i32, surface: &Surface) -> Option<Area> {
+        let count = u16::try_from(rows.unsigned_abs()).ok()?.checked_mul(2)?.checked_add(OVERLAP)?;
+        if !self.scrolls_whole || rows == 0 || count > surface.rows / 2 {
+            return None;
+        }
+        let row = if rows > 0 { surface.rows - count } else { 0 };
+        self.shown.as_ref()?.cells(0, row, surface.cols, count, (surface.cols, surface.rows))
+    }
+
+    pub fn draw_part(&mut self, png: &str, area: &Area, surface: &Surface) -> Part {
+        let Some((shown, part)) = self.shown.as_ref().zip(decoded_part(png, area)) else { return Part::Missed };
+        let mut next = shown.clone();
+        next.paste(&part, area);
+        let change = shown.change(&next, surface.cols, surface.rows);
+        self.busy = self.busy_after(&change);
+        self.show(None, next, change, 0, surface).map_or(Part::Same, Part::Drawn)
+    }
+
+    pub fn draw_scroll(&mut self, png: &str, area: &Area, step: i32, surface: &Surface) -> Option<(i32, Drawing)> {
+        let (shown, part) = self.shown.as_ref().zip(decoded_part(png, area))?;
+        let (shift, next) = [step, step * 2].into_iter().find_map(|shift| {
+            let mut next = shown.scrolled(shift, surface.rows, shown);
+            let before = next.clone();
+            next.paste(&part, area);
+            let (first, count) = (shift.unsigned_abs() as u16, area.rows - shift.unsigned_abs() as u16);
+            let row = if shift > 0 { area.row } else { first };
+            let kept = next.cells(0, row, surface.cols, count, (surface.cols, surface.rows))?;
+            let same = (0..kept.height).all(|line| before.line(&kept, line) == next.line(&kept, line));
+            let start = next.line(&kept, 0);
+            let detailed = (1..kept.height).any(|line| next.line(&kept, line) != start);
+            (same && detailed).then_some((shift, next))
+        })?;
+        let change = shown.scrolled(shift, surface.rows, &next).change(&next, surface.cols, surface.rows);
+        self.busy = None;
+        self.show(None, next, change, shift, surface).map(|drawing| (shift, drawing))
+    }
+
+    fn busy_after(&self, change: &Change) -> Option<Area> {
+        match change {
+            Change::Same => self.busy,
+            Change::Areas(areas) => areas.iter().copied().reduce(|all, area| all.joined(&area)),
+            Change::Full => None,
+        }
+    }
+
+    fn learn(&mut self, shift: i32, change: &Change, surface: &Surface) {
+        self.busy = if shift == 0 { self.busy_after(change) } else { None };
+        match change {
+            Change::Areas(areas) if shift != 0 => {
+                let row = if shift > 0 { i32::from(surface.rows) - shift } else { 0 };
+                self.scrolls_whole =
+                    areas.iter().all(|area| i32::from(area.row) >= row && i32::from(area.row + area.rows) <= row + shift.abs());
+            }
+            Change::Full => self.scrolls_whole = false,
+            _ => {}
+        }
+    }
+
+    fn show(&mut self, png: Option<&str>, next: Frame, change: Change, shift: i32, surface: &Surface) -> Option<Drawing> {
+        if png.is_none() {
+            self.digest = None;
+        }
         let cells = change.cells(surface.cols, surface.rows);
         let out = match &change {
             Change::Same => None,
@@ -140,7 +250,7 @@ impl Canvas {
             Change::Full => Some(self.draw_whole(png, &next, surface)),
         };
         self.shown = Some(next).filter(|frame| frame.width > 0);
-        Ok(out.map(|out| Drawing { out, cells }))
+        out.map(|out| Drawing { out, cells })
     }
 
     fn change(&self, next: &Frame, surface: &Surface) -> (i32, Change) {
@@ -163,23 +273,32 @@ impl Canvas {
         }
     }
 
-    fn draw_whole(&mut self, png: &str, frame: &Frame, surface: &Surface) -> String {
+    fn draw_whole(&mut self, png: Option<&str>, frame: &Frame, surface: &Surface) -> String {
         let whole = frame.whole(surface.cols, surface.rows);
+        let encoded = || frame.encode_png(&whole).map(|png| base64::encode(&png)).unwrap_or_default();
+        let png = match png {
+            Some(png) => png.to_owned(),
+            None if self.mode == Mode::Sixel => String::new(),
+            None => encoded(),
+        };
         match self.mode {
-            Mode::Kitty => self.kitty_base(png, whole),
-            Mode::Sixel if surface.measured => sixel_images(frame, &[whole]),
-            Mode::Sixel => cursor(&whole) + &sixel::encode(frame, &whole),
-            _ => iterm_image(png, &whole),
+            Mode::Kitty => self.kitty_base(&png, whole),
+            Mode::Sixel if surface.measured => sixel_images(frame, &[whole], surface),
+            Mode::Sixel => {
+                let image = frame.scaled(&whole, surface.width, surface.height);
+                cursor(&whole) + &sixel::encode(&image, &image.whole(surface.cols, surface.rows))
+            }
+            _ => iterm_image(&png, &whole),
         }
     }
 
-    fn draw_areas(&mut self, png: &str, frame: &Frame, areas: &[Area], shift: i32, surface: &Surface) -> Option<String> {
+    fn draw_areas(&mut self, png: Option<&str>, frame: &Frame, areas: &[Area], shift: i32, surface: &Surface) -> Option<String> {
         if self.mode == Mode::Sixel {
-            return surface.measured.then(|| framed(&scroll_region(shift, surface.rows), &sixel_images(frame, areas), areas));
+            return surface.measured.then(|| framed(&scroll_region(shift, surface.rows), &sixel_images(frame, areas, surface), areas));
         }
         let parts: Vec<(Area, String)> =
             areas.iter().map(|area| Some((*area, base64::encode(&frame.encode_png(area)?)))).collect::<Option<_>>()?;
-        if parts.iter().map(|(_, part)| part.len()).sum::<usize>() >= png.len() {
+        if png.is_some_and(|png| parts.iter().map(|(_, part)| part.len()).sum::<usize>() >= png.len()) {
             return None;
         }
         if self.mode != Mode::Kitty {
@@ -395,6 +514,47 @@ mod tests {
                 assert!(up.out.contains("\x1b[5;1H\x1b_Ga=p,i=1,p=1,z=1,q=2,C=1,x=0,y=160,w=1280,h=640,c=160,r=40\x1b\\"));
                 assert!(up.out.contains("\x1b[50;1H\x1b_Ga=p,i=3,p=1,z=3,q=2,C=1,x=0,y=0,w=1280,h=16,c=160,r=1\x1b\\"));
             }
+        }
+
+        fn part_of(frame: &Frame, area: &Area) -> String {
+            base64::encode(&frame.encode_png(area).unwrap())
+        }
+
+        #[test]
+        fn new_rows_are_drawn_only_when_the_rows_beside_them_match() {
+            let pages = [0, 5, 10, 20].map(scrolled_page);
+            let mut canvas = Canvas::new(Mode::Kitty, true);
+            canvas.draw(&shot(&pages[0]), &SURFACE).unwrap();
+            assert_eq!(canvas.new_rows(5, &SURFACE), None);
+            canvas.draw(&shot(&pages[1]), &SURFACE).unwrap();
+            let area = canvas.new_rows(5, &SURFACE).unwrap();
+            assert_eq!((area.row, area.rows), (37, 13));
+            assert!(canvas.draw_scroll(&part_of(&pages[3], &area), &area, 5, &SURFACE).is_none());
+            assert!(canvas.draw_scroll(&shot(&pages[0]), &area, 5, &SURFACE).is_none());
+            let (shift, drawing) = canvas.draw_scroll(&part_of(&pages[2], &area), &area, 5, &SURFACE).unwrap();
+            assert_eq!((shift, drawing.cells), (5, 160 * 5));
+            assert_eq!(canvas.shown.as_ref(), Some(&pages[2]));
+            let above = canvas.new_rows(-5, &SURFACE).unwrap();
+            assert_eq!((above.row, above.rows), (0, 13));
+            let (shift, _) = canvas.draw_scroll(&part_of(&pages[0], &above), &above, -5, &SURFACE).unwrap();
+            assert_eq!((shift, canvas.shown.as_ref()), (-10, Some(&pages[0])));
+            assert_eq!(canvas.new_rows(12, &SURFACE), None);
+        }
+
+        #[test]
+        fn a_whole_capture_corrects_what_a_part_left_out() {
+            let base = page(20, 250);
+            let caret = with_caret(&base);
+            let mut canvas = Canvas::new(Mode::Kitty, true);
+            canvas.draw(&shot(&base), &SURFACE).unwrap();
+            assert_eq!(canvas.busy_area(&SURFACE), None);
+            canvas.draw(&shot(&caret), &SURFACE).unwrap();
+            let area = canvas.busy_area(&SURFACE).unwrap();
+            assert_eq!((area.col, area.row, area.cols, area.rows), (33, 19, 17, 3));
+            assert!(matches!(canvas.draw_part(&part_of(&caret, &area), &area, &SURFACE), Part::Same));
+            assert!(matches!(canvas.draw_part("", &area, &SURFACE), Part::Missed));
+            assert!(matches!(canvas.draw_part(&part_of(&base, &area), &area, &SURFACE), Part::Drawn(Drawing { cells: 1, .. })));
+            assert_eq!(canvas.draw(&shot(&caret), &SURFACE).unwrap().unwrap().cells, 1);
         }
 
         #[test]
