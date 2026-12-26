@@ -14,23 +14,26 @@ use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow};
 use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 use windows::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, GWL_STYLE, GWLP_USERDATA, GetClientRect,
-    GetWindowLongPtrW, GetWindowPlacement, HTCAPTION, HWND_TOP, IDC_ARROW, IsIconic, LoadCursorW, MA_NOACTIVATE, MINMAXINFO, PostMessageW,
-    RegisterClassExW, SW_HIDE, SW_MAXIMIZE, SW_RESTORE, SW_SHOWNA, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, ShowWindow, WA_INACTIVE,
-    WINDOW_EX_STYLE, WINDOWPLACEMENT, WM_ACTIVATE, WM_CLOSE, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_MOUSEACTIVATE, WM_MOVE,
-    WM_NCCREATE, WM_NCDESTROY, WM_NCLBUTTONDOWN, WM_QUERYENDSESSION, WM_SETFOCUS, WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOMMAND, WNDCLASSEXW,
-    WNDPROC, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
+    GetWindowLongPtrW, GetWindowPlacement, HTCAPTION, HWND_TOP, IDC_ARROW, IsIconic, LoadCursorW, LoadIconW, MA_NOACTIVATE, MINMAXINFO,
+    PostMessageW, RegisterClassExW, SW_HIDE, SW_MAXIMIZE, SW_RESTORE, SW_SHOWNA, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos,
+    ShowWindow, WA_INACTIVE, WINDOW_EX_STYLE, WINDOWPLACEMENT, WM_ACTIVATE, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
+    WM_GETMINMAXINFO, WM_MOUSEACTIVATE, WM_MOVE, WM_NCCREATE, WM_NCDESTROY, WM_NCLBUTTONDOWN, WM_QUERYENDSESSION, WM_SETFOCUS,
+    WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOMMAND, WNDCLASSEXW, WNDPROC, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
 };
 use windows::core::{BOOL, PCWSTR, w};
 
 use super::menu;
 use super::runtime;
 use super::strings::wide;
+use super::taskbar;
 use crate::types::{Event, Rect, WindowId, WindowOptions};
 
 pub(crate) const HOST_ORIGIN: i32 = -30000;
 const DEFAULT_SIZE: (f64, f64) = (1280.0, 800.0);
 const BASE_DPI: f64 = 96.0;
+const APP_ICON: PCWSTR = PCWSTR(std::ptr::without_provenance(1));
 const DARK_BACKGROUND: u32 = 0x0013_1111;
 const LIGHT_BACKGROUND: u32 = 0x00FF_FFFF;
 
@@ -55,6 +58,7 @@ pub(crate) fn register_class(name: PCWSTR, procedure: WNDPROC, redraw: bool) -> 
         style: if redraw { CS_HREDRAW | CS_VREDRAW } else { Default::default() },
         lpfnWndProc: procedure,
         hInstance: instance(),
+        hIcon: unsafe { LoadIconW(Some(instance()), APP_ICON) }.unwrap_or_default(),
         hCursor: unsafe { LoadCursorW(None, IDC_ARROW) }.unwrap_or_default(),
         hbrBackground: HBRUSH::default(),
         lpszClassName: name,
@@ -172,6 +176,7 @@ pub(crate) fn build_window(id: WindowId, options: &WindowOptions) -> Result<HWND
     };
     apply_theme(hwnd, is_dark());
     menu::attach(hwnd);
+    taskbar::adopt(hwnd);
     let _ = unsafe { ShowWindow(hwnd, if hidden { SW_SHOWNOACTIVATE } else { SW_SHOWNORMAL }) };
     Ok(hwnd)
 }
@@ -360,6 +365,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
         return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
     };
     match message {
+        WM_DESTROY => {
+            taskbar::release(hwnd);
+            LRESULT(0)
+        }
         WM_CLOSE => {
             runtime::emit(Event::WindowCloseRequested(id));
             LRESULT(0)

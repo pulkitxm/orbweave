@@ -90,6 +90,12 @@ pub fn enabled(profile: &str, packs: &[String], tool: &str) -> bool {
     packs.iter().any(|pack| PACKS.iter().any(|(name, tools)| name == pack && tools.contains(&tool)))
 }
 
+pub fn unlisted(tool: &str) -> String {
+    let pack = PACKS.iter().find(|(_, tools)| tools.contains(&tool)).map(|(name, _)| *name);
+    let list = pack.map_or_else(String::new, |pack| format!(", or add it to your tools with tools_enable {{\"packs\":[\"{pack}\"]}}"));
+    format!("{tool} is not in your tool list; call it as a step of run: {{\"steps\":[{{\"tool\":\"{tool}\"}}]}}{list}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -97,6 +103,15 @@ mod tests {
     #[test]
     fn the_core_profile_has_twenty_tools() {
         assert_eq!(CORE.len(), 20);
+    }
+
+    #[test]
+    fn unlisted_tools_say_how_to_reach_them() {
+        assert_eq!(
+            unlisted("record_start"),
+            r#"record_start is not in your tool list; call it as a step of run: {"steps":[{"tool":"record_start"}]}, or add it to your tools with tools_enable {"packs":["recording"]}"#
+        );
+        assert!(!unlisted("extract").contains("tools_enable"));
     }
 
     #[test]

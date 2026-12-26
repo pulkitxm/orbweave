@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use orbweave_platform::slices::browse::{Destination, SaveRequest};
-use orbweave_platform::{App, Event, Reply, WebViewId, WindowId};
+use orbweave_platform::{App, Event, Pick, Reply, WebViewId, WindowId};
 use orbweave_registry::{Field, Permission, Shape};
 use serde_json::{Value, json};
 
@@ -124,7 +124,8 @@ pub fn ask(app: &mut App, window: WindowId, suggested: &Path, reply: Reply<Optio
     if let Some(dir) = suggested.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    app.choose_save_path(Some(window), suggested, reply);
+    let pick = Pick::Save { suggested: suggested.to_owned(), types: Vec::new() };
+    app.pick(Some(window), pick, Box::new(move |app, paths| reply(app, paths.map(|paths| paths.into_iter().next()))));
 }
 
 pub fn choose_destination(browser: &mut Browser, app: &mut App, request: SaveRequest) {

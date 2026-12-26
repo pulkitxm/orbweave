@@ -26,8 +26,8 @@ mod scenario {
     use orbweave_platform::slices::env::{CookieKey, DocumentResponse, EnvEvent, NativeEmulation, Overlay, RecorderOptions, VideoFormat};
     use orbweave_platform::slices::page::{AuthAnswer, AuthChallenge, ImageFormat, PrintOptions, Rgba};
     use orbweave_platform::{
-        App, Content, Cookie, Corners, DialogKind, Event, HostId, Key, Menu, MenuEntry, MenuItem, Modifiers, Parent, Rect, StandardItem,
-        Store, UserScript, WebViewId, WebViewOptions, WindowId, WindowOptions, World, run, set_chrome_resolver,
+        App, Content, Cookie, Corners, DialogKind, Event, HostId, Key, Menu, MenuEntry, MenuItem, Modifiers, Parent, Pick, Rect,
+        StandardItem, Store, UserScript, WebViewId, WebViewOptions, WindowId, WindowOptions, World, run, set_chrome_resolver,
     };
 
     const HOST_SIZE: (f64, f64) = (800.0, 600.0);
@@ -736,14 +736,15 @@ if (location.search === "?seed") {
             let window = STATE.with_borrow(|state| state.window);
             let chosen = std::rc::Rc::new(RefCell::new(None));
             let answer = std::rc::Rc::clone(&chosen);
-            app.choose_files(window, true, Box::new(move |paths| *answer.borrow_mut() = Some(paths)));
-            check(*chosen.borrow() == Some(Vec::new()), "file choosing ends at once with no files");
+            let files = Pick::Files { multiple: true, types: Vec::new() };
+            app.pick(window, files, Box::new(move |_, paths| *answer.borrow_mut() = Some(paths)));
             check(app.show_inspector(page(), false) == Err("the inspector needs a visible window".into()), "inspector refused");
             check(!app.open_path(&std::env::temp_dir()), "no other app is started");
             app.print(
                 page(),
                 window,
                 Box::new(move |app, result| {
+                    check(chosen.take() == Some(Err("choosing files needs a visible window".into())), "no files are chosen");
                     check(result == Err("printing needs a visible window".into()), &format!("print {result:?}"));
                     check(gtk::toplevel_count() == before, "no window was opened");
                     next(app);

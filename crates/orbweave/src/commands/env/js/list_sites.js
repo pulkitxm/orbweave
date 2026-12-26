@@ -1,6 +1,6 @@
-(function (text) {
+(function (index, lines) {
   "use strict";
-  const data = JSON.parse(text);
+  const data = JSON.parse(index);
   const outer = location.ancestorOrigins || [];
 
   function hostOf(address) {
@@ -33,5 +33,7 @@
   for (const name of own) {
     if (Object.hasOwn(data.sites, name)) data.sites[name].forEach((index) => found.add(index));
   }
-  return Array.from(found, (index) => data.rules[index]).filter((rule) => !rule.out || !rule.out.some((name) => own.has(name)));
+  if (!found.size) return [];
+  const rules = lines.split("\n");
+  return Array.from(found, (line) => JSON.parse(rules[line])).filter((rule) => !rule.out || !rule.out.some((name) => own.has(name)));
 })

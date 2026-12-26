@@ -1,0 +1,17 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Your cart</title></head>
+<body><header><a href="/shop">Fernwood</a></header><main><h1>Your cart</h1>
+<table><thead><tr><th>Product</th><th>Price</th><th></th></tr></thead><tbody id="rows"></tbody></table><p id="total"></p>
+<a id="go" href="/shop/checkout">Go to checkout</a></main>
+<script>
+let cart = JSON.parse(localStorage.getItem("cart") || "[]");
+function draw() {
+  document.getElementById("rows").innerHTML = cart.map((item, i) => "<tr><td>" + item.name + "</td><td>$" + item.price + "</td><td><button data-i=" + i + ">Remove</button></td></tr>").join("");
+  document.getElementById("total").textContent = "Total $" + cart.reduce((sum, item) => sum + item.price, 0);
+  document.querySelectorAll("button").forEach((button) => (button.onclick = () => {
+    cart.splice(Number(button.dataset.i), 1);
+    localStorage.setItem("cart", JSON.stringify(cart));
+    draw();
+  }));
+}
+draw();
+</script></body></html>

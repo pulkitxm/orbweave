@@ -4,7 +4,7 @@ use orbweave_platform::App;
 use orbweave_registry::{CommandSpec, Example, Field, Shape};
 use serde_json::{Value, json};
 
-use super::common::{Access, Live, display_ref, envelope_shape, read_params, spec, text, timeout, with_live};
+use super::common::{Access, Live, display_ref, envelope_shape, spec, tab_field, text, timeout, timeout_field, with_live};
 use super::engine;
 use super::envelope::{Action, Marks, envelope_text, finish, marks};
 use crate::browser::Browser;
@@ -23,6 +23,12 @@ pub fn commands() -> Vec<Command> {
     vec![wait_for(), wait_any()]
 }
 
+fn wait_params(mut fields: Vec<Field>) -> Vec<Field> {
+    fields.push(tab_field());
+    fields.push(timeout_field(WAIT_TIMEOUT));
+    fields
+}
+
 fn condition_fields() -> Vec<Field> {
     vec![
         Field::optional("text", "Text that should appear", Shape::string()),
@@ -31,7 +37,11 @@ fn condition_fields() -> Vec<Field> {
         Field::optional("url", "URL glob, such as **/orders/*", Shape::string()),
         Field::optional("load", "domcontentloaded, load or network", Shape::one_of(LOADS)),
         Field::optional("js", "JavaScript expression that should become true", Shape::string()),
-        Field::optional("event", "download, popup, dialog or navigation", Shape::one_of(EVENTS)),
+        Field::optional(
+            "event",
+            "download, popup, dialog or navigation, also when the previous action already caused it",
+            Shape::one_of(EVENTS),
+        ),
     ]
 }
 
@@ -119,11 +129,12 @@ struct Race {
     conditions: Vec<Condition>,
     marks: Marks,
     deadline: Instant,
+    limit: Duration,
     done: Fired,
 }
 
 fn race(browser: &mut Browser, app: &mut App, race_state: Race) {
-    let Race { live, conditions, marks, deadline, done } = race_state;
+    let Race { live, conditions, marks, deadline, limit, done } = race_state;
     for (index, condition) in conditions.iter().enumerate() {
         if let Condition::Event(kind) = condition
             && event_fired(browser, &live.tab, kind, &marks)
@@ -140,7 +151,7 @@ fn race(browser: &mut Browser, app: &mut App, race_state: Race) {
         })
         .collect();
     let single = conditions.len() == 1;
-    probe(browser, app, Race { live, conditions, marks, deadline, done }, engines, single);
+    probe(browser, app, Race { live, conditions, marks, deadline, limit, done }, engines, single);
 }
 
 fn probe(browser: &mut Browser, app: &mut App, race_state: Race, mut engines: Vec<(usize, Value)>, single: bool) {
@@ -148,8 +159,8 @@ fn probe(browser: &mut Browser, app: &mut App, race_state: Race, mut engines: Ve
         let remaining = race_state.deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             let labels: Vec<String> = race_state.conditions.iter().map(Condition::label).collect();
-            let error = CommandError::timeout(format!("waited for {} without success", labels.join(" or ")))
-                .with_hint("snapshot to see the page, then retry with a longer timeout");
+            let error = CommandError::timeout(format!("{} did not happen within {} ms", labels.join(" or "), race_state.limit.as_millis()))
+                .with_hint("snapshot to see the page, or wait_for with a longer timeout");
             return (race_state.done)(browser, app, Err(Failure::Command(error)));
         }
         let pause = if single && race_state.conditions.iter().all(|c| matches!(c, Condition::Event(_))) {
@@ -211,13 +222,14 @@ fn run_wait(ctx: &mut crate::command::Ctx<'_>, args: Value, responder: Responder
             Err(failure) => return responder.send(Err(failure)),
         };
         let started = Instant::now();
-        let start_marks = marks(browser, &live.tab);
+        let now = marks(browser, &live.tab);
+        let start_marks = browser.page.tab(&live.tab).recent.take().unwrap_or(now);
         let listed = conditions.clone();
         let done: Fired = Box::new(move |browser, app, result| {
             let result = result.map(|(index, value)| fired_value(index, &listed[index], &value, started));
             finish(browser, app, action, result, responder);
         });
-        race(browser, app, Race { live, conditions, marks: start_marks, deadline: Instant::now() + limit, done });
+        race(browser, app, Race { live, conditions, marks: start_marks, deadline: Instant::now() + limit, limit, done });
     });
 }
 
@@ -230,7 +242,7 @@ pub fn wait_for() -> Command {
     ));
     params.push(Field::optional("quiet", "Leave out the page diff", Shape::Bool));
     let spec = CommandSpec {
-        params: read_params(params),
+        params: wait_params(params),
         output: envelope_shape(Vec::new()),
         examples: &[
             Example { summary: "Wait for a confirmation", args: r#"{"text":"Order placed"}"#, cli: "wait for --text \"Order placed\"" },
@@ -258,7 +270,7 @@ pub fn wait_for() -> Command {
 
 pub fn wait_any() -> Command {
     let spec = CommandSpec {
-        params: read_params(vec![
+        params: wait_params(vec![
             Field::required(
                 "conditions",
                 "Conditions, each shaped like wait_for's arguments",

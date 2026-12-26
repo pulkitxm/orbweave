@@ -372,6 +372,9 @@ fn conclude(
         return finish(browser, app, action, Ok(summary), responder);
     }
     let Some(button) = next else {
+        let mut summary = summary;
+        summary["submitted"] = json!(false);
+        summary["note"] = json!("filled, but no submit button belongs to these fields; click the button that sends them");
         return finish(browser, app, action, Ok(summary), responder);
     };
     let tab = live.tab.clone();

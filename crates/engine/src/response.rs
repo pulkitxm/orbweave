@@ -439,6 +439,12 @@ fn without_lone_surrogates(raw: &str) -> Cow<'_, str> {
     }
 }
 
+pub fn mark_of(raw: &str) -> Option<(u64, u64)> {
+    let (_, tail) = raw.rsplit_once("\"mark\":[")?;
+    let (refs, snapshots) = tail.strip_suffix("]}")?.split_once(',')?;
+    Some((refs.parse().ok()?, snapshots.parse().ok()?))
+}
+
 pub fn parse_value(raw: &str) -> Result<Value, EngineError> {
     let raw = without_lone_surrogates(raw);
     let envelope: Envelope = serde_json::from_str(&raw).map_err(|error| EngineError::bridge(format!("malformed agent reply: {error}")))?;

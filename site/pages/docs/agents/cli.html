@@ -19,7 +19,7 @@ status: shipped
   <li><strong><a href="/docs/agents/tools/#targets">Targets</a></strong> are one string, so quote them: <code>'role:button "Save"'</code>, <code>label:Email</code>, <code>@e12</code>.</li>
   <li><strong>Typos</strong> in commands and flags get a "did you mean" suggestion. A bad value gets the list of allowed ones.</li>
 </ul>
-<p>Common parameters such as <code>--tab</code>, <code>--space</code> and <code>--timeout</code> belong to the commands that have them and go after the command words. <code>--timeout</code> is in milliseconds: 5000 for most commands and 15000 for loading a page.</p>
+<p>Common parameters such as <code>--tab</code>, <code>--space</code> and <code>--timeout</code> belong to the commands that have them and go after the command words. <code>--timeout</code> is in milliseconds: 5000 for most commands, 15000 for loading a page and for <code>wait_for</code> and <code>wait_any</code>, and 30000 for <code>auth_login</code>.</p>
 
 <h2>Global flags</h2>
 <table>

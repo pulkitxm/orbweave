@@ -9,7 +9,16 @@
     right: params.has('right'),
     prompts: params.has('prompts'),
     many: params.has('many') ? Number(params.get('many')) || 2000 : 0,
+    awkward: params.has('awkward'),
+    single: params.has('single'),
+    update: params.has('update'),
+    spaces: Number(params.get('spaces')) || 0,
+    agents: Number(params.get('agents')) || 0,
+    width: Number(params.get('width')) || 0,
+    motion: params.get('motion'),
+    platform: params.get('platform'),
   };
+  if (params.has('text')) root.document.documentElement.style.fontSize = params.get('text') + '%';
   const state = root.MockState.state(options);
   const log = [];
   const listeners = [];
@@ -80,7 +89,7 @@
     const taken = take(args.id);
     if (!taken) return false;
     let list = args.section === 'pinned' ? target.pinned : target.today;
-    if (args.folder) list = find(args.folder).node.children;
+    if (args.folder) list = (find(args.folder) || { node: { children: list } }).node.children;
     const at = args.index == null ? list.length : Math.min(args.index, list.length);
     if (taken.node.type === 'tab') taken.node.pinned_url = args.section === 'pinned' ? taken.node.pinned_url || taken.node.url : null;
     list.splice(at, 0, taken.node);
@@ -96,6 +105,82 @@
 
   function active() {
     return state.spaces.find((s) => s.id === state.active_space);
+  }
+
+  function visible(space) {
+    const out = [];
+    const walk = (nodes) => nodes.forEach((n) => (n.type === 'folder' ? walk(n.children) : out.push(n.id)));
+    walk(space.pinned);
+    walk(space.today);
+    return out;
+  }
+
+  function splitWith(tab) {
+    return state.spaces.flatMap((s) => s.splits || []).find((split) => split.tabs.includes(tab)) || null;
+  }
+
+  function settle() {
+    for (const s of state.spaces) {
+      const known = visible(s);
+      for (const split of s.splits || []) split.tabs = split.tabs.filter((id) => known.includes(id));
+      s.splits = (s.splits || []).filter((split) => split.tabs.length > 1);
+      for (const split of s.splits) split.focused = Math.max(0, split.tabs.indexOf(s.active_tab));
+      if (!known.includes(s.active_tab)) s.active_tab = null;
+    }
+    const w = state.window;
+    w.active_tab = active().active_tab;
+    const split = w.active_tab && splitWith(w.active_tab);
+    w.shown = split ? split.tabs.slice() : w.active_tab ? [w.active_tab] : [];
+    if (w.peek && !find(w.peek) && !state.tabs[w.peek]) w.peek = null;
+    const alive = new Set(allTabs().map((t) => t.node.id).concat(w.peek || []));
+    state.prompts = state.prompts.filter((p) => !p.tab || alive.has(p.tab));
+    for (const id of Object.keys(state.find)) if (!alive.has(id)) delete state.find[id];
+  }
+
+  function show(id) {
+    const hit = find(id);
+    if (!hit || !hit.space) return;
+    state.active_space = hit.space.id;
+    hit.space.active_tab = id;
+  }
+
+  function drop(id) {
+    const hit = find(id);
+    if (!hit || !hit.space) return;
+    const order = visible(hit.space);
+    const at = order.indexOf(id);
+    if (hit.space.active_tab === id) hit.space.active_tab = order[at + 1] || order[at - 1] || null;
+    take(id);
+    delete state.tabs[id];
+  }
+
+  let made = 0;
+  function fresh(prefix) {
+    made += 1;
+    return prefix + made;
+  }
+
+  function openTab(args) {
+    const s = active();
+    const url = args.url || 'orbweave://start';
+    const node = { type: 'tab', id: fresh('n'), url, title: args.title || url.replace(/^https?:\/\//, ''), favicon: null };
+    s.today.unshift(node);
+    state.tabs[node.id] = { id: node.id, loading: true, progress: 0.1 };
+    if (!args.background) show(node.id);
+    return { tab: node.id };
+  }
+
+  function release(folder) {
+    for (const s of state.spaces) {
+      for (const list of lists(s)) {
+        const from = (nodes) => {
+          const at = nodes.findIndex((n) => n.id === folder);
+          if (at !== -1) return nodes.splice(at, 1, ...nodes[at].children);
+          return nodes.filter((n) => n.type === 'folder').some((n) => from(n.children));
+        };
+        if (from(list)) return;
+      }
+    }
   }
 
   function toast(text) {
@@ -141,20 +226,61 @@
         return { memory_bytes: 4e7 + args.tab.length * 13e6, cpu_ms: Date.now() % 5000 };
       case 'archive.search':
         return { entries: state.archive };
-      case 'tab.show': {
-        const hit = find(args.tab);
-        if (hit && hit.space) {
-          state.active_space = hit.space.id;
-          hit.space.active_tab = args.tab;
-          state.window.active_tab = args.tab;
-          state.window.shown = [args.tab];
-        }
+      case 'tab.show':
+        show(args.tab);
         return { tab: args.tab };
+      case 'tab.open':
+        return openTab(args);
+      case 'tab.duplicate': {
+        const hit = find(args.tab);
+        return hit && hit.space ? openTab({ url: hit.node.url, title: hit.node.title }) : {};
       }
-      case 'tab.close': {
-        const taken = take(args.tab);
-        if (taken && taken.space.active_tab === args.tab) taken.space.active_tab = null;
+      case 'tab.close':
+      case 'tab.archive':
+        drop(args.tab);
         return {};
+      case 'today.clear':
+        s.today.filter((n) => n.type === 'tab').forEach((n) => drop(n.id));
+        return {};
+      case 'navigate':
+        Object.assign(find(args.tab).node, { url: args.url, title: args.url });
+        state.tabs[args.tab] = Object.assign({}, state.tabs[args.tab], { url: args.url, title: args.url, loading: true, progress: 0.2 });
+        return {};
+      case 'tab.sleep':
+        state.tabs[args.tab] = Object.assign({}, state.tabs[args.tab], { state: 'asleep', sleeping: true });
+        return {};
+      case 'split.create':
+        s.splits = (s.splits || []).filter((split) => !split.tabs.some((id) => args.tabs.includes(id)));
+        s.splits.push({ id: fresh('v'), tabs: args.tabs.slice(), layout: 'columns', focused: 0 });
+        return {};
+      case 'split.add': {
+        const split = (s.splits || []).find((entry) => entry.id === args.split);
+        if (!split || split.tabs.length > 3 || split.tabs.includes(args.tab)) throw new Error('A split holds four tabs');
+        split.tabs.push(args.tab);
+        return {};
+      }
+      case 'favorite.add': {
+        const { node } = find(args.tab);
+        state.favorites.push({ id: fresh('fav'), url: node.url, title: node.title, favicon: node.favicon });
+        return {};
+      }
+      case 'favorite.remove':
+        state.favorites = state.favorites.filter((f) => f.id !== args.favorite);
+        return {};
+      case 'folder.delete':
+        release(args.folder);
+        return {};
+      case 'space.create':
+        state.spaces.push({ id: fresh('s'), name: args.name, icon: '', theme: { color: '#7c6cf2' }, active_tab: null, pinned: [], today: [] });
+        state.active_space = state.spaces[state.spaces.length - 1].id;
+        return {};
+      case 'peek.expand': {
+        const live = state.tabs[state.window.peek] || {};
+        const known = find(state.window.peek);
+        const opened = known ? { tab: state.window.peek } : openTab({ url: live.url || 'https://wiki.example.org/', title: live.title });
+        show(opened.tab);
+        state.window.peek = null;
+        return opened;
       }
       case 'tab.move': {
         const hit = find(args.tab);
@@ -177,7 +303,7 @@
         find(args.folder).node.color = args.color;
         return {};
       case 'folder.create': {
-        const folder = { type: 'folder', id: 'f' + Date.now(), name: args.name || 'New folder', collapsed: false, children: [] };
+        const folder = { type: 'folder', id: fresh('f'), name: args.name || 'New folder', collapsed: false, children: [] };
         s.pinned.push(folder);
         return { folder: folder.id, name: folder.name, collapsed: false, tabs: [] };
       }
@@ -207,6 +333,7 @@
         return {};
       case 'peek':
         state.window.peek = args.tab || 't_peek';
+        if (!args.tab) state.tabs.t_peek = { id: 't_peek', url: args.url, title: args.url };
         state.window.peek_mode = args.mode || 'panel';
         return {};
       case 'peek.close':
@@ -251,6 +378,7 @@
   }
 
   function pushState() {
+    settle();
     deliver({ type: 'state', state });
   }
 
@@ -260,7 +388,7 @@
     listeners.forEach((fn) => fn(message));
     if (message.type === 'ready') {
       setTimeout(() => deliver({ type: 'commands', commands: COMMANDS }), 0);
-      return setTimeout(pushState, 0);
+      return params.has('late') ? undefined : setTimeout(pushState, 0);
     }
     if (message.type !== 'invoke') return;
     setTimeout(() => {
@@ -276,5 +404,5 @@
   }
 
   root.orbweaveHost = host;
-  root.MockCore = { state, log, deliver, pushState, onMessage: (fn) => listeners.push(fn), options, params };
+  root.MockCore = { state, log, deliver, pushState, find, fresh, visible, active, handle, onMessage: (fn) => listeners.push(fn), options, params };
 })(globalThis);

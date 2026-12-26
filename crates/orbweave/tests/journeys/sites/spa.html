@@ -1,0 +1,35 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Tasks</title></head><body><div id="root"></div>
+<script>
+const root = document.getElementById("root");
+let tasks = ["Write brief", "Book venue", "Send invites"].map((name, id) => ({ id, name, done: false }));
+let draft = "", ticks = 0;
+const escape = (value) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+const link = (path, name) => '<a href="' + path + '"' + (location.pathname === path ? ' aria-current="page"' : "") + ">" + name + "</a> ";
+function render() {
+  const active = document.activeElement && document.activeElement.id;
+  const shown = tasks.filter((task) => location.pathname !== "/spa/done" || task.done);
+  document.title = location.pathname === "/spa/done" ? "Done tasks" : "Tasks";
+  root.innerHTML = "<nav>" + link("/spa", "All") + link("/spa/done", "Done") + '</nav><main><h1>' + document.title + '</h1><p>Synced ' + ticks + ' times</p><form><input id="new" aria-label="New task" value="' + escape(draft) + '"> <button>Add</button></form><ul>' +
+    shown.map((task) => '<li><label><input type="checkbox" data-id="' + task.id + '"' + (task.done ? " checked" : "") + "> " + escape(task.name) + '</label> <button data-remove="' + task.id + '" aria-label="Remove ' + escape(task.name) + '">Remove</button></li>').join("") + "</ul></main>";
+  if (active) document.getElementById(active)?.focus();
+}
+root.addEventListener("input", (event) => { if (event.target.id === "new") draft = event.target.value; });
+root.addEventListener("change", (event) => {
+  const task = tasks.find((item) => String(item.id) === event.target.dataset.id);
+  if (task) { task.done = event.target.checked; render(); }
+});
+root.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (draft) tasks = tasks.concat({ id: tasks.length + 10, name: draft, done: false });
+  draft = "";
+  render();
+});
+root.addEventListener("click", (event) => {
+  const anchor = event.target.closest("a");
+  if (anchor) { event.preventDefault(); history.pushState({}, "", anchor.getAttribute("href")); setTimeout(render, 150); return; }
+  if (event.target.dataset.remove) { tasks = tasks.filter((task) => String(task.id) !== event.target.dataset.remove); render(); }
+});
+addEventListener("popstate", render);
+setInterval(() => { ticks++; render(); }, 250);
+render();
+</script></body></html>

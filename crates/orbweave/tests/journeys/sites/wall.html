@@ -1,0 +1,20 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>The Daily Moss</title>
+<style>#wall{position:fixed;inset:0;background:#0008}#wall div{background:#fff;margin:20vh auto;width:420px;padding:20px}#offer{position:fixed;inset:0;background:#0008}#offer div{background:#fff;margin:25vh auto;width:380px;padding:20px}</style></head>
+<body><main><h1>The Daily Moss</h1><article><h2>Moss returns to the city</h2><p>Walls across town are turning green again.</p><button id="more">Read the full story</button><p id="rest" hidden>The gardeners say the rain did the rest.</p></article></main>
+<div id="wall" class="cookie-wall"><div><h2>We value your privacy</h2><p>We use cookies to remember you.</p><button>Accept all</button> <button>Reject all</button></div></div>
+<script>
+document.getElementById("more").onclick = () => (document.getElementById("rest").hidden = false);
+document.querySelectorAll("#wall button").forEach((button) => (button.onclick = () => {
+  document.cookie = "choice=" + (button.textContent === "Reject all" ? "reject" : "accept");
+  document.getElementById("wall").remove();
+  setTimeout(() => {
+    const offer = document.createElement("div");
+    offer.id = "offer";
+    offer.setAttribute("role", "dialog");
+    offer.setAttribute("aria-label", "Newsletter");
+    offer.innerHTML = '<div><h2>Join our newsletter</h2><label>Email <input type="email"></label> <button>Subscribe</button> <button aria-label="Close">×</button></div>';
+    offer.querySelector("[aria-label=Close]").onclick = () => offer.remove();
+    document.body.append(offer);
+  }, 300);
+}));
+</script></body></html>

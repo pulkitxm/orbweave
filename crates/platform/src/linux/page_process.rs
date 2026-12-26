@@ -1,22 +1,28 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::{CStr, c_int};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::sync::OnceLock;
 
-use super::ffi::{GError, Ptr, connect, cstring, g_error_free, g_object_unref};
+use super::ffi::{GError, Ptr, connect, cstring, g_error_free, g_object_unref, webkit_web_context_get_default};
+use super::ffi_env::g_variant_new_uint32;
 use super::ffi_page::{
-    g_unix_fd_list_get, webkit_user_message_get_fd_list, webkit_user_message_new, webkit_web_context_set_web_process_extensions_directory,
+    g_unix_fd_list_get, webkit_user_message_get_fd_list, webkit_user_message_new, webkit_web_context_send_message_to_all_extensions,
+    webkit_web_context_set_web_process_extensions_directory, webkit_web_context_set_web_process_extensions_initialization_user_data,
     webkit_web_view_send_message_to_page, webkit_web_view_send_message_to_page_finish,
 };
 use super::private::private_dir;
 use super::registry::id_from;
+use crate::Protections;
 use crate::slices::page::PageUsage;
 use crate::types::WebViewId;
 
 const EXTENSION: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/web_process_extension.so"));
 const EXTENSION_FILE: &str = "orbweave.so";
 const IDENTIFY: &CStr = c"orbweave.identify";
+const PRIVACY: &CStr = c"orbweave.privacy";
+const SEND_PRIVACY_SIGNAL: u32 = 1;
+const SEPARATE_CACHES: u32 = 2;
 const LOAD_COMMITTED: c_int = 2;
 const SC_CLK_TCK: c_int = 2;
 const USER_TICKS: usize = 11;
@@ -38,6 +44,7 @@ struct Processes {
 
 thread_local! {
     static PROCESSES: RefCell<Processes> = RefCell::default();
+    static ANNOUNCED: Cell<u32> = const { Cell::new(0) };
 }
 
 fn write_extension() -> std::io::Result<std::path::PathBuf> {
@@ -55,8 +62,31 @@ pub(crate) fn install(context: Ptr) {
         Ok(dir) => {
             let dir = cstring(&dir.to_string_lossy());
             unsafe { webkit_web_context_set_web_process_extensions_directory(context, dir.as_ptr()) };
+            connect(context, c"initialize-web-process-extensions", on_process_starts as Ptr, std::ptr::null_mut());
         }
-        Err(error) => eprintln!("orbweave-platform: page memory is not measured, the web process extension was not written: {error}"),
+        Err(error) => eprintln!(
+            "orbweave-platform: page memory is not measured and requests are not protected, the web process extension was not written: {error}"
+        ),
+    }
+}
+
+fn request_protections(protections: Protections) -> u32 {
+    let signal = if protections.global_privacy_control { SEND_PRIVACY_SIGNAL } else { 0 };
+    signal | if protections.separate_caches { SEPARATE_CACHES } else { 0 }
+}
+
+unsafe extern "C" fn on_process_starts(context: Ptr, _data: Ptr) {
+    let wanted = request_protections(crate::protections());
+    unsafe { webkit_web_context_set_web_process_extensions_initialization_user_data(context, g_variant_new_uint32(wanted)) };
+}
+
+pub(crate) fn protect_requests() {
+    let wanted = request_protections(crate::protections());
+    if ANNOUNCED.replace(wanted) != wanted {
+        unsafe {
+            let message = webkit_user_message_new(PRIVACY.as_ptr(), g_variant_new_uint32(wanted));
+            webkit_web_context_send_message_to_all_extensions(webkit_web_context_get_default(), message);
+        }
     }
 }
 

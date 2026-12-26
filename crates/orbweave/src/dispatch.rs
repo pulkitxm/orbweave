@@ -51,5 +51,7 @@ fn reachable(spec: &CommandSpec, caller: &Caller) -> bool {
 }
 
 fn describe(spec: &CommandSpec, error: &ValidationError) -> String {
-    format!("invalid arguments for {}: {}", spec.id, error.segments().join("; "))
+    let path = error.segments().join(".");
+    let subject = if path.is_empty() { "the arguments" } else { path.as_str() };
+    format!("invalid arguments for {}: {subject} {}", spec.id, error.message)
 }

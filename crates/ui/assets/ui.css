@@ -28,6 +28,7 @@ textarea {
   position: fixed;
   inset: 0;
   overflow: hidden;
+  overflow: clip;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -148,6 +149,10 @@ textarea {
 }
 
 .url-security {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: var(--type-sm);
   font-weight: 600;
   color: var(--warn-text);
@@ -156,7 +161,7 @@ textarea {
 
 .url-pill .url-input {
   flex: 1;
-  min-width: 0;
+  min-width: 24px;
   height: 100%;
   border: 0;
   padding: 0;
@@ -191,9 +196,20 @@ textarea {
   opacity: 1;
 }
 
+.sidebar-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  margin: calc(-1 * var(--space-1));
+  padding: var(--space-1);
+}
+
 .prompts,
 .favorites {
-  min-height: 0;
   overflow-y: auto;
   margin: calc(-1 * var(--space-1));
   padding: var(--space-1);
@@ -204,6 +220,7 @@ textarea {
   flex-direction: column;
   gap: var(--space-2);
   flex: 0 1 auto;
+  min-height: calc(4 * var(--control-h));
 }
 
 .prompts:empty {
@@ -235,6 +252,7 @@ textarea {
   left: var(--over-x);
   top: var(--over-y);
   width: var(--over-w);
+  min-height: 0;
   max-height: var(--over-h);
   margin: 0;
   padding: var(--space-2);
@@ -277,6 +295,15 @@ textarea {
   gap: var(--space-2);
 }
 
+.prompt-actions .btn {
+  max-width: 100%;
+  height: auto;
+  min-height: var(--control-h-sm);
+  padding-block: var(--space-px2);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .prompt-actions .prompt-field {
   flex: 1 1 100%;
   margin-bottom: 0;
@@ -295,6 +322,7 @@ textarea {
 
 .prompt-detail summary {
   width: fit-content;
+  padding-block: calc((var(--control-h-sm) - var(--type-base-lh)) / 2);
   border-radius: var(--radius-xs);
 }
 
@@ -363,10 +391,6 @@ textarea {
   overflow-x: hidden;
   margin-inline: calc(-1 * var(--space-1));
   padding-inline: var(--space-1);
-}
-
-.prompts:not(:empty) ~ .tree-wrap {
-  min-height: 0;
 }
 
 .tree-part {
@@ -564,9 +588,11 @@ textarea {
 }
 
 .agents {
-  flex: none;
-  display: flex;
-  flex-direction: column;
+  flex: 0 1 auto;
+  min-height: calc(var(--line-h) + var(--control-h) + var(--space-4));
+  max-height: 40%;
+  overflow-x: hidden;
+  overflow-y: auto;
   border-top: 1px solid var(--border-subtle);
   padding-top: var(--space-1);
 }
@@ -575,7 +601,7 @@ textarea {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  min-height: var(--control-h);
+  height: calc(var(--type-base-lh) + var(--type-sm-lh) + var(--space-1));
   padding-inline: var(--space-2) var(--space-1);
   border-radius: var(--radius-md);
 }
@@ -598,6 +624,12 @@ textarea {
   font-size: var(--type-sm);
   line-height: var(--type-sm-lh);
   color: var(--text-secondary);
+}
+
+:is(.agent-row, .download) .caption {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .agent-row .caption {
@@ -672,7 +704,7 @@ textarea {
   display: flex;
   align-items: center;
   gap: var(--space-1);
-  height: var(--control-h-lg);
+  min-height: var(--control-h-lg);
   flex: none;
 }
 
@@ -682,7 +714,24 @@ textarea {
   min-width: 0;
   justify-content: center;
   gap: var(--space-px2);
-  overflow: hidden;
+}
+
+.sidebar-foot[data-crowded="true"] {
+  flex-wrap: wrap;
+}
+
+.sidebar-foot[data-crowded="true"] .spaces {
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  order: -1;
+  max-height: calc(3 * 28px + 2 * var(--space-px2));
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.sidebar-foot[data-crowded="true"] .spaces + .icon-btn {
+  margin-inline-start: auto;
 }
 
 .space-btn {
@@ -717,7 +766,9 @@ textarea {
 }
 
 .space-glyph {
-  font-size: var(--type-sm);
+  max-width: 100%;
+  overflow: hidden;
+  font-size: min(var(--type-sm), 14px);
   font-weight: 600;
   line-height: 1;
 }
@@ -838,6 +889,7 @@ textarea {
   border-radius: var(--page-radius);
   box-shadow: var(--shadow-page), 0 0 0 100vmax var(--tint);
   overflow: hidden;
+  overflow: clip;
 }
 
 #app[data-framed="true"] .sidebar {
@@ -849,21 +901,34 @@ textarea {
 }
 
 .lane {
+  container-type: inline-size;
   position: relative;
   z-index: 1;
   display: flex;
+  flex-wrap: wrap;
+  align-content: space-evenly;
   align-items: center;
-  gap: var(--space-2);
+  gap: 0 var(--space-2);
   height: var(--lane-h);
   padding-inline: var(--space-2);
   overflow: hidden;
   border-bottom: 1px solid var(--border-subtle);
+  border-radius: var(--page-radius) var(--page-radius) 0 0;
   background: var(--bg);
 }
 
 #app[data-kind="quick"] .lane,
 .lane:not(:has(> :not([hidden]))) {
   border-bottom: 0;
+}
+
+:is(.agent-bar, .find-bar) {
+  margin-block: var(--space-1);
+}
+
+#app[data-kind="quick"] .lane {
+  align-content: flex-start;
+  padding-top: max(40px, 2.5rem);
 }
 
 .agent-bar {
@@ -878,13 +943,26 @@ textarea {
   background: color-mix(in srgb, var(--info) 12%, var(--bg));
 }
 
+.lane[data-rows="2"] :is(.agent-bar, .find-bar) {
+  flex: 1 0 100%;
+}
+
+@container (max-width: 30rem) {
+  .agent-bar [data-id="steps"] {
+    display: none;
+  }
+}
+
 .agent-bar-text {
+  min-width: 0;
   font-weight: 600;
+  overflow: hidden;
   white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .agent-bar-name {
-  flex: 1;
+  flex: 1 1 0;
   min-width: 0;
   color: var(--text-secondary);
   overflow: hidden;
@@ -896,6 +974,7 @@ textarea {
   display: flex;
   align-items: center;
   gap: 0;
+  width: min(max(376px, 24rem), 100%);
   margin-inline-start: auto;
   height: max(36px, 1.875rem);
   padding-inline: var(--space-1);
@@ -904,15 +983,20 @@ textarea {
   box-shadow: var(--shadow-sm);
 }
 
-.find-field {
-  width: 200px;
+.find-bar .find-field {
+  flex: 1 1 0;
+  min-width: 4rem;
   height: var(--line-h);
   margin-inline-end: var(--space-2);
 }
 
 .find-count {
-  min-width: 72px;
+  flex: 0 1 auto;
+  min-width: min(72px, 20%);
   padding-inline-end: var(--space-2);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   text-align: end;
   color: var(--text);
   font-size: var(--type-sm);
@@ -972,7 +1056,9 @@ textarea {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  max-width: 360px;
+  max-width: max(360px, 24rem);
+  max-height: var(--toast-h);
+  overflow-y: auto;
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-lg);
   background: var(--surface-raised);
@@ -1010,6 +1096,14 @@ textarea {
   background: var(--surface);
   border-bottom: 1px solid var(--border-subtle);
   z-index: 5;
+}
+
+.quick-bar .btn {
+  display: block;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .quick-host {
@@ -1089,6 +1183,10 @@ textarea {
   left: 50%;
   z-index: 30;
   width: min(640px, 100vw - 32px);
+  display: flex;
+  flex-direction: column;
+  max-height: calc(84vh - 16px);
+  overflow-y: auto;
   transform: translateX(-50%);
   padding: var(--space-2);
   border-radius: var(--radius-xl);
@@ -1132,6 +1230,8 @@ textarea {
 }
 
 .palette-list {
+  flex: 0 1 auto;
+  min-height: 0;
   max-height: min(60vh, 480px);
   overflow-y: auto;
 }
@@ -1204,7 +1304,9 @@ textarea {
 }
 
 .palette-empty {
+  grid-template-columns: minmax(0, 1fr);
   padding: var(--space-6);
+  overflow-wrap: anywhere;
 }
 
 .menu {

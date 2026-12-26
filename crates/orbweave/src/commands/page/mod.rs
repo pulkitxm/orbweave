@@ -124,6 +124,8 @@ pub struct OpenDialog {
 pub struct TabState {
     pub snapshot: Option<u64>,
     pub snapshot_nav: u64,
+    pub mark: (u64, u64),
+    pub recent: Option<envelope::Marks>,
     pub navigations: u64,
     pub last_navigation: Option<Value>,
     pub dialog: Option<OpenDialog>,

@@ -228,7 +228,12 @@ fn dispatch_step(browser: &mut Browser, app: &mut App, step: Step, mut report: R
         match outcome {
             Ok(value) => {
                 let line = first_line(browser, id, &value);
-                report.lines.push(json!({ "step": number, "tool": id, "status": "ok", "line": line }));
+                let mut line = json!({ "step": number, "tool": id, "status": "ok", "line": line });
+                let detail = if plan.returns == Return::Each { rest_lines(browser, id, &value) } else { String::new() };
+                if !detail.is_empty() {
+                    line["detail"] = json!(detail);
+                }
+                report.lines.push(line);
                 if let Some(name) = &name {
                     report.saved.insert(name.clone(), value.clone());
                 }
@@ -257,7 +262,7 @@ fn dispatch_step(browser: &mut Browser, app: &mut App, step: Step, mut report: R
 fn steps_field() -> Field {
     Field::required(
         "steps",
-        "Steps, each {tool, ...arguments}, with optional as (a name for later $name use), if (exists:<target>) and optional",
+        "Steps, each {tool, ...arguments}; tool is any orbweave tool, also one that is not in your list. Extra keys: as (a name for later $name use), if (exists:<target>) and optional",
         Shape::array_len(Shape::map(Shape::Any), 1, Some(100)),
     )
 }
@@ -383,9 +388,19 @@ pub fn run_text(value: &Value) -> String {
                 .iter()
                 .map(|step| {
                     let get = |key: &str| step.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
-                    format!("{} {} {}: {}", step.get("step").and_then(Value::as_u64).unwrap_or(0), get("status"), get("tool"), get("line"))
-                        .trim_end_matches(": ")
-                        .to_owned()
+                    let line = format!(
+                        "{} {} {}: {}",
+                        step.get("step").and_then(Value::as_u64).unwrap_or(0),
+                        get("status"),
+                        get("tool"),
+                        get("line")
+                    )
+                    .trim_end_matches(": ")
+                    .to_owned();
+                    match get("detail") {
+                        detail if detail.is_empty() => line,
+                        detail => format!("{line}\n{detail}"),
+                    }
                 })
                 .collect()
         })

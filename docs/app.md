@@ -233,11 +233,11 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | Slice | Commands |
 |---|---|
 | browse | 92 |
-| data | 45 |
+| data | 49 |
 | surfaces | 30 |
 | page | 85 |
 | env | 45 |
-| total | 297 |
+| total | 301 |
 
 ### browse (92 commands)
 
@@ -336,7 +336,7 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `zoom.out` | Manage | `orbweave zoom out` | `zoom_out` | full | shortcuts |
 | `zoom.reset` | Manage | `orbweave zoom reset` | `zoom_reset` | full | shortcuts |
 
-### data (45 commands)
+### data (49 commands)
 
 | Registry id | Permission | CLI | MCP tool | Profile | Source |
 |---|---|---|---|---|---|
@@ -355,6 +355,9 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `backup.targets` | Read | `orbweave backup targets` | `backup_targets` | full | backups |
 | `backup.verify` | Read | `orbweave backup verify` | `backup_verify` | full | backups |
 | `data.clear` | Sensitive | `orbweave data clear` | `data_clear` | full | downloads-history |
+| `default.browser.remove` | Admin | `orbweave default browser remove` | `default_browser_remove` | full | install |
+| `default.browser.set` | Admin | `orbweave default browser set` | `default_browser_set` | full | install |
+| `default.browser.status` | Read | `orbweave default browser status` | `default_browser_status` | full | install |
 | `import.arc` | Admin | `orbweave import arc` | `import_arc` | full | import |
 | `import.brave` | Admin | `orbweave import brave` | `import_brave` | full | import |
 | `import.chrome` | Admin | `orbweave import chrome` | `import_chrome` | full | import |
@@ -363,6 +366,7 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `import.list` | Read | `orbweave import list` | `import_list` | full | import |
 | `import.safari` | Admin | `orbweave import safari` | `import_safari` | full | import |
 | `import.show` | Admin | `orbweave import show` | `import_show` | full | import |
+| `settings.choose` | Admin | `orbweave settings choose` | `settings_choose` | full | tab-lifecycle |
 | `settings.get` | Read | `orbweave settings get` | `settings_get` | full | tab-lifecycle |
 | `settings.reset` | Sensitive | `orbweave settings reset` | `settings_reset` | full | tab-lifecycle |
 | `settings.set` | Sensitive | `orbweave settings set` | `settings_set` | full | tab-lifecycle |

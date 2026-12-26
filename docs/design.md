@@ -264,12 +264,14 @@ Every clickable control has a hover fill, a stronger pressed fill and a focus ri
 - `role="combobox"` with a `listbox`, `aria-activedescendant`, Up, Down, Enter and Escape. Recent items show before typing. Results refine on every keystroke with no animation, grouped under short section labels, most relevant first.
 - Result rows 36px, `--radius-md` (concentric with the 8px inset), selected row uses `--control-hover`. Shortcuts trail. A clear button appears only when there is text. At most two trailing icons sit in the field.
 - No results: `No results for "query"` plus one action, Clear search. The docs index is a static JSON file prefetched on idle; the field is real and focusable before it arrives.
+- One surface is open at a time. Opening the command bar, find, downloads or the sidebar closes an open menu or command bar.
 
 ### Sidebar
 
 - `--surface`, default width 240px, resizable 200 to 400px by dragging its edge (1:1 tracking). Under 720px window width it collapses into an overlay with `--backdrop`, opened by the sidebar toggle.
 - Two levels at most: Space, then folders of tabs. Section labels `--type-sm`, weight 600, `--text-secondary`. No dividers between rows. The Space tint applies to the sidebar background only.
-- **Spaces switcher.** A row of Space icons at the sidebar foot, 28px targets, the current Space on a selected fill with `aria-current="true"`. Each icon has the Space name as its accessible name and tooltip. Spaces are also reachable from the command bar and by shortcut. Space shortcuts never take `Cmd/Ctrl+1` to `9`, which keep their tab meaning. Swiping between Spaces tracks the pointer 1:1.
+- **Spaces switcher.** A row of Space icons at the sidebar foot, 28px targets, the current Space on a selected fill with `aria-current="true"`. Each icon has the Space name as its accessible name and tooltip. Spaces are also reachable from the command bar and by shortcut. Space shortcuts never take `Cmd/Ctrl+1` to `9`, which keep their tab meaning. Swiping between Spaces tracks the pointer 1:1. When the Spaces do not fit beside the foot buttons they move to rows of their own above them. A Space without an icon shows the first letters of its first two words. Icons and letters are always whole characters.
+- The address and the foot stay in place. Everything between them scrolls.
 
 ### Tab rows and folders
 
@@ -291,6 +293,7 @@ Every clickable control has a hover fill, a stronger pressed fill and a focus ri
 - Peek opens a link in a centered panel over the current tab: `width: min(960px, 100vw - 64px)`, `height: calc(100vh - 96px)`, `--radius-xl`, `--shadow-lg`, `--backdrop` behind it. Its header has the host, Open in new tab, Open in split view and Close. Escape or a backdrop click closes it and returns focus to the link.
 - Split view places two to four pages in cards with an 8px gap between them, in the same frame as a single page. The focused pane has a 2px `--accent` outline; the others stay at full contrast.
 - The page stays in view, dimmed by `--backdrop`, under a peek and the command bar. A menu does not dim it.
+- The agent bar and the find bar share one lane above the page. When both do not fit, the lane takes two rows, and View steps folds away first.
 
 ### Page frame
 

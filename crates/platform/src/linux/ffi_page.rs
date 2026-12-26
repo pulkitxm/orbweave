@@ -92,6 +92,15 @@ api! {
     fn gtk_file_dialog_set_initial_name(dialog: Ptr, name: *const c_char);
     fn gtk_file_dialog_save(dialog: Ptr, parent: Ptr, cancellable: Ptr, callback: Option<AsyncReady>, data: Ptr);
     fn gtk_file_dialog_save_finish(dialog: Ptr, result: Ptr, error: *mut *mut GError) -> Ptr;
+    fn gtk_file_dialog_select_folder(dialog: Ptr, parent: Ptr, cancellable: Ptr, callback: Option<AsyncReady>, data: Ptr);
+    fn gtk_file_dialog_select_folder_finish(dialog: Ptr, result: Ptr, error: *mut *mut GError) -> Ptr;
+    fn gtk_file_dialog_set_filters(dialog: Ptr, filters: Ptr);
+    fn gtk_file_filter_get_type() -> usize;
+    fn gtk_file_filter_new() -> Ptr;
+    fn gtk_file_filter_set_name(filter: Ptr, name: *const c_char);
+    fn gtk_file_filter_add_suffix(filter: Ptr, suffix: *const c_char);
+    fn g_list_store_new(kind: usize) -> Ptr;
+    fn g_list_store_append(store: Ptr, item: Ptr);
     fn gtk_dialog_error_quark() -> u32;
     fn gtk_dialog_response(dialog: Ptr, response: c_int);
     fn gtk_print_unix_dialog_new(title: *const c_char, parent: Ptr) -> Ptr;
@@ -120,6 +129,8 @@ api! {
     fn webkit_web_view_save(view: Ptr, mode: c_int, cancellable: Ptr, callback: Option<AsyncReady>, data: Ptr);
     fn webkit_web_view_save_finish(view: Ptr, result: Ptr, error: *mut *mut GError) -> Ptr;
     fn webkit_web_context_set_web_process_extensions_directory(context: Ptr, directory: *const c_char);
+    fn webkit_web_context_set_web_process_extensions_initialization_user_data(context: Ptr, data: Ptr);
+    fn webkit_web_context_send_message_to_all_extensions(context: Ptr, message: Ptr);
     fn webkit_user_message_new(name: *const c_char, parameters: Ptr) -> Ptr;
     fn webkit_user_message_get_fd_list(message: Ptr) -> Ptr;
     fn webkit_web_view_send_message_to_page(view: Ptr, message: Ptr, cancellable: Ptr, callback: Option<AsyncReady>, data: Ptr);

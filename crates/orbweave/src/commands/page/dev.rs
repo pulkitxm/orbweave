@@ -12,6 +12,7 @@ use crate::error::{CommandError, Failure};
 pub const WORLDS: &[&str] = &["isolated", "page"];
 pub const SCOPES: &[&str] = &["tab", "space", "agent"];
 const MAX_BYTES: u64 = 4096;
+const NO_RETURN: &str = "the script ran but returned nothing; use return to get a value";
 
 pub fn commands() -> Vec<Command> {
     vec![evaluate(), devtools_open(), devtools_console(), init_script(), perf_metrics(), a11y_audit()]
@@ -79,6 +80,7 @@ pub fn evaluate() -> Command {
             Field::optional("value", "Result as JSON", Shape::Any),
             Field::optional("truncated", "The result was cut at maxBytes", Shape::Bool),
             Field::optional("error", "The script threw", Shape::string()),
+            Field::optional("note", "Why the value may be missing", Shape::string()),
             Field::optional("tab", "Tab id", Shape::string()),
         ]),
         permission: Permission::Interact,
@@ -110,6 +112,7 @@ pub fn evaluate() -> Command {
             return responder.fail(error);
         }
         let body = function_body(text(&args, "js").unwrap_or_default());
+        let silent = !body.contains("return");
         let script_args = args.get("args").cloned().unwrap_or(Value::Null);
         let limit = whole(&args, "maxBytes", MAX_BYTES);
         with_live(ctx, &args, Access::Write, responder, move |browser, app, live, responder| {
@@ -132,6 +135,9 @@ pub fn evaluate() -> Command {
                             if truncated {
                                 out["truncated"] = json!(true);
                             }
+                            if silent {
+                                out["note"] = json!(NO_RETURN);
+                            }
                             out
                         }
                         Err(Failure::Usage(message)) => json!({ "tab": tab, "error": message }),
@@ -144,7 +150,10 @@ pub fn evaluate() -> Command {
     })
     .with_text(|value| {
         if let Some(error) = value.get("error").and_then(Value::as_str) {
-            return format!("error {error}");
+            return format!("the script threw {}", error.trim_end_matches(['@', '\n']));
+        }
+        if let Some(note) = value.get("note").and_then(Value::as_str) {
+            return note.to_owned();
         }
         let body = match value.get("value") {
             Some(Value::String(text)) => text.clone(),

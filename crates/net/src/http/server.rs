@@ -231,7 +231,10 @@ pub struct Server {
 
 impl Server {
     pub fn bind(addr: impl ToSocketAddrs, config: ServerConfig, handler: impl Handler) -> io::Result<Server> {
-        let listener = TcpListener::bind(addr)?;
+        Server::serve(TcpListener::bind(addr)?, config, handler)
+    }
+
+    pub fn serve(listener: TcpListener, config: ServerConfig, handler: impl Handler) -> io::Result<Server> {
         let local_addr = listener.local_addr()?;
         let mut allowed_hosts = loopback_hosts(local_addr.port());
         allowed_hosts.push(local_addr.to_string());

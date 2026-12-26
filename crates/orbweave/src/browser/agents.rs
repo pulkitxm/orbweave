@@ -125,6 +125,11 @@ impl Agents {
         session.current_tab = Some(tab.to_owned());
     }
 
+    pub fn leave(&mut self, agent: &str) {
+        self.sessions.remove(agent);
+        self.leases.retain(|lease| lease.agent != agent);
+    }
+
     pub fn drop_tab(&mut self, agent: &str, tab: &str) {
         if let Some(session) = self.sessions.get_mut(agent) {
             session.tabs.retain(|known| known != tab);

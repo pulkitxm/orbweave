@@ -80,7 +80,7 @@ pub fn tab_open() -> Command {
             "tab",
             "Open tab",
             "Open a URL in a new tab that shares the Space's logins",
-            "Use when a task needs a page that is not open yet; agent tabs open hidden in the background by default",
+            "Use when a task needs a page that is not open yet; pass snapshot true to see the page in the same call",
         )
     };
     Command::new(spec, open).with_text(summary_line)
@@ -166,7 +166,7 @@ pub fn tab_close() -> Command {
             "tab",
             "Close tab",
             "Close one or more of the agent's tabs",
-            "Use at the end of a task so agent tabs do not pile up",
+            "Use as soon as a tab is no longer needed; the rest of an MCP agent's hidden tabs close when it disconnects",
         )
     };
     Command::new(spec, close).with_text(closed_line)
@@ -276,7 +276,13 @@ pub fn apply_rules(browser: &mut Browser, tab: &str, rules: Option<&Value>) {
     }
 }
 
-pub fn first_snapshot(browser: &mut Browser, app: &mut App, tab: &str, mut value: Value, responder: Responder) {
+pub fn first_snapshot(browser: &mut Browser, app: &mut App, tab: &str, value: Value, responder: Responder) {
+    let id = tab.to_owned();
+    let quiet = json!({ "network_idle": true, "idle_ms": 150, "timeout_ms": FIRST_DATA });
+    engine::call(browser, app, tab, "wait", quiet, Box::new(move |browser, app, _| snapshot_into(browser, app, &id, value, responder)));
+}
+
+fn snapshot_into(browser: &mut Browser, app: &mut App, tab: &str, mut value: Value, responder: Responder) {
     let id = tab.to_owned();
     engine::call(
         browser,
@@ -294,6 +300,37 @@ pub fn first_snapshot(browser: &mut Browser, app: &mut App, tab: &str, mut value
         }),
     );
 }
+
+pub fn agent_left(browser: &mut Browser, app: &mut App, agent: &str) {
+    let owned: Vec<(String, bool)> = browser
+        .state
+        .all_tabs()
+        .into_iter()
+        .filter(|(_, tab)| tab.owner.as_deref() == Some(agent))
+        .map(|(_, tab)| (tab.id.clone(), tab.background))
+        .collect();
+    let mut closed = Vec::new();
+    for (tab, background) in owned {
+        let shared = browser.agents.released.contains(&tab) || browser.agents.takeovers.contains_key(&tab);
+        if background && !shared && close_now(browser, app, &tab).is_ok() {
+            closed.push(tab);
+        }
+    }
+    browser.agents.leave(agent);
+    browser.events.emit("agent.left", json!({ "agent": agent, "closed": closed }));
+    browser.changed();
+}
+
+fn close_now(browser: &mut Browser, app: &mut App, tab: &str) -> Result<(), CommandError> {
+    if let Some(dialog) = browser.page.tabs.get_mut(tab).and_then(|state| state.dialog.take()) {
+        (dialog.reply)(None);
+    }
+    browser.close_tab(app, tab)?;
+    browser.page.tabs.remove(tab);
+    Ok(())
+}
+
+const FIRST_DATA: u64 = 1500;
 
 pub type Loaded = Box<dyn FnOnce(&mut Browser, &mut App, Result<(), CommandError>)>;
 
@@ -327,7 +364,7 @@ pub fn wait_loaded(browser: &mut Browser, app: &mut App, tab: &str, limit: u64, 
             let result = loaded.map(|_| Value::Null).map_err(|error| {
                 Failure::Command(dangerous::refusal(browser, &id).unwrap_or_else(|| {
                     CommandError::new(ErrorCode::NavigationFailed, format!("{id} did not load: {error}"))
-                        .with_hint(format!("snapshot --tab {id}"))
+                        .with_hint("navigate again, or check the address")
                 }))
             });
             engine::release(browser, app, wait, result);
@@ -487,15 +524,9 @@ fn close(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     }
     let mut closed = Vec::new();
     for tab in wanted {
-        if let Some(state) = ctx.browser.page.tabs.get_mut(&tab)
-            && let Some(dialog) = state.dialog.take()
-        {
-            (dialog.reply)(None);
-        }
-        if let Err(error) = ctx.browser.close_tab(ctx.app, &tab) {
+        if let Err(error) = close_now(ctx.browser, ctx.app, &tab) {
             return responder.fail(error);
         }
-        ctx.browser.page.tabs.remove(&tab);
         closed.push(tab);
     }
     responder.ok(json!({ "closed": closed }))
@@ -562,6 +593,7 @@ fn navigate_tab(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         let tab = live.tab.clone();
         let target = live.tab.clone();
         let woke = live.woke;
+        let loaded = wait == "load";
         let finish = move |browser: &mut Browser, app: &mut App, responder: Responder| {
             let mut value = describe_loaded(browser, &tab);
             if !warnings.is_empty() {
@@ -570,7 +602,11 @@ fn navigate_tab(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
             if woke {
                 value["woke"] = json!(true);
             }
-            if want_snapshot { first_snapshot(browser, app, &tab, value, responder) } else { responder.ok(value) }
+            match (want_snapshot, loaded) {
+                (true, true) => first_snapshot(browser, app, &tab, value, responder),
+                (true, false) => snapshot_into(browser, app, &tab, value, responder),
+                (false, _) => responder.ok(value),
+            }
         };
         if wait == "none" {
             return finish(browser, app, responder);

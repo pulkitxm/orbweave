@@ -201,7 +201,10 @@
       page.replies['vault.import'] = () => ({ added: 2, updated: 1, unchanged: 4, skipped: 0 });
       page.press('Import');
       eq(page.sent('vault.import'), []);
-      page.find('Import passwords file').value = ' /tmp/passwords.csv ';
+      ok(page.section().textContent.includes('Choose a CSV file first'));
+      page.replies['settings.choose'] = (args) => ({ key: args.key, path: '/tmp/passwords.csv' });
+      page.click('Choose a file: Import passwords');
+      eq(page.sent('settings.choose'), [{ key: 'passwords.import' }]);
       page.press('Import');
       eq(page.sent('vault.import'), [{ path: '/tmp/passwords.csv' }]);
       ok(page.section().textContent.includes('Passwords imported: 2 added, 1 updated, 4 unchanged, 0 skipped'));
@@ -214,12 +217,12 @@
   test('exporting warns first and shows how many logins were written', () => {
     withPage({ vault: [ADA] }, (page) => {
       page.replies['vault.export'] = (args) => ({ path: args.path, logins: 1 });
-      const path = page.find('Export passwords file');
-      path.value = '/tmp/passwords.csv';
+      page.replies['settings.choose'] = (args) => ({ key: args.key, path: '/tmp/passwords.csv' });
+      page.click('Choose a file: Export passwords');
       page.press('Export');
       eq(page.sent('vault.export'), []);
       ok(page.section().textContent.includes('Anyone who opens this file can read every password.'));
-      path.fire('input');
+      page.click('Choose a file: Export passwords');
       page.press('Export');
       eq(page.sent('vault.export'), []);
       page.press('Export without encryption');

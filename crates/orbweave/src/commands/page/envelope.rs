@@ -66,6 +66,9 @@ impl Action {
         let settle = parse_settle(text(args, "settle"))?;
         let quiet = args.get("quiet").and_then(Value::as_bool).unwrap_or(false);
         let marks = marks(browser, &live.tab);
+        if !name.starts_with("wait_") {
+            browser.page.tab(&live.tab).recent = Some(marks.clone());
+        }
         Ok(Action { name, label, input: "js", settle, quiet, started: Instant::now(), marks, live })
     }
 
@@ -228,13 +231,18 @@ pub fn finish(browser: &mut Browser, app: &mut App, action: Action, outcome: Res
                 "ok": true,
                 "action": action.name,
                 "tab": tab,
-                "target": action.label,
                 "input": action.input,
                 "ms": ms,
                 "settleMs": settle_ms,
-                "events": event_lines(browser, &tab, &marks),
-                "result": result,
+                "result": tidy(result),
             });
+            if !action.label.is_empty() {
+                envelope["target"] = json!(action.label);
+            }
+            let events = event_lines(browser, &tab, &marks);
+            if !events.is_empty() {
+                envelope["events"] = json!(events);
+            }
             if browser.page.tab(&tab).navigations != marks.navigations {
                 envelope["nav"] = json!(browser.tab_url(&tab));
             }
@@ -260,6 +268,61 @@ pub fn finish(browser: &mut Browser, app: &mut App, action: Action, outcome: Res
     );
 }
 
+fn is_ref(text: &str) -> bool {
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    match text.strip_prefix('f').and_then(|rest| rest.split_once('e')) {
+        Some((frame, element)) => digits(frame) && digits(element),
+        None => text.strip_prefix('e').is_some_and(digits),
+    }
+}
+
+const REF_KEYS: &[&str] = &["ref", "focused", "target", "from", "to", "form"];
+
+fn tidy(mut value: Value) -> Value {
+    if let Some(map) = value.as_object_mut() {
+        map.remove("point");
+    }
+    mark_refs(&mut value);
+    value
+}
+
+fn mark_refs(value: &mut Value) {
+    match value {
+        Value::Array(items) => items.iter_mut().for_each(mark_refs),
+        Value::Object(map) => {
+            for (key, item) in map.iter_mut() {
+                match item {
+                    Value::String(text) if REF_KEYS.contains(&key.as_str()) && is_ref(text) => text.insert(0, '@'),
+                    other => mark_refs(other),
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn outcome_line(action: &str, result: &Value) -> Option<String> {
+    let field = |key: &str| result.get(key).and_then(Value::as_str);
+    let number = |key: &str| result.get(key).and_then(Value::as_i64);
+    match action {
+        "press" => field("focused").map(|focused| format!("focus {focused}")),
+        "upload" => {
+            let files: Vec<&str> = result.get("files")?.as_array()?.iter().filter_map(Value::as_str).collect();
+            Some(format!("attached {} to {}", files.join(", "), field("ref").unwrap_or("the file chooser")))
+        }
+        "drag" if result.get("accepted") == Some(&json!(false)) => Some("the drop target did not accept the drop".into()),
+        "scroll" => match (field("target"), number("steps")) {
+            (Some(found), _) => Some(format!("found {found}")),
+            (None, Some(steps)) => {
+                let end = if result.get("reached") == Some(&json!(true)) { "reached the end" } else { "not reached yet, scroll again" };
+                Some(format!("{end} after {steps} steps at y={}/{}", number("y")?, number("height")?))
+            }
+            _ => Some(format!("at y={}/{}", number("y")?, number("scroll_height")?)),
+        },
+        _ => None,
+    }
+}
+
 pub fn envelope_text(value: &Value) -> String {
     let field = |key: &str| value.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
     let number = |key: &str| value.get(key).and_then(Value::as_u64).unwrap_or(0);
@@ -277,6 +340,7 @@ pub fn envelope_text(value: &Value) -> String {
     if let Some(note) = value.get("result").and_then(|result| result.get("note")).and_then(Value::as_str) {
         lines.push(note.to_owned());
     }
+    lines.extend(value.get("result").and_then(|result| outcome_line(&field("action"), result)));
     let nav = field("nav");
     if !nav.is_empty() {
         lines.push(format!("nav {}", short_url(&nav)));
@@ -302,6 +366,28 @@ mod tests {
         assert_eq!(parse_settle(Some("network")).unwrap(), Settle::Network);
         assert_eq!(parse_settle(Some("250")).unwrap(), Settle::Ms(250));
         assert!(matches!(parse_settle(Some("soon")), Err(Failure::Usage(_))));
+    }
+
+    #[test]
+    fn refs_in_results_can_be_used_as_they_are() {
+        let result =
+            json!({ "ref": "e4", "focused": "f2e7", "target": "exit", "point": { "x": 1 }, "closed": [{ "ref": "@e5" }, { "ref": "e6" }] });
+        let expected = json!({ "ref": "@e4", "focused": "@f2e7", "target": "exit", "closed": [{ "ref": "@e5" }, { "ref": "@e6" }] });
+        assert_eq!(tidy(result), expected);
+    }
+
+    #[test]
+    fn outcomes_that_the_diff_cannot_show_are_printed() {
+        let line = |action: &str, result: Value| outcome_line(action, &result).unwrap_or_default();
+        assert_eq!(line("press", json!({ "focused": "@e3" })), "focus @e3");
+        assert_eq!(line("upload", json!({ "ref": "@e2", "files": ["a.csv", "b.csv"] })), "attached a.csv, b.csv to @e2");
+        assert_eq!(
+            line("scroll", json!({ "steps": 3, "reached": true, "y": 900, "height": 1200 })),
+            "reached the end after 3 steps at y=900/1200"
+        );
+        assert_eq!(line("scroll", json!({ "steps": 1, "reached": true, "target": "@e9" })), "found @e9");
+        assert_eq!(line("drag", json!({ "accepted": false })), "the drop target did not accept the drop");
+        assert_eq!(line("click", json!({ "ref": "@e1" })), "");
     }
 
     #[test]

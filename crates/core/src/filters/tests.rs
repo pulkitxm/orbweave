@@ -3,8 +3,12 @@ use super::*;
 const HOST: &str = "^[^:]+://+([^:/]+\\.)?";
 const SEPARATOR: &str = "[^a-zA-Z0-9_.%-]";
 
+fn convert(text: &str) -> Conversion {
+    Converter::matching(&[text], false).convert(text)
+}
+
 fn convert_all(texts: &[&str]) -> Vec<Conversion> {
-    let converter = Converter::new(texts);
+    let converter = Converter::matching(texts, false);
     texts.iter().map(|text| converter.convert(text)).collect()
 }
 
@@ -172,10 +176,52 @@ fn sites_that_leave_out_a_subdomain_never_block_there() {
 }
 
 #[test]
+fn sites_are_looked_up_in_the_frame_that_asks_where_the_engine_can() {
+    let rules = |line: &str| {
+        let list = Converter::matching(&[line], true).convert(line).network.concat();
+        let named =
+            list.into_iter().filter(|rule| rule["trigger"]["url-filter"].as_str().is_some_and(|filter| filter.contains("t\\.test")));
+        named
+            .map(|rule| {
+                let trigger = &rule["trigger"];
+                let key = ["if-domain", "unless-domain", "if-frame-url"].into_iter().find(|key| trigger.get(key).is_some());
+                let place = key.map(|key| format!("{key} {}", trigger[key][0].as_str().unwrap_or_default()));
+                (
+                    rule["action"]["type"].as_str().unwrap_or_default().to_owned(),
+                    place.unwrap_or_default(),
+                    trigger["resource-type"].clone(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let (block, ignore) = ("block".to_owned(), "ignore-previous-rules".to_owned());
+    let frame = |site: &str| format!("if-frame-url {HOST}{site}[/:]");
+    let script = json!(["script"]);
+    let own = [(block.clone(), "if-domain *a.test".to_owned(), script.clone()), (block.clone(), frame("a\\.test"), script.clone())];
+    assert_eq!(rules("||t.test^$script,domain=a.test"), own);
+    let allowed = own.map(|(_, place, kinds)| (ignore.clone(), place, kinds));
+    assert_eq!(rules("||t.test^$script\n@@||t.test^$script,domain=a.test")[1..], allowed);
+    let others = [(block.clone(), "unless-domain *a.test".to_owned(), script.clone()), (ignore, frame("a\\.test"), script)];
+    assert_eq!(rules("||t.test^$script,domain=~a.test"), others);
+    assert_eq!(rules("||t.test^$script,important,domain=~a.test"), others[..1]);
+    let whole = rules("||t.test^$domain=a.test");
+    assert!(whole[0].2.is_null() && whole[1].2.as_array().is_some_and(|kinds| !kinds.contains(&json!("document"))), "{whole:?}");
+    assert_eq!(rules("||t.test^$subdocument,domain=a.test").len(), 1, "a frame is named by the page that holds it");
+}
+
+#[test]
+fn page_policies_are_handed_to_the_page_scripts() {
+    let policies = exact("||a.test^$csp=script-src 'self' https://x.test/\n$csp=worker-src 'none',domain=b.test").pages.policies;
+    assert_eq!(policies[0]["policy"], "script-src 'self' https://x.test/");
+    assert_eq!(policies[0]["filters"], json!([format!("{HOST}a\\.test[/:]")]));
+    assert_eq!((&policies[1]["policy"], &policies[1]["in"]), (&json!("worker-src 'none'"), &json!(["b.test"])));
+}
+
+#[test]
 fn unsupported_rules_are_dropped_with_a_reason() {
     for (line, reason) in [
         ("/ads(?=x)/", "regular expression the engine cannot run"),
-        ("||a.test^$csp=script-src 'self' https://x.test/", "content security policy"),
+        ("@@||a.test^$csp", "exception for a content security policy"),
         ("||a.test^$method=post", "request methods"),
         ("||a.test^$denyallow=b.test,domain=c.test", "denyallow"),
         ("||a.test^$object", "plug-in requests"),

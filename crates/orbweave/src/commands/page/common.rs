@@ -138,9 +138,13 @@ pub fn read_params(mut fields: Vec<Field>) -> Vec<Field> {
     fields
 }
 
-pub fn action_params(mut fields: Vec<Field>) -> Vec<Field> {
+pub fn action_params(fields: Vec<Field>) -> Vec<Field> {
+    action_params_within(ACTION_TIMEOUT, fields)
+}
+
+pub fn action_params_within(limit: u64, mut fields: Vec<Field>) -> Vec<Field> {
     fields.push(tab_field());
-    fields.push(timeout_field(ACTION_TIMEOUT));
+    fields.push(timeout_field(limit));
     fields.push(settle_field());
     fields.push(quiet_field());
     fields

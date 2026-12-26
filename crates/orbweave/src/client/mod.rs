@@ -12,6 +12,7 @@ use orbweave_registry::cli::{self, Invocation};
 use serde_json::{Value, json};
 
 use crate::catalogue::Catalogue;
+use crate::commands::data::default_browser;
 use crate::commands::surfaces::skills;
 use crate::error::{CommandError, Outcome, outcome_from_value};
 use crate::role::{CliOptions, ClientOptions, LaunchOptions};
@@ -341,6 +342,9 @@ pub fn run(options: CliOptions) -> ExitCode {
     };
     if LOCAL_COMMANDS.contains(&id) && options.client.remote.is_none() {
         return run_local(&catalogue, &options, id, &args);
+    }
+    if let Some(code) = default_browser::run_local(id, &options.client, |value| render(&catalogue, id, value, options.client.json)) {
+        return code;
     }
     match call(&options.client, id, args) {
         Err(error) => {

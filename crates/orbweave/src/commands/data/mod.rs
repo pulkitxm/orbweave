@@ -1,4 +1,6 @@
 pub mod backup;
+pub mod choose;
+pub mod default_browser;
 pub mod import;
 pub mod import_page;
 pub mod jobs;
@@ -20,6 +22,7 @@ use crate::error::Failure;
 
 #[derive(Default)]
 pub struct State {
+    pub choosing: bool,
     pub jobs: jobs::Jobs,
     pub schedules: schedule::Timers,
     pub sync: sync::Sync,
@@ -71,6 +74,7 @@ pub fn groups() -> Vec<Group> {
         Group { name: "data", title: "Browsing data", summary: "Clear cookies, storage and cache of a Space" },
         Group { name: "import", title: "Import", summary: "Bring bookmarks and Spaces from other browsers" },
         Group { name: "backup", title: "Backups", summary: "Encrypted backups to folders, cloud drives and GitHub" },
+        Group { name: "default", title: "Default browser", summary: "Open links and files from other apps in orbweave" },
         orbweave_update::commands::GROUP,
     ]
 }
@@ -79,6 +83,7 @@ pub fn commands() -> Vec<Command> {
     let mut all = Vec::new();
     all.extend(spaces::commands());
     all.extend(settings::commands());
+    all.extend(choose::commands());
     all.extend(site::commands());
     all.extend(import::commands());
     all.extend(import_page::commands());
@@ -86,6 +91,7 @@ pub fn commands() -> Vec<Command> {
     all.extend(schedule::commands());
     all.extend(sync::commands());
     all.extend(update::commands());
+    all.extend(default_browser::commands());
     all
 }
 
@@ -97,6 +103,7 @@ pub fn on_start(browser: &mut Browser, app: &mut App) {
     schedule::on_start(browser, app);
     sync::on_start(browser);
     update::on_start(browser, app);
+    default_browser::on_start(browser);
 }
 
 pub fn on_event(browser: &mut Browser, _app: &mut App, _event: &Event) {

@@ -37,7 +37,6 @@ const OBJECT: &str = "plug-in requests are not told apart";
 const RESOURCE: &str = "replacement is a neutral file, or a block where the engine has none";
 
 const UNSUPPORTED: &[(&str, &str)] = &[
-    ("csp", "content security policy"),
     ("permissions", "permissions policy"),
     ("webrtc", "WebRTC requests"),
     ("genericblock", "exception for general blocking rules"),
@@ -94,6 +93,7 @@ const UNDERSTOOD: &[&str] = &[
     "redirect-rule",
     "removeparam",
     "queryprune",
+    "csp",
     "empty",
     "mp4",
     "object",
@@ -123,6 +123,7 @@ enum Purpose {
     Requests,
     Neutral { resource: &'static str, only_when_blocked: bool },
     Parameter(String),
+    Policy(String),
 }
 
 #[derive(Clone, Debug)]
@@ -144,6 +145,7 @@ pub(super) struct Rule {
 
 #[derive(Debug, Default)]
 pub(super) struct Rules {
+    pub by_frame: bool,
     pub uneven: Vec<Value>,
     pub blocks: Vec<Value>,
     pub exceptions: Vec<Value>,
@@ -155,6 +157,7 @@ pub(super) struct Rules {
     pub no_specific_hiding: Vec<Value>,
     pub neutral: Vec<Value>,
     pub parameters: Vec<Value>,
+    pub policies: Vec<Value>,
 }
 
 fn option_name(option: &str) -> &str {
@@ -293,6 +296,8 @@ pub(super) fn parse(line: &str) -> Result<Rule, &'static str> {
                 rule.purpose = parse_purpose(&name, value);
             }
             "rewrite" | "redirect" | "redirect-rule" | "removeparam" | "queryprune" => return Err("exception for one replacement"),
+            "csp" if exception || value.is_empty() => return Err("exception for a content security policy"),
+            "csp" => rule.purpose = Purpose::Policy(value.to_owned()),
             "empty" | "mp4" => rule.purpose = parse_purpose("redirect", if name == "empty" { "nooptext" } else { "noopmp4" }),
             filler if filler.bytes().all(|byte| byte == b'_') => {}
             other => {
@@ -329,6 +334,9 @@ pub(super) fn parse(line: &str) -> Result<Rule, &'static str> {
         && (name.starts_with('~') || (name.is_empty() && everything))
     {
         return Err("address parameters left in place");
+    }
+    if matches!(rule.purpose, Purpose::Policy(_)) && rule.third_party.is_some() {
+        return Err("content security policy by party");
     }
     rule.sites = rule.sites.settled().ok_or("its sites leave each other out")?;
     Ok(rule)
@@ -412,6 +420,12 @@ impl Rule {
                 rules.parameters.push(value);
                 return fate;
             }
+            Purpose::Policy(policy) => {
+                let mut value = json!({ "policy": policy, "filters": self.filters });
+                self.describe(&mut value);
+                rules.policies.push(value);
+                return fate;
+            }
             Purpose::Neutral { resource, only_when_blocked } => {
                 rules.neutral.extend(self.neutral_entry(resource));
                 if *only_when_blocked {
@@ -449,6 +463,12 @@ impl Rule {
             fate = Fate::Approximate(SUBDOMAIN);
         }
         let entry = |trigger: Value, action: &Value| json!({ "trigger": trigger, "action": action });
+        let framed = |names: &[String]| {
+            let conditions = (rules.by_frame && !names.is_empty()).then(|| Condition::in_frame(names));
+            conditions.map_or_else(Vec::new, |condition| self.triggers(types & REQUESTS, &condition))
+        };
+        let (own_frames, other_frames) = (framed(&self.sites.inside), framed(&self.sites.outside));
+        let undone = !self.exception && (uneven || (!self.important && !other_frames.is_empty()));
         for (types, normal) in [(types & USUAL, true), (types & (PAGE | POPUP), false)] {
             if types == 0 {
                 continue;
@@ -456,7 +476,7 @@ impl Rule {
             let target = match (self.exception, normal) {
                 (true, true) => &mut rules.exceptions,
                 (true, false) => &mut rules.page_exceptions,
-                (false, true) if uneven => &mut rules.uneven,
+                (false, true) if undone => &mut rules.uneven,
                 (false, true) if self.important => &mut rules.important,
                 (false, true) => &mut rules.blocks,
                 (false, false) => &mut rules.page_blocks,
@@ -464,6 +484,12 @@ impl Rule {
             let action = if self.exception { &ignore } else { &action };
             for condition in self.sites.conditions() {
                 target.extend(self.triggers(types, &condition).into_iter().map(|trigger| entry(trigger, action)));
+            }
+            if normal {
+                target.extend(own_frames.iter().map(|trigger| entry(trigger.clone(), action)));
+            }
+            if normal && undone {
+                target.extend(other_frames.iter().map(|trigger| entry(trigger.clone(), &ignore)));
             }
             if uneven && !self.exception {
                 for condition in inside(&self.sites.outside) {

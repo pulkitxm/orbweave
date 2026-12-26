@@ -240,10 +240,14 @@ impl ToolProvider for Tools {
             return Err(CallError::NotFound);
         };
         if !self.0.tool_enabled(&session, name) {
-            return Err(CallError::NotFound);
+            return if spec.surfaces.mcp && spec.permission != Permission::Admin && within_ceiling(spec.permission, self.0.ceiling()) {
+                Ok(ToolResult::error(profiles::unlisted(name)))
+            } else {
+                Err(CallError::NotFound)
+            };
         }
         match self.0.call(session.caller(), spec.id, arguments, &context.cancel) {
-            Ok(value) => Ok(tool_result(value)),
+            Ok(value) => Ok(tool_result(value, self.0.catalogue.texts.get(spec.id).copied())),
             Err(Failure::Command(error)) => Ok(ToolResult { content: vec![Content::Text(error.line())], structured: None, is_error: true }),
             Err(Failure::Usage(message)) => Ok(ToolResult::error(message)),
             Err(Failure::Internal(message)) if message == "cancelled" => Err(CallError::Cancelled),
@@ -252,13 +256,14 @@ impl ToolProvider for Tools {
     }
 }
 
-pub fn tool_result(mut value: Value) -> ToolResult {
+pub fn tool_result(mut value: Value, render: Option<fn(&Value) -> String>) -> ToolResult {
+    let text = render.map(|render| render(&value)).filter(|text| !text.is_empty());
     let image = value.as_object_mut().and_then(|map| map.remove("image"));
     let decoded = image.as_ref().and_then(|image| {
         let data = orbweave_sys::base64::decode(image.get("data")?.as_str()?).ok()?;
         Some((data, image.get("mimeType")?.as_str()?.to_owned()))
     });
-    match decoded {
+    let mut result = match decoded {
         Some((data, mime)) => ToolResult::json(value).with_image(data, &mime),
         None => {
             if let (Some(image), Some(map)) = (image, value.as_object_mut()) {
@@ -266,7 +271,11 @@ pub fn tool_result(mut value: Value) -> ToolResult {
             }
             ToolResult::json(value)
         }
+    };
+    if let Some(text) = text {
+        result.content[0] = Content::Text(text);
     }
+    result
 }
 
 struct Vendor(Arc<Shared>);
@@ -526,7 +535,12 @@ fn serve(shared: &Arc<Shared>, mcp: &Arc<Server>, stream: IpcStream) -> io::Resu
     } else {
         mcp.serve_stream(Cursor::new(first).chain(reader), writer, caller)
     };
-    lock(&shared.sessions).remove(&principal);
+    let own = format!("#{connection}");
+    if let Some(agent) = lock(&shared.sessions).remove(&principal).map(|session| session.agent_id()).filter(|agent| agent.ends_with(&own)) {
+        shared.proxy.send(Box::new(move |app: &mut App| {
+            browser::with(app, move |browser, app| crate::commands::page::tabs::agent_left(browser, app, &agent));
+        }));
+    }
     result
 }
 

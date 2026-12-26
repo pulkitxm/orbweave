@@ -145,7 +145,7 @@ pub fn click() -> Command {
     let spec = CommandSpec {
         positionals: &["target"],
         params: action_params(vec![
-            target("Element to click"),
+            target("Element to click, such as @e14, Save, or role:button \"Delete\" within \"Ada\""),
             Field::optional("button", "left, right or middle", Shape::one_of(BUTTONS)).with_default(json!("left")),
             Field::optional("count", "1 for a click, 2 for a double click", Shape::int_range(1, 3)).with_default(json!(1)),
             Field::optional("modifiers", "Keys held during the click, such as Shift or Meta", Shape::array(Shape::string())),
@@ -443,7 +443,7 @@ fn press_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
 
 pub fn select() -> Command {
     let spec = CommandSpec {
-        positionals: &["target"],
+        positionals: &["target", "values"],
         params: action_params(vec![
             target("Select, combobox or listbox"),
             Field::optional("values", "Option values or labels", Shape::array(Shape::string())),
@@ -526,6 +526,7 @@ pub fn set_checked() -> Command {
 
 pub fn scroll() -> Command {
     let spec = CommandSpec {
+        positionals: &["target"],
         params: action_params(vec![
             optional_target("Scroll container or element to bring into view"),
             Field::optional("direction", "up, down, left or right", Shape::one_of(DIRECTIONS)),
@@ -637,7 +638,7 @@ pub fn load_files(browser: &Browser, paths: &[String]) -> Result<Vec<Value>, Com
 
 pub fn upload() -> Command {
     let spec = CommandSpec {
-        positionals: &["target"],
+        positionals: &["target", "files"],
         params: action_params(vec![
             target("File input, dropzone or the button that opens a file chooser"),
             Field::required("files", "Absolute file paths", Shape::array_len(Shape::formatted("path"), 1, Some(20))),
@@ -708,6 +709,7 @@ fn upload_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     };
     let mut engine_args = with_target(base_args(&args), &args);
     engine_args["files"] = json!(files);
+    engine_args["mode"] = json!(mode);
     run_action(ctx, args, responder, "upload", "upload", engine_args, Native::None);
 }
 
@@ -716,17 +718,18 @@ pub fn act() -> Command {
         positionals: &["action", "target"],
         params: action_params(vec![
             Field::required("action", "click, fill, type, press, select, check, hover, scroll, upload or drag", Shape::one_of(ACTIONS)),
-            optional_target("Element to act on"),
+            optional_target("Element to act on: @e14, its label, label:Email, or role:button \"Delete\" within \"Ada\""),
             Field::optional("value", "Value for fill", Shape::string()),
+            Field::optional("submit", "Press Enter after fill", Shape::Bool),
             Field::optional("text", "Text for type", Shape::string()),
             Field::optional("keys", "Keys for press", Shape::string()),
-            Field::optional("values", "Options for select", Shape::array(Shape::string())),
+            Field::optional("values", "Options for select, also for boxes that suggest as you type", Shape::array(Shape::string())),
             Field::optional("checked", "State for check", Shape::Bool),
             Field::optional("direction", "Direction for scroll", Shape::one_of(DIRECTIONS)),
             Field::optional("until", "Scroll until this target or end", Shape::string()),
             Field::optional("files", "Paths for upload", Shape::array(Shape::formatted("path"))),
             Field::optional("to", "Drop target for drag, or top or bottom for scroll", Shape::string()),
-            Field::optional("count", "Click count", Shape::int_range(1, 3)),
+            Field::optional("count", "2 for a double click", Shape::int_range(1, 3)),
             input_field(),
         ]),
         examples: &[
@@ -769,6 +772,7 @@ fn act_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         "fill" => {
             copy(&mut sub, "target", "target");
             copy(&mut sub, "value", "value");
+            copy(&mut sub, "submit", "submit");
             "fill"
         }
         "type" => {

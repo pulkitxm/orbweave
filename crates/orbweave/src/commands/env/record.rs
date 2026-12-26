@@ -25,6 +25,8 @@ const GLIDE_MS: u128 = 450;
 const HIGHLIGHT_MS: u128 = 900;
 const KEYS_MS: u128 = 1200;
 const AUTO_CAPTION_MS: u128 = 1800;
+const FIRST_FRAME_POLL: Duration = Duration::from_millis(15);
+const FIRST_FRAME_WAIT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Demo {
@@ -353,8 +355,31 @@ fn suffixed(path: &str, tab: &str) -> String {
     }
 }
 
+fn answer_when_rolling(
+    browser: &mut Browser,
+    started: Vec<(String, String)>,
+    format: &'static str,
+    responder: Responder,
+    deadline: Instant,
+) {
+    let recordings = &browser.env.recordings.items;
+    let waiting =
+        started.iter().any(|(id, _)| recordings.get(id).is_some_and(|recording| recording.last_append.is_none() && !recording.stopping));
+    if waiting && Instant::now() < deadline {
+        browser.timers.after(
+            FIRST_FRAME_POLL,
+            Box::new(move |browser: &mut Browser, _app: &mut App| answer_when_rolling(browser, started, format, responder, deadline)),
+        );
+        return;
+    }
+    let first = started.first().cloned().unwrap_or_default();
+    responder.ok(
+        json!({ "recording": first.0, "recordings": started.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>(), "path": first.1, "format": format }),
+    );
+}
+
 fn start_next(
-    _browser: &mut Browser,
+    browser: &mut Browser,
     app: &mut App,
     mut plans: Vec<StartPlan>,
     format: &'static str,
@@ -362,10 +387,7 @@ fn start_next(
     responder: Responder,
 ) {
     if plans.is_empty() {
-        let first = started.first().cloned().unwrap_or_default();
-        return responder.ok(
-            json!({ "recording": first.0, "recordings": started.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>(), "path": first.1, "format": format }),
-        );
+        return answer_when_rolling(browser, started, format, responder, Instant::now() + FIRST_FRAME_WAIT);
     }
     let plan = plans.remove(0);
     let webview = plan.webview;

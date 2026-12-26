@@ -24,6 +24,7 @@ const INDEXED_DB: c_uint = 1 << 5;
 const COOKIES: c_uint = 1 << 6;
 const DEVICE_ID_HASH_SALT: c_uint = 1 << 7;
 const SERVICE_WORKERS: c_uint = 1 << 10;
+const HSTS_CACHE: c_uint = 1 << 8;
 const DOM_CACHE: c_uint = 1 << 11;
 
 fn type_mask(kinds: &[SiteData]) -> c_uint {
@@ -31,7 +32,7 @@ fn type_mask(kinds: &[SiteData]) -> c_uint {
         mask | match kind {
             SiteData::Cookies => COOKIES | DEVICE_ID_HASH_SALT,
             SiteData::Storage => SESSION_STORAGE | LOCAL_STORAGE | INDEXED_DB | SERVICE_WORKERS,
-            SiteData::Cache => MEMORY_CACHE | DISK_CACHE | OFFLINE_APPLICATION_CACHE | DOM_CACHE,
+            SiteData::Cache => MEMORY_CACHE | DISK_CACHE | OFFLINE_APPLICATION_CACHE | DOM_CACHE | HSTS_CACHE,
         }
     })
 }

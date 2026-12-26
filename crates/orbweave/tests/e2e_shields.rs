@@ -136,6 +136,18 @@ localhost###checkout
 }
 
 #[test]
+fn a_listed_policy_holds_on_its_own_pages_only() {
+    let site =
+        Site::start(&[("article", "<script>window.inline = true;</script><script src=\"/js/app.js\"></script><p id=\"text\">text</p>")]);
+    let session = shielded("||127.0.0.1^$csp=script-src 'self'\n", "||never.test^\n");
+    let ran = "document.readyState === 'complete' && [window.inline === true, (window.ran || []).join(), document.querySelectorAll('head, meta').length]";
+    let tab = session.open(&site.url("/article"));
+    settles(&session, &tab, "the policy to stop the inline script", ran, &json!([false, "app.js", 1]));
+    visit(&session, &tab, &site.elsewhere("/article"));
+    settles(&session, &tab, "another site to run it", ran, &json!([true, "app.js", 1]));
+}
+
+#[test]
 fn a_rule_that_names_the_page_stops_it_until_shields_are_down() {
     let site = Site::start(&[]);
     let session = shielded("||127.0.0.1^*/landing^$document\n||127.0.0.1^\n", "");

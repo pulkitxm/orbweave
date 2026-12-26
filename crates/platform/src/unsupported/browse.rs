@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use crate::pick::Pick;
 use crate::slices::browse::Destination;
 use crate::types::{Reply, WebViewId, WindowId};
 
@@ -26,11 +27,7 @@ impl super::App {
         false
     }
 
-    pub fn choose_save_path(&mut self, _window: Option<WindowId>, _suggested: &Path, reply: Reply<Option<PathBuf>>) {
+    pub fn pick(&mut self, _window: Option<WindowId>, _pick: Pick, reply: Reply<Vec<PathBuf>>) {
         reply(self, Err(super::UNSUPPORTED.to_string()));
-    }
-
-    pub fn choose_files(&mut self, _window: Option<WindowId>, _multiple: bool, reply: Box<dyn FnOnce(Vec<PathBuf>)>) {
-        reply(Vec::new());
     }
 }

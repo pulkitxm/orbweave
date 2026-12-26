@@ -1,3 +1,4 @@
+pub mod bounce;
 pub mod dangerous;
 pub mod downloads;
 pub mod emulate;
@@ -92,6 +93,7 @@ pub struct State {
     pub configured: HashSet<WebViewId>,
     pub forks: HashMap<String, String>,
     pub shields: shields::Shields,
+    pub bounces: bounce::Bounces,
     pub forget: forget::Forget,
     pub warnings: dangerous::Warnings,
 }
@@ -113,6 +115,7 @@ impl Default for State {
             configured: HashSet::new(),
             forks: HashMap::new(),
             shields: shields::Shields::default(),
+            bounces: bounce::Bounces::default(),
             forget: forget::Forget::default(),
             warnings: dangerous::Warnings::default(),
         }
@@ -227,7 +230,7 @@ pub fn tab_scripts(browser: &Browser, tab: &str) -> Vec<UserScript> {
     let mut scripts = crate::commands::page::user_scripts(browser, tab);
     scripts.extend(user_scripts(browser, tab));
     scripts.extend(crate::commands::browse::engines::boost_scripts(&browser.settings));
-    scripts.extend(shields::page_scripts(&browser.settings));
+    scripts.extend(shields::page_scripts(&browser.settings, &util::space_of_tab(browser, tab).unwrap_or_default()));
     scripts.extend(shields::list_scripts(browser));
     scripts.extend(crate::commands::page::vault_prompt::scripts(browser, tab));
     scripts.extend(crate::commands::page::vault_autofill::scripts(browser, tab));
@@ -287,6 +290,7 @@ pub fn on_start(browser: &mut Browser, app: &mut App) {
     shields::load_dangerous(browser, app);
     shields::check_hourly(browser);
     forget::on_start(browser);
+    bounce::on_start(browser);
 }
 
 fn on_message(browser: &mut Browser, app: &mut App, webview: WebViewId, json: &str) {
@@ -344,6 +348,12 @@ pub fn on_event(browser: &mut Browser, app: &mut App, event: &Event) {
             if let Some(tab) = browser.tabs.tab_of(*webview).map(str::to_owned) {
                 shields::on_navigation(browser, app, &tab, url);
                 forget::on_navigation(browser, &tab, url);
+                bounce::on_arrival(browser, &tab, url);
+            }
+        }
+        Event::NavigationStarted { webview, url } | Event::UrlChanged { webview, url } => {
+            if let Some(tab) = browser.tabs.tab_of(*webview).map(str::to_owned) {
+                bounce::on_address(browser, &tab, url);
             }
         }
         _ => {}

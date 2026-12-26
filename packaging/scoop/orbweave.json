@@ -23,6 +23,7 @@
       "Orbweave"
     ]
   ],
+  "pre_uninstall": "if ($cmd -eq 'uninstall') { & \"$dir\\orbweave.exe\" default browser remove | Out-Null }",
   "checkver": "github",
   "autoupdate": {
     "architecture": {

@@ -884,6 +884,55 @@ test("static fixture expectations shared with the webview runner", async () => {
   }
 });
 
+const SHELF = '<html><body><main><ul>' + ["Trowel", "Shears", "Can"].map((name) => '<li><h2>' + name + "</h2><button>Add</button></li>").join("") + "</ul></main></body></html>";
+
+test("an ambiguous target names the place of each match", async () => {
+  load(SHELF);
+  const error = await rejects(run("click", { target: 'role:button "Add"', timeout_ms: 50 }), "ambiguous");
+  includes(error.message, 'in listitem "Shears"');
+});
+
+test("within takes the words next to the element", async () => {
+  load(SHELF);
+  const line = await run("find", { query: 'role:button "Add" within "Shears"' });
+  equal(line.total, 1);
+  const whole = await run("snapshot", { interactive: true });
+  const lines = whole.text.split("\n");
+  const row = lines.findIndex((text) => text.includes('h2 "Shears"'));
+  includes(lines[row + 1], "@" + line.matches[0].ref);
+});
+
+test("a message shows up in the next diff", async () => {
+  load('<html><body><main><p role="alert"></p><p id="note"></p>' + ["Go", "Stop", "Back", "Help"].map((name) => "<button>" + name + "</button>").join("") + '</main></body></html>');
+  const first = await run("snapshot", { interactive: true });
+  excludes(first.text, "alert");
+  document.querySelector("[role=alert]").textContent = "Pick a date";
+  document.querySelector("#note").textContent = "Two rooms left";
+  const second = await run("snapshot", { interactive: true, diff_from: first.id });
+  includes(second.text, '+ alert "Pick a date"');
+  includes(second.text, '+ text "Two rooms left"');
+});
+
+test("a replaced node with the same name keeps its ref", async () => {
+  load('<html><body><main><button>Save</button></main></body></html>');
+  const before = (await run("snapshot", { interactive: true })).text.match(/@e\d+/)[0];
+  const main = document.querySelector("main");
+  main.innerHTML = "<button>Save</button><button>Cancel</button>";
+  const after = await run("snapshot", { interactive: true });
+  includes(after.text, 'button "Save" ' + before);
+});
+
+test("lists of cards read without empty lines", async () => {
+  load(SHELF);
+  const page = await run("extract", { kind: "markdown" });
+  includes(page.markdown, "- ## Trowel\n");
+});
+
+test("a wait for text looks inside shadow roots", async () => {
+  load("<html><body><div><template shadowrootmode=\"open\"><p>Saved inside</p></template></div></body></html>");
+  await run("wait", { text: "Saved inside", timeout_ms: 200 });
+});
+
 (async () => {
   let passed = 0;
   const failures = [];

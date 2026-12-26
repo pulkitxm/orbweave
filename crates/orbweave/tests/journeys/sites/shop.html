@@ -1,0 +1,32 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Fernwood Shop</title>
+<style>body{font:16px sans-serif;margin:0}header{position:sticky;top:0;background:#fff;padding:12px;border-bottom:1px solid #ccc}ul{list-style:none;display:grid;grid-template-columns:repeat(3,1fr);gap:16px;padding:12px}li{border:1px solid #ddd;padding:12px}</style></head>
+<body><header><a href="/shop">Fernwood</a> <label>Search products <input id="q" type="search"></label> <a id="cart" href="/shop/cart">Cart (0)</a></header>
+<main><h1>Garden tools</h1><ul id="items"></ul></main>
+<script>
+const items = ["Hand trowel", "Pruning shears", "Watering can", "Garden fork", "Seed tray", "Plant labels", "Potting bench", "Twine", "Kneeling pad"].map((name, i) => ({ name, price: 5 + i * 3 }));
+const cart = () => JSON.parse(localStorage.getItem("cart") || "[]");
+const count = () => (document.getElementById("cart").textContent = "Cart (" + cart().length + ")");
+function draw() {
+  const q = document.getElementById("q").value.toLowerCase();
+  document.getElementById("items").replaceChildren(...items.filter((item) => item.name.toLowerCase().includes(q)).map((item) => {
+    const li = document.createElement("li");
+    li.innerHTML = "<h2></h2><p></p><button>Add to cart</button>";
+    li.querySelector("h2").textContent = item.name;
+    li.querySelector("p").textContent = "$" + item.price;
+    li.querySelector("button").onclick = (event) => {
+      const button = event.target;
+      button.disabled = true;
+      setTimeout(() => {
+        localStorage.setItem("cart", JSON.stringify(cart().concat(item)));
+        button.disabled = false;
+        button.textContent = "Added";
+        count();
+      }, 200);
+    };
+    return li;
+  }));
+}
+document.getElementById("q").oninput = draw;
+draw();
+count();
+</script></body></html>

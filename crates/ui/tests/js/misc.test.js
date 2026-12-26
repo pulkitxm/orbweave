@@ -152,7 +152,7 @@
     eq(S.coerce(S.field('tabs.archive_after_hours'), '168'), { ok: true, value: 168 });
     eq(S.coerce(S.field('appearance.sidebar_side'), 'top').ok, false);
     eq(S.coerce(S.field('privacy.block_trackers'), true), { ok: true, value: true });
-    eq(S.coerce(S.field('general.downloads_dir'), '  '), { ok: true, value: null });
+    eq(S.coerce(S.field('general.user_agent'), '  '), { ok: true, value: null });
     eq(S.coerce(S.field('general.new_tab_url'), ' x '), { ok: true, value: 'x' });
     eq(S.coerce(S.field('backup.target'), { kind: 'folder', path: ' /b ' }), { ok: true, value: { kind: 'folder', path: '/b' } });
     eq(S.coerce(S.field('backup.target'), { kind: 'folder' }).ok, false);

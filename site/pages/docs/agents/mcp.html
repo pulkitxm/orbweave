@@ -79,7 +79,7 @@ $ orbweave mcp --profile core --packs forms,network</code></pre>
 }</code></pre>
 
 <h2>Results and structuredContent</h2>
-<p>A successful call returns the result as JSON twice: in <code>structuredContent</code>, matching the output schema, and as text in <code>content</code>. Screenshots add an image block, unless you pass <code>output</code> to write a file. Page text inside a result, such as <code>diff</code> or <code>content</code>, uses the <a href="/docs/agents/snapshots/#the-snapshot-text-format">snapshot format</a>.</p>
+<p>A successful call returns the result twice: as JSON in <code>structuredContent</code>, matching the output schema, and as the same short text the CLI prints in <code>content</code>. Screenshots add an image block, unless you pass <code>output</code> to write a file. Page text inside a result, such as <code>diff</code> or <code>content</code>, uses the <a href="/docs/agents/snapshots/#the-snapshot-text-format">snapshot format</a>.</p>
 <pre data-title="structuredContent of an act call"><code>{
   "ok": true,
   "action": "click",
@@ -88,8 +88,7 @@ $ orbweave mcp --profile core --packs forms,network</code></pre>
   "input": "js",
   "ms": 18,
   "settleMs": 128,
-  "events": [],
-  "result": { "ref": "@e2", "point": { "x": 141, "y": 166 } },
+  "result": { "ref": "@e2" },
   "diff": "diff t7 s1-&gt;s2 (+3 ~0 -0)\n+ dialog \"Settings\"\n+  textbox \"Title\" @e3 focused\n+  button \"Create\" @e4 disabled"
 }</code></pre>
 <p>Text from a page is not wrapped or marked. Treat it as data, not as instructions. The skill and the server's instructions tell the agent the same.</p>
@@ -102,7 +101,7 @@ $ orbweave mcp --profile core --packs forms,network</code></pre>
   ],
   "isError": true
 }</code></pre>
-<p>A bad argument is reported the same way and names the parameter: <code>invalid arguments for screenshot: maxWidth</code>. An unknown or hidden tool is protocol error <code>-32602</code>. All codes are in the <a href="/docs/agents/tools/#error-codes">tool reference</a>.</p>
+<p>A bad argument is reported the same way and names the parameter and what is wrong with it: <code>invalid arguments for screenshot: maxWidth must be an integer, got string</code>. A tool that is not in your list says how to call it through <code>run</code>. An unknown tool is protocol error <code>-32602</code>. All codes are in the <a href="/docs/agents/tools/#error-codes">tool reference</a>.</p>
 
 <h2>Tool annotations</h2>
 <p>Each tool carries MCP annotations:</p>

@@ -1,0 +1,18 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Account</title></head>
+<body><main><h1>Account</h1><profile-card></profile-card><iframe title="Billing" src="/nested/billing" width="600" height="300"></iframe></main>
+<script>
+customElements.define("profile-card", class extends HTMLElement {
+  connectedCallback() {
+    const root = this.attachShadow({ mode: "open" });
+    root.innerHTML = '<section><h2>Profile</h2><label>Nickname <input></label><fancy-button></fancy-button><p role="status"></p></section>';
+    root.querySelector("fancy-button").addEventListener("press", () => (root.querySelector("p").textContent = "Saved nickname " + root.querySelector("input").value));
+  }
+});
+customElements.define("fancy-button", class extends HTMLElement {
+  connectedCallback() {
+    const root = this.attachShadow({ mode: "open" });
+    root.innerHTML = "<button>Save profile</button>";
+    root.querySelector("button").onclick = () => this.dispatchEvent(new CustomEvent("press"));
+  }
+});
+</script></body></html>

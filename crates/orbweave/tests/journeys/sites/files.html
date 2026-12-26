@@ -1,0 +1,16 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Shared files</title><style>#drop{border:2px dashed #999;padding:32px}input[type=file]{display:none}</style></head>
+<body><main><h1>Shared files</h1><button id="pick">Choose a file</button><input id="file" type="file"><div id="drop" aria-label="Drop files here" role="region">Drop files here</div>
+<p role="status" id="status">Nothing uploaded</p><ul id="list"></ul><a href="/files/report.csv">Download the report</a></main>
+<script>
+async function send(file) {
+  document.getElementById("status").textContent = "Uploading " + file.name;
+  const reply = await fetch("/files?name=" + encodeURIComponent(file.name), { method: "POST", body: file });
+  const saved = await reply.json();
+  document.getElementById("status").textContent = "Uploaded " + saved.name + ", " + saved.size + " bytes";
+}
+const input = document.getElementById("file"), drop = document.getElementById("drop");
+document.getElementById("pick").onclick = () => input.click();
+input.onchange = () => send(input.files[0]);
+drop.ondragover = (event) => event.preventDefault();
+drop.ondrop = (event) => { event.preventDefault(); send(event.dataTransfer.files[0]); };
+</script></body></html>

@@ -158,7 +158,11 @@ pub fn find() -> Command {
     let spec = CommandSpec {
         positionals: &["query"],
         params: read_params(vec![
-            Field::required("query", "Target syntax such as role:button \"Save\", or plain words", Shape::string()),
+            Field::required(
+                "query",
+                "Target such as role:button \"Save\", role:button \"Delete\" within \"Ada\", or plain words",
+                Shape::string(),
+            ),
             Field::optional("limit", "Most matches to return", Shape::int_range(1, 50)).with_default(json!(5)),
             within_field(),
         ]),
@@ -173,6 +177,7 @@ pub fn find() -> Command {
                 ])),
             ),
             Field::required("total", "All matches before the limit", Shape::integer()),
+            Field::optional("near", "Similar elements when nothing matched", Shape::array(Shape::string())),
             Field::optional("tab", "Tab id", Shape::string()),
         ]),
         examples: &[
@@ -214,13 +219,19 @@ pub fn shape_find(_browser: &mut Browser, live: &Live, value: Value) -> Result<V
         })
         .unwrap_or_default();
     let total = value.get("total").cloned().unwrap_or(json!(matches.len()));
-    Ok(json!({ "tab": live.tab, "matches": matches, "total": total }))
+    let mut out = json!({ "tab": live.tab, "matches": matches, "total": total });
+    if let Some(near) = value.get("near").filter(|near| near.as_array().is_some_and(|near| !near.is_empty())) {
+        out["near"] = near.clone();
+    }
+    Ok(out)
 }
 
 pub fn find_text(value: &Value) -> String {
     let Some(matches) = value.get("matches").and_then(Value::as_array) else { return String::new() };
     if matches.is_empty() {
-        return "no matches".into();
+        let near: Vec<&str> =
+            value.get("near").and_then(Value::as_array).map(|near| near.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+        return if near.is_empty() { "no matches".into() } else { format!("no matches; close to it: {}", near.join("; ")) };
     }
     matches
         .iter()

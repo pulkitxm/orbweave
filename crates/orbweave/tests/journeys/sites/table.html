@@ -1,0 +1,57 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Stock</title><style>td{padding:4px 12px;border:1px solid #ddd}#log{height:160px;overflow:auto;border:1px solid #999}#log p{height:32px;margin:0}</style></head>
+<body><main><h1>Stock</h1><table><thead><tr><th>Item</th><th>Quantity</th><th></th></tr></thead><tbody id="rows"></tbody></table>
+<nav aria-label="Pages"><button id="prev">Previous</button> <span id="page"></span> <button id="next">Next</button></nav><p role="status" id="status"></p>
+<h2>Activity</h2><div id="log" role="log" aria-label="Activity" tabindex="0"></div></main>
+<script>
+let page = 1;
+async function load() {
+  document.getElementById("page").textContent = "Loading";
+  const wanted = page;
+  const data = await (await fetch("/table/rows?page=" + wanted)).json();
+  if (wanted !== page) return;
+  document.getElementById("rows").replaceChildren(...data.rows.map((row) => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = '<td></td><td class="qty"></td><td><button>Delete</button></td>';
+    tr.cells[0].textContent = row.name;
+    tr.cells[1].textContent = row.quantity;
+    tr.cells[1].ondblclick = () => edit(tr.cells[1], row);
+    return tr;
+  }));
+  document.getElementById("page").textContent = "Page " + page + " of " + data.pages;
+  document.getElementById("prev").disabled = page === 1;
+  document.getElementById("next").disabled = page === data.pages;
+}
+function edit(cell, row) {
+  const input = document.createElement("input");
+  input.setAttribute("aria-label", "Quantity of " + row.name);
+  input.value = row.quantity;
+  cell.replaceChildren(input);
+  input.focus();
+  input.onkeydown = async (event) => {
+    if (event.key !== "Enter") return;
+    await fetch("/table/rows", { method: "POST", body: JSON.stringify({ id: row.id, quantity: Number(input.value) }) });
+    document.getElementById("status").textContent = "Saved " + row.name;
+    load();
+  };
+}
+document.getElementById("prev").onclick = () => { page--; load(); };
+document.getElementById("next").onclick = () => { page++; load(); };
+const log = document.getElementById("log");
+let lines = 0, busy = false;
+function more() {
+  if (busy || lines >= 60) return;
+  busy = true;
+  setTimeout(() => {
+    for (let i = 0; i < 20; i++) {
+      const p = document.createElement("p");
+      p.textContent = "Entry " + ++lines;
+      log.append(p);
+    }
+    if (lines >= 60) log.append("End of activity");
+    busy = false;
+  }, 250);
+}
+log.onscroll = () => log.scrollTop + log.clientHeight > log.scrollHeight - 40 && more();
+more();
+load();
+</script></body></html>

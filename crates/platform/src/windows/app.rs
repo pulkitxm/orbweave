@@ -21,6 +21,7 @@ use super::environment;
 use super::events;
 use super::input;
 use super::menu::{self, Action};
+use super::pick;
 use super::runtime;
 use super::scripting;
 use super::strings::{error_text, hstring, read};
@@ -509,6 +510,7 @@ impl App {
         self.focused.remove(&id);
         let hwnd = self.windows.remove(&id);
         if let Some(hwnd) = hwnd {
+            pick::dismiss_window(hwnd);
             window::show(hwnd, false);
         }
         dispatch::after(Duration::ZERO, move || {

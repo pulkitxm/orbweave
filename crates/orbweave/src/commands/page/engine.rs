@@ -19,25 +19,28 @@ pub struct PendingCall {
 
 pub fn failure(error: EngineError) -> Failure {
     let message = error.message.clone();
+    let not_editable_hint =
+        if message.ends_with("is read-only") { "click it and use the picker it opens" } else { "snapshot to find the field itself" };
     let command = |code: ErrorCode, hint: &str| Failure::Command(CommandError::new(code, message.clone()).with_hint(hint));
     match &error.code {
         EngineCode::NotFound if message.starts_with("unknown ref") => {
-            command(ErrorCode::StaleRef, "page navigated or the ref is old; run snapshot or find")
+            command(ErrorCode::StaleRef, "find or snapshot; refs from an earlier page no longer work")
         }
         EngineCode::NotFound => command(ErrorCode::NotFound, "find or snapshot"),
-        EngineCode::Detached => command(ErrorCode::StaleRef, "page changed; run snapshot or find"),
+        EngineCode::Detached => command(ErrorCode::StaleRef, "find or snapshot"),
         EngineCode::Covered => command(ErrorCode::NotActionable, "dismiss_overlays"),
         EngineCode::NotChanged => command(ErrorCode::NotActionable, "repeat with input native"),
-        EngineCode::NotVisible | EngineCode::NotEnabled | EngineCode::NotEditable | EngineCode::NotStable => {
+        EngineCode::NotEditable => command(ErrorCode::NotActionable, not_editable_hint),
+        EngineCode::NotVisible | EngineCode::NotEnabled | EngineCode::NotStable => {
             command(ErrorCode::NotActionable, "wait_for the element, or scroll to it")
         }
-        EngineCode::NoOption => command(ErrorCode::NotFound, "form_describe lists the options"),
+        EngineCode::NoOption => command(ErrorCode::NotFound, "one of the options listed, or snapshot"),
         EngineCode::Timeout => command(ErrorCode::Timeout, "wait_for a page condition, or raise timeout"),
         EngineCode::NotReady => command(ErrorCode::Timeout, "wait_for load"),
         EngineCode::Unsupported => command(ErrorCode::UnsupportedOnPlatform, "capabilities"),
         EngineCode::InvalidArgs | EngineCode::EvalError => Failure::Usage(message),
         EngineCode::Other(code) => match code.as_str() {
-            "ambiguous" => command(ErrorCode::Ambiguous, "add >> nth=0 or use a ref from find"),
+            "ambiguous" => command(ErrorCode::Ambiguous, "one of these refs, or add within \"text nearby\""),
             other => match ErrorCode::parse(other) {
                 Some(code) => command(code, "snapshot"),
                 None => Failure::Internal(format!("{other}: {message}")),
@@ -106,6 +109,8 @@ fn run_body(browser: &mut Browser, app: &mut App, tab: &str, world: World, body:
     let id = hold(browser, tab, done);
     let tab = tab.to_owned();
     let retry_body = body.clone();
+    let mark = browser.page.tab(&tab).mark;
+    let body = if world == World::Agent && mark != (0, 0) { orbweave_engine::resume_script(mark) + &body } else { body };
     app.eval(
         webview,
         world,
@@ -115,6 +120,11 @@ fn run_body(browser: &mut Browser, app: &mut App, tab: &str, world: World, body:
                 let Some(pending) = browser.page.calls.remove(&id) else {
                     return;
                 };
+                if let Some((refs, snapshots)) = reply.as_deref().ok().and_then(orbweave_engine::mark_of)
+                    && let Some(state) = browser.page.tabs.get_mut(&tab)
+                {
+                    state.mark = (state.mark.0.max(refs), state.mark.1.max(snapshots));
+                }
                 let parsed = reply.map_err(EngineError::bridge).and_then(|raw| orbweave_engine::parse_value(&raw));
                 match parsed {
                     Err(error) if retryable(&error) && remaining(until) > 0 && browser.tabs.webview(&tab).is_some() => {
@@ -232,7 +242,7 @@ mod tests {
             Failure::Command(error) => Some(error.code),
             _ => None,
         };
-        assert_eq!(code(EngineCode::NotFound, "unknown ref e4; take a new snapshot"), Some(ErrorCode::StaleRef));
+        assert_eq!(code(EngineCode::NotFound, "unknown ref @e4"), Some(ErrorCode::StaleRef));
         assert_eq!(code(EngineCode::NotFound, "no element matches"), Some(ErrorCode::NotFound));
         assert_eq!(code(EngineCode::Covered, "covered by @e9"), Some(ErrorCode::NotActionable));
         assert_eq!(code(EngineCode::Other("ambiguous".into()), "3 matches"), Some(ErrorCode::Ambiguous));

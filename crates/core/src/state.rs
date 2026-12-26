@@ -695,7 +695,7 @@ impl State {
         Some(dropped)
     }
 
-    pub fn archive_stale(&mut self, default_hours: u32, now: i64, keep: &[String]) -> Vec<String> {
+    pub fn stale_tabs(&self, default_hours: u32, now: i64, keep: &[String]) -> Vec<String> {
         let mut stale = Vec::new();
         for space in &self.spaces {
             let hours = space.archive_after_hours.unwrap_or(default_hours);
@@ -713,7 +713,7 @@ impl State {
                     .map(|t| t.id.clone()),
             );
         }
-        stale.into_iter().filter(|id| self.archive_tab(id, now).is_some()).collect()
+        stale
     }
 
     pub fn archive_tab(&mut self, tab_id: &str, now: i64) -> Option<String> {
@@ -1051,8 +1051,8 @@ mod tests {
         for id in &ids[1..] {
             s.find_tab_mut(id).unwrap().last_active_ms = 0;
         }
-        let archived = s.archive_stale(1, now, &[]);
-        assert_eq!(archived, vec![ids[3].clone()]);
+        assert_eq!(s.stale_tabs(1, now, &[]), vec![ids[3].clone()]);
+        s.archive_tab(&ids[3], now).unwrap();
         assert_eq!(s.archive.len(), 1);
         assert_eq!(s.archive[0].space_id, space);
         s.prune_archive(10, now + 1000);
@@ -1161,16 +1161,16 @@ mod tests {
     }
 
     #[test]
-    fn archive_stale_respects_space_overrides_and_kept_tabs() {
+    fn stale_tabs_respect_space_overrides_and_kept_tabs() {
         let (mut s, space, ids) = state_with_tabs(3);
         for id in &ids {
             s.find_tab_mut(id).unwrap().last_active_ms = 0;
         }
         s.find_tab_mut(&ids[0]).unwrap().keep_awake = true;
         let now = 5 * 3_600_000;
-        assert_eq!(s.archive_stale(4, now, &[ids[1].clone()]), vec![ids[2].clone()]);
+        assert_eq!(s.stale_tabs(4, now, &[ids[1].clone()]), vec![ids[2].clone()]);
         s.space_mut(&space).unwrap().archive_after_hours = Some(0);
-        assert!(s.archive_stale(4, now, &[]).is_empty());
+        assert!(s.stale_tabs(4, now, &[]).is_empty());
     }
 
     #[test]

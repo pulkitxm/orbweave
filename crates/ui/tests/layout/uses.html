@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>use checks</title>
+    <script src="measure.js"></script>
+    <script src="frame.js"></script>
+    <script src="uses.js"></script>
+  </head>
+  <body>
+    <script>
+      LayoutFrame.report(async () => {
+        const problems = [];
+        const ran = await LayoutUses.every(problems);
+        return { ran, problems };
+      });
+    </script>
+  </body>
+</html>

@@ -1,0 +1,66 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Lantern Hotels</title>
+<style>.pop{position:absolute;background:#fff;border:1px solid #999;padding:8px;z-index:5}[role=option]{padding:4px}[role=option]:hover{background:#eef}td button{width:3em}</style></head>
+<body><main><h1>Book a stay</h1>
+<div><label for="city">Destination</label> <input id="city" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="cities" autocomplete="off"><ul id="cities" role="listbox" class="pop" hidden></ul></div>
+<div><label for="date">Check-in</label> <input id="date" readonly placeholder="Pick a date"><div id="calendar" role="dialog" aria-label="Choose a date" class="pop" hidden></div></div>
+<div>Guests <button id="less" aria-label="Fewer guests">-</button> <output id="guests">1</output> <button id="more" aria-label="More guests">+</button></div>
+<button id="search">Search rooms</button><p role="alert" id="error"></p><section id="results" aria-live="polite"></section></main>
+<script>
+const $ = (id) => document.getElementById(id);
+const months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+let city = "", date = "", guests = 1, month = 0, timer = 0;
+$("city").oninput = () => {
+  city = "";
+  clearTimeout(timer);
+  timer = setTimeout(async () => {
+    const q = $("city").value;
+    const found = q.length < 2 ? [] : await (await fetch("/booking/cities?q=" + encodeURIComponent(q))).json();
+    if (q !== $("city").value) return;
+    $("cities").replaceChildren(...found.map((name) => {
+      const li = document.createElement("li");
+      li.setAttribute("role", "option");
+      li.textContent = name;
+      li.onmousedown = (event) => event.preventDefault();
+      li.onclick = () => {
+        city = name;
+        $("city").value = name;
+        $("cities").hidden = true;
+        $("city").setAttribute("aria-expanded", "false");
+      };
+      return li;
+    }));
+    $("cities").hidden = !found.length;
+    $("city").setAttribute("aria-expanded", String(!!found.length));
+  }, 200);
+};
+$("city").onblur = () => ($("cities").hidden = true);
+function calendar() {
+  const days = new Date(2031, month + 1, 0).getDate();
+  let cells = "";
+  for (let day = 1; day <= days; day++) cells += (day % 7 === 1 ? "<tr>" : "") + '<td><button aria-label="' + day + " " + months[month] + ' 2031"' + (day < 3 ? " disabled" : "") + ">" + day + "</button></td>";
+  $("calendar").innerHTML = '<button aria-label="Previous month">&lt;</button> <strong>' + months[month] + ' 2031</strong> <button aria-label="Next month">&gt;</button><table>' + cells + "</table>";
+  $("calendar").hidden = false;
+  const [previous, next] = $("calendar").querySelectorAll(":scope > button");
+  previous.onclick = () => { month = Math.max(0, month - 1); calendar(); };
+  next.onclick = () => { month = Math.min(11, month + 1); calendar(); };
+  $("calendar").querySelectorAll("td button").forEach((button) => (button.onclick = () => {
+    date = button.getAttribute("aria-label");
+    $("date").value = date;
+    $("calendar").hidden = true;
+  }));
+}
+$("date").onclick = calendar;
+const step = (by) => { guests = Math.max(1, guests + by); $("guests").textContent = guests; };
+$("less").onclick = () => step(-1);
+$("more").onclick = () => step(1);
+$("search").onclick = () => {
+  $("error").textContent = !city ? "Pick a destination from the list" : !date ? "Pick a check-in date" : "";
+  if (!city || !date) return;
+  $("results").innerHTML = "<p>Searching</p>";
+  setTimeout(() => {
+    $("results").innerHTML = "<h2></h2>" + ["Garden room", "Lake room"].map((name) => "<article><h3>" + name + "</h3><button>Book</button></article>").join("");
+    $("results").querySelector("h2").textContent = "Rooms in " + city + " from " + date + " for " + guests;
+    $("results").querySelectorAll("button").forEach((button) => (button.onclick = () => ($("results").innerHTML = "<h2>Booked the " + button.parentElement.querySelector("h3").textContent + "</h2>")));
+  }, 600);
+};
+</script></body></html>

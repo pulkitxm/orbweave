@@ -7,7 +7,8 @@ use orbweave_registry::{CommandSpec, Effects, Example, Field, Permission, Shape}
 use serde_json::{Value, json};
 
 use super::common::{
-    ACT, ACTION_TIMEOUT, Access, Live, Then, action_params, display_ref, envelope_shape, read_params, spec, text, timeout, with_live,
+    ACT, ACTION_TIMEOUT, Access, Live, Then, action_params, action_params_within, display_ref, envelope_shape, read_params, spec, text,
+    timeout, with_live,
 };
 use super::engine;
 use super::envelope::{Action, envelope_text, finish};
@@ -403,6 +404,8 @@ fn fresh(earlier: &mut Option<Complaint>, shown: Option<&Complaint>) -> bool {
     shown.is_some() && earlier.is_none()
 }
 
+const LOGIN_TIMEOUT: u64 = 30_000;
+
 struct Login {
     action: Action,
     responder: Responder,
@@ -421,12 +424,15 @@ struct Login {
 
 pub fn auth_login() -> Command {
     let spec = CommandSpec {
-        params: action_params(vec![
-            Field::optional("credential", "Vault entry id; picked by the site when left out", Shape::string()),
-            Field::optional("submit", "Submit the form", Shape::Bool).with_default(json!(true)),
-            Field::optional("totp", "auto fills a one-time code from the vault; skip stops at needs_2fa", Shape::one_of(TOTP_MODES))
-                .with_default(json!("auto")),
-        ]),
+        params: action_params_within(
+            LOGIN_TIMEOUT,
+            vec![
+                Field::optional("credential", "Vault entry id; picked by the site when left out", Shape::string()),
+                Field::optional("submit", "Submit the form", Shape::Bool).with_default(json!(true)),
+                Field::optional("totp", "auto fills a one-time code from the vault; skip stops at needs_2fa", Shape::one_of(TOTP_MODES))
+                    .with_default(json!("auto")),
+            ],
+        ),
         output: envelope_shape(Vec::new()),
         permission: Permission::Sensitive,
         effects: ACT,
@@ -457,7 +463,7 @@ fn login_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let wanted = text(&args, "credential").map(str::to_owned);
     let submit = args.get("submit").and_then(Value::as_bool).unwrap_or(true);
     let totp = text(&args, "totp") != Some("skip");
-    let limit = Duration::from_millis(timeout(&args, 30_000));
+    let limit = Duration::from_millis(timeout(&args, LOGIN_TIMEOUT));
     with_live(ctx, &args.clone(), Access::Write, responder, move |browser, app, live, responder| {
         let action = match Action::new(browser, live.clone(), "auth_login", wanted.clone().unwrap_or_default(), &args) {
             Ok(action) => action,
@@ -484,7 +490,7 @@ fn login_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
 }
 
 fn conclude(browser: &mut Browser, app: &mut App, login: Login, state: &str, reason: Option<String>) {
-    let mut result = json!({ "state": state, "note": format!("state {state}") });
+    let mut result = json!({ "state": state });
     if let Some(reason) = reason {
         result["reason"] = json!(reason);
     }

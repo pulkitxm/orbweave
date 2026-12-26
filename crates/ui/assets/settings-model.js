@@ -19,7 +19,7 @@
   ];
 
   const TARGET_DETAILS = {
-    folder: { name: 'path', label: 'Backup folder', placeholder: 'Folder path', error: 'Choose a folder' },
+    folder: { name: 'path', label: 'Backup folder', choose: true, error: 'Choose a folder' },
     github: { name: 'repo', label: 'GitHub repository', placeholder: 'owner/repository', error: 'Enter a repository as owner/repository' },
   };
 
@@ -231,6 +231,12 @@
     return { error, note };
   }
 
+  function defaultNote(status, answer) {
+    if (status && status.default) return { done: true, hint: 'Links from other apps open in orbweave.' };
+    if (answer && answer.opened_settings) return { done: false, hint: 'Choose Orbweave in the settings page that opened.' };
+    return { done: false, hint: 'Links from other apps open in another browser.' };
+  }
+
   function siteName(origin) {
     return String(origin || '').replace(/^https:\/\//, '');
   }
@@ -372,6 +378,7 @@
     syncState,
     syncNote,
     updateNotes,
+    defaultNote,
     siteName,
     lastUsed,
     savedLogins,

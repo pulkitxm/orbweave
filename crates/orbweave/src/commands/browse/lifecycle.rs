@@ -22,7 +22,6 @@ pub struct Lifecycle {
     slept: HashSet<String>,
     sessions: HashMap<String, (String, Vec<u8>)>,
     checking: HashSet<String>,
-    drafts: HashSet<String>,
 }
 
 pub fn sleep_tab(browser: &mut Browser, app: &mut App, tab: &str) {
@@ -147,7 +146,6 @@ pub fn woke(browser: &mut Browser, tab: &str) {
 
 pub fn slept(browser: &mut Browser, tab: &str) {
     browser.browse.lifecycle.slept.insert(tab.to_owned());
-    browser.browse.lifecycle.drafts.remove(tab);
     crate::bench::mark_with("tab_slept", || json!({ "tab": tab }));
     browser.events.emit("tab_slept", json!({ "tab": tab }));
 }
@@ -158,7 +156,6 @@ pub fn forget(browser: &mut Browser, tab: &str) {
     lifecycle.last_audible.remove(tab);
     lifecycle.slept.remove(tab);
     lifecycle.sessions.remove(tab);
-    lifecycle.drafts.remove(tab);
 }
 
 pub fn audio(browser: &mut Browser, webview: WebViewId, playing: bool) {
@@ -266,28 +263,70 @@ fn sleep_next(browser: &mut Browser, app: &mut App, queue: &Queue) {
     let Some((tab, webview)) = std::iter::from_fn(next).find_map(|tab| browser.tabs.webview(&tab).map(|webview| (tab, webview))) else {
         return;
     };
-    browser.browse.lifecycle.checking.insert(tab.clone());
     let queue = queue.clone();
+    let checked = move |browser: &mut Browser, app: &mut App, tab: &str, unsaved: bool| {
+        if !sleep_unless_blocked(browser, app, tab, unsaved) {
+            sleep_next(browser, app, &queue);
+        }
+    };
+    check_input(browser, app, tab, webview, Box::new(checked));
+}
+
+type Checked = Box<dyn FnOnce(&mut Browser, &mut App, &str, bool)>;
+
+fn check_input(browser: &mut Browser, app: &mut App, tab: String, webview: WebViewId, then: Checked) {
+    browser.browse.lifecycle.checking.insert(tab.clone());
     let checked = move |app: &mut App, unsaved: Result<String, String>| {
         crate::browser::with(app, move |browser, app| {
             browser.browse.lifecycle.checking.remove(&tab);
             let unsaved = unsaved.as_deref() != Ok("false");
-            if unsaved && browser.tabs.is_live(&tab) {
-                browser.browse.lifecycle.drafts.insert(tab.clone());
-            } else {
-                browser.browse.lifecycle.drafts.remove(&tab);
-            }
-            let blocked = facts(browser, &tab).is_none_or(|facts| {
-                policy::blocker(&browser.settings.tabs, &TabFacts { unsaved, ..facts }, orbweave_sys::now_ms(), false).is_some()
-            });
-            if blocked {
-                sleep_next(browser, app, &queue);
-            } else {
-                sleep_tab(browser, app, &tab);
-            }
+            then(browser, app, &tab, unsaved);
         });
     };
     app.eval(webview, World::Agent, HOLDS_INPUT, Box::new(checked));
+}
+
+fn sleep_unless_blocked(browser: &mut Browser, app: &mut App, tab: &str, unsaved: bool) -> bool {
+    let free = facts(browser, tab).is_some_and(|facts| {
+        policy::blocker(&browser.settings.tabs, &TabFacts { unsaved, ..facts }, orbweave_sys::now_ms(), false).is_none()
+    });
+    if free {
+        sleep_tab(browser, app, tab);
+    }
+    free
+}
+
+fn stale_tabs(browser: &Browser) -> Vec<String> {
+    let policy = &browser.settings.tabs;
+    if !policy.archive_enabled {
+        return Vec::new();
+    }
+    browser.state.stale_tabs(policy.archive_after_hours, orbweave_sys::now_ms(), &browser.windows.visible_tabs())
+}
+
+fn archive_now(browser: &mut Browser, app: &mut App, tab: &str) {
+    if browser.state.archive_tab(tab, orbweave_sys::now_ms()).is_some() {
+        browser.forget_archived(app, tab);
+        browser.changed();
+    }
+}
+
+fn archive_stale(browser: &mut Browser, app: &mut App) {
+    for tab in stale_tabs(browser) {
+        let Some(webview) = browser.tabs.webview(&tab) else {
+            archive_now(browser, app, &tab);
+            continue;
+        };
+        if browser.browse.lifecycle.checking.contains(&tab) {
+            continue;
+        }
+        let checked = |browser: &mut Browser, app: &mut App, tab: &str, unsaved: bool| {
+            if !unsaved && stale_tabs(browser).iter().any(|stale| stale == tab) {
+                archive_now(browser, app, tab);
+            }
+        };
+        check_input(browser, app, tab, webview, Box::new(checked));
+    }
 }
 
 pub fn tick(browser: &mut Browser, app: &mut App, now: i64) {
@@ -296,19 +335,8 @@ pub fn tick(browser: &mut Browser, app: &mut App, now: i64) {
     for tab in policy::to_sleep_after(&browser.settings.tabs, &awake, now, timeout_ms) {
         sleep_next(browser, app, &Rc::new(RefCell::new(VecDeque::from([tab]))));
     }
-    let policy = browser.settings.tabs.clone();
-    if policy.archive_enabled {
-        let mut keep = browser.windows.visible_tabs();
-        keep.extend(browser.browse.lifecycle.drafts.iter().cloned());
-        let archived = browser.state.archive_stale(policy.archive_after_hours, now, &keep);
-        for tab in &archived {
-            browser.forget_archived(app, tab);
-        }
-        if !archived.is_empty() {
-            browser.changed();
-        }
-    }
-    let keep_ms = i64::from(policy.archive_keep_days) * 86_400_000;
+    archive_stale(browser, app);
+    let keep_ms = i64::from(browser.settings.tabs.archive_keep_days) * 86_400_000;
     let before = browser.state.archive.len();
     browser.state.prune_archive(keep_ms, now);
     if browser.state.archive.len() != before {
@@ -547,6 +575,32 @@ fn run_archive(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     }
 }
 
+const PAGE_ANSWER: Duration = Duration::from_secs(2);
+
+struct Round {
+    left: usize,
+    slept: Vec<String>,
+    responder: Option<Responder>,
+}
+
+impl Round {
+    fn heard(&mut self, tab: &str, slept: bool) {
+        self.left -= 1;
+        if slept {
+            self.slept.push(tab.to_owned());
+        }
+        if self.left == 0 {
+            self.answer();
+        }
+    }
+
+    fn answer(&mut self) {
+        if let Some(responder) = self.responder.take() {
+            responder.ok(json!({ "slept": self.slept }));
+        }
+    }
+}
+
 fn sleep_others() -> Command {
     let spec = orbweave_registry::CommandSpec {
         params: vec![Field::optional("space", "Space to tidy; defaults to the active Space", Shape::string())],
@@ -558,7 +612,7 @@ fn sleep_others() -> Command {
             "lifecycle",
             "Sleep other tabs",
             "Put every hidden tab in a Space to sleep",
-            "Use to free memory in one step; visible, loading, kept awake and agent tabs keep running",
+            "Use to free memory in one step; visible, loading, kept awake and agent tabs keep running, and so do tabs with text you typed",
             Permission::Manage,
         )
     };
@@ -570,16 +624,27 @@ fn sleep_others() -> Command {
         let tabs: Vec<String> =
             ctx.browser.state.space(&space).map(|s| s.tabs().iter().map(|tab| tab.id.clone()).collect()).unwrap_or_default();
         let now = orbweave_sys::now_ms();
-        let mut slept = Vec::new();
-        for tab in tabs {
-            if let Some(facts) = facts(ctx.browser, &tab)
-                && policy::blocker(&ctx.browser.settings.tabs, &facts, now, false).is_none()
-            {
-                sleep_tab(ctx.browser, ctx.app, &tab);
-                slept.push(tab);
-            }
+        let free = |tab: &String| {
+            let checking = ctx.browser.browse.lifecycle.checking.contains(tab);
+            !checking
+                && facts(ctx.browser, tab).is_some_and(|facts| policy::blocker(&ctx.browser.settings.tabs, &facts, now, false).is_none())
+        };
+        let tabs: Vec<(String, WebViewId)> =
+            tabs.into_iter().filter(free).filter_map(|tab| ctx.browser.tabs.webview(&tab).map(|webview| (tab, webview))).collect();
+        let round = Rc::new(RefCell::new(Round { left: tabs.len(), slept: Vec::new(), responder: Some(responder) }));
+        if tabs.is_empty() {
+            return round.borrow_mut().answer();
         }
-        responder.ok(json!({ "slept": slept }));
+        let late = round.clone();
+        ctx.browser.timers.after(PAGE_ANSWER, Box::new(move |_, _| late.borrow_mut().answer()));
+        for (tab, webview) in tabs {
+            let round = round.clone();
+            let checked = move |browser: &mut Browser, app: &mut App, tab: &str, unsaved: bool| {
+                let slept = sleep_unless_blocked(browser, app, tab, unsaved);
+                round.borrow_mut().heard(tab, slept);
+            };
+            check_input(ctx.browser, ctx.app, tab, webview, Box::new(checked));
+        }
     })
     .with_text(|value| format!("slept {}", value.get("slept").and_then(Value::as_array).map_or(0, Vec::len)))
 }
