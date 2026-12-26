@@ -261,23 +261,6 @@ fn synthetic_pdf(pages: &[&str], trailer: &str) -> Vec<u8> {
     pdf.into_bytes()
 }
 
-#[cfg(target_os = "linux")]
-fn reads_pdf_text() -> bool {
-    use std::ffi::{c_char, c_int, c_void};
-
-    #[cfg_attr(target_env = "gnu", link(name = "dl"))]
-    unsafe extern "C" {
-        fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
-    }
-    const RTLD_NOW: c_int = 2;
-    !unsafe { dlopen(c"libpoppler-glib.so.8".as_ptr(), RTLD_NOW) }.is_null()
-}
-
-#[cfg(not(target_os = "linux"))]
-fn reads_pdf_text() -> bool {
-    cfg!(target_os = "macos")
-}
-
 #[test]
 fn pdf_files_are_read_as_text_or_refused_with_a_hint() {
     let env = Env::launch();
@@ -290,34 +273,29 @@ fn pdf_files_are_read_as_text_or_refused_with_a_hint() {
     let lock = format!("/ID [<00> <00>] /Encrypt << /Filter /Standard /V 1 /R 2 /P -4 /O <{key}> /U <{key}> >>");
     write("locked.pdf", &synthetic_pdf(&["Hidden words"], &lock));
 
-    let refused = |name: &str, hint: &str| {
+    write("scan.pdf", &synthetic_pdf(&["", ""], ""));
+
+    for mode in ["text", "markdown"] {
+        let read = env.json(&["file", "read", "two pages #1.pdf", "--as", mode]);
+        let content = read["content"].as_str().unwrap_or_default();
+        let (first, second) = (content.find("Quarterly report"), content.find("Second page"));
+        assert!(first.is_some() && first < second, "{read}");
+        assert_eq!(read["mime"], "application/pdf");
+        assert_eq!(read["truncated"], false);
+    }
+    let mut unreadable = vec!["fake.pdf", "scan.pdf"];
+    if !cfg!(target_os = "macos") {
+        unreadable.push("locked.pdf");
+    }
+    for name in unreadable {
         let run = env.fails(&["file", "read", name]);
         assert!(
             run.stderr.starts_with("unsupported_on_platform: this PDF has no extractable text on this platform"),
             "{name}: {}",
             run.stderr
         );
-        assert!(run.stderr.contains(hint), "{name}: {}", run.stderr);
+        assert!(run.stderr.contains("file_read --as meta"), "{name}: {}", run.stderr);
         assert!(!run.stderr.contains("Hidden words"), "{name}: {}", run.stderr);
-    };
-    if reads_pdf_text() {
-        for mode in ["text", "markdown"] {
-            let read = env.json(&["file", "read", "two pages #1.pdf", "--as", mode]);
-            let content = read["content"].as_str().unwrap_or_default();
-            let (first, second) = (content.find("Quarterly report"), content.find("Second page"));
-            assert!(first.is_some() && first < second, "{read}");
-            assert_eq!(read["mime"], "application/pdf");
-            assert_eq!(read["truncated"], false);
-        }
-        refused("fake.pdf", "file_read --as meta");
-        if cfg!(target_os = "linux") {
-            refused("locked.pdf", "file_read --as meta");
-        }
-    } else {
-        let hint = if cfg!(target_os = "linux") { "libpoppler-glib8t64" } else { "file_read --as meta" };
-        for name in ["two pages #1.pdf", "fake.pdf", "locked.pdf"] {
-            refused(name, hint);
-        }
     }
     let missing = env.fails(&["file", "read", "absent.pdf"]);
     assert!(missing.stderr.starts_with("not_found: "), "{}", missing.stderr);

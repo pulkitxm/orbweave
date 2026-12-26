@@ -40,7 +40,7 @@ use std::io::Write;
 pub use app::App;
 
 pub use dispatch::Proxy;
-pub use pdf::pdf_text_hint;
+pub(crate) use pdf::text as pdf_text;
 pub use scheme::set_chrome_resolver;
 
 use crate::launch::{LaunchItem, launch_items};

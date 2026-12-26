@@ -57,10 +57,6 @@ impl super::App {
         false
     }
 
-    pub fn env_pdf_text(&mut self, _path: &Path) -> Option<String> {
-        None
-    }
-
     pub fn env_delete_cookies(&mut self, _store: Store, keys: Vec<CookieKey>, reply: Reply<usize>) {
         drop(keys);
         reply(self, Err(UNSUPPORTED.to_string()));

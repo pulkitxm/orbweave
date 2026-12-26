@@ -7,6 +7,8 @@ mod rules;
 #[path = "env_video.rs"]
 mod video;
 
+pub(crate) use ffi::pdf_text;
+
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::ffi::CString;
@@ -196,10 +198,6 @@ impl super::App {
             return false;
         }
         ffi::notify(title, body)
-    }
-
-    pub fn env_pdf_text(&mut self, path: &Path) -> Option<String> {
-        ffi::pdf_text(path)
     }
 
     pub fn env_delete_cookies(&mut self, store: Store, keys: Vec<CookieKey>, reply: Reply<usize>) {

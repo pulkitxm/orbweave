@@ -9,7 +9,7 @@ depends=('gtk4' 'webkitgtk-6.0' 'glib-networking' 'hicolor-icon-theme')
 optdepends=('gst-plugins-good: audio and video playback'
             'gst-plugins-bad: audio and video playback'
             'gst-libav: H.264 video'
-            'poppler-glib: reading text from PDF files'
+            'poppler-glib: reading text from locked PDF files'
             'xorg-server-xvfb: headless mode')
 provides=('orbweave')
 conflicts=('orbweave')

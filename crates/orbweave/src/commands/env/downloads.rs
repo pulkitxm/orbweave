@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use orbweave_platform::slices::env::pdf_text_hint;
+use orbweave_platform::slices::env::pdf_text;
 use orbweave_platform::{App, Event};
 use orbweave_registry::{Effects, Example, Field, Permission, Shape};
 use serde::Serialize;
@@ -12,6 +12,7 @@ use super::util::{self, glob_match, int, text};
 use crate::browser::Browser;
 use crate::browser::timers::TimerId;
 use crate::command::{Caller, Command, Ctx, Responder};
+use crate::commands::data::jobs::background;
 use crate::error::{CommandError, ErrorCode};
 
 pub const STATES: &[&str] = &["in_progress", "complete", "held", "failed", "cancelled"];
@@ -589,35 +590,40 @@ fn read_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let max = int(&args, "maxChars").unwrap_or(20_000).max(1) as usize;
     let mut out = json!({ "path": path.display().to_string(), "size": meta.len(), "mime": mime, "sha256": digest, "truncated": false });
     if mode != "meta" {
-        let content = if mime == "application/pdf" {
-            match ctx.app.env_pdf_text(&path) {
-                Some(text) => text,
-                None => {
-                    return responder.fail(
-                        CommandError::unsupported("this PDF has no extractable text on this platform")
-                            .with_hint(pdf_text_hint().unwrap_or("file_read --as meta")),
-                    );
-                }
+        if mime == "application/pdf" {
+            return background(
+                ctx.browser,
+                "read-pdf",
+                move || pdf_text(&path).filter(|text| !text.trim().is_empty()),
+                move |_, _, text| match text {
+                    Some(text) => responder.ok(with_content(out, &text, max)),
+                    None => responder.fail(
+                        CommandError::unsupported("this PDF has no extractable text on this platform").with_hint("file_read --as meta"),
+                    ),
+                },
+            );
+        }
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                return responder.fail(CommandError::new(ErrorCode::NotActionable, format!("cannot read {}: {error}", path.display())));
             }
-        } else {
-            let bytes = match std::fs::read(&path) {
-                Ok(bytes) => bytes,
-                Err(error) => {
-                    return responder.fail(CommandError::new(ErrorCode::NotActionable, format!("cannot read {}: {error}", path.display())));
-                }
-            };
-            if bytes.iter().take(4096).any(|byte| *byte == 0) {
-                return responder.fail(CommandError::unsupported(format!("{name} is binary")).with_hint("file_read --as meta"));
-            }
-            let text = String::from_utf8_lossy(&bytes).into_owned();
-            if mode == "markdown" && mime == "text/html" { strip_html(&text) } else { text }
         };
-        let truncated = content.chars().count() > max;
-        let content: String = content.chars().take(max).collect();
-        out["content"] = json!(content);
-        out["truncated"] = json!(truncated);
+        if bytes.iter().take(4096).any(|byte| *byte == 0) {
+            return responder.fail(CommandError::unsupported(format!("{name} is binary")).with_hint("file_read --as meta"));
+        }
+        let text = String::from_utf8_lossy(&bytes);
+        let html = mode == "markdown" && mime == "text/html";
+        out = with_content(out, &if html { strip_html(&text).into() } else { text }, max);
     }
     responder.ok(out);
+}
+
+fn with_content(mut out: Value, content: &str, max: usize) -> Value {
+    let end = content.char_indices().nth(max).map(|(at, _)| at);
+    out["content"] = json!(&content[..end.unwrap_or(content.len())]);
+    out["truncated"] = json!(end.is_some());
+    out
 }
 
 fn tab_owner(browser: &Browser, webview: orbweave_platform::WebViewId) -> (Option<String>, Option<String>) {

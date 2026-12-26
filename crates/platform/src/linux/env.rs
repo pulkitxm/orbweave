@@ -9,7 +9,7 @@ use super::ffi_env::{
     g_variant_new_array, g_variant_new_int32, g_variant_new_uint32, webkit_settings_set_enable_javascript_markup,
     webkit_web_view_get_settings,
 };
-use super::{cookies, download, filters, pdf, webview};
+use super::{cookies, download, filters, webview};
 use crate::slices::env::{CookieKey, NativeEmulation};
 use crate::types::{Reply, Store, UserScript, WebViewId};
 
@@ -125,10 +125,6 @@ impl super::App {
 
     pub fn env_notify(&mut self, title: &str, body: &str) -> bool {
         !crate::hidden::is_hidden() && send_notification(title, body)
-    }
-
-    pub fn env_pdf_text(&mut self, path: &Path) -> Option<String> {
-        pdf::text(path)
     }
 
     pub fn env_delete_cookies(&mut self, store: Store, keys: Vec<CookieKey>, reply: Reply<usize>) {

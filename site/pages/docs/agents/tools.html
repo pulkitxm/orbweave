@@ -379,7 +379,7 @@ description: Every orbweave tool an agent can call, grouped by area, with its pa
 <li>Agent downloads go to <code>Downloads/orbweave/&lt;agent&gt;/</code>.</li>
 <li>Programs, installers, scripts, archives and files over 500 MB are held until <code>downloads_keep</code>, which needs approval.</li>
 <li>A click that starts a download says so: <code>download d1 started "invoices-2026-12.csv"</code>. Follow it with <code>download_wait</code>.</li>
-<li>Reading text from a PDF with <code>file_read</code> works on macOS, and on Linux when the poppler library is installed (<code>libpoppler-glib8t64</code> on Ubuntu and Debian, <code>poppler-glib</code> on Fedora and Arch). It does not work on Windows yet.</li>
+<li><code>file_read</code> reads the text of a PDF. Locked files are refused on Windows, and on Linux unless the poppler library is installed (<code>libpoppler-glib8t64</code> on Ubuntu and Debian, <code>poppler-glib</code> on Fedora and Arch). Scanned pages have no text to read.</li>
 </ul>
 
 <h2 id="cookies-storage">Cookies and storage</h2>

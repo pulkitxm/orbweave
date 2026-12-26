@@ -30,6 +30,9 @@ mod launch;
 mod overlay_layout;
 #[cfg(any(target_os = "windows", test))]
 mod page_rules;
+#[cfg(any(not(target_os = "macos"), test))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+mod pdf_text;
 #[cfg(any(target_os = "windows", test))]
 #[path = "windows/record_plan.rs"]
 mod record_plan;

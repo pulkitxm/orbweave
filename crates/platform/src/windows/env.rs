@@ -138,10 +138,6 @@ impl super::App {
         !crate::hidden::is_hidden() && send_notification(title, body)
     }
 
-    pub fn env_pdf_text(&mut self, _path: &Path) -> Option<String> {
-        None
-    }
-
     pub fn env_delete_cookies(&mut self, store: Store, keys: Vec<CookieKey>, reply: Reply<usize>) {
         let pending = Pending::new(reply, COOKIE_TIMEOUT);
         self.with_store(

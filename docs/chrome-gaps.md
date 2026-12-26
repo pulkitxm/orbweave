@@ -48,7 +48,7 @@ This list compares orbweave with the features people use in Chrome. Every gap is
 | Zoom, remembered per site | Built | `zoom.in`, `zoom.out`, `zoom.reset` |
 | Print, save page, view source | Built | `tab.print`, `tab.save`, `tab.view.source`. The print dialog is on macOS, Linux and Windows |
 | Copy link, copy as Markdown | Built | `tab.copy.url`, `tab.copy.markdown` |
-| PDF viewer | Engine | WebKit shows PDFs in the tab. Agents read the text of a PDF file with `file_read` on macOS, and on Linux when poppler is installed |
+| PDF viewer | Engine | WebKit shows PDFs in the tab. Agents read the text of a PDF file with `file_read` on every system |
 | Picture in picture | Engine, unverified | WebKit video picture in picture |
 | Spell check | Built | `general.spell_check`, on by default. Linux uses the dictionary of your locale and is tested; macOS uses the system spell checker. Windows planned |
 | Translate | Planned | On-device translation through the OS translation framework |
