@@ -25,6 +25,7 @@ pub fn commands() -> Vec<Command> {
         stop(),
         mute(),
         copy_url(),
+        copy_clean(),
         clipboard_copy(),
         copy_markdown(),
         view_source(),
@@ -578,7 +579,7 @@ fn copy_url() -> Command {
             Permission::Admin,
         )
     };
-    Command::new(spec, |ctx, args, responder| copy(ctx, &args, responder, false)).with_text(copied_text)
+    Command::new(spec, |ctx, args, responder| copy(ctx, &args, responder, Copied::Url)).with_text(copied_text)
 }
 
 fn clipboard_copy() -> Command {
@@ -622,22 +623,56 @@ fn copy_markdown() -> Command {
             Permission::Admin,
         )
     };
-    Command::new(spec, |ctx, args, responder| copy(ctx, &args, responder, true)).with_text(copied_text)
+    Command::new(spec, |ctx, args, responder| copy(ctx, &args, responder, Copied::Markdown)).with_text(copied_text)
+}
+
+fn copy_clean() -> Command {
+    let spec = orbweave_registry::CommandSpec {
+        positionals: &["tab"],
+        params: vec![tab_field()],
+        output: copied_shape(),
+        examples: &[ex!("Copy the current URL without tracking parameters", "{}", "tab copy clean")],
+        ..spec(
+            "tab.copy.clean",
+            &["tab", "copy", "clean"],
+            "tab",
+            "Copy clean link",
+            "Copy the address of a tab without its tracking parameters",
+            "Use to share a page without click IDs such as utm_source or fbclid",
+            Permission::Admin,
+        )
+    };
+    Command::new(spec, |ctx, args, responder| copy(ctx, &args, responder, Copied::Clean)).with_text(copied_text)
+}
+
+#[derive(Clone, Copy)]
+enum Copied {
+    Url,
+    Clean,
+    Markdown,
+}
+
+pub fn clean_link(url: &str) -> String {
+    orbweave_platform::clean_url(url).unwrap_or_else(|| url.to_owned())
 }
 
 fn copied_text(value: &Value) -> String {
     format!("copied {}", value.get("text").and_then(Value::as_str).unwrap_or_default())
 }
 
-fn copy(ctx: &mut Ctx<'_>, args: &Value, responder: Responder, markdown: bool) {
+fn copy(ctx: &mut Ctx<'_>, args: &Value, responder: Responder, kind: Copied) {
     let tab = match target_tab(ctx, args, Permission::Manage) {
         Ok(tab) => tab,
         Err(error) => return responder.fail(error),
     };
     let url = ctx.browser.tab_url(&tab);
-    let text = if markdown { markdown_link(&ctx.browser.tab_title(&tab), &url) } else { url };
+    let (text, message) = match kind {
+        Copied::Url => (url, "URL copied"),
+        Copied::Clean => (clean_link(&url), "Clean link copied"),
+        Copied::Markdown => (markdown_link(&ctx.browser.tab_title(&tab), &url), "Link copied"),
+    };
     ctx.app.clipboard_set(&text);
-    super::window::toast(ctx.browser, ctx.app, if markdown { "Link copied" } else { "URL copied" });
+    super::window::toast(ctx.browser, ctx.app, message);
     responder.ok(json!({ "tab": tab, "text": text }));
 }
 

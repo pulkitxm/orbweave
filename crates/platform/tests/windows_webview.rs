@@ -591,9 +591,10 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
             app.eval(
                 probe,
                 World::Page,
-                "const input = document.createElement(\"input\"); input.type = \"file\"; input.id = \"upload\"; document.body.append(input); input.click(); return \"opened\";",
+                "const input = document.createElement(\"input\"); input.type = \"file\"; input.id = \"upload\"; input.style = \"position:fixed;left:0;top:0;width:200px;height:100px\"; document.body.append(input); return \"added\";",
                 Box::new(move |app, result| {
-                    check(result.as_deref() == Ok("opened"), &format!("file input {result:?}"));
+                    check(result.as_deref() == Ok("added"), &format!("file input {result:?}"));
+                    app.native_click(probe, 40.0, 10.0, 0, 1);
                     eventually(app, probe, "return document.getElementById(\"upload\").files.length;", "1", "chosen file count");
                 }),
             );

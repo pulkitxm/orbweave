@@ -246,11 +246,12 @@ fn get(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     responder.send(read(&ctx.browser.settings, &key).map(|value| json!({ "key": key, "value": value })));
 }
 
-fn applied(ctx: &mut Ctx<'_>, settings: Settings) {
+pub fn applied(ctx: &mut Ctx<'_>, settings: Settings) {
     let menu_changed = ctx.browser.settings.general.system_context_menu != settings.general.system_context_menu;
     let backup_changed = ctx.browser.settings.backup != settings.backup;
     let (old, new) = (&ctx.browser.settings.privacy, &settings.privacy);
     let shields_changed = old.block_trackers != new.block_trackers
+        || old.block_cookie_notices != new.block_cookie_notices
         || old.filter_lists != new.filter_lists
         || old.filter_update_hours != new.filter_update_hours;
     let shields_scope = shields_changed
@@ -260,7 +261,11 @@ fn applied(ctx: &mut Ctx<'_>, settings: Settings) {
     let signal_changed = old.global_privacy_control != new.global_privacy_control
         || old.fingerprint_protection != new.fingerprint_protection
         || old.clean_links != new.clean_links
-        || old.trim_referrer != new.trim_referrer;
+        || old.trim_referrer != new.trim_referrer
+        || old.webrtc != new.webrtc
+        || old.autoplay != new.autoplay
+        || old.shields_off != new.shields_off;
+    let forget_changed = old.forget_on_close != new.forget_on_close;
     let (old, new) = (&ctx.browser.settings.page, &settings.page);
     let autofill_changed = old.save_passwords != new.save_passwords
         || old.autofill_passwords != new.autofill_passwords
@@ -284,6 +289,9 @@ fn applied(ctx: &mut Ctx<'_>, settings: Settings) {
         crate::commands::browse::engines::boosts_replaced(ctx.browser, ctx.app, &old);
     }
     crate::commands::env::shields::apply_privacy(ctx.browser, ctx.app);
+    if forget_changed {
+        crate::commands::env::forget::sites_changed(ctx.browser);
+    }
     if backup_changed {
         super::schedule::reschedule(ctx.browser);
     }

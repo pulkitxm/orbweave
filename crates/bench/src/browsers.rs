@@ -1,4 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -86,6 +88,7 @@ impl Browser {
             Browser::OrbweaveOpen => Err("measured as orbweave"),
             Browser::Epiphany => Err("a second launch with a private profile starts another browser instead of opening a tab"),
             Browser::Firefox if cfg!(target_os = "macos") => Err("a second launch on macOS cannot reach a running Firefox"),
+            _ if cfg!(target_os = "macos") && self.family() == Family::Chromium => Err("a second launch cannot reach a headless browser"),
             _ => Ok(()),
         }
     }
@@ -116,8 +119,50 @@ user_pref("toolkit.telemetry.enabled", false);
 user_pref("toolkit.telemetry.reportingpolicy.firstRun", false);
 "#;
 
-fn window_position() -> &'static str {
-    if cfg!(target_os = "macos") { "--window-position=-30000,-30000" } else { "--window-position=0,0" }
+fn window_flags(family: Family) -> &'static [&'static str] {
+    match family {
+        Family::Chromium if cfg!(target_os = "macos") => &["--headless=new", "--remote-debugging-port=0"],
+        Family::Chromium => &["--window-position=0,0"],
+        Family::Firefox if cfg!(target_os = "macos") => &["--headless"],
+        _ => &[],
+    }
+}
+
+fn opens_one_address(family: Family) -> bool {
+    cfg!(target_os = "macos") && family == Family::Chromium
+}
+
+fn debugging_port(text: &str) -> Option<u16> {
+    text.lines().next()?.trim().parse().ok()
+}
+
+fn wait_debugging_port(profile: &Path, timeout: Duration) -> Result<u16, String> {
+    let path = profile.join("browser/DevToolsActivePort");
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(port) = std::fs::read_to_string(&path).ok().as_deref().and_then(debugging_port) {
+            return Ok(port);
+        }
+        if Instant::now() >= deadline {
+            return Err("the browser did not open its debugging port".to_owned());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn encoded(url: &str) -> String {
+    url.bytes().map(|byte| if byte.is_ascii_alphanumeric() { char::from(byte).to_string() } else { format!("%{byte:02X}") }).collect()
+}
+
+fn open_through_port(port: u16, url: &str) -> Result<(), String> {
+    let failed = |error: std::io::Error| format!("cannot open a tab through the debugging port: {error}");
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).map_err(failed)?;
+    stream.set_read_timeout(Some(Duration::from_secs(10))).map_err(failed)?;
+    write!(stream, "PUT /json/new?{} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", encoded(url))
+        .map_err(failed)?;
+    let mut status = String::new();
+    BufReader::new(stream).read_line(&mut status).map_err(failed)?;
+    if status.contains(" 200 ") { Ok(()) } else { Err(format!("the debugging port refused a tab: {}", status.trim())) }
 }
 
 const BENCH_LOG: &str = "bench.jsonl";
@@ -128,13 +173,14 @@ pub fn launch_args(browser: Browser, profile: &Path, urls: &[String]) -> Vec<Str
     let mut args = match browser.family() {
         Family::Orbweave => vec!["--bench-log".to_owned(), bench_log],
         Family::Chromium => {
-            let mut args = vec![format!("--user-data-dir={profile}"), window_position().to_owned()];
+            let mut args = vec![format!("--user-data-dir={profile}")];
             args.extend(CHROMIUM_FLAGS.map(str::to_owned));
             args
         }
         Family::Firefox => ["--profile", &profile, "--width", "1280", "--height", "800"].map(str::to_owned).to_vec(),
         Family::Epiphany => vec![format!("--profile={profile}")],
     };
+    args.extend(window_flags(browser.family()).iter().map(|flag| (*flag).to_owned()));
     args.extend(urls.iter().cloned());
     args
 }
@@ -383,7 +429,9 @@ impl Setup {
         added.extend(launch.env.iter().cloned());
         let environment = spawn::environment(std::env::vars(), &added);
         let log = browser.is_orbweave().then(|| profile.join(BENCH_LOG));
-        let args = launch_args(browser, &profile, &launch.urls);
+        let at_start = if opens_one_address(browser.family()) { launch.urls.len().min(1) } else { launch.urls.len() };
+        let (first, later) = launch.urls.split_at(at_start);
+        let args = launch_args(browser, &profile, first);
         let through_open = cfg!(target_os = "macos") && browser != Browser::Orbweave;
         let spawn_wall_us = orbweave_sys::clock::now_us();
         let spawn_ns = orbweave_sys::clock::monotonic_ns();
@@ -406,7 +454,12 @@ impl Setup {
             }
             pid
         };
-        Ok(Session { browser, root, mark, profile, spawn_ns, spawn_wall_us, log, environment, own_child: !through_open })
+        let session = Session { browser, root, mark, profile, spawn_ns, spawn_wall_us, log, environment, own_child: !through_open };
+        if let Err(problem) = session.open_later(later) {
+            session.stop();
+            return Err(problem);
+        }
+        Ok(session)
     }
 
     pub fn open_tab(&self, session: &Session, url: &str) -> Result<(u64, Child), String> {
@@ -440,6 +493,14 @@ impl Setup {
 }
 
 impl Session {
+    fn open_later(&self, urls: &[String]) -> Result<(), String> {
+        if urls.is_empty() {
+            return Ok(());
+        }
+        let port = wait_debugging_port(&self.profile, Duration::from_secs(15))?;
+        urls.iter().try_for_each(|url| open_through_port(port, url))
+    }
+
     pub fn members(&self) -> Vec<probe::Member> {
         probe::live_members(self.root, &self.mark)
     }
@@ -606,6 +667,17 @@ mod tests {
             assert_eq!(Browser::parse(browser.id()), Some(browser));
         }
         assert_eq!(Browser::parse("safari"), None);
+    }
+
+    #[test]
+    fn an_address_keeps_its_query_when_a_tab_is_asked_for() {
+        assert_eq!(encoded("http://a/b?r=1&i=2"), "http%3A%2F%2Fa%2Fb%3Fr%3D1%26i%3D2");
+    }
+
+    #[test]
+    fn the_debugging_port_is_the_first_line_of_its_file() {
+        assert_eq!(debugging_port("51234\n/devtools/browser/abc\n"), Some(51234));
+        assert_eq!(debugging_port(""), None);
     }
 
     #[test]

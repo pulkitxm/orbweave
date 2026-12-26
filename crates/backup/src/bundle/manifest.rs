@@ -11,6 +11,7 @@ pub enum EntryKind {
     History,
     Cookies,
     WebsiteData,
+    Sync,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

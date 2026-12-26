@@ -1,9 +1,7 @@
-#![cfg(any(target_os = "macos", target_os = "linux"))]
-
 mod browse;
 mod support;
 
-use browse::{Pages, Session, eventually, user_tabs};
+use browse::{Pages, Session, downloaded, eventually, user_tabs};
 use serde_json::{Value, json};
 
 fn set(session: &Session, key: &str, value: Value) {
@@ -39,7 +37,8 @@ fn colors_boosts_and_downloads_change_in_open_tabs() {
     std::fs::create_dir_all(&folder).expect("create the folder");
     set(&session, "general.downloads_dir", json!("~/picked"));
     page_value(&session, &tab, &format!("location.href = '{}'", pages.url("/report.txt")));
-    eventually("the download to land in the chosen folder", || folder.join("report.txt").exists().then_some(()));
+    let done = downloaded(&session, "report.txt");
+    assert!(folder.join("report.txt").exists(), "the download landed elsewhere: {done}");
 }
 
 #[test]

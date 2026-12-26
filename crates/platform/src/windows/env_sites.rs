@@ -17,6 +17,10 @@ pub fn page_origin(url: &str) -> Option<String> {
     (is_web_scheme(scheme) && !host.is_empty()).then(|| origin.clone())
 }
 
+pub fn origin_with_port(url: &str) -> Option<String> {
+    page_origin(url).filter(|origin| origin.rsplit(':').next().is_some_and(|port| port.parse::<u16>().is_ok()))
+}
+
 pub fn database_origin(folder: &str) -> Option<String> {
     let (rest, port) = folder.strip_suffix(DATABASE_SUFFIX)?.rsplit_once('_')?;
     let (scheme, host) = rest.split_once('_')?;
@@ -105,6 +109,15 @@ mod tests {
         assert_eq!(page_origin("http://127.0.0.1:8080/").as_deref(), Some("http://127.0.0.1:8080"));
         for url in ["about:blank", "data:text/html,hi", "file:///C:/a.html", "orbweave://app/index.html", ""] {
             assert_eq!(page_origin(url), None, "{url}");
+        }
+    }
+
+    #[test]
+    fn only_origins_that_name_a_port_are_remembered() {
+        assert_eq!(origin_with_port("http://127.0.0.1:8080/a").as_deref(), Some("http://127.0.0.1:8080"));
+        assert_eq!(origin_with_port("http://[::1]:3000/").as_deref(), Some("http://[::1]:3000"));
+        for url in ["https://example.com/a:80", "http://[::1]/", "about:blank", "file:///C:/a.html"] {
+            assert_eq!(origin_with_port(url), None, "{url}");
         }
     }
 

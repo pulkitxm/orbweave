@@ -393,3 +393,11 @@ impl Drop for Env {
         self.stop();
     }
 }
+
+pub fn quarantined(path: &str) -> bool {
+    if cfg!(windows) {
+        std::fs::read_to_string(format!("{path}:Zone.Identifier")).is_ok_and(|zone| zone.contains("ZoneId=3"))
+    } else {
+        std::process::Command::new("xattr").args(["-p", "com.apple.quarantine", path]).output().is_ok_and(|output| output.status.success())
+    }
+}

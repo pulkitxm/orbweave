@@ -128,8 +128,7 @@ impl Session {
         let data = TempDir::new("browse-data");
         let home = TempDir::new("browse-home");
         seed(data.path());
-        let child = support::command(data.path())
-            .env("HOME", home.path())
+        let child = support::home(&mut support::command(data.path()), home.path())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::inherit())
@@ -143,8 +142,7 @@ impl Session {
     pub fn relaunch(&mut self) {
         self.ok("app.quit", json!({}));
         assert!(self.exited(Duration::from_secs(20)), "app.quit did not end the process");
-        let child = support::command(self.data.path())
-            .env("HOME", self.home.path())
+        let child = support::home(&mut support::command(self.data.path()), self.home.path())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::inherit())
@@ -227,8 +225,7 @@ impl Session {
     }
 
     pub fn cli(&self, args: &[&str]) -> Value {
-        let output = support::command(self.data.path())
-            .env("HOME", self.home.path())
+        let output = support::home(&mut support::command(self.data.path()), self.home.path())
             .args(args)
             .args(["--json", "--no-launch"])
             .stdin(Stdio::null())
@@ -304,6 +301,21 @@ pub fn eventually<T>(what: &str, mut probe: impl FnMut() -> Option<T>) -> T {
             return found;
         }
         assert!(started.elapsed() < WAIT, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+#[allow(dead_code)]
+pub fn downloaded(session: &Session, name: &str) -> Value {
+    let started = Instant::now();
+    loop {
+        let listed = session.ok("downloads.show", json!({}));
+        let found = listed["downloads"].as_array().and_then(|list| list.iter().find(|item| item["name"] == json!(name)));
+        match found {
+            Some(item) if item["state"] == json!("done") => return item.clone(),
+            Some(item) if item["state"] != json!("in_progress") => panic!("{name} did not download: {item}"),
+            _ => assert!(started.elapsed() < WAIT, "timed out waiting for {name}: {listed}, tabs {:?}", user_tabs(session)),
+        }
         std::thread::sleep(Duration::from_millis(200));
     }
 }

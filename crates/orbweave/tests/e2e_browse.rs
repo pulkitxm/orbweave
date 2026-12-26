@@ -1,11 +1,9 @@
-#![cfg(any(target_os = "macos", target_os = "linux"))]
-
 mod browse;
 mod support;
 
 use std::time::Duration;
 
-use browse::{Pages, Session, eventually, ids, user_tabs};
+use browse::{Pages, Session, downloaded, eventually, ids, user_tabs};
 use orbweave::catalogue::{Catalogue, Slice};
 use orbweave_core::{AgentAccess, ArchivedTab, Section, State, Tab};
 use serde_json::{Value, json};
@@ -18,7 +16,7 @@ fn url_of(session: &Session, tab: &str) -> String {
 fn every_browse_command_is_in_the_catalogue_and_the_registry() {
     let catalogue = Catalogue::load();
     let browse: Vec<&str> = catalogue.owners.iter().filter(|(_, slice)| **slice == Slice::Browse).map(|(id, _)| *id).collect();
-    assert_eq!(browse.len(), 90);
+    assert_eq!(browse.len(), 91);
     for id in browse {
         assert!(catalogue.registry.get(id).is_some(), "{id} has no handler");
     }
@@ -178,8 +176,7 @@ fn shown_tabs_become_current_and_back_history_survives_a_restart() {
         let live = listed.iter().find(|t| t["tab"] == json!(first)).cloned();
         live.filter(|t| t["sleeping"] == json!(false) && t["url"].as_str().unwrap_or_default().ends_with("/page/second")).map(|_| ())
     });
-    std::thread::sleep(Duration::from_millis(500));
-    session.ok("history.nav", json!({ "action": "back", "tab": first }));
+    eventually("the way back", || session.call("history.nav", json!({ "action": "back", "tab": first })).ok());
     eventually("the restored tab to go back to the first page", || url_of(&session, &first).ends_with("/page/first").then_some(()));
     assert!(session.data_file("tab-history.json").exists());
 }
@@ -327,13 +324,12 @@ fn sleep_dialogs_downloads_windows_and_pages() {
     assert_eq!(user_tabs(&session).len(), before + 1, "a pop-up without a click is blocked");
 
     session.ok("tab.open", json!({ "url": pages.url("/report.txt"), "background": false, "waitUntil": "none" }));
-    let done = eventually("the download to finish", || {
-        let listed = session.ok("downloads.show", json!({}));
-        listed["downloads"]
-            .as_array()
-            .and_then(|list| list.iter().find(|d| d["name"] == json!("report.txt") && d["state"] == json!("done")).cloned())
-    });
-    let file = session.home().join("Downloads").join("report.txt");
+    let done = downloaded(&session, "report.txt");
+    let file = std::path::PathBuf::from(done["path"].as_str().expect("where the download landed"));
+    assert_eq!(file.parent().and_then(|dir| dir.file_name()), Some("Downloads".as_ref()), "{done}");
+    if !cfg!(windows) {
+        assert!(file.starts_with(session.home()), "{done}");
+    }
     assert_eq!(std::fs::read_to_string(&file).expect("the download landed in Downloads"), "synthetic report for the download test\n");
     let download_id = done["download"].as_str().expect("download id").to_owned();
     let finished = eventually("the download_done event", || {
@@ -706,7 +702,11 @@ fn right_clicks_build_the_orbweave_menu_instead_of_following_links() {
         session.ok("events.read", json!({ "types": ["context_menu"] }))["events"].as_array().and_then(|list| list.last().cloned())
     });
     let items: Vec<&str> = menu["data"]["items"].as_array().map(|list| list.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
-    assert_eq!(items, ["Open Link in New Tab", "Copy Link Address", "Copy Link Text", "Add Link to Reading List", "Inspect"], "{menu}");
+    assert_eq!(
+        items,
+        ["Open Link in New Tab", "Copy Link Address", "Copy Clean Link", "Copy Link Text", "Add Link to Reading List", "Inspect"],
+        "{menu}"
+    );
     assert_eq!(menu["data"]["shown"], json!(false), "hidden runs never draw a menu: {menu}");
     std::thread::sleep(Duration::from_millis(500));
     let url = session.ok("tabs.list", json!({}))["tabs"]
@@ -904,7 +904,7 @@ fn the_task_manager_lists_sleeps_and_closes_tabs_only_while_visible() {
     };
     let listed = eventually("the open tabs", || Some(row(&beta)).filter(Value::is_array));
     assert_eq!((&listed[0], &listed[2]), (&json!("beta"), &json!("Awake")), "{listed}");
-    if cfg!(target_os = "macos") {
+    if !cfg!(target_os = "linux") {
         let measured =
             eventually("memory and CPU", || Some(row(&beta)).filter(|cells| cells[4].as_str().is_some_and(|cpu| cpu.ends_with('%'))));
         assert!(measured[3].as_str().is_some_and(|memory| memory.ends_with(" MB")), "{measured}");
@@ -946,4 +946,48 @@ fn the_task_manager_lists_sleeps_and_closes_tabs_only_while_visible() {
     assert_eq!(lists().len(), paused, "a hidden task manager stops refreshing");
     session.ok("tab.show", json!({ "tab": tasks }));
     eventually("the refresh to resume", || (lists().len() > paused).then_some(()));
+}
+
+#[test]
+fn asking_where_to_save_changes_nothing_for_agents_and_hidden_tabs() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let person = session.home().join("picked");
+    let shared = session.home().join("Downloads").join("orbweave");
+    session.ok("settings.set", json!({ "key": "general.downloads_dir", "value": "~/picked" }));
+
+    let visible = session.open(&pages.url("/page/visible"));
+    let background = session.ok("tab.open", json!({ "url": pages.url("/page/background"), "background": true }));
+    let agent = session.agent("tab.open", json!({ "url": pages.url("/page/agent") })).expect("the agent opens a tab");
+    let places = [
+        (visible.clone(), person.clone()),
+        (background["tab"].as_str().unwrap_or_default().to_owned(), shared.join("background")),
+        (agent["tab"].as_str().unwrap_or_default().to_owned(), shared.join("helper")),
+    ];
+    let finished = || {
+        let list = session.ok("downloads.list", json!({ "state": "complete" }))["downloads"].as_array().cloned().unwrap_or_default();
+        list.iter().filter_map(|item| item["path"].as_str().map(std::path::PathBuf::from)).collect::<Vec<_>>()
+    };
+    let landed = |path: std::path::PathBuf| {
+        eventually(&format!("a download at {}", path.display()), || finished().contains(&path).then_some(()));
+        assert_eq!(std::fs::read(&path).expect("the downloaded file"), b"synthetic report for the download test\n");
+    };
+
+    for (setting, name) in [(false, "report.txt"), (true, "report (1).txt")] {
+        session.ok("settings.set", json!({ "key": "general.ask_where_to_save", "value": setting }));
+        for (tab, folder) in &places {
+            session.ok("evaluate", json!({ "tab": tab, "js": format!("location.href = '{}'", pages.url("/report.txt")) }));
+            landed(folder.join(name));
+        }
+        let saved = session.ok("tab.save", json!({ "tab": visible }));
+        let expected = person.join(if setting { "visible (1).pdf" } else { "visible.pdf" });
+        assert_eq!(saved["path"], json!(expected.display().to_string()));
+    }
+
+    let shown = session.ok("downloads.show", json!({}))["downloads"].as_array().cloned().unwrap_or_default();
+    let last = shown.iter().find(|item| item["tab"] == json!(visible)).expect("the person's download is listed").clone();
+    session.ok("download.retry", json!({ "download": last["download"] }));
+    landed(person.join("report (2).txt"));
+    session.agent("download.retry", json!({ "download": last["download"] })).expect("the agent retries a download");
+    landed(person.join("report (3).txt"));
 }

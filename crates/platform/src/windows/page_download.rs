@@ -24,6 +24,7 @@ use super::strings::{error_text, hstring, read};
 use super::webview::create_controller;
 use super::window::{build_host, build_view};
 use crate::page_rules::{Verdict, paused_response};
+use crate::slices::browse::Destination;
 use crate::types::{Rect, Store, WebViewId};
 
 const START_TIMEOUT: Duration = Duration::from_secs(60);
@@ -37,6 +38,7 @@ struct Transfer {
     controller: Option<ICoreWebView2Controller>,
     answered: bool,
     started: bool,
+    decided: Option<Destination>,
 }
 
 thread_local! {
@@ -70,13 +72,11 @@ fn fail(key: u64, error: &str) {
     }
 }
 
-fn follow(key: u64, page: WebViewId, args: &ICoreWebView2DownloadStartingEventArgs) -> WinResult<bool> {
-    download::begin(page, args)?;
-    let mut canceled = BOOL::default();
-    unsafe { args.Cancel(&mut canceled)? };
-    if canceled.as_bool() {
-        return Ok(false);
-    }
+fn follow(key: u64, page: WebViewId, args: &ICoreWebView2DownloadStartingEventArgs) -> WinResult<()> {
+    let decided = TRANSFERS.with_borrow_mut(|transfers| transfers.get_mut(&key)?.decided.take());
+    download::begin_to(page, args, decided, move || {
+        finish(key);
+    })?;
     let watcher = StateChangedEventHandler::create(Box::new(move |sender, _| {
         let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
         if let Some(sender) = sender {
@@ -88,17 +88,16 @@ fn follow(key: u64, page: WebViewId, args: &ICoreWebView2DownloadStartingEventAr
         Ok(())
     }));
     let mut token = 0i64;
-    unsafe { args.DownloadOperation()?.add_StateChanged(&watcher, &mut token)? };
-    Ok(true)
+    unsafe { args.DownloadOperation()?.add_StateChanged(&watcher, &mut token) }
 }
 
 fn download_starting(key: u64, page: WebViewId, args: &ICoreWebView2DownloadStartingEventArgs) -> WinResult<()> {
     update(key, |transfer| transfer.started = true);
     let followed = follow(key, page, args);
-    if !matches!(followed, Ok(true)) {
+    if followed.is_err() {
         finish(key);
     }
-    followed.map(|_| ())
+    followed
 }
 
 fn attach(key: u64, page: WebViewId, webview: &ICoreWebView2) -> WinResult<()> {
@@ -186,7 +185,7 @@ fn user_agent(webview: &ICoreWebView2) -> Option<String> {
     read(|value| unsafe { settings.UserAgent(value) })
 }
 
-pub(crate) fn begin(webview: &ICoreWebView2, store: Store, page: WebViewId, url: &str) -> bool {
+pub(crate) fn begin(webview: &ICoreWebView2, store: Store, page: WebViewId, url: &str, decided: Option<Destination>) -> bool {
     let environment = webview.cast::<ICoreWebView2_2>().and_then(|webview| unsafe { webview.Environment() });
     let Ok(environment) = environment else {
         return false;
@@ -200,8 +199,16 @@ pub(crate) fn begin(webview: &ICoreWebView2, store: Store, page: WebViewId, url:
     };
     let key = NEXT_TRANSFER.get() + 1;
     NEXT_TRANSFER.set(key);
-    let transfer =
-        Transfer { page, url: url.to_string(), user_agent: user_agent(webview), host, controller: None, answered: false, started: false };
+    let transfer = Transfer {
+        page,
+        url: url.to_string(),
+        user_agent: user_agent(webview),
+        host,
+        controller: None,
+        answered: false,
+        started: false,
+        decided,
+    };
     TRANSFERS.with_borrow_mut(|transfers| transfers.insert(key, transfer));
     create_controller(&environment, view, store, move |result| {
         runtime::schedule(move |_| {

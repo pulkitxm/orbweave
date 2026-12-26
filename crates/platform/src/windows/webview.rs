@@ -90,6 +90,11 @@ impl WebViewEntry {
         }
     }
 
+    pub(crate) fn goes_back_while_restoring(&self) -> bool {
+        let needed = if self.live.is_some() { 1 } else { 2 };
+        self.restoring.len() >= needed
+    }
+
     pub(crate) fn teardown(self) {
         if let Some(live) = &self.live {
             unsafe {

@@ -15,14 +15,16 @@ use objc2_web_kit::{WKDownload, WKDownloadDelegate};
 
 use super::runtime;
 use super::strings::{error_message, ns, url_string};
-use crate::files::{downloads_dir, unique_path};
+use crate::files::downloads_dir;
+use crate::slices::browse::{BrowseEvent, Destination, Landing, route};
 use crate::types::{Event, WebViewId};
 
 struct DownloadRecord {
     id: u32,
     webview: WebViewId,
     download: Retained<WKDownload>,
-    destination: Option<PathBuf>,
+    decided: Option<Destination>,
+    landing: Option<Landing>,
     progress: Option<(Retained<NSProgress>, Retained<ProgressObserver>)>,
 }
 
@@ -55,12 +57,17 @@ fn key(download: &WKDownload) -> usize {
 }
 
 pub(crate) fn begin(mtm: MainThreadMarker, webview: WebViewId, download: &WKDownload) {
+    begin_to(mtm, webview, download, None);
+}
+
+pub(crate) fn begin_to(mtm: MainThreadMarker, webview: WebViewId, download: &WKDownload, decided: Option<Destination>) {
     let id = NEXT_ID.get() + 1;
     NEXT_ID.set(id);
     let delegate = DELEGATE.with_borrow_mut(|slot| slot.get_or_insert_with(|| DownloadDelegate::new(mtm)).clone());
     unsafe { download.setDelegate(Some(ProtocolObject::from_ref(&*delegate))) };
     RECORDS.with_borrow_mut(|records| {
-        records.insert(key(download), DownloadRecord { id, webview, download: download.retain(), destination: None, progress: None })
+        let record = DownloadRecord { id, webview, download: download.retain(), decided, landing: None, progress: None };
+        records.insert(key(download), record)
     });
 }
 
@@ -71,21 +78,38 @@ fn finish(download: &WKDownload, error: Option<String>) {
     if let Some((progress, observer)) = &record.progress {
         unsafe { progress.removeObserver_forKeyPath(observer, ns_string!("completedUnitCount")) };
     }
-    let path = if error.is_none() { record.destination.clone() } else { None };
+    let path = if error.is_none() { record.landing.map(Landing::settle) } else { None };
     drop(record.download);
     runtime::emit(Event::DownloadFinished { id: record.id, path, error });
 }
 
-fn choose_destination(download: &WKDownload, suggested: &str) -> Option<PathBuf> {
-    let webview = RECORDS.with_borrow(|records| records.get(&key(download)).map(|record| record.webview));
-    let dir = webview.and_then(|webview| DIRECTORIES.with_borrow(|dirs| dirs.get(&webview).cloned())).unwrap_or_else(downloads_dir);
-    if std::fs::create_dir_all(&dir).is_err() {
-        return None;
+fn folder(webview: WebViewId) -> PathBuf {
+    DIRECTORIES.with_borrow(|dirs| dirs.get(&webview).cloned()).unwrap_or_else(downloads_dir)
+}
+
+fn request_url(download: &WKDownload) -> String {
+    unsafe { download.originalRequest() }.map(|request| url_string(request.URL())).unwrap_or_default()
+}
+
+fn record_id(download: &WKDownload) -> Option<u32> {
+    RECORDS.with_borrow(|records| records.get(&key(download)).map(|record| record.id))
+}
+
+fn place(download: &WKDownload, id: u32, suggested: &str, destination: Destination) -> Result<PathBuf, &'static str> {
+    const NO_DESTINATION: &str = "could not choose a download destination";
+    if record_id(download) != Some(id) {
+        return Err("cancelled");
     }
-    let path = unique_path(&dir, suggested, |candidate| candidate.exists());
-    let mtm = MainThreadMarker::new()?;
+    let webview = RECORDS.with_borrow(|records| records.get(&key(download)).map(|record| record.webview)).ok_or(NO_DESTINATION)?;
+    let (landing, chosen) = match destination {
+        Destination::Usual => (Landing::usual(&folder(webview), suggested), None),
+        Destination::Chosen(path) => (Landing::chosen(path.clone()), Some(path)),
+        Destination::Cancelled => return Err("cancelled"),
+    };
+    let landing = landing.ok_or(NO_DESTINATION)?;
+    let path = landing.file.clone();
+    let mtm = MainThreadMarker::new().ok_or(NO_DESTINATION)?;
     let progress = download.progress();
-    let id = RECORDS.with_borrow(|records| records.get(&key(download)).map(|r| r.id))?;
     let observer = ProgressObserver::new(mtm, id);
     unsafe {
         progress.addObserver_forKeyPath_options_context(
@@ -95,15 +119,17 @@ fn choose_destination(download: &WKDownload, suggested: &str) -> Option<PathBuf>
             ptr::null_mut(),
         );
     }
-    let started = RECORDS.with_borrow_mut(|records| {
-        let record = records.get_mut(&key(download))?;
-        record.destination = Some(path.clone());
-        record.progress = Some((progress, observer));
-        let url = unsafe { download.originalRequest() }.map(|request| url_string(request.URL())).unwrap_or_default();
-        Some(Event::DownloadStarted { webview: record.webview, id: record.id, url, suggested_name: suggested.to_string() })
-    })?;
-    runtime::emit(started);
-    Some(path)
+    RECORDS.with_borrow_mut(|records| {
+        if let Some(record) = records.get_mut(&key(download)) {
+            record.landing = Some(landing);
+            record.progress = Some((progress, observer));
+        }
+    });
+    runtime::emit(Event::DownloadStarted { webview, id, url: request_url(download), suggested_name: suggested.to_string() });
+    if let Some(path) = chosen {
+        runtime::emit(Event::Browse(BrowseEvent::SaveChosen { id, path }));
+    }
+    Ok(path)
 }
 
 define_class!(
@@ -123,15 +149,33 @@ define_class!(
             suggested: &NSString,
             completion: &block2::DynBlock<dyn Fn(*mut NSURL)>,
         ) {
-            match choose_destination(download, &suggested.to_string()) {
-                Some(path) => {
-                    let url = NSURL::fileURLWithPath(&ns(&path.to_string_lossy()));
-                    completion.call((Retained::as_ptr(&url).cast_mut(),));
+            let known = RECORDS.with_borrow_mut(|records| {
+                records.get_mut(&key(download)).map(|record| (record.id, record.webview, record.decided.take()))
+            });
+            let Some((id, webview, decided)) = known else {
+                completion.call((ptr::null_mut(),));
+                return;
+            };
+            let suggested = suggested.to_string();
+            let name = suggested.clone();
+            let held = download.retain();
+            let completion = completion.copy();
+            let request = route(decided, webview, request_url(download), &folder(webview), &suggested, move |destination| {
+                match place(&held, id, &name, destination) {
+                    Ok(path) => {
+                        let url = NSURL::fileURLWithPath(&ns(&path.to_string_lossy()));
+                        completion.call((Retained::as_ptr(&url).cast_mut(),));
+                    }
+                    Err(refusal) => {
+                        completion.call((ptr::null_mut(),));
+                        if record_id(&held) == Some(id) {
+                            finish(&held, Some(refusal.to_string()));
+                        }
+                    }
                 }
-                None => {
-                    completion.call((ptr::null_mut(),));
-                    finish(download, Some("could not choose a download destination".to_string()));
-                }
+            });
+            if let Some(event) = request {
+                runtime::emit(event);
             }
         }
 

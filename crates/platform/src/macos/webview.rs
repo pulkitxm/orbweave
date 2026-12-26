@@ -6,8 +6,8 @@ use objc2::{MainThreadMarker, MainThreadOnly, class, msg_send, sel};
 use objc2_app_kit::{NSColor, NSView};
 use objc2_foundation::{NSNumber, NSObjectNSKeyValueCoding, NSPoint, NSRect, NSSize, NSURLRequest, ns_string};
 use objc2_web_kit::{
-    WKContentWorld, WKInactiveSchedulingPolicy, WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView,
-    WKWebViewConfiguration, WKWebsiteDataStore,
+    WKAudiovisualMediaTypes, WKContentWorld, WKInactiveSchedulingPolicy, WKUserContentController, WKUserScript, WKUserScriptInjectionTime,
+    WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
 };
 
 use super::messages::{AgentMessageHandler, ChromeMessageHandler};
@@ -16,6 +16,7 @@ use super::observer::WebViewObserver;
 use super::scheme::SchemeHandler;
 use super::strings::{ns, parse_url};
 use super::ui_delegate::UiDelegate;
+use crate::Autoplay;
 use crate::chrome_url::{CHROME_SCHEME, chrome_url};
 use crate::script::{AGENT_HANDLER, CHROME_HANDLER};
 use crate::types::{Content, Parent, Rect, WebViewId, WebViewOptions, World};
@@ -139,6 +140,11 @@ pub(crate) fn build(build: Build<'_>) -> (WebViewEntry, bool) {
         config.setUserContentController(&controller);
         config.setWebsiteDataStore(build.store);
         config.setUpgradeKnownHostsToHTTPS(options.https_upgrade);
+        config.setMediaTypesRequiringUserActionForPlayback(match crate::protections().autoplay {
+            Autoplay::Allow => WKAudiovisualMediaTypes::None,
+            Autoplay::BlockAudible => WKAudiovisualMediaTypes::Audio,
+            Autoplay::Block => WKAudiovisualMediaTypes::All,
+        });
         let preferences = config.preferences();
         preferences.setElementFullscreenEnabled(true);
         preferences.setInactiveSchedulingPolicy(if options.agent {

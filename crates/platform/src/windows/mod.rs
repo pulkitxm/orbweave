@@ -6,6 +6,7 @@ mod color_mode;
 mod cookies;
 mod data;
 mod dispatch;
+mod document_response;
 mod download;
 mod env;
 mod environment;
@@ -25,6 +26,7 @@ mod settle;
 mod shields;
 mod strings;
 mod system;
+mod visited_ports;
 mod webview;
 mod window;
 

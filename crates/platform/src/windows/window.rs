@@ -136,17 +136,20 @@ fn window_id(hwnd: HWND) -> Option<WindowId> {
 
 pub(crate) fn build_window(id: WindowId, options: &WindowOptions) -> Result<HWND, String> {
     let scale = system_scale();
+    let hidden = crate::hidden::is_hidden();
     let (x, y, width, height) = match options.frame {
         Some(frame) => {
             (to_pixels(frame.x, scale), to_pixels(frame.y, scale), to_pixels(frame.width, scale), to_pixels(frame.height, scale))
         }
         None => (CW_USEDEFAULT, CW_USEDEFAULT, to_pixels(DEFAULT_SIZE.0, scale), to_pixels(DEFAULT_SIZE.1, scale)),
     };
+    let (x, y, extended) =
+        if hidden { (HOST_ORIGIN, HOST_ORIGIN, WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) } else { (x, y, WINDOW_EX_STYLE::default()) };
     let data = Box::into_raw(Box::new(WindowData { id, min_size: options.min_size, restore: RefCell::new(None) }));
     let title = wide(&options.title);
     let created = unsafe {
         CreateWindowExW(
-            WINDOW_EX_STYLE::default(),
+            extended,
             w!("OrbweaveWindow"),
             PCWSTR(title.as_ptr()),
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
@@ -169,7 +172,7 @@ pub(crate) fn build_window(id: WindowId, options: &WindowOptions) -> Result<HWND
     };
     apply_theme(hwnd, is_dark());
     menu::attach(hwnd);
-    let _ = unsafe { ShowWindow(hwnd, SW_SHOWNORMAL) };
+    let _ = unsafe { ShowWindow(hwnd, if hidden { SW_SHOWNOACTIVATE } else { SW_SHOWNORMAL }) };
     Ok(hwnd)
 }
 

@@ -71,6 +71,9 @@ api! {
     fn webkit_user_content_manager_remove_all_filters(manager: Ptr);
     fn webkit_user_content_manager_remove_script(manager: Ptr, script: Ptr);
     fn webkit_response_policy_decision_is_main_frame_main_resource(decision: Ptr) -> c_int;
+    fn webkit_autoplay_policy_get_type() -> usize;
+    fn webkit_website_policies_get_type() -> usize;
+    fn webkit_policy_decision_use_with_policies(decision: Ptr, policies: Ptr);
     fn webkit_network_session_set_itp_enabled(session: Ptr, enabled: c_int);
     fn webkit_cookie_manager_set_accept_policy(manager: Ptr, policy: c_int);
     fn webkit_web_context_set_spell_checking_enabled(context: Ptr, enabled: c_int);

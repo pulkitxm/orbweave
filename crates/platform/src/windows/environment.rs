@@ -14,6 +14,7 @@ use super::runtime;
 use super::strings::{error_text, hstring, read};
 use crate::chrome_url::CHROME_SCHEME;
 use crate::formats::major_version;
+use crate::protections::browser_arguments;
 use crate::types::Event;
 
 pub(crate) const BROWSER_ARGUMENTS: &str = "--disable-features=CalculateNativeWinOcclusion,msSmartScreenProtection,msWebOOUI,msPdfOOUI --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
@@ -28,7 +29,7 @@ fn options() -> ICoreWebView2EnvironmentOptions {
     let options = CoreWebView2EnvironmentOptions::default();
     let scheme = CoreWebView2CustomSchemeRegistration::new(CHROME_SCHEME.to_string());
     unsafe {
-        options.set_additional_browser_arguments(BROWSER_ARGUMENTS.to_string());
+        options.set_additional_browser_arguments(browser_arguments(BROWSER_ARGUMENTS, crate::protections()));
         options.set_exclusive_user_data_folder_access(false);
         scheme.set_treat_as_secure(true);
         scheme.set_has_authority_component(true);

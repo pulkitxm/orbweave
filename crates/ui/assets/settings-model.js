@@ -200,6 +200,29 @@
     return Math.round(hours / 24) + ' days ago';
   }
 
+  function deviceLine(device, now) {
+    const name = (PLATFORMS[device.os] || 'Unknown system') + ' ' + device.id;
+    const when = typeof device.writtenMs === 'number' ? ', shared ' + relativeTime(device.writtenMs, now).toLowerCase() : '';
+    return name + (device.thisDevice ? ' (this machine)' : '') + when + (device.problem ? '. Skipped: ' + device.problem : '');
+  }
+
+  function syncState(sync, now) {
+    if (!sync || !sync.on) return null;
+    const off = sync.boostsOff || [];
+    return {
+      state: sync.running ? 'Syncing...' : 'Last sync: ' + relativeTime(sync.lastSyncMs, now).toLowerCase(),
+      running: !!sync.running,
+      error: sync.lastError || '',
+      needsCode: !!sync.needsCode,
+      devices: (sync.devices || []).map((device) => deviceLine(device, now)),
+      boosts: off.length ? 'Boosts from another machine, off until you turn them on: ' + off.join(', ') : '',
+    };
+  }
+
+  function syncNote(value) {
+    return value && value.recoveryCode ? 'Save this recovery code, it is shown once. Your other machines ask for it: ' + value.recoveryCode : '';
+  }
+
   function updateNotes(status) {
     const error = status && status.error ? status.error.message : '';
     const install = (status && status.install) || {};
@@ -346,6 +369,8 @@
     coerce,
     command,
     relativeTime,
+    syncState,
+    syncNote,
     updateNotes,
     siteName,
     lastUsed,

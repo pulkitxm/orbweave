@@ -1,5 +1,6 @@
 pub mod downloads;
 pub mod emulate;
+pub mod forget;
 pub mod headless;
 pub mod js;
 pub mod jsonpath;
@@ -90,6 +91,7 @@ pub struct State {
     pub configured: HashSet<WebViewId>,
     pub forks: HashMap<String, String>,
     pub shields: shields::Shields,
+    pub forget: forget::Forget,
 }
 
 impl Default for State {
@@ -109,6 +111,7 @@ impl Default for State {
             configured: HashSet::new(),
             forks: HashMap::new(),
             shields: shields::Shields::default(),
+            forget: forget::Forget::default(),
         }
     }
 }
@@ -143,6 +146,7 @@ pub fn commands() -> Vec<Command> {
     all.extend(macros::commands());
     all.extend(watch::commands());
     all.extend(shields::commands());
+    all.extend(forget::commands());
     all
 }
 
@@ -249,6 +253,7 @@ fn download_directory(browser: &Browser, tab: &str) -> Option<std::path::PathBuf
 }
 
 pub fn refresh_download_directories(browser: &Browser, app: &mut App) {
+    orbweave_platform::slices::browse::set_ask_where_to_save(browser.settings.general.ask_where_to_save);
     for tab in browser.tabs.live_ids() {
         if let Some(webview) = browser.tabs.webview(&tab) {
             app.env_set_download_directory(webview, download_directory(browser, &tab));
@@ -258,6 +263,7 @@ pub fn refresh_download_directories(browser: &Browser, app: &mut App) {
 
 pub fn on_webview(browser: &mut Browser, app: &mut App, tab: &str, webview: WebViewId) {
     browser.env.configured.insert(webview);
+    orbweave_platform::slices::browse::set_ask_where_to_save(browser.settings.general.ask_where_to_save);
     app.env_set_download_directory(webview, download_directory(browser, tab));
 
     if let Some(config) = browser.env.configs.get(tab).cloned() {
@@ -276,6 +282,7 @@ pub fn on_start(browser: &mut Browser, app: &mut App) {
     watch::on_start(browser, app);
     shields::on_start(browser, app);
     shields::check_hourly(browser);
+    forget::on_start(browser);
 }
 
 fn on_message(browser: &mut Browser, app: &mut App, webview: WebViewId, json: &str) {
@@ -331,6 +338,7 @@ pub fn on_event(browser: &mut Browser, app: &mut App, event: &Event) {
         Event::NavigationCommitted { webview, url } => {
             if let Some(tab) = browser.tabs.tab_of(*webview).map(str::to_owned) {
                 shields::on_navigation(browser, app, &tab, url);
+                forget::on_navigation(browser, &tab, url);
             }
         }
         _ => {}
@@ -395,6 +403,7 @@ mod tests {
             ("route", Permission::Manage),
             ("session.fork", Permission::Sensitive),
             ("storage.get", Permission::Sensitive),
+            ("shields.forget", Permission::Sensitive),
             ("shields.site", Permission::Sensitive),
             ("shields.status", Permission::Read),
             ("shields.update", Permission::Manage),

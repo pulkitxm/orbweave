@@ -112,7 +112,9 @@ pub fn launch(options: LaunchOptions) -> ExitCode {
         watch_parent(pid);
     }
     let boot = Boot { run_dir, lock: Some(lock), listener: Some(listener) };
-    install(Browser::new(options, boot));
+    let browser = Browser::new(options, boot);
+    env::shields::before_engine_starts(&browser.settings);
+    install(browser);
     orbweave_platform::set_chrome_resolver(Box::new(|path| orbweave_ui::asset(path).map(|(mime, body)| (mime.to_owned(), body.to_vec()))));
     orbweave_platform::run(handle)
 }

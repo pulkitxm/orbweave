@@ -229,14 +229,14 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 
 | Slice | Commands |
 |---|---|
-| browse | 90 |
-| data | 41 |
+| browse | 91 |
+| data | 43 |
 | surfaces | 30 |
 | page | 85 |
-| env | 44 |
-| total | 290 |
+| env | 45 |
+| total | 294 |
 
-### browse (90 commands)
+### browse (91 commands)
 
 | Registry id | Permission | CLI | MCP tool | Profile | Source |
 |---|---|---|---|---|---|
@@ -301,6 +301,7 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `split.focus.previous` | Manage | `orbweave split focus previous` | `split_focus_previous` | full | split-view |
 | `split.remove` | Manage | `orbweave split remove` | `split_remove` | full | split-view |
 | `tab.archive` | Manage | `orbweave tab archive` | `tab_archive` | full | tab-lifecycle |
+| `tab.copy.clean` | Admin | `orbweave tab copy clean` | `tab_copy_clean` | full | privacy |
 | `tab.copy.markdown` | Admin | `orbweave tab copy markdown` | `tab_copy_markdown` | full | shortcuts |
 | `tab.copy.url` | Admin | `orbweave tab copy url` | `tab_copy_url` | full | shortcuts |
 | `tab.duplicate` | Manage | `orbweave tab duplicate` | `tab_duplicate` | full | shortcuts |
@@ -331,7 +332,7 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `zoom.out` | Manage | `orbweave zoom out` | `zoom_out` | full | shortcuts |
 | `zoom.reset` | Manage | `orbweave zoom reset` | `zoom_reset` | full | shortcuts |
 
-### data (41 commands)
+### data (43 commands)
 
 | Registry id | Permission | CLI | MCP tool | Profile | Source |
 |---|---|---|---|---|---|
@@ -342,6 +343,8 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `backup.schedule.list` | Read | `orbweave backup schedule list` | `backup_schedule_list` | full | backups |
 | `backup.schedule.remove` | Sensitive | `orbweave backup schedule remove` | `backup_schedule_remove` | full | backups |
 | `backup.schedule.set` | Sensitive | `orbweave backup schedule set` | `backup_schedule_set` | full | backups |
+| `backup.status` | Read | `orbweave backup status` | `backup_status` | full | backups |
+| `backup.sync` | Manage | `orbweave backup sync` | `backup_sync` | full | backups |
 | `backup.target.add` | Sensitive | `orbweave backup target add` | `backup_target_add` | full | backups |
 | `backup.target.remove` | Sensitive | `orbweave backup target remove` | `backup_target_remove` | full | backups |
 | `backup.targets` | Read | `orbweave backup targets` | `backup_targets` | full | backups |
@@ -502,7 +505,7 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `wait.any` | Read | `orbweave wait any` | `wait_any` | full | tools H P1 |
 | `wait.for` | Read | `orbweave wait for` | `wait_for` | core | tools H P0 |
 
-### env (44 commands)
+### env (45 commands)
 
 | Registry id | Permission | CLI | MCP tool | Profile | Source |
 |---|---|---|---|---|---|
@@ -536,6 +539,7 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `record.stop` | Read | `orbweave record stop` | `record_stop` | recording | tools O P1 |
 | `route` | Manage | `orbweave route` | `route` | network | tools I P2 |
 | `session.fork` | Sensitive | `orbweave session fork` | `session_fork` | storage | tools A P1 |
+| `shields.forget` | Sensitive | `orbweave shields forget` | `shields_forget` | full | privacy |
 | `shields.site` | Sensitive | `orbweave shields site` | `shields_site` | full | privacy |
 | `shields.status` | Read | `orbweave shields status` | `shields_status` | full | privacy |
 | `shields.update` | Manage | `orbweave shields update` | `shields_update` | full | privacy |

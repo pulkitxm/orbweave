@@ -250,6 +250,7 @@ impl App {
         let success = finished.is_some();
         if let (Some(url), Some(live)) = (finished, &live) {
             let title = read(|value| unsafe { live.webview.DocumentTitle(value) }).unwrap_or_default();
+            super::visited_ports::remember(entry.store, &live.webview, &url);
             entry.history.get_or_insert_with(History::default).visit(&url, &title);
             entry.visits += 1;
             entry.current_url = Some(url).filter(|url| !url.is_empty());
@@ -529,6 +530,12 @@ impl App {
     }
 
     pub fn focus_window(&mut self, id: WindowId) {
+        if crate::hidden::is_hidden() {
+            if self.windows.contains_key(&id) {
+                runtime::emit(Event::WindowFocusChanged { window: id, focused: true });
+            }
+            return;
+        }
         if let Some(hwnd) = self.windows.get(&id) {
             unsafe {
                 let _ = ShowWindow(*hwnd, SW_SHOW);
@@ -719,6 +726,10 @@ impl App {
     }
 
     pub fn go_back(&mut self, id: WebViewId) {
+        if let Some(entry) = self.webviews.get_mut(&id).filter(|entry| entry.goes_back_while_restoring()) {
+            entry.restoring.pop_back();
+            return;
+        }
         self.with_webview(id, |webview| unsafe { webview.GoBack() });
     }
 
@@ -760,6 +771,9 @@ impl App {
     }
 
     pub fn can_go_back(&self, id: WebViewId) -> bool {
+        if self.webviews.get(&id).is_some_and(WebViewEntry::goes_back_while_restoring) {
+            return true;
+        }
         let mut value = BOOL::default();
         self.live(id).is_some_and(|live| unsafe { live.webview.CanGoBack(&mut value) }.is_ok() && value.as_bool())
     }

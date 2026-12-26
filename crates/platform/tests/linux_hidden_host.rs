@@ -332,10 +332,7 @@ mod scenario {
             move |app| {
                 let dialog = gtk::windows(FILE_DIALOG)[0];
                 let response = if pick.is_some() { RESPONSE_ACCEPT } else { RESPONSE_CANCEL };
-                if let Some(path) = &pick {
-                    gtk::select_file(dialog, path);
-                }
-                let ready = move || pick.is_none() || gtk::has_selected_file(dialog);
+                let ready = move || pick.as_ref().is_none_or(|path| gtk::selects(dialog, path));
                 wait_then(app, "the selection", ready, move |app| {
                     gtk::respond(dialog, response);
                     let settled = Rc::clone(&chosen);
@@ -574,13 +571,21 @@ mod gtk {
         gtk!(g_file_new_for_path(path.as_ptr() => *const c_char) -> Ptr)
     }
 
-    pub fn select_file(dialog: Ptr, path: &Path) {
+    fn select_file(dialog: Ptr, path: &Path) {
         let file = file(path);
         gtk!(gtk_file_chooser_set_file(dialog => Ptr, file => Ptr, std::ptr::null_mut() => Ptr) -> c_int);
         gtk!(g_object_unref(file => Ptr) -> ());
     }
 
-    pub fn has_selected_file(dialog: Ptr) -> bool {
+    pub fn selects(dialog: Ptr, path: &Path) -> bool {
+        let selected = has_selected_file(dialog);
+        if !selected {
+            select_file(dialog, path);
+        }
+        selected
+    }
+
+    fn has_selected_file(dialog: Ptr) -> bool {
         let file = gtk!(gtk_file_chooser_get_file(dialog => Ptr) -> Ptr);
         if !file.is_null() {
             gtk!(g_object_unref(file => Ptr) -> ());

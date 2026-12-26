@@ -378,6 +378,7 @@ impl Browser {
             }
         }
         browse::lifecycle::forget(self, tab);
+        env::forget::on_tab_closed(self);
         self.changed();
     }
 

@@ -29,6 +29,7 @@ use webview2_com::{
 use windows::core::{BOOL, Interface};
 
 use super::cdp;
+use super::document_response;
 use super::download;
 use super::env;
 use super::menu;
@@ -105,6 +106,7 @@ fn starting(id: WebViewId, chrome: bool, args: &ICoreWebView2NavigationStartingE
     }
     if !chrome {
         shields::navigation_starting(id, &url);
+        document_response::expect(id, &url);
     }
     runtime::schedule(move |app| app.navigation_starting(id));
     runtime::emit(Event::NavigationStarted { webview: id, url });
@@ -201,7 +203,6 @@ pub(crate) fn permission_name(kind: COREWEBVIEW2_PERMISSION_KIND) -> &'static st
         COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS => "notifications",
         COREWEBVIEW2_PERMISSION_KIND_OTHER_SENSORS => "sensors",
         COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ => "clipboard-read",
-        COREWEBVIEW2_PERMISSION_KIND_MULTIPLE_AUTOMATIC_DOWNLOADS => "automatic-downloads",
         COREWEBVIEW2_PERMISSION_KIND_FILE_READ_WRITE => "file-system",
         COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY => "autoplay",
         COREWEBVIEW2_PERMISSION_KIND_LOCAL_FONTS => "local-fonts",
@@ -214,6 +215,9 @@ pub(crate) fn permission_name(kind: COREWEBVIEW2_PERMISSION_KIND) -> &'static st
 fn permission(id: WebViewId, args: ICoreWebView2PermissionRequestedEventArgs) -> windows::core::Result<()> {
     let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
     unsafe { args.PermissionKind(&mut kind)? };
+    if kind == COREWEBVIEW2_PERMISSION_KIND_MULTIPLE_AUTOMATIC_DOWNLOADS {
+        return unsafe { args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW) };
+    }
     let origin = origin_of(&read(|value| unsafe { args.Uri(value) }).unwrap_or_default());
     let deferral = unsafe { args.GetDeferral()? };
     let settle = Settle::new(
@@ -411,6 +415,7 @@ fn attach_channels(setup: &Setup, webview: &ICoreWebView2, token: &mut i64) -> w
     }
     page_auth::attach(id, webview, token)?;
     shields::attach(setup, webview, token)?;
+    document_response::attach(id, webview, token)?;
     cdp::subscribe(webview, "Runtime.bindingCalled", move |event| {
         if let Some(json) = binding_payload(&event) {
             runtime::emit(Event::AgentMessage { webview: id, json });
@@ -482,6 +487,7 @@ pub(crate) fn forget(id: WebViewId) {
     env::forget(id);
     scripting::forget(id);
     shields::forget(id);
+    document_response::forget(id);
 }
 
 pub(crate) fn attach(setup: &Setup, controller: &ICoreWebView2Controller, webview: &ICoreWebView2) -> windows::core::Result<()> {

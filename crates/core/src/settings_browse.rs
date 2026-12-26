@@ -115,6 +115,23 @@ impl Default for Appearance {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum WebRtc {
+    #[default]
+    Default,
+    ProxiedOnly,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Autoplay {
+    Allow,
+    #[default]
+    BlockAudible,
+    Block,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Privacy {
@@ -132,6 +149,10 @@ pub struct Privacy {
     pub block_third_party_cookies: bool,
     pub safe_browsing: bool,
     pub trim_referrer: bool,
+    pub block_cookie_notices: bool,
+    pub webrtc: WebRtc,
+    pub autoplay: Autoplay,
+    pub forget_on_close: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -153,6 +174,20 @@ pub fn default_filter_lists() -> Vec<FilterList> {
         .collect()
 }
 
+pub const COOKIE_NOTICES: &str = "cookie-notices";
+const COOKIE_NOTICES_URL: &str = "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt";
+
+impl Privacy {
+    pub fn active_lists(&self) -> Vec<FilterList> {
+        let mut lists = if self.block_trackers { self.filter_lists.clone() } else { Vec::new() };
+        lists.retain(|list| list.enabled && list.name != COOKIE_NOTICES);
+        if self.block_cookie_notices {
+            lists.push(FilterList { name: COOKIE_NOTICES.into(), url: COOKIE_NOTICES_URL.into(), enabled: true });
+        }
+        lists
+    }
+}
+
 impl Default for Privacy {
     fn default() -> Self {
         Self {
@@ -170,6 +205,10 @@ impl Default for Privacy {
             block_third_party_cookies: true,
             safe_browsing: true,
             trim_referrer: true,
+            block_cookie_notices: false,
+            webrtc: WebRtc::Default,
+            autoplay: Autoplay::BlockAudible,
+            forget_on_close: Vec::new(),
         }
     }
 }
@@ -306,6 +345,32 @@ mod tests {
         let s: Settings = serde_json::from_str(r#"{"privacy":{"trim_referrer":false},"general":{}}"#).unwrap();
         assert!(!s.privacy.trim_referrer);
         assert!(s.privacy.block_third_party_cookies && s.privacy.safe_browsing && s.general.spell_check);
+    }
+
+    #[test]
+    fn the_cookie_notice_list_is_separate_from_tracker_blocking() {
+        let names = |privacy: &Privacy| privacy.active_lists().into_iter().map(|list| list.name).collect::<Vec<_>>();
+        let mut privacy = Privacy::default();
+        assert_eq!(names(&privacy), ["easylist", "easyprivacy"]);
+        privacy.block_cookie_notices = true;
+        assert_eq!(names(&privacy), ["easylist", "easyprivacy", COOKIE_NOTICES]);
+        privacy.filter_lists[0].enabled = false;
+        privacy.filter_lists[1].name = COOKIE_NOTICES.into();
+        assert_eq!(names(&privacy), [COOKIE_NOTICES]);
+        assert_eq!(privacy.active_lists()[0].url, COOKIE_NOTICES_URL);
+        privacy.block_trackers = false;
+        assert_eq!(names(&privacy), [COOKIE_NOTICES]);
+        privacy.block_cookie_notices = false;
+        assert!(names(&privacy).is_empty());
+    }
+
+    #[test]
+    fn webrtc_and_autoplay_have_named_values() {
+        let s: Settings = serde_json::from_str(r#"{"privacy":{"webrtc":"proxied_only","autoplay":"block"}}"#).unwrap();
+        assert_eq!((s.privacy.webrtc, s.privacy.autoplay), (WebRtc::ProxiedOnly, Autoplay::Block));
+        let defaults = Privacy::default();
+        assert_eq!((defaults.webrtc, defaults.autoplay), (WebRtc::Default, Autoplay::BlockAudible));
+        assert!(serde_json::from_str::<Settings>(r#"{"privacy":{"autoplay":"sometimes"}}"#).is_err());
     }
 
     #[test]

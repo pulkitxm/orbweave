@@ -92,6 +92,7 @@ pub fn flush(browser: &mut Browser) {
     if let Err(error) = browser.persist.store.save_settings(&browser.settings) {
         eprintln!("orbweave: saving settings failed: {error}");
     }
+    crate::commands::data::sync::noticed(browser);
 }
 
 #[cfg(test)]

@@ -87,8 +87,51 @@
       eq(root.OrbSettingsPage.view.controls.get('general.spell_check').box.getAttribute('inert'), null);
     });
     open(null, () => eq(root.OrbSettingsPage.view.controls.get('privacy.safe_browsing').box.getAttribute('inert'), null), 'macos');
-    ok(S.hint(spec('backup.sync_settings'), 'macos').endsWith('Not available yet.'));
+    ok(S.hint({ hint: 'Soon.', on: [] }, 'macos').endsWith('Not available yet.'));
+    eq(S.works(spec('backup.sync_settings'), 'linux'), true);
     ok(S.hint(spec('privacy.block_third_party_cookies'), 'macos').endsWith('Always on in macOS.'));
+  });
+
+  test('the backups section shows the state of settings sync', () => {
+    const sync = {
+      on: true,
+      running: false,
+      lastSyncMs: Date.now(),
+      lastError: null,
+      needsCode: false,
+      devices: [
+        { id: 'd1', os: 'linux', thisDevice: true, writtenMs: Date.now() },
+        { id: 'd2', os: 'macos', thisDevice: false, writtenMs: null, problem: 'the file is damaged or incomplete' },
+      ],
+      boostsOff: ['Quiet'],
+    };
+    open(null, (page) => {
+      const row = root.OrbSettingsPage.view.syncRow;
+      const settings = root.OrbSettingsPage.view.settings;
+      eq(row.node.hidden, true);
+      page.state({ settings, sync });
+      eq(row.node.hidden, false);
+      const text = row.node.textContent;
+      for (const part of ['Last sync: just now', 'Linux d1 (this machine)', 'macOS d2. Skipped: the file is damaged or incomplete', 'turn them on: Quiet']) ok(text.includes(part), part + ' in ' + text);
+      eq(row.code.hidden, true);
+      page.replies['backup.sync'] = () => ({ sync, recoveryCode: 'abcd-1234' });
+      row.now.fire('click');
+      drainMicrotasks();
+      eq(page.sent('backup.sync'), [{}]);
+      ok(row.node.textContent.includes('abcd-1234'));
+      page.state({ settings, sync: Object.assign({}, sync, { needsCode: true, lastError: 'enter the recovery code' }) });
+      ok(row.node.textContent.includes('enter the recovery code'));
+      eq(row.code.hidden, false);
+      row.code.value = ' wxyz-5678 ';
+      row.now.fire('click');
+      drainMicrotasks();
+      eq(page.sent('backup.sync').pop(), { password: 'wxyz-5678' });
+      eq(row.code.value, '');
+      page.state({ settings, sync: Object.assign({}, sync, { running: true }) });
+      eq(row.now.disabled, true);
+      page.state({ settings, sync: { on: false } });
+      eq(row.node.hidden, true);
+    });
   });
 
   test('lists are edited in the page', () => {

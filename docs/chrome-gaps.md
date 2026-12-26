@@ -37,7 +37,7 @@ This list compares orbweave with the features people use in Chrome. Every gap is
 | Reading list | Built | Per Space, in the Library (`reading.*`), Cmd+Shift+D or the right-click menu |
 | History, search, clear | Built | `history.search`, `history.show`, `history.clear`, `privacy.record_history` |
 | Downloads list, open, reveal, retry | Built | `downloads.show`, `download.open`, `download.reveal`, `download.retry`. On Windows, programs and scripts are never opened |
-| Download location | Built | `general.downloads_dir`. Asking where to save each file (`general.ask_where_to_save`) is planned |
+| Download location | Built | `general.downloads_dir`. `general.ask_where_to_save` asks where to save each file with the system save dialog |
 | Import from other browsers | Built | Bookmarks and Arc Spaces (`import.*`), passwords from a CSV file (`vault.import`) |
 
 ## Pages
@@ -73,9 +73,13 @@ This list compares orbweave with the features people use in Chrome. Every gap is
 | Ad and tracker blocking | Built | Shields with EasyList and EasyPrivacy, per-site control (`shields.*`), which Chrome does not offer. There is no count of blocked requests per tab: neither WKWebView nor WebKitGTK reports what a content rule list blocked through public API, and orbweave does not estimate it. On Windows orbweave matches the rules itself, and cross-site frames keep their placeholders |
 | Link tracking removal, Global Privacy Control, fingerprinting protection | Built | `privacy.clean_links`, `privacy.global_privacy_control`, `privacy.fingerprint_protection`. On Windows requests also carry the `Sec-GPC` header. On Linux and Windows, link cleaning covers opened addresses and clicked links, not redirects or addresses set by a page's script |
 | Bounce tracking | Built | Part of `privacy.clean_links`: an address of a known tracking redirector that carries its destination opens the destination directly. A short in-house list, http and https destinations only, with the same Linux and Windows limits as link cleaning |
+| Cookie notice blocking | Built | `privacy.block_cookie_notices`, off by default: the EasyList Cookie List through the same code as the other lists |
+| WebRTC address protection | Built, partly | `privacy.webrtc`: relayed connections only, by a page script on macOS and Windows that a page can undo, plus a start-up option on Windows. WebKitGTK pages have no WebRTC |
+| Autoplay | Built | `privacy.autoplay`: `allow`, `block_audible` or `block`. Per site through Shields on Linux only |
+| Forget a site when closed | Built | `shields.forget`, `privacy.forget_on_close`: cookies and storage go when the site's last tab in a Space closes |
 | Referrer trimming | Built | `privacy.trim_referrer`: other sites see only the origin, even when a page asks for more. |
 | Third-party cookie blocking | Built | WebKit Intelligent Tracking Prevention. `privacy.block_third_party_cookies` switches it on Linux. On macOS it is always on: WebKit has no public switch, so the setting has no effect there and `shields.status` reports `fixed_on`. On Windows it sets the WebView2 tracking prevention level and third-party cookie control where the runtime has them |
-| Safe Browsing warnings | Engine, unverified | `privacy.safe_browsing` controls WebKit fraudulent website warnings on macOS. WebKitGTK has no such service, so `shields.status` reports `unsupported` on Linux; Windows planned |
+| Safe Browsing warnings | Engine, unverified | `privacy.safe_browsing` controls WebKit fraudulent website warnings on macOS. WebKitGTK has no such service, so `shields.status` reports `unsupported` on Linux. On Windows it is off on purpose: SmartScreen would send the addresses you open to Microsoft |
 | Password manager | Built | Passwords live in the OS keychain; save offers, filling on sign-in forms, a Passwords section in settings, CSV import and export (`vault.*`) |
 | Passkeys | Partial | `passkey.agent` for agents; signing in to sites with passkeys needs Apple's browser passkey entitlement, which is planned |
 | Address and card autofill | Built | Fill profiles and saved cards are offered on address and payment forms; card numbers live in the OS keychain, and an Addresses and cards section in settings manages both (`profile.*`, `card.*`). Payment fields inside frames from another site are not filled |
@@ -84,7 +88,7 @@ This list compares orbweave with the features people use in Chrome. Every gap is
 
 | Chrome feature | Status | orbweave |
 |---|---|---|
-| Google account sync | Out of scope | No account system. Encrypted backups of settings and sessions go to iCloud, cloud drives and GitHub (`backup.*`); merging settings between machines (`backup.sync_settings`) is planned |
+| Google account sync | Out of scope | No account system. Encrypted backups of settings and sessions go to iCloud, cloud drives and GitHub (`backup.*`); machines that use the same destination share settings and Space layout through it (`backup.sync_settings`, `backup.sync`) |
 | Send tab to your devices | Out of scope | No account system to route it |
 | Cast | Out of scope | Not available to OS engines |
 | Built-in AI assistant, Lens, Live Caption | Out of scope | Agents connect through the CLI, MCP and skills instead |

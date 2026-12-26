@@ -44,6 +44,16 @@ fn split_extension(name: &str) -> (&str, &str) {
     }
 }
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn without_counter(name: &str, taken: impl Fn(&str) -> bool) -> String {
+    let (stem, extension) = split_extension(name);
+    let counted = stem
+        .strip_suffix(')')
+        .and_then(|rest| rest.rsplit_once(" ("))
+        .filter(|(original, count)| !original.is_empty() && count.parse::<u32>().is_ok());
+    counted.map(|(original, _)| format!("{original}{extension}")).filter(|original| taken(original)).unwrap_or_else(|| name.to_string())
+}
+
 pub fn unique_path(dir: &Path, name: &str, exists: impl Fn(&Path) -> bool) -> PathBuf {
     let name = sanitize_file_name(name);
     let first = dir.join(&name);
@@ -65,6 +75,16 @@ pub fn unique_path(dir: &Path, name: &str, exists: impl Fn(&Path) -> bool) -> Pa
 mod tests {
     use super::*;
     use std::collections::HashSet;
+
+    #[test]
+    fn a_counter_is_dropped_only_when_it_was_added_for_a_taken_name() {
+        let taken = |name: &str| name == "report.txt";
+        assert_eq!(without_counter("report (1).txt", taken), "report.txt");
+        assert_eq!(without_counter("report (12).txt", taken), "report.txt");
+        for name in ["report.txt", "other (1).txt", "report (a).txt", " (1).txt", "report (1) x.txt"] {
+            assert_eq!(without_counter(name, taken), name);
+        }
+    }
 
     #[test]
     fn sanitizes_separators_controls_and_dots() {
