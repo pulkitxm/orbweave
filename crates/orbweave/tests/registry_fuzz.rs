@@ -235,7 +235,7 @@ fn reads_files_or_stdin(words: &[String]) -> bool {
 }
 
 fn rounds(default: usize) -> usize {
-    std::env::var("ORBWEAVE_FUZZ_ROUNDS").ok().and_then(|rounds| rounds.parse().ok()).unwrap_or(default)
+    std::env::var("ORBWEAVE_FUZZ_ROUNDS").ok().and_then(|text| text.parse::<usize>().ok()).map_or(default, |factor| default * factor)
 }
 
 #[test]

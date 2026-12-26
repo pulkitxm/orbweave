@@ -4,7 +4,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use orbweave_net::client::{ClientRequest, HttpClient, connect_websocket};
+use orbweave_net::client::{ClientRequest, HttpClient, WebSocketConnectError, connect_websocket};
 
 fn serve(mut answer: impl FnMut(&mut std::net::TcpStream) + Send + 'static) -> (SocketAddr, Receiver<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -165,5 +165,6 @@ fn a_refused_websocket_does_not_read_an_endless_body() {
     let (sender, done) = channel();
     thread::spawn(move || sender.send(connect_websocket(addr, "/ws", &[]).err()));
     let error = done.recv_timeout(Duration::from_secs(1)).expect("still reading the refused body").unwrap();
-    assert!(error.to_string().len() < 128 * 1024);
+    let WebSocketConnectError::Rejected(refusal) = error else { panic!("{error}") };
+    assert!(refusal.body.len() <= 64 * 1024, "kept {} bytes", refusal.body.len());
 }

@@ -181,6 +181,9 @@ fn a_thousand_idle_connections_do_not_lock_out_the_owner() {
         if let Ok(stream) = TcpStream::connect(addr) {
             idle.push(stream);
         }
+        if idle.len() % 32 == 0 {
+            thread::sleep(Duration::from_millis(5));
+        }
     }
     for _ in 0..5 {
         let answer = fetch(addr, &ClientRequest::get("/hit").bearer(TOKEN)).unwrap();
