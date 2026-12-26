@@ -919,7 +919,7 @@ fn shows(session: &Session, tab: &str, id: &str, text: &str) {
         let js = format!("return document.getElementById({})?.textContent ?? '';", json!(id));
         last = session
             .call("evaluate", json!({ "tab": tab, "js": js }))
-            .map_or_else(|_| last, |found| found["value"].as_str().unwrap_or_default().to_owned());
+            .map_or(last, |found| found["value"].as_str().unwrap_or_default().to_owned());
     }
 }
 
