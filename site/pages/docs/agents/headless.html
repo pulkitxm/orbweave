@@ -45,7 +45,7 @@ $ docker run -d --name orbweave --shm-size=512m -p 127.0.0.1:7777:7777 -v orbwea
     <tr><td><code>vnc</code></td><td>A view-only web viewer on port 6080</td></tr>
   </tbody>
 </table>
-<p>Each release also has its own tags: the version, such as <code>0.1.2</code>, <code>0.1.2-full</code> and <code>0.1.2-vnc</code>. The <code>vnc</code> image needs a password:</p>
+<p>Each release also has its own tags: the version, such as <code>0.1.3</code>, <code>0.1.3-full</code> and <code>0.1.3-vnc</code>. The <code>vnc</code> image needs a password:</p>
 <pre data-lang="sh" data-title="Terminal"><code>$ export ORBWEAVE_VNC_PASSWORD="$(openssl rand -hex 12)"
 $ docker run -d --name orbweave-vnc --shm-size=512m -p 127.0.0.1:6080:6080 -e ORBWEAVE_VNC_PASSWORD ghcr.io/pulkitxm/orbweave:vnc
 # open http://127.0.0.1:6080/vnc.html and enter the password</code></pre>
