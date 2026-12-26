@@ -1,5 +1,3 @@
-#![cfg(any(target_os = "macos", target_os = "linux"))]
-
 mod env;
 mod support;
 
@@ -226,12 +224,8 @@ fn downloads_land_in_the_agent_folder_and_risky_files_are_held() {
     assert_eq!(tool["held"], true, "{tool}");
     assert_eq!(tool["reason"], "archive");
     let held = tool["id"].as_str().unwrap_or_default().to_owned();
-    if cfg!(target_os = "macos") {
-        let quarantine = std::process::Command::new("xattr")
-            .args(["-p", "com.apple.quarantine", tool["path"].as_str().unwrap_or_default()])
-            .output()
-            .expect("xattr");
-        assert!(quarantine.status.success(), "the held file has no quarantine mark");
+    if !cfg!(target_os = "linux") {
+        assert!(env::quarantined(tool["path"].as_str().unwrap_or_default()), "the held file has no quarantine mark");
     }
     let denied = env.fails(&["file", "read", &held]);
     assert!(denied.stderr.starts_with("denied_by_policy: "), "{}", denied.stderr);
@@ -310,8 +304,11 @@ fn cookies_storage_sessions_and_indexeddb_round_trip() {
         entries(&state, "origins").iter().any(|origin| entries(origin, "localStorage").iter().any(|item| item["name"] == "seed")),
         "{state}"
     );
-    use std::os::unix::fs::PermissionsExt;
-    assert_eq!(std::fs::metadata(&path).expect("state meta").permissions().mode() & 0o777, 0o600);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&path).expect("state meta").permissions().mode() & 0o777, 0o600);
+    }
     let copy = env.json(&["session", "fork", &scratch, "--origins", &site, "--name", "Copy"]);
     let copy_space = copy["space"].as_str().unwrap_or_default().to_owned();
     let copy_cookies = env.json(&["cookies", "get", "--url", &site, "--values", "--space", &copy_space]);

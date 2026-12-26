@@ -1,5 +1,3 @@
-#![cfg(any(target_os = "macos", target_os = "linux"))]
-
 mod browse;
 mod support;
 
@@ -904,7 +902,7 @@ fn the_task_manager_lists_sleeps_and_closes_tabs_only_while_visible() {
     };
     let listed = eventually("the open tabs", || Some(row(&beta)).filter(Value::is_array));
     assert_eq!((&listed[0], &listed[2]), (&json!("beta"), &json!("Awake")), "{listed}");
-    if cfg!(target_os = "macos") {
+    if !cfg!(target_os = "linux") {
         let measured =
             eventually("memory and CPU", || Some(row(&beta)).filter(|cells| cells[4].as_str().is_some_and(|cpu| cpu.ends_with('%'))));
         assert!(measured[3].as_str().is_some_and(|memory| memory.ends_with(" MB")), "{measured}");

@@ -128,8 +128,7 @@ impl Session {
         let data = TempDir::new("browse-data");
         let home = TempDir::new("browse-home");
         seed(data.path());
-        let child = support::command(data.path())
-            .env("HOME", home.path())
+        let child = support::home(&mut support::command(data.path()), home.path())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::inherit())
@@ -143,8 +142,7 @@ impl Session {
     pub fn relaunch(&mut self) {
         self.ok("app.quit", json!({}));
         assert!(self.exited(Duration::from_secs(20)), "app.quit did not end the process");
-        let child = support::command(self.data.path())
-            .env("HOME", self.home.path())
+        let child = support::home(&mut support::command(self.data.path()), self.home.path())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::inherit())
@@ -227,8 +225,7 @@ impl Session {
     }
 
     pub fn cli(&self, args: &[&str]) -> Value {
-        let output = support::command(self.data.path())
-            .env("HOME", self.home.path())
+        let output = support::home(&mut support::command(self.data.path()), self.home.path())
             .args(args)
             .args(["--json", "--no-launch"])
             .stdin(Stdio::null())

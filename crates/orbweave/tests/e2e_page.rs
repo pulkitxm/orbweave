@@ -1,5 +1,3 @@
-#![cfg(any(target_os = "macos", target_os = "linux"))]
-
 mod page;
 mod support;
 
@@ -47,7 +45,7 @@ fn reading_snapshots_find_markdown_and_captures() {
     assert_eq!(&std::fs::read(&pdf).expect("pdf")[..4], b"%PDF");
 
     let archive = app.file("page.archive");
-    let (format, other) = if cfg!(target_os = "linux") { ("mhtml", "webarchive") } else { ("webarchive", "mhtml") };
+    let (format, other) = if cfg!(target_os = "macos") { ("webarchive", "mhtml") } else { ("mhtml", "webarchive") };
     let archived = app.json(&["archive", "page", "--tab", &tab, "--path", archive.to_str().unwrap()]);
     assert_eq!(archived["bytes"].as_u64(), std::fs::metadata(&archive).ok().map(|file| file.len()), "{archived}");
     app.json(&["archive", "page", "--tab", &tab, "--format", format, "--path", archive.to_str().unwrap()]);

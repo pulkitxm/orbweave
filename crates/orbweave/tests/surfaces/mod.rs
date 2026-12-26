@@ -14,7 +14,7 @@ use orbweave_net::endpoint::{EndpointInfo, RunDir};
 use orbweave_net::http::{Exchange, Request, Response, Router, Server, ServerConfig};
 use serde_json::{Value, json};
 
-use crate::support::{BINARY, Run, TempDir, command, terminal};
+use crate::support::{self, BINARY, Run, TempDir, command};
 
 pub const WAIT: Duration = Duration::from_secs(30);
 
@@ -46,18 +46,15 @@ fn run(process: &mut Command) -> Run {
 }
 
 fn spawn(data: &Path, home: &Path, args: &[&str]) -> Child {
-    command(data)
-        .env("HOME", home)
+    let mut process = command(data);
+    support::home(&mut process, home);
+    process
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::inherit())
         .spawn()
         .unwrap_or_else(|error| panic!("cannot start {BINARY}: {error}"))
-}
-
-fn clean_tty(text: &str) -> String {
-    text.replace("^D", "").replace(['\r', '\u{8}'], "")
 }
 
 impl Instance {
@@ -123,7 +120,7 @@ impl Instance {
 
     pub fn command(&self) -> Command {
         let mut process = command(self.data.path());
-        process.env("HOME", self.home.path());
+        support::home(&mut process, self.home.path());
         process
     }
 
@@ -146,20 +143,9 @@ impl Instance {
     }
 
     pub fn human(&self, args: &[&str]) -> Run {
-        let mut process = terminal(&[args, &["--no-launch"]].concat());
-        process
-            .env("ORBWEAVE_DATA_DIR", self.data.path())
-            .env("ORBWEAVE_HIDDEN", "1")
-            .env("ORBWEAVE_FILTER_DOWNLOADS", "off")
-            .env("HOME", self.home.path());
-        for key in
-            ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CODEX_SANDBOX", "CODEX_THREAD_ID", "CURSOR_AGENT", "GEMINI_CLI", "ORBWEAVE_AGENT"]
-        {
-            process.env_remove(key);
-        }
-        let mut result = run(&mut process);
-        result.stdout = clean_tty(&result.stdout);
-        result
+        let mut process = self.command();
+        process.args(args).arg("--no-launch");
+        support::person(&process)
     }
 
     pub fn human_json(&self, args: &[&str]) -> Value {

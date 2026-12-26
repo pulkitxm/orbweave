@@ -1,5 +1,3 @@
-#![cfg(any(target_os = "macos", target_os = "linux"))]
-
 mod support;
 
 use std::path::Path;
@@ -11,7 +9,7 @@ use orbweave::catalogue::{Catalogue, Slice};
 use orbweave_net::endpoint::RunDir;
 use orbweave_net::http::{Exchange, Request, Response, Router, Server, ServerConfig};
 use serde_json::{Value, json};
-use support::{BINARY, READY_WAIT, Run, TempDir, terminal};
+use support::{BINARY, READY_WAIT, Run, TempDir};
 
 static LAUNCHES: Mutex<()> = Mutex::new(());
 
@@ -154,18 +152,13 @@ impl App {
     }
 
     fn human(&self, args: &[&str]) -> (bool, String) {
-        let command = quiet(self.dir());
-        let mut program = terminal(&[args, &["--no-launch", "--json"]].concat());
-        for (key, value) in command.get_envs() {
-            match value {
-                Some(value) => program.env(key, value),
-                None => program.env_remove(key),
-            };
-        }
-        let output = program.stdin(Stdio::null()).output().unwrap_or_else(|error| panic!("cannot run script: {error}"));
-        let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
-        text.push_str(&String::from_utf8_lossy(&output.stderr));
-        (output.status.success(), text.replace('\r', ""))
+        let mut command = quiet(self.dir());
+        command.args(args).arg("--no-launch").arg("--json");
+        let run = support::person(&command);
+        let ok = run.ok();
+        let mut text = run.stdout;
+        text.push_str(&run.stderr);
+        (ok, text.replace('\r', ""))
     }
 
     fn human_json(&self, args: &[&str]) -> Value {
@@ -537,7 +530,7 @@ fn a_scheduled_job_backs_up_while_the_browser_is_closed_and_then_quits() {
     while run.lock_is_held().unwrap_or(false) {
         if started.elapsed() > Duration::from_secs(20) {
             if let Some(pid) = spawned {
-                let _ = Command::new("/bin/kill").arg(pid.to_string()).status();
+                support::kill(pid);
             }
             panic!("the browser started for the scheduled job did not quit");
         }

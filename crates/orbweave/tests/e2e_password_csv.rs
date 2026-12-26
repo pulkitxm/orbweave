@@ -1,29 +1,12 @@
-#![cfg(any(target_os = "macos", target_os = "linux"))]
-
 mod page;
 mod support;
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use page::{App, default_settings};
 use serde_json::{Value, json};
-use support::{BINARY, Run, command};
-
-const PTY: &str = "import os, pty, sys
-pid, fd = pty.fork()
-if pid == 0:
-    os.execv(sys.argv[1], sys.argv[1:])
-while True:
-    try:
-        chunk = os.read(fd, 65536)
-    except OSError:
-        break
-    if not chunk:
-        break
-    os.write(1, chunk)
-sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))";
+use support::{Run, command};
 
 const ROWS: &str = "name,url,username,password,note\r\n\
     Example,https://example.com/login,ada,\"synthetic,\"\"one\"\"\",\r\n\
@@ -34,20 +17,10 @@ const ROWS: &str = "name,url,username,password,note\r\n\
 const PASSWORDS: &[&str] = &["synthetic,\"one\"", "=synthetic-two", " synthetic three "];
 
 fn as_person(app: &App, args: &[&str]) -> Run {
-    let output = command(app.data_dir())
-        .get_envs()
-        .fold(&mut std::process::Command::new("python3"), |python, (key, value)| match value {
-            Some(value) => python.env(key, value),
-            None => python.env_remove(key),
-        })
-        .args(["-I", "-c", PTY, BINARY])
-        .args(args)
-        .arg("--no-launch")
-        .stdin(std::process::Stdio::null())
-        .output()
-        .expect("python3 runs the pty");
-    let text = String::from_utf8_lossy(&output.stdout).into_owned();
-    Run { status: output.status.code(), stdout: text.clone(), stderr: text }
+    let mut cli = command(app.data_dir());
+    cli.args(args).arg("--no-launch");
+    let run = support::person(&cli);
+    Run { stderr: format!("{}{}", run.stdout, run.stderr), ..run }
 }
 
 fn person_json(app: &App, args: &[&str]) -> Value {
@@ -148,7 +121,11 @@ fn an_exported_file_imports_the_same_logins_elsewhere() {
         let out = app.file("out.csv");
         let written = person_json(&app, &["vault", "export", path_text(&out)]);
         assert_eq!(written, json!({ "path": path_text(&out), "logins": 4 }));
-        assert_eq!(std::fs::metadata(&out).expect("the export").permissions().mode() & 0o777, 0o600);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&out).expect("the export").permissions().mode() & 0o777, 0o600);
+        }
         let exported = std::fs::read_to_string(&out).expect("read the export");
         let again = as_person(&app, &["vault", "export", path_text(&out)]);
         assert!(!again.ok(), "{}", again.stdout);

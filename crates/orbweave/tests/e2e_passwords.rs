@@ -1,5 +1,3 @@
-#![cfg(unix)]
-
 mod page;
 mod support;
 
