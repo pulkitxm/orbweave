@@ -1,3 +1,4 @@
+mod annotations;
 mod budget;
 mod cmap;
 mod content;

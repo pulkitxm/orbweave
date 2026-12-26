@@ -1,10 +1,12 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use super::annotations::Form;
 use super::document::Document;
+use super::encoding::document_char;
 use super::font::{Font, Glyph};
 use super::glyphs::push_clean;
-use super::layout::{Layout, Place, Point};
+use super::layout::{Layout, Note, OUTPUT_LIMIT, Place, Point};
 use super::object::{Dict, Object, Stream};
 use super::pages::Page;
 use super::parser::{Item, Parser};
@@ -21,16 +23,16 @@ const CLOSED_SPACE: f64 = 0.05;
 const THOUSANDTH: f64 = 0.001;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Matrix([f64; 6]);
+pub(super) struct Matrix(pub(super) [f64; 6]);
 
 impl Matrix {
-    const IDENTITY: Self = Self([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+    pub(super) const IDENTITY: Self = Self([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
 
     fn moved(x: f64, y: f64) -> Self {
         Self([1.0, 0.0, 0.0, 1.0, x, y])
     }
 
-    fn read(operands: &[Object]) -> Option<Self> {
+    pub(super) fn read(operands: &[Object]) -> Option<Self> {
         let mut values = [0.0; 6];
         let start = operands.len().checked_sub(6)?;
         for (value, operand) in values.iter_mut().zip(&operands[start..]) {
@@ -44,7 +46,7 @@ impl Matrix {
         Self([a * na + b * nc, a * nb + b * nd, c * na + d * nc, c * nb + d * nd, e * na + f * nc + ne, e * nb + f * nd + nf])
     }
 
-    fn apply(self, x: f64, y: f64) -> Point {
+    pub(super) fn apply(self, x: f64, y: f64) -> Point {
         let [a, b, c, d, e, f] = self.0;
         Point { x: a * x + c * y + e, y: b * x + d * y + f }
     }
@@ -106,15 +108,18 @@ fn unit(point: Point) -> (Point, f64) {
     if length > 0.0 { (Point { x: point.x / length, y: point.y / length }, length) } else { (Point { x: 1.0, y: 0.0 }, 0.0) }
 }
 
-fn text_string(bytes: &[u8]) -> String {
+pub(super) fn decoded_text(bytes: &[u8]) -> String {
     let bytes = &bytes[..bytes.len().min(MAX_ACTUAL)];
-    let raw = match bytes {
+    match bytes {
         [0xfe, 0xff, rest @ ..] => char::decode_utf16(rest.as_chunks().0.iter().copied().map(u16::from_be_bytes)).flatten().collect(),
         [0xef, 0xbb, 0xbf, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
-        _ => bytes.iter().map(|byte| *byte as char).collect::<String>(),
-    };
+        _ => bytes.iter().map(|byte| document_char(*byte)).collect(),
+    }
+}
+
+fn text_string(bytes: &[u8]) -> String {
     let mut clean = String::new();
-    raw.chars().for_each(|ch| push_clean(&mut clean, ch));
+    decoded_text(bytes).chars().for_each(|ch| push_clean(&mut clean, ch));
     clean
 }
 
@@ -131,12 +136,46 @@ pub(super) fn page_text(document: &Document<'_>, fonts: &mut Fonts, page: &Page)
         data.push(b'\n');
     }
     let mut reader = Reader { document, fonts, layout: Layout::default(), level: 0, actual: None, open: Vec::new() };
-    let state = State { transform: Matrix::IDENTITY, font: None, size: 0.0, letter: 0.0, word: 0.0, stretch: 1.0, leading: 0.0, rise: 0.0 };
-    reader.run(&data, &page.resources, state);
-    reader.layout.finish()
+    reader.run(&data, &page.resources, State::new(Matrix::IDENTITY));
+    let page_layout = std::mem::take(&mut reader.layout);
+    let notes = reader.notes(&page.dict);
+    page_layout.finish(notes, document.budget)
+}
+
+impl State {
+    fn new(transform: Matrix) -> Self {
+        Self { transform, font: None, size: 0.0, letter: 0.0, word: 0.0, stretch: 1.0, leading: 0.0, rise: 0.0 }
+    }
 }
 
 impl Reader<'_> {
+    fn notes(&mut self, page: &Dict) -> Vec<Note> {
+        let mut notes = Vec::new();
+        let list = self.document.get(page, b"Annots");
+        let Some(list) = list.array().filter(|list| !list.is_empty()) else { return notes };
+        let form = Form::load(self.document);
+        let mut length = 0;
+        for source in list {
+            if self.document.budget.exhausted() || length > OUTPUT_LIMIT {
+                break;
+            }
+            let Some(annotation) = form.annotation(self.document, source) else { continue };
+            (self.level, self.actual) = (0, None);
+            if let Some((stream, matrix)) = &annotation.drawn {
+                self.draw_form(stream, &form.resources, &State::new(*matrix));
+            }
+            if self.layout.is_empty() {
+                annotation.written.iter().for_each(|written| self.layout.glyph(&written.text, written.place));
+            }
+            let note = std::mem::take(&mut self.layout).into_note();
+            length += note.len();
+            if note.len() > 0 {
+                notes.push(note);
+            }
+        }
+        notes
+    }
+
     fn run(&mut self, data: &[u8], resources: &Dict, mut state: State) {
         self.fonts.runs += 1;
         let run = self.fonts.runs;
@@ -305,7 +344,7 @@ impl Reader<'_> {
             state.transform = matrix.then(state.transform);
         }
         let own = self.document.get(&form.dict, b"Resources");
-        self.run(&data, own.dict().unwrap_or(resources), state);
+        self.run(&data, own.dict().filter(|own| !own.0.is_empty()).unwrap_or(resources), state);
     }
 
     fn show(&mut self, operand: Option<&Object>, state: &State, text: &mut Text) {

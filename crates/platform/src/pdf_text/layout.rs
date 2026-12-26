@@ -1,8 +1,18 @@
+use super::budget::Budget;
+
 const SAME_DIRECTION: f64 = 0.7;
 const LINE_SHIFT: f64 = 0.5;
 const WORD_GAP: f64 = 0.15;
 const MAX_LINE: usize = 1 << 16;
 const STEP_BACK: f64 = -1.0;
+const MAX_KEPT: usize = 1 << 20;
+const PARALLEL: f64 = 0.9;
+const LINE_TOP: f64 = 0.7;
+const SHARED_ROW: f64 = 0.4;
+const LEVEL: f64 = 0.35;
+const NEAR_LABEL: f64 = 4.0;
+const SAME_PLACE: f64 = 0.1;
+const REPEATED: usize = 64;
 
 pub(super) const OUTPUT_LIMIT: usize = 16 << 20;
 
@@ -19,6 +29,10 @@ impl Point {
 
     fn dot(self, other: Self) -> f64 {
         self.x * other.x + self.y * other.y
+    }
+
+    fn length(self) -> f64 {
+        self.x.hypot(self.y)
     }
 
     fn cross(self, other: Self) -> f64 {
@@ -54,8 +68,12 @@ struct Line {
     text: String,
     pieces: Vec<Piece>,
     blanks: Vec<f64>,
+    origin: Point,
     direction: Point,
+    from: f64,
+    to: f64,
     em: f64,
+    height: f64,
     right_to_left: usize,
     left_to_right: usize,
 }
@@ -63,9 +81,27 @@ struct Line {
 #[derive(Default)]
 pub(super) struct Layout {
     out: String,
+    lines: Vec<Line>,
+    kept: usize,
+    length: usize,
     line: Line,
     last: Option<Place>,
     pending: Break,
+}
+
+pub(super) struct Note {
+    lines: Vec<Line>,
+    length: usize,
+}
+
+impl Note {
+    pub(super) fn len(&self) -> usize {
+        self.length
+    }
+
+    fn from(&self) -> f64 {
+        self.lines.first().map_or(0.0, |line| line.from)
+    }
 }
 
 fn right_to_left(ch: char) -> bool {
@@ -93,10 +129,13 @@ impl Line {
 
     fn push(&mut self, text: &str, place: &Place) {
         if self.pieces.is_empty() {
-            self.direction = place.direction;
+            (self.origin, self.direction) = (place.start, place.direction);
+            (self.from, self.to) = (f64::INFINITY, f64::NEG_INFINITY);
         }
         self.em = self.em.max(place.em);
+        self.height = self.height.max(place.height);
         let (from, to) = self.span(place);
+        (self.from, self.to) = (self.from.min(from), self.to.max(to));
         self.pieces.push(Piece { text: self.text.len(), from, to });
         self.text.push_str(text);
         self.right_to_left += usize::from(text.chars().any(right_to_left));
@@ -108,6 +147,57 @@ impl Line {
             let (from, _) = self.span(place);
             self.blanks.push(from);
         }
+    }
+
+    fn above(&self, other: &Self) -> Option<f64> {
+        (self.direction.dot(other.direction) > PARALLEL).then(|| other.direction.cross(other.origin.to(self.origin)))
+    }
+
+    fn gap(&self, other: &Self) -> f64 {
+        (self.from - other.to).max(other.from - self.to).max(0.0)
+    }
+
+    fn shares_row(&self, other: &Self) -> bool {
+        let Some(above) = self.above(other) else { return false };
+        let (own, others) = (self.height * LINE_TOP, other.height * LINE_TOP);
+        let shared = (above + own).min(others) - above.max(0.0);
+        shared >= SHARED_ROW * own.min(others) && shared > 0.0
+    }
+
+    fn covers(&self, other: &Self) -> bool {
+        self.pieces.iter().enumerate().any(|(index, piece)| {
+            let end = self.pieces.get(index + 1).map_or(self.text.len(), |next| next.text);
+            let text = self.text.get(piece.text..end).unwrap_or_default();
+            piece.from < other.to && piece.to > other.from && text.contains(char::is_alphanumeric)
+        })
+    }
+
+    fn absorb(&mut self, other: Self) {
+        let mixed = self.right_to_left + other.right_to_left > 0;
+        let starts_word = |piece: &Piece| self.text[..piece.text].is_empty() || self.text[..piece.text].ends_with(' ');
+        let next = if mixed { None } else { self.pieces.iter().position(|piece| piece.from > other.from && starts_word(piece)) };
+        let index = next.unwrap_or(self.pieces.len());
+        let at = match next {
+            Some(next) => {
+                let at = self.pieces[next].text;
+                self.text.insert_str(at, &format!("{} ", other.text));
+                at
+            }
+            None => {
+                self.text.push(' ');
+                self.text.push_str(&other.text);
+                self.text.len() - other.text.len()
+            }
+        };
+        for piece in &mut self.pieces[index..] {
+            piece.text += other.text.len() + 1;
+        }
+        self.pieces.splice(index..index, other.pieces.into_iter().map(|piece| Piece { text: at + piece.text, ..piece }));
+        self.blanks.extend(other.blanks);
+        (self.from, self.to) = (self.from.min(other.from), self.to.max(other.to));
+        (self.em, self.height) = (self.em.max(other.em), self.height.max(other.height));
+        self.right_to_left += other.right_to_left;
+        self.left_to_right += other.left_to_right;
     }
 
     fn placed(&self) -> Vec<(f64, f64, &str)> {
@@ -170,9 +260,52 @@ fn turn_runs(pieces: &mut [String], inside: fn(char) -> bool, outside: fn(char) 
     }
 }
 
+fn row_of(lines: &[Line], first: &Line) -> Option<usize> {
+    let beside = |line: &Line| {
+        let gap = line.gap(first);
+        let leads = if line.right_to_left > line.left_to_right { line.to >= first.to } else { line.from <= first.from };
+        line.shares_row(first) && (leads || gap <= NEAR_LABEL * first.em) && !line.covers(first)
+    };
+    let rows = lines.iter().enumerate().filter(|(_, line)| beside(line));
+    rows.min_by(|(_, a), (_, b)| a.gap(first).total_cmp(&b.gap(first))).map(|(index, _)| index)
+}
+
+fn index_below(lines: &[Line], first: &Line) -> usize {
+    let distance = |line: &Line, side: f64| {
+        let above = (line.above(first)? + LEVEL * line.height) * side;
+        (above >= 0.0).then(|| above + 2.0 * line.gap(first))
+    };
+    let nearest = |side: f64| {
+        let found = lines.iter().enumerate().filter_map(|(index, line)| Some((index, distance(line, side)?)));
+        found.min_by(|(_, a), (_, b)| a.total_cmp(b)).map(|(index, _)| index)
+    };
+    nearest(1.0).map(|index| index + 1).or_else(|| nearest(-1.0)).unwrap_or(lines.len())
+}
+
+fn insert(lines: &mut Vec<Line>, note: Note) {
+    let mut rest = note.lines.into_iter();
+    let Some(first) = rest.next() else { return };
+    let after = match row_of(lines, &first) {
+        Some(row) => {
+            lines[row].absorb(first);
+            row + 1
+        }
+        None => {
+            let index = index_below(lines, &first);
+            lines.insert(index, first);
+            index + 1
+        }
+    };
+    lines.splice(after..after, rest);
+}
+
 impl Layout {
     pub(super) fn full(&self) -> bool {
-        self.out.len() + self.line.text.len() > OUTPUT_LIMIT
+        self.length + self.line.text.len() > OUTPUT_LIMIT
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.length == 0 && self.line.text.is_empty()
     }
 
     fn gap(&self, last: &Place, next: &Place, turned: bool) -> Break {
@@ -191,7 +324,28 @@ impl Layout {
         }
     }
 
+    fn drawn_again(&self, text: &str, place: &Place) -> bool {
+        let Some(last) = &self.last else { return false };
+        if last.direction.dot(last.end.to(place.start)) >= 0.0 {
+            return false;
+        }
+        let near = SAME_PLACE * place.em;
+        let from = self.line.span(place).0;
+        let level = self.line.direction.cross(last.start.to(place.start)).abs() < near;
+        let recent = self.line.pieces.len().saturating_sub(REPEATED);
+        let mut end = self.line.text.len();
+        level
+            && self.line.pieces[recent..].iter().rev().any(|piece| {
+                let own = self.line.text.get(piece.text..end).unwrap_or_default();
+                end = piece.text;
+                (piece.from - from).abs() < near && own.trim_end_matches(' ') == text
+            })
+    }
+
     pub(super) fn glyph(&mut self, text: &str, place: Place) {
+        if self.drawn_again(text, &place) {
+            return;
+        }
         if let Some(last) = self.last.replace(place) {
             self.pending = self.pending.max(self.gap(&last, &place, text.chars().any(right_to_left)));
         }
@@ -220,23 +374,54 @@ impl Layout {
         if line.text.is_empty() {
             return;
         }
-        if !self.out.is_empty() {
-            self.out.push('\n');
+        let again = |last: &Line| last.text == line.text && last.origin.to(line.origin).length() < SAME_PLACE * line.em;
+        if self.lines.last().is_some_and(again) {
+            return;
         }
-        let start = self.out.len();
-        line.finish(&mut self.out);
-        let end = self.out.trim_end_matches(' ').len().max(start);
-        self.out.truncate(end);
+        self.length += line.text.len() + 1;
+        self.kept += line.pieces.len() + line.blanks.len();
+        self.lines.push(line);
+        if self.kept > MAX_KEPT {
+            self.write_lines();
+        }
     }
 
-    pub(super) fn finish(mut self) -> String {
+    fn write_lines(&mut self) {
+        self.kept = 0;
+        for line in std::mem::take(&mut self.lines) {
+            if !self.out.is_empty() {
+                self.out.push('\n');
+            }
+            let start = self.out.len();
+            line.finish(&mut self.out);
+            let end = self.out.trim_end_matches(' ').len().max(start);
+            self.out.truncate(end);
+        }
+    }
+
+    pub(super) fn into_note(mut self) -> Note {
         self.end_line();
+        Note { lines: self.lines, length: self.length }
+    }
+
+    pub(super) fn finish(mut self, mut notes: Vec<Note>, budget: &Budget) -> String {
+        self.end_line();
+        notes.sort_by(|a, b| a.from().total_cmp(&b.from()));
+        for note in notes {
+            if !budget.spend(self.lines.len() + self.kept) {
+                break;
+            }
+            insert(&mut self.lines, note);
+        }
+        self.write_lines();
         self.out
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     fn place(x: f64, y: f64, width: f64) -> Place {
@@ -248,7 +433,7 @@ mod tests {
         for (text, x, y) in glyphs {
             layout.glyph(text, place(*x, *y, 5.0));
         }
-        layout.finish()
+        layout.finish(Vec::new(), &Budget::new(Duration::from_secs(60)))
     }
 
     #[test]
@@ -272,6 +457,13 @@ mod tests {
     }
 
     #[test]
+    fn text_drawn_twice_to_look_bold_is_read_once() {
+        assert_eq!(read(&[("a", 0.0, 0.0), ("a", 0.3, 0.0), ("a", 5.0, 0.0), ("b", 10.0, 0.0), ("b", 10.3, 0.0)]), "aab");
+        assert_eq!(read(&[("a", 0.0, 0.0), ("b", 5.0, 0.0), ("a", 0.3, 0.0), ("b", 5.3, 0.0), ("c", 0.0, -12.0)]), "ab\nc");
+        assert_eq!(read(&[("a", 0.0, 0.0), ("a", 0.0, -12.0)]), "a\na");
+    }
+
+    #[test]
     fn turned_text_reads_along_its_own_direction() {
         let mut layout = Layout::default();
         for (text, x, y) in [("a", 0.0, 0.0), ("b", 0.0, 5.0), ("c", 0.0, 15.0), ("d", 12.0, 0.0)] {
@@ -279,7 +471,7 @@ mod tests {
             layout.glyph(text, place);
         }
         layout.glyph("e", place(0.0, 0.0, 5.0));
-        assert_eq!(layout.finish(), "ab c\nd\ne");
+        assert_eq!(layout.finish(Vec::new(), &Budget::new(Duration::from_secs(60))), "ab c\nd\ne");
     }
 
     #[test]
