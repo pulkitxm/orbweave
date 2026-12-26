@@ -249,6 +249,7 @@ fn get(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
 
 pub fn applied(ctx: &mut Ctx<'_>, settings: Settings) {
     let menu_changed = ctx.browser.settings.general.system_context_menu != settings.general.system_context_menu;
+    let spelling_changed = ctx.browser.settings.general.spell_check != settings.general.spell_check;
     let backup_changed = ctx.browser.settings.backup != settings.backup;
     let (old, new) = (&ctx.browser.settings.privacy, &settings.privacy);
     let shields_changed = old.block_trackers != new.block_trackers
@@ -302,7 +303,7 @@ pub fn applied(ctx: &mut Ctx<'_>, settings: Settings) {
     if shields_scope {
         crate::commands::env::shields::refresh_all(ctx.browser, ctx.app);
     }
-    if signal_changed || autofill_changed || menu_changed {
+    if signal_changed || spelling_changed || autofill_changed || menu_changed {
         for tab in ctx.browser.tabs.live_ids() {
             crate::commands::env::push_config(ctx.browser, ctx.app, &tab);
         }

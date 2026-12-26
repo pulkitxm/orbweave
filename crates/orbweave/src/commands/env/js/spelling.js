@@ -1,9 +1,17 @@
 (function () {
   "use strict";
-  function stop(event) {
-    const field = event.composedPath()[0];
-    if (field instanceof HTMLElement && field.spellcheck) field.spellcheck = false;
+  function stop(element) {
+    if (element instanceof HTMLElement && element.spellcheck) element.spellcheck = false;
   }
 
-  addEventListener("focusin", stop, true);
+  function start() {
+    stop(document.documentElement);
+    return document.documentElement !== null;
+  }
+
+  if (!start()) {
+    const observer = new MutationObserver(() => start() && observer.disconnect());
+    observer.observe(document, { childList: true });
+  }
+  addEventListener("focusin", (event) => stop(event.composedPath()[0]), true);
 })

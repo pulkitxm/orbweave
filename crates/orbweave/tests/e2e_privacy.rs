@@ -304,8 +304,7 @@ fn fields_are_not_spell_checked_while_the_setting_is_off() {
     let checked = || {
         visit(&session, &tab, &recorder.url("/plain"));
         visit(&session, &tab, &recorder.url("/editor"));
-        session.ok("click", json!({ "tab": tab, "target": "#text" }));
-        eval_page(&session, &tab, "document.getElementById('text').spellcheck")
+        eval(&session, &tab, "document.getElementById('text').spellcheck")
     };
 
     assert_eq!(checked(), json!(true));
