@@ -1,10 +1,10 @@
 use std::ffi::{CString, c_int};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
-use super::super::ffi::{FALSE, GError, GValue, Ptr, cstring, g_free, g_value_init, g_value_unset, take_error};
+use super::super::ffi::{FALSE, GError, GValue, Ptr, borrowed, cstring};
 use super::ffi::gst::*;
 use super::ffi::{FLOW_OK, G_TYPE_STRING, MESSAGE_EOS, MESSAGE_ERROR, STATE_CHANGE_FAILURE, STATE_NULL, STATE_PLAYING};
 use crate::overlay_layout::Bitmap;
@@ -20,7 +20,7 @@ const NO_WEBM: &str =
 const NO_GSTREAMER: &str = "GStreamer could not be loaded; install gstreamer1.0-plugins-base and gstreamer1.0-plugins-good";
 
 pub(crate) struct Codec {
-    format: VideoFormat,
+    pub(crate) format: VideoFormat,
     chain: &'static str,
 }
 
@@ -43,32 +43,43 @@ const CODECS: [Codec; 4] = [
     },
 ];
 
-static LOADED: OnceLock<()> = OnceLock::new();
-static USABLE: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+fn take_error(error: *mut GError) -> String {
+    if error.is_null() {
+        return "unknown error".to_string();
+    }
+    let message = borrowed(unsafe { (*error).message });
+    unsafe { g_error_free(error) };
+    message
+}
 
-fn start_gstreamer() -> Result<(), String> {
-    if LOADED.get().is_some() {
+#[derive(Clone, Copy)]
+pub(crate) enum PluginScan {
+    InChildProcess,
+    InThisProcess,
+}
+
+pub(crate) fn start_gstreamer(scan: PluginScan) -> Result<(), String> {
+    static STARTED: Mutex<bool> = Mutex::new(false);
+    let mut started = STARTED.lock().unwrap_or_else(PoisonError::into_inner);
+    if *started {
+        unsafe { gst_update_registry() };
         return Ok(());
     }
     load().map_err(|error| format!("{NO_GSTREAMER} ({error})"))?;
     let mut error: *mut GError = std::ptr::null_mut();
-    if unsafe { gst_init_check(std::ptr::null_mut(), std::ptr::null_mut(), &mut error) } == FALSE {
+    let ready = unsafe {
+        gst_registry_fork_set_enabled(c_int::from(matches!(scan, PluginScan::InChildProcess)));
+        gst_init_check(std::ptr::null_mut(), std::ptr::null_mut(), &mut error)
+    };
+    if ready == FALSE {
         return Err(format!("GStreamer could not start: {}", take_error(error)));
     }
-    let _ = LOADED.set(());
+    *started = true;
     Ok(())
 }
 
-pub(crate) fn codec(format: VideoFormat) -> Result<Option<&'static Codec>, String> {
-    let mut usable = USABLE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some(index) = usable.iter().find(|index| CODECS[**index].format == format) {
-        return Ok(Some(&CODECS[*index]));
-    }
-    start_gstreamer()?;
-    unsafe { gst_update_registry() };
-    let found = CODECS.iter().position(|codec| codec.format == format && works(codec));
-    usable.extend(found);
-    Ok(found.map(|index| &CODECS[index]))
+pub(crate) fn codec(index: usize) -> Option<&'static Codec> {
+    CODECS.get(index)
 }
 
 fn works(codec: &Codec) -> bool {
@@ -82,15 +93,11 @@ fn works(codec: &Codec) -> bool {
         .is_ok()
 }
 
-pub(crate) fn resolve(wanted: VideoFormat) -> Result<VideoFormat, String> {
-    match wanted {
-        VideoFormat::Gif => Ok(VideoFormat::Gif),
-        VideoFormat::Webm => codec(VideoFormat::Webm)?.map(|codec| codec.format).ok_or_else(|| NO_WEBM.to_string()),
-        VideoFormat::Mp4 => match codec(VideoFormat::Mp4)? {
-            Some(codec) => Ok(codec.format),
-            None => codec(VideoFormat::Webm)?.map(|codec| codec.format).ok_or_else(|| NO_ENCODER.to_string()),
-        },
-    }
+pub(crate) fn find_encoder(webm_only: bool) -> Result<usize, String> {
+    start_gstreamer(PluginScan::InChildProcess)?;
+    let wanted = |codec: &Codec| !webm_only || codec.format == VideoFormat::Webm;
+    let missing = if webm_only { NO_WEBM } else { NO_ENCODER };
+    CODECS.iter().position(|codec| wanted(codec) && works(codec)).ok_or_else(|| missing.to_string())
 }
 
 pub(crate) struct Encoder {
@@ -238,8 +245,7 @@ mod tests {
 
     #[test]
     fn every_installed_codec_writes_a_file_that_decodes() {
-        crate::linux::ffi::load().unwrap();
-        start_gstreamer().unwrap();
+        start_gstreamer(PluginScan::InChildProcess).unwrap();
         let mut decoded = 0;
         for (index, codec) in CODECS.iter().enumerate().filter(|(_, codec)| works(codec)) {
             let path = std::env::temp_dir().join(format!("orbweave video \"{index}\" {}", std::process::id()));
@@ -268,8 +274,8 @@ mod tests {
 
     #[test]
     fn a_file_that_cannot_be_written_is_an_error() {
-        crate::linux::ffi::load().unwrap();
-        let codec = codec(resolve(VideoFormat::Mp4).unwrap()).unwrap().unwrap();
+        let codec = codec(find_encoder(false).unwrap()).unwrap();
+        assert_eq!(super::codec(find_encoder(true).unwrap()).unwrap().format, VideoFormat::Webm);
         assert!(Encoder::open(codec, 64, 64, 10, Path::new("/nonexistent/video")).is_err());
     }
 }

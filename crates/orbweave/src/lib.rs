@@ -20,6 +20,9 @@ pub fn main() -> ExitCode {
     if let Some(code) = commands::data::update::helper(&args) {
         return code;
     }
+    if orbweave_platform::find_video_encoder(&args) {
+        return ExitCode::SUCCESS;
+    }
     match role::parse(&args, &ProcessEnvironment).and_then(role::prepare) {
         Ok(Role::Browser(options)) => {
             bench::start(bench::resolve(bench_flags, &ProcessEnvironment), entered);

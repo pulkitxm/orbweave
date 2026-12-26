@@ -21,8 +21,8 @@ mod scenario {
     use super::gtk;
     use orbweave_platform::slices::env::{Overlay, RecorderOptions, VideoFormat};
     use orbweave_platform::{
-        App, Content, Event, FileType, HostId, Parent, Pick, Rect, Store, WebViewId, WebViewOptions, WindowId, WindowOptions, World, run,
-        set_hidden,
+        App, Content, Event, FileType, HostId, Parent, Pick, Rect, Store, WebViewId, WebViewOptions, WindowId, WindowOptions, World,
+        find_video_encoder, run, set_hidden,
     };
 
     const HOST_SIZE: (f64, f64) = (640.0, 400.0);
@@ -608,6 +608,9 @@ mod scenario {
     }
 
     pub fn start() {
+        if find_video_encoder(&std::env::args().skip(1).collect::<Vec<_>>()) {
+            return;
+        }
         unsafe { std::env::remove_var("ORBWEAVE_HEADLESS") };
         unsafe { std::env::set_var("GDK_DEBUG", "no-portals") };
         super::gtk_log::fail_on_criticals();

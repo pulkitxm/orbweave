@@ -29,7 +29,7 @@ const HIGHLIGHT_MS: u128 = 900;
 const KEYS_MS: u128 = 1200;
 const AUTO_CAPTION_MS: u128 = 1800;
 const FIRST_FRAME_POLL: Duration = Duration::from_millis(15);
-const FIRST_FRAME_WAIT: Duration = Duration::from_secs(10);
+const START_LIMIT: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Demo {
@@ -259,6 +259,10 @@ struct StartPlan {
 }
 
 fn start_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
+    if let Err(error) = util::resolve_tabs(ctx.browser, ctx.caller, &args, Permission::Sensitive) {
+        return responder.fail(error);
+    }
+    let until = Instant::now() + START_LIMIT;
     let wanted = match text(&args, "format").unwrap_or("mp4") {
         "gif" => VideoFormat::Gif,
         "webm" => VideoFormat::Webm,
@@ -269,7 +273,7 @@ fn start_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         wanted,
         Box::new(move |app, format| {
             crate::browser::with(app, move |browser, app| match format {
-                Ok(format) => start_tabs(browser, app, &caller, format, args, responder),
+                Ok(format) => start_tabs(browser, app, &caller, format, args, until, responder),
                 Err(error) => {
                     let error = CommandError::unsupported(format!("recording could not start: {error}"));
                     responder.fail(if wanted == VideoFormat::Webm { error.with_hint("record start --format mp4") } else { error });
@@ -279,7 +283,15 @@ fn start_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     );
 }
 
-fn start_tabs(browser: &mut Browser, app: &mut App, caller: &Caller, format: VideoFormat, args: Value, responder: Responder) {
+fn start_tabs(
+    browser: &mut Browser,
+    app: &mut App,
+    caller: &Caller,
+    format: VideoFormat,
+    args: Value,
+    until: Instant,
+    responder: Responder,
+) {
     let tabs = match util::resolve_tabs(browser, caller, &args, Permission::Sensitive) {
         Ok(tabs) => tabs,
         Err(error) => return responder.fail(error),
@@ -321,7 +333,7 @@ fn start_tabs(browser: &mut Browser, app: &mut App, caller: &Caller, format: Vid
             args: args.clone(),
         });
     }
-    start_next(browser, app, plans, extension, Vec::new(), responder);
+    start_next(browser, app, plans, extension, Vec::new(), until, responder);
 }
 
 pub const MAX_SIDE: u32 = 3840;
@@ -360,6 +372,7 @@ fn suffixed(path: &str, tab: &str) -> String {
 
 fn answer_when_rolling(
     browser: &mut Browser,
+    app: &mut App,
     started: Vec<(String, String)>,
     format: &'static str,
     responder: Responder,
@@ -371,9 +384,20 @@ fn answer_when_rolling(
     if waiting && Instant::now() < deadline {
         browser.timers.after(
             FIRST_FRAME_POLL,
-            Box::new(move |browser: &mut Browser, _app: &mut App| answer_when_rolling(browser, started, format, responder, deadline)),
+            Box::new(move |browser: &mut Browser, app: &mut App| answer_when_rolling(browser, app, started, format, responder, deadline)),
         );
         return;
+    }
+    let silent = started
+        .iter()
+        .filter_map(|(id, _)| recordings.get(id))
+        .find(|recording| recording.last_append.is_none() && !recording.stopping && (recording.inflight || recording.errors > 0));
+    if let Some(recording) = silent {
+        let error = format!("recording could not start: no frame of {} was written in time", recording.tab);
+        for (id, _) in started {
+            finish_when_idle(browser, app, id, Responder::discard(), 0);
+        }
+        return responder.fail(CommandError::new(ErrorCode::Timeout, error).with_hint("record start --format gif"));
     }
     let first = started.first().cloned().unwrap_or_default();
     responder.ok(
@@ -387,10 +411,11 @@ fn start_next(
     mut plans: Vec<StartPlan>,
     format: &'static str,
     mut started: Vec<(String, String)>,
+    until: Instant,
     responder: Responder,
 ) {
     if plans.is_empty() {
-        return answer_when_rolling(browser, started, format, responder, Instant::now() + FIRST_FRAME_WAIT);
+        return answer_when_rolling(browser, app, started, format, responder, until);
     }
     let plan = plans.remove(0);
     let webview = plan.webview;
@@ -413,7 +438,7 @@ fn start_next(
             match begin(browser, app, plan, &page) {
                 Ok(entry) => {
                     started.push(entry);
-                    start_next(browser, app, plans, format, started, responder);
+                    start_next(browser, app, plans, format, started, until, responder);
                 }
                 Err(error) => {
                     for (id, _) in started {

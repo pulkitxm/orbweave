@@ -207,6 +207,10 @@ impl Env {
     }
 
     pub fn launch_seeded(state: Option<&orbweave_core::State>, args: &[&str]) -> Env {
+        Env::launch_where(state, args, &[])
+    }
+
+    pub fn launch_where(state: Option<&orbweave_core::State>, args: &[&str], variables: &[(&str, &Path)]) -> Env {
         let seat = Seat::take();
         let data = TempDir::new("env");
         let downloads = TempDir::new("env-downloads");
@@ -219,7 +223,9 @@ impl Env {
         {
             panic!("cannot seed state: {error}");
         }
-        let child = start(command(data.path()).env("ORBWEAVE_DOWNLOADS_DIR", downloads.path()).args(args), data.path());
+        let mut process = command(data.path());
+        process.env("ORBWEAVE_DOWNLOADS_DIR", downloads.path()).envs(variables.iter().copied()).args(args);
+        let child = start(&mut process, data.path());
         Env { child: Some(child), data, downloads, _seat: seat }
     }
 
@@ -347,6 +353,20 @@ impl Env {
         let _ = child.kill();
         let _ = child.wait();
         replies
+    }
+
+    pub fn quit(&mut self) -> Duration {
+        let mut child = self.child.take().expect("a running browser");
+        let asked = Instant::now();
+        crate::support::kill(child.id());
+        while child.try_wait().expect("the browser's status").is_none() {
+            if asked.elapsed() > Duration::from_secs(30) {
+                let _ = child.kill();
+                panic!("the browser did not close");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        asked.elapsed()
     }
 
     pub fn stop(&mut self) {

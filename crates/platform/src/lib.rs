@@ -89,6 +89,15 @@ use macos as backend;
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 use unsupported as backend;
 
+#[cfg(target_os = "linux")]
+pub fn find_video_encoder(args: &[String]) -> bool {
+    linux::find_encoder_when_asked(args)
+}
+#[cfg(not(target_os = "linux"))]
+pub fn find_video_encoder(_args: &[String]) -> bool {
+    false
+}
+
 pub use backend::{App, Proxy, run, set_chrome_resolver};
 pub use certificates::CertificateFault;
 pub use chrome_url::{CHROME_HOST, CHROME_SCHEME, chrome_url};
