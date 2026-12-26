@@ -418,6 +418,23 @@ test("actionability reports disabled, hidden and covered targets", async () => {
   truthy(forced.ref, "force skips checks");
 });
 
+test("a stop while an element settles ends the action", async () => {
+  load(`<html><body><button id="go">Go</button></body></html>`);
+  const clicks = [];
+  document.getElementById("go").addEventListener("click", () => clicks.push("click"));
+  const frame = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (finish) => {
+    __orbweave.halt();
+    finish();
+  };
+  try {
+    await rejects(run("click", { selector: "#go" }), "paused_by_user");
+  } finally {
+    globalThis.requestAnimationFrame = frame;
+  }
+  equal(clicks, []);
+});
+
 test("fill uses native setters and fires input and change", async () => {
   load(`<html><body><input id="name"><textarea id="bio"></textarea><input id="age" type="number" readonly><select id="s"><option>a</option></select></body></html>`);
   const name = document.getElementById("name");

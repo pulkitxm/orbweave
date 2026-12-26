@@ -95,21 +95,15 @@
   const clock = {
     now: () => (host.performance && typeof performance.now === "function" ? performance.now() : Date.now()),
     halts: 0,
-    sleep: (ms) => {
+    unlessHalted: (start) => {
       const started = clock.halts;
       return new Promise((resolve, reject) =>
-        setTimeout(() => (clock.halts === started ? resolve() : reject(fail("paused_by_user", "the user stopped this action"))), ms),
+        start(() => (clock.halts === started ? resolve() : reject(fail("paused_by_user", "the user stopped this action")))),
       );
     },
+    sleep: (ms) => clock.unlessHalted((finish) => setTimeout(finish, ms)),
     frame: () =>
-      new Promise((resolve) => {
-        let done = false;
-        const finish = () => {
-          if (!done) {
-            done = true;
-            resolve();
-          }
-        };
+      clock.unlessHalted((finish) => {
         if (typeof host.requestAnimationFrame === "function") host.requestAnimationFrame(finish);
         setTimeout(finish, 50);
       }),
@@ -2387,7 +2381,7 @@
           const normalized = errors.normalize(error, "internal");
           if (normalized.code === "invalid_args") throw normalized;
           if (normalized.code === "not_found" && source.ref != null) throw normalized;
-          if (normalized.code === "ambiguous") throw normalized;
+          if (normalized.code === "ambiguous" || normalized.code === "paused_by_user") throw normalized;
           last = normalized;
         }
         if (clock.now() - started >= (last.final ? Math.min(timeout, FINAL_PATIENCE) : timeout)) throw fail(last.code, last.message);

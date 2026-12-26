@@ -7,6 +7,7 @@ use std::sync::Barrier;
 use std::time::{Duration, Instant};
 
 use journeys::{Agent, Shell, Sites, person};
+use orbweave_net::http::{Exchange, Request, Response, Router, Server, ServerConfig};
 use page::{App, EMAIL, PASSWORD, TOTP_SECRET, default_settings};
 use serde_json::{Value, json};
 
@@ -82,6 +83,26 @@ fn shop_order_through_mcp() {
     agent.says("form_fill", json!({ "values": { "Postcode": "560001" }, "submit": true }));
     has(&agent.says("wait_for", json!({ "text": "Order 1 placed" })), "fired text");
     check_order(&sites);
+}
+
+#[test]
+fn a_click_that_asks_the_server_first_shows_the_page_it_leads_to() {
+    let page = |html: &'static str| {
+        move |_: Request, ex: &mut Exchange<'_>| {
+            ex.respond(Response::new(200).header("Content-Type", "text/html").body(html.as_bytes().to_vec()))
+        }
+    };
+    let first = "<h1>First</h1><button onclick=\"fetch('/check').then(() => { location.href = '/next'; })\">Go on</button>";
+    let check = |_: Request, ex: &mut Exchange<'_>| {
+        std::thread::sleep(Duration::from_millis(400));
+        ex.respond(Response::new(200).body(b"fine".to_vec()))
+    };
+    let router = Router::new().get("/", page(first)).get("/check", check).get("/next", page("<h1>Second</h1>"));
+    let site = Server::bind("127.0.0.1:0", ServerConfig::default(), router).expect("site");
+    let app = App::launch();
+    let mut agent = Agent::join(&app, "reader", &[]);
+    agent.open(&format!("http://{}/", site.local_addr()));
+    has(&agent.act("click", "Go on"), "h1 \"Second\"");
 }
 
 #[test]

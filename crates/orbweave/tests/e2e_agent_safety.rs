@@ -709,17 +709,21 @@ fn a_macro_written_by_an_agent_runs_no_script_in_a_persons_tab() {
 #[test]
 fn a_form_is_left_alone_once_the_person_steps_in() {
     let form = |_req: Request, ex: &mut Exchange<'_>| {
-        let page = "<title>untouched</title><form><label>First <input name=first onkeydown=\"document.title = 'typing'\" oninput=\"document.title = 'waiting'\"></label>\
-            <label>Second <input name=second disabled></label>\
-            <label>Third <input name=third oninput=\"document.title = 'went on'\"></label></form>";
-        ex.respond(Response::new(200).header("Content-Type", "text/html").body(page.as_bytes().to_vec()))
+        let held: String = ('a'..='z').map(|name| format!("<label>Held {name} <input name=held_{name} disabled></label>")).collect();
+        let page = format!(
+            "<title>untouched</title><form><label>First <input name=first onkeydown=\"document.title = 'typing'\" oninput=\"document.title = 'waiting'\"></label>\
+            {held}<label>Last <input name=last oninput=\"document.title = 'went on'\"></label></form>"
+        );
+        ex.respond(Response::new(200).header("Content-Type", "text/html").body(page.into_bytes()))
     };
     let site = Server::bind("127.0.0.1:0", ServerConfig::default(), Router::new().get("/", form)).expect("site");
     let browser = Instance::launch();
     let tab = tab_of(&browser.agent_json("alpha", &["tab", "open", &format!("http://{}/", site.local_addr())]));
+    let labels = ["First".to_owned()].into_iter().chain(('a'..='z').map(|name| format!("Held {name}"))).chain(["Last".to_owned()]);
+    let values = Value::Object(labels.map(|label| (label, json!("x"))).collect()).to_string();
+    let fill = ["form", "fill", "--values", &values, "--tab", &tab, "--timeout", "60000"];
     std::thread::scope(|scope| {
-        let values = r#"{"First":"a","Second":"b","Third":"c"}"#;
-        let running = scope.spawn(|| browser.agent("alpha", &["form", "fill", "--values", values, "--tab", &tab, "--timeout", "60000"]));
+        let running = scope.spawn(|| browser.agent("alpha", &fill));
         browser.eventually("the first field", || (title(&browser, &tab) == "waiting").then_some(()));
         browser.human_json(&["agents", "take", "over", &tab]);
         let ended = running.join().expect("the form");
