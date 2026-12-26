@@ -69,6 +69,7 @@ unsafe extern "system" {
     fn ReadFile(file: Handle, buffer: *mut c_void, len: u32, read: *mut u32, overlapped: *mut Overlapped) -> Bool;
     fn WriteFile(file: Handle, buffer: *const c_void, len: u32, written: *mut u32, overlapped: *mut Overlapped) -> Bool;
     fn GetOverlappedResult(file: Handle, overlapped: *const Overlapped, transferred: *mut u32, wait: Bool) -> Bool;
+    fn FlushFileBuffers(file: Handle) -> Bool;
     fn CreateEventW(security: *const c_void, manual_reset: Bool, initial_state: Bool, name: *const u16) -> Handle;
     fn GetNamedPipeClientProcessId(pipe: Handle, pid: *mut u32) -> Bool;
     fn GetNamedPipeServerProcessId(pipe: Handle, pid: *mut u32) -> Bool;
@@ -263,6 +264,9 @@ impl IpcStream {
     }
 
     pub fn shutdown_write(&self) -> io::Result<()> {
+        if unsafe { FlushFileBuffers(self.pipe.raw()) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
         self.pipe.send(&[]).map(|_| ())
     }
 

@@ -262,8 +262,11 @@ impl Session {
     fn call_as(&self, hello: &Value, id: &str, args: Value) -> Result<Value, Value> {
         let endpoint = self.endpoint().expect("the browser is running");
         let mut connection = Connection::open(&endpoint, hello).expect("connect to the browser");
-        let reply =
-            connection.request(RUN, json!({ "id": id, "args": args })).unwrap_or_else(|error| panic!("{id} failed to send: {error}"));
+        let reply = connection.request(RUN, json!({ "id": id, "args": args })).unwrap_or_else(|error| {
+            std::thread::sleep(Duration::from_secs(1));
+            let state = if orbweave_sys::process::alive(endpoint.pid) { "still runs" } else { "is gone" };
+            panic!("{id} failed to send: {error}; the browser {state}")
+        });
         match (reply.get("ok"), reply.get("error")) {
             (Some(ok), _) => Ok(ok.clone()),
             (None, Some(error)) => Err(error.clone()),

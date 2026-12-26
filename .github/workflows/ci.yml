@@ -84,7 +84,7 @@ jobs:
           echo "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
       - name: test
         if: runner.os != 'Linux'
-        timeout-minutes: 30
+        timeout-minutes: 45
         run: cargo test --workspace --no-fail-fast
       - name: test under xvfb
         if: runner.os == 'Linux'
@@ -99,7 +99,7 @@ jobs:
       - name: linux packages
         run: |
           sudo apt-get $APT_OPTIONS update
-          sudo apt-get $APT_OPTIONS install -y libglib2.0-dev pkg-config libgtk-4-dev libwebkitgtk-6.0-dev dbus-x11 bubblewrap xdg-dbus-proxy libgl1-mesa-dri weston libpoppler-glib8t64
+          sudo apt-get $APT_OPTIONS install -y libglib2.0-dev pkg-config libgtk-4-dev libwebkitgtk-6.0-dev dbus-x11 at-spi2-core bubblewrap xdg-dbus-proxy libgl1-mesa-dri weston libpoppler-glib8t64
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - uses: Swatinem/rust-cache@v2
       - name: platform and app tests under wayland
