@@ -88,7 +88,6 @@ impl StandIn {
         StandIn { shared, _lock: lock }
     }
 
-    #[cfg(windows)]
     pub fn find(&self, id: &str, matches: impl Fn(&Value) -> bool) -> Value {
         eventually(id, || {
             self.shared.calls.lock().unwrap().iter().find(|(name, args)| name == id && matches(args)).map(|(_, args)| args.clone())

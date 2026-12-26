@@ -34,6 +34,16 @@ pub enum Change {
     Full,
 }
 
+impl Change {
+    pub fn cells(&self, cols: u16, rows: u16) -> usize {
+        match self {
+            Change::Same => 0,
+            Change::Areas(areas) => areas.iter().map(Area::cells).sum(),
+            Change::Full => usize::from(cols) * usize::from(rows),
+        }
+    }
+}
+
 impl Area {
     pub fn cells(&self) -> usize {
         usize::from(self.cols) * usize::from(self.rows)

@@ -18,6 +18,12 @@ pub struct Surface {
     pub measured: bool,
 }
 
+#[derive(Debug, PartialEq)]
+pub struct Drawing {
+    pub out: String,
+    pub cells: usize,
+}
+
 pub struct Canvas {
     mode: Mode,
     digest: Option<[u8; 32]>,
@@ -67,7 +73,7 @@ impl Canvas {
         Canvas { mode, digest: None, shown: None, layers: Vec::new(), next_layer: BASE_LAYER + 1 }
     }
 
-    pub fn draw(&mut self, png: &str, surface: &Surface) -> Result<Option<String>, String> {
+    pub fn draw(&mut self, png: &str, surface: &Surface) -> Result<Option<Drawing>, String> {
         let digest = orbweave_sys::sha256(png.as_bytes());
         if self.digest == Some(digest) {
             return Ok(None);
@@ -90,19 +96,22 @@ impl Canvas {
             _ => None,
         };
         self.shown = frame;
+        let cells = change.cells(surface.cols, surface.rows);
         let parts = parts.filter(|parts| parts.iter().map(|(_, part)| part.len()).sum::<usize>() < png.len());
         let whole = Area { col: 0, row: 0, cols: surface.cols, rows: surface.rows, x: 0, y: 0, width: 0, height: 0 };
-        Ok(Some(match (self.mode, parts) {
+        let out = match (self.mode, parts) {
             (Mode::Kitty, Some(parts)) if self.layers.len() + parts.len() <= MAX_LAYERS => self.kitty_layers(&parts),
             (Mode::Kitty, _) => self.kitty_base(png, &whole),
             (_, Some(parts)) => parts.iter().map(|(area, part)| iterm_image(part, area)).collect(),
             (_, None) => iterm_image(png, &whole),
-        }))
+        };
+        Ok(Some(Drawing { out, cells }))
     }
 
-    fn draw_sixel(&mut self, frame: Frame, surface: &Surface) -> Option<String> {
+    fn draw_sixel(&mut self, frame: Frame, surface: &Surface) -> Option<Drawing> {
         let whole = frame.whole(surface.cols, surface.rows);
         let change = self.shown.as_ref().map_or(Change::Full, |shown| shown.change(&frame, surface.cols, surface.rows));
+        let cells = change.cells(surface.cols, surface.rows);
         let out = match change {
             Change::Same => None,
             _ if !surface.measured => Some(cursor(&whole) + &sixel::encode(&frame, &whole)),
@@ -110,7 +119,7 @@ impl Canvas {
             Change::Full => Some(sixel_images(&frame, &[whole])),
         };
         self.shown = Some(frame);
-        out
+        out.map(|out| Drawing { out, cells })
     }
 
     fn kitty_base(&mut self, png: &str, whole: &Area) -> String {
@@ -211,7 +220,7 @@ mod tests {
                 let mut canvas = Canvas::new(mode);
                 canvas.draw(before, &SURFACE).unwrap().expect("a first frame");
                 let started = Instant::now();
-                let bytes = canvas.draw(after, &SURFACE).unwrap().map_or(0, |out| out.len());
+                let bytes = canvas.draw(after, &SURFACE).unwrap().map_or(0, |drawing| drawing.out.len());
                 best = (bytes, best.1.min(started.elapsed()));
             }
             best
@@ -246,18 +255,19 @@ mod tests {
             let base = page(20, 250);
             let shots = [shot(&base), shot(&with_caret(&base))];
             let mut canvas = Canvas::new(Mode::Kitty);
-            assert!(canvas.draw(&shots[0], &SURFACE).unwrap().unwrap().contains("i=1,p=1,z=1,"));
+            assert!(canvas.draw(&shots[0], &SURFACE).unwrap().unwrap().out.contains("i=1,p=1,z=1,"));
             assert!(
                 canvas
                     .draw(&shots[1], &SURFACE)
                     .unwrap()
                     .unwrap()
+                    .out
                     .starts_with("\x1b[21;42H\x1b_Ga=T,f=100,i=2,p=1,z=2,q=2,C=1,c=1,r=1,m=0;")
             );
-            let third = canvas.draw(&shots[0], &SURFACE).unwrap().unwrap();
+            let third = canvas.draw(&shots[0], &SURFACE).unwrap().unwrap().out;
             assert!(third.contains("i=3,p=1,z=3,") && third.ends_with("\x1b_Ga=d,d=I,i=2,q=2\x1b\\"));
             assert_eq!(canvas.layers.len(), 1);
-            let repaint = canvas.draw(&shot(&page(230, 20)), &SURFACE).unwrap().unwrap();
+            let repaint = canvas.draw(&shot(&page(230, 20)), &SURFACE).unwrap().unwrap().out;
             assert!(repaint.contains("i=1,p=1,z=1,") && repaint.ends_with("\x1b_Ga=d,d=I,i=3,q=2\x1b\\"));
             assert!(canvas.layers.is_empty());
         }
@@ -267,14 +277,14 @@ mod tests {
             let base = page(20, 250);
             let caret = shot(&with_caret(&base));
             let mut canvas = Canvas::new(Mode::Sixel);
-            let first = canvas.draw(&shot(&base), &SURFACE).unwrap().unwrap();
+            let first = canvas.draw(&shot(&base), &SURFACE).unwrap().unwrap().out;
             assert!(first.starts_with("\x1b[H\x1bP0;1;0q\"1;1;1000;800#"));
             assert!(first.contains("\x1b[1;126H\x1bP0;1;0q\"1;1;280;800#"));
-            assert!(canvas.draw(&caret, &SURFACE).unwrap().unwrap().starts_with("\x1b[21;42H\x1bP0;1;0q\"1;1;8;16#"));
+            assert!(canvas.draw(&caret, &SURFACE).unwrap().unwrap().out.starts_with("\x1b[21;42H\x1bP0;1;0q\"1;1;8;16#"));
             let unmeasured = Surface { measured: false, ..SURFACE };
             let mut canvas = Canvas::new(Mode::Sixel);
             for png in [&shot(&base), &caret] {
-                let out = canvas.draw(png, &unmeasured).unwrap().unwrap();
+                let out = canvas.draw(png, &unmeasured).unwrap().unwrap().out;
                 assert!(out.starts_with("\x1b[H\x1bP0;1;0q\"1;1;1280;800#"));
                 assert_eq!(out.matches("\x1bP").count(), 1);
             }

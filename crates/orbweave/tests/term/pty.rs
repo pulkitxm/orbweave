@@ -23,7 +23,7 @@ const SIGHUP: i32 = 1;
 const SIGKILL: i32 = 9;
 const SIGABRT: i32 = 6;
 const SIGTERM: i32 = 15;
-const LEAVE: &str = "\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l";
+const LEAVE: &str = "\x1b[?7h\x1b[?2004l\x1b[?1004l\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l";
 const NO_IMAGES: &[u8] = b"\x1b[?62;22c";
 const SIXEL: &[u8] = b"\x1b[?62;4;22c";
 const MARKERS: [&str; 6] = ["TMUX", "STY", "KITTY_WINDOW_ID", "TERM_PROGRAM", "LC_TERMINAL", "WT_SESSION"];
@@ -60,7 +60,7 @@ fn set_size(line: &File, cols: u16, rows: u16) {
 }
 
 fn occurrences(bytes: &[u8], text: &str) -> usize {
-    bytes.windows(text.len()).filter(|window| *window == text.as_bytes()).count()
+    String::from_utf8_lossy(bytes).matches(text).count()
 }
 
 fn open() -> (File, File) {
@@ -103,24 +103,23 @@ impl Terminal {
         let (mut screen, mut replies) = (keys.try_clone().unwrap(), keys.try_clone().unwrap());
         std::thread::spawn(move || {
             let mut buffer = [0u8; 4096];
-            let mut answered = 0;
-            let mut asked = 0;
+            let mut unread = Vec::new();
             loop {
                 while !open.load(Ordering::SeqCst) {
                     std::thread::sleep(Duration::from_millis(5));
                 }
                 let Ok(count @ 1..) = screen.read(&mut buffer) else { return };
-                let mut seen = sink.lock().unwrap();
-                seen.extend_from_slice(&buffer[..count]);
+                sink.lock().unwrap().extend_from_slice(&buffer[..count]);
                 let Some(attributes) = attributes else { continue };
-                let (ready, attribute_queries) = (occurrences(&seen, "\x1b[5n"), occurrences(&seen, "\x1b[c"));
-                for _ in answered..ready {
-                    let _ = replies.write_all(b"\x1b[0n");
+                unread.extend_from_slice(&buffer[..count]);
+                for (query, reply) in [("\x1b[5n", b"\x1b[0n".as_slice()), ("\x1b[c", attributes)] {
+                    for _ in 0..occurrences(&unread, query) {
+                        let _ = replies.write_all(reply);
+                    }
                 }
-                for _ in asked..attribute_queries {
-                    let _ = replies.write_all(attributes);
-                }
-                (answered, asked) = (ready, attribute_queries);
+                let start = unread.iter().rposition(|&byte| byte == 0x1b).unwrap_or(unread.len());
+                let whole = [b"\x1b[5n".as_slice(), b"\x1b[c"].iter().any(|query| unread[start..].starts_with(query));
+                unread.drain(..if whole { unread.len() } else { start });
             }
         });
         Terminal { child, keys, line, before, seen, reading }
@@ -140,6 +139,10 @@ impl Terminal {
 
     fn wait_after(&self, start: usize, text: &str) {
         eventually(text, || (occurrences(&self.seen.lock().unwrap()[start..], text) > 0).then_some(()));
+    }
+
+    fn shown(&self) -> usize {
+        self.seen.lock().unwrap().len()
     }
 
     fn read(&self, on: bool) {
@@ -222,6 +225,46 @@ fn noise(seed: usize) -> impl Fn(usize, usize) -> [u8; 3] {
     }
 }
 
+fn assert_whole_sequences(output: &[u8]) {
+    let mut at = 0;
+    while at < output.len() {
+        if output[at] == 0x1b && matches!(output.get(at + 1), Some(b'_' | b'P')) {
+            let end = output[at + 2..].iter().position(|&byte| byte == 0x1b).map(|end| at + 2 + end);
+            let Some(end) = end else { return };
+            assert!(end + 1 >= output.len() || output[end + 1] == b'\\', "an image was cut at byte {end}");
+            at = end;
+        }
+        at += 1;
+    }
+}
+
+#[test]
+fn a_resize_in_the_middle_of_a_frame_repaints_at_the_new_size() {
+    for mode in ["kitty", "sixel"] {
+        let data = TempDir::new("pty-resize");
+        let browser = StandIn::start(data.path());
+        browser.show(|page| page.image = image(COLS, ROWS, noise(1)));
+        let mut terminal = Terminal::start(data.path(), &["--mode", mode], &[], Some(SIXEL));
+        terminal.wait_for("Term fixture");
+        terminal.read(false);
+        let captures = browser.count("screenshot");
+        browser.show(|page| page.image = image(COLS, ROWS, noise(2)));
+        terminal.press("x");
+        eventually("another capture", || (browser.count("screenshot") > captures).then_some(()));
+        set_size(&terminal.line, COLS / 2, ROWS);
+        browser.show(|page| page.image = image(COLS / 2, ROWS, noise(3)));
+        terminal.read(true);
+        browser.find("viewport.set", |args| args["width"] == COLS * CELL.0 / 2);
+        let whole = if mode == "kitty" { format!("c={},r={}", COLS / 2, ROWS - 1) } else { format!("\"1;1;{};", COLS * CELL.0 / 2) };
+        terminal.wait_for(&whole);
+        terminal.quit();
+        let output = terminal.seen.lock().unwrap().clone();
+        assert_whole_sequences(&output);
+        let output = String::from_utf8_lossy(&output).into_owned();
+        assert!(output.rfind("\x1b[2J") < output.find(&whole), "the old frame is cleared before the new one");
+    }
+}
+
 #[test]
 fn a_terminal_without_images_gets_text() {
     for attributes in [None, Some(NO_IMAGES)] {
@@ -256,6 +299,78 @@ fn multiplexers_hide_the_outer_terminal() {
         terminal.wait_for("\x1bP0;1;0q");
         terminal.quit();
     }
+}
+
+#[test]
+fn wide_text_never_overflows_a_row() {
+    let data = TempDir::new("pty-width");
+    let browser = StandIn::start(data.path());
+    browser.show(|page| {
+        page.title = "漢".repeat(80);
+        page.markdown = format!("{}\ncafe\u{301} 😀 end", "字".repeat(45));
+    });
+    let mut terminal = Terminal::start(data.path(), &["--mode", "text"], &[], Some(NO_IMAGES));
+    terminal.wait_for(&format!("\x1b[7m {} \x1b[0m", "漢".repeat(29)));
+    let output = terminal.text();
+    assert!(output.contains(&"字".repeat(30)) && !output.contains(&"字".repeat(31)), "{output:?}");
+    assert!(output.contains(&"字".repeat(15)) && output.contains("cafe\u{301} 😀 end"));
+    terminal.quit();
+}
+
+#[test]
+fn a_paste_reaches_the_page_whole_and_the_address_line_without_line_breaks() {
+    let data = TempDir::new("pty-paste");
+    let browser = StandIn::start(data.path());
+    let mut terminal = Terminal::start(data.path(), &["--mode", "kitty"], &[], Some(NO_IMAGES));
+    terminal.wait_for("\x1b[?2004h");
+    let long = "line é\r".repeat(2000);
+    terminal.press(format!("\x1b[200~{long}\x11\x1b[201~"));
+    let pasted = browser.find("paste", |_| true);
+    assert_eq!(pasted["text"], format!("{}\x11", long.replace('\r', "\n")));
+    terminal.press("\x0c\x1b[200~https://example.com/\rnext\n\x1b[201~\r");
+    browser.find("navigate", |args| args["url"] == "https://example.com/next");
+    assert_eq!((browser.count("keyboard.type"), browser.count("press")), (0, 0));
+    terminal.quit();
+}
+
+#[test]
+fn focus_reports_and_replies_are_never_typed() {
+    let data = TempDir::new("pty-focus");
+    let browser = StandIn::start(data.path());
+    let mut terminal = Terminal::start(data.path(), &["--mode", "kitty"], &[], Some(NO_IMAGES));
+    terminal.wait_for("\x1b[?1004h");
+    let captures = browser.count("screenshot");
+    terminal.press("\x1b[O\x1b[I\x1b_Gi=1;OK\x1b\\\x1b[?62;4cz");
+    assert_eq!(browser.find("keyboard.type", |_| true)["text"], "z");
+    eventually("a capture after the focus came back", || (browser.count("screenshot") > captures).then_some(()));
+    assert_eq!((browser.count("keyboard.type"), browser.count("press")), (1, 0));
+    terminal.quit();
+}
+
+#[test]
+fn keys_reach_the_page_while_the_terminal_reads_nothing_and_stale_frames_are_dropped() {
+    let data = TempDir::new("pty-stalled");
+    let browser = StandIn::start(data.path());
+    let mut terminal = Terminal::start(data.path(), &["--mode", "kitty"], &[], Some(NO_IMAGES));
+    terminal.wait_for("Term fixture");
+    terminal.read(false);
+    let captures = browser.count("screenshot");
+    for turn in 0..20 {
+        browser.show(|page| page.image = image(COLS, ROWS, noise(turn)));
+        terminal.press("k");
+        eventually("the key", || {
+            let calls = browser.count("keyboard.type");
+            (calls > turn).then_some(())
+        });
+    }
+    assert!(browser.count("screenshot") - captures <= 2, "no frame is captured for a terminal that is behind");
+    let start = terminal.shown();
+    terminal.read(true);
+    let last = image(COLS, ROWS, noise(19));
+    terminal.wait_after(start, &last[last.len() - 100..]);
+    let whole = format!("c={COLS},r={}", ROWS - 1);
+    assert!(terminal.text()[start..].matches(&whole).count() <= 3);
+    terminal.quit();
 }
 
 #[test]
