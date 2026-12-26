@@ -5,6 +5,7 @@ const COLOR_CHUNKS: &[&[u8; 4]] = &[b"cHRM", b"cICP", b"gAMA", b"iCCP", b"sRGB"]
 const ZLIB_HEADER: [u8; 2] = [0x78, 0x9c];
 const TRUECOLOR: u8 = 2;
 const ADLER_MODULUS: u32 = 65_521;
+const ADLER_BLOCK: usize = 5552;
 const MAX_PIXELS: usize = 64_000_000;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -178,13 +179,11 @@ impl Frame {
             return None;
         }
         let (samples, channels, sample) = decode_samples(bytes, &data, (width, height), (channels, sample))?;
-        let pixel = channels * sample;
-        let mut rgb = Vec::with_capacity(width * height * 3);
-        for value in samples.chunks_exact(pixel) {
-            let color = if channels < 3 { [value[0]; 3] } else { [value[0], value[sample], value[2 * sample]] };
-            let alpha = if channels.is_multiple_of(2) { u32::from(value[pixel - sample]) } else { 255 };
-            rgb.extend(color.map(|c| ((u32::from(c) * alpha + 255 * (255 - alpha) + 127) / 255) as u8));
-        }
+        let rgb = match (channels, sample) {
+            (3, 1) => samples,
+            (4, 1) => flattened(&samples),
+            _ => flattened(&eight_bit_rgba(&samples, channels, sample)),
+        };
         Some(Frame { width, height, rgb, color_chunks })
     }
 
@@ -284,6 +283,25 @@ impl Frame {
     }
 }
 
+fn flattened(rgba: &[u8]) -> Vec<u8> {
+    let pixels = rgba.as_chunks::<4>().0;
+    let mut rgb = vec![0; pixels.len() * 3];
+    for (&[r, g, b, alpha], out) in pixels.iter().zip(rgb.as_chunks_mut::<3>().0) {
+        let over_white = |c: u8| ((u32::from(c) * u32::from(alpha) + 255 * (255 - u32::from(alpha)) + 127) / 255) as u8;
+        *out = if alpha == 255 { [r, g, b] } else { [r, g, b].map(over_white) };
+    }
+    rgb
+}
+
+fn eight_bit_rgba(samples: &[u8], channels: usize, sample: usize) -> Vec<u8> {
+    let pixel = channels * sample;
+    let rgba = samples.chunks_exact(pixel).flat_map(|value| {
+        let [r, g, b] = if channels < 3 { [value[0]; 3] } else { [value[0], value[sample], value[2 * sample]] };
+        [r, g, b, if channels.is_multiple_of(2) { value[pixel - sample] } else { 255 }]
+    });
+    rgba.collect()
+}
+
 fn fingerprint(line: &[u8]) -> u64 {
     let (words, rest) = line.as_chunks::<8>();
     let tail = rest.iter().fold(0, |tail, &byte| tail << 8 | u64::from(byte));
@@ -320,32 +338,47 @@ fn decode_samples(_png: &[u8], data: &[u8], size: (usize, usize), format: (usize
     if raw.len() != (stride + 1) * height {
         return None;
     }
-    unfilter(&mut raw, stride, pixel)?;
-    let samples = raw.chunks_exact(stride + 1).flat_map(|line| &line[1..]).copied().collect();
+    let mut samples = vec![0; stride * height];
+    let mut above = vec![0; stride];
+    for (line, out) in raw.chunks_exact_mut(stride + 1).zip(samples.chunks_exact_mut(stride)) {
+        let (filter, line) = line.split_first_mut()?;
+        match pixel {
+            3 => unfilter::<3>(*filter, line, &above),
+            4 => unfilter::<4>(*filter, line, &above),
+            6 => unfilter::<6>(*filter, line, &above),
+            8 => unfilter::<8>(*filter, line, &above),
+            1 => unfilter::<1>(*filter, line, &above),
+            2 => unfilter::<2>(*filter, line, &above),
+            _ => None,
+        }?;
+        above.copy_from_slice(line);
+        out.copy_from_slice(line);
+    }
     Some((samples, channels, sample))
 }
 
 #[cfg(unix)]
-fn unfilter(raw: &mut [u8], stride: usize, pixel: usize) -> Option<()> {
-    let mut above = vec![0u8; stride];
-    for line in raw.chunks_exact_mut(stride + 1) {
-        let (filter, line) = line.split_first_mut()?;
-        for at in 0..stride {
-            let up = above[at];
-            let (left, corner) = if at >= pixel { (line[at - pixel], above[at - pixel]) } else { (0, 0) };
-            let guess = match *filter {
-                0 => break,
-                1 => left,
-                2 => up,
-                3 => ((u16::from(left) + u16::from(up)) / 2) as u8,
-                4 => paeth(left, up, corner),
-                _ => return None,
-            };
-            line[at] = line[at].wrapping_add(guess);
-        }
-        above.copy_from_slice(line);
+fn unfilter<const PIXEL: usize>(filter: u8, line: &mut [u8], above: &[u8]) -> Option<()> {
+    match filter {
+        0 => {}
+        1 => predicted::<PIXEL>(line, above, |left, _, _| left),
+        2 => line.iter_mut().zip(above).for_each(|(value, up)| *value = value.wrapping_add(*up)),
+        3 => predicted::<PIXEL>(line, above, |left, up, _| ((u16::from(left) + u16::from(up)) / 2) as u8),
+        4 => predicted::<PIXEL>(line, above, paeth),
+        _ => return None,
     }
     Some(())
+}
+
+#[cfg(unix)]
+fn predicted<const PIXEL: usize>(line: &mut [u8], above: &[u8], guess: impl Fn(u8, u8, u8) -> u8) {
+    let (mut left, mut corner) = ([0; PIXEL], [0; PIXEL]);
+    for (value, up) in line.as_chunks_mut::<PIXEL>().0.iter_mut().zip(above.as_chunks::<PIXEL>().0) {
+        for at in 0..PIXEL {
+            value[at] = value[at].wrapping_add(guess(left[at], up[at], corner[at]));
+        }
+        (left, corner) = (*value, *up);
+    }
 }
 
 #[cfg(unix)]
@@ -409,10 +442,15 @@ fn crc32(bytes: &[u8]) -> u32 {
 }
 
 fn adler32(bytes: &[u8]) -> u32 {
-    let (low, high) = bytes.iter().fold((1u32, 0u32), |(low, high), byte| {
-        let low = (low + u32::from(*byte)) % ADLER_MODULUS;
-        (low, (high + low) % ADLER_MODULUS)
-    });
+    let (mut low, mut high) = (1u32, 0u32);
+    for block in bytes.chunks(ADLER_BLOCK) {
+        for byte in block {
+            low += u32::from(*byte);
+            high += low;
+        }
+        low %= ADLER_MODULUS;
+        high %= ADLER_MODULUS;
+    }
     high << 16 | low
 }
 
