@@ -32,8 +32,8 @@ use super::window::{self, client_size};
 use crate::history::History;
 use crate::script::chrome_receive;
 use crate::types::{
-    Content, Cookie, Event, HostId, Image, Key, Menu, Modifiers, Parent, Rect, Reply, StandardItem, Store, WebViewId, WebViewOptions,
-    WindowId, WindowOptions, World,
+    Content, Cookie, Corners, Event, HostId, Image, Key, Menu, Modifiers, Parent, Rect, Reply, StandardItem, Store, WebViewId,
+    WebViewOptions, WindowId, WindowOptions, World,
 };
 
 const EVAL_TIMEOUT: Duration = Duration::from_secs(30);
@@ -656,7 +656,9 @@ impl App {
         }
     }
 
-    pub fn set_corner_radius(&mut self, _id: WebViewId, _radius: f64) {}
+    pub fn set_window_buttons(&mut self, _id: WindowId, _offset: Option<f64>) {}
+
+    pub fn set_corner_radius(&mut self, _id: WebViewId, _radius: f64, _corners: Corners) {}
 
     pub fn set_visible(&mut self, id: WebViewId, visible: bool) {
         if let Some(entry) = self.webviews.get_mut(&id) {

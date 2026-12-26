@@ -11,7 +11,7 @@ use objc2::{MainThreadMarker, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSPasteboard, NSPasteboardTypeString, NSView, NSWindowStyleMask, NSWorkspace,
 };
-use objc2_foundation::{NSArray, NSComparisonResult, NSError, NSProcessInfo, NSRect, NSSize, NSURL, NSUUID};
+use objc2_foundation::{NSArray, NSComparisonResult, NSError, NSPoint, NSProcessInfo, NSRect, NSSize, NSURL, NSUUID};
 use objc2_web_kit::{WKContentWorld, WKMediaPlaybackState, WKWebsiteDataStore};
 
 use super::capture;
@@ -29,7 +29,7 @@ use super::webview::{self, Build, WebViewEntry, Worlds, load_address, set_occlus
 use super::window::{self, HostParts, WindowParts, content_size};
 use crate::script::{AGENT_WORLD, chrome_receive, eval_body};
 use crate::types::{
-    Content, Cookie, Event, HostId, Image, Key, Menu, Modifiers, Parent, Rect, Reply, Store, WebViewId, WebViewOptions, WindowId,
+    Content, Cookie, Corners, Event, HostId, Image, Key, Menu, Modifiers, Parent, Rect, Reply, Store, WebViewId, WebViewOptions, WindowId,
     WindowOptions, World,
 };
 use crate::uuid::uuid_string;
@@ -51,6 +51,9 @@ pub struct App {
     menu_target: Retained<MenuTarget>,
     audio_polling: bool,
 }
+
+const BOTTOM_CORNERS: usize = 0b1100;
+const ALL_CORNERS: usize = 0b1111;
 
 unsafe extern "C-unwind" fn last_in_order(a: NonNull<NSView>, b: NonNull<NSView>, top: *mut c_void) -> NSComparisonResult {
     if a.as_ptr().cast() == top {
@@ -345,11 +348,29 @@ impl App {
         }
     }
 
-    pub fn set_corner_radius(&mut self, id: WebViewId, radius: f64) {
+    pub fn set_window_buttons(&mut self, id: WindowId, offset: Option<f64>) {
+        let Some(parts) = self.windows.get(&id) else {
+            return;
+        };
+        let offset = if parts.window.styleMask().contains(NSWindowStyleMask::FullScreen) { Some(0.0) } else { offset };
+        for (button, x) in &parts.buttons {
+            button.setHidden(offset.is_none());
+            if let Some(offset) = offset {
+                button.setFrameOrigin(NSPoint::new(x + offset, button.frame().origin.y));
+            }
+        }
+    }
+
+    pub fn set_corner_radius(&mut self, id: WebViewId, radius: f64, corners: Corners) {
         if let Some(entry) = self.webviews.get(&id) {
             entry.view.setWantsLayer(true);
             let layer: *mut AnyObject = unsafe { msg_send![&*entry.view, layer] };
             if let Some(layer) = unsafe { layer.as_ref() } {
+                let mask = match corners {
+                    Corners::All => ALL_CORNERS,
+                    Corners::Bottom => BOTTOM_CORNERS,
+                };
+                let _: () = unsafe { msg_send![layer, setMaskedCorners: mask] };
                 let _: () = unsafe { msg_send![layer, setCornerRadius: radius] };
                 let _: () = unsafe { msg_send![layer, setMasksToBounds: Bool::new(radius > 0.0)] };
             }

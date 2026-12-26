@@ -391,7 +391,7 @@
     setHidden(el.shields, !site);
     setData(el.shields, 'state', shieldsUp(site) ? 'up' : 'down');
     setAttr(el.shields, 'aria-label', (shieldsUp(site) ? 'Shields up on ' : 'Shields down on ') + site);
-    const shown = url ? Format.hostOf(url) : '';
+    const shown = !url ? '' : url.startsWith('orbweave:') ? Format.displayTitle(tab) : Format.hostOf(url);
     if (!ui.urlEditing && el.urlInput.value !== shown) el.urlInput.value = shown;
     setAttr(el.urlInput, 'placeholder', 'Search or enter address');
     const progress = tab && tab.loading ? Math.max(0.08, tab.progress || 0) : 0;
@@ -1450,7 +1450,7 @@
     }
     const overlay = ui.palette.open || !!(ui.menu && ui.menu.overlay);
     setHidden(el.backdrop, !((info && info.mode === 'panel') || ui.palette.open || layout.mode === 'overlay'));
-    const message = Layout.message(layout, overlay, peek, slide, radius);
+    const message = Layout.message(layout, overlay, peek, slide, radius, quick ? 0 : Layout.buttons(layout, ui.viewport.width));
     if (!Layout.sameMessage(message, ui.sent)) {
       ui.sent = message;
       bridge.send(message);

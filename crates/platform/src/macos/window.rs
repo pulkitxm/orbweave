@@ -2,8 +2,8 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSBackingStoreType, NSScreen, NSWindow, NSWindowAnimationBehavior, NSWindowCollectionBehavior, NSWindowDelegate, NSWindowSharingType,
-    NSWindowStyleMask, NSWindowTabbingMode, NSWindowTitleVisibility,
+    NSBackingStoreType, NSButton, NSScreen, NSWindow, NSWindowAnimationBehavior, NSWindowButton, NSWindowCollectionBehavior,
+    NSWindowDelegate, NSWindowSharingType, NSWindowStyleMask, NSWindowTabbingMode, NSWindowTitleVisibility,
 };
 use objc2_foundation::{NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize};
 
@@ -102,6 +102,7 @@ fn screen_rect(mtm: MainThreadMarker, frame: Rect) -> NSRect {
 pub(crate) struct WindowParts {
     pub window: Retained<NSWindow>,
     pub content: Retained<FlippedView>,
+    pub buttons: Vec<(Retained<NSButton>, f64)>,
     pub _delegate: Retained<WindowDelegate>,
 }
 
@@ -152,7 +153,15 @@ pub(crate) fn build_window(mtm: MainThreadMarker, id: WindowId, options: &Window
         }
         window.makeKeyAndOrderFront(None);
     }
-    WindowParts { window, content, _delegate: delegate }
+    let buttons = [NSWindowButton::CloseButton, NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton]
+        .into_iter()
+        .filter_map(|kind| window.standardWindowButton(kind))
+        .map(|button| {
+            let x = button.frame().origin.x;
+            (button, x)
+        })
+        .collect();
+    WindowParts { window, content, buttons, _delegate: delegate }
 }
 
 pub(crate) struct HostParts {

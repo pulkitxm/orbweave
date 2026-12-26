@@ -15,6 +15,14 @@
     eq(L.compute({ ...size, lane: 44, appearance: { sidebar_hidden: true } }).content, { x: 8, y: 52, width: 984, height: 540 });
   });
 
+  test('window buttons follow the sidebar and hide with it', () => {
+    const at = (appearance, revealed) => L.buttons(L.compute({ width: 1000, height: 600, revealed, appearance: { sidebar_width: 240, ...appearance } }), 1000);
+    eq(at({}), 0);
+    eq(at({ sidebar_side: 'right' }), 760);
+    eq(at({ sidebar_hidden: true }), null);
+    eq(at({ sidebar_hidden: true }, true), 0);
+  });
+
   test('the default sidebar is 240 wide and clamps to 200 to 400', () => {
     eq(L.compute({ width: 1200, height: 800, appearance: {} }).sidebarWidth, 240);
     eq(L.compute({ width: 1200, height: 800, appearance: { sidebar_width: 9999 } }).sidebarWidth, 400);

@@ -95,7 +95,12 @@
     return out;
   }
 
-  function message(layout, overlay, peek, slide, radius) {
+  function buttons(layout, width) {
+    if (layout.mode === 'hidden') return null;
+    return layout.side === 'left' ? 0 : width - layout.sidebarWidth;
+  }
+
+  function message(layout, overlay, peek, slide, radius, windowButtons) {
     return {
       type: 'layout',
       content: Object.assign({}, layout.content),
@@ -104,6 +109,7 @@
       peek: peek ? Object.assign({}, peek) : null,
       slide: slide > 0 ? Math.round(slide) : 0,
       radius: radius || 0,
+      buttons: windowButtons === undefined ? 0 : windowButtons,
     };
   }
 
@@ -120,7 +126,7 @@
 
   function sameMessage(a, b) {
     if (!a || !b) return false;
-    return sameRect(a.content, b.content) && sameRect(a.peek || null, b.peek || null) && a.sidebar === b.sidebar && a.overlay === b.overlay && a.radius === b.radius;
+    return sameRect(a.content, b.content) && sameRect(a.peek || null, b.peek || null) && a.sidebar === b.sidebar && a.overlay === b.overlay && a.radius === b.radius && a.buttons === b.buttons;
   }
 
   function offsets(heights) {
@@ -151,6 +157,7 @@
     PIP_BAR,
     PANE_GAP,
     FRAME,
+    buttons,
     clamp,
     clampSidebarWidth,
     sidebarMode,

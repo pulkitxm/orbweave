@@ -109,7 +109,7 @@ textarea {
   flex: none;
 }
 
-#app[data-platform="macos"]:not([data-side="right"]) .sidebar-top .traffic,
+#app[data-platform="macos"] .sidebar-top .traffic,
 #app[data-platform="macos"] .quick-bar .traffic {
   display: block;
 }

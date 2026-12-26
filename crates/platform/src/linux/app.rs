@@ -32,8 +32,8 @@ use super::webview::{self, Build, WebViewEntry, load_address, world_name, world_
 use super::window::{self, HostMode, HostParts, WindowParts};
 use crate::script::{chrome_receive, eval_body};
 use crate::types::{
-    Cookie, Event, HostId, Image, Key, Menu, Modifiers, Parent, Rect, Reply, Store, WebViewId, WebViewOptions, WindowId, WindowOptions,
-    World,
+    Cookie, Corners, Event, HostId, Image, Key, Menu, Modifiers, Parent, Rect, Reply, Store, WebViewId, WebViewOptions, WindowId,
+    WindowOptions, World,
 };
 use crate::uuid::uuid_string;
 
@@ -310,7 +310,9 @@ impl App {
         }
     }
 
-    pub fn set_corner_radius(&mut self, _id: WebViewId, _radius: f64) {}
+    pub fn set_window_buttons(&mut self, _id: WindowId, _offset: Option<f64>) {}
+
+    pub fn set_corner_radius(&mut self, _id: WebViewId, _radius: f64, _corners: Corners) {}
 
     pub fn set_visible(&mut self, id: WebViewId, visible: bool) {
         if !visible {

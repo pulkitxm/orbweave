@@ -1,5 +1,5 @@
 use orbweave_core::{Node, Section, SplitLayout};
-use orbweave_platform::{App, Content, Parent, Rect, Store, WebViewId, WebViewOptions, WindowId, WindowOptions};
+use orbweave_platform::{App, Content, Corners, Parent, Rect, Store, WebViewId, WebViewOptions, WindowId, WindowOptions};
 use serde_json::{Map, Value, json};
 
 use super::Browser;
@@ -15,6 +15,7 @@ const QUICK_MIN_SIZE: (f64, f64) = (420.0, 320.0);
 const QUICK_SIZE: (f64, f64) = (760.0, 560.0);
 pub const PANE_GAP: f64 = 8.0;
 const FRAME: f64 = 8.0;
+const PEEK_RADIUS: f64 = 15.0;
 const MAX_RADIUS: f64 = 32.0;
 pub const SIDEBAR_WIDTH: f64 = 240.0;
 
@@ -315,7 +316,7 @@ pub fn present(browser: &mut Browser, app: &mut App, window: WindowId) {
             None => browser.wake_tab(app, tab, Parent::Window(window), rect),
         };
         if let Some(webview) = webview {
-            app.set_corner_radius(webview, entry.radius);
+            app.set_corner_radius(webview, entry.radius, Corners::All);
             app.set_visible(webview, App::LAYERS_CHROME || !(entry.overlay || over_page));
             app.raise(webview);
         }
@@ -340,7 +341,7 @@ pub fn present(browser: &mut Browser, app: &mut App, window: WindowId) {
             None => browser.wake_tab(app, tab, Parent::Window(window), frame),
         };
         if let Some(webview) = webview {
-            app.set_corner_radius(webview, 0.0);
+            app.set_corner_radius(webview, PEEK_RADIUS, Corners::Bottom);
             app.set_visible(webview, true);
             app.raise(webview);
         }
@@ -429,6 +430,7 @@ fn apply_layout(browser: &mut Browser, app: &mut App, chrome: WebViewId, message
     window.slide_ms = message.get("slide").and_then(Value::as_u64).map_or(0, |ms| ms.min(MAX_SLIDE_MS) as u32);
     window.radius = message.get("radius").and_then(Value::as_f64).unwrap_or(0.0).clamp(0.0, MAX_RADIUS);
     let id = window.id;
+    app.set_window_buttons(id, message.get("buttons").and_then(Value::as_f64));
     present(browser, app, id);
     if let Some(window) = browser.windows.by_chrome_mut(chrome) {
         window.slide_ms = 0;
