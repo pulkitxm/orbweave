@@ -1,5 +1,6 @@
 use std::io;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::Duration;
 
@@ -7,6 +8,7 @@ use orbweave_net::CancelFlag;
 use orbweave_net::endpoint::RunDir;
 use orbweave_net::http::guard::ANY_HOST;
 use orbweave_net::http::{Exchange, Request, Response, Router, Server as HttpServer, ServerConfig, SseEvent};
+use orbweave_net::jsonrpc::{self, Request as RpcRequest};
 use orbweave_net::mcp::{Caller as McpCaller, Server, Transport};
 use orbweave_net::ws::{Message, WsSender};
 use orbweave_platform::App;
@@ -257,14 +259,32 @@ impl Api {
         };
         let sender = socket.sender();
         let closed = CancelFlag::new();
+        let running = Arc::new(AtomicUsize::new(0));
         loop {
             match socket.recv() {
                 Ok(Message::Text(text)) => {
+                    let request = match parse_ws(&text) {
+                        Ok(Some(request)) => request,
+                        Ok(None) => continue,
+                        Err(answer) => {
+                            let _ = sender.send_text(&answer.to_string());
+                            continue;
+                        }
+                    };
+                    let id = request.id.to_value();
+                    let Some(turn) = Turn::take(&running) else {
+                        let _ = sender.send_text(&ws_error(id, -32603, "too many requests in flight", None).to_string());
+                        continue;
+                    };
                     let api = self.clone();
-                    let (caller, sender, closed) = (caller.clone(), sender.clone(), closed.clone());
-                    let _ = std::thread::Builder::new()
-                        .name("ws-request".into())
-                        .spawn(move || api.ws_request(&caller, &text, &sender, &closed));
+                    let (caller, replies, closed) = (caller.clone(), sender.clone(), closed.clone());
+                    let spawned = std::thread::Builder::new().name("ws-request".into()).spawn(move || {
+                        let _turn = turn;
+                        api.ws_request(&caller, request, &replies, &closed);
+                    });
+                    if spawned.is_err() {
+                        let _ = sender.send_text(&ws_error(id, -32603, "could not start the request", None).to_string());
+                    }
                 }
                 Ok(Message::Binary(_)) => {
                     let _ = sender.send_text(&ws_error(Value::Null, -32700, "send JSON-RPC as text frames", None).to_string());
@@ -278,20 +298,13 @@ impl Api {
         }
     }
 
-    fn ws_request(&self, caller: &Caller, text: &str, sender: &WsSender, closed: &CancelFlag) {
+    fn ws_request(&self, caller: &Caller, request: RpcRequest, sender: &WsSender, closed: &CancelFlag) {
         let reply = |value: Value| {
             let _ = sender.send_text(&value.to_string());
         };
-        let Ok(message) = serde_json::from_str::<Value>(text) else {
-            return reply(ws_error(Value::Null, -32700, "the message is not JSON", None));
-        };
-        let id = message.get("id").cloned();
-        let params = message.get("params").cloned().unwrap_or_else(|| json!({}));
-        let method = message.get("method").and_then(Value::as_str).unwrap_or_default();
-        let Some(id) = id.filter(|id| !id.is_null()) else {
-            return;
-        };
-        match method {
+        let id = request.id.to_value();
+        let params = request.params;
+        match request.method.as_str() {
             WS_INVOKE => {
                 let registry = &self.shared.catalogue.registry;
                 let name = params.get("command").and_then(Value::as_str).unwrap_or_default();
@@ -366,6 +379,34 @@ fn ws_error(id: Value, code: i64, message: &str, data: Option<Value>) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": error })
 }
 
+const MAX_WS_IN_FLIGHT: usize = 256;
+
+struct Turn(Arc<AtomicUsize>);
+
+impl Turn {
+    fn take(running: &Arc<AtomicUsize>) -> Option<Turn> {
+        let turn = Turn(Arc::clone(running));
+        (running.fetch_add(1, Ordering::SeqCst) < MAX_WS_IN_FLIGHT).then_some(turn)
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+fn parse_ws(text: &str) -> Result<Option<RpcRequest>, Value> {
+    match jsonrpc::parse(text.as_bytes()) {
+        Ok(jsonrpc::Message::Request(request)) => Ok(Some(request)),
+        Ok(_) => Ok(None),
+        Err(failure) => {
+            let id = failure.id.map_or(Value::Null, |id| id.to_value());
+            Err(ws_error(id, failure.error.code, &failure.error.message, None))
+        }
+    }
+}
+
 fn strings_of(params: &Value, key: &str) -> Vec<String> {
     params
         .get(key)
@@ -425,9 +466,9 @@ fn router(api: Api) -> Router {
         .get("/api/v1/files/{id}", move |request: Request, exchange: &mut Exchange<'_>| file.file(request, exchange))
 }
 
-fn config(token: Option<String>, any_host: bool) -> ServerConfig {
+fn config(token: String, any_host: bool) -> ServerConfig {
     ServerConfig {
-        bearer_token: token,
+        bearer_token: Some(token.into()),
         public_paths: PUBLIC_PATHS.iter().map(|path| (*path).to_owned()).collect(),
         jsonrpc_paths: vec!["/mcp".into()],
         extra_allowed_hosts: if any_host { vec![ANY_HOST.into()] } else { Vec::new() },
@@ -435,7 +476,7 @@ fn config(token: Option<String>, any_host: bool) -> ServerConfig {
     }
 }
 
-pub fn start_local(shared: &Arc<Shared>, mcp: &Arc<Server>, port: u16, token: Option<String>) -> Option<HttpServer> {
+pub fn start_local(shared: &Arc<Shared>, mcp: &Arc<Server>, port: u16, token: String) -> Option<HttpServer> {
     let api = Api { shared: Arc::clone(shared), mcp: Arc::clone(mcp), client: "http" };
     match HttpServer::bind(("127.0.0.1", port), config(token, false), router(api)) {
         Ok(server) => Some(server),
@@ -458,24 +499,10 @@ pub fn remote_token(run_dir: &RunDir, auth: Option<&str>) -> Result<String, Stri
         }
         Some(spec) if spec.starts_with("token-file:") => {
             let path = &spec["token-file:".len()..];
-            std::fs::read_to_string(path).map(|token| token.trim().to_owned()).map_err(|error| format!("cannot read {path}: {error}"))
+            let token = std::fs::read_to_string(path).map_err(|error| format!("cannot read {path}: {error}"))?;
+            Some(token.trim().to_owned()).filter(|token| !token.is_empty()).ok_or_else(|| format!("{path} is empty"))
         }
-        _ => {
-            let path = run_dir.path().join(REMOTE_TOKEN_FILE);
-            if let Ok(token) = std::fs::read_to_string(&path)
-                && !token.trim().is_empty()
-            {
-                return Ok(token.trim().to_owned());
-            }
-            let token = orbweave_sys::random_token();
-            orbweave_sys::paths::write_atomic(&path, token.as_bytes()).map_err(|error| error.to_string())?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-            }
-            Ok(token)
-        }
+        _ => run_dir.load_or_create_secret(REMOTE_TOKEN_FILE).map_err(|error| error.to_string()),
     }
 }
 
@@ -503,7 +530,7 @@ pub fn start_remote(
         }
     };
     let api = Api { shared: Arc::clone(shared), mcp: Arc::clone(mcp), client: "remote" };
-    match HttpServer::bind(addr, config(Some(token), true), router(api)) {
+    match HttpServer::bind(addr, config(token, true), router(api)) {
         Ok(server) => {
             eprintln!("orbweave: remote listener on {} ({} scope)", server.local_addr(), scope.as_str());
             (Some(server), scope)

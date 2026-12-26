@@ -1,4 +1,4 @@
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, Read, Write};
 
 use super::response::ChunkedWriter;
 
@@ -98,6 +98,8 @@ impl<W: Write> SseStream<W> {
     }
 }
 
+pub const MAX_EVENT_BYTES: usize = 32 * 1024 * 1024;
+
 pub struct SseReader<R> {
     inner: R,
     last_id: Option<String>,
@@ -117,12 +119,14 @@ impl<R: BufRead> SseReader<R> {
         let mut has_data = false;
         let mut has_fields = false;
         let mut line = Vec::new();
+        let mut budget = MAX_EVENT_BYTES;
         loop {
             line.clear();
-            let n = self.inner.read_until(b'\n', &mut line)?;
+            let n = self.inner.by_ref().take(budget as u64 + 1).read_until(b'\n', &mut line)?;
             if n == 0 {
                 return Ok(None);
             }
+            budget = budget.checked_sub(n).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "the event is too large"))?;
             if line.last() == Some(&b'\n') {
                 line.pop();
             }
@@ -131,6 +135,7 @@ impl<R: BufRead> SseReader<R> {
             }
             let text = String::from_utf8_lossy(&line);
             if text.is_empty() {
+                budget = MAX_EVENT_BYTES;
                 if has_data {
                     event.id = event.id.or_else(|| self.last_id.clone());
                     return Ok(Some(event));

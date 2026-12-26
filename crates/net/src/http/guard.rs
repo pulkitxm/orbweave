@@ -6,7 +6,7 @@ use serde_json::json;
 
 use super::request::Request;
 use super::response::Response;
-use crate::auth::{AuthThrottle, token_matches};
+use crate::auth::{AuthThrottle, Token, token_matches};
 use crate::sync::{read, write};
 
 #[derive(Debug, Clone, Default)]
@@ -21,7 +21,7 @@ pub struct GuardConfig {
 #[derive(Debug)]
 pub struct Guard {
     config: GuardConfig,
-    token: RwLock<Option<String>>,
+    token: RwLock<Option<Token>>,
     throttle: AuthThrottle,
 }
 
@@ -32,15 +32,19 @@ pub fn loopback_hosts(port: u16) -> Vec<String> {
 }
 
 impl Guard {
-    pub fn new(mut config: GuardConfig, token: Option<String>, throttle: AuthThrottle) -> Self {
+    pub fn new(mut config: GuardConfig, token: Option<Token>, throttle: AuthThrottle) -> Self {
         for host in &mut config.allowed_hosts {
             host.make_ascii_lowercase();
         }
         Self { config, token: RwLock::new(token), throttle }
     }
 
-    pub fn set_token(&self, token: Option<String>) {
-        *write(&self.token) = token;
+    pub fn set_token(&self, token: Option<Token>) -> bool {
+        std::mem::replace(&mut *write(&self.token), token.clone()) != token
+    }
+
+    pub fn is_public(&self, path: &str) -> bool {
+        self.config.public_paths.iter().any(|p| p == path)
     }
 
     pub fn has_token(&self) -> bool {
@@ -63,20 +67,19 @@ impl Guard {
         if !self.config.allowed_hosts.iter().any(|h| h == ANY_HOST || h == &host) {
             return Err(self.rejection(request, 421, "misdirected", "Host is not allowed"));
         }
-        if let Some(origin) = request.header("origin")
-            && !self.config.allowed_origins.iter().any(|o| o == origin)
-        {
+        if request.headers.get_all("origin").any(|origin| !self.config.allowed_origins.iter().any(|allowed| allowed == origin)) {
             return Err(self.rejection(request, 403, "forbidden", "Origin is not allowed"));
         }
         if request.method == "OPTIONS" {
             return Err(self.rejection(request, 405, "method_not_allowed", "OPTIONS is not supported").header("Allow", "GET, POST"));
         }
-        if self.config.public_paths.iter().any(|p| p == &request.path) {
+        if self.is_public(&request.path) {
             return Ok(());
         }
         let token = read(&self.token);
-        let Some(expected) = token.as_deref() else { return Ok(()) };
-        if token_matches(expected, request.header("authorization")) {
+        let Some(expected) = token.as_ref() else { return Ok(()) };
+        let presented = request.header("authorization").filter(|_| request.headers.count("authorization") == 1);
+        if token_matches(expected.as_str(), presented) {
             self.throttle.record_success(peer.ip());
             return Ok(());
         }
@@ -182,7 +185,8 @@ mod tests {
         assert!(locked.get_header("retry-after").is_some());
         assert_eq!(status(g.check(&good, peer(), now)), 200);
         assert_eq!(status(g.check(&bad, peer(), now)), 429);
-        g.set_token(Some("new".into()));
+        assert!(g.set_token(Some("new".into())));
+        assert!(!g.set_token(Some("new".into())));
         assert!(g.has_token());
     }
 

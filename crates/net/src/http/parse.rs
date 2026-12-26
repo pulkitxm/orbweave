@@ -48,6 +48,10 @@ pub enum BodyFraming {
 }
 
 pub(crate) fn read_line_limited(r: &mut impl BufRead, budget: &mut usize) -> Result<Option<String>, HttpError> {
+    Ok(read_line(r, budget)?.map(|(line, _)| line))
+}
+
+fn read_line(r: &mut impl BufRead, budget: &mut usize) -> Result<Option<(String, bool)>, HttpError> {
     let mut line = Vec::new();
     let n = r.by_ref().take(*budget as u64 + 1).read_until(b'\n', &mut line)?;
     if n == 0 {
@@ -61,13 +65,14 @@ pub(crate) fn read_line_limited(r: &mut impl BufRead, budget: &mut usize) -> Res
         return Err(HttpError::Status(400, "truncated line"));
     }
     line.pop();
-    if line.last() == Some(&b'\r') {
+    let has_cr = line.last() == Some(&b'\r');
+    if has_cr {
         line.pop();
     }
     if line.iter().any(|&b| b == b'\r' || b == 0) {
         return Err(HttpError::Status(400, "stray control character"));
     }
-    String::from_utf8(line).map(Some).map_err(|_| HttpError::Status(400, "header is not UTF-8"))
+    String::from_utf8(line).map(|line| Some((line, has_cr))).map_err(|_| HttpError::Status(400, "header is not UTF-8"))
 }
 
 fn is_tchar(b: u8) -> bool {
@@ -78,7 +83,7 @@ pub fn is_token(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(is_tchar)
 }
 
-fn valid_header_value(v: &str) -> bool {
+pub(crate) fn valid_header_value(v: &str) -> bool {
     v.bytes().all(|b| b == b'\t' || (b >= 0x20 && b != 0x7f))
 }
 
@@ -218,11 +223,15 @@ pub struct ChunkedReader<R> {
     inner: R,
     remaining: usize,
     finished: bool,
+    extension_budget: usize,
 }
+
+const MAX_CHUNK_LINE: usize = 1024;
+const MAX_CHUNK_EXTENSIONS: usize = 16 * 1024;
 
 impl<R: BufRead> ChunkedReader<R> {
     pub fn new(inner: R) -> Self {
-        Self { inner, remaining: 0, finished: false }
+        Self { inner, remaining: 0, finished: false, extension_budget: MAX_CHUNK_EXTENSIONS }
     }
 
     pub fn into_inner(self) -> R {
@@ -230,9 +239,19 @@ impl<R: BufRead> ChunkedReader<R> {
     }
 
     fn next_chunk_size(&mut self) -> Result<usize, HttpError> {
-        let mut budget = 1024;
-        let line = read_line_limited(&mut self.inner, &mut budget)?.ok_or(HttpError::Status(400, "connection closed inside chunk"))?;
-        let digits = line.split(';').next().unwrap_or("").trim_matches([' ', '\t']);
+        let mut budget = MAX_CHUNK_LINE;
+        let (line, has_cr) = read_line(&mut self.inner, &mut budget)?.ok_or(HttpError::Status(400, "connection closed inside chunk"))?;
+        if !has_cr {
+            return Err(HttpError::Status(400, "chunk size line must end with CRLF"));
+        }
+        let digits = match line.split_once(';') {
+            Some((digits, extensions)) => {
+                self.extension_budget =
+                    self.extension_budget.checked_sub(extensions.len()).ok_or(HttpError::Status(400, "too many chunk extensions"))?;
+                digits.trim_end_matches([' ', '\t'])
+            }
+            None => line.as_str(),
+        };
         if digits.is_empty() || digits.len() > 15 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(HttpError::Status(400, "invalid chunk size"));
         }

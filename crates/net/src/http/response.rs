@@ -99,6 +99,10 @@ fn reserved(name: &str) -> bool {
 }
 
 pub fn write_response(w: &mut impl Write, response: &Response, keep_alive: bool) -> io::Result<()> {
+    write_for(w, "GET", response, keep_alive)
+}
+
+pub(crate) fn write_for(w: &mut impl Write, method: &str, response: &Response, keep_alive: bool) -> io::Result<()> {
     let mut head = status_line(response.status);
     let bodiless = response.status == 204 || response.status == 304 || response.status < 200;
     if !bodiless {
@@ -114,7 +118,7 @@ pub fn write_response(w: &mut impl Write, response: &Response, keep_alive: bool)
     }
     head.push_str("\r\n");
     w.write_all(head.as_bytes())?;
-    if !bodiless {
+    if !bodiless && method != "HEAD" {
         w.write_all(&response.body)?;
     }
     w.flush()

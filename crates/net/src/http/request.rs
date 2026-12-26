@@ -1,7 +1,20 @@
+use std::fmt;
 use std::net::SocketAddr;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Headers(Vec<(String, String)>);
+
+const SECRET_HEADERS: &[&str] = &["authorization", "proxy-authorization", "cookie", "set-cookie"];
+
+pub(crate) fn loggable<'a>(name: &str, value: &'a str) -> &'a str {
+    if SECRET_HEADERS.iter().any(|secret| secret.eq_ignore_ascii_case(name)) { "[redacted]" } else { value }
+}
+
+impl fmt::Debug for Headers {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list().entries(self.iter().map(|(name, value)| (name, loggable(name, value)))).finish()
+    }
+}
 
 impl Headers {
     pub fn new() -> Self {

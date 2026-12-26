@@ -1,20 +1,43 @@
+use std::cell::Cell;
+use std::fmt;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use crate::http::parse::{BodyFraming, ChunkedReader, HttpError, Limits, message_framing, read_headers, read_status_line};
+use crate::http::parse::{
+    BodyFraming, ChunkedReader, HttpError, Limits, is_token, message_framing, read_body, read_headers, read_status_line, valid_header_value,
+};
+use crate::http::request::loggable;
 use crate::http::{Headers, SseReader};
+use crate::timed::TimedStream;
 use crate::ws::{Role, WebSocket, accept_key};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+pub const MAX_RESPONSE_BYTES: usize = 128 * 1024 * 1024;
+const MAX_REJECTION_BYTES: usize = 64 * 1024;
+const MAX_INTERIM_RESPONSES: usize = 16;
+
+#[derive(Clone, PartialEq, Eq)]
 pub struct ClientRequest {
     pub method: String,
     pub path: String,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
     pub chunked: bool,
+}
+
+impl fmt::Debug for ClientRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let headers: Vec<(&str, &str)> = self.headers.iter().map(|(name, value)| (name.as_str(), loggable(name, value))).collect();
+        f.debug_struct("ClientRequest")
+            .field("method", &self.method)
+            .field("path", &self.path)
+            .field("headers", &headers)
+            .field("body_bytes", &self.body.len())
+            .field("chunked", &self.chunked)
+            .finish()
+    }
 }
 
 impl ClientRequest {
@@ -57,7 +80,22 @@ impl ClientRequest {
         self.headers.iter().any(|(k, _)| k.eq_ignore_ascii_case(name))
     }
 
-    fn encode(&self, host: &str) -> Vec<u8> {
+    fn check(&self) -> io::Result<()> {
+        let refuse = |message: &str| Err(io::Error::new(io::ErrorKind::InvalidInput, message));
+        if !is_token(&self.method) {
+            return refuse("the method is not valid");
+        }
+        if !self.path.starts_with('/') || !self.path.bytes().all(|b| b.is_ascii_graphic()) {
+            return refuse("the path is not valid");
+        }
+        if !self.headers.iter().all(|(name, value)| is_token(name) && valid_header_value(value)) {
+            return refuse("a header is not valid");
+        }
+        Ok(())
+    }
+
+    fn encode(&self, host: &str) -> io::Result<Vec<u8>> {
+        self.check()?;
         let mut head = format!("{} {} HTTP/1.1\r\n", self.method, self.path);
         if !self.has_header("host") {
             head.push_str(&format!("Host: {host}\r\n"));
@@ -83,7 +121,7 @@ impl ClientRequest {
         } else {
             out.extend_from_slice(&self.body);
         }
-        out
+        Ok(out)
     }
 }
 
@@ -118,9 +156,9 @@ fn http_to_io(e: HttpError) -> io::Error {
 
 pub enum BodyReader {
     Empty,
-    Length { inner: BufReader<TcpStream>, remaining: usize },
-    Chunked(ChunkedReader<BufReader<TcpStream>>),
-    UntilClose(BufReader<TcpStream>),
+    Length { inner: BufReader<TimedStream>, remaining: usize },
+    Chunked(ChunkedReader<BufReader<TimedStream>>),
+    UntilClose(BufReader<TimedStream>),
 }
 
 impl Read for BodyReader {
@@ -161,38 +199,34 @@ impl StreamingResponse {
         SseReader::new(BufReader::new(self.body))
     }
 
-    pub fn read_all(mut self) -> io::Result<Vec<u8>> {
+    pub fn read_all(self) -> io::Result<Vec<u8>> {
         let mut out = Vec::new();
-        self.body.read_to_end(&mut out)?;
+        self.body.take(MAX_RESPONSE_BYTES as u64 + 1).read_to_end(&mut out)?;
+        if out.len() > MAX_RESPONSE_BYTES {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "the response is too large"));
+        }
         Ok(out)
     }
 }
 
 struct Head {
+    minor_version: u8,
     status: u16,
     reason: String,
     headers: Headers,
 }
 
 fn read_response_head(reader: &mut impl BufRead) -> io::Result<Head> {
-    loop {
+    for _ in 0..=MAX_INTERIM_RESPONSES {
         let mut budget = Limits::default().max_head_bytes;
         let line = read_status_line(reader, &mut budget).map_err(http_to_io)?;
         let headers = read_headers(reader, &mut budget, 200).map_err(http_to_io)?;
         if (100..200).contains(&line.status) && line.status != 101 {
             continue;
         }
-        return Ok(Head { status: line.status, reason: line.reason, headers });
+        return Ok(Head { minor_version: line.minor_version, status: line.status, reason: line.reason, headers });
     }
-}
-
-fn read_exact_body(reader: &mut impl Read, length: usize) -> io::Result<Vec<u8>> {
-    let mut body = Vec::with_capacity(length.min(64 * 1024));
-    reader.take(length as u64).read_to_end(&mut body)?;
-    if body.len() != length {
-        return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "body ended early"));
-    }
-    Ok(body)
+    Err(io::Error::new(io::ErrorKind::InvalidData, "too many interim responses"))
 }
 
 fn response_framing(method: &str, head: &Head) -> io::Result<BodyFraming> {
@@ -203,12 +237,16 @@ fn response_framing(method: &str, head: &Head) -> io::Result<BodyFraming> {
 }
 
 pub struct HttpClient {
-    reader: BufReader<TcpStream>,
+    reader: BufReader<TimedStream>,
     writer: TcpStream,
     host: String,
     default_headers: Vec<(String, String)>,
     reusable: bool,
+    timeout: Cell<Option<Duration>>,
+    max_response: usize,
 }
+
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 
 impl HttpClient {
     pub fn connect(addr: SocketAddr) -> io::Result<Self> {
@@ -218,13 +256,29 @@ impl HttpClient {
     pub fn connect_timeout(addr: SocketAddr, timeout: Duration) -> io::Result<Self> {
         let stream = TcpStream::connect_timeout(&addr, timeout)?;
         let _ = stream.set_nodelay(true);
-        stream.set_read_timeout(Some(Duration::from_secs(60)))?;
+        stream.set_read_timeout(Some(DEFAULT_TIMEOUT))?;
+        stream.set_write_timeout(Some(DEFAULT_TIMEOUT))?;
         let writer = stream.try_clone()?;
-        Ok(Self { reader: BufReader::new(stream), writer, host: addr.to_string(), default_headers: Vec::new(), reusable: true })
+        Ok(Self {
+            reader: BufReader::new(TimedStream::new(stream)),
+            writer,
+            host: addr.to_string(),
+            default_headers: Vec::new(),
+            reusable: true,
+            timeout: Cell::new(Some(DEFAULT_TIMEOUT)),
+            max_response: MAX_RESPONSE_BYTES,
+        })
     }
 
     pub fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
-        self.writer.set_read_timeout(timeout)
+        self.writer.set_read_timeout(timeout)?;
+        self.timeout.set(timeout);
+        Ok(())
+    }
+
+    pub fn with_max_response(mut self, bytes: usize) -> Self {
+        self.max_response = bytes;
+        self
     }
 
     pub fn with_header(mut self, name: &str, value: &str) -> Self {
@@ -252,7 +306,7 @@ impl HttpClient {
                 full.headers.push((k.clone(), v.clone()));
             }
         }
-        let bytes = full.encode(&self.host);
+        let bytes = full.encode(&self.host)?;
         self.write_raw(&bytes)
     }
 
@@ -260,27 +314,24 @@ impl HttpClient {
         if !self.reusable {
             return Err(io::Error::new(io::ErrorKind::NotConnected, "connection was closed by the server"));
         }
-        self.write_request(request)?;
-        let head = read_response_head(&mut self.reader)?;
-        let framing = response_framing(&request.method, &head)?;
-        let body = match framing {
-            BodyFraming::Empty => Vec::new(),
-            BodyFraming::Length(n) => read_exact_body(&mut self.reader, n)?,
-            BodyFraming::Chunked => {
-                let mut body = Vec::new();
-                ChunkedReader::new(&mut self.reader).read_to_end(&mut body)?;
-                body
-            }
-            BodyFraming::UntilClose => {
-                let mut body = Vec::new();
-                self.reader.read_to_end(&mut body)?;
-                self.reusable = false;
-                body
-            }
-        };
-        if head.headers.has_token("connection", "close") {
-            self.reusable = false;
+        self.reusable = false;
+        if !self.reader.buffer().is_empty() {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "the server sent data nobody asked for"));
         }
+        self.write_request(request)?;
+        self.reader.get_mut().set_deadline(self.timeout.get().map(|timeout| Instant::now() + timeout));
+        let answer = self.read_answer(&request.method);
+        self.reader.get_mut().set_deadline(None);
+        self.writer.set_read_timeout(self.timeout.get())?;
+        answer
+    }
+
+    fn read_answer(&mut self, method: &str) -> io::Result<ClientResponse> {
+        let head = read_response_head(&mut self.reader)?;
+        let framing = response_framing(method, &head)?;
+        let limits = Limits { max_body_bytes: self.max_response, ..Limits::default() };
+        let body = read_body(&mut self.reader, framing, &limits).map_err(http_to_io)?;
+        self.reusable = framing != BodyFraming::UntilClose && head.minor_version >= 1 && !head.headers.has_token("connection", "close");
         Ok(ClientResponse { status: head.status, reason: head.reason, headers: head.headers, body })
     }
 
@@ -349,11 +400,12 @@ pub fn connect_websocket(addr: SocketAddr, path: &str, headers: &[(&str, &str)])
     }
     let mut client = HttpClient::connect(addr)?;
     client.write_request(&request)?;
+    client.reader.get_mut().set_deadline(Some(Instant::now() + DEFAULT_TIMEOUT));
     let head = read_response_head(&mut client.reader)?;
     if head.status != 101 {
         let mut body = Vec::new();
         if let Ok(BodyFraming::Length(n)) = message_framing(&head.headers) {
-            let _ = (&mut client.reader).take(n as u64).read_to_end(&mut body);
+            let _ = (&mut client.reader).take(n.min(MAX_REJECTION_BYTES) as u64).read_to_end(&mut body);
         }
         return Err(WebSocketConnectError::Rejected(ClientResponse {
             status: head.status,
@@ -368,7 +420,8 @@ pub fn connect_websocket(addr: SocketAddr, path: &str, headers: &[(&str, &str)])
     if head.headers.get("sec-websocket-accept") != Some(accept_key(&key).as_str()) {
         return Err(WebSocketConnectError::BadAccept);
     }
-    client.reader.get_ref().set_read_timeout(None)?;
+    client.reader.get_mut().set_deadline(None);
+    client.writer.set_read_timeout(None)?;
     Ok(WebSocket::from_parts(client.reader, Role::Client)?)
 }
 
@@ -378,14 +431,14 @@ mod tests {
 
     #[test]
     fn encodes_requests_with_host_and_length() {
-        let bytes = ClientRequest::post("/mcp").header("X-A", "1").body("hello").encode("127.0.0.1:9");
+        let bytes = ClientRequest::post("/mcp").header("X-A", "1").body("hello").encode("127.0.0.1:9").unwrap();
         let text = String::from_utf8(bytes).unwrap();
         assert_eq!(text, "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:9\r\nX-A: 1\r\nContent-Length: 5\r\n\r\nhello");
     }
 
     #[test]
     fn encodes_chunked_requests() {
-        let bytes = ClientRequest::post("/x").body("abc").chunked(true).encode("h");
+        let bytes = ClientRequest::post("/x").body("abc").chunked(true).encode("h").unwrap();
         let text = String::from_utf8(bytes).unwrap();
         assert!(text.contains("Transfer-Encoding: chunked\r\n"));
         assert!(text.ends_with("\r\n\r\n3\r\nabc\r\n0\r\n\r\n"));
@@ -415,7 +468,7 @@ mod tests {
     fn absurd_content_length_is_an_error_not_an_abort() {
         let addr = one_shot_server(|_| b"HTTP/1.1 200 OK\r\nContent-Length: 99999999999999\r\n\r\nabc".to_vec());
         let error = fetch(addr, &ClientRequest::get("/")).unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
         let addr = one_shot_server(|_| b"HTTP/1.1 400 Bad Request\r\nContent-Length: 99999999999999\r\n\r\nno".to_vec());
         match connect_websocket(addr, "/ws", &[]) {
             Err(WebSocketConnectError::Rejected(response)) => assert_eq!((response.status, response.body.as_slice()), (400, &b"no"[..])),
@@ -434,7 +487,7 @@ mod tests {
 
     #[test]
     fn get_requests_have_no_body_headers() {
-        let text = String::from_utf8(ClientRequest::get("/").encode("h")).unwrap();
+        let text = String::from_utf8(ClientRequest::get("/").encode("h").unwrap()).unwrap();
         assert_eq!(text, "GET / HTTP/1.1\r\nHost: h\r\n\r\n");
     }
 }

@@ -1,18 +1,20 @@
-use std::io::{self, BufReader, Read};
+use std::io::{self, BufRead, BufReader, Read};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use super::connections::{Connections, Slot};
 use super::guard::{Guard, GuardConfig, loopback_hosts};
 use super::parse::{self, BodyFraming, HttpError, Limits};
-use super::pool::{ElasticPool, PoolConfig};
+use super::pool::{ElasticPool, Job, PoolConfig};
 use super::request::Request;
-use super::response::{ChunkedWriter, Response, write_continue, write_response};
+use super::response::{ChunkedWriter, Response, write_continue, write_for, write_response};
 use super::sse::SseStream;
-use crate::auth::AuthThrottle;
+use crate::auth::{AuthThrottle, Token};
 use crate::cancel::CancelFlag;
+use crate::timed::{TimedStream, is_timeout};
 
 pub trait Handler: Send + Sync + 'static {
     fn handle(&self, request: Request, exchange: &mut Exchange<'_>) -> io::Result<()>;
@@ -45,8 +47,10 @@ pub struct ServerConfig {
     pub limits: Limits,
     pub pool: PoolConfig,
     pub idle_timeout: Duration,
+    pub head_timeout: Duration,
+    pub write_timeout: Duration,
     pub max_requests_per_connection: usize,
-    pub bearer_token: Option<String>,
+    pub bearer_token: Option<Token>,
     pub public_paths: Vec<String>,
     pub extra_allowed_hosts: Vec<String>,
     pub allowed_origins: Vec<String>,
@@ -63,6 +67,8 @@ impl Default for ServerConfig {
             limits: Limits::default(),
             pool: PoolConfig::default(),
             idle_timeout: Duration::from_secs(30),
+            head_timeout: Duration::from_secs(10),
+            write_timeout: Duration::from_secs(30),
             max_requests_per_connection: 1000,
             bearer_token: None,
             public_paths: vec!["/healthz".into()],
@@ -91,13 +97,14 @@ pub struct Exchange<'a> {
     state: ExchangeState,
     shutdown: &'a ShutdownSignal,
     peer: SocketAddr,
+    method: String,
+    control: &'a Arc<TcpStream>,
+    shared: &'a Shared,
+    generation: u64,
+    live: Option<Slot<'a>>,
 }
 
-impl<'a> Exchange<'a> {
-    fn new(stream: &'a mut TcpStream, keep_alive: bool, shutdown: &'a ShutdownSignal, peer: SocketAddr) -> Self {
-        Self { stream, keep_alive, state: ExchangeState::Pending, shutdown, peer }
-    }
-
+impl Exchange<'_> {
     pub fn peer(&self) -> SocketAddr {
         self.peer
     }
@@ -119,7 +126,7 @@ impl<'a> Exchange<'a> {
             return Err(io::Error::other("response already sent"));
         }
         let keep_alive = self.keep_alive && !self.shutdown.is_set();
-        match write_response(self.stream, &response, keep_alive) {
+        match write_for(self.stream, &self.method, &response, keep_alive) {
             Ok(()) => {
                 self.keep_alive = keep_alive;
                 self.state = ExchangeState::Responded;
@@ -141,7 +148,11 @@ impl<'a> Exchange<'a> {
             return Err(io::Error::other("response already sent"));
         }
         let stream = self.stream.try_clone()?;
-        let _ = stream.set_read_timeout(None);
+        self.live = Some(self.shared.live.enter(self.control));
+        if self.generation != self.shared.generation.load(Ordering::SeqCst) {
+            self.state = ExchangeState::Aborted;
+            return Err(io::Error::new(io::ErrorKind::ConnectionAborted, "the token changed"));
+        }
         self.state = ExchangeState::Detached;
         Ok(stream)
     }
@@ -158,6 +169,7 @@ impl<'a> Exchange<'a> {
 
     pub fn watch_disconnect(&self, cancel: &CancelFlag) -> io::Result<DisconnectWatch> {
         let stream = self.stream.try_clone()?;
+        stream.set_read_timeout(Some(WATCH_POLL))?;
         let done = Arc::new(AtomicBool::new(false));
         let watch_done = Arc::clone(&done);
         let cancel = cancel.clone();
@@ -196,7 +208,14 @@ impl Drop for DisconnectWatch {
     }
 }
 
+const WATCH_POLL: Duration = Duration::from_secs(1);
+const ROOM_WAIT: Duration = Duration::from_millis(250);
+const DRAIN_TIME: Duration = Duration::from_millis(500);
+
 struct Shared {
+    waiting: Connections,
+    live: Connections,
+    generation: AtomicU64,
     guard: Guard,
     handler: Box<dyn Handler>,
     config: ServerConfig,
@@ -225,7 +244,15 @@ impl Server {
         };
         let throttle = AuthThrottle::new(config.max_auth_failures, config.auth_failure_window, config.auth_lockout);
         let guard = Guard::new(guard_config, config.bearer_token.clone(), throttle);
-        let shared = Arc::new(Shared { guard, handler: Box::new(handler), config, shutdown: ShutdownSignal::default() });
+        let shared = Arc::new(Shared {
+            waiting: Connections::default(),
+            live: Connections::default(),
+            generation: AtomicU64::new(0),
+            guard,
+            handler: Box::new(handler),
+            config,
+            shutdown: ShutdownSignal::default(),
+        });
         let accept_shared = Arc::clone(&shared);
         let accept = thread::Builder::new().name("http-accept".into()).spawn(move || accept_loop(listener, accept_shared))?;
         Ok(Server { local_addr, shared, accept: Some(accept) })
@@ -240,7 +267,10 @@ impl Server {
     }
 
     pub fn set_token(&self, token: Option<String>) {
-        self.shared.guard.set_token(token);
+        if self.shared.guard.set_token(token.map(Token::from)) {
+            self.shared.generation.fetch_add(1, Ordering::SeqCst);
+            self.shared.live.close_all();
+        }
     }
 
     pub fn shutdown_signal(&self) -> ShutdownSignal {
@@ -257,6 +287,12 @@ impl Server {
             };
             let _ = TcpStream::connect_timeout(&wake, Duration::from_secs(1));
             let _ = handle.join();
+            let shared = Arc::clone(&self.shared);
+            let _ = thread::Builder::new().name("http-drain".into()).spawn(move || {
+                thread::sleep(DRAIN_TIME);
+                shared.live.close_all();
+                shared.waiting.close_all();
+            });
         }
     }
 }
@@ -283,7 +319,7 @@ fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
         let _ = stream.set_nodelay(true);
         let Ok(mut overflow) = stream.try_clone() else { continue };
         let conn_shared = Arc::clone(&shared);
-        if pool.try_execute(Box::new(move || serve_connection(stream, conn_shared))).is_err() {
+        if !run_or_make_room(&pool, &shared, Box::new(move || serve_connection(stream, conn_shared))) {
             let busy = Response::text(503, "server busy").header("Retry-After", "1");
             let _ = write_response(&mut overflow, &busy, false);
             let _ = overflow.shutdown(Shutdown::Both);
@@ -291,18 +327,76 @@ fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
     }
 }
 
+fn run_or_make_room(pool: &ElasticPool, shared: &Shared, job: Job) -> bool {
+    let Err(mut job) = pool.try_execute(job) else { return true };
+    if !shared.waiting.close_oldest() {
+        return false;
+    }
+    let deadline = Instant::now() + ROOM_WAIT;
+    while Instant::now() < deadline {
+        match pool.try_execute(job) {
+            Ok(()) => return true,
+            Err(back) => job = back,
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    false
+}
+
 fn status_response(status: u16, message: &str) -> Response {
     Response::error(status, "bad_request", message)
+}
+
+fn read_request(reader: &mut BufReader<TimedStream>, config: &ServerConfig) -> Result<Option<Request>, HttpError> {
+    reader.get_mut().set_deadline(Some(Instant::now() + config.idle_timeout));
+    if reader.fill_buf()?.is_empty() {
+        return Ok(None);
+    }
+    reader.get_mut().set_deadline(Some(Instant::now() + config.head_timeout));
+    let request = match parse::read_head(reader, &config.limits) {
+        Err(HttpError::Io(e)) if is_timeout(&e) => Err(HttpError::Status(408, "the request took too long")),
+        other => other,
+    };
+    reader.get_mut().set_deadline(None);
+    request
+}
+
+fn read_request_body(
+    reader: &mut BufReader<TimedStream>,
+    writer: &mut TcpStream,
+    request: &Request,
+    shared: &Shared,
+) -> Result<Vec<u8>, HttpError> {
+    let config = &shared.config;
+    let framing = parse::request_framing(request, &config.limits)?;
+    if framing == BodyFraming::Empty {
+        return Ok(Vec::new());
+    }
+    if shared.guard.is_public(&request.path) {
+        return Err(HttpError::Status(413, "this path does not take a body"));
+    }
+    let expects_continue = request.header("expect").is_some_and(|v| v.eq_ignore_ascii_case("100-continue"));
+    if expects_continue && request.minor_version >= 1 {
+        write_continue(writer)?;
+    }
+    reader.get_ref().get_ref().set_read_timeout(Some(config.idle_timeout))?;
+    parse::read_body(reader, framing, &config.limits).map_err(|e| match e {
+        HttpError::Io(e) if is_timeout(&e) => HttpError::Status(408, "the body took too long"),
+        other => other,
+    })
 }
 
 fn serve_connection(stream: TcpStream, shared: Arc<Shared>) {
     let config = &shared.config;
     let Ok(peer) = stream.peer_addr() else { return };
-    let _ = stream.set_read_timeout(Some(config.idle_timeout));
+    let _ = stream.set_write_timeout(Some(config.write_timeout));
     let Ok(mut writer) = stream.try_clone() else { return };
-    let mut reader = BufReader::with_capacity(8 * 1024, stream);
-    for _ in 0..config.max_requests_per_connection.max(1) {
-        let mut request = match parse::read_head(&mut reader, &config.limits) {
+    let Ok(control) = stream.try_clone().map(Arc::new) else { return };
+    let mut reader = BufReader::with_capacity(8 * 1024, TimedStream::new(stream));
+    let most = config.max_requests_per_connection.max(1);
+    for served in 1..=most {
+        let waiting = shared.waiting.enter(&control);
+        let mut request = match read_request(&mut reader, config) {
             Ok(Some(r)) => r,
             Ok(None) | Err(HttpError::Io(_)) => break,
             Err(HttpError::Status(status, message)) => {
@@ -310,43 +404,46 @@ fn serve_connection(stream: TcpStream, shared: Arc<Shared>) {
                 break;
             }
         };
+        drop(waiting);
         request.peer = Some(peer);
+        let method = request.method.clone();
         if shared.shutdown.is_set() {
-            let _ = write_response(&mut writer, &Response::error(503, "shutting_down", "the server is shutting down"), false);
+            let _ = write_for(&mut writer, &method, &Response::error(503, "shutting_down", "the server is shutting down"), false);
             break;
         }
+        let generation = shared.generation.load(Ordering::SeqCst);
         if let Err(rejection) = shared.guard.check(&request, peer, Instant::now()) {
-            let _ = write_response(&mut writer, &rejection, false);
+            let _ = write_for(&mut writer, &method, &rejection, false);
             break;
         }
-        let framing = match parse::request_framing(&request, &config.limits) {
-            Ok(f) => f,
-            Err(HttpError::Status(status, message)) => {
-                let _ = write_response(&mut writer, &status_response(status, message), false);
-                break;
-            }
-            Err(HttpError::Io(_)) => break,
-        };
-        let expects_continue = request.header("expect").is_some_and(|v| v.eq_ignore_ascii_case("100-continue"));
-        if expects_continue && request.minor_version >= 1 && framing != BodyFraming::Empty && write_continue(&mut writer).is_err() {
-            break;
-        }
-        match parse::read_body(&mut reader, framing, &config.limits) {
+        match read_request_body(&mut reader, &mut writer, &request, &shared) {
             Ok(body) => request.body = body,
             Err(HttpError::Status(status, message)) => {
-                let _ = write_response(&mut writer, &status_response(status, message), false);
+                let _ = write_for(&mut writer, &method, &status_response(status, message), false);
                 break;
             }
             Err(HttpError::Io(_)) => break,
         }
-        let keep_alive = request.keep_alive() && !shared.shutdown.is_set();
-        let mut exchange = Exchange::new(&mut writer, keep_alive, &shared.shutdown, peer);
+        let keep_alive = request.keep_alive() && served < most && !shared.shutdown.is_set();
+        let mut exchange = Exchange {
+            stream: &mut writer,
+            keep_alive,
+            state: ExchangeState::Pending,
+            shutdown: &shared.shutdown,
+            peer,
+            method,
+            control: &control,
+            shared: &shared,
+            generation,
+            live: None,
+        };
         let outcome = shared.handler.handle(request, &mut exchange);
         let state = exchange.state;
         let keep = exchange.keep_alive;
+        drop(exchange);
         match (outcome, state) {
             (_, ExchangeState::Detached) => return,
-            (Err(_), ExchangeState::Pending) | (Ok(()), ExchangeState::Pending) => {
+            (_, ExchangeState::Pending) => {
                 let _ = write_response(&mut writer, &Response::error(500, "internal", "handler produced no response"), false);
                 break;
             }
@@ -354,13 +451,14 @@ fn serve_connection(stream: TcpStream, shared: Arc<Shared>) {
             _ => break,
         }
     }
+    let _lingering = shared.waiting.enter(&control);
     linger_close(&writer, reader);
 }
 
 const LINGER_TIME: Duration = Duration::from_secs(2);
 const LINGER_BYTES: usize = 4 * 1024 * 1024;
 
-fn linger_close(writer: &TcpStream, mut reader: BufReader<TcpStream>) {
+fn linger_close(writer: &TcpStream, mut reader: BufReader<TimedStream>) {
     if writer.shutdown(Shutdown::Write).is_err() {
         return;
     }
@@ -368,15 +466,12 @@ fn linger_close(writer: &TcpStream, mut reader: BufReader<TcpStream>) {
     let mut drained = reader.buffer().len();
     let mut sink = [0u8; 16 * 1024];
     let stream = reader.get_mut();
+    stream.set_deadline(Some(deadline));
     while drained < LINGER_BYTES {
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() || stream.set_read_timeout(Some(left)).is_err() {
-            break;
-        }
         match stream.read(&mut sink) {
             Ok(0) | Err(_) => break,
             Ok(n) => drained += n,
         }
     }
-    let _ = stream.shutdown(Shutdown::Both);
+    let _ = stream.get_ref().shutdown(Shutdown::Both);
 }

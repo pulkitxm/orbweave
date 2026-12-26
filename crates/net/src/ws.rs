@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use crate::http::{Exchange, Request, Response};
 use crate::sync::lock;
+use crate::timed::TimedStream;
 
 pub const GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 pub const DEFAULT_MAX_MESSAGE: usize = 16 * 1024 * 1024;
@@ -65,14 +66,18 @@ pub fn validate_handshake(request: &Request) -> Result<String, HandshakeError> {
     if !request.has_token("connection", "upgrade") {
         return Err(HandshakeError::MissingConnectionUpgrade);
     }
-    if request.header("sec-websocket-version").map(str::trim) != Some("13") {
+    if single_header(request, "sec-websocket-version") != Some("13") {
         return Err(HandshakeError::UnsupportedVersion);
     }
-    let key = request.header("sec-websocket-key").ok_or(HandshakeError::BadKey)?.trim();
+    let key = single_header(request, "sec-websocket-key").ok_or(HandshakeError::BadKey)?;
     match orbweave_sys::base64::decode(key) {
-        Ok(raw) if raw.len() == 16 => Ok(key.to_owned()),
+        Ok(raw) if raw.len() == 16 && orbweave_sys::base64::encode(&raw) == key => Ok(key.to_owned()),
         _ => Err(HandshakeError::BadKey),
     }
+}
+
+fn single_header<'a>(request: &'a Request, name: &str) -> Option<&'a str> {
+    request.header(name).filter(|_| request.headers.count(name) == 1)
 }
 
 pub fn requested_protocols(request: &Request) -> Vec<String> {
@@ -105,6 +110,7 @@ pub fn accept(request: &Request, exchange: &mut Exchange<'_>, protocol: Option<&
     head.push_str("\r\n");
     stream.write_all(head.as_bytes())?;
     stream.flush()?;
+    stream.set_read_timeout(None)?;
     WebSocket::from_stream(stream, Role::Server)
 }
 
@@ -210,7 +216,7 @@ pub(crate) fn read_frame(r: &mut impl Read, role: Role, max_payload: usize) -> R
         126 => {
             let mut b = [0u8; 2];
             r.read_exact(&mut b)?;
-            u64::from(u16::from_be_bytes(b))
+            shortest(u64::from(u16::from_be_bytes(b)), 126)?
         }
         127 => {
             let mut b = [0u8; 8];
@@ -219,7 +225,7 @@ pub(crate) fn read_frame(r: &mut impl Read, role: Role, max_payload: usize) -> R
             if v >> 63 != 0 {
                 return Err(protocol(1002, "length high bit set"));
             }
-            v
+            shortest(v, 1 << 16)?
         }
         n => u64::from(n),
     };
@@ -239,6 +245,10 @@ pub(crate) fn read_frame(r: &mut impl Read, role: Role, max_payload: usize) -> R
         apply_mask(&mut payload, mask);
     }
     Ok(Frame { fin, opcode, payload })
+}
+
+fn shortest(len: u64, least: u64) -> Result<u64, WsError> {
+    if len < least { Err(protocol(1002, "length is not in its shortest form")) } else { Ok(len) }
 }
 
 fn apply_mask(payload: &mut [u8], mask: [u8; 4]) {
@@ -322,8 +332,12 @@ impl WsSender {
             state.close_sent = true;
         }
         let frame = encode_frame(opcode, payload, mask);
-        state.stream.write_all(&frame)?;
-        state.stream.flush()
+        let written = state.stream.write_all(&frame).and_then(|()| state.stream.flush());
+        if written.is_err() {
+            state.close_sent = true;
+            let _ = state.stream.shutdown(Shutdown::Both);
+        }
+        written
     }
 
     pub fn send_text(&self, text: &str) -> io::Result<()> {
@@ -375,7 +389,7 @@ impl WsSender {
 }
 
 pub struct WebSocket {
-    reader: BufReader<TcpStream>,
+    reader: BufReader<TimedStream>,
     sender: WsSender,
     role: Role,
     max_message: usize,
@@ -384,18 +398,11 @@ pub struct WebSocket {
 
 impl WebSocket {
     pub fn from_stream(stream: TcpStream, role: Role) -> io::Result<WebSocket> {
-        let writer = stream.try_clone()?;
-        Ok(WebSocket {
-            reader: BufReader::new(stream),
-            sender: WsSender { state: Arc::new(Mutex::new(SenderState { stream: writer, close_sent: false })), role },
-            role,
-            max_message: DEFAULT_MAX_MESSAGE,
-            closed: false,
-        })
+        Self::from_parts(BufReader::new(TimedStream::new(stream)), role)
     }
 
-    pub(crate) fn from_parts(reader: BufReader<TcpStream>, role: Role) -> io::Result<WebSocket> {
-        let writer = reader.get_ref().try_clone()?;
+    pub(crate) fn from_parts(reader: BufReader<TimedStream>, role: Role) -> io::Result<WebSocket> {
+        let writer = reader.get_ref().get_ref().try_clone()?;
         Ok(WebSocket {
             reader,
             sender: WsSender { state: Arc::new(Mutex::new(SenderState { stream: writer, close_sent: false })), role },
@@ -410,7 +417,7 @@ impl WebSocket {
     }
 
     pub fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
-        self.reader.get_ref().set_read_timeout(timeout)
+        self.reader.get_ref().get_ref().set_read_timeout(timeout)
     }
 
     pub fn sender(&self) -> WsSender {
