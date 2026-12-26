@@ -276,7 +276,11 @@ pub fn parse_value(value: Value) -> Result<Message, ParseFailure> {
     }
     let result = obj.remove("result");
     let error = obj.remove("error");
-    let Some(id) = id else { return reject("missing method") };
+    let id = match id {
+        Some(id) => id,
+        None if error.is_some() => None,
+        None => return reject("missing method"),
+    };
     match (result, error) {
         (Some(result), None) => match id {
             Some(id) => Ok(Message::Response(Response { id: Some(id), outcome: Ok(result) })),

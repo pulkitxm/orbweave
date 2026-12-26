@@ -44,11 +44,12 @@ fn ids() -> Vec<Value> {
 fn message(rng: &mut Rng) -> Value {
     let id = rng.pick(&ids()).clone();
     let params = rng.pick(&[json!({}), json!([]), json!([1, null]), json!({ "a": { "b": [1.5, "x"] } })]).clone();
-    match rng.below(5) {
+    match rng.below(6) {
         0 => json!({ "jsonrpc": "2.0", "id": id, "method": "ping" }),
         1 => json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": params }),
         2 => json!({ "jsonrpc": "2.0", "method": "notifications/x", "params": params }),
         3 => json!({ "jsonrpc": "2.0", "id": id, "result": params }),
+        4 => json!({ "jsonrpc": "2.0", "error": { "code": -32700, "message": "m" } }),
         _ => json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32000, "message": "m", "data": params } }),
     }
 }
@@ -92,6 +93,17 @@ fn batches_and_odd_ids_are_refused_without_an_id() {
     }
     let deep = "[".repeat(1_000_000);
     assert_eq!(jsonrpc::parse(deep.as_bytes()).unwrap_err().error.code, jsonrpc::PARSE_ERROR);
+}
+
+#[test]
+fn an_error_without_an_id_is_not_answered() {
+    let (server, _) = server(false);
+    let (mut output, writer) = std::io::pipe().unwrap();
+    let input = &b"{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32700,\"message\":\"m\"}}\n"[..];
+    server.serve_stream(input, writer, Caller::stream(None)).unwrap();
+    let mut answer = String::new();
+    output.read_to_string(&mut answer).unwrap();
+    assert_eq!(answer, "");
 }
 
 fn session_line(rng: &mut Rng, id: usize) -> Value {
