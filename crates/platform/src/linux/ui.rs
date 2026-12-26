@@ -1,8 +1,9 @@
+use std::cell::{Cell, RefCell};
 use std::ffi::{CString, c_char, c_int};
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use super::address::origin_of;
-use super::dispatch;
 use super::ffi::{
     FALSE, GType, Ptr, TRUE, borrowed, connect, cstring, g_object_ref, g_object_unref, instance_is,
     webkit_device_info_permission_request_get_type, webkit_file_chooser_request_cancel, webkit_file_chooser_request_get_select_multiple,
@@ -17,20 +18,53 @@ use super::ffi::{
 };
 use super::navigation::current_url;
 use super::registry::id_from;
-use super::runtime;
 use super::settle::Settle;
-use crate::types::{DialogKind, Event};
+use super::{browse, dispatch, runtime};
+use crate::types::{DialogKind, Event, WebViewId};
 
 type TypeGetter = unsafe fn() -> GType;
 
 const ALERT: c_int = 0;
 const CONFIRM: c_int = 1;
 const PROMPT: c_int = 2;
+const LOAD_COMMITTED: c_int = 2;
+
+thread_local! {
+    static ASKING: RefCell<Vec<WebViewId>> = const { RefCell::new(Vec::new()) };
+    static IN_PAGE: Cell<Option<WebViewId>> = const { Cell::new(None) };
+}
+
+pub(crate) fn take_asking_page() -> Option<WebViewId> {
+    ASKING.with_borrow_mut(|asking| if asking.is_empty() { None } else { Some(asking.remove(0)) })
+}
+
+fn stop_asking(page: WebViewId) {
+    ASKING.with_borrow_mut(|asking| {
+        if let Some(position) = asking.iter().position(|asked| *asked == page) {
+            asking.remove(position);
+        }
+    });
+}
+
+impl super::App {
+    pub fn show_dialog_in_page(&mut self, page: WebViewId) -> bool {
+        IN_PAGE.set(Some(page));
+        true
+    }
+}
 
 pub(crate) fn connect_view(view: Ptr, data: Ptr) {
     connect(view, c"script-dialog", on_script_dialog as Ptr, data);
     connect(view, c"permission-request", on_permission_request as Ptr, data);
     connect(view, c"run-file-chooser", on_file_chooser as Ptr, data);
+    connect(view, c"load-changed", on_load_changed as Ptr, data);
+    browse::connect_view(view, data);
+}
+
+unsafe extern "C" fn on_load_changed(_view: Ptr, event: c_int, data: Ptr) {
+    if event == LOAD_COMMITTED {
+        browse::dismiss_page(id_from(data));
+    }
 }
 
 pub(crate) fn dialog_kind(kind: c_int) -> DialogKind {
@@ -68,9 +102,22 @@ unsafe extern "C" fn on_script_dialog(_view: Ptr, dialog: Ptr, data: Ptr) -> c_i
     let default = (kind == DialogKind::Prompt).then(|| borrowed(unsafe { webkit_script_dialog_prompt_get_default_text(dialog) }));
     let held = unsafe { webkit_script_dialog_ref(dialog) } as usize;
     let fallback = (kind == DialogKind::BeforeUnload).then(String::new);
-    let settle = Settle::new(move |answer: Option<String>| dispatch::idle(move || answer_dialog(held as Ptr, kind, answer)), fallback);
-    runtime::emit(Event::Dialog { webview: id_from(data), kind, message, default, reply: Box::new(move |answer| settle.finish(answer)) });
-    TRUE
+    let in_page = Rc::new(Cell::new(false));
+    let shown = Rc::clone(&in_page);
+    let complete = move |answer: Option<String>| {
+        dispatch::idle(move || {
+            if shown.get() {
+                unsafe { webkit_script_dialog_unref(held as Ptr) };
+            } else {
+                answer_dialog(held as Ptr, kind, answer);
+            }
+        });
+    };
+    let settle = Settle::new(complete, fallback);
+    let webview = id_from(data);
+    runtime::emit(Event::Dialog { webview, kind, message, default, reply: Box::new(move |answer| settle.finish(answer)) });
+    in_page.set(IN_PAGE.take() == Some(webview));
+    c_int::from(!in_page.get())
 }
 
 fn media_kind(request: Ptr) -> &'static str {
@@ -151,7 +198,12 @@ unsafe extern "C" fn on_file_chooser(_view: Ptr, request: Ptr, data: Ptr) -> c_i
     let multiple = unsafe { webkit_file_chooser_request_get_select_multiple(request) } != FALSE;
     let held = unsafe { g_object_ref(request) } as usize;
     let settle = Settle::new(move |paths: Vec<PathBuf>| finish_file_chooser(held as Ptr, paths), Vec::new());
-    runtime::emit(Event::FileChooser { webview: id_from(data), multiple, reply: Box::new(move |paths| settle.finish(paths)) });
+    let webview = id_from(data);
+    browse::dismiss_page(webview);
+    ASKING.with_borrow_mut(|asking| asking.push(webview));
+    let reply = Box::new(move |paths| settle.finish(paths));
+    runtime::emit(Event::FileChooser { webview, multiple, reply });
+    dispatch::idle(move || stop_asking(webview));
     TRUE
 }
 

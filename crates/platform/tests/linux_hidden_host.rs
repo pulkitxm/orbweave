@@ -7,6 +7,9 @@ fn main() {
 }
 
 #[cfg(target_os = "linux")]
+mod gtk_log;
+
+#[cfg(target_os = "linux")]
 mod scenario {
     use std::cell::RefCell;
     use std::collections::{HashMap, VecDeque};
@@ -269,19 +272,8 @@ mod scenario {
                 let page = page();
                 app.destroy_webview(page);
                 check(app.url(page).is_none(), "hosted view is gone");
-                next(app);
+                wait_then(app, "its print dialog to close", || gtk::windows(PRINT_DIALOG).is_empty(), next);
             });
-        });
-        step("a print dialog outlives its tab without printing trouble", |app| {
-            gtk::respond(gtk::windows(PRINT_DIALOG)[0], RESPONSE_OK);
-            wait_then(
-                app,
-                "the orphaned print dialog to close",
-                || gtk::windows(PRINT_DIALOG).is_empty(),
-                |app| {
-                    later(app, Duration::from_millis(500), next);
-                },
-            );
         });
         step("quitting does not wait for an open dialog", |app| {
             app.choose_files(Some(window()), false, Box::new(|_| {}));
@@ -389,6 +381,11 @@ mod scenario {
         );
     }
 
+    fn page_prints(app: &mut App, then: impl FnOnce(&mut App) + 'static) {
+        app.eval(page(), World::Page, "setTimeout(() => print()); return 1;", Box::new(|_, _| {}));
+        wait_then(app, "the page's print dialog", || gtk::windows(PRINT_DIALOG).len() == 1, then);
+    }
+
     fn queue_visible_steps() {
         step("files open in their default app", |app| {
             let note = scratch("note.txt");
@@ -430,8 +427,51 @@ mod scenario {
             check(app.show_inspector(page(), true).is_ok(), "inspector accepted");
             wait_then(app, "the inspector window", move || gtk::toplevel_count() > before, next);
         });
+        step("print requests share one dialog", |app| {
+            open_print_dialog(app, |app| {
+                open_print_dialog(app, |app| {
+                    check(gtk::windows(PRINT_DIALOG).len() == 1, "one print dialog");
+                    gtk::close(gtk::windows(PRINT_DIALOG)[0]);
+                    wait_then(app, "the shared dialog to close", || gtk::windows(PRINT_DIALOG).is_empty(), next);
+                });
+            });
+        });
+        step("a page prints through a dialog that can be closed", |app| {
+            page_prints(app, |app| {
+                gtk::close(gtk::windows(PRINT_DIALOG)[0]);
+                wait_then(app, "the page's print dialog to close", || gtk::windows(PRINT_DIALOG).is_empty(), next);
+            });
+        });
+        step("navigating closes the page's print dialog", |app| {
+            open_print_dialog(app, |app| {
+                app.load_url(page(), PAGE);
+                wait_then(app, "the old page's print dialog to close", || gtk::windows(PRINT_DIALOG).is_empty(), next);
+            });
+        });
+        step("a window closes its dialogs", |app| {
+            let extra = app.create_window(WindowOptions { title: "extra".into(), frame: None, min_size: (400.0, 300.0) });
+            let answers = Rc::new(RefCell::new(Vec::new()));
+            for multiple in [false, true] {
+                let files = Rc::clone(&answers);
+                app.choose_files(Some(extra), multiple, Box::new(move |paths| files.borrow_mut().push(paths.is_empty())));
+            }
+            let saved = Rc::clone(&answers);
+            let save = Box::new(move |_: &mut App, chosen| saved.borrow_mut().push(chosen == Ok(None)));
+            app.choose_save_path(Some(extra), &scratch("report.txt"), save);
+            app.print(page(), Some(extra), Box::new(|_, result| check(result.is_ok(), "print in the extra window")));
+            let open = || gtk::windows(FILE_DIALOG).len() == 3 && gtk::windows(PRINT_DIALOG).len() == 1;
+            wait_then(app, "four dialogs", open, move |app| {
+                app.close_window(extra);
+                let closed = move || {
+                    let gone = gtk::windows(FILE_DIALOG).is_empty() && gtk::windows(PRINT_DIALOG).is_empty();
+                    gone && *answers.borrow() == [true, true, true]
+                };
+                wait_then(app, "every dialog to close unanswered", closed, next);
+            });
+        });
         step("the hidden app opens no dialog", |app| {
             set_hidden(true);
+            app.eval(page(), World::Page, "window.print(); return 1;", Box::new(|_, _| {}));
             app.choose_files(Some(window()), false, Box::new(|paths| check(paths.is_empty(), "no files while hidden")));
             check(app.show_inspector(page(), false).is_err(), "no inspector while hidden");
             check(!app.open_path(&scratch("note.txt")), "no app started while hidden");
@@ -440,9 +480,11 @@ mod scenario {
                 Some(window()),
                 Box::new(|app, result| {
                     check(result == Err("printing needs a visible window".into()), &format!("hidden print {result:?}"));
-                    check(gtk::windows(FILE_DIALOG).is_empty() && gtk::windows(PRINT_DIALOG).is_empty(), "no dialog while hidden");
-                    set_hidden(false);
-                    next(app);
+                    later(app, Duration::from_millis(700), |app| {
+                        check(gtk::windows(FILE_DIALOG).is_empty() && gtk::windows(PRINT_DIALOG).is_empty(), "no dialog while hidden");
+                        set_hidden(false);
+                        next(app);
+                    });
                 }),
             );
         });
@@ -531,7 +573,7 @@ mod scenario {
     pub fn start() {
         unsafe { std::env::remove_var("ORBWEAVE_HEADLESS") };
         unsafe { std::env::set_var("GDK_DEBUG", "no-portals") };
-        gtk::fail_on_criticals();
+        super::gtk_log::fail_on_criticals();
         install_default_app();
         std::thread::spawn(|| {
             std::thread::sleep(WATCHDOG);
@@ -583,36 +625,6 @@ mod gtk {
             .collect()
     }
 
-    #[repr(C)]
-    struct LogField {
-        key: *const c_char,
-        value: *const c_void,
-        length: isize,
-    }
-
-    const CRITICAL_LEVEL: c_int = 1 << 3;
-    const SEATLESS_KEYBOARD: &str = "gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed";
-
-    fn field(fields: &[LogField], key: &CStr) -> String {
-        let found = fields.iter().find(|field| unsafe { CStr::from_ptr(field.key) } == key);
-        found.map_or_else(String::new, |field| unsafe { CStr::from_ptr(field.value.cast()) }.to_string_lossy().into_owned())
-    }
-
-    unsafe extern "C" fn write_log(level: c_int, fields: *const LogField, count: usize, data: Ptr) -> c_int {
-        let named = unsafe { std::slice::from_raw_parts(fields, count) };
-        let message = field(named, c"MESSAGE");
-        if level & CRITICAL_LEVEL != 0 && message != SEATLESS_KEYBOARD {
-            eprintln!("FAIL: {}-CRITICAL: {message}", field(named, c"GLIB_DOMAIN"));
-            std::process::exit(3);
-        }
-        gtk!(g_log_writer_default(level => c_int, fields => *const LogField, count => usize, data => Ptr) -> c_int)
-    }
-
-    pub fn fail_on_criticals() {
-        type Writer = unsafe extern "C" fn(c_int, *const LogField, usize, Ptr) -> c_int;
-        gtk!(g_log_set_writer_func(write_log => Writer, std::ptr::null_mut() => Ptr, std::ptr::null_mut() => Ptr) -> ());
-    }
-
     fn find(widget: Ptr, kind: &str) -> Option<Ptr> {
         if is(widget, kind) {
             return Some(widget);
@@ -638,6 +650,10 @@ mod gtk {
 
     pub fn windows(kind: &str) -> Vec<Ptr> {
         toplevels().into_iter().filter(|window| is(*window, kind) && gtk!(gtk_widget_get_mapped(*window => Ptr) -> c_int) != 0).collect()
+    }
+
+    pub fn close(window: Ptr) {
+        gtk!(gtk_window_close(window => Ptr) -> ());
     }
 
     pub fn respond(dialog: Ptr, response: c_int) {
