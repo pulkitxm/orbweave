@@ -214,6 +214,9 @@ fn run_clear(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     };
     match result {
         Ok(removed) => {
+            for space in spaces.unwrap_or_else(|| ctx.browser.state.spaces.iter().map(|space| space.id.clone()).collect()) {
+                super::translate::clear(ctx.browser, &space);
+            }
             ctx.browser.windows.mark_dirty();
             responder.ok(json!({ "removed": removed }));
         }
