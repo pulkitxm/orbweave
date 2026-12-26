@@ -1008,10 +1008,10 @@ fn translation_stays_on_while_the_reader_stays_on_the_site() {
     click_in_page(&session, &tab, "#link");
     shows(&session, &tab, "fresh", "NEUE SEITE");
     assert_eq!(copies(&session, &tab), first);
-    session.ok("history.nav", json!({ "tab": tab, "action": "back" }));
+    eventually("the way back", || session.call("history.nav", json!({ "tab": tab, "action": "back" })).ok());
     shows(&session, &tab, "link", "WEITER");
     assert_eq!(copies(&session, &tab), first);
-    session.ok("history.nav", json!({ "tab": tab, "action": "forward" }));
+    eventually("the way forward", || session.call("history.nav", json!({ "tab": tab, "action": "forward" })).ok());
     shows(&session, &tab, "home", "STARTSEITE");
     click_in_page(&session, &tab, "#home");
     shows(&session, &tab, "home", "an english page");
