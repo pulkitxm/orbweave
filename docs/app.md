@@ -122,6 +122,7 @@ The MCP core profile lists 20 tools; `full` lists every command; packs add group
 - `Browser::close_tab` and `Browser::release_webview` (sleep) free the webview and fail its waiters.
 - Each Space has its own data store (`Store::Persistent(store_key_bytes(key))`, or `Store::Ephemeral(n)` for ephemeral Spaces). Agent tabs share the Space's logins.
 - `page::user_scripts` supplies the scripts each tab webview gets (the agent runtime in the agent world).
+- Built-in pages (`orbweave://settings`, `library`, `start`, `tasks` and `import`) call commands as the person, so agents cannot use page tools on them, not even in a tab of their own (`env/dangerous.rs`). Agents also cannot open `orbweave://import` (`surfaces/policy.rs`), because imports are for people only.
 
 ### Persistence and events
 
@@ -230,11 +231,11 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | Slice | Commands |
 |---|---|
 | browse | 92 |
-| data | 43 |
+| data | 44 |
 | surfaces | 30 |
 | page | 85 |
 | env | 45 |
-| total | 295 |
+| total | 296 |
 
 ### browse (92 commands)
 
@@ -333,7 +334,7 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `zoom.out` | Manage | `orbweave zoom out` | `zoom_out` | full | shortcuts |
 | `zoom.reset` | Manage | `orbweave zoom reset` | `zoom_reset` | full | shortcuts |
 
-### data (43 commands)
+### data (44 commands)
 
 | Registry id | Permission | CLI | MCP tool | Profile | Source |
 |---|---|---|---|---|---|
@@ -358,6 +359,7 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `import.firefox` | Admin | `orbweave import firefox` | `import_firefox` | full | import |
 | `import.list` | Read | `orbweave import list` | `import_list` | full | import |
 | `import.safari` | Admin | `orbweave import safari` | `import_safari` | full | import |
+| `import.show` | Admin | `orbweave import show` | `import_show` | full | import |
 | `settings.get` | Read | `orbweave settings get` | `settings_get` | full | tab-lifecycle |
 | `settings.reset` | Sensitive | `orbweave settings reset` | `settings_reset` | full | tab-lifecycle |
 | `settings.set` | Sensitive | `orbweave settings set` | `settings_set` | full | tab-lifecycle |

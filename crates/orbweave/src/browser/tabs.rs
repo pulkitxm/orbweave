@@ -7,8 +7,14 @@ use super::Browser;
 use crate::commands::{browse, env};
 use crate::error::{CommandError, ErrorCode};
 
-pub const CHROME_PAGES: &[(&str, &str)] =
-    &[("settings", "settings.html"), ("library", "library.html"), ("start", "start.html"), ("tasks", "tasks.html")];
+pub const IMPORT_PAGE: &str = "import.html";
+pub const CHROME_PAGES: &[(&str, &str)] = &[
+    ("settings", "settings.html"),
+    ("library", "library.html"),
+    ("start", "start.html"),
+    ("tasks", "tasks.html"),
+    ("import", IMPORT_PAGE),
+];
 
 pub fn chrome_page(url: &str) -> Option<&'static str> {
     let rest = url.strip_prefix("orbweave://")?;

@@ -42,6 +42,7 @@ pub const SHARED_SETTINGS: &[&str] = &[
     "appearance.mode",
     "appearance.sidebar_side",
     "appearance.show_url_bar",
+    "appearance.page_frame",
     "appearance.motion",
     "privacy.https_upgrade",
     "privacy.block_trackers",

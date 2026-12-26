@@ -2,6 +2,9 @@
   'use strict';
 
   const FALLBACK = { color: '#7c6cf2', accent: '#f26c9c' };
+  const MARK_CONTRAST = 3.2;
+  const LIGHT = { surface: [244, 244, 245], ink: [0, 0, 0], tint: 0.08, fill: 0.1 };
+  const DARK = { surface: [25, 25, 28], ink: [255, 255, 255], tint: 0.12, fill: 0.13 };
 
   function parseHex(value) {
     if (typeof value !== 'string') return null;
@@ -27,6 +30,18 @@
     return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
   }
 
+  function contrast(a, b) {
+    const [low, high] = [luminance(a), luminance(b)].sort((x, y) => x - y);
+    return (high + 0.05) / (low + 0.05);
+  }
+
+  function readableMark(rgb, look) {
+    const under = mix(mix(look.surface, rgb, look.tint), look.ink, look.fill);
+    let mark = rgb;
+    for (let step = 1; contrast(mark, under) < MARK_CONTRAST && step <= 20; step += 1) mark = mix(rgb, look.ink, step / 20);
+    return mark;
+  }
+
   function safeColor(value, fallback) {
     const rgb = parseHex(value);
     return rgb ? toHex(rgb) : fallback;
@@ -34,7 +49,7 @@
 
   function themeVars(theme) {
     const base = parseHex(theme && theme.color) || parseHex(FALLBACK.color);
-    return { '--space-color': toHex(base) };
+    return { '--space-color': toHex(base), '--space-mark-light': toHex(readableMark(base, LIGHT)), '--space-mark-dark': toHex(readableMark(base, DARK)) };
   }
 
   function motion(setting, osReduces) {
@@ -58,5 +73,5 @@
     return doc.documentElement.dataset.motion !== 'reduce' && doc.documentElement.dataset.motion !== 'off';
   }
 
-  root.OrbTheme = { parseHex, toHex, mix, luminance, safeColor, themeVars, motion, watchMotion, animates };
+  root.OrbTheme = { parseHex, toHex, mix, luminance, contrast, safeColor, themeVars, motion, watchMotion, animates };
 })(globalThis);

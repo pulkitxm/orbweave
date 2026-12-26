@@ -39,7 +39,7 @@
     ok(!built.flat.some((i) => i.args.tab === 't_news'));
   });
 
-  test('typing groups go to, tabs, history and commands in a fixed order', () => {
+  test('typing groups a known site, search, history and commands in a fixed order', () => {
     const state = F.state();
     const built = P.build({
       state,
@@ -48,11 +48,18 @@
       history: [{ url: 'https://docs.example.com/old', title: 'Old docs' }],
       commands: [{ id: 'library.show', title: 'Show library', summary: 'History and downloads' }, { id: 'history.show', title: 'Show docs history' }],
     });
-    eq(built.groups.map((g) => g.kind), ['tab', 'history', 'command', 'search']);
+    eq(built.groups.map((g) => g.kind), ['top', 'search', 'history', 'command']);
     eq(built.flat[0].command, 'tab.show');
-    eq(built.groups[1].items[0].args, { url: 'https://docs.example.com/old', background: false });
-    eq(built.groups[2].items.map((i) => i.command), ['history.show']);
-    eq(built.groups[3].items[0].subtitle, 'Search DuckDuckGo');
+    eq(built.groups[1].items[0].subtitle, 'Search DuckDuckGo');
+    eq(built.groups[2].items[0].args, { url: 'https://docs.example.com/old', background: false });
+    eq(built.groups[3].items.map((i) => i.command), ['history.show']);
+  });
+
+  test('Enter searches unless the words start a known address', () => {
+    const state = F.state();
+    const first = (query) => P.build({ state, query, tab: 't_news', history: [{ url: 'https://www.github.com/', title: 'GitHub' }] }).flat[0];
+    eq(first('git').args.url, 'https://www.github.com/');
+    for (const query of ['g', 'hub', 'git help', 'sleep', 'roadmap', 'old docs']) eq([query, first(query).kind], [query, 'search']);
   });
 
   test('the current mode navigates the active tab instead of opening one', () => {

@@ -1,3 +1,7 @@
+.column {
+  width: min(60rem, 100%);
+}
+
 .table {
   position: relative;
   overflow-x: auto;

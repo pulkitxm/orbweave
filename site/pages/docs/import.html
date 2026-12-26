@@ -2,7 +2,22 @@ title: Import from Arc and other browsers
 description: Import bookmarks from Chrome, Edge, Brave, Firefox and Safari, and Spaces, pinned tabs, folders and favorites from Arc. What is left behind and why.
 status: building
 ---
-<p>orbweave can bring in bookmarks from Chrome, Edge, Brave, Firefox and Safari, and the sidebar from Arc. Import reads the other browser's files from disk and never contacts a server. You run it from a terminal. There is no import screen yet.</p>
+<p>orbweave can bring in bookmarks from Chrome, Edge, Brave, Firefox and Safari, and the sidebar from Arc. Import reads the other browser's files from disk and never contacts a server. You see what comes over before anything changes.</p>
+
+<h2>Import with the import page</h2>
+<p>Open it in one of these ways:</p>
+<ul>
+<li>Type <code>import from another browser</code> in the <a href="/docs/command-bar/">command bar</a>.</li>
+<li>In Settings, General, choose <strong>Choose browser</strong>.</li>
+<li>On the start page, choose <strong>Import from another browser</strong>. The start page offers this until you have a favorite, a pinned tab or a saved page.</li>
+<li>Go to <code>orbweave://import</code>, or run <code>orbweave import show</code> in a terminal.</li>
+</ul>
+<ol>
+<li>Choose a browser and profile. If yours is not listed, choose the browser under <strong>Choose a file</strong> and enter the full path of its bookmarks file.</li>
+<li>Check the list of Spaces, their links and your favorites. Nothing has changed yet.</li>
+<li>Press <strong>Import</strong>, then go to the new Space.</li>
+</ol>
+<p>If a file cannot be read, the page says why and what to do next. orbweave does not read bookmarks saved as HTML.</p>
 
 <h2>What is imported from each browser</h2>
 <table>
@@ -13,7 +28,7 @@ status: building
 <tr><td>Brave</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td><td>Bookmarks</td></tr>
 <tr><td>Firefox</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td><td>Bookmarks</td></tr>
 <tr><td>Safari</td><td class="yes">Yes</td><td class="no">No</td><td class="no">No</td><td>Bookmarks and Reading List</td></tr>
-<tr><td>Arc</td><td class="yes">Yes</td><td class="no">No</td><td class="no">No</td><td>Spaces, pinned tabs, folders, Today tabs and favorites</td></tr>
+<tr><td>Arc</td><td class="yes">Yes</td><td class="part">With <code>--file</code></td><td class="part">With <code>--file</code></td><td>Spaces with their colors and icons, pinned tabs, folders, Today tabs and favorites</td></tr>
 </tbody>
 </table>
 <p>Where the data comes from:</p>
@@ -21,14 +36,14 @@ status: building
 <li><strong>Chrome, Edge and Brave:</strong> the <code>Bookmarks</code> file of each profile (<code>Default</code>, <code>Profile 1</code> and so on).</li>
 <li><strong>Firefox:</strong> the newest automatic bookmark backup in the profile's <code>bookmarkbackups</code> folder. Bookmarks added since that backup are not in it. Snap installs on Linux are found too.</li>
 <li><strong>Safari:</strong> <code>~/Library/Safari/Bookmarks.plist</code>. macOS protects that folder, so the import can fail until you give orbweave Full Disk Access in System Settings. You can remove it afterwards.</li>
-<li><strong>Arc:</strong> <code>StorableSidebar.json</code> in Arc's Application Support folder.</li>
+<li><strong>Arc:</strong> <code>StorableSidebar.json</code> in Arc's Application Support folder, or the file Arc's own export writes, <code>Arc Data Export.md</code>. The exported file has no colors or icons, and everything in it arrives as pinned tabs and folders.</li>
 </ul>
 
 <h2>Importing from Arc</h2>
 <table>
 <thead><tr><th>In Arc</th><th>In orbweave</th></tr></thead>
 <tbody>
-<tr><td>Space</td><td>Space with the same name, and its emoji icon if it has one. Colors are not carried over</td></tr>
+<tr><td>Space</td><td>Space with the same name, color and icon. A Space you have already styled keeps its look</td></tr>
 <tr><td>Pinned tabs</td><td>Pinned tabs in that Space</td></tr>
 <tr><td>Folders in the pinned section</td><td>Folders</td></tr>
 <tr><td>Unpinned tabs</td><td>Today tabs</td></tr>
@@ -54,13 +69,16 @@ $ orbweave import list
 $ orbweave import arc --dry-run
 $ orbweave import arc
 
+# the file Arc's own export wrote
+$ orbweave import arc --file "/Users/ada/Downloads/Arc Data Export.md"
+
 # one Chrome profile into an existing Space
 $ orbweave import chrome --profile "Profile 1" --into work
 
 # a bookmarks file from somewhere else, as a full path
 $ orbweave import edge --file "/Users/ada/Desktop/Bookmarks"</code></pre>
 <p>Each import prints how many links came in, for example <code>ok imported 3 links from chrome into Chrome</code>. A dry run changes nothing. Running an import again adds only addresses that are not there yet. Only web addresses and <code>file:</code> links are imported.</p>
-<p>Agents can call <code>import_list</code>. The imports themselves are Admin commands, so only a person can run them.</p>
+<p>Agents can call <code>import_list</code>. The imports themselves and <code>import_show</code> are Admin commands, so only a person can run them. Agents cannot open the import page, and page tools do not work on any of the browser's own pages.</p>
 
 <h2>What is not imported, and why</h2>
 <h3>History</h3>

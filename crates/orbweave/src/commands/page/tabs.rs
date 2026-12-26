@@ -50,7 +50,7 @@ pub fn tab_open() -> Command {
         params: vec![
             Field::required("url", "Address to load", Shape::formatted("uri")),
             Field::optional("space", "Space to open in; defaults to the active Space", Shape::string()),
-            Field::optional("background", "Open as a hidden background tab instead of showing it", Shape::Bool).with_default(json!(true)),
+            Field::optional("background", "Open as a hidden background tab; on by default for agents, off for people", Shape::Bool),
             Field::optional("group", "Sidebar folder id to put the tab in", Shape::string()),
             Field::optional("reuse", "Reuse a tab that already shows this URL", Shape::one_of(REUSE)).with_default(json!("never")),
             Field::optional("waitUntil", "Load state to wait for before returning", Shape::one_of(WAIT_STATES)).with_default(json!("load")),
@@ -344,7 +344,8 @@ fn describe_loaded(browser: &Browser, tab: &str) -> Value {
 
 fn open(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let url = text(&args, "url").unwrap_or_default().to_owned();
-    let background = args.get("background").and_then(Value::as_bool).unwrap_or(true);
+    let hidden = ctx.caller.is_agent() || ctx.browser.windows.main().is_none();
+    let background = args.get("background").and_then(Value::as_bool).unwrap_or(hidden);
     let wait = text(&args, "waitUntil").unwrap_or("load").to_owned();
     let want_snapshot = args.get("snapshot").and_then(Value::as_bool).unwrap_or(false);
     let limit = timeout(&args, NAV_TIMEOUT);

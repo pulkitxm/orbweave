@@ -76,6 +76,22 @@
     return Math.round(n / 1000) + 'K';
   }
 
+  function day(ms, now) {
+    const start = (at) => new Date(at).setHours(0, 0, 0, 0);
+    const days = Math.round((start(now) - start(ms)) / 86400000);
+    if (days <= 0) return 'Today';
+    if (days === 1) return 'Yesterday';
+    const year = new Date(ms).getFullYear() === new Date(now).getFullYear() ? undefined : 'numeric';
+    return new Date(ms).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year });
+  }
+
+  let clock = null;
+
+  function time(ms) {
+    clock = clock || new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+    return clock.format(ms);
+  }
+
   function ago(ms, now) {
     const seconds = Math.max(0, Math.round((now - ms) / 1000));
     if (seconds < 60) return 'Just now';
@@ -137,5 +153,5 @@
     return host.replace(/^(www\.)+/i, '').toLowerCase();
   }
 
-  root.OrbFormat = { siteKey, splitUrl, hostOf, displayUrl, displayTitle, bytes, middle, timeLeft, count, ago, fraction, downloadCaption, looksLikeUrl, toUrl, initials };
+  root.OrbFormat = { day, time, siteKey, splitUrl, hostOf, displayUrl, displayTitle, bytes, middle, timeLeft, count, ago, fraction, downloadCaption, looksLikeUrl, toUrl, initials };
 })(globalThis);

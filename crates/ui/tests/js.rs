@@ -1,12 +1,13 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const JSC_CANDIDATES: [&str; 2] = [
+const JSC_CANDIDATES: [&str; 3] = [
     "/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc",
     "/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc",
+    "/usr/bin/jsc",
 ];
 
-const LOGIC_MODULES: [&str; 13] = [
+const LOGIC_MODULES: [&str; 15] = [
     "bridge.js",
     "format.js",
     "theme.js",
@@ -20,6 +21,8 @@ const LOGIC_MODULES: [&str; 13] = [
     "settings-model.js",
     "start.js",
     "tasks.js",
+    "import.js",
+    "library.js",
 ];
 
 fn jsc() -> Option<PathBuf> {

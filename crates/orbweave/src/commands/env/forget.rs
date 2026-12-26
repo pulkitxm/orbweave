@@ -40,7 +40,7 @@ fn registrable<'a>(host: &'a str, is_suffix: &impl Fn(&str) -> Option<bool>) -> 
     host.rmatch_indices('.').map(|(dot, _)| &host[dot + 1..]).find(own).unwrap_or(host)
 }
 
-fn share_data(a: &str, b: &str) -> bool {
+pub fn share_data(a: &str, b: &str) -> bool {
     a == b || registrable(a, &is_public_suffix) == registrable(b, &is_public_suffix)
 }
 
@@ -149,6 +149,7 @@ fn sweep(browser: &mut Browser, app: &mut orbweave_platform::App) {
                 crate::browser::with(app, move |browser, _| match result {
                     Ok(_) => {
                         save(browser);
+                        crate::commands::browse::translate::clear(browser, &space);
                         browser.events.emit("data.cleared", cleared);
                     }
                     Err(error) => {

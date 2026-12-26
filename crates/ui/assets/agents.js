@@ -94,5 +94,46 @@
     return { label: 'Take over from ' + name, icon: 'hand', command: 'agents.take.over', args: { tab: tabId } };
   }
 
-  root.OrbAgents = { APPROVAL_CHOICES, choice, approvalArgs, fromAgent, visible, ownedTabs, caption, summaries, agentFor, driver, takeoverItem };
+  function spaceNews(before, after) {
+    if (before.active_space === after.active_space) return [];
+    const space = (after.spaces || []).find((s) => s.id === after.active_space);
+    return space ? ['Space: ' + space.name] : [];
+  }
+
+  function downloadNews(before, after) {
+    const known = new Map((before.downloads || []).map((d) => [d.download, d.state]));
+    return (after.downloads || [])
+      .filter((d) => known.get(d.download) !== d.state)
+      .map((d) => {
+        if (d.state === 'done') return d.name + ' downloaded';
+        if (d.state === 'failed') return d.name + ' did not download' + (d.error ? ': ' + d.error : '');
+        return d.state === 'in_progress' ? 'Downloading ' + d.name : '';
+      });
+  }
+
+  function agentNews(before, after) {
+    if (!visible(after)) return [];
+    const name = (agent) => agent.name || agent.id;
+    const was = new Map((before.agents || []).map((agent) => [agent.id, agent]));
+    const now = new Set((after.agents || []).map((agent) => agent.id));
+    const changed = (after.agents || []).map((agent) => {
+      const old = was.get(agent.id);
+      if (!old) return name(agent) + ' started';
+      if (!!old.paused === !!agent.paused) return '';
+      return name(agent) + (agent.paused ? ' paused' : ' resumed');
+    });
+    return changed.concat((before.agents || []).filter((agent) => !now.has(agent.id)).map((agent) => name(agent) + ' stopped'));
+  }
+
+  function updateNews(before, after) {
+    const label = (state) => (state.update && state.update.pill && state.update.pill.label) || '';
+    return label(after) === label(before) ? [] : [label(after)];
+  }
+
+  function news(before, after) {
+    if (!before || !after) return [];
+    return [spaceNews, downloadNews, agentNews, updateNews].flatMap((read) => read(before, after)).filter(Boolean);
+  }
+
+  root.OrbAgents = { APPROVAL_CHOICES, choice, approvalArgs, fromAgent, visible, ownedTabs, caption, summaries, agentFor, driver, takeoverItem, news };
 })(globalThis);

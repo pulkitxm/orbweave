@@ -24,6 +24,32 @@ fn html(title: &str, body: &str) -> Response {
     Response::new(200).header("Content-Type", "text/html; charset=utf-8").body(page.into_bytes())
 }
 
+fn foreign(kind: &str) -> Response {
+    let lines = |count: usize, height: usize| -> String {
+        (1..=count).map(|n| format!("<p id=\"z{n}\" style=\"margin:0;height:{height}px\">zeile nummer {n}</p>")).collect()
+    };
+    let body = match kind {
+        "repeats" => "<ul><li class=\"copy\">counted menue</li><li class=\"copy\">counted menue</li></ul><table><tr><td class=\"copy\">counted menue</td></tr></table><button class=\"copy\">counted   menue</button><p id=\"other\">counted absatz</p><a id=\"link\" href=\"/foreign/linked\">weiter</a>".to_owned(),
+        "linked" => "<p class=\"copy\">counted menue</p><p id=\"fresh\">neue seite</p><a id=\"home\" href=\"/foreign/home\">startseite</a>".to_owned(),
+        "home" => "<p id=\"home\">an english page</p><a id=\"back\" href=\"/foreign/linked\">back</a>".to_owned(),
+        "spared" => "<p>3.14</p><p>12 kg</p><p>10:30 am</p><p>https://example.com/pfad</p><p>name@example.com</p><p>www.example.com</p><p>example.com</p><p>2026-01-02T10:00Z</p><p>3. Januar 2026</p><p>x</p><p>Hauptstr. 5, 10115 Berlin</p><address>Lange Gasse 7<br>10115 Berlin</address><ul><li>Deutsch</li><li>English</li><li>Fran\u{e7}ais</li></ul><div><a>Espa\u{f1}ol</a> | <a>Italiano (IT)</a></div><p><a hreflang=\"da\">Dansk</a></p><p class=\"sent\">im januar 2026</p><p class=\"sent\">zimmer 12</p><p class=\"sent\">deutsch</p><script>document.documentElement.lang = 'de';</script>".to_owned(),
+        "long" => {
+            let filler: String = (3..=6).map(|n| format!("Der satz mit der nummer {n} steht auch noch hier. ")).collect();
+            format!(
+                "<p id=\"long\">Der erste satz hat <a href=\"/page/one\">einen link</a> darin.\n Der zweite satz ist <b>sehr\n fett. Und</b> dann geht es am dritten satz weiter. {filler}<i>Ganz zum schluss</i> kommt das ende.</p><p id=\"after\">danach</p>"
+            )
+        }
+        "live" => format!(
+            "<p id=\"clock\">stand null</p><p id=\"stubborn\">bleibt so</p><p id=\"edited\">anfang</p><p id=\"part\">das <b>eine</b> wort</p><div id=\"feed\"></div>{}<script>window.fights = 0; const stubborn = document.getElementById('stubborn'); new MutationObserver(() => {{ if (stubborn.textContent !== 'bleibt so') {{ window.fights += 1; stubborn.textContent = 'bleibt so'; }} }}).observe(stubborn, {{ childList: true, characterData: true, subtree: true }}); let turn = 0; const timer = setInterval(() => {{ turn += 1; document.getElementById('clock').firstChild.data = 'stand ' + 'ab'.repeat(turn); if (turn === 25) {{ clearInterval(timer); document.getElementById('clock').textContent = 'uhr fertig'; }} }}, 40);</script>",
+            lines(30, 20)
+        ),
+        "far" => format!("{}<script>window.order = []; new MutationObserver((records) => {{ for (const {{ target }} of records) window.order.push(Number(target.data.match(/\\d+/)[0])); }}).observe(document, {{ characterData: true, subtree: true }});</script>", lines(400, 50)),
+        "many" => format!("<script>window.gaps = []; let last = performance.now(); const channel = new MessageChannel(); channel.port1.onmessage = () => {{ const now = performance.now(); if (now - last >= 2) window.gaps.push(now - last); last = now; channel.port2.postMessage(0); }}; channel.port2.postMessage(0);</script>{}", lines(5000, 20)),
+        _ => String::new(),
+    };
+    html(kind, &body)
+}
+
 pub struct Pages {
     server: Server,
 }
@@ -52,6 +78,10 @@ impl Pages {
                     "<h1 id=\"title\">die spinne</h1><p id=\"mixed\">das <a href=\"/page/web\">rote <b>netz</b></a> haelt.</p><p id=\"jumbled\">jumbled <i>worte</i> hier</p><p id=\"frayed\">frayed (<i>eins</i>) und (<i>zwei</i>).</p><p id=\"kept\" translate=\"no\">orbweave</p><pre id=\"code\">let x = 1;</pre><p id=\"gone\" style=\"display:none\">versteckt</p><textarea id=\"field\">feld</textarea>{far}<p id=\"last\">ende</p>"
                 );
                 ex.respond(html("foreign", &body))
+            })
+            .get("/foreign/{kind}", |req: Request, ex: &mut Exchange<'_>| {
+                let kind = req.param("kind").unwrap_or_default().to_owned();
+                ex.respond(foreign(&kind))
             })
             .get("/hop", |_req: Request, ex: &mut Exchange<'_>| {
                 ex.respond(html("hop", "<p>hop</p><script>if (performance.getEntriesByType('navigation')[0].type === 'navigate') { setTimeout(function () { location.href = '/page/landed'; }, 1500); }</script>"))
@@ -316,6 +346,7 @@ impl Drop for Session {
     }
 }
 
+#[track_caller]
 pub fn eventually<T>(what: &str, mut probe: impl FnMut() -> Option<T>) -> T {
     let started = Instant::now();
     loop {

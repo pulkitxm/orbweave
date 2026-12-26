@@ -20,6 +20,7 @@
 
   test('identical lists are reported as same', () => {
     const rows = D.withSignatures([{ key: 'x', v: 1 }]);
+    eq(D.withSignatures(rows.map((row) => Object.assign({}, row)))[0].sig, rows[0].sig);
     ok(D.diffKeyed(rows, D.withSignatures([{ key: 'x', v: 1 }])).same);
   });
 

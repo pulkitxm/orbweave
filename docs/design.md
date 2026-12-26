@@ -123,6 +123,9 @@ The accent is orbweave indigo: one hue for the primary button, current selection
 | `--link` | #4338ca | #a5b4fc | 7.9:1 on bg (light), 9.5:1 (dark) |
 | `--focus-ring` | #4f46e5 | #818cf8 | 6.3:1 on bg (light), 6.3:1 on bg and 5.3:1 on raised (dark) |
 | `--ok` | #15803d | #4ade80 | 5.0:1 on bg (light), 10.8:1 (dark) |
+| `--text-quiet` | #51515a | #babac1 | Quiet text on the sidebar, 4.5:1 or more on every Space tint |
+| `--warn-text` | #8b3900 | #fbbf24 | Warning text on the sidebar tint |
+| `--danger-text` | #a8050e | #ffa19d | Danger text on the sidebar tint |
 | `--warn` | #b45309 | #fbbf24 | 5.0:1 on bg (light), 11.3:1 (dark) |
 | `--danger` | #c81e1e | #f87171 | 5.7:1 on bg (light), 6.8:1 (dark) |
 | `--info` | #1d4ed8 | #60a5fa | 6.7:1 on bg (light), 7.4:1 (dark) |
@@ -286,7 +289,14 @@ Every clickable control has a hover fill, a stronger pressed fill and a focus ri
 ### Peek and split view
 
 - Peek opens a link in a centered panel over the current tab: `width: min(960px, 100vw - 64px)`, `height: calc(100vh - 96px)`, `--radius-xl`, `--shadow-lg`, `--backdrop` behind it. Its header has the host, Open in new tab, Open in split view and Close. Escape or a backdrop click closes it and returns focus to the link.
-- Split view places two pages side by side with square, flush edges and a 1px `--border-subtle` divider. The divider has an 8px hit area, drags 1:1 and stops at 320px per pane. The focused pane shows a 2px `--accent` top edge; the other pane stays at full contrast.
+- Split view places two to four pages in cards with an 8px gap between them, in the same frame as a single page. The focused pane has a 2px `--accent` outline; the others stay at full contrast.
+- The page stays in view, dimmed by `--backdrop`, under a peek and the command bar. A menu does not dim it.
+
+### Page frame
+
+- The page is a card with a 10px radius, set 8px in from every free edge of the window. The edge shows the Space tint, the same as the sidebar, so the page is the only bright surface.
+- `appearance.page_frame` turns the frame off, and the page then fills the window. Windows keeps square corners.
+- On macOS the window buttons sit on the sidebar, whichever side it is on, and hide with it. They never cover the page.
 
 ### Find bar
 
@@ -319,7 +329,9 @@ Every clickable control has a hover fill, a stronger pressed fill and a focus ri
 
 ### Settings page
 
-- A chrome page in a centered `--w-form` column. Sections are h2, each a list of rows with the label and one-line description at the start and the control at the end.
+- One section at a time. A side list with an icon per section and a search field leads; under 720px it becomes a select. Inside a section, related rows sit in one card under a short group label, with the label and one-line description at the start and the control at the end.
+- A setting that depends on another is inert until that one is on. A form to add an entry stays closed until asked for.
+- Library uses the same layout.
 - Changes apply immediately. No Save button. A change that cannot apply shows an inline error under its row.
 - Destructive actions sit at the end of their section in the Danger role and confirm with a specific verb (`Delete all history`). Every setting is also a registry command, so it is reachable from the command bar and agents.
 
@@ -353,7 +365,7 @@ Every duration and curve comes from the shared tokens. A literal `cubic-bezier()
 | `--ease-resize` | cubic-bezier(0.25, 1, 0.5, 1) | Folder and accordion height |
 | `--ease-reveal` | cubic-bezier(0.19, 1, 0.22, 1) | Home page intro and reveals only |
 
-Ease-in is banned on all UI. The `ease` keyword is allowed only for hover color and background. `linear` is allowed only for progress fills and spinners.
+Ease-in is banned on all UI. Hover color and background change at once, without a transition. `linear` is allowed only for progress fills and spinners.
 
 ### Durations
 
@@ -371,8 +383,8 @@ Exits are shorter than entrances. Product UI stays under 300ms; the sidebar may 
 | Surface | Motion |
 |---|---|
 | Keyboard driven: command bar, search palette, find bar, list selection, tab cycling, Space switch by shortcut, focus | None. At most an opacity fade of 120ms with no transform. |
-| Rows hovered constantly: tab rows, results, docs nav, outline links | Instant, or a background change of 100ms at most |
-| Buttons | Hover color `--dur-hover` ease; press `scale(0.97)` over `--dur-press` `--ease-press` |
+| Rows hovered constantly: tab rows, results, docs nav, outline links | Instant |
+| Buttons | Hover color changes at once; press `scale(0.97)` over `--dur-press` `--ease-press` |
 | Anchored overlays: menus, popovers, Space picker, downloads panel, permission prompt | Opacity 0 and `scale(0.96)` from the trigger corner, `--dur-popover` `--ease-out`; exit by opacity over `--dur-popover-exit` |
 | Tooltips | First after 500ms hover (instant on focus), then neighbours with no delay. Opacity and `scale(0.97)`, `--dur-tooltip` |
 | Dialogs, peek | Centered, opacity and `scale(0.96)`, `--dur-modal` `--ease-out`, backdrop on the same clock; exit fade `--dur-modal-exit` |

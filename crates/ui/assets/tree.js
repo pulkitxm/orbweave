@@ -65,7 +65,7 @@
     const rows = [{ key: 'header:' + space.id, kind: 'header', id: space.id, name: space.name, icon: space.icon || '' }];
     function walk(nodes, section, parent, depth, ancestors) {
       (nodes || []).forEach((node, index) => {
-        const base = { section, parent, index, depth, ancestors };
+        const base = { section, parent, index, depth, ancestors, size: nodes.length };
         if (node.type === 'folder') {
           rows.push(
             Object.assign(base, {
@@ -157,5 +157,57 @@
     return Object.assign(target, { hint });
   }
 
-  root.OrbTree = { HEIGHTS, activeSpace, mergeTab, findNode, findTab, activeTab, countTabs, flatten, heightOf, rootCount, dropTarget };
+  function isItem(row) {
+    return row.kind === 'tab' || row.kind === 'folder';
+  }
+
+  function labelOf(row) {
+    return String(row.kind === 'folder' ? row.name : root.OrbFormat.displayTitle(row)).toLowerCase();
+  }
+
+  function startingWith(items, at, text) {
+    const wanted = text.toLowerCase();
+    const same = wanted.length > 1 && Array.from(wanted).every((letter) => letter === wanted[0]);
+    const lead = same ? wanted[0] : wanted;
+    const from = wanted.length > 1 && !same ? at : at + 1;
+    for (let step = 0; step < items.length; step += 1) {
+      const row = items[(Math.max(0, from) + step) % items.length];
+      if (labelOf(row).startsWith(lead)) return row;
+    }
+    return null;
+  }
+
+  function neighbor(rows, key, pressed) {
+    const items = rows.filter(isItem);
+    const at = items.findIndex((row) => row.key === key);
+    if (at === -1) return null;
+    const row = items[at];
+    if (pressed === 'ArrowDown') return items[at + 1] || null;
+    if (pressed === 'ArrowUp') return items[at - 1] || null;
+    if (pressed === 'Home') return items[0];
+    if (pressed === 'End') return items[items.length - 1];
+    if (pressed === 'ArrowLeft') return row.parent ? items.find((other) => other.id === row.parent) || null : null;
+    if (pressed === 'ArrowRight') return items[at + 1] && items[at + 1].parent === row.id ? items[at + 1] : null;
+    return null;
+  }
+
+  function survivor(before, after, key) {
+    const alive = new Set(after.filter(isItem).map((row) => row.key));
+    if (alive.has(key)) return key;
+    const items = before.filter(isItem);
+    const at = items.findIndex((row) => row.key === key);
+    if (at === -1) return null;
+    const folder = items[at].ancestors.slice().reverse().find((id) => alive.has('folder:' + id) && after.some((row) => row.id === id && row.collapsed));
+    if (folder) return 'folder:' + folder;
+    const found = items.slice(at + 1).concat(items.slice(0, at).reverse()).find((row) => alive.has(row.key));
+    return found ? found.key : null;
+  }
+
+  function tabStop(rows, key) {
+    const items = rows.filter(isItem);
+    const found = items.find((row) => row.key === key) || items.find((row) => row.kind === 'tab' && row.active) || items[0];
+    return found ? found.key : null;
+  }
+
+  root.OrbTree = { HEIGHTS, activeSpace, mergeTab, findNode, findTab, activeTab, countTabs, flatten, heightOf, rootCount, dropTarget, isItem, startingWith, neighbor, survivor, tabStop };
 })(globalThis);

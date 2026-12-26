@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use super::util::host_of;
 use crate::browser::Browser;
-use crate::browser::tabs::{LiveTab, page_url};
+use crate::browser::tabs::{LiveTab, chrome_page, page_url};
 use crate::browser::windows::present;
 use crate::command::Caller;
 use crate::commands::browse::lifecycle::wake_hidden;
@@ -47,12 +47,18 @@ pub fn refusal(browser: &Browser, tab: &str) -> Option<CommandError> {
 }
 
 pub fn agent_refusal(browser: &Browser, caller: &Caller, tab: &str) -> Option<CommandError> {
-    refusal(browser, tab).filter(|_| caller.is_agent())
+    refusal(browser, tab).or_else(|| built_in_refusal(browser, tab)).filter(|_| caller.is_agent())
+}
+
+fn built_in_refusal(browser: &Browser, tab: &str) -> Option<CommandError> {
+    chrome_page(&browser.tab_url(tab))?;
+    Some(CommandError::denied(format!("{tab} shows one of the browser's own pages, which only a person can use")).with_hint("ask_human"))
 }
 
 pub fn script_refusal(browser: &Browser, tab: &str) -> Option<CommandError> {
-    let open_to_agents = browser.state.find_tab(tab).is_some_and(|(_, entry)| entry.background || entry.owner.is_some());
-    refusal(browser, tab).filter(|_| open_to_agents)
+    let (_, entry) = browser.state.find_tab(tab)?;
+    let owned = entry.owner.is_some();
+    refusal(browser, tab).filter(|_| owned || entry.background).or_else(|| built_in_refusal(browser, tab).filter(|_| owned))
 }
 
 pub fn blocked(browser: &mut Browser, app: &mut App, webview: WebViewId, url: &str) {

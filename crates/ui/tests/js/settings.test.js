@@ -60,6 +60,45 @@
     });
   });
 
+  test('buttons and forms that do the same thing have their own names', () => {
+    const engines = [{ keyword: 'a', name: 'Alpha', url: 'https://a.test/%s' }, { keyword: 'b', name: 'Beta', url: 'https://b.test/%s' }, { keyword: 'c', name: 'Gamma', url: 'https://c.test/%s' }];
+    open(null, (page) => {
+      const settings = Object.assign(defaults(), { search_engines: engines });
+      settings.general.default_search = 'a';
+      page.state({ settings, platform: 'linux', spaces: [] });
+      for (const tag of ['button', 'form']) {
+        const names = page.doc.body.all((n) => n.tagName === tag && n.getAttribute('aria-label')).map((n) => n.getAttribute('aria-label'));
+        eq(names.filter((name, at) => names.indexOf(name) !== at), []);
+      }
+    });
+  });
+
+  test('focus stays on a control when its list is drawn again', () => {
+    const engines = [{ keyword: 'a', name: 'Alpha', url: 'https://a.test/%s' }, { keyword: 'b', name: 'Beta', url: 'https://b.test/%s' }];
+    const settings = (list) => Object.assign(defaults(), { search_engines: list });
+    open(null, (page) => {
+      page.state({ settings: settings(engines), platform: 'linux', spaces: [] });
+      page.find('Make default: Beta').focus();
+      page.state({ settings: settings(engines.concat({ keyword: 'c', name: 'Gamma', url: 'https://c.test/%s' })), platform: 'linux', spaces: [] });
+      eq(page.doc.activeElement.getAttribute('aria-label'), 'Make default: Beta');
+      page.state({ settings: settings(engines.slice(0, 1)), platform: 'linux', spaces: [] });
+      eq(page.doc.activeElement.getAttribute('aria-label'), 'Search engines');
+    });
+  });
+
+  test('deleting all history asks twice and forgets the first press when focus leaves', () => {
+    open(null, (page) => {
+      const button = page.doc.body.all((n) => n.tagName === 'button' && n.textContent === 'Delete all history')[0];
+      button.fire('click');
+      eq([button.textContent, root.OrbSettingsPage.view.said.textContent], ['Delete all history now', 'Press again to delete all history']);
+      button.fire('blur');
+      eq([button.textContent, page.sent('history.clear').length], ['Delete all history', 0]);
+      button.fire('click');
+      button.fire('click');
+      eq(page.sent('history.clear').length, 1);
+    });
+  });
+
   test('typing a word shows matching settings from every section', () => {
     open(null, (page) => {
       type(page, 'spell');
@@ -76,6 +115,50 @@
       page.find('Search settings').fire('keydown', { key: 'Escape' });
       eq(root.OrbSettingsPage.view.unmatched.hidden, true);
       eq(FIELDS.filter((field) => !shown(page, field.key)), []);
+    });
+  });
+
+  test('one section shows at a time and search looks in all of them', () => {
+    open(null, (page) => {
+      const { sections, links, picker } = root.OrbSettingsPage.view;
+      const visible = () => Array.from(sections).filter(([, at]) => at.getAttribute('data-away') === null && at.getAttribute('data-miss') === null).map(([id]) => id);
+      const current = () => Array.from(links).filter(([, link]) => link.getAttribute('aria-current') === 'page').map(([id]) => id);
+      eq([visible(), current(), picker.value], [['general'], ['general'], 'general']);
+      links.get('privacy').fire('click');
+      eq([visible(), current(), picker.value], [['privacy'], ['privacy'], 'privacy']);
+      type(page, 'include history');
+      eq([visible(), current()], [['backups'], []]);
+      eq(links.get('tabs').getAttribute('data-none'), '');
+      links.get('privacy').fire('click');
+      eq([visible(), page.find('Search settings').value], [['privacy'], '']);
+      globalThis.location.hash = '#tabs.max_awake_tabs';
+      page.windowEvents.hashchange();
+      eq(visible(), ['tabs']);
+      picker.value = 'agents';
+      picker.fire('change');
+      eq(globalThis.location.hash, '#agents');
+    });
+  });
+
+  test('a setting waits for the one it depends on', () => {
+    const held = (key) => root.OrbSettingsPage.view.controls.get(key).box.getAttribute('inert') !== null;
+    for (const field of FIELDS.filter((at) => at.needs)) eq(spec(field.needs).type, 'toggle');
+    open({ 'tabs.sleep_enabled': false }, (page) => {
+      eq([held('tabs.sleep_after_minutes'), held('tabs.archive_keep_days')], [true, false]);
+      page.state({ settings: defaults({}), platform: 'linux', spaces: [] });
+      eq(held('tabs.sleep_after_minutes'), false);
+    });
+  });
+
+  test('forms stay closed until they are needed', () => {
+    open(null, (page) => {
+      const form = page.find('Add Boost');
+      eq(form.hidden, true);
+      page.press('Add Boost');
+      eq([form.hidden, page.doc.activeElement === page.find('Boost name')], [false, true]);
+      page.find('Boost name').value = 'Quiet';
+      form.fire('keydown', { key: 'Escape' });
+      eq([form.hidden, page.find('Boost name').value], [true, '']);
     });
   });
 
@@ -128,7 +211,10 @@
       eq(page.sent('backup.sync').pop(), { password: 'wxyz-5678' });
       eq(row.code.value, '');
       page.state({ settings, sync: Object.assign({}, sync, { running: true }) });
-      eq(row.now.disabled, true);
+      eq(row.now.getAttribute('aria-disabled'), 'true');
+      const sent = page.sent('backup.sync').length;
+      row.now.fire('click');
+      eq(page.sent('backup.sync').length, sent);
       page.state({ settings, sync: { on: false } });
       eq(row.node.hidden, true);
     });
@@ -140,7 +226,7 @@
       ok(list.textContent.includes('Work') && list.textContent.includes('Always'));
       page.find('Space for the approval rule').value = '*';
       page.find('When to ask').value = 'never';
-      page.submit('Add rule');
+      page.submit('Add rule, ' + spec('agents.space_confirm').label);
       eq(page.sent('settings.set').pop(), { key: 'agents.space_confirm', value: { s2: 'always', '*': 'never' } });
       page.click('Remove Work');
       eq(page.sent('settings.set').pop(), { key: 'agents.space_confirm', value: {} });
@@ -150,7 +236,7 @@
   test('a wrong list entry is explained next to the list', () => {
     open(null, (page) => {
       page.find('Upload folder').value = 'Documents';
-      page.submit('Add folder');
+      page.submit('Add folder, ' + spec('page.upload_roots').label);
       eq(page.sent('settings.set'), []);
       ok(node(page, 'page.upload_roots').textContent.includes('Enter the full path of a folder'));
       eq(page.find('Upload folder').getAttribute('aria-invalid'), 'true');

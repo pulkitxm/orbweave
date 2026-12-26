@@ -282,6 +282,12 @@ api! {
     fn gtk_widget_set_can_target(widget: Ptr, can_target: c_int);
     fn gtk_widget_set_can_focus(widget: Ptr, can_focus: c_int);
     fn gtk_widget_set_opacity(widget: Ptr, opacity: c_double);
+    fn gtk_widget_set_overflow(widget: Ptr, overflow: c_int);
+    fn gtk_widget_add_css_class(widget: Ptr, class: *const c_char);
+    fn gtk_widget_remove_css_class(widget: Ptr, class: *const c_char);
+    fn gtk_css_provider_new() -> Ptr;
+    fn gtk_css_provider_load_from_data(provider: Ptr, data: *const c_char, length: isize);
+    fn gtk_style_context_add_provider_for_display(display: Ptr, provider: Ptr, priority: c_uint);
     fn gtk_widget_insert_after(widget: Ptr, parent: Ptr, previous: Ptr);
     fn gtk_accessible_update_state_value(accessible: Ptr, count: c_int, states: *const c_int, values: *const GValue);
     fn gtk_widget_add_controller(widget: Ptr, controller: Ptr);

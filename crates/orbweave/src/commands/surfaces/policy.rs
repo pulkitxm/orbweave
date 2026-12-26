@@ -4,6 +4,7 @@ use serde_json::Value;
 
 use super::approvals::{self, Standing};
 use crate::browser::Browser;
+use crate::browser::tabs::{IMPORT_PAGE, chrome_page};
 use crate::command::{Agent, Caller};
 use crate::error::{CommandError, ErrorCode};
 
@@ -203,6 +204,9 @@ pub fn check(browser: &mut Browser, spec: &CommandSpec, args: &Value, caller: &C
     }
     if let Some(error) = crate::commands::data::settings::agent_refusal(spec.id, args) {
         return Err(error);
+    }
+    if args.get("url").and_then(Value::as_str).and_then(chrome_page) == Some(IMPORT_PAGE) {
+        return Err(CommandError::denied("the import page is for the user only").with_hint("ask_human"));
     }
     if browser.agents.is_stopped(&agent.id) {
         return Err(stopped());

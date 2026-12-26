@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use orbweave_backup::import::locate::{self, Source};
 use orbweave_backup::import::{self as importer, Browser as Origin, Imported};
 use orbweave_backup::targets::Env;
-use orbweave_core::{Node, Space, State, Tab};
+use orbweave_core::{Node, Space, State, Tab, Theme};
 use orbweave_registry::{Effects, Example, Field, Permission, Shape};
 use serde_json::{Value, json};
 
@@ -29,12 +29,27 @@ fn source_shape() -> Shape {
     ])
 }
 
+fn space_shape() -> Shape {
+    Shape::object(vec![
+        Field::required("space", "Space id", Shape::string()),
+        Field::required("name", "Space name", Shape::string()),
+        Field::required("icon", "Symbol or emoji shown for the Space, empty when it has none", Shape::string()),
+        Field::required("color", "Theme color as #rrggbb", Shape::string()),
+        Field::optional("accent", "Accent color as #rrggbb", Shape::string()),
+        Field::required("links", "Links added to the Space", Shape::int_min(0)),
+        Field::required("pinnedLinks", "Links added to the pinned section, folders included", Shape::int_min(0)),
+        Field::required("folders", "Folders added, nested ones included", Shape::int_min(0)),
+        Field::required("todayLinks", "Links added to Today", Shape::int_min(0)),
+        Field::required("created", "False when the links go into a Space that already exists", Shape::Bool),
+    ])
+}
+
 fn result_shape() -> Shape {
     Shape::object(vec![
         Field::required("browser", "Browser imported from", Shape::string()),
         Field::required("profile", "Profile imported", Shape::string()),
         Field::required("dryRun", "True when nothing was changed", Shape::Bool),
-        Field::required("spaces", "Spaces created or filled, with link counts", Shape::array(Shape::Any)),
+        Field::required("spaces", "Spaces created or filled, with their look and what was added", Shape::array(space_shape())),
         Field::required("favorites", "Favorites added", Shape::int_min(0)),
         Field::required("links", "Links imported in total", Shape::int_min(0)),
     ])
@@ -44,8 +59,13 @@ fn import_spec(origin: Origin) -> Spec {
     let (id, summary, examples): (&'static str, &'static str, &'static [Example]) = match origin {
         Origin::Arc => (
             "import.arc",
-            "Import Arc Spaces, pinned tabs, folders and favorites as orbweave Spaces",
+            "Import Arc Spaces with their colors and icons, pinned tabs, folders and favorites as orbweave Spaces",
             &[
+                Example {
+                    summary: "Import the file Arc's own export wrote",
+                    args: r#"{"file":"/tmp/Arc Data Export.md"}"#,
+                    cli: "import arc --file \"/tmp/Arc Data Export.md\"",
+                },
                 Example { summary: "Preview an Arc import", args: r#"{"dryRun":true}"#, cli: "import arc --dry-run" },
                 Example { summary: "Import from Arc", args: "{}", cli: "import arc" },
             ],
@@ -186,8 +206,74 @@ fn links(nodes: &[Node]) -> usize {
         .sum()
 }
 
-pub fn space_links(space: &Space) -> usize {
-    links(&space.pinned) + links(&space.today)
+fn folders(nodes: &[Node]) -> usize {
+    nodes
+        .iter()
+        .map(|node| match node {
+            Node::Tab(_) => 0,
+            Node::Folder(folder) => 1 + folders(&folder.children),
+        })
+        .sum()
+}
+
+#[derive(Clone, Copy, Default)]
+struct Counts {
+    pinned: usize,
+    folders: usize,
+    today: usize,
+}
+
+impl Counts {
+    fn of(space: &Space) -> Self {
+        Counts { pinned: links(&space.pinned), folders: folders(&space.pinned) + folders(&space.today), today: links(&space.today) }
+    }
+
+    fn since(self, before: Counts) -> Self {
+        Counts { pinned: self.pinned - before.pinned, folders: self.folders - before.folders, today: self.today - before.today }
+    }
+
+    fn links(self) -> usize {
+        self.pinned + self.today
+    }
+}
+
+fn describe_space(space: &Space, added: Counts, created: bool) -> Value {
+    let mut value = json!({
+        "space": space.id,
+        "name": space.name,
+        "icon": space.icon,
+        "color": space.theme.color,
+        "links": added.links(),
+        "pinnedLinks": added.pinned,
+        "folders": added.folders,
+        "todayLinks": added.today,
+        "created": created,
+    });
+    if let Some(accent) = &space.theme.accent {
+        value["accent"] = json!(accent);
+    }
+    value
+}
+
+fn has_starter_look(space: &Space) -> bool {
+    let plain = Space::new(space.name.as_str(), "");
+    State::default()
+        .spaces
+        .iter()
+        .chain([&plain])
+        .any(|starter| starter.name == space.name && starter.icon == space.icon && starter.theme == space.theme)
+}
+
+fn adopt_look(target: &mut Space, icon: &str, theme: &Theme) {
+    if !has_starter_look(target) {
+        return;
+    }
+    if !icon.is_empty() {
+        target.icon = icon.to_owned();
+    }
+    if *theme != Theme::default() {
+        target.theme = theme.clone();
+    }
 }
 
 fn prepare(imported: &mut Imported, space_name: Option<&str>) {
@@ -202,15 +288,13 @@ fn tab_url(tab: &Tab) -> &str {
     tab.pinned_url.as_deref().unwrap_or(&tab.url)
 }
 
-pub fn merge_nodes(target: &mut Vec<Node>, incoming: Vec<Node>) -> usize {
-    let mut added = 0;
+pub fn merge_nodes(target: &mut Vec<Node>, incoming: Vec<Node>) {
     for node in incoming {
         match node {
             Node::Tab(tab) => {
                 let known = target.iter().any(|node| matches!(node, Node::Tab(existing) if tab_url(existing) == tab_url(&tab)));
                 if !known {
                     target.push(Node::Tab(tab));
-                    added += 1;
                 }
             }
             Node::Folder(folder) => {
@@ -219,16 +303,12 @@ pub fn merge_nodes(target: &mut Vec<Node>, incoming: Vec<Node>) -> usize {
                     _ => None,
                 });
                 match existing {
-                    Some(existing) => added += merge_nodes(&mut existing.children, folder.children),
-                    None => {
-                        added += links(&folder.children);
-                        target.push(Node::Folder(folder));
-                    }
+                    Some(existing) => merge_nodes(&mut existing.children, folder.children),
+                    None => target.push(Node::Folder(folder)),
                 }
             }
         }
     }
-    added
 }
 
 pub struct Plan {
@@ -247,21 +327,26 @@ pub fn plan(state: &mut State, imported: Imported, into: Option<&str>) -> Plan {
         });
         match destination.and_then(|id| state.space_mut(&id)) {
             Some(target) => {
-                let added = merge_nodes(&mut target.pinned, space.pinned) + merge_nodes(&mut target.today, space.today);
-                links += added;
-                spaces.push(json!({ "space": target.id, "name": target.name, "links": added, "created": false }));
+                if into.is_none() {
+                    adopt_look(target, &space.icon, &space.theme);
+                }
+                let before = Counts::of(target);
+                merge_nodes(&mut target.pinned, space.pinned);
+                merge_nodes(&mut target.today, space.today);
+                let added = Counts::of(target).since(before);
+                links += added.links();
+                spaces.push(describe_space(target, added, false));
             }
             None => fresh.push(space),
         }
     }
-    let counts: Vec<usize> = fresh.iter().map(space_links).collect();
     let before = state.favorites.len();
     let added = importer::merge_into(state, Imported { spaces: fresh, favorites: imported.favorites });
     let favorites = state.favorites.len() - before;
-    for (id, count) in added.iter().zip(counts) {
-        let name = state.space(id).map(|space| space.name.clone()).unwrap_or_default();
-        links += count;
-        spaces.push(json!({ "space": id, "name": name, "links": count, "created": true }));
+    for space in added.iter().filter_map(|id| state.space(id)) {
+        let counts = Counts::of(space);
+        links += counts.links();
+        spaces.push(describe_space(space, counts, true));
     }
     Plan { spaces, favorites, links: links + favorites }
 }
@@ -359,16 +444,29 @@ pub fn list_lines(value: &Value) -> String {
         .join("\n")
 }
 
+fn space_line(space: &Value) -> String {
+    let count = |name: &str| space.get(name).and_then(Value::as_u64).unwrap_or(0);
+    let look = [field(space, "icon"), field(space, "name"), field(space, "color")];
+    format!(
+        "  {}: {} pinned, {} in Today, folders: {}",
+        look.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" "),
+        count("pinnedLinks"),
+        count("todayLinks"),
+        count("folders")
+    )
+}
+
 pub fn result_line(value: &Value) -> String {
     let spaces = value.get("spaces").and_then(Value::as_array).cloned().unwrap_or_default();
     let names: Vec<String> = spaces.iter().map(|space| field(space, "name").to_owned()).collect();
     let verb = if value.get("dryRun").and_then(Value::as_bool) == Some(true) { "would import" } else { "ok imported" };
-    format!(
+    let summary = format!(
         "{verb} {} links from {} into {}",
         value.get("links").and_then(Value::as_u64).unwrap_or(0),
         field(value, "browser"),
         if names.is_empty() { "favorites".to_owned() } else { names.join(", ") }
-    )
+    );
+    std::iter::once(summary).chain(spaces.iter().map(space_line)).collect::<Vec<_>>().join("\n")
 }
 
 #[cfg(test)]
@@ -434,7 +532,7 @@ mod tests {
         assert_eq!(second.spaces[0]["created"], json!(false));
         assert_eq!(state.spaces.iter().filter(|space| space.name == "Chrome").count(), 1);
         let space = state.spaces.iter().find(|space| space.name == "Chrome").unwrap();
-        assert_eq!(space_links(space), 3);
+        assert_eq!(Counts::of(space).links(), 3);
     }
 
     #[test]
@@ -447,13 +545,44 @@ mod tests {
         let planned = plan(&mut state, Imported { spaces: vec![chrome], favorites: Vec::new() }, Some(&work));
         assert_eq!(planned.links, 1);
         assert_eq!(planned.spaces[0]["space"], json!(work));
-        assert_eq!(space_links(state.space(&work).unwrap()), 2);
+        assert_eq!(Counts::of(state.space(&work).unwrap()).links(), 2);
+    }
+
+    #[test]
+    fn plans_describe_the_look_and_contents_of_each_space() {
+        let mut state = State::default();
+        let theme = Theme { color: "#ff8000".into(), accent: None };
+        let mut fresh = Space::new("Research", "\u{2b50}");
+        fresh.theme = theme.clone();
+        fresh.pinned = vec![link("https://a.test/"), folder("Docs", vec![folder("Deep", vec![link("https://b.test/")])])];
+        fresh.today = vec![link("https://c.test/")];
+        let mut starter = fresh.clone();
+        starter.name = "Work".into();
+        let planned = plan(&mut state, Imported { spaces: vec![starter, fresh.clone()], favorites: Vec::new() }, None);
+        assert_eq!(planned.links, 6);
+        for (space, name, created) in [(&planned.spaces[0], "Work", false), (&planned.spaces[1], "Research", true)] {
+            let expected = json!({
+                "space": space["space"], "name": name, "icon": "\u{2b50}", "color": "#ff8000",
+                "links": 3, "pinnedLinks": 2, "folders": 2, "todayLinks": 1, "created": created
+            });
+            assert_eq!(space, &expected);
+        }
+        fresh.theme.color = "#000000".into();
+        fresh.icon = "\u{1f319}".into();
+        let again = plan(&mut state, Imported { spaces: vec![fresh.clone()], favorites: Vec::new() }, None);
+        assert_eq!((&again.spaces[0]["links"], &again.spaces[0]["folders"]), (&json!(0), &json!(0)));
+        assert_eq!((&again.spaces[0]["color"], &again.spaces[0]["icon"]), (&json!("#ff8000"), &json!("\u{2b50}")));
+        let personal = state.spaces[0].id.clone();
+        let chosen = plan(&mut state, Imported { spaces: vec![fresh], favorites: Vec::new() }, Some(&personal));
+        assert_eq!(chosen.spaces[0]["color"], json!(Theme::default().color));
     }
 
     #[test]
     fn result_lines_read_naturally() {
-        let value = json!({ "browser": "chrome", "dryRun": false, "links": 3, "spaces": [{ "name": "Chrome" }] });
-        assert_eq!(result_line(&value), "ok imported 3 links from chrome into Chrome");
+        let value = json!({ "browser": "chrome", "dryRun": false, "links": 3, "spaces": [
+            { "name": "Chrome", "icon": "", "color": "#7c6cf2", "pinnedLinks": 2, "folders": 1, "todayLinks": 1 }
+        ] });
+        assert_eq!(result_line(&value), "ok imported 3 links from chrome into Chrome\n  Chrome #7c6cf2: 2 pinned, 1 in Today, folders: 1");
         assert_eq!(list_lines(&json!({ "sources": [] })), "no browsers found to import from");
     }
 }

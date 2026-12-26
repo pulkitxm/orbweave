@@ -7,6 +7,7 @@ pub const SETTINGS_PAGE: &str = "settings.html";
 pub const LIBRARY_PAGE: &str = "library.html";
 pub const START_PAGE: &str = "start.html";
 pub const TASKS_PAGE: &str = "tasks.html";
+pub const IMPORT_PAGE: &str = "import.html";
 pub const SCHEME: &str = "orbweave";
 
 pub fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
@@ -37,6 +38,7 @@ fn page_for_host(host: &str) -> Option<&'static str> {
         "library" => Some(LIBRARY_PAGE),
         "start" => Some(START_PAGE),
         "tasks" => Some(TASKS_PAGE),
+        "import" => Some(IMPORT_PAGE),
         _ => None,
     }
 }
@@ -57,6 +59,7 @@ fn normalize(path: &str) -> Option<&str> {
         "library" => LIBRARY_PAGE,
         "start" => START_PAGE,
         "tasks" => TASKS_PAGE,
+        "import" => IMPORT_PAGE,
         other => other,
     })
 }
@@ -79,6 +82,7 @@ mod tests {
         assert_eq!(asset_for_url("orbweave://library#history"), asset(LIBRARY_PAGE));
         assert_eq!(asset_for_url("orbweave://start"), asset(START_PAGE));
         assert_eq!(asset_for_url("orbweave://tasks"), asset(TASKS_PAGE));
+        assert_eq!(asset_for_url("orbweave://import"), asset(IMPORT_PAGE));
         assert_eq!(asset_for_url("orbweave://settings/settings.js"), asset("settings.js"));
         assert_eq!(asset_for_url("orbweave://chrome/"), asset(CHROME_PAGE));
         assert_eq!(asset_for_url("orbweave://chrome/ui.js#x"), asset("ui.js"));

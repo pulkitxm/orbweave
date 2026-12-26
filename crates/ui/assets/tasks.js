@@ -16,7 +16,7 @@
     { key: 'cpu', title: 'CPU', first: 'descending', number: true },
   ];
 
-  const view = { state: null, tabs: null, usage: new Map(), pending: new Set(), rows: new Map(), heads: new Map(), sort: { key: 'title', order: 'ascending' }, timer: 0, last: -Infinity, seq: 0 };
+  const view = { state: null, tabs: null, usage: new Map(), pending: new Set(), rows: new Map(), heads: new Map(), sort: { key: 'title', order: 'ascending' }, timer: 0, frame: 0, last: -Infinity, seq: 0 };
 
   function amount(value) {
     return typeof value === 'number' && isFinite(value) && value >= 0 ? value : null;
@@ -145,8 +145,16 @@
       .then((metrics) => {
         view.pending.delete(id);
         view.usage.set(id, usageOf(metrics, view.usage.get(id), root.performance.now()));
-        if (visible()) render();
+        renderSoon();
       });
+  }
+
+  function renderSoon() {
+    if (view.frame || !visible()) return;
+    view.frame = root.requestAnimationFrame(() => {
+      view.frame = 0;
+      render();
+    });
   }
 
   function sleep(row) {
@@ -191,7 +199,7 @@
 
   function rowNode(id) {
     const cells = {
-      title: h('span', { class: 'item-title' }),
+      title: h('span', { class: 'item-title', dir: 'auto' }),
       detail: h('span', { class: 'item-sub' }),
       space: h('td'),
       state: h('td'),
@@ -235,8 +243,9 @@
     const awake = rows.filter((row) => row.state === 'Awake').length;
     const measured = rows.some((row) => row.memory != null);
     setText(view.summary, rows.length + (rows.length === 1 ? ' tab, ' : ' tabs, ') + awake + ' awake.' + (measured ? ' Memory and CPU are for the process behind each page. Pages of one site can share a process.' : ''));
+    const open = new Set(rows.map((row) => row.id));
     for (const [id, cells] of view.rows) {
-      if (rows.some((row) => row.id === id)) continue;
+      if (open.has(id)) continue;
       cells.node.remove();
       view.rows.delete(id);
     }
@@ -289,8 +298,9 @@
   }
 
   function start() {
-    build();
     const applyMotion = root.OrbTheme.watchMotion(doc, () => (view.state && view.state.settings.appearance.motion) || 'system');
+    applyMotion();
+    build();
     bridge.on('state', (message) => {
       view.state = message.state;
       applyMotion();

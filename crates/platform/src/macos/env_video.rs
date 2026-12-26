@@ -90,6 +90,7 @@ struct Recorder {
     format: VideoFormat,
     width: usize,
     height: usize,
+    frame_ms: u64,
     path: PathBuf,
     writer: Option<Writer>,
     frames_dir: Option<PathBuf>,
@@ -194,6 +195,7 @@ pub(crate) fn start(options: RecorderOptions) -> Result<u32, String> {
         format: options.format,
         width,
         height,
+        frame_ms: 1000 / u64::from(options.fps.max(1)),
         path: options.path,
         writer,
         frames_dir,
@@ -422,7 +424,7 @@ fn write_gif(recorder: &Recorder) -> Result<(), String> {
         let file_props = NSDictionary::from_slices(&[ns_key(&kCGImagePropertyGIFDictionary)], &[&*looping as &AnyObject]);
         CGImageDestinationSetProperties(destination, as_cf(&*file_props));
         for (index, (path, pts)) in recorder.gif_frames.iter().enumerate() {
-            let next = recorder.gif_frames.get(index + 1).map_or(pts + 100, |(_, next)| *next);
+            let next = recorder.gif_frames.get(index + 1).map_or(pts + recorder.frame_ms, |(_, next)| *next);
             let delay = NSNumber::new_f64((next.saturating_sub(*pts) as f64 / 1000.0).max(0.02));
             let frame = NSDictionary::from_slices(
                 &[ns_key(&kCGImagePropertyGIFDelayTime), ns_key(&kCGImagePropertyGIFUnclampedDelayTime)],
@@ -479,6 +481,16 @@ fn await_writer(mtm: MainThreadMarker, recorder: Recorder, poster: Option<PathBu
     dispatch::after(mtm, FINISH_POLL, move || await_writer(mtm, recorder, poster, pending, waited + FINISH_POLL));
 }
 
+fn close(recorder: &Recorder, writer: &Writer) {
+    let end = recorder.last_pts.unwrap_or(0) + recorder.frame_ms;
+    let done = RcBlock::new(|| {});
+    unsafe {
+        let _: () = msg_send![&*writer.input, markAsFinished];
+        send_time(&writer.writer, sel!(endSessionAtSourceTime:), CMTime::millis(end));
+        let _: () = msg_send![&*writer.writer, finishWritingWithCompletionHandler: &*done];
+    }
+}
+
 pub(crate) fn finish(mtm: MainThreadMarker, id: u32, poster: Option<PathBuf>, reply: Reply<RecordingSummary>) {
     let Some(recorder) = RECORDERS.with_borrow_mut(|recorders| recorders.remove(&id)) else {
         return fail_later(reply, "the recording is not running");
@@ -505,12 +517,62 @@ pub(crate) fn finish(mtm: MainThreadMarker, id: u32, poster: Option<PathBuf>, re
                 pending.settle(Err("no frames were recorded".to_string()));
                 return;
             }
-            let done = RcBlock::new(|| {});
-            unsafe {
-                let _: () = msg_send![&*writer.input, markAsFinished];
-                let _: () = msg_send![&*writer.writer, finishWritingWithCompletionHandler: &*done];
-            }
+            close(&recorder, writer);
             await_writer(mtm, recorder, poster, pending, Duration::ZERO);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn movie_ms(path: &Path) -> u64 {
+        let file = std::fs::read(path).expect("video file");
+        let header = file.windows(4).position(|name| name == b"mvhd").expect("movie header") + 4;
+        assert_eq!(file[header], 0, "the movie header is version 0");
+        let number = |at: usize| u64::from(u32::from_be_bytes(file[header + at..header + at + 4].try_into().expect("four bytes")));
+        number(16) * 1000 / number(12)
+    }
+
+    fn page() -> Image {
+        unsafe {
+            let space = CGColorSpaceCreateDeviceRGB();
+            let context = CGBitmapContextCreate(std::ptr::null_mut(), 64, 64, 8, 256, space, BITMAP_PREMULTIPLIED_FIRST_LITTLE);
+            CGColorSpaceRelease(space);
+            let image = Image(CGBitmapContextCreateImage(context));
+            CGContextRelease(context);
+            image
+        }
+    }
+
+    #[test]
+    fn a_slow_last_frame_does_not_stretch_the_video() {
+        let path = std::env::temp_dir().join(format!("orbweave-slow-frames-{}.mp4", std::process::id()));
+        let options = RecorderOptions { path: path.clone(), format: VideoFormat::Mp4, width: 64, height: 64, fps: 10 };
+        let id = start(options).expect("recorder");
+        let page = page();
+        for pts in [0, 600, 1200] {
+            let captured = (0..200).any(|_| {
+                let done = matches!(capture(id, page.0, &Overlay::default(), pts, false), Ok(Captured::Appended));
+                if !done {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                done
+            });
+            assert!(captured, "the frame at {pts} ms was not taken");
+        }
+        let recorder = RECORDERS.with_borrow_mut(|recorders| recorders.remove(&id)).expect("recorder");
+        let writer = recorder.writer.as_ref().expect("writer");
+        close(&recorder, writer);
+        let completed = (0..500).any(|_| {
+            std::thread::sleep(Duration::from_millis(20));
+            let status: isize = unsafe { msg_send![&*writer.writer, status] };
+            status == WRITER_COMPLETED
+        });
+        assert!(completed, "{:?}", writer_error(&writer.writer));
+        let length = movie_ms(&path);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(length, 1300);
     }
 }

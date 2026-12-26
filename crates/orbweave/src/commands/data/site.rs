@@ -239,6 +239,7 @@ fn clear(ctx: &mut Ctx<'_>, args: &Value, site: Option<String>, responder: Respo
         return responder.ok(answer);
     }
     let sites = site.into_iter().collect();
+    crate::commands::browse::translate::clear(ctx.browser, &space);
     ctx.browser.events.emit("data.cleared", answer.clone());
     ctx.app.clear_site_data(
         store,

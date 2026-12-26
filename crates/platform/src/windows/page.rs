@@ -70,6 +70,12 @@ fn navigate_with_headers(webview: &ICoreWebView2, url: &str, headers: &str) -> W
 }
 
 impl super::App {
+    pub fn mark_clicked(&mut self, id: WebViewId) {
+        if let Access::Live(live) = self.access(id) {
+            cdp::fire(&live.webview, "Runtime.evaluate", &json!({ "expression": "0", "userGesture": true }));
+        }
+    }
+
     pub fn decode_image(&self, bytes: &[u8], width: Option<u32>) -> Result<Rgba, String> {
         page_image::decode(bytes, width)
     }

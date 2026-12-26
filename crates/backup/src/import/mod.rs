@@ -8,7 +8,10 @@ pub mod safari;
 
 use crate::error::{Error, Result};
 use orbweave_core::{Favorite, Folder, Node, Space, State, Tab, new_id};
+use std::io::Read;
 use std::path::Path;
+
+const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BookmarkNode {
@@ -135,6 +138,7 @@ pub fn from_arc(sidebar: &arc::ArcSidebar) -> Imported {
         .iter()
         .map(|s| {
             let mut space = Space::new(s.name.as_str(), s.icon.as_str());
+            space.theme = s.theme.clone().unwrap_or_default();
             space.pinned = to_nodes(&s.pinned, true);
             space.today = to_nodes(&s.unpinned, false);
             space
@@ -155,9 +159,21 @@ pub fn import_bytes(browser: Browser, data: &[u8]) -> Result<Imported> {
     Ok(Imported { spaces: vec![space_from_bookmarks(browser.label(), &roots)], favorites: Vec::new() })
 }
 
+fn read_limited(path: &Path, limit: u64) -> Result<Vec<u8>> {
+    let failed = |e: std::io::Error| Error::Import(format!("could not read {}: {e}", path.display()));
+    if !std::fs::metadata(path).map_err(failed)?.is_file() {
+        return Err(Error::Import(format!("{} is not a file", path.display())));
+    }
+    let mut data = Vec::new();
+    std::fs::File::open(path).map_err(failed)?.take(limit + 1).read_to_end(&mut data).map_err(failed)?;
+    if data.len() as u64 > limit {
+        return Err(Error::Import(format!("{} is larger than {limit} bytes", path.display())));
+    }
+    Ok(data)
+}
+
 pub fn import_file(browser: Browser, path: &Path) -> Result<Imported> {
-    let data = std::fs::read(path).map_err(|e| Error::Import(format!("could not read {}: {e}", path.display())))?;
-    import_bytes(browser, &data)
+    import_bytes(browser, &read_limited(path, MAX_FILE_BYTES)?)
 }
 
 fn unique_name(state: &State, base: &str) -> String {
@@ -224,6 +240,19 @@ mod tests {
         let names: Vec<&str> = state.spaces.iter().map(|s| s.name.as_str()).collect();
         assert_eq!(names, vec!["Personal", "Work", "work (2)", "Work (3)"]);
         assert_eq!(state.favorites.len(), 1);
+    }
+
+    #[test]
+    fn oversized_and_special_files_are_refused() {
+        let dir = std::env::temp_dir().join(format!("ow-import-{}", orbweave_sys::random_u64()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("export.md");
+        std::fs::write(&file, b"12345").unwrap();
+        assert_eq!(read_limited(&file, 5).unwrap(), b"12345");
+        assert!(read_limited(&file, 4).unwrap_err().to_string().contains("larger than"));
+        assert!(import_file(Browser::Arc, &dir).unwrap_err().to_string().contains("not a file"));
+        assert!(import_file(Browser::Arc, &dir.join("missing")).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

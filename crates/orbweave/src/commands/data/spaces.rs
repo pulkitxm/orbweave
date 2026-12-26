@@ -430,6 +430,7 @@ fn delete(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     }
     ctx.browser.state.closed.retain(|entry| entry.space_id != id);
     ctx.browser.state.remove_space(&id);
+    crate::commands::browse::translate::clear(ctx.browser, &id);
     ctx.browser.events.emit("space.deleted", json!({ "space": id }));
     ctx.browser.changed();
     let answer = json!({ "deleted": id, "closed": closed });

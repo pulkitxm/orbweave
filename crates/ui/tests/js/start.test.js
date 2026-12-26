@@ -39,6 +39,15 @@
     eq(Start.recent(state({ archive: many })).length, 8);
   });
 
+  test('import is offered only while nothing is saved or imported', () => {
+    const bare = (extra, space) => Object.assign({ favorites: [], spaces: [Object.assign({ id: 's1', pinned: [], today: [{ type: 'tab', id: 't1' }] }, space)] }, extra);
+    ok(Start.untouched(bare()));
+    ok(!Start.untouched(null));
+    ok(!Start.untouched(bare({ favorites: [{ id: 'v1' }] })));
+    ok(!Start.untouched(bare({}, { pinned: [{ type: 'tab', id: 't2' }] })));
+    ok(!Start.untouched(bare({}, { reading: [{ item: 'r1' }] })));
+  });
+
   test('empty sections have no items', () => {
     eq(Start.favorites(state({ favorites: [] })), []);
     eq(Start.favorites(null), []);

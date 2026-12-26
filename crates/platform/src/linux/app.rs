@@ -32,8 +32,8 @@ use super::webview::{self, Build, WebViewEntry, load_address, world_name, world_
 use super::window::{self, HostMode, HostParts, WindowParts};
 use crate::script::{chrome_receive, eval_body};
 use crate::types::{
-    Cookie, Event, HostId, Image, Key, Menu, Modifiers, Parent, Rect, Reply, Store, WebViewId, WebViewOptions, WindowId, WindowOptions,
-    World,
+    Cookie, Corners, Event, HostId, Image, Key, Menu, Modifiers, Parent, Rect, Reply, Store, WebViewId, WebViewOptions, WindowId,
+    WindowOptions, World,
 };
 use crate::uuid::uuid_string;
 
@@ -69,6 +69,8 @@ pub(crate) fn session_directories(store: [u8; 16]) -> (std::path::PathBuf, std::
 }
 
 impl App {
+    pub const LAYERS_CHROME: bool = true;
+
     pub(crate) fn new(main_loop: Ptr) -> Self {
         Self {
             next_id: 0,
@@ -308,6 +310,15 @@ impl App {
         }
     }
 
+    pub fn set_window_buttons(&mut self, _id: WindowId, _offset: Option<f64>) {}
+
+    pub fn set_corner_radius(&mut self, id: WebViewId, radius: f64, corners: Corners) {
+        if let Some(entry) = self.webviews.get(&id) {
+            let parked = matches!(entry.parent, Parent::Host(_));
+            layout::set_corner_radius(entry.view, if parked { 0.0 } else { radius }, corners);
+        }
+    }
+
     pub fn set_visible(&mut self, id: WebViewId, visible: bool) {
         if !visible {
             menu::dismiss(id);
@@ -332,6 +343,9 @@ impl App {
         menu::dismiss(id);
         webview::move_to(entry.view, target);
         entry.parent = parent;
+        if matches!(parent, Parent::Host(_)) {
+            layout::set_corner_radius(entry.view, 0.0, Corners::All);
+        }
         registry::set_hosted(id, matches!(parent, Parent::Host(_)));
         unsafe { gtk_widget_queue_allocate(target) };
         self.refresh(previous);

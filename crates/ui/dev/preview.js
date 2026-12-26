@@ -36,7 +36,7 @@
     };
     core.onMessage((message) => {
       if (message.type !== 'layout') return;
-      place(page, message.content, !message.overlay && (!message.peek || core.state.window.peek_mode === 'pip'));
+      place(page, message.content, true);
       place(peek, message.peek, !!message.peek);
     });
   }

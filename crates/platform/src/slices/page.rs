@@ -87,6 +87,11 @@ pub struct PrintOptions {
     pub background: bool,
 }
 
+#[cfg(not(windows))]
+impl crate::App {
+    pub fn mark_clicked(&mut self, _id: crate::types::WebViewId) {}
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

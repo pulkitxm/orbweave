@@ -111,7 +111,7 @@
   test('the section follows passwords and has both toggles', () => {
     withPage({ autofill_addresses: true, autofill_cards: false }, (page) => {
       const ids = page.doc.body.all((node) => node.tagName === 'section').map((node) => node.attributes.id);
-      eq(ids.slice(ids.indexOf('section-passwords'), ids.indexOf('section-passwords') + 3), ['section-passwords', 'section-autofill', 'section-shortcuts']);
+      eq(ids.slice(ids.indexOf('section-passwords'), ids.indexOf('section-passwords') + 3), ['section-passwords', 'section-autofill', 'section-agents']);
       eq([page.find('Fill saved addresses').checked, page.find('Fill saved cards').checked], [true, false]);
       ok(page.section().textContent.includes('No saved addresses yet') && page.section().textContent.includes('No saved cards yet'));
     });
@@ -139,13 +139,13 @@
       page.replies['card.save'] = () => ({ status: 'added' });
       page.find('Card number').value = NUMBER;
       page.find('Name on card').value = 'Ada';
-      page.find('Expiry date, MM/YYYY').value = '08/2031';
+      page.find('Expiry date').value = '08/2031';
       page.submit('Add card');
       eq(page.sent('card.save'), [{ name: 'Ada', expiry: '08/2031', cardNumber: NUMBER }]);
       eq([page.find('Card number').value, page.leaks()], ['', false]);
       ok(page.section().textContent.includes('Card added'));
       page.click('Edit' + FOR_CARD);
-      eq([page.find('Card number').value, page.find('Name on card').value, page.find('Expiry date, MM/YYYY').value], ['', 'Ada', '08/2031']);
+      eq([page.find('Card number').value, page.find('Name on card').value, page.find('Expiry date').value], ['', 'Ada', '08/2031']);
       page.submit('Add card');
       eq(page.sent('card.save')[1], { name: 'Ada', expiry: '08/2031', id: 'k1' });
       page.click('Remove' + FOR_CARD);

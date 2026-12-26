@@ -15,11 +15,18 @@
 
   const TOP_LANE = 44;
   const FOOT_LANE = 56;
+  const TOAST_ROOM = 16;
   const TOAST_MS = 4000;
   const DRAG_SLOP = 4;
   const FIND_DEBOUNCE = 120;
   const HISTORY_DEBOUNCE = 80;
   const QUICK_BAR = 40;
+  const PAGE_RADIUS = 10;
+  const TYPING_GAP = 700;
+  const WIDTH_STEP = 16;
+  const SAY_DELAY = 100;
+  const COUNT_DELAY = 600;
+  const KEY_NAMES = { Cmd: 'Meta', Ctrl: 'Control', Opt: 'Alt' };
   const FOLDER_COLORS = ['gray', 'red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'pink'];
   const DIALOG_BUTTONS = {
     alert: [{ label: 'Dismiss', allow: true, primary: true }],
@@ -58,14 +65,23 @@
     layout: null,
     sent: null,
     editing: null,
+    scale: 1,
+    foot: 0,
+    said: [],
+    sayTimer: 0,
+    promptOpener: null,
+    peekOpener: null,
     toasts: [],
-    find: { open: false, tab: null, timer: 0 },
+    find: { open: false, tab: null, timer: 0, opener: null },
     downloadsOpen: false,
     menu: null,
     dismissed: new Set(),
-    palette: { open: false, mode: 'new_tab', query: '', model: { groups: [], flat: [] }, selected: 0, history: [], seq: Palette.createSequencer(), timer: 0, opener: null },
+    palette: { open: false, mode: 'new_tab', query: '', model: { groups: [], flat: [] }, selected: 0, history: [], seq: Palette.createSequencer(), timer: 0, counter: 0, shown: '', opener: null },
     rows: [],
+    at: null,
+    typed: { text: '', time: 0 },
     drag: null,
+    hint: null,
     suppressClick: false,
     urlEditing: false,
     swipe: Gesture.createSwipe({ threshold: 90, idle: 220 }),
@@ -96,8 +112,47 @@
 
   function iconButton(icon, label, onclick, extra) {
     const props = Object.assign({ class: 'icon-btn', type: 'button', 'aria-label': label, title: tooltip(label, extra && extra.command), icon }, extra && extra.props);
-    if (onclick) props.onclick = onclick;
+    if (onclick) props.onclick = (event) => event.currentTarget.getAttribute('aria-disabled') !== 'true' && onclick(event);
     return h('button', props);
+  }
+
+  function refill(container, nodes) {
+    const active = doc.activeElement;
+    const held = active !== container && container.contains(active);
+    const id = held ? active.dataset.id : null;
+    fill(container, nodes);
+    if (!held) return;
+    const buttons = Array.from(container.querySelectorAll('button'));
+    const again = buttons.find((button) => id && button.dataset.id === id) || buttons[0];
+    if (again) again.focus();
+  }
+
+  function setStop(container, stop) {
+    container.querySelectorAll('button').forEach((button) => (button.tabIndex = button === stop ? 0 : -1));
+  }
+
+  function rove(container) {
+    container.addEventListener('focusin', (event) => setStop(container, event.target));
+    container.addEventListener('keydown', (event) => {
+      const buttons = Array.from(container.querySelectorAll('button'));
+      const at = buttons.indexOf(event.target);
+      const wrapped = buttons.findIndex((button) => button.offsetTop !== buttons[0].offsetTop);
+      const next = buttons[Layout.gridStep(at, buttons.length, wrapped === -1 ? buttons.length : wrapped, event.key)];
+      if (at === -1 || !next || event.metaKey || event.ctrlKey || event.altKey) return;
+      event.preventDefault();
+      next.focus();
+    });
+  }
+
+  function say(text) {
+    if (!text || windowInfo().focused === false) return;
+    ui.said.push(text);
+    if (ui.sayTimer) return;
+    el.status.textContent = '';
+    ui.sayTimer = root.setTimeout(() => {
+      ui.sayTimer = 0;
+      el.status.textContent = ui.said.splice(0).join('. ');
+    }, SAY_DELAY);
   }
 
   function fire(command, args) {
@@ -129,11 +184,15 @@
   function shortcutFor(command, args) {
     const wanted = JSON.stringify(args || {});
     const entry = ui.commands.find((c) => c.id === command && JSON.stringify(c.args || {}) === wanted);
-    return entry && entry.shortcut ? chord(entry.shortcut) : '';
+    return (entry && entry.shortcut) || '';
+  }
+
+  function keyNames(shortcut) {
+    return shortcut ? shortcut.split('+').map((key) => KEY_NAMES[key] || key).join('+') : null;
   }
 
   function tooltip(label, command) {
-    const keys = command ? shortcutFor(command) : '';
+    const keys = command ? chord(shortcutFor(command)) : '';
     return keys ? label + ' (' + keys + ')' : label;
   }
 
@@ -198,18 +257,24 @@
       el.reload,
     ]);
     el.top.addEventListener('pointerdown', dragWindow);
-    el.urlIcon = h('span', { class: 'url-icon' });
+    el.urlIcon = h('span', { class: 'url-icon', role: 'img' });
     el.urlInput = h('input', { class: 'url-input', type: 'text', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Address' });
     el.urlProgress = h('span', { class: 'url-progress', 'aria-hidden': 'true' });
     el.urlSecurity = h('span', { class: 'url-security' });
-    el.shields = iconButton('shield', 'Shields', openShields, { props: { class: 'icon-btn url-shields' } });
+    el.shields = iconButton('shield', 'Shields', openShields, { props: { class: 'icon-btn url-shields', 'aria-haspopup': 'menu' } });
     el.url = h('div', { class: 'url-pill' }, [el.urlIcon, el.urlSecurity, el.urlInput, el.shields, el.urlProgress]);
-    el.prompts = h('div', { class: 'prompts', 'aria-live': 'polite' });
-    el.favorites = h('div', { class: 'favorites', role: 'list', 'aria-label': 'Favorites' });
-    el.tree = h('div', { class: 'tree', role: 'tree', 'aria-label': 'Tabs' });
+    el.prompts = h('div', { class: 'prompts' });
+    el.favorites = h('div', { class: 'favorites', role: 'toolbar', 'aria-label': 'Favorites' });
+    el.parts = {
+      header: h('div', { class: 'tree-part' }),
+      pinned: h('div', { class: 'tree-part', role: 'tree', 'aria-label': 'Pinned tabs' }),
+      divider: h('div', { class: 'tree-part' }),
+      today: h('div', { class: 'tree-part', role: 'tree', 'aria-label': 'Tabs from today' }),
+    };
+    el.tree = h('div', { class: 'tree' }, Object.values(el.parts));
     el.treeWrap = h('div', { class: 'tree-wrap' }, [el.tree]);
     el.newTab = h('button', { class: 'new-tab', type: 'button', title: tooltip('New tab', 'palette.open'), icon: 'plus', onclick: () => openPalette('', 'new_tab') }, [h('span', { text: 'New tab' })]);
-    el.agents = h('div', { class: 'agents', 'aria-label': 'Agents' });
+    el.agents = h('div', { class: 'agents', role: 'group', 'aria-label': 'Agents' });
     el.downloadsButton = iconButton('download', 'Show downloads', () => toggleDownloads(), { command: 'downloads.show', props: { 'aria-haspopup': 'dialog', 'aria-expanded': 'false' } });
     el.spaces = h('div', { class: 'spaces', role: 'toolbar', 'aria-label': 'Spaces' });
     el.foot = h('div', { class: 'sidebar-foot' }, [
@@ -219,15 +284,23 @@
       iconButton('gear', 'Open settings', () => fire('settings.show'), { command: 'settings.show' }),
     ]);
     el.downloads = h('div', { class: 'downloads float', role: 'dialog', 'aria-label': 'Downloads', hidden: true });
-    el.resizer = h('div', { class: 'resizer', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': 'Resize sidebar' });
+    el.resizer = h('div', {
+      class: 'resizer',
+      role: 'separator',
+      tabindex: '0',
+      'aria-orientation': 'vertical',
+      'aria-label': 'Resize sidebar',
+      'aria-valuemin': String(Layout.MIN_SIDEBAR),
+      'aria-valuemax': String(Layout.MAX_SIDEBAR),
+    });
     el.update = h('button', { class: 'update-pill', type: 'button', hidden: true });
     el.update.addEventListener('click', () => {
       const command = el.update.dataset.command;
       if (command === 'settings.show') fire('settings.show', { section: 'updates' });
       else if (command) fire(command);
     });
-    el.sidebar = h('aside', { class: 'sidebar', 'aria-label': 'Sidebar' }, [el.top, el.url, el.prompts, el.favorites, el.treeWrap, el.newTab, el.agents, el.update, el.foot, el.downloads, el.resizer]);
-    el.agentBar = h('div', { class: 'agent-bar', role: 'status', hidden: true });
+    el.sidebar = h('aside', { class: 'sidebar', 'aria-label': 'Sidebar' }, [h('h1', { class: 'visually-hidden', text: 'orbweave' }), el.top, el.url, el.prompts, el.favorites, el.treeWrap, el.newTab, el.agents, el.update, el.foot, el.downloads, el.resizer]);
+    el.agentBar = h('div', { class: 'agent-bar', role: 'group', 'aria-label': 'Agent in this tab', hidden: true });
     el.findField = h('input', { type: 'search', class: 'find-field', placeholder: 'Find in page', 'aria-label': 'Find in page', spellcheck: 'false' });
     el.findCount = h('span', { class: 'find-count tabular', 'aria-live': 'polite' });
     el.findBar = h('div', { class: 'find-bar float', role: 'search', hidden: true }, [
@@ -239,40 +312,41 @@
     ]);
     el.lane = h('div', { class: 'lane' }, [el.agentBar, el.findBar]);
     el.panes = h('div', { class: 'panes', 'aria-hidden': 'true' });
-    el.toastBox = h('div', { class: 'toasts' });
-    el.quickBar = h('div', { class: 'quick-bar' }, [
+    el.toastStatus = h('div', { role: 'status' });
+    el.toastAlert = h('div', { role: 'alert' });
+    el.toastBox = h('div', { class: 'toasts' }, [el.toastStatus, el.toastAlert]);
+    el.quickBar = h('header', { class: 'quick-bar' }, [
       h('span', { class: 'traffic', 'aria-hidden': 'true' }),
-      (el.quickHost = h('span', { class: 'quick-host' })),
+      (el.quickHost = h('span', { class: 'quick-host', dir: 'auto' })),
       h('button', { class: 'btn small', type: 'button', text: 'Open in main window', onclick: () => fire('peek.expand') }),
       iconButton('close', 'Close window', () => fire('window.close'), { command: 'window.close' }),
     ]);
     el.quickBar.addEventListener('pointerdown', dragWindow);
-    el.page = h('div', { class: 'page-area' }, [el.lane, el.panes, el.toastBox]);
+    el.page = h('main', { class: 'page-area', 'aria-label': 'Page' }, [el.lane, el.panes, el.toastBox]);
     el.backdrop = h('div', { class: 'backdrop', hidden: true });
-    el.peek = h('div', { class: 'peek-card', role: 'dialog', 'aria-label': 'Peek', hidden: true });
+    el.peek = h('div', { class: 'peek-card', role: 'dialog', tabindex: '-1', 'aria-label': 'Peek', hidden: true });
     el.paletteField = h('input', {
       class: 'palette-field',
       type: 'text',
       role: 'combobox',
-      'aria-expanded': 'true',
+      'aria-label': 'Command bar',
+      'aria-expanded': 'false',
       'aria-controls': 'palette-list',
       'aria-autocomplete': 'list',
       spellcheck: 'false',
       autocomplete: 'off',
       placeholder: 'Search tabs, history or commands',
     });
-    el.paletteClear = iconButton('close', 'Clear search', () => {
-      el.paletteField.value = '';
-      queryPalette();
-      el.paletteField.focus();
-    });
+    el.paletteClear = iconButton('close', 'Clear search', () => clearPalette());
     el.paletteList = h('div', { class: 'palette-list', id: 'palette-list', role: 'listbox', 'aria-label': 'Results' });
-    el.palette = h('div', { class: 'palette float', role: 'dialog', 'aria-label': 'Command bar', hidden: true }, [h('div', { class: 'palette-head', icon: 'search' }, [el.paletteField, el.paletteClear]), el.paletteList]);
+    el.paletteNone = h('div', { class: 'palette-list', hidden: true });
+    el.palette = h('div', { class: 'palette float', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Command bar', hidden: true }, [h('div', { class: 'palette-head', icon: 'search' }, [el.paletteField, el.paletteClear]), el.paletteList, el.paletteNone]);
     el.menu = h('div', { class: 'menu float', role: 'menu', hidden: true });
     el.status = h('div', { class: 'visually-hidden', role: 'status', 'aria-live': 'polite' });
     el.app.append(el.sidebar, el.page, el.quickBar, el.backdrop, el.peek, el.palette, el.menu, el.status);
     doc.body.appendChild(el.app);
-    ui.rowList = Diff.createKeyedList(el.tree, createRow, updateRow);
+    ui.promptList = Diff.createKeyedList(el.prompts, (item) => (Agents.fromAgent(item.prompt) ? agentCard(item.prompt) : promptCard(item.prompt)), () => {});
+    ui.lists = Object.keys(el.parts).map((part) => [part, Diff.createKeyedList(el.parts[part], createRow, updateRow)]);
   }
 
   function dragWindow(event) {
@@ -383,14 +457,15 @@
       el.urlIcon.dataset.icon = icon;
       el.urlIcon.replaceChildren(Icons.icon(doc, icon));
     }
-    setAttr(el.urlIcon, 'aria-label', insecure ? 'Not secure' : icon === 'lock' ? 'Secure connection' : 'Page');
+    setAttr(el.urlIcon, 'aria-label', 'Secure connection');
+    setAttr(el.urlIcon, 'aria-hidden', icon === 'lock' ? null : 'true');
     setText(el.urlSecurity, insecure ? 'Not secure' : '');
     setHidden(el.urlSecurity, !insecure);
     const site = Format.siteKey(url);
     setHidden(el.shields, !site);
     setData(el.shields, 'state', shieldsUp(site) ? 'up' : 'down');
     setAttr(el.shields, 'aria-label', (shieldsUp(site) ? 'Shields up on ' : 'Shields down on ') + site);
-    const shown = url ? Format.hostOf(url) : '';
+    const shown = !url ? '' : url.startsWith('orbweave:') ? Format.displayTitle(tab) : Format.hostOf(url);
     if (!ui.urlEditing && el.urlInput.value !== shown) el.urlInput.value = shown;
     setAttr(el.urlInput, 'placeholder', 'Search or enter address');
     const progress = tab && tab.loading ? Math.max(0.08, tab.progress || 0) : 0;
@@ -438,6 +513,7 @@
         { label: 'Privacy settings', icon: 'gear', run: () => fire('settings.show', { section: 'privacy' }) },
       ],
       event && event.currentTarget,
+      'Shields',
     );
   }
 
@@ -467,17 +543,26 @@
     const all = (ui.state && ui.state.prompts) || [];
     const fromAgents = all.filter((p) => Agents.fromAgent(p) && !ui.dismissed.has(p.id));
     const list = fromAgents.concat(all.filter((p) => !Agents.fromAgent(p) && p.tab === tab));
-    const key = JSON.stringify(list);
-    if (el.prompts.dataset.key === key) return;
-    el.prompts.dataset.key = key;
-    const hadFocus = el.prompts.contains(doc.activeElement);
-    fill(el.prompts, list.map((p) => (Agents.fromAgent(p) ? agentCard(p) : promptCard(p))));
-    const deny = el.prompts.querySelector('[data-focus]');
-    if (deny && (hadFocus || !el.prompts.dataset.focused)) {
+    const held = el.prompts.contains(doc.activeElement);
+    const delta = ui.promptList.apply(list.map((prompt) => ({ key: JSON.stringify(prompt), prompt, sig: '' })));
+    const first = el.prompts.querySelector('[data-focus]');
+    if (!first) delete el.prompts.dataset.focused;
+    if (held && !el.prompts.contains(doc.activeElement)) {
+      const next = first || el.prompts.querySelector('.prompt') || ui.promptOpener;
+      if (next && doc.contains(next)) next.focus();
+    } else if (first && !el.prompts.dataset.focused && !isBusy()) {
       el.prompts.dataset.focused = '1';
-      deny.focus();
+      ui.promptOpener = doc.activeElement;
+      first.focus();
     }
-    if (!deny) delete el.prompts.dataset.focused;
+    for (const key of delta.added) {
+      const card = ui.promptList.node(key);
+      if (!card.contains(doc.activeElement)) say(Array.from(card.querySelectorAll('p'), (line) => line.textContent).join(' '));
+    }
+  }
+
+  function isBusy() {
+    return ui.palette.open || !!ui.menu || !!(doc.activeElement && doc.activeElement.closest('input, .menu'));
   }
 
   function agentName(prompt) {
@@ -526,12 +611,12 @@
     const name = agentName(prompt);
     const lead = prompt.kind === 'approval' ? ' wants to' : prompt.kind === 'handoff' ? ' needs your help' : ' asks';
     const children = [
-      h('p', { id: id + '-title', class: 'prompt-title' }, [h('b', { text: name }), lead]),
-      h('p', { id: id + '-text', class: 'prompt-text', text: prompt.summary || 'perform a sensitive action' }),
+      h('p', { id: id + '-title', class: 'prompt-title' }, [h('b', { dir: 'auto', text: name }), lead]),
+      h('p', { id: id + '-text', class: 'prompt-text', dir: 'auto', text: prompt.summary || 'perform a sensitive action' }),
     ];
     if (prompt.detail) children.push(h('details', { class: 'prompt-detail' }, [h('summary', { text: 'Show command' }), h('code', { class: 'mono', text: prompt.detail })]));
     children.push(h('div', { class: 'prompt-actions' }, agentActions(prompt)));
-    const card = h('div', { class: 'prompt', role: 'alertdialog', 'aria-labelledby': id + '-title', 'aria-describedby': id + '-text', 'data-kind': prompt.kind }, children);
+    const card = h('div', { class: 'prompt', role: 'alertdialog', tabindex: '-1', 'aria-labelledby': id + '-title', 'aria-describedby': id + '-text', 'data-kind': prompt.kind }, children);
     card.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape') return;
       event.preventDefault();
@@ -558,10 +643,10 @@
     } else if (prompt.kind === 'save_password' || prompt.kind === 'update_password') {
       const lead = prompt.kind === 'save_password' ? 'Save your password for ' : 'Update your password for ';
       children.push(h('p', { id: id + '-title', class: 'prompt-title' }, [lead, h('b', { text: origin }), '?']));
-      if (prompt.username) children.push(h('p', { id: id + '-text', class: 'prompt-text', text: prompt.username }));
+      if (prompt.username) children.push(h('p', { id: id + '-text', class: 'prompt-text', dir: 'auto', text: prompt.username }));
     } else {
       children.push(h('p', { id: id + '-title', class: 'prompt-title' }, [h('b', { text: origin }), prompt.kind === 'beforeunload' ? ' asks if you want to leave' : ' says']));
-      if (prompt.message) children.push(h('p', { id: id + '-text', class: 'prompt-text', text: prompt.message }));
+      if (prompt.message) children.push(h('p', { id: id + '-text', class: 'prompt-text', dir: 'auto', text: prompt.message }));
       if (prompt.kind === 'prompt') {
         field = h('input', { type: 'text', class: 'prompt-field', 'aria-label': 'Answer' });
         field.value = prompt.default || '';
@@ -587,7 +672,7 @@
       buttons.map((b) => h('button', { class: 'btn small' + (b.primary && prompt.kind !== 'permission' ? ' primary' : ''), type: 'button', text: b.label, onclick: () => answer(b.allow, b.remember) })),
     );
     children.push(actions);
-    const card = h('div', { class: 'prompt', role: 'alertdialog', 'aria-labelledby': id + '-title', 'aria-describedby': prompt.message || prompt.username ? id + '-text' : null, 'data-kind': prompt.kind }, children);
+    const card = h('div', { class: 'prompt', role: 'alertdialog', tabindex: '-1', 'aria-labelledby': id + '-title', 'aria-describedby': prompt.message || prompt.username ? id + '-text' : null, 'data-kind': prompt.kind }, children);
     card.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -605,9 +690,9 @@
     if (el.favorites.dataset.key === key) return;
     el.favorites.dataset.key = key;
     el.favorites.hidden = !list.length;
-    fill(el.favorites, list.map((f) => {
+    refill(el.favorites, list.map((f) => {
         const label = f.title || Format.hostOf(f.url);
-        const tile = h('button', { class: 'favorite', type: 'button', role: 'listitem', title: label, 'aria-label': 'Open ' + label, 'data-id': f.id }, [faviconNode(f.favicon, label)]);
+        const tile = h('button', { class: 'favorite', type: 'button', title: label, 'aria-label': 'Open ' + label, 'data-id': f.id }, [faviconNode(f.favicon, label)]);
         tile.addEventListener('click', () => fire('tab.open', { url: f.url, background: false }));
         tile.addEventListener('contextmenu', (event) => {
           event.preventDefault();
@@ -617,11 +702,12 @@
             { label: 'Copy link', icon: 'link', run: () => copyText(f.url) },
             null,
             { label: 'Remove from favorites', icon: 'trash', danger: true, run: () => fire('favorite.remove', { favorite: f.id }) },
-          ]);
+          ], tile, label);
         });
         return tile;
       }),
     );
+    if (!el.favorites.contains(doc.activeElement)) setStop(el.favorites, el.favorites.querySelector('button'));
   }
 
   function copyText(text) {
@@ -633,25 +719,61 @@
   function renderTree() {
     if (ui.editing && doc.activeElement && doc.activeElement.classList.contains('rename')) return;
     const rows = Tree.flatten(ui.state, { editing: ui.editing });
-    const agents = ui.state.agents || [];
     const activity = Agents.visible(ui.state);
-    ui.rows = Diff.withSignatures(
-      rows.map((row) => Object.assign({}, row, { visible: true, activity, agentsKey: agents.length })),
-      null,
-    );
-    ui.rowList.apply(ui.rows);
-    const tabs = ui.rows.filter((r) => r.kind === 'tab');
-    setData(el.tree, 'state', tabs.length ? 'content' : 'empty');
+    const before = ui.rows;
+    const held = focusedRow();
+    for (const row of rows) row.activity = activity;
+    ui.rows = Diff.withSignatures(rows);
+    for (const [part, list] of ui.lists) {
+      const shown = ui.rows.filter((row) => partOf(row) === part);
+      setHidden(el.parts[part], !shown.length);
+      list.apply(shown);
+    }
+    const hasTabs = ui.rows.some((r) => r.kind === 'tab');
+    setData(el.tree, 'state', hasTabs ? 'content' : 'empty');
+    const kept = held && Tree.survivor(before, ui.rows, held.key);
+    placeTabStop(kept || null);
+    if (kept && !held.node.contains(doc.activeElement)) focusRow(kept);
     if (!el.treeEmpty) {
       el.treeEmpty = h('div', { class: 'empty tree-empty' }, [h('b', { text: 'No tabs in this Space yet' }), h('span', { text: 'Open a page to start.' }), h('button', { class: 'btn small', type: 'button', text: 'New tab', onclick: () => openPalette('', 'new_tab') })]);
       el.treeWrap.appendChild(el.treeEmpty);
     }
-    setHidden(el.treeEmpty, tabs.length > 0);
+    setHidden(el.treeEmpty, hasTabs);
+  }
+
+  function partOf(row) {
+    return Tree.isItem(row) ? row.section : row.kind;
+  }
+
+  function nodeOf(key) {
+    for (const [, list] of ui.lists) if (list.node(key)) return list.node(key);
+    return null;
+  }
+
+  function focusedRow() {
+    const node = el.tree.contains(doc.activeElement) ? doc.activeElement.closest('[role="treeitem"]') : null;
+    return node ? { node, key: node.dataset.key } : null;
+  }
+
+  function placeTabStop(key) {
+    const next = Tree.tabStop(ui.rows, key);
+    const before = ui.at && nodeOf(ui.at);
+    if (before && next !== ui.at) before.tabIndex = -1;
+    ui.at = next;
+    const node = next && nodeOf(next);
+    if (node && node.tabIndex !== 0) node.tabIndex = 0;
+  }
+
+  function focusRow(key) {
+    placeTabStop(key);
+    const node = nodeOf(key);
+    if (node) node.focus();
   }
 
   function createRow(row) {
     const node = h('div', { class: 'row row-' + row.kind });
     node.dataset.key = row.key;
+    if (Tree.isItem(row)) node.tabIndex = -1;
     return node;
   }
 
@@ -666,30 +788,31 @@
   }
 
   function renderHeader(node, row) {
-    node.removeAttribute('role');
-    node.replaceChildren(h('span', { class: 'section-label', text: row.name || 'Pinned' }), iconButton('folder', 'Create folder', () => newFolder('pinned'), { props: { class: 'icon-btn small' } }));
+    node.replaceChildren(h('span', { class: 'section-label', role: 'heading', 'aria-level': '2', dir: 'auto', text: row.name || 'Pinned' }), iconButton('folder', 'Create folder', () => newFolder('pinned'), { props: { class: 'icon-btn small' } }));
   }
 
   function renderDivider(node) {
-    node.removeAttribute('role');
-    node.replaceChildren(h('span', { class: 'section-label', text: 'Today' }), h('button', { class: 'btn quiet small', type: 'button', text: 'Clear', title: 'Archive every tab in Today', onclick: () => fire('today.clear') }));
+    node.replaceChildren(h('span', { class: 'section-label', role: 'heading', 'aria-level': '2', text: 'Today' }), h('button', { class: 'section-action', type: 'button', text: 'Clear', 'aria-label': 'Clear Today', title: 'Archive every tab in Today', onclick: () => fire('today.clear') }));
   }
 
   function renderFolder(node, row) {
-    node.setAttribute('role', 'treeitem');
-    node.setAttribute('aria-expanded', String(!row.collapsed));
-    node.setAttribute('aria-level', String(row.depth + 1));
-    node.style.setProperty('--depth', row.depth);
-    node.dataset.color = row.color || '';
-    node.tabIndex = -1;
+    const agents = row.owner && row.owner !== 'user';
+    placeInTree(node, row);
+    setAttr(node, 'aria-expanded', String(!row.collapsed));
+    setAttr(node, 'aria-label', row.name + ', ' + (row.tabs === 1 ? '1 tab' : row.tabs + ' tabs'));
+    setAttr(node, 'aria-description', agents ? 'Agent group' : null);
+    setData(node, 'color', row.color || '');
+    const look = JSON.stringify([row.name, agents, row.tabs, row.editing]);
+    if (node.dataset.look === look) return;
+    node.dataset.look = look;
     const name = row.editing
       ? h('input', { class: 'rename', type: 'text', 'aria-label': 'Folder name', value: row.name })
-      : h('span', { class: 'title', text: row.name });
+      : h('span', { class: 'title', dir: 'auto', text: row.name });
     const children = [
       h('span', { class: 'chevron', icon: 'chevron', 'aria-hidden': 'true' }),
-      h('span', { class: 'folder-icon', icon: row.owner && row.owner !== 'user' ? 'agent' : 'folder', 'aria-hidden': 'true' }),
+      h('span', { class: 'folder-icon', icon: agents ? 'agent' : 'folder', 'aria-hidden': 'true' }),
       name,
-      row.owner && row.owner !== 'user' ? h('span', { class: 'visually-hidden', text: 'Agent group' }) : null,
+      ' ',
       h('span', { class: 'count tabular', text: String(row.tabs) }),
     ];
     fill(node, children);
@@ -704,6 +827,14 @@
     }
   }
 
+  function placeInTree(node, row) {
+    setAttr(node, 'role', 'treeitem');
+    setAttr(node, 'aria-level', String(row.depth + 1));
+    setAttr(node, 'aria-setsize', String(row.size));
+    setAttr(node, 'aria-posinset', String(row.index + 1));
+    setStyle(node, '--depth', String(row.depth));
+  }
+
   function renderTabRow(node, row) {
     const title = Format.displayTitle(row);
     const live = (ui.state.tabs || {})[row.id] || {};
@@ -711,23 +842,23 @@
     const working = !!(row.agent && row.activity);
     const muteTip = row.muted ? 'Unmute tab' : tooltip('Mute tab', 'mute');
     const closeTip = tooltip('Close tab', 'tab.close');
-    setAttr(node, 'role', 'treeitem');
+    const states = [working && 'Agent working', row.audible && !row.muted && 'Playing sound', row.muted && 'Muted', asleep && 'Sleeping'].filter(Boolean).join(', ');
+    placeInTree(node, row);
     setAttr(node, 'aria-selected', String(!!row.active));
-    setAttr(node, 'aria-level', String(row.depth + 1));
     setAttr(node, 'aria-label', title);
+    setAttr(node, 'aria-description', states || null);
     setAttr(node, 'title', title);
-    setStyle(node, '--depth', String(row.depth));
-    if (node.tabIndex !== (row.active ? 0 : -1)) node.tabIndex = row.active ? 0 : -1;
     const look = JSON.stringify([row.favicon, Format.initials(title).slice(0, 1), working, row.audible, row.muted, asleep, row.drifted, muteTip, closeTip]);
     if (node.dataset.look === look) return setText(node.childNodes[1], title);
     node.dataset.look = look;
-    const children = [faviconNode(row.favicon, title), h('span', { class: 'title', text: title })];
-    if (working) children.push(h('span', { class: 'state', icon: 'agent', title: 'Agent working' }, [h('span', { class: 'visually-hidden', text: 'Agent working' })]));
+    const children = [faviconNode(row.favicon, title), h('span', { class: 'title', dir: 'auto', text: title })];
+    if (working) children.push(h('span', { class: 'state', icon: 'agent', title: 'Agent working', 'aria-hidden': 'true' }));
     if (row.audible || row.muted) {
       children.push(
         h('button', {
           class: 'icon-btn small state-btn',
           type: 'button',
+          tabindex: '-1',
           'data-action': 'mute',
           'aria-label': row.muted ? 'Unmute tab' : 'Mute tab',
           title: muteTip,
@@ -735,9 +866,9 @@
         }),
       );
     }
-    if (asleep) children.push(h('span', { class: 'state', icon: 'moon', title: 'Sleeping' }, [h('span', { class: 'visually-hidden', text: 'Sleeping' })]));
-    if (row.drifted) children.push(h('button', { class: 'icon-btn small', type: 'button', 'data-action': 'reset', 'aria-label': 'Go back to pinned page', title: 'Go back to pinned page', icon: 'reset' }));
-    children.push(h('button', { class: 'icon-btn small close', type: 'button', 'data-action': 'close', 'aria-label': 'Close tab', title: closeTip, icon: 'close' }));
+    if (asleep) children.push(h('span', { class: 'state', icon: 'moon', title: 'Sleeping', 'aria-hidden': 'true' }));
+    if (row.drifted) children.push(h('button', { class: 'icon-btn small', type: 'button', tabindex: '-1', 'data-action': 'reset', 'aria-label': 'Go back to pinned page', title: 'Go back to pinned page', icon: 'reset' }));
+    children.push(h('button', { class: 'icon-btn small close', type: 'button', tabindex: '-1', 'data-action': 'close', 'aria-label': 'Close tab', title: closeTip, icon: 'close' }));
     fill(node, children);
   }
 
@@ -793,10 +924,11 @@
 
   function commitRename(input) {
     const id = ui.editing;
+    if (!id) return;
     ui.editing = null;
     const name = input.value.trim();
     const row = ui.rows.find((r) => r.id === id);
-    if (id && name && row && name !== row.name) fire('folder.rename', { folder: id, name });
+    if (name && row && name !== row.name) fire('folder.rename', { folder: id, name });
     renderTree();
   }
 
@@ -805,15 +937,15 @@
     const live = (ui.state.tabs || {})[row.id] || {};
     const pinned = row.section === 'pinned';
     const items = [
-      { label: pinned ? 'Unpin tab' : 'Pin tab', icon: 'pin', keys: shortcutFor('tab.pin'), run: () => fire(pinned ? 'tab.unpin' : 'tab.pin', { tab: row.id }) },
-      { label: 'Duplicate tab', icon: 'duplicate', keys: shortcutFor('tab.duplicate'), run: () => fire('tab.duplicate', { tab: row.id }) },
+      { label: pinned ? 'Unpin tab' : 'Pin tab', icon: 'pin', shortcut: shortcutFor('tab.pin'), run: () => fire(pinned ? 'tab.unpin' : 'tab.pin', { tab: row.id }) },
+      { label: 'Duplicate tab', icon: 'duplicate', shortcut: shortcutFor('tab.duplicate'), run: () => fire('tab.duplicate', { tab: row.id }) },
       { label: 'Add to favorites', icon: 'star', run: () => fire('favorite.add', { tab: row.id }) },
       { label: 'Open in split view', icon: 'split', run: () => splitWith(row.id), disabled: row.id === activeId() },
       { label: 'Open in peek', icon: 'expand', run: () => fire('peek', { tab: row.id }) },
       null,
-      { label: 'Copy link', icon: 'link', keys: shortcutFor('tab.copy.url'), run: () => fire('tab.copy.url', { tab: row.id }) },
-      { label: 'Copy as Markdown link', icon: 'link', keys: shortcutFor('tab.copy.markdown'), run: () => fire('tab.copy.markdown', { tab: row.id }) },
-      { label: row.muted ? 'Unmute tab' : 'Mute tab', icon: row.muted ? 'speaker' : 'muted', keys: shortcutFor('mute'), run: () => fire('mute', { tab: row.id, muted: !row.muted }) },
+      { label: 'Copy link', icon: 'link', shortcut: shortcutFor('tab.copy.url'), run: () => fire('tab.copy.url', { tab: row.id }) },
+      { label: 'Copy as Markdown link', icon: 'link', shortcut: shortcutFor('tab.copy.markdown'), run: () => fire('tab.copy.markdown', { tab: row.id }) },
+      { label: row.muted ? 'Unmute tab' : 'Mute tab', icon: row.muted ? 'speaker' : 'muted', shortcut: shortcutFor('mute'), run: () => fire('mute', { tab: row.id, muted: !row.muted }) },
       { label: live.keep_awake ? 'Let tab sleep' : 'Keep tab awake', icon: 'moon', run: () => fire('tab.keep.awake', { tab: row.id, state: live.keep_awake ? 'off' : 'on' }) },
       { label: 'Put tab to sleep', icon: 'moon', run: () => fire('tab.sleep', { tab: row.id }), disabled: live.state === 'asleep' },
     ];
@@ -821,14 +953,14 @@
       const takeover = Agents.takeoverItem(ui.state, row.id, live.owner);
       items.push(null, { label: takeover.label, icon: takeover.icon, run: () => fire(takeover.command, takeover.args) });
     }
-    if (pinned) items.push({ label: 'Go back to pinned page', icon: 'reset', keys: shortcutFor('tab.reset'), run: () => fire('tab.reset', { tab: row.id }) });
+    if (pinned) items.push({ label: 'Go back to pinned page', icon: 'reset', shortcut: shortcutFor('tab.reset'), run: () => fire('tab.reset', { tab: row.id }) });
     if (others.length) {
       items.push(null);
       for (const s of others) items.push({ label: 'Move to ' + s.name, icon: 'move', run: () => fire('tab.move', { tab: row.id, space: s.id }) });
     }
     items.push(null);
     items.push({ label: 'Archive tab', icon: 'archive', run: () => fire('tab.archive', { tab: row.id }) });
-    items.push({ label: 'Close tab', icon: 'close', danger: true, keys: shortcutFor('tab.close'), run: () => fire('tab.close', { tab: row.id }) });
+    items.push({ label: 'Close tab', icon: 'close', danger: true, shortcut: shortcutFor('tab.close'), run: () => fire('tab.close', { tab: row.id }) });
     return items;
   }
 
@@ -840,7 +972,7 @@
       null,
     ];
     for (const color of FOLDER_COLORS) {
-      items.push({ label: color[0].toUpperCase() + color.slice(1), swatch: color, checked: row.color === color, run: () => fire('folder.color', { folder: row.id, color }) });
+      items.push({ label: color[0].toUpperCase() + color.slice(1), swatch: color, radio: true, checked: row.color === color, run: () => fire('folder.color', { folder: row.id, color }) });
     }
     items.push(null);
     if (group) items.push({ label: 'Close group', icon: 'close', danger: true, run: () => fire('group.close', { group: row.id, archive: true }) });
@@ -852,13 +984,13 @@
     const row = rowOf(event);
     if (!row) return;
     event.preventDefault();
-    if (row.kind === 'tab') openMenu(event.clientX, event.clientY, tabMenu(row));
-    else if (row.kind === 'folder') openMenu(event.clientX, event.clientY, folderMenu(row));
+    if (row.kind === 'tab') openMenu(event.clientX, event.clientY, tabMenu(row), null, Format.displayTitle(row));
+    else if (row.kind === 'folder') openMenu(event.clientX, event.clientY, folderMenu(row), null, row.name);
     else if (row.kind === 'header') openMenu(event.clientX, event.clientY, [{ label: 'Create folder', icon: 'folder', run: () => newFolder('pinned') }]);
     else openMenu(event.clientX, event.clientY, [{ label: 'Archive every tab in Today', icon: 'archive', run: () => fire('today.clear') }, { label: 'Put other tabs to sleep', icon: 'moon', run: () => fire('tabs.sleep.others') }]);
   }
 
-  function openMenu(x, y, items, opener) {
+  function openMenu(x, y, items, opener, label) {
     closeMenu();
     const nodes = [];
     for (const item of items) {
@@ -872,12 +1004,13 @@
         {
           class: 'menu-item' + (item.danger ? ' danger' : ''),
           type: 'button',
-          role: item.checked != null ? 'menuitemradio' : 'menuitem',
+          role: item.radio ? 'menuitemradio' : item.checked != null ? 'menuitemcheckbox' : 'menuitem',
           'aria-checked': item.checked != null ? String(!!item.checked) : null,
           'aria-disabled': item.disabled ? 'true' : null,
+          'aria-keyshortcuts': keyNames(item.shortcut),
           tabindex: '-1',
         },
-        [lead, h('span', { class: 'menu-label', text: item.label }), item.checked ? Icons.icon(doc, 'check') : null, item.keys ? h('kbd', { text: item.keys }) : null],
+        [lead, h('span', { class: 'menu-label', dir: 'auto', text: item.label }), item.checked ? Icons.icon(doc, 'check') : null, item.shortcut ? h('kbd', { 'aria-hidden': 'true', text: chord(item.shortcut) }) : null],
       );
       node.addEventListener('click', () => {
         if (item.disabled) return;
@@ -888,14 +1021,15 @@
     }
     if (nodes.length && nodes[nodes.length - 1].className === 'menu-sep') nodes.pop();
     fill(el.menu, nodes);
+    el.menu.setAttribute('aria-label', label || 'Actions');
     el.menu.hidden = false;
-    const rect = el.menu.getBoundingClientRect();
-    const left = Math.max(4, Math.min(x, ui.viewport.width - rect.width - 4));
-    const top = Math.max(4, Math.min(y, ui.viewport.height - rect.height - 4));
+    const width = el.menu.offsetWidth;
+    const left = Math.max(4, Math.min(x, ui.viewport.width - width - 4));
+    const top = Math.max(4, Math.min(y, ui.viewport.height - el.menu.offsetHeight - 4));
     el.menu.style.left = left + 'px';
     el.menu.style.top = top + 'px';
     const sidebarRight = ui.layout && ui.layout.mode !== 'hidden' && ui.layout.side === 'left' ? ui.layout.sidebarWidth : 0;
-    const spills = left + rect.width > sidebarRight || (ui.layout && ui.layout.side === 'right');
+    const spills = left + width > sidebarRight || (ui.layout && ui.layout.side === 'right');
     ui.menu = { overlay: spills, opener: opener || doc.activeElement };
     const first = el.menu.querySelector('.menu-item:not([aria-disabled])');
     if (first) first.focus();
@@ -913,20 +1047,24 @@
   }
 
   function menuKey(event) {
-    const items = Array.from(el.menu.querySelectorAll('.menu-item:not([aria-disabled])'));
-    const index = items.indexOf(doc.activeElement);
-    if (event.key === 'Escape') {
+    if (event.key === 'Escape' || event.key === 'Tab') {
       event.preventDefault();
-      closeMenu();
-    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      event.preventDefault();
-      const next = items[(index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length];
-      if (next) next.focus();
-    } else if (event.key === 'Home' || event.key === 'End') {
-      event.preventDefault();
-      const next = event.key === 'Home' ? items[0] : items[items.length - 1];
-      if (next) next.focus();
+      return closeMenu();
     }
+    const items = Array.from(el.menu.querySelectorAll('.menu-item:not([aria-disabled])'));
+    const next = items[Layout.menuStep(items.map((item) => item.querySelector('.menu-label').textContent), items.indexOf(doc.activeElement), event.key)];
+    if (!next || event.metaKey || event.ctrlKey || event.altKey) return;
+    event.preventDefault();
+    next.focus();
+  }
+
+  function contextKey(event) {
+    if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+    const node = doc.activeElement && doc.activeElement.closest('.row, .favorite');
+    if (!node) return;
+    event.preventDefault();
+    const rect = node.getBoundingClientRect();
+    node.dispatchEvent(new root.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: rect.left + rect.height, clientY: rect.bottom }));
   }
 
   function beginPointer(event) {
@@ -943,14 +1081,21 @@
     if (!drag.moved) {
       drag.moved = true;
       el.app.classList.add('dragging');
-      const node = el.tree.querySelector('[data-key="' + drag.row.key + '"]');
+      const node = nodeOf(drag.row.key);
       if (node) node.classList.add('drag-source');
     }
-    drag.target = dropAt(event.clientX, event.clientY);
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+    if (!drag.frame) drag.frame = root.requestAnimationFrame(() => aimDrag(drag));
+  }
+
+  function aimDrag(drag) {
+    drag.frame = 0;
+    drag.target = dropAt(drag, drag.x, drag.y);
     showDropHint(drag.target);
   }
 
-  function dropAt(x, y) {
+  function dropAt(drag, x, y) {
     const hit = doc.elementFromPoint(x, y);
     if (!hit) return null;
     const spaceButton = hit.closest('.space-btn');
@@ -958,29 +1103,34 @@
     if (hit.closest('.favorites')) return { kind: 'favorite', node: el.favorites };
     const node = hit.closest('.row');
     if (!node && hit.closest('.tree-wrap')) {
-      return { kind: 'tree', target: Tree.dropTarget(ui.rows, ui.drag.row, ui.rows.length, 0) };
+      return { kind: 'tree', target: Tree.dropTarget(ui.rows, drag.row, ui.rows.length, 0) };
     }
     if (!node) return null;
     const index = ui.rows.findIndex((r) => r.key === node.dataset.key);
     const rect = node.getBoundingClientRect();
-    const target = Tree.dropTarget(ui.rows, ui.drag.row, index, (y - rect.top) / Math.max(1, rect.height));
+    const target = Tree.dropTarget(ui.rows, drag.row, index, (y - rect.top) / Math.max(1, rect.height));
     return target ? { kind: 'tree', target } : null;
   }
 
   function showDropHint(found) {
-    el.app.querySelectorAll('.drop-top, .drop-bottom, .drop-inside').forEach((n) => n.classList.remove('drop-top', 'drop-bottom', 'drop-inside'));
-    if (!found) return;
-    if (found.node) return found.node.classList.add('drop-inside');
-    const hint = found.target && found.target.hint;
-    if (!hint || !ui.rows[hint.row]) return;
-    const node = el.tree.querySelector('[data-key="' + ui.rows[hint.row].key + '"]');
-    if (node) node.classList.add('drop-' + hint.edge);
+    const hint = found && found.target && found.target.hint;
+    const node = hint ? ui.rows[hint.row] && nodeOf(ui.rows[hint.row].key) : found && found.node;
+    const name = hint ? 'drop-' + hint.edge : 'drop-inside';
+    const shown = ui.hint;
+    if (shown && shown.node === node && shown.name === name) return;
+    if (shown) shown.node.classList.remove(shown.name);
+    ui.hint = node ? { node, name } : null;
+    if (node) node.classList.add(name);
   }
 
   function endPointer() {
     const drag = ui.drag;
     ui.drag = null;
     if (!drag || !drag.moved) return;
+    if (drag.frame) {
+      root.cancelAnimationFrame(drag.frame);
+      aimDrag(drag);
+    }
     ui.suppressClick = true;
     el.app.classList.remove('dragging');
     showDropHint(null);
@@ -999,25 +1149,32 @@
 
   function renderAgents() {
     const list = Agents.visible(ui.state) ? Agents.summaries(ui.state) : [];
-    const key = JSON.stringify(list);
-    if (el.agents.dataset.key === key) return;
-    el.agents.dataset.key = key;
-    el.agents.hidden = !list.length;
-    if (!list.length) return el.agents.replaceChildren();
-    el.agents.replaceChildren(
-      h('div', { class: 'section-row' }, [h('span', { class: 'section-label', text: 'Agents' }), h('button', { class: 'btn quiet small danger', type: 'button', text: 'Stop all', onclick: () => fire('agents.stop', { all: true }) })]),
-      ...list.map((agent) =>
-        h('div', { class: 'agent-row' }, [
-          h('span', { class: 'agent-icon', icon: 'agent', 'aria-hidden': 'true' }),
-          h('span', { class: 'agent-text' }, [h('span', { class: 'title', text: agent.name }), h('span', { class: 'caption tabular', text: agent.working ? 'Working, ' + agent.caption : agent.caption })]),
-          agent.tabs.length ? iconButton('expand', 'Peek at agent tab', () => fire('peek', { tab: agent.current || agent.tabs[agent.tabs.length - 1] }), { props: { class: 'icon-btn small' } }) : null,
-          agent.paused
-            ? iconButton('play', 'Resume agent', () => fire('agents.resume', { id: agent.id }), { props: { class: 'icon-btn small' } })
-            : iconButton('pause', 'Pause agent', () => fire('agents.pause', { id: agent.id }), { props: { class: 'icon-btn small' } }),
-          iconButton('stop', 'Stop agent', () => fire('agents.stop', { id: agent.id }), { props: { class: 'icon-btn small' } }),
-        ]),
-      ),
-    );
+    const caption = (agent) => (agent.working ? 'Working, ' + agent.caption : agent.caption);
+    const key = JSON.stringify(list.map((agent) => [agent.id, agent.name, agent.paused, agent.tabs, agent.current]));
+    if (el.agents.dataset.key !== key) {
+      el.agents.dataset.key = key;
+      el.agents.hidden = !list.length;
+      refill(el.agents, list.length ? [agentsHead()].concat(list.map(agentRow)) : []);
+    }
+    el.agents.querySelectorAll('.caption').forEach((node, at) => setText(node, caption(list[at])));
+  }
+
+  function agentsHead() {
+    return h('div', { class: 'section-row' }, [
+      h('span', { class: 'section-label', role: 'heading', 'aria-level': '2', text: 'Agents' }),
+      h('button', { class: 'section-action danger', type: 'button', text: 'Stop all', 'aria-label': 'Stop all agents', 'data-id': 'all', onclick: () => fire('agents.stop', { all: true }) }),
+    ]);
+  }
+
+  function agentRow(agent) {
+    const button = (icon, label, action, run) => iconButton(icon, label + ' ' + agent.name, run, { props: { class: 'icon-btn small', 'data-id': agent.id + ':' + action } });
+    return h('div', { class: 'agent-row' }, [
+      h('span', { class: 'agent-icon', icon: 'agent', 'aria-hidden': 'true' }),
+      h('span', { class: 'agent-text' }, [h('span', { class: 'title', dir: 'auto', text: agent.name }), h('span', { class: 'caption tabular', dir: 'auto' })]),
+      agent.tabs.length ? button('expand', 'Peek at tab of', 'peek', () => fire('peek', { tab: agent.current || agent.tabs[agent.tabs.length - 1] })) : null,
+      agent.paused ? button('play', 'Resume', 'pause', () => fire('agents.resume', { id: agent.id })) : button('pause', 'Pause', 'pause', () => fire('agents.pause', { id: agent.id })),
+      button('stop', 'Stop', 'stop', () => fire('agents.stop', { id: agent.id })),
+    ]);
   }
 
   function renderSpaces() {
@@ -1025,10 +1182,10 @@
     const key = JSON.stringify(list.map((s) => [s.id, s.name, s.icon, s.theme, s.id === ui.state.active_space]));
     if (el.spaces.dataset.key === key) return;
     el.spaces.dataset.key = key;
-    fill(el.spaces, list.map((s) => {
+    refill(el.spaces, list.map((s) => {
         const current = s.id === ui.state.active_space;
         const button = h('button', { class: 'space-btn', type: 'button', 'data-id': s.id, 'aria-label': s.name, title: s.name, 'aria-current': current ? 'true' : null, tabindex: current ? '0' : '-1' }, [
-          h('span', { class: 'space-glyph', text: (s.icon || Format.initials(s.name)).slice(0, 2) }),
+          h('span', { class: 'space-glyph', 'aria-hidden': 'true', text: (s.icon || Format.initials(s.name)).slice(0, 2) }),
         ]);
         button.style.setProperty('--space-color', Theme.themeVars(s.theme)['--space-color']);
         button.addEventListener('click', () => fire('space.switch', { space: s.id }));
@@ -1070,35 +1227,53 @@
     setData(el.downloadsButton, 'active', active ? 'true' : 'false');
     setAttr(el.downloadsButton, 'aria-label', active ? 'Show downloads, ' + active + ' in progress' : 'Show downloads');
     if (!ui.downloadsOpen) return;
-    const key = JSON.stringify(list);
-    if (!forced && el.downloads.dataset.key === key) return;
-    el.downloads.dataset.key = key;
-    const now = Date.now();
-    const head = h('div', { class: 'popover-head' }, [h('span', { class: 'section-label', text: 'Downloads' }), list.length ? h('button', { class: 'btn quiet small', type: 'button', text: 'Clear list', onclick: () => fire('downloads.clear') }) : null]);
-    if (!list.length) {
-      el.downloads.dataset.state = 'empty';
-      return el.downloads.replaceChildren(head, h('div', { class: 'empty' }, [h('b', { text: 'No downloads yet' }), h('span', { text: 'Files you download show up here.' }), h('button', { class: 'btn small', type: 'button', text: 'Show history', onclick: () => fire('library.show') })]));
+    const shown = list.slice(0, 20);
+    const key = JSON.stringify(shown.map((d) => [d.download, d.name, d.state]));
+    if (forced || el.downloads.dataset.key !== key) {
+      el.downloads.dataset.key = key;
+      el.downloads.dataset.state = list.length ? 'content' : 'empty';
+      refill(el.downloads, [downloadsHead(list.length), list.length ? h('div', { class: 'download-list' }, shown.map(downloadRow)) : downloadsEmpty()]);
     }
-    el.downloads.dataset.state = 'content';
-    const rows = list.slice(0, 20).map((d) => {
-      const actions = [];
-      if (d.state === 'done') {
-        actions.push(iconButton('globe', 'Open ' + d.name, () => fire('download.open', { download: d.download }), { props: { class: 'icon-btn small' } }));
-        actions.push(iconButton('folderopen', 'Show in folder', () => fire('download.reveal', { download: d.download }), { props: { class: 'icon-btn small' } }));
-      }
-      if (d.state === 'failed') actions.push(iconButton('reload', 'Retry download', () => fire('download.retry', { download: d.download }), { props: { class: 'icon-btn small' } }));
-      const fraction = Format.fraction(d.received, d.total);
-      return h('div', { class: 'download', 'data-state': d.state }, [
-        h('span', { class: 'download-icon', icon: d.state === 'failed' ? 'warning' : 'file', 'aria-hidden': 'true' }),
-        h('span', { class: 'download-text' }, [
-          h('span', { class: 'title', title: d.name, text: Format.middle(d.name, 34) }),
-          d.state === 'in_progress' ? h('progress', { max: '1', value: fraction == null ? null : String(fraction), 'aria-label': 'Downloading ' + d.name }) : null,
-          h('span', { class: 'caption tabular', text: (d.state === 'failed' ? 'Failed: ' : '') + Format.downloadCaption(d, now) }),
-        ]),
-        h('span', { class: 'download-actions' }, actions),
-      ]);
-    });
-    el.downloads.replaceChildren(head, h('div', { class: 'download-list' }, rows));
+    const now = Date.now();
+    el.downloads.querySelectorAll('.download').forEach((node, at) => updateDownload(node, shown[at], now));
+  }
+
+  function downloadsHead(clears) {
+    return h('div', { class: 'popover-head' }, [
+      h('span', { class: 'section-label', role: 'heading', 'aria-level': '2', text: 'Downloads' }),
+      clears ? h('button', { class: 'section-action', type: 'button', text: 'Clear list', 'data-id': 'clear', onclick: () => fire('downloads.clear') }) : null,
+    ]);
+  }
+
+  function downloadsEmpty() {
+    return h('div', { class: 'empty' }, [
+      h('b', { text: 'No downloads yet' }),
+      h('span', { text: 'Files you download show up here.' }),
+      h('button', { class: 'btn small', type: 'button', text: 'Show history', onclick: () => fire('library.show') }),
+    ]);
+  }
+
+  function downloadRow(d) {
+    const button = (icon, label, action, command) => iconButton(icon, label, () => fire(command, { download: d.download }), { props: { class: 'icon-btn small', 'data-id': d.download + ':' + action } });
+    const actions = [];
+    if (d.state === 'done') actions.push(button('globe', 'Open ' + d.name, 'open', 'download.open'), button('folderopen', 'Show ' + d.name + ' in folder', 'reveal', 'download.reveal'));
+    if (d.state === 'failed') actions.push(button('reload', 'Retry ' + d.name, 'retry', 'download.retry'));
+    return h('div', { class: 'download', 'data-state': d.state }, [
+      h('span', { class: 'download-icon', icon: d.state === 'failed' ? 'warning' : 'file', 'aria-hidden': 'true' }),
+      h('span', { class: 'download-text' }, [
+        h('span', { class: 'title', title: d.name, dir: 'auto', text: Format.middle(d.name, 34) }),
+        d.state === 'in_progress' ? h('progress', { max: '1', 'aria-label': 'Downloading ' + d.name }) : null,
+        h('span', { class: 'caption tabular' }),
+      ]),
+      h('span', { class: 'download-actions' }, actions),
+    ]);
+  }
+
+  function updateDownload(node, d, now) {
+    const progress = node.querySelector('progress');
+    const fraction = Format.fraction(d.received, d.total);
+    if (progress) setAttr(progress, 'value', fraction == null ? null : String(fraction));
+    setText(node.querySelector('.caption'), (d.state === 'failed' ? 'Failed: ' : '') + Format.downloadCaption(d, now));
   }
 
   function renderFind() {
@@ -1108,17 +1283,18 @@
     setHidden(el.findBar, !ui.find.open);
     if (!ui.find.open) return;
     if (!search || !el.findField.value) {
-      el.findCount.textContent = '';
-      el.findCount.dataset.none = 'false';
+      setText(el.findCount, '');
+      setData(el.findCount, 'none', 'false');
       return;
     }
-    el.findCount.textContent = search.total ? search.current + ' of ' + search.total : 'No matches';
-    el.findCount.dataset.none = String(!search.total);
+    setText(el.findCount, search.total ? search.current + ' of ' + search.total : 'No matches');
+    setData(el.findCount, 'none', String(!search.total));
   }
 
   function openFind(tab) {
     const id = tab || activeId();
     if (!id) return;
+    if (!ui.find.open) ui.find.opener = doc.activeElement;
     ui.find.open = true;
     ui.find.tab = id;
     const search = ui.state && ui.state.find ? ui.state.find[id] : null;
@@ -1135,9 +1311,16 @@
     ui.find.open = false;
     ui.find.tab = null;
     root.clearTimeout(ui.find.timer);
+    const held = el.findBar.contains(doc.activeElement);
     el.findBar.hidden = true;
     if (tab && !silent) fire('find.close', { tab });
     relayout();
+    giveBack(ui.find.opener, held);
+    ui.find.opener = null;
+  }
+
+  function giveBack(opener, held) {
+    if (held && opener && opener !== doc.body && doc.contains(opener)) opener.focus();
   }
 
   function findQuery() {
@@ -1163,16 +1346,17 @@
     el.agentBar.dataset.key = key;
     el.agentBar.hidden = !driver;
     if (!driver) return el.agentBar.replaceChildren();
-    el.agentBar.replaceChildren(
+    say((driver.paused ? 'You have control of this tab, paused: ' : 'Agent is using this tab: ') + driver.name);
+    refill(el.agentBar, [
       h('span', { class: 'agent-icon', icon: 'agent', 'aria-hidden': 'true' }),
       h('span', { class: 'agent-bar-text', text: 'Agent is using this tab' }),
-      h('span', { class: 'agent-bar-name', text: driver.name }),
-      h('button', { class: 'btn small', type: 'button', text: 'View steps', onclick: () => fire('agents.show', {}) }),
+      h('span', { class: 'agent-bar-name', dir: 'auto', text: driver.name }),
+      h('button', { class: 'btn small', type: 'button', text: 'View steps', 'data-id': 'steps', onclick: () => fire('agents.show', {}) }),
       driver.paused
-        ? h('button', { class: 'btn small', type: 'button', text: 'Resume', onclick: () => fire('agents.resume', { id: driver.id }) })
-        : h('button', { class: 'btn small', type: 'button', text: 'Take over', onclick: () => fire('agents.take.over', { tab }) }),
-      h('button', { class: 'btn small danger', type: 'button', text: 'Stop', onclick: () => fire('agents.stop', { id: driver.id }) }),
-    );
+        ? h('button', { class: 'btn small', type: 'button', text: 'Resume', 'data-id': 'control', onclick: () => fire('agents.resume', { id: driver.id }) })
+        : h('button', { class: 'btn small', type: 'button', text: 'Take over', 'data-id': 'control', onclick: () => fire('agents.take.over', { tab }) }),
+      h('button', { class: 'btn small danger', type: 'button', text: 'Stop', 'data-id': 'stop', onclick: () => fire('agents.stop', { id: driver.id }) }),
+    ]);
   }
 
   function peekInfo() {
@@ -1186,25 +1370,43 @@
     const info = peekInfo();
     const key = info ? JSON.stringify([info.tab.id, info.tab.url, info.mode]) : '';
     const wasOpen = !el.peek.hidden;
+    const opener = doc.activeElement;
+    const panel = !!info && info.mode === 'panel';
+    const held = el.peek.contains(opener);
     if (el.peek.dataset.key !== key) {
       el.peek.dataset.key = key;
       el.peek.hidden = !info;
       if (info) {
         el.peek.dataset.mode = info.mode;
-        el.peek.replaceChildren(
+        const host = Format.hostOf(info.tab.url) || Format.displayTitle(info.tab);
+        const button = (icon, label, id, run, command) => iconButton(icon, label, run, { command, props: { class: 'icon-btn small', 'data-id': id } });
+        el.peek.setAttribute('aria-label', 'Peek, ' + host);
+        refill(el.peek, [
           h('div', { class: 'peek-head' }, [
-            h('span', { class: 'peek-host', text: Format.hostOf(info.tab.url) || Format.displayTitle(info.tab) }),
-            iconButton('expand', 'Open in new tab', () => fire('peek.expand'), { command: 'peek.expand', props: { class: 'icon-btn small' } }),
-            info.mode === 'panel' ? iconButton('split', 'Open in split view', () => peekToSplit(), { props: { class: 'icon-btn small' } }) : null,
-            iconButton('close', 'Close peek', () => fire('peek.close'), { command: 'peek.close', props: { class: 'icon-btn small' } }),
+            h('span', { class: 'peek-host', dir: 'auto', text: host }),
+            button('expand', 'Open in new tab', 'expand', () => fire('peek.expand'), 'peek.expand'),
+            panel ? button('split', 'Open in split view', 'split', () => peekToSplit()) : null,
+            button('close', 'Close peek', 'close', () => fire('peek.close'), 'peek.close'),
           ]),
-        );
-        if (!wasOpen) ui.peekOpener = doc.activeElement;
-      } else if (wasOpen && ui.peekOpener && ui.peekOpener.focus && doc.contains(ui.peekOpener)) {
-        ui.peekOpener.focus();
+        ]);
       }
     }
-    setHidden(el.backdrop, !((info && info.mode === 'panel') || ui.palette.open || (ui.layout && ui.layout.mode === 'overlay')));
+    holdBackground();
+    if (info && !wasOpen) {
+      ui.peekOpener = opener;
+      if (panel && !ui.palette.open && doc.hasFocus()) el.peek.focus();
+    } else if (!info && wasOpen) {
+      giveBack(ui.peekOpener, held || doc.activeElement === doc.body);
+      ui.peekOpener = null;
+    }
+    setHidden(el.backdrop, !(panel || ui.palette.open || (ui.layout && ui.layout.mode === 'overlay')));
+  }
+
+  function holdBackground() {
+    const info = peekInfo();
+    const held = info && info.mode === 'panel' ? '' : null;
+    setAttr(el.sidebar, 'inert', held);
+    setAttr(el.lane, 'inert', held);
   }
 
   function peekToSplit() {
@@ -1228,6 +1430,7 @@
     ui.palette.opener = ui.palette.open ? ui.palette.opener : doc.activeElement;
     ui.palette.open = true;
     ui.palette.history = [];
+    ui.palette.shown = '';
     el.palette.hidden = false;
     el.palette.dataset.mode = ui.palette.mode;
     const tab = activeTab();
@@ -1246,11 +1449,11 @@
     ui.palette.open = false;
     el.palette.hidden = true;
     root.clearTimeout(ui.palette.timer);
+    root.clearTimeout(ui.palette.counter);
     relayout();
     renderPeek();
-    const opener = ui.palette.opener;
+    giveBack(ui.palette.opener, true);
     ui.palette.opener = null;
-    if (opener && opener.focus && doc.contains(opener) && opener !== doc.body) opener.focus();
   }
 
   function queryPalette() {
@@ -1260,6 +1463,8 @@
     el.paletteClear.hidden = !query;
     refreshPalette();
     root.clearTimeout(ui.palette.timer);
+    root.clearTimeout(ui.palette.counter);
+    if (query.trim()) ui.palette.counter = root.setTimeout(sayCount, COUNT_DELAY);
     if (!query.trim() || ui.palette.mode === 'move') return;
     const seq = ui.palette.seq.next();
     ui.palette.timer = root.setTimeout(() => {
@@ -1276,56 +1481,60 @@
 
   function refreshPalette() {
     const model = Palette.build({ state: ui.state, query: ui.palette.query, mode: ui.palette.mode, tab: activeId(), commands: ui.commands, history: ui.palette.history });
+    const chosen = ui.palette.selected > 0 && ui.palette.model.flat[ui.palette.selected];
     ui.palette.model = model;
-    if (ui.palette.selected >= model.flat.length) ui.palette.selected = Math.max(0, model.flat.length - 1);
+    ui.palette.selected = Math.max(0, chosen ? model.flat.findIndex((item) => item.id === chosen.id) : 0);
     renderPaletteList();
+  }
+
+  function sayCount() {
+    const count = ui.palette.model.flat.length;
+    say(count === 1 ? '1 result' : count ? count + ' results' : 'No results');
   }
 
   function renderPaletteList() {
     const model = ui.palette.model;
     const query = ui.palette.query.trim();
+    const shown = JSON.stringify([model.groups, model.flat.length ? '' : query]);
+    if (ui.palette.shown === shown) return markSelection();
+    ui.palette.shown = shown;
+    setData(el.palette, 'state', model.flat.length || !query ? 'content' : 'empty');
+    setHidden(el.paletteList, !model.flat.length);
+    setHidden(el.paletteNone, !!model.flat.length || !query);
+    setAttr(el.paletteField, 'aria-expanded', String(!!model.flat.length));
     if (!model.flat.length) {
-      el.paletteList.dataset.state = 'empty';
       el.paletteField.removeAttribute('aria-activedescendant');
-      if (!query) return el.paletteList.replaceChildren();
-      return el.paletteList.replaceChildren(
-        h('div', { class: 'empty palette-empty' }, [
-          h('span', { text: 'No results for "' + query + '"' }),
-          h('button', {
-            class: 'btn small',
-            type: 'button',
-            text: 'Clear search',
-            onclick: () => {
-              el.paletteField.value = '';
-              queryPalette();
-              el.paletteField.focus();
-            },
-          }),
-        ]),
-      );
+      el.paletteList.replaceChildren();
+      return fill(el.paletteNone, query ? [noResults(query)] : []);
     }
-    el.paletteList.dataset.state = 'content';
     let index = 0;
-    const children = [];
-    for (const group of model.groups) {
-      const label = 'group-' + group.kind;
-      children.push(h('div', { class: 'palette-group-label', id: label, role: 'presentation', text: group.title }));
-      for (const item of group.items) {
-        children.push(resultNode(item, index));
-        index += 1;
-      }
-    }
-    fill(el.paletteList, children);
+    fill(el.paletteList, model.groups.map((group) => {
+        const label = 'group-' + group.kind;
+        const items = group.items.map((item) => resultNode(item, index++));
+        return h('div', { role: 'group', 'aria-labelledby': label }, [h('div', { class: 'palette-group-label', id: label, role: 'presentation', text: group.title })].concat(items));
+      }),
+    );
     markSelection();
   }
 
+  function noResults(query) {
+    return h('div', { class: 'empty palette-empty' }, [h('span', { dir: 'auto', text: 'No results for "' + query + '"' }), h('button', { class: 'btn small', type: 'button', text: 'Clear search', onclick: clearPalette })]);
+  }
+
+  function clearPalette() {
+    el.paletteField.value = '';
+    queryPalette();
+    el.paletteField.focus();
+  }
+
   function resultNode(item, index) {
-    const title = h('span', { class: 'title' }, Palette.segments(item.title, item.matches).map((s) => (s.match ? h('mark', { text: s.text }) : doc.createTextNode(s.text))));
+    const title = h('span', { class: 'title', dir: 'auto' }, Palette.segments(item.title, item.matches).map((s) => (s.match ? h('mark', { text: s.text }) : doc.createTextNode(s.text))));
     const lead = item.favicon ? faviconNode(item.favicon, item.title) : Icons.icon(doc, item.icon || 'globe');
-    const node = h('div', { class: 'result', role: 'option', id: 'result-' + index, 'aria-selected': 'false' }, [
+    const props = { class: 'result', role: 'option', id: 'result-' + index, 'aria-selected': 'false', 'aria-keyshortcuts': keyNames(item.shortcut) };
+    const node = h('div', props, [
       lead,
-      h('span', { class: 'result-text' }, [title, item.subtitle ? h('span', { class: 'subtitle', text: item.subtitle }) : null]),
-      item.shortcut ? h('kbd', { text: chord(item.shortcut) }) : null,
+      h('span', { class: 'result-text' }, [title, item.subtitle ? ' ' : null, item.subtitle ? h('span', { class: 'subtitle', dir: 'auto', text: item.subtitle }) : null]),
+      item.shortcut ? h('kbd', { 'aria-hidden': 'true', text: chord(item.shortcut) }) : null,
     ]);
     node.addEventListener('pointerdown', (event) => event.preventDefault());
     node.addEventListener('click', () => runResult(index));
@@ -1395,13 +1604,21 @@
   }
 
   function renderToasts() {
-    fill(el.toastBox, ui.toasts.map((t) => {
-        const node = h('div', { class: 'toast' + (t.error ? ' error' : ''), role: t.error ? 'alert' : 'status' }, [t.error ? Icons.icon(doc, 'warning') : null, h('span', { text: t.text })]);
-        node.addEventListener('pointerenter', () => root.clearTimeout(t.timer));
-        node.addEventListener('pointerleave', () => (t.timer = root.setTimeout(() => dismissToast(t.id), TOAST_MS)));
-        return node;
-      }),
-    );
+    fill(el.toastStatus, ui.toasts.filter((t) => !t.error).map(toastNode));
+    fill(el.toastAlert, ui.toasts.filter((t) => t.error).map(toastNode));
+    const node = el.toastBox.querySelector('.toast');
+    ui.foot = node ? Math.max(FOOT_LANE, node.offsetHeight + TOAST_ROOM) : 0;
+  }
+
+  function toastNode(t) {
+    const node = h('div', { class: 'toast' + (t.error ? ' error' : '') }, [t.error ? Icons.icon(doc, 'warning') : null, h('span', { dir: 'auto', text: t.text })]);
+    node.addEventListener('pointerenter', () => root.clearTimeout(t.timer));
+    node.addEventListener('pointerleave', () => (t.timer = root.setTimeout(() => dismissToast(t.id), TOAST_MS)));
+    return node;
+  }
+
+  function measureText() {
+    ui.scale = Math.max(1, parseFloat(root.getComputedStyle(doc.documentElement).fontSize) / 16 || 1);
   }
 
   function slideMs() {
@@ -1414,34 +1631,44 @@
   function relayout() {
     if (!ui.state) return;
     const quick = ui.kind === 'quick';
-    const lane = quick ? QUICK_BAR : ui.find.open || !el.agentBar.hidden ? TOP_LANE : 0;
-    const foot = ui.toasts.length ? FOOT_LANE : 0;
+    const lane = (quick ? QUICK_BAR : ui.find.open || !el.agentBar.hidden ? TOP_LANE : 0) * ui.scale;
+    const foot = ui.foot;
+    const framed = !quick && appearance().page_frame !== false;
+    const radius = framed && ui.state.platform !== 'windows' ? PAGE_RADIUS : 0;
     const look = quick ? Object.assign({}, appearance(), { sidebar_hidden: true }) : appearance();
-    const layout = Layout.compute({ width: ui.viewport.width, height: ui.viewport.height, appearance: look, revealed: ui.revealed && !quick, sidebarWidth: ui.localWidth, lane, foot });
+    const layout = Layout.compute({ width: ui.viewport.width, height: ui.viewport.height, appearance: look, revealed: ui.revealed && !quick, sidebarWidth: ui.localWidth, framed, lane, foot });
     const slide = Layout.slides(ui.layout, layout) ? slideMs() : 0;
+    const opens = layout.mode === 'overlay' && !!ui.layout && ui.layout.mode !== 'overlay';
     ui.layout = layout;
     const c = layout.content;
-    setStyle(el.app, '--sidebar-w', layout.sidebarWidth + 'px');
-    setStyle(el.app, '--content-x', c.x + 'px');
-    setStyle(el.app, '--content-w', c.width + 'px');
-    setStyle(el.app, '--lane-h', lane + 'px');
-    setStyle(el.app, '--foot-h', foot + 'px');
+    setStyle(el.sidebar, 'width', layout.sidebarWidth + 'px');
+    setAttr(el.resizer, 'aria-valuenow', String(layout.sidebarWidth));
+    setStyle(el.page, '--content-x', c.x + 'px');
+    setStyle(el.page, '--content-w', c.width + 'px');
+    setStyle(el.page, '--frame', layout.frame + 'px');
+    setStyle(el.page, '--page-radius', radius + 'px');
+    setStyle(el.page, '--lane-h', lane + 'px');
+    setStyle(el.page, '--foot-h', foot + 'px');
     setData(el.app, 'sidebar', quick ? 'hidden' : layout.mode);
     setData(el.app, 'side', layout.side);
+    setData(el.app, 'empty', String(!activeId()));
+    setData(el.app, 'framed', String(framed));
+    setData(el.app, 'layered', String(ui.state.platform !== 'windows'));
+    if (opens && doc.activeElement === doc.body && doc.hasFocus()) focusSidebar();
     renderPanes(c);
     const info = peekInfo();
     let peek = null;
     if (info) {
-      const frame = Layout.peekFrame(ui.viewport.width, ui.viewport.height, info.mode);
-      setStyle(el.app, '--peek-x', frame.card.x + 'px');
-      setStyle(el.app, '--peek-y', frame.card.y + 'px');
-      setStyle(el.app, '--peek-w', frame.card.width + 'px');
-      setStyle(el.app, '--peek-h', frame.card.height + 'px');
+      const frame = Layout.peekFrame(ui.viewport.width, ui.viewport.height, info.mode, ui.scale);
+      setStyle(el.peek, '--peek-x', frame.card.x + 'px');
+      setStyle(el.peek, '--peek-y', frame.card.y + 'px');
+      setStyle(el.peek, '--peek-w', frame.card.width + 'px');
+      setStyle(el.peek, '--peek-h', frame.card.height + 'px');
       peek = frame.web;
     }
     const overlay = ui.palette.open || !!(ui.menu && ui.menu.overlay);
     setHidden(el.backdrop, !((info && info.mode === 'panel') || ui.palette.open || layout.mode === 'overlay'));
-    const message = Layout.message(layout, overlay, peek, slide);
+    const message = Layout.message(layout, overlay, peek, slide, radius, quick ? 0 : Layout.buttons(layout, ui.viewport.width));
     if (!Layout.sameMessage(message, ui.sent)) {
       ui.sent = message;
       bridge.send(message);
@@ -1460,7 +1687,7 @@
     const rects = Layout.panes({ x: 0, y: 0, width: content.width, height: content.height }, split.layout, count);
     fill(el.panes, rects.map((r, i) => {
         const node = h('div', { class: 'pane' + (i === split.focused ? ' focused' : '') });
-        node.style.cssText = 'left:' + r.x + 'px;top:' + (r.y - Layout.FOCUS_EDGE) + 'px;width:' + r.width + 'px;height:' + (r.height + Layout.FOCUS_EDGE) + 'px';
+        node.style.cssText = 'left:' + r.x + 'px;top:' + r.y + 'px;width:' + r.width + 'px;height:' + r.height + 'px';
         return node;
       }),
     );
@@ -1473,11 +1700,18 @@
     const width = ui.localWidth || appearance().sidebar_width || Layout.DEFAULT_SIDEBAR;
     const sign = appearance().sidebar_side === 'right' ? -1 : 1;
     el.app.classList.add('resizing');
-    const move = (e) => {
-      ui.localWidth = Layout.clampSidebarWidth(width + (e.clientX - start) * sign);
+    let frame = 0;
+    const apply = () => {
+      frame = 0;
       relayout();
     };
+    const move = (e) => {
+      ui.localWidth = Layout.clampSidebarWidth(width + (e.clientX - start) * sign);
+      if (!frame) frame = root.requestAnimationFrame(apply);
+    };
     const up = () => {
+      if (frame) root.cancelAnimationFrame(frame);
+      relayout();
       root.removeEventListener('pointermove', move);
       root.removeEventListener('pointerup', up);
       el.app.classList.remove('resizing');
@@ -1485,6 +1719,17 @@
     };
     root.addEventListener('pointermove', move);
     root.addEventListener('pointerup', up);
+  }
+
+  function resizeKey(event) {
+    const right = appearance().sidebar_side === 'right' ? -1 : 1;
+    const step = { ArrowLeft: -WIDTH_STEP * right, ArrowRight: WIDTH_STEP * right }[event.key];
+    const ends = { Home: Layout.MIN_SIDEBAR, End: Layout.MAX_SIDEBAR }[event.key];
+    if (step == null && ends == null) return;
+    event.preventDefault();
+    ui.localWidth = Layout.clampSidebarWidth(ends == null ? ui.layout.sidebarWidth + step : ends);
+    relayout();
+    fire('settings.set', { key: 'appearance.sidebar_width', value: ui.localWidth });
   }
 
   function onWheel(event) {
@@ -1500,47 +1745,64 @@
     if (event.target.classList.contains('rename')) {
       if (event.key === 'Enter') {
         event.preventDefault();
-        commitRename(event.target);
+        focusRow('folder:' + ui.editing);
       } else if (event.key === 'Escape') {
         event.preventDefault();
+        const key = 'folder:' + ui.editing;
         ui.editing = null;
+        focusRow(key);
         renderTree();
       }
       return;
     }
-    const nodes = Array.from(el.tree.querySelectorAll('[role="treeitem"]'));
-    const index = nodes.indexOf(doc.activeElement);
-    if (index === -1) return;
-    const row = ui.rows.find((r) => r.key === nodes[index].dataset.key);
-    let next = null;
-    if (event.key === 'ArrowDown') next = nodes[index + 1];
-    else if (event.key === 'ArrowUp') next = nodes[index - 1];
-    else if (event.key === 'Home') next = nodes[0];
-    else if (event.key === 'End') next = nodes[nodes.length - 1];
-    else if (event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault();
-      if (row && row.kind === 'tab') fire('tab.show', { tab: row.id });
-      else if (row && row.kind === 'folder') fire('folder.collapse', { folder: row.id, collapsed: !row.collapsed });
-      return;
-    } else if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && row && row.kind === 'folder') {
-      event.preventDefault();
-      fire('folder.collapse', { folder: row.id, collapsed: event.key === 'ArrowLeft' });
-      return;
-    } else if ((event.key === 'Delete' || event.key === 'Backspace') && row && row.kind === 'tab') {
-      event.preventDefault();
-      fire('tab.close', { tab: row.id });
-      return;
-    } else if (event.key === 'F2' && row && row.kind === 'folder') {
-      event.preventDefault();
-      startRename(row.id);
-      return;
-    }
-    if (next) {
-      event.preventDefault();
-      nodes.forEach((n) => (n.tabIndex = -1));
-      next.tabIndex = 0;
-      next.focus();
-    }
+    const node = event.target.closest('[role="treeitem"]');
+    if (!node || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.target !== node) return rowButtonKey(event, node);
+    const row = ui.rows.find((r) => r.key === node.dataset.key);
+    if (!row) return;
+    const action = rowKey(row, event);
+    if (!action) return;
+    event.preventDefault();
+    action();
+  }
+
+  function rowKey(row, event) {
+    const pressed = event.key;
+    const folder = row.kind === 'folder';
+    const collapse = (collapsed) => () => fire('folder.collapse', { folder: row.id, collapsed });
+    if (pressed === 'Enter' || (pressed === ' ' && !isTyping(event))) return folder ? collapse(!row.collapsed) : () => fire('tab.show', { tab: row.id });
+    if (pressed === 'ArrowRight' && folder && row.collapsed) return collapse(false);
+    if (pressed === 'ArrowLeft' && folder && !row.collapsed) return collapse(true);
+    if (pressed === 'ArrowRight' && !folder) return () => rowButtons(nodeOf(row.key))[0].focus();
+    if ((pressed === 'Delete' || pressed === 'Backspace') && !folder) return () => fire('tab.close', { tab: row.id });
+    if (pressed === 'F2' && folder) return () => startRename(row.id);
+    const next = pressed.length === 1 ? typeAhead(row, event) : Tree.neighbor(ui.rows, row.key, pressed);
+    return next && next.key !== row.key ? () => focusRow(next.key) : null;
+  }
+
+  function isTyping(event) {
+    return !!ui.typed.text && event.timeStamp - ui.typed.time < TYPING_GAP;
+  }
+
+  function typeAhead(row, event) {
+    ui.typed = { text: (isTyping(event) ? ui.typed.text : '') + event.key, time: event.timeStamp };
+    const items = ui.rows.filter(Tree.isItem);
+    return Tree.startingWith(items, items.indexOf(row), ui.typed.text);
+  }
+
+  function rowButtons(node) {
+    return Array.from(node.querySelectorAll('[data-action]'));
+  }
+
+  function rowButtonKey(event, node) {
+    const buttons = rowButtons(node);
+    const at = buttons.indexOf(event.target);
+    if (at === -1) return;
+    const target = event.key === 'ArrowRight' ? buttons[at + 1] : event.key === 'ArrowLeft' ? buttons[at - 1] || node : event.key === 'Escape' ? node : null;
+    if (!target) return;
+    event.preventDefault();
+    event.stopPropagation();
+    target.focus();
   }
 
   function focusSidebar() {
@@ -1548,14 +1810,25 @@
       ui.revealed = true;
       relayout();
     }
-    const target = el.tree.querySelector('[aria-selected="true"]') || el.tree.querySelector('[role="treeitem"]') || el.urlInput;
-    if (target) target.focus();
+    const key = Tree.tabStop(ui.rows, null);
+    if (key) focusRow(key);
+    else el.urlInput.focus();
+  }
+
+  function keepInPalette(event) {
+    if (event.key !== 'Tab' || event.defaultPrevented) return;
+    const stops = Array.from(el.palette.querySelectorAll('input, button')).filter((node) => node.offsetParent);
+    const at = stops.indexOf(doc.activeElement);
+    event.preventDefault();
+    stops[(at + (event.shiftKey ? -1 : 1) + stops.length) % stops.length].focus();
   }
 
   function onKey(event) {
     if (ui.menu) return menuKey(event);
-    if (event.key !== 'Escape') return;
-    if (ui.palette.open) return;
+    if (ui.palette.open && event.key === 'Escape' && !event.defaultPrevented) return closePalette();
+    if (ui.palette.open) return keepInPalette(event);
+    contextKey(event);
+    if (event.key !== 'Escape' || event.defaultPrevented) return;
     if (ui.downloadsOpen) return toggleDownloads(false);
     if (ui.find.open && el.findBar.contains(doc.activeElement)) return closeFind();
     if (peekInfo()) return fire('peek.close');
@@ -1577,6 +1850,10 @@
     });
     el.tree.addEventListener('contextmenu', onTreeContext);
     el.tree.addEventListener('keydown', treeKey);
+    el.tree.addEventListener('focusin', (event) => {
+      const node = event.target.closest('[role="treeitem"]');
+      if (node) placeTabStop(node.dataset.key);
+    });
     el.tree.addEventListener('focusout', (event) => {
       if (event.target.classList && event.target.classList.contains('rename')) commitRename(event.target);
     });
@@ -1584,8 +1861,12 @@
     root.addEventListener('pointermove', movePointer);
     root.addEventListener('pointerup', endPointer);
     root.addEventListener('pointercancel', endPointer);
+    rove(el.favorites);
+    rove(el.spaces);
+    el.menu.addEventListener('contextmenu', (event) => event.preventDefault());
     el.sidebar.addEventListener('wheel', onWheel, { passive: true });
     el.resizer.addEventListener('pointerdown', beginResize);
+    el.resizer.addEventListener('keydown', resizeKey);
     el.urlInput.addEventListener('focus', beginUrlEdit);
     el.urlInput.addEventListener('blur', endUrlEdit);
     el.urlInput.addEventListener('keydown', (event) => {
@@ -1636,12 +1917,14 @@
     doc.addEventListener('keydown', onKey);
     root.addEventListener('resize', () => {
       ui.viewport = { width: root.innerWidth, height: root.innerHeight };
+      measureText();
       closeMenu();
       relayout();
     });
     root.addEventListener('blur', () => closeMenu());
     bridge.on('state', (message) => {
       const before = ui.state ? !!appearance().sidebar_hidden : null;
+      Agents.news(ui.state, message.state).forEach((text) => say(text));
       ui.state = message.state;
       const after = !!appearance().sidebar_hidden;
       if (before !== null && before !== after && ui.viewport.width < Layout.NARROW) ui.revealed = !after;
@@ -1662,7 +1945,9 @@
   }
 
   function start() {
+    applyMotion();
     build();
+    measureText();
     wire();
     bridge.send({ type: 'ready' });
   }

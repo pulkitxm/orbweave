@@ -95,6 +95,7 @@ fn pages_only_reference_served_assets() {
         orbweave_ui::LIBRARY_PAGE,
         orbweave_ui::START_PAGE,
         orbweave_ui::TASKS_PAGE,
+        orbweave_ui::IMPORT_PAGE,
         "warning.html",
     ] {
         let (_, body) = orbweave_ui::asset(page).expect("page served");

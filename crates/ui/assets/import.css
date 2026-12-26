@@ -1,0 +1,131 @@
+.intro,
+.hint {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.intro {
+  max-width: 60ch;
+}
+
+.hint {
+  font-size: var(--type-sm);
+  line-height: var(--type-sm-lh);
+}
+
+.hint.wrong {
+  color: var(--danger);
+}
+
+.hint:empty {
+  display: none;
+}
+
+.step h2 {
+  font-size: var(--type-lg);
+  line-height: var(--type-lg-lh);
+}
+
+.step h2:focus {
+  outline: none;
+}
+
+.part + .part {
+  margin-top: var(--space-8);
+}
+
+.sources {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(17rem, 100%), 1fr));
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.source {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: 64px;
+  padding: var(--space-3) var(--space-4);
+  text-align: start;
+  transition: background-color var(--dur-hover) ease;
+}
+
+.source > .icon {
+  color: var(--text-secondary);
+}
+
+.tile {
+  --tile: var(--text-secondary);
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--tile) 24%, transparent);
+  font-size: var(--type-md);
+  line-height: 1;
+  font-weight: 600;
+}
+
+.file {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+}
+
+.file-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.file-row input {
+  flex: 1 1 16rem;
+}
+
+.file [aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.problem {
+  display: flex;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+}
+
+.problem > .icon {
+  margin-top: 1px;
+  color: var(--danger);
+}
+
+.problem p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.problem b + p {
+  margin-top: var(--space-1);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+.step > .hint {
+  margin-top: var(--space-3);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .source:hover {
+    background: var(--control);
+  }
+}

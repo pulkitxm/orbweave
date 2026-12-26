@@ -20,11 +20,11 @@ mod scenario {
     use super::gtk;
     use orbweave_platform::slices::PageEvent;
     use orbweave_platform::slices::data::SiteData;
-    use orbweave_platform::slices::env::{CookieKey, DocumentResponse, EnvEvent, NativeEmulation};
+    use orbweave_platform::slices::env::{CookieKey, DocumentResponse, EnvEvent, NativeEmulation, Overlay, RecorderOptions, VideoFormat};
     use orbweave_platform::slices::page::{AuthAnswer, AuthChallenge, ImageFormat, PrintOptions, Rgba};
     use orbweave_platform::{
-        App, Content, Cookie, DialogKind, Event, HostId, Key, Menu, MenuEntry, MenuItem, Modifiers, Parent, Rect, StandardItem, Store,
-        UserScript, WebViewId, WebViewOptions, WindowId, WindowOptions, World, run, set_chrome_resolver,
+        App, Content, Cookie, Corners, DialogKind, Event, HostId, Key, Menu, MenuEntry, MenuItem, Modifiers, Parent, Rect, StandardItem,
+        Store, UserScript, WebViewId, WebViewOptions, WindowId, WindowOptions, World, run, set_chrome_resolver,
     };
 
     const HOST_SIZE: (f64, f64) = (800.0, 600.0);
@@ -348,6 +348,163 @@ if (location.search === "?seed") {
         });
         queue_steps();
         next(app);
+    }
+
+    const RADIUS: f64 = 10.0;
+    const SQUARE: (Vec<String>, bool) = (Vec::new(), false);
+    const CORNER_FRAME: (f64, f64) = (400.0, 300.0);
+    const PAGE_RED: [u8; 4] = [204, 51, 51, 255];
+    const PAGE_WHITE: [u8; 4] = [255, 255, 255, 255];
+
+    fn rounded(radius: u32) -> (Vec<String>, bool) {
+        (vec![format!("orbweave-corners-{radius}")], true)
+    }
+
+    fn page_view() -> gtk::View {
+        gtk::view_titled("Page A").unwrap_or_else(|| fail("the page has no widget"))
+    }
+
+    fn page_corners() -> (Vec<String>, bool) {
+        let view = page_view();
+        (view.corner_classes(), view.clips())
+    }
+
+    fn corner_pixels(image: &Rgba) -> [[u8; 4]; 4] {
+        let (right, bottom) = (image.width - 1, image.height - 1);
+        [image.pixel(0, 0), image.pixel(right, 0), image.pixel(0, bottom), image.pixel(right, bottom)]
+    }
+
+    fn drawn_corners(app: &App) -> Option<[[u8; 4]; 4]> {
+        let png = page_view().draw()?;
+        let image = app.decode_image(&png, None).unwrap_or_else(|error| fail(&error));
+        (image.pixel(image.width / 4, image.height / 4) == PAGE_RED).then(|| corner_pixels(&image))
+    }
+
+    fn wait_for_corners(app: &mut App, label: &'static str, expected: impl Fn([[u8; 4]; 4]) -> bool + 'static) {
+        wait_until(app, label, move |app| drawn_corners(app).is_some_and(&expected));
+    }
+
+    fn check_square(app: &App, bytes: &[u8], tolerance: u8, label: &str) {
+        let image = app.decode_image(bytes, None).unwrap_or_else(|error| fail(&format!("{label}: {error}")));
+        let found = corner_pixels(&image);
+        let expected = [PAGE_RED, PAGE_WHITE, PAGE_WHITE, PAGE_WHITE];
+        let near = found.iter().flatten().zip(expected.iter().flatten()).all(|(found, expected)| found.abs_diff(*expected) <= tolerance);
+        check(near, &format!("{label} has square, solid corners: {found:?}"));
+    }
+
+    fn record_page(app: &mut App, format: VideoFormat, name: &str, done: impl FnOnce(&mut App, PathBuf, PathBuf) + 'static) {
+        let (path, poster) = (scratch(name), scratch(&format!("{name}.jpg")));
+        let options = RecorderOptions { path: path.clone(), format, width: CORNER_FRAME.0 as u32, height: CORNER_FRAME.1 as u32, fps: 10 };
+        let recording = app.env_record_start(options).unwrap_or_else(|error| fail(&format!("record start: {error}")));
+        let overlay = Overlay { viewport: CORNER_FRAME, ..Overlay::default() };
+        app.env_record_frame(
+            recording,
+            page(),
+            overlay,
+            0,
+            false,
+            Box::new(move |app, result| {
+                check(result == Ok(true), &format!("recorded frame {result:?}"));
+                app.env_record_finish(
+                    recording,
+                    Some(poster.clone()),
+                    Box::new(move |app, result| {
+                        let summary = result.unwrap_or_else(|error| fail(&format!("record finish: {error}")));
+                        check(summary.frames == 1 && summary.poster.as_ref() == Some(&poster), &format!("recording {summary:?}"));
+                        done(app, path, poster);
+                    }),
+                );
+            }),
+        );
+    }
+
+    fn read_scratch(path: &PathBuf) -> Vec<u8> {
+        let bytes = std::fs::read(path).unwrap_or_else(|error| fail(&format!("read {}: {error}", path.display())));
+        let _ = std::fs::remove_file(path);
+        bytes
+    }
+
+    fn queue_corner_steps() {
+        step("a page starts with square corners", |app| {
+            check(page_corners() == SQUARE, "no radius class and no clip");
+            app.eval(page(), World::Page, "window.scrollTo(0, 0); return window.scrollY;", Box::new(|app, _| next(app)));
+        });
+        step("square corners are drawn", |app| {
+            wait_for_corners(app, "solid corners", |corners| corners.iter().all(|pixel| pixel[3] == 255));
+        });
+        step("a radius is set once", |app| {
+            let changes = page_view().count_class_changes();
+            app.set_corner_radius(page(), RADIUS, Corners::All);
+            check(page_corners() == rounded(10), &format!("rounded state {:?}", page_corners()));
+            check(changes.get() == 1, &format!("{} class changes for one radius", changes.get()));
+            app.set_corner_radius(page(), RADIUS, Corners::All);
+            check(page_corners() == rounded(10) && changes.get() == 1, "the same radius again changes nothing");
+            next(app);
+        });
+        step("round corners are drawn", |app| {
+            wait_for_corners(app, "clear corners", |corners| corners.iter().all(|pixel| pixel[3] == 0));
+        });
+        step("a screenshot of a rounded page stays square", |app| {
+            app.snapshot(
+                page(),
+                None,
+                Box::new(|app, result| {
+                    let image = result.unwrap_or_else(|error| fail(&format!("snapshot: {error}")));
+                    check_square(app, &image.png, 0, "the screenshot");
+                    next(app);
+                }),
+            );
+        });
+        step("a compressed screenshot of a rounded page stays square", |app| {
+            app.env_jpeg(
+                page(),
+                CORNER_FRAME.0 as u32,
+                1.0,
+                Box::new(|app, result| {
+                    let bytes = result.unwrap_or_else(|error| fail(&format!("jpeg: {error}")));
+                    check_square(app, &bytes, 12, "the compressed screenshot");
+                    next(app);
+                }),
+            );
+        });
+        step("a recording of a rounded page stays square", |app| {
+            record_page(app, VideoFormat::Gif, "corners.gif", |app, path, poster| {
+                check_square(app, &read_scratch(&path), 40, "the recorded frame");
+                check_square(app, &read_scratch(&poster), 12, "the recording's poster");
+                next(app);
+            });
+        });
+        step("a rounded page enters fullscreen", |app| {
+            app.eval(
+                page(),
+                World::Page,
+                "document.documentElement.requestFullscreen().catch(() => {}); return true;",
+                Box::new(|app, _| wait_until(app, "square corners in fullscreen", |_| page_corners() == SQUARE)),
+            );
+        });
+        step("a rounded page leaves fullscreen", |app| {
+            app.eval(
+                page(),
+                World::Page,
+                "document.exitFullscreen().catch(() => {}); return true;",
+                Box::new(|app, _| wait_until(app, "round corners after fullscreen", |_| page_corners() == rounded(10))),
+            );
+        });
+        step("a new radius replaces the old one", |app| {
+            app.set_corner_radius(page(), 6.0, Corners::All);
+            check(page_corners() == rounded(6), &format!("replaced state {:?}", page_corners()));
+            next(app);
+        });
+        step("radius zero makes the corners square", |app| {
+            app.set_corner_radius(page(), 0.0, Corners::All);
+            check(page_corners() == SQUARE, &format!("cleared state {:?}", page_corners()));
+            wait_for_corners(app, "solid corners again", |corners| corners.iter().all(|pixel| pixel[3] == 255));
+        });
+        step("the page keeps a radius until it is parked", |app| {
+            app.set_corner_radius(page(), RADIUS, Corners::All);
+            check(page_corners() == rounded(10), "rounded before parking");
+            next(app);
+        });
     }
 
     fn context_menu() -> Menu {
@@ -995,6 +1152,7 @@ if (location.search === "?seed") {
                 }),
             );
         });
+        queue_corner_steps();
         queue_menu_steps();
         step("reparent back into the host keeps JS state", |app| {
             check(app.popup_menu(page(), context_menu()), "menu open before the move");
@@ -1002,6 +1160,9 @@ if (location.search === "?seed") {
             app.reparent(page(), Parent::Host(host()));
             check(gtk::menu_items().is_empty(), "moving the page closes its menu");
             check(!app.popup_menu(page(), context_menu()), "background pages open no menu");
+            check(page_corners() == SQUARE, "a parked page has square corners");
+            app.set_corner_radius(page(), 10.0, Corners::All);
+            check(page_corners() == SQUARE, "a parked page takes no radius");
             let token = STATE.with_borrow(|state| state.token.clone());
             expect_eval(app, page(), World::Page, "return window.token;", token, "token after returning to host");
         });
@@ -1559,7 +1720,8 @@ if (location.search === "?seed") {
 
 #[cfg(target_os = "linux")]
 mod gtk {
-    use std::ffi::{CStr, c_char, c_int, c_uint, c_void};
+    use std::cell::Cell;
+    use std::ffi::{CStr, c_char, c_int, c_uint, c_ulong, c_void};
 
     type Ptr = *mut c_void;
 
@@ -1572,8 +1734,8 @@ mod gtk {
     const RTLD_NOW: c_int = 2;
 
     fn symbol(name: &CStr) -> Ptr {
-        let found = unsafe { dlsym(dlopen(c"libgtk-4.so.1".as_ptr(), RTLD_NOW), name.as_ptr()) };
-        assert!(!found.is_null(), "GTK has no symbol {name:?}");
+        let found = unsafe { dlsym(dlopen(c"libwebkitgtk-6.0.so.4".as_ptr(), RTLD_NOW), name.as_ptr()) };
+        assert!(!found.is_null(), "GTK and WebKitGTK have no symbol {name:?}");
         found
     }
 
@@ -1615,6 +1777,83 @@ mod gtk {
             descendants(child, kind, out);
             child = pointer(c"gtk_widget_get_next_sibling", child);
         }
+    }
+
+    pub struct View(Ptr);
+
+    unsafe extern "C" fn on_notify(_object: Ptr, _spec: Ptr, count: Ptr) {
+        let count = unsafe { &*count.cast::<Cell<u32>>() };
+        count.set(count.get() + 1);
+    }
+
+    impl View {
+        pub fn corner_classes(&self) -> Vec<String> {
+            let list = pointer(c"gtk_widget_get_css_classes", self.0).cast::<Ptr>();
+            let classes = (0..)
+                .map(|index| unsafe { *list.add(index) })
+                .take_while(|name| !name.is_null())
+                .map(|name| unsafe { CStr::from_ptr(name.cast()) }.to_string_lossy().into_owned())
+                .filter(|name| name.starts_with("orbweave-corners"))
+                .collect();
+            pointer(c"g_strfreev", list.cast());
+            classes
+        }
+
+        pub fn clips(&self) -> bool {
+            flag(c"gtk_widget_get_overflow", self.0)
+        }
+
+        pub fn count_class_changes(&self) -> &'static Cell<u32> {
+            type Connect = unsafe extern "C" fn(Ptr, *const c_char, Ptr, Ptr, Ptr, c_int) -> c_ulong;
+            let count: &'static Cell<u32> = Box::leak(Box::default());
+            let data = std::ptr::from_ref(count).cast_mut().cast();
+            unsafe {
+                let connect = std::mem::transmute::<Ptr, Connect>(symbol(c"g_signal_connect_data"));
+                connect(self.0, c"notify::css-classes".as_ptr(), on_notify as Ptr, data, std::ptr::null_mut(), 0);
+            }
+            count
+        }
+
+        pub fn draw(&self) -> Option<Vec<u8>> {
+            type Snapshot = unsafe extern "C" fn(Ptr, Ptr, f64, f64);
+            type Render = unsafe extern "C" fn(Ptr, Ptr, *const f32) -> Ptr;
+            type Data = unsafe extern "C" fn(Ptr, *mut usize) -> *const u8;
+            let size = |name| unsafe { std::mem::transmute::<Ptr, unsafe extern "C" fn(Ptr) -> c_int>(symbol(name))(self.0) as f32 };
+            let (width, height) = (size(c"gtk_widget_get_width"), size(c"gtk_widget_get_height"));
+            unsafe {
+                let paintable = pointer(c"gtk_widget_paintable_new", self.0);
+                let snapshot = std::mem::transmute::<Ptr, unsafe extern "C" fn() -> Ptr>(symbol(c"gtk_snapshot_new"))();
+                let paint = std::mem::transmute::<Ptr, Snapshot>(symbol(c"gdk_paintable_snapshot"));
+                paint(paintable, snapshot, f64::from(width), f64::from(height));
+                pointer(c"g_object_unref", paintable);
+                let node = pointer(c"gtk_snapshot_free_to_node", snapshot);
+                if node.is_null() {
+                    return None;
+                }
+                let renderer = pointer(c"gtk_native_get_renderer", pointer(c"gtk_widget_get_native", self.0));
+                let render = std::mem::transmute::<Ptr, Render>(symbol(c"gsk_renderer_render_texture"));
+                let texture = render(renderer, node, [0.0, 0.0, width, height].as_ptr());
+                pointer(c"gsk_render_node_unref", node);
+                let bytes = pointer(c"gdk_texture_save_to_png_bytes", texture);
+                pointer(c"g_object_unref", texture);
+                let mut length = 0;
+                let data = std::mem::transmute::<Ptr, Data>(symbol(c"g_bytes_get_data"))(bytes, &mut length);
+                let png = std::slice::from_raw_parts(data, length).to_vec();
+                pointer(c"g_bytes_unref", bytes);
+                Some(png)
+            }
+        }
+    }
+
+    pub fn view_titled(title: &str) -> Option<View> {
+        let mut views = Vec::new();
+        for window in toplevels() {
+            descendants(window, "WebKitWebView", &mut views);
+        }
+        views
+            .into_iter()
+            .find(|view| !pointer(c"webkit_web_view_get_title", *view).is_null() && text(c"webkit_web_view_get_title", *view) == title)
+            .map(View)
     }
 
     pub struct MenuItem {

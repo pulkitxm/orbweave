@@ -15,8 +15,12 @@ mod scenario {
     use std::path::PathBuf;
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    use objc2_app_kit::NSApplication;
+    use objc2_foundation::MainThreadMarker;
     use orbweave_platform::{
-        App, Content, Cookie, Event, HostId, Key, Modifiers, Parent, Rect, Store, UserScript, WebViewId, WebViewOptions, WindowId,
+        App, Content, Cookie, Corners, Event, HostId, Key, Modifiers, Parent, Rect, Store, UserScript, WebViewId, WebViewOptions, WindowId,
         WindowOptions, World, run, set_chrome_resolver,
     };
 
@@ -24,6 +28,7 @@ mod scenario {
     const WATCHDOG: Duration = Duration::from_secs(120);
     const WAIT_LIMIT: Duration = Duration::from_secs(20);
     const POLL: Duration = Duration::from_millis(50);
+    const ALL_CORNERS: usize = 15;
     const COOKIE_STORE: Store = Store::Persistent(*b"orbweave-test-01");
 
     const CHROME_HTML: &str = r#"<!doctype html><html><head><title>Chrome</title></head><body>
@@ -100,6 +105,20 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
 
     fn id(pick: impl FnOnce(&State) -> Option<WebViewId>) -> WebViewId {
         STATE.with_borrow(pick).unwrap_or_else(|| fail("web view missing"))
+    }
+
+    fn window_corners() -> Vec<(f64, usize)> {
+        let Some(mtm) = MainThreadMarker::new() else { fail("not on the main thread") };
+        let windows = NSApplication::sharedApplication(mtm).windows();
+        let views = windows.iter().filter_map(|window| window.contentView()).map(|view| view.subviews()).find(|views| views.len() == 2);
+        let corners = |view: &AnyObject| -> (f64, usize) {
+            let layer: *mut AnyObject = unsafe { msg_send![view, layer] };
+            match unsafe { layer.as_ref() } {
+                Some(layer) => unsafe { (msg_send![layer, cornerRadius], msg_send![layer, maskedCorners]) },
+                None => (0.0, ALL_CORNERS),
+            }
+        };
+        views.unwrap_or_else(|| fail("no window with two views")).iter().map(|view| corners(&view)).collect()
     }
 
     fn page() -> WebViewId {
@@ -474,6 +493,18 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
         step("token survives the move to the window", |app| {
             let token = STATE.with_borrow(|state| state.token.clone());
             expect_eval(app, page(), World::Page, "return window.token;", token, "token after reparent");
+        });
+        step("raising changes the order and keeps the corners", |app| {
+            let chrome = id(|state| state.chrome);
+            app.set_corner_radius(page(), 10.0, Corners::All);
+            app.raise(page());
+            check(window_corners() == [(0.0, 15), (10.0, 15)], &format!("page above the chrome {:?}", window_corners()));
+            app.raise(chrome);
+            check(window_corners() == [(10.0, 15), (0.0, 15)], &format!("chrome above the page {:?}", window_corners()));
+            app.set_corner_radius(page(), 6.0, Corners::Bottom);
+            check(window_corners()[0] == (6.0, 12), "only the bottom corners are round");
+            app.set_corner_radius(page(), 0.0, Corners::All);
+            next(app);
         });
         step("reparent back into the host keeps JS state", |app| {
             let host = STATE.with_borrow(|state| state.host).unwrap_or_else(|| fail("host missing"));
