@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::Arc;
 use std::thread;
+#[cfg(unix)]
 use std::time::Duration;
 
 use common::mutate::{Rng, mutate, rounds};
@@ -185,6 +186,7 @@ fn hostile_sessions_over_ipc_get_one_answer_per_request() {
         wanted.insert("\"last\"".into(), 1);
         let mut got: HashMap<String, usize> = HashMap::new();
         let mut lines = BufReader::new(client.try_clone().unwrap()).lines();
+        #[cfg(unix)]
         client.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
         while wanted.iter().any(|(id, count)| got.get(id) != Some(count) && !cancelled.contains(id)) {
             let line = lines.next().unwrap().unwrap_or_else(|_| panic!("round {round}: wanted {wanted:?}, got {got:?}"));
@@ -194,7 +196,7 @@ fn hostile_sessions_over_ipc_get_one_answer_per_request() {
             }
         }
         writing.join().unwrap();
-        client.shutdown().unwrap();
+        drop((client, lines));
         serving.join().unwrap().ok();
         for (id, count) in &got {
             assert!(wanted.get(id).is_some_and(|most| count <= most), "round {round}: {count} answers for {id}");

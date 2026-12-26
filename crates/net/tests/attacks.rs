@@ -1,13 +1,12 @@
 mod common;
 
-use std::io::{BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::wait_until;
 use orbweave_net::CancelFlag;
 use orbweave_net::client::{ClientRequest, connect_websocket, fetch};
 use orbweave_net::http::pool::PoolConfig;
@@ -181,7 +180,7 @@ fn a_thousand_idle_connections_do_not_lock_out_the_owner() {
         if let Ok(stream) = TcpStream::connect(addr) {
             idle.push(stream);
         }
-        if idle.len() % 32 == 0 {
+        if idle.len().is_multiple_of(32) {
             thread::sleep(Duration::from_millis(5));
         }
     }
@@ -288,7 +287,7 @@ fn disconnect_watchers_do_not_pile_up() {
     let (server, _) = start(ServerConfig::default());
     let addr = server.local_addr();
     let mut stream = TcpStream::connect(addr).unwrap();
-    let mut reader = BufReader::new(stream.try_clone().unwrap());
+    let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
     for _ in 0..20 {
         write!(stream, "GET /watched HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {TOKEN}\r\n\r\n").unwrap();
         let mut seen = Vec::new();
@@ -298,7 +297,7 @@ fn disconnect_watchers_do_not_pile_up() {
             seen.push(byte[0]);
         }
     }
-    wait_until(|| watchers() <= 1);
+    common::wait_until(|| watchers() <= 1);
 }
 
 #[test]

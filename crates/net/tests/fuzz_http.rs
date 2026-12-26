@@ -282,6 +282,8 @@ fn endless_input_stops_at_the_limits() {
     assert!(endless.served <= LIMITS.max_body_bytes + 1);
 }
 
+type Answer = (u16, Vec<u8>);
+
 fn response(rng: &mut Rng) -> (Vec<u8>, u16, Vec<u8>) {
     let status = *rng.pick(&[200u16, 201, 400, 404, 500]);
     let (body, framing, wire) = body_and_framing(rng);
@@ -297,7 +299,7 @@ fn response(rng: &mut Rng) -> (Vec<u8>, u16, Vec<u8>) {
 #[test]
 fn mutated_responses_end_with_an_answer_or_an_error() {
     let mut rng = Rng::new(4);
-    let cases: Vec<(Vec<u8>, Option<(u16, Vec<u8>)>)> = (0..rounds(3000))
+    let cases: Vec<(Vec<u8>, Option<Answer>)> = (0..rounds(3000))
         .map(|_| {
             let (raw, status, body) = response(&mut rng);
             if rng.one_in(5) { (raw, Some((status, body))) } else { (mutate(&mut rng, &raw, PIECES), None) }

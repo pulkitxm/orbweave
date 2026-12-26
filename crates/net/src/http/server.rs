@@ -330,15 +330,14 @@ fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
 
 fn run_or_make_room(pool: &ElasticPool, shared: &Shared, job: Job) -> bool {
     let Err(mut job) = pool.try_execute(job) else { return true };
-    if !shared.waiting.close_oldest() {
-        return false;
-    }
+    let mut made_room = shared.waiting.close_oldest();
     let deadline = Instant::now() + ROOM_WAIT;
     while Instant::now() < deadline {
         match pool.try_execute(job) {
             Ok(()) => return true,
             Err(back) => job = back,
         }
+        made_room = made_room || shared.waiting.close_oldest();
         thread::sleep(ROOM_POLL);
     }
     false
