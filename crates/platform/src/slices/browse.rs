@@ -29,6 +29,13 @@ pub struct SaveRequest {
     pub reply: Box<dyn FnOnce(Destination)>,
 }
 
+#[cfg(not(target_os = "linux"))]
+impl crate::App {
+    pub fn show_dialog_in_page(&mut self, _page: WebViewId) -> bool {
+        false
+    }
+}
+
 impl fmt::Debug for SaveRequest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SaveRequest")

@@ -1,6 +1,7 @@
 use std::ffi::c_int;
 
 use super::address::headless;
+use super::browse;
 use super::ffi::{
     FALSE, GValue, Ptr, TRUE, connect, cstring, disconnect_data, g_object_ref, g_object_unref, g_value_init, g_value_set_boolean,
     g_value_unset, gtk_accessible_update_state_value, gtk_widget_get_height, gtk_widget_get_width, gtk_widget_insert_after,
@@ -85,6 +86,7 @@ impl WindowParts {
     pub(crate) fn destroy(self, id: WindowId) {
         disconnect_data(self.window, window_data(id));
         layout::unwatch(self.content);
+        browse::dismiss_window(self.window);
         unsafe { gtk_window_destroy(self.window) };
     }
 }

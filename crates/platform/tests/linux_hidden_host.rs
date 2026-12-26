@@ -7,6 +7,9 @@ fn main() {
 }
 
 #[cfg(target_os = "linux")]
+mod gtk_log;
+
+#[cfg(target_os = "linux")]
 mod scenario {
     use std::cell::RefCell;
     use std::collections::{HashMap, VecDeque};
@@ -269,19 +272,8 @@ mod scenario {
                 let page = page();
                 app.destroy_webview(page);
                 check(app.url(page).is_none(), "hosted view is gone");
-                next(app);
+                wait_then(app, "its print dialog to close", || gtk::windows(PRINT_DIALOG).is_empty(), next);
             });
-        });
-        step("a print dialog outlives its tab without printing trouble", |app| {
-            gtk::respond(gtk::windows(PRINT_DIALOG)[0], RESPONSE_OK);
-            wait_then(
-                app,
-                "the orphaned print dialog to close",
-                || gtk::windows(PRINT_DIALOG).is_empty(),
-                |app| {
-                    later(app, Duration::from_millis(500), next);
-                },
-            );
         });
         step("quitting does not wait for an open dialog", |app| {
             app.choose_files(Some(window()), false, Box::new(|_| {}));
@@ -334,7 +326,7 @@ mod scenario {
                 let response = if pick.is_some() { RESPONSE_ACCEPT } else { RESPONSE_CANCEL };
                 let settled = Rc::clone(&chosen);
                 let answered = move || {
-                    let open = settled.borrow().is_none() && gtk::windows(FILE_DIALOG).contains(&dialog);
+                    let open = settled.borrow().is_none() && gtk::windows(FILE_DIALOG).contains(&dialog) && gtk::shows_folder(dialog);
                     if open && pick.as_ref().is_none_or(|path| gtk::selects(dialog, path)) {
                         gtk::respond(dialog, response);
                     }
@@ -349,6 +341,35 @@ mod scenario {
         );
     }
 
+    const EARLY_CLOSES: [u64; 8] = [0, 2, 4, 8, 12, 20, 35, 60];
+
+    fn close_while_reading(app: &mut App) {
+        let home = std::env::home_dir().unwrap_or_else(|| fail("home missing"));
+        let deep = scratch("a/b/c/d/e/f/g/h/i/j/k/l");
+        std::fs::create_dir_all(&deep).unwrap_or_else(|error| fail(&format!("deep folder: {error}")));
+        unsafe { std::env::set_var("HOME", &deep) };
+        close_early(app, EARLY_CLOSES.to_vec(), home);
+    }
+
+    fn close_early(app: &mut App, mut delays: Vec<u64>, home: PathBuf) {
+        let Some(delay) = delays.pop() else {
+            unsafe { std::env::set_var("HOME", home) };
+            return later(app, Duration::from_secs(3), next);
+        };
+        let answered = Rc::new(RefCell::new(None));
+        let answer = Rc::clone(&answered);
+        app.choose_files(Some(window()), delay % 4 == 0, Box::new(move |paths| *answer.borrow_mut() = Some(paths)));
+        later(app, Duration::from_millis(delay), move |app| {
+            gtk::windows(FILE_DIALOG).into_iter().for_each(|dialog| gtk::respond(dialog, RESPONSE_CANCEL));
+            wait_then(
+                app,
+                "a dialog closed while it reads its folder",
+                move || answered.borrow().as_ref().is_some_and(Vec::is_empty),
+                move |app| close_early(app, delays, home),
+            );
+        });
+    }
+
     fn open_print_dialog(app: &mut App, then: impl FnOnce(&mut App) + 'static) {
         app.print(
             page(),
@@ -358,6 +379,11 @@ mod scenario {
                 wait_then(app, "the print dialog", || !gtk::windows(PRINT_DIALOG).is_empty(), then);
             }),
         );
+    }
+
+    fn page_prints(app: &mut App, then: impl FnOnce(&mut App) + 'static) {
+        app.eval(page(), World::Page, "setTimeout(() => print()); return 1;", Box::new(|_, _| {}));
+        wait_then(app, "the page's print dialog", || gtk::windows(PRINT_DIALOG).len() == 1, then);
     }
 
     fn queue_visible_steps() {
@@ -372,6 +398,7 @@ mod scenario {
         step("one file can be chosen", |app| choose(app, false, Some(scratch("note.txt"))));
         step("several files can be chosen", |app| choose(app, true, Some(scratch("note.txt"))));
         step("a cancelled file dialog chooses nothing", |app| choose(app, false, None));
+        step("a file dialog can close while it still reads its folder", close_while_reading);
         step("a cancelled print dialog prints nothing", |app| {
             open_print_dialog(app, |app| {
                 gtk::respond(gtk::windows(PRINT_DIALOG)[0], RESPONSE_CANCEL);
@@ -400,8 +427,51 @@ mod scenario {
             check(app.show_inspector(page(), true).is_ok(), "inspector accepted");
             wait_then(app, "the inspector window", move || gtk::toplevel_count() > before, next);
         });
+        step("print requests share one dialog", |app| {
+            open_print_dialog(app, |app| {
+                open_print_dialog(app, |app| {
+                    check(gtk::windows(PRINT_DIALOG).len() == 1, "one print dialog");
+                    gtk::close(gtk::windows(PRINT_DIALOG)[0]);
+                    wait_then(app, "the shared dialog to close", || gtk::windows(PRINT_DIALOG).is_empty(), next);
+                });
+            });
+        });
+        step("a page prints through a dialog that can be closed", |app| {
+            page_prints(app, |app| {
+                gtk::close(gtk::windows(PRINT_DIALOG)[0]);
+                wait_then(app, "the page's print dialog to close", || gtk::windows(PRINT_DIALOG).is_empty(), next);
+            });
+        });
+        step("navigating closes the page's print dialog", |app| {
+            open_print_dialog(app, |app| {
+                app.load_url(page(), PAGE);
+                wait_then(app, "the old page's print dialog to close", || gtk::windows(PRINT_DIALOG).is_empty(), next);
+            });
+        });
+        step("a window closes its dialogs", |app| {
+            let extra = app.create_window(WindowOptions { title: "extra".into(), frame: None, min_size: (400.0, 300.0) });
+            let answers = Rc::new(RefCell::new(Vec::new()));
+            for multiple in [false, true] {
+                let files = Rc::clone(&answers);
+                app.choose_files(Some(extra), multiple, Box::new(move |paths| files.borrow_mut().push(paths.is_empty())));
+            }
+            let saved = Rc::clone(&answers);
+            let save = Box::new(move |_: &mut App, chosen| saved.borrow_mut().push(chosen == Ok(None)));
+            app.choose_save_path(Some(extra), &scratch("report.txt"), save);
+            app.print(page(), Some(extra), Box::new(|_, result| check(result.is_ok(), "print in the extra window")));
+            let open = || gtk::windows(FILE_DIALOG).len() == 3 && gtk::windows(PRINT_DIALOG).len() == 1;
+            wait_then(app, "four dialogs", open, move |app| {
+                app.close_window(extra);
+                let closed = move || {
+                    let gone = gtk::windows(FILE_DIALOG).is_empty() && gtk::windows(PRINT_DIALOG).is_empty();
+                    gone && *answers.borrow() == [true, true, true]
+                };
+                wait_then(app, "every dialog to close unanswered", closed, next);
+            });
+        });
         step("the hidden app opens no dialog", |app| {
             set_hidden(true);
+            app.eval(page(), World::Page, "window.print(); return 1;", Box::new(|_, _| {}));
             app.choose_files(Some(window()), false, Box::new(|paths| check(paths.is_empty(), "no files while hidden")));
             check(app.show_inspector(page(), false).is_err(), "no inspector while hidden");
             check(!app.open_path(&scratch("note.txt")), "no app started while hidden");
@@ -410,9 +480,11 @@ mod scenario {
                 Some(window()),
                 Box::new(|app, result| {
                     check(result == Err("printing needs a visible window".into()), &format!("hidden print {result:?}"));
-                    check(gtk::windows(FILE_DIALOG).is_empty() && gtk::windows(PRINT_DIALOG).is_empty(), "no dialog while hidden");
-                    set_hidden(false);
-                    next(app);
+                    later(app, Duration::from_millis(700), |app| {
+                        check(gtk::windows(FILE_DIALOG).is_empty() && gtk::windows(PRINT_DIALOG).is_empty(), "no dialog while hidden");
+                        set_hidden(false);
+                        next(app);
+                    });
                 }),
             );
         });
@@ -501,6 +573,7 @@ mod scenario {
     pub fn start() {
         unsafe { std::env::remove_var("ORBWEAVE_HEADLESS") };
         unsafe { std::env::set_var("GDK_DEBUG", "no-portals") };
+        super::gtk_log::fail_on_criticals();
         install_default_app();
         std::thread::spawn(|| {
             std::thread::sleep(WATCHDOG);
@@ -552,12 +625,35 @@ mod gtk {
             .collect()
     }
 
+    fn find(widget: Ptr, kind: &str) -> Option<Ptr> {
+        if is(widget, kind) {
+            return Some(widget);
+        }
+        let mut child = gtk!(gtk_widget_get_first_child(widget => Ptr) -> Ptr);
+        while !child.is_null() {
+            if let Some(found) = find(child, kind) {
+                return Some(found);
+            }
+            child = gtk!(gtk_widget_get_next_sibling(child => Ptr) -> Ptr);
+        }
+        None
+    }
+
+    pub fn shows_folder(dialog: Ptr) -> bool {
+        let buttons = find(dialog, "GtkPathBar").and_then(|bar| find(bar, "GtkBox"));
+        buttons.is_some_and(|buttons| !gtk!(gtk_widget_get_first_child(buttons => Ptr) -> Ptr).is_null())
+    }
+
     pub fn toplevel_count() -> usize {
         toplevels().len()
     }
 
     pub fn windows(kind: &str) -> Vec<Ptr> {
         toplevels().into_iter().filter(|window| is(*window, kind) && gtk!(gtk_widget_get_mapped(*window => Ptr) -> c_int) != 0).collect()
+    }
+
+    pub fn close(window: Ptr) {
+        gtk!(gtk_window_close(window => Ptr) -> ());
     }
 
     pub fn respond(dialog: Ptr, response: c_int) {
