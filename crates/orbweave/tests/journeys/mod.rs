@@ -209,9 +209,10 @@ impl Sites {
                 let mime = if clip.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) { "video/webm" } else { "video/mp4" };
                 ex.respond(Response::new(200).header("Content-Type", mime).body(clip))
             });
-        let port = std::net::TcpListener::bind("127.0.0.1:0").and_then(|probe| probe.local_addr()).expect("a free port").port();
-        let config = ServerConfig { allowed_origins: vec![format!("http://127.0.0.1:{port}")], ..ServerConfig::default() };
-        let server = Server::bind(("127.0.0.1", port), config, router).expect("the journey sites start");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
+        let address = listener.local_addr().expect("the address of the journey sites");
+        let config = ServerConfig { allowed_origins: vec![format!("http://{address}")], ..ServerConfig::default() };
+        let server = Server::serve(listener, config, router).expect("the journey sites start");
         Sites { server, ledger }
     }
 

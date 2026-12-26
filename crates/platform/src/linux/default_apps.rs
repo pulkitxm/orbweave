@@ -219,6 +219,6 @@ mod tests {
     fn a_generated_entry_matches_the_packaged_one() {
         let entry = desktop_entry("orbweave", APP_ID);
         assert!(is_generated(&entry) && !is_generated(PACKAGED));
-        assert_eq!(entry.replace("X-Orbweave-Generated=true\n", ""), PACKAGED);
+        assert_eq!(entry.replace("X-Orbweave-Generated=true\n", ""), PACKAGED.replace("\r\n", "\n"));
     }
 }
