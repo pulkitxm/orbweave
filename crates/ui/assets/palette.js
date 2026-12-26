@@ -2,17 +2,20 @@
   'use strict';
 
   const GROUPS = [
+    { kind: 'top', title: 'Top result' },
     { kind: 'go', title: 'Go to' },
+    { kind: 'search', title: 'Search' },
     { kind: 'tab', title: 'Tabs' },
     { kind: 'favorite', title: 'Favorites' },
     { kind: 'history', title: 'History' },
     { kind: 'space', title: 'Spaces' },
     { kind: 'command', title: 'Commands' },
     { kind: 'setting', title: 'Settings' },
-    { kind: 'search', title: 'Search' },
   ];
   const PER_GROUP = 6;
   const RECENT = 8;
+  const SITES = ['tab', 'favorite', 'history'];
+  const SITE_LETTERS = 2;
 
   function words(query) {
     return String(query || '')
@@ -118,6 +121,7 @@
           kind: 'tab',
           id: 'tab:' + node.id,
           title,
+          url,
           subtitle: multi ? host + ' \u00b7 ' + space.name : host,
           favicon: live.favicon || node.favicon || null,
           icon: 'tabs',
@@ -132,14 +136,14 @@
 
   function favoriteItems(state, terms, mode, tab) {
     return ((state && state.favorites) || [])
-      .map((f) => Object.assign({ kind: 'favorite', id: 'favorite:' + f.id, title: f.title || f.url, subtitle: f.url, favicon: f.favicon || null, icon: 'star' }, openItem(f.url, mode, tab)))
+      .map((f) => Object.assign({ kind: 'favorite', id: 'favorite:' + f.id, title: f.title || f.url, url: f.url, subtitle: f.url, favicon: f.favicon || null, icon: 'star' }, openItem(f.url, mode, tab)))
       .map((item) => Object.assign(item, best(item, terms) || { score: -1 }))
       .filter((item) => item.score >= 0 && terms.length);
   }
 
   function historyItems(hits, terms, mode, tab) {
     return (hits || [])
-      .map((hit) => Object.assign({ kind: 'history', id: 'history:' + hit.url, title: hit.title || hit.url, subtitle: hit.url, icon: 'reset' }, openItem(hit.url, mode, tab)))
+      .map((hit) => Object.assign({ kind: 'history', id: 'history:' + hit.url, title: hit.title || hit.url, url: hit.url, subtitle: hit.url, icon: 'reset' }, openItem(hit.url, mode, tab)))
       .map((item, index) => Object.assign(item, best(item, terms) || { score: 0, matches: [] }, { order: index }));
   }
 
@@ -224,6 +228,13 @@
     return out;
   }
 
+  function topResult(items, terms) {
+    if (terms.length !== 1 || terms[0].length < SITE_LETTERS || items.some((item) => item.kind === 'go')) return null;
+    const typed = items.filter((item) => SITES.includes(item.kind) && root.OrbFormat.siteKey(item.url).startsWith(terms[0]));
+    typed.sort((a, b) => SITES.indexOf(a.kind) - SITES.indexOf(b.kind) || b.score - a.score);
+    return typed[0] || null;
+  }
+
   function build(input) {
     const state = input.state || null;
     const query = String(input.query || '');
@@ -251,7 +262,8 @@
       seen.add(key);
       return true;
     });
-    const groups = group(unique);
+    const top = topResult(unique, terms);
+    const groups = group(unique.map((item) => (item === top ? Object.assign({}, item, { kind: 'top' }) : item)));
     const flat = [];
     groups.forEach((g) => g.items.forEach((item) => flat.push(item)));
     return { groups, flat };
