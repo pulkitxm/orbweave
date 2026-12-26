@@ -59,6 +59,7 @@ impl State {
     }
 }
 
+pub const HOST: &str = "127.0.0.1";
 pub const FIRST_STEP_MS: u64 = 2000;
 pub const STEP_MS: u64 = 500;
 
@@ -208,7 +209,11 @@ impl Server {
     }
 
     pub fn url(&self, path: &str, run: &str, index: usize) -> String {
-        format!("http://127.0.0.1:{}/{}?run={run}&i={index}", self.port, path.trim_start_matches('/'))
+        self.url_at(HOST, path, run, index)
+    }
+
+    pub fn url_at(&self, host: &str, path: &str, run: &str, index: usize) -> String {
+        format!("http://{host}:{}/{}?run={run}&i={index}", self.port, path.trim_start_matches('/'))
     }
 
     pub fn chain(&self, run: &str, urls: Vec<String>) {
