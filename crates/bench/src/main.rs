@@ -200,7 +200,7 @@ impl Ctx {
             "corpus": corpus_digest(&self.root.join("bench/corpus")),
             "memory_measure": probe::MEMORY_MEASURE,
             "window": if cfg!(target_os = "macos") {
-                "offscreen windows; orbweave in hidden mode"
+                "no windows on screen: orbweave in hidden mode, the others headless"
             } else {
                 "normal windows on the current display"
             },
@@ -365,11 +365,20 @@ fn detect(options: &Options) -> (Vec<Browser>, Vec<Installed>, Vec<(Browser, Str
     (present, installed, missing)
 }
 
+fn copy_app(app: &Path, work: &Path) -> std::io::Result<PathBuf> {
+    let built_in = work.join(app.parent().and_then(Path::file_name).unwrap_or_default());
+    std::fs::create_dir_all(&built_in)?;
+    let copy = built_in.join(app.file_name().unwrap_or_default());
+    std::fs::copy(app, &copy)?;
+    Ok(copy)
+}
+
 fn measure(options: Options, root: PathBuf, app: PathBuf, work: PathBuf, preflight: Value) -> Result<(), String> {
     let (browsers, competitors, missing) = detect(&options);
     for (browser, why) in &missing {
         eprintln!("bench: skipping {}: {why}", browser.id());
     }
+    let app = copy_app(&app, &work).map_err(|e| format!("cannot copy {}: {e}", app.display()))?;
     let bundle = if cfg!(target_os = "macos") && (browsers.contains(&Browser::OrbweaveOpen) || ["size", "all"].contains(&&*options.suite)) {
         Some(browsers::assemble_bundle(&app, &root, &work)?)
     } else {
@@ -432,6 +441,17 @@ mod tests {
 
     fn words(text: &str) -> Vec<String> {
         text.split_whitespace().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn the_browser_runs_from_a_copy_in_the_work_folder() {
+        let dir = std::env::temp_dir().join(format!("orbweave-bench-copy-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("target/release")).unwrap();
+        std::fs::write(dir.join("target/release/orbweave"), b"binary").unwrap();
+        let copy = copy_app(&dir.join("target/release/orbweave"), &dir.join("work")).unwrap();
+        assert_eq!(copy, dir.join("work/release/orbweave"));
+        assert_eq!(std::fs::read(&copy).unwrap(), b"binary");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

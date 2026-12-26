@@ -86,6 +86,7 @@ impl Browser {
             Browser::OrbweaveOpen => Err("measured as orbweave"),
             Browser::Epiphany => Err("a second launch with a private profile starts another browser instead of opening a tab"),
             Browser::Firefox if cfg!(target_os = "macos") => Err("a second launch on macOS cannot reach a running Firefox"),
+            _ if cfg!(target_os = "macos") && self.family() == Family::Chromium => Err("a second launch cannot reach a headless browser"),
             _ => Ok(()),
         }
     }
@@ -116,8 +117,13 @@ user_pref("toolkit.telemetry.enabled", false);
 user_pref("toolkit.telemetry.reportingpolicy.firstRun", false);
 "#;
 
-fn window_position() -> &'static str {
-    if cfg!(target_os = "macos") { "--window-position=-30000,-30000" } else { "--window-position=0,0" }
+fn window_flags(family: Family) -> &'static [&'static str] {
+    match family {
+        Family::Chromium if cfg!(target_os = "macos") => &["--headless=new", "--remote-debugging-port=0"],
+        Family::Chromium => &["--window-position=0,0"],
+        Family::Firefox if cfg!(target_os = "macos") => &["--headless"],
+        _ => &[],
+    }
 }
 
 const BENCH_LOG: &str = "bench.jsonl";
@@ -128,13 +134,14 @@ pub fn launch_args(browser: Browser, profile: &Path, urls: &[String]) -> Vec<Str
     let mut args = match browser.family() {
         Family::Orbweave => vec!["--bench-log".to_owned(), bench_log],
         Family::Chromium => {
-            let mut args = vec![format!("--user-data-dir={profile}"), window_position().to_owned()];
+            let mut args = vec![format!("--user-data-dir={profile}")];
             args.extend(CHROMIUM_FLAGS.map(str::to_owned));
             args
         }
         Family::Firefox => ["--profile", &profile, "--width", "1280", "--height", "800"].map(str::to_owned).to_vec(),
         Family::Epiphany => vec![format!("--profile={profile}")],
     };
+    args.extend(window_flags(browser.family()).iter().map(|flag| (*flag).to_owned()));
     args.extend(urls.iter().cloned());
     args
 }
