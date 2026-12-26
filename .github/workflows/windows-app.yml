@@ -2,7 +2,7 @@ name: windows app
 
 on:
   push:
-    branches: [feat/windows-app-tests]
+    branches: [feat/windows-app-checks]
 
 concurrency:
   group: windows-app

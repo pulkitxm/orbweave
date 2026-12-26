@@ -176,8 +176,7 @@ fn shown_tabs_become_current_and_back_history_survives_a_restart() {
         let live = listed.iter().find(|t| t["tab"] == json!(first)).cloned();
         live.filter(|t| t["sleeping"] == json!(false) && t["url"].as_str().unwrap_or_default().ends_with("/page/second")).map(|_| ())
     });
-    std::thread::sleep(Duration::from_millis(500));
-    session.ok("history.nav", json!({ "action": "back", "tab": first }));
+    eventually("the way back", || session.call("history.nav", json!({ "action": "back", "tab": first })).ok());
     eventually("the restored tab to go back to the first page", || url_of(&session, &first).ends_with("/page/first").then_some(()));
     assert!(session.data_file("tab-history.json").exists());
 }

@@ -122,7 +122,7 @@ fn state(session: &Session, key: &str) -> Value {
 fn expected_state(key: &str, on: bool) -> &'static str {
     match key {
         "privacy.block_third_party_cookies" if cfg!(target_os = "macos") => "fixed_on",
-        "privacy.safe_browsing" if cfg!(target_os = "linux") => "unsupported",
+        "privacy.safe_browsing" if !cfg!(target_os = "macos") => "unsupported",
         _ if on => "on",
         _ => "off",
     }

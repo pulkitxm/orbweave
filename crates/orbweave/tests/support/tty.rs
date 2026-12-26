@@ -84,6 +84,8 @@ mod console {
     use std::io::Read;
     use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::FromRawHandle;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
 
     use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
     use windows::Win32::System::Console::{COORD, ClosePseudoConsole, CreatePseudoConsole};
@@ -98,6 +100,7 @@ mod console {
     const COLUMNS: i16 = 16000;
     const ROWS: i16 = 200;
     const WAIT_MS: u32 = 180_000;
+    const LAST_OUTPUT: Duration = Duration::from_secs(2);
 
     fn quote(arg: &OsStr) -> Vec<u16> {
         let text: Vec<u16> = arg.encode_wide().collect();
@@ -169,11 +172,19 @@ mod console {
             let _ = CloseHandle(input_read);
             let _ = CloseHandle(output_write);
             let reader = File::from_raw_handle(output_read.0);
-            let collector = std::thread::spawn(move || {
+            let output = Arc::new(Mutex::new(Vec::new()));
+            let (ended, end) = std::sync::mpsc::channel();
+            let sink = Arc::clone(&output);
+            std::thread::spawn(move || {
                 let mut reader = reader;
-                let mut bytes = Vec::new();
-                let _ = reader.read_to_end(&mut bytes);
-                bytes
+                let mut chunk = [0u8; 65536];
+                while let Ok(count) = reader.read(&mut chunk) {
+                    if count == 0 {
+                        break;
+                    }
+                    sink.lock().expect("console output").extend_from_slice(&chunk[..count]);
+                }
+                let _ = ended.send(());
             });
 
             let mut size = 0usize;
@@ -228,7 +239,8 @@ mod console {
             DeleteProcThreadAttributeList(list);
             ClosePseudoConsole(console);
             let _ = CloseHandle(input_write);
-            let bytes = collector.join().unwrap_or_default();
+            let _ = end.recv_timeout(LAST_OUTPUT);
+            let bytes = output.lock().expect("console output").clone();
             assert!(finished, "{} did not finish under the pseudo console", program.to_string_lossy());
             (code as i32, String::from_utf8_lossy(&bytes).into_owned())
         }
