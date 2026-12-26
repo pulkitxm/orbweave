@@ -146,6 +146,9 @@ fn api() -> &'static Api {
 
 api! {
     fn g_free(memory: Ptr);
+    fn g_set_prgname(name: *const c_char);
+    fn g_set_application_name(name: *const c_char);
+    fn gtk_window_set_default_icon_name(name: *const c_char);
     fn g_error_free(error: *mut GError);
     fn g_quark_to_string(quark: u32) -> *const c_char;
     fn g_error_new_literal(domain: u32, code: c_int, message: *const c_char) -> *mut GError;

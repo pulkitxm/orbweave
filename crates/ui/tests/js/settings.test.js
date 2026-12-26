@@ -48,6 +48,33 @@
   };
   const spec = (key) => FIELDS.find((field) => field.key === key);
 
+  const defaultRow = (page) => page.doc.body.all((n) => n.className === 'field' && n.textContent.includes('Default browser'))[0];
+
+  test('the default browser row follows the system and asks to change it', () => {
+    const answers = { 'default.browser.status': () => ({ default: false }), 'default.browser.set': () => ({ default: false, opened_settings: true }) };
+    root.settingsPage('general', 'unused', answers)({}, (page) => {
+      drainMicrotasks();
+      const row = defaultRow(page);
+      ok(!row.hidden && row.textContent.includes('open in another browser'), row.textContent);
+      page.press('Make default');
+      drainMicrotasks();
+      eq(page.sent('default.browser.set').length, 1);
+      ok(row.textContent.includes('settings page that opened'), row.textContent);
+      page.replies['default.browser.status'] = () => ({ default: true });
+      page.windowEvents.focus();
+      drainMicrotasks();
+      ok(row.textContent.includes('open in orbweave'), row.textContent);
+      ok(row.all((n) => n.tagName === 'button')[0].hidden);
+    });
+  });
+
+  test('the default browser row hides where the system cannot say', () => {
+    root.settingsPage('general', 'unused', { 'default.browser.status': () => ({ error: 'unsupported' }) })({}, (page) => {
+      drainMicrotasks();
+      ok(defaultRow(page).hidden);
+    });
+  });
+
   test('every setting has a named control with help text', () => {
     open(null, (page) => {
       for (const field of FIELDS) {

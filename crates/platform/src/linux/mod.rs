@@ -4,6 +4,7 @@ mod browse;
 mod capture;
 mod cookies;
 mod data;
+pub(crate) mod default_browser;
 mod desktop;
 mod dispatch;
 mod download;
@@ -14,6 +15,7 @@ mod ffi_filters;
 mod ffi_page;
 mod filters;
 mod fullscreen;
+mod identity;
 mod input;
 mod layout;
 mod memory_pressure;
@@ -68,10 +70,12 @@ pub fn run(handler: impl FnMut(&mut App, Event) + 'static) -> ! {
         eprintln!("orbweave-platform: {error}");
         std::process::exit(1);
     }
+    identity::before_display();
     if unsafe { gtk_init_check() } == FALSE {
         eprintln!("orbweave-platform: GTK could not open a display; set DISPLAY or WAYLAND_DISPLAY");
         std::process::exit(1);
     }
+    identity::after_display();
     let context = unsafe { webkit_web_context_get_default() };
     scheme::register(context);
     page_process::install(context);

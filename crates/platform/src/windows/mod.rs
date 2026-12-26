@@ -5,6 +5,7 @@ mod cdp;
 mod color_mode;
 mod cookies;
 mod data;
+pub(crate) mod default_browser;
 mod dispatch;
 mod document_response;
 mod download;
@@ -21,6 +22,7 @@ mod page_image;
 mod page_process;
 mod pick;
 mod record;
+mod registry;
 mod runtime;
 mod scheme;
 mod scripting;
@@ -28,6 +30,7 @@ mod settle;
 mod shields;
 mod strings;
 mod system;
+mod taskbar;
 mod test_network;
 mod upgrade;
 mod visited_ports;
@@ -81,6 +84,7 @@ fn pump() {
 
 pub fn run(handler: impl FnMut(&mut App, Event) + 'static) -> ! {
     let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    taskbar::identify_process();
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     if let Err(error) = window::register_classes().and_then(|()| dispatch::create_message_window()) {
         eprintln!("orbweave-platform: {error}");

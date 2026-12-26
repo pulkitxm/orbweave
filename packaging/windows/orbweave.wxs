@@ -15,6 +15,10 @@
       </Directory>
     </StandardDirectory>
     <StandardDirectory Id="ProgramMenuFolder" />
+    <CustomAction Id="RemoveBrowserEntries" FileRef="OrbweaveExe" ExeCommand="default browser remove" Execute="deferred" Impersonate="yes" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="RemoveBrowserEntries" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
     <Feature Id="Main" Title="Orbweave" Level="1">
       <Component Id="Program" Directory="INSTALLFOLDER" Guid="5E0C2B0B-7B8B-4C59-9E44-3B1E5D1B6A10">
         <File Id="OrbweaveExe" Source="$(var.ExeFile)" Name="orbweave.exe" KeyPath="no" Checksum="yes" />

@@ -231,6 +231,12 @@
     return { error, note };
   }
 
+  function defaultNote(status, answer) {
+    if (status && status.default) return { done: true, hint: 'Links from other apps open in orbweave.' };
+    if (answer && answer.opened_settings) return { done: false, hint: 'Choose Orbweave in the settings page that opened.' };
+    return { done: false, hint: 'Links from other apps open in another browser.' };
+  }
+
   function siteName(origin) {
     return String(origin || '').replace(/^https:\/\//, '');
   }
@@ -372,6 +378,7 @@
     syncState,
     syncNote,
     updateNotes,
+    defaultNote,
     siteName,
     lastUsed,
     savedLogins,

@@ -4,6 +4,7 @@ mod browse;
 mod capture;
 mod cookies;
 mod data;
+pub(crate) mod default_browser;
 mod dispatch;
 mod download;
 mod env;

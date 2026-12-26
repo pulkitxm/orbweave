@@ -6,6 +6,10 @@ mod content_rules;
 mod cookie_fields;
 #[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
 mod dangerous_sites;
+#[cfg(any(target_os = "linux", test))]
+#[path = "linux/default_apps.rs"]
+mod default_apps;
+pub mod default_browser;
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 mod devtools;
 #[cfg(any(target_os = "windows", test))]
@@ -42,9 +46,15 @@ mod pick;
 #[cfg(any(target_os = "windows", test))]
 #[path = "windows/record_plan.rs"]
 mod record_plan;
+#[cfg(any(target_os = "windows", test))]
+#[path = "windows/registration.rs"]
+mod registration;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod script;
 pub mod slices;
+#[cfg(any(target_os = "windows", test))]
+#[path = "windows/taskbar_progress.rs"]
+mod taskbar_progress;
 mod translation;
 mod types;
 #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]

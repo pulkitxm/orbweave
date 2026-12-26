@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 use crate::types::Event;
 
 use super::app::App;
+use super::taskbar;
 
 enum Work {
     Event(Event),
@@ -28,6 +29,7 @@ pub(crate) fn install(app: App, handler: Handler) {
 }
 
 pub(crate) fn emit(event: Event) {
+    taskbar::observe(&event);
     push(Work::Event(event));
 }
 

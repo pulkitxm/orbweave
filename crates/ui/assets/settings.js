@@ -332,6 +332,24 @@
     ]);
   }
 
+  function defaultRow() {
+    const error = message('error');
+    const label = h('div', { class: 'field-label', text: 'Default browser' });
+    const hint = h('div', { class: 'field-hint', 'aria-live': 'polite', text: 'Open links from other apps in orbweave.' });
+    const button = h('button', { class: 'btn', type: 'button', text: 'Make default', onclick: () => run('default.browser.set', {}, error).then(refresh, () => {}) });
+    const row = h('div', { class: 'field', hidden: true }, [h('div', { class: 'field-text' }, [label, hint, error]), h('div', { class: 'field-control' }, [button])]);
+    const refresh = (answer) =>
+      run('default.browser.status', {}).then((status) => {
+        const note = Model.defaultNote(status, answer);
+        setText(hint, note.hint);
+        button.hidden = note.done;
+        row.hidden = false;
+      }, () => (row.hidden = true));
+    root.addEventListener('focus', () => refresh());
+    refresh();
+    return row;
+  }
+
   function browserRow() {
     const error = message('error');
     const button = h('button', { class: 'btn', type: 'button', text: 'Choose browser', onclick: () => run('import.show', {}, error).catch(() => {}) });
@@ -1083,7 +1101,7 @@
   }
 
   function groups(s) {
-    const rows = new Map(s.id === 'general' ? [['Other browsers', [browserRow()]]] : []);
+    const rows = new Map(s.id === 'general' ? [['Other browsers', [defaultRow(), browserRow()]]] : []);
     for (const spec of s.fields.filter((field) => field.type !== 'panel')) rows.set(spec.group, (rows.get(spec.group) || []).concat(fieldRow(spec)));
     if (s.id === 'privacy') rows.get('History and site data').push(historyDanger());
     if (s.id === 'backups') rows.get('Destination and sync').push(codeRow(), syncRow());
