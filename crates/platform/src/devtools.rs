@@ -11,7 +11,6 @@ pub fn evaluate_params(js: &str, context: Option<i64>) -> Value {
         "expression": expression,
         "awaitPromise": true,
         "returnByValue": true,
-        "userGesture": true,
     });
     if let Some(context) = context {
         params["contextId"] = json!(context);
@@ -206,6 +205,7 @@ mod tests {
         assert!(expression.starts_with("(async () => {"));
         assert!(expression.contains("return 1;"));
         assert!(evaluate_params("return 1;", None).get("contextId").is_none());
+        assert!(params.get("userGesture").is_none(), "a script orbweave runs never counts as a click");
     }
 
     #[test]

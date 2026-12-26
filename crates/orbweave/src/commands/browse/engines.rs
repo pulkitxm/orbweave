@@ -485,7 +485,7 @@ pub fn host_guard(domain: &str) -> String {
 
 pub fn css_script(boost: &Boost) -> String {
     format!(
-        "(() => {{ {} {{ const id = {}; if (document.getElementById(id)) return; const style = document.createElement('style'); style.id = id; style.textContent = {}; (document.head || document.documentElement).appendChild(style); }} }})();",
+        "(() => {{ {} {{ const id = {}; const add = () => {{ const root = document.head || document.documentElement; if (!root) return false; if (!document.getElementById(id)) {{ const style = document.createElement('style'); style.id = id; style.textContent = {}; root.appendChild(style); }} return true; }}; if (!add()) new MutationObserver((_, watcher) => {{ if (add()) watcher.disconnect(); }}).observe(document, {{ childList: true }}); }} }})();",
         host_guard(&boost.domain),
         literal(&format!("orbweave-boost-{}", boost.id)),
         literal(&boost.css)
