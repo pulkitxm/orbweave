@@ -4250,19 +4250,26 @@
 
   const operations = (() => {
     const SUGGEST_PATIENCE = 1500;
+    const PAINT_PATIENCE = 1500;
     const POINTER = { visible: true, enabled: true, stable: true, point: true, hit: true };
     function mouseOptions(source) {
       const button = args.string(source, "button", "left");
       if (!(button in input.BUTTONS)) throw fail("invalid_args", "button must be left, middle or right");
       return { button: input.BUTTONS[button], mods: input.modifiers(args.list(source, "modifiers") || []) };
     }
+    async function painted() {
+      const shown = () => typeof host.performance.getEntriesByType !== "function" || performance.getEntriesByType("paint").some((entry) => entry.name === "first-contentful-paint");
+      while (host.performance && clock.now() < PAINT_PATIENCE && !shown()) await clock.frame();
+    }
     function nativeReply(found) {
       return Object.assign({ ref: refs.refFor(found.el), point: geometry.pointOf(found.target, found.point), rect: geometry.rectOf(found.target) }, geometry.viewportInfo(dom.docOf(found.el)));
     }
     async function pointer(source, count) {
       const options = mouseOptions(source);
+      const native = args.flag(source, "native", false);
+      if (native) await painted();
       const found = await actionability.wait(source, POINTER);
-      if (args.flag(source, "native", false)) return nativeReply(found);
+      if (native) return nativeReply(found);
       input.click(found.target, found.point.x, found.point.y, { button: options.button, count, mods: options.mods });
       return { ref: refs.refFor(found.el), point: geometry.pointOf(found.target, found.point) };
     }
@@ -4436,6 +4443,7 @@
       return states.checkedState(el, roles.roleOf(el)) === "checked";
     }
     async function setChecked(source, want) {
+      if (args.flag(source, "native", false)) await painted();
       const found = await actionability.wait(source, { visible: true, enabled: true, stable: true, point: true, hit: true, label: true });
       const el = found.el;
       const role = roles.roleOf(el);

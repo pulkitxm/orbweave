@@ -401,6 +401,35 @@ test("click dispatches the full pointer and mouse sequence at the center", async
   equal(native.rect, { x: 100, y: 200, width: 80, height: 40 });
 });
 
+test("a native click waits for the first paint, but not for ever", async () => {
+  load(`<html><body><button id="go" data-rect="100,200,80,40">Go</button></body></html>`);
+  document.pointTarget = document.getElementById("go");
+  const real = globalThis.performance;
+  let opened = real.now();
+  let looks = 0;
+  let paints = 3;
+  globalThis.performance = {
+    now: () => real.now() - opened,
+    getEntriesByType: () => {
+      looks += 1;
+      opened -= 100;
+      return looks > paints ? [{ name: "first-contentful-paint" }] : [];
+    },
+  };
+  try {
+    await run("click", { selector: "#go" });
+    equal(looks, 0);
+    await run("click", { selector: "#go", native: true });
+    equal(looks, 4);
+    paints = Infinity;
+    opened = real.now();
+    await run("click", { selector: "#go", native: true });
+    truthy(looks > 5 && looks < 20, looks + " looks");
+  } finally {
+    globalThis.performance = real;
+  }
+});
+
 test("actionability reports disabled, hidden and covered targets", async () => {
   load(`<html><body>
     <button id="off" disabled>Off</button>
