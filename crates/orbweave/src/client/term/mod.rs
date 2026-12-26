@@ -51,6 +51,9 @@ pub enum Input {
 
 pub fn detect(env: &dyn Fn(&str) -> Option<String>) -> Option<Mode> {
     let term = env("TERM").unwrap_or_default();
+    if env("TMUX").is_some() || env("STY").is_some() || term.starts_with("tmux") || term.starts_with("screen") {
+        return None;
+    }
     let program = env("TERM_PROGRAM").unwrap_or_default().to_ascii_lowercase();
     if term.contains("kitty")
         || env("KITTY_WINDOW_ID").is_some()
@@ -419,16 +422,16 @@ static ON_SCREEN: AtomicBool = AtomicBool::new(false);
 
 fn leave_screen() {
     if ON_SCREEN.swap(false, Ordering::SeqCst) {
-        let _ = write("\x1b_Ga=d,d=A,q=2\x1b\\\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l");
+        let _ = write("\x1b\\\x1b_Ga=d,d=A,q=2\x1b\\\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l");
     }
 }
 
 struct Screen;
 
 impl Screen {
-    fn enter() -> io::Result<Screen> {
+    fn enter(raw: &tty::Raw) -> io::Result<Screen> {
         ON_SCREEN.store(true, Ordering::SeqCst);
-        tty::on_abrupt_exit(leave_screen);
+        tty::on_abrupt_exit(raw, leave_screen);
         write("\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h\x1b[2J")?;
         Ok(Screen)
     }
@@ -469,7 +472,9 @@ pub fn run(options: &CliOptions, words: &[String]) -> ExitCode {
         eprintln!("orbweave: term needs an interactive terminal");
         return ExitCode::from(2);
     }
-    match browse(options, &url, forced) {
+    let browsed = browse(options, &url, forced);
+    tty::end_as_asked();
+    match browsed {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("orbweave: {message}");
@@ -501,7 +506,7 @@ fn browse(options: &CliOptions, url: &str, forced: Option<Mode>) -> Result<(), S
     let opened = session.run("tab.open", json!({ "url": url, "background": true }))?;
     session.tab = opened["tab"].as_str().ok_or("the browser did not open a tab")?.to_owned();
     let result = (|| {
-        let _raw = tty::Raw::enter().map_err(|error| error.to_string())?;
+        let raw = tty::Raw::enter().map_err(|error| error.to_string())?;
         let mut typed = Vec::new();
         if asks_terminal(forced.or(detected), size, tty::REPORTS_PIXELS) {
             let replies = probe::ask().map_err(|error| error.to_string())?;
@@ -509,7 +514,7 @@ fn browse(options: &CliOptions, url: &str, forced: Option<Mode>) -> Result<(), S
             session.cell = replies.cell_in(size);
             typed = replies.typed;
         }
-        let _screen = Screen::enter().map_err(|error| error.to_string())?;
+        let _screen = Screen::enter(&raw).map_err(|error| error.to_string())?;
         session.resize(measured(size, session.cell));
         event_loop(&mut session, &typed)
     })();
@@ -553,6 +558,9 @@ fn event_loop(session: &mut Session, typed: &[u8]) -> Result<(), String> {
             IDLE
         };
         let count = tty::read_input(wait, &mut buffer).map_err(|error| error.to_string())?;
+        if tty::asked_to_end() {
+            return Ok(());
+        }
         if count == 0 {
             continue;
         }
@@ -577,6 +585,8 @@ mod tests {
         assert_eq!(detect(&env(&[("TERM_PROGRAM", "WezTerm")])), Some(Mode::Kitty));
         assert_eq!(detect(&env(&[("TERM_PROGRAM", "iTerm.app")])), Some(Mode::Iterm));
         assert_eq!(detect(&env(&[("TERM", "xterm-256color")])), None);
+        assert_eq!(detect(&env(&[("KITTY_WINDOW_ID", "1"), ("TMUX", "/tmp/tmux-0/default,1,0")])), None);
+        assert_eq!(detect(&env(&[("TERM_PROGRAM", "iTerm.app"), ("TERM", "screen-256color")])), None);
     }
 
     #[test]

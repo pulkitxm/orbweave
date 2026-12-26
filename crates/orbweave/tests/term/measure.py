@@ -17,7 +17,7 @@ import threading
 import time
 
 SIZES = {"small": (80, 24, 8, 16), "large": (200, 60, 8, 16), "dense": (200, 60, 16, 32)}
-IMAGE = re.compile(rb"\x1b_G[^;\x1b]*a=[Tp]|\x1b\]1337;File=|\x1bP[0-9;]*q|\x1b\[\d*S|\x1b\[\d+;1H\x1b\[[0-9;]*m?[^\x1b]")
+IMAGE = re.compile(rb"\x1b\[H|\x1b_G[^;\x1b]*a=[Tp]|\x1b\]1337;File=|\x1bP[0-9;]*q|\x1b\[\d*S|\x1b\[K")
 STATUS = b"\x1b[7m"
 TICK = os.sysconf("SC_CLK_TCK")
 FRAME_GAP = 0.004
@@ -187,7 +187,7 @@ def measure(options, base, mode, size, env, browser):
     if "key" in tests or "idle" in tests:
         terminal = on("/keys")
         if "key" in tests:
-            for name, press in (("key ms", b"x"), ("click ms", b"\x1b[<0;40;12M\x1b[<0;40;12m")):
+            for name, press in (("key ms", b"\x1b[B" if mode == "text" else b"x"), ("click ms", b"\x1b[<0;40;12M\x1b[<0;40;12m"))[: 1 if mode == "text" else 2]:
                 spans = []
                 for turn in range(options.presses):
                     time.sleep(0.12 + 0.017 * (turn % 5))

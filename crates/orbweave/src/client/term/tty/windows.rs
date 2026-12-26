@@ -80,7 +80,13 @@ fn watch_abrupt_exits() {
     });
 }
 
-pub fn on_abrupt_exit(leave: fn()) {
+pub fn asked_to_end() -> bool {
+    false
+}
+
+pub fn end_as_asked() {}
+
+pub fn on_abrupt_exit(_raw: &Raw, leave: fn()) {
     if let Some(saved) = lock(&SAVED).as_mut() {
         saved.leave = Some(leave);
     }
