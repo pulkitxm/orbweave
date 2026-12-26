@@ -1,5 +1,7 @@
+mod annotations;
 mod budget;
 mod cmap;
+mod columns;
 mod content;
 mod document;
 mod encoding;
@@ -9,6 +11,8 @@ mod glyph_names;
 mod glyphs;
 mod inflate;
 mod layout;
+mod line;
+mod lock;
 mod lzw;
 mod metrics;
 mod object;
@@ -31,10 +35,12 @@ use document::Document;
 use layout::OUTPUT_LIMIT;
 use pages::Pages;
 
+use crate::slices::env::PdfRefusal;
+
 const MAX_FILE: u64 = 256 << 20;
 const TIME: Duration = Duration::from_secs(5);
 
-pub(crate) fn text(path: &Path) -> Option<String> {
+fn contents(path: &Path) -> Option<Vec<u8>> {
     let file = File::open(path).ok()?;
     let meta = file.metadata().ok()?;
     if !meta.is_file() || meta.len() > MAX_FILE {
@@ -42,12 +48,21 @@ pub(crate) fn text(path: &Path) -> Option<String> {
     }
     let mut data = Vec::with_capacity(meta.len() as usize);
     file.take(MAX_FILE).read_to_end(&mut data).ok()?;
-    read(&data, TIME)
+    Some(data)
+}
+
+pub(crate) fn text(path: &Path) -> Option<String> {
+    read(&contents(path)?, TIME)
+}
+
+pub(crate) fn refusal(path: &Path) -> PdfRefusal {
+    let data = contents(path).unwrap_or_default();
+    Document::open(&data, &Budget::new(TIME)).err().unwrap_or(PdfRefusal::NoText)
 }
 
 fn read(data: &[u8], time: Duration) -> Option<String> {
     let budget = Budget::new(time);
-    let document = Document::open(data, &budget)?;
+    let document = Document::open(data, &budget).ok()?;
     let mut fonts = Fonts::default();
     let mut found = join(&document, Pages::of_tree(&document), &mut fonts);
     if found.is_none() && document.repair() {

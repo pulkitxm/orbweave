@@ -1,8 +1,9 @@
 use std::time::{Duration, Instant};
 
-use super::testing::{Builder, DYNAMIC, FONT, dynamic_plain, lzw_encode, random, replace, sample, stream, zlib_fixed, zlib_stored};
+use super::testing::{Builder, DYNAMIC, FONT, LOCKS, dynamic_plain, lzw_encode, random, replace, sample, stream, zlib_fixed, zlib_stored};
 
-const VARIATIONS: usize = 4000;
+const VARIATIONS: usize = 8000;
+const NOTED: &str = "Name: Ada\nAgree ✔\nTyped\nBeta";
 const RUN_LIMIT: Duration = Duration::from_millis(500);
 const RUN_ALLOWED: Duration = Duration::from_secs(5);
 
@@ -58,6 +59,35 @@ fn with_forms() -> (Builder, u32) {
     (builder, root)
 }
 
+fn with_notes() -> (Builder, u32) {
+    let mut builder = Builder::default();
+    let root = builder.pages(FONT, &["BT /F1 12 Tf 50 700 Td (Name:) Tj 0 -40 Td (Agree) Tj ET".into()]);
+    let notes = [
+        "<< /Subtype /Widget /Rect [100 695 200 715] /AP << /N 7 0 R >> /Parent 6 0 R >>",
+        "<< /Subtype /Widget /FT /Btn /AS /Yes /Rect [100 655 115 670] /AP << /N << /Yes 8 0 R >> >> >>",
+        "<< /Subtype /FreeText /Rect [50 600 200 620] /Contents (Typed) >>",
+    ];
+    builder.set(1, "<< /Type /Catalog /Pages 2 0 R /AcroForm << /DR << /Font << /F1 3 0 R >> >> >> >>".into());
+    let list = notes.join(" ");
+    builder.set(4, format!("<< /Type /Page /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R /Annots [{list} 9 0 R] >>").into());
+    builder.object("<< /FT /Tx /V (Ada) /Kids [] >>".into());
+    builder.object(stream("/Subtype /Form /BBox [0 0 100 20] /Matrix [1 0 0 1 0 0]", b"BT /F1 12 Tf 2 5 Td (Ada) Tj ET"));
+    builder.object(stream("/Subtype /Form /BBox [0 0 15 15]", b"0 0 m 9 9 l S"));
+    builder.object("<< /Subtype /Widget /FT /Ch /V (b) /Opt [[(b) (Beta)]] /Rect [50 560 200 580] /MK << /R 0 >> >>".into());
+    (builder, root)
+}
+
+fn locked_files() -> Vec<(Vec<u8>, &'static str)> {
+    let mut files = Vec::new();
+    for (index, lock) in LOCKS.into_iter().enumerate() {
+        let (mut builder, root) = with_notes();
+        let trailer = builder.lock(lock);
+        let data = if index % 2 == 0 { builder.classic(root, &trailer) } else { builder.modern(root, &trailer) };
+        files.push((data, NOTED));
+    }
+    files
+}
+
 fn valid_files() -> Vec<(Vec<u8>, &'static str)> {
     let (plain, root) = sample(&["First page", "Second page"]);
     let mut update = Builder::default();
@@ -66,7 +96,9 @@ fn valid_files() -> Vec<(Vec<u8>, &'static str)> {
     let (cjk, cjk_root) = composite();
     let (forms, forms_root) = with_forms();
     let show = b"BT /F1 12 Tf (Packed words) Tj ET";
-    vec![
+    let (notes, notes_root) = with_notes();
+    let mut files = locked_files();
+    files.extend([
         (update.append(&classic, root, ""), "Changed page\n\nSecond page"),
         (classic, "First page\n\nSecond page"),
         (plain.modern(root, ""), "First page\n\nSecond page"),
@@ -77,7 +109,10 @@ fn valid_files() -> Vec<(Vec<u8>, &'static str)> {
         (forms.hybrid(forms_root), "Page words\nreal"),
         (with_content("/Filter [/ASCII85Decode /LZWDecode]", &ascii85(&lzw_encode(show, true))), "Packed words"),
         (with_content("/Filter [/AHx /Fl]", &hex(&zlib_stored(show))), "Packed words"),
-    ]
+        (notes.classic(notes_root, ""), NOTED),
+        (notes.modern(notes_root, ""), NOTED),
+    ]);
+    files
 }
 
 #[test]
@@ -180,6 +215,18 @@ fn files_built_to_exhaust_the_reader_are_refused() {
     assert!(bomb.len() < 1 << 20);
     assert_eq!(within_limits(&with_content("/Filter /FlateDecode", &bomb)), None);
 
+    let (mut noted, root) = with_notes();
+    let shown = "/Subtype /Form /BBox [0 0 9 9] /Resources << /Font << /F1 3 0 R >> >>";
+    noted.set(7, stream(shown, "BT /F1 12 Tf (Ada) Tj ET ".repeat(200).as_bytes()));
+    noted.set(4, format!("<< /Type /Page /Contents 5 0 R /Annots [{}] >>", "10 0 R 9 0 R ".repeat(100_000)).into());
+    noted.object("<< /Subtype /Widget /Rect [100 695 200 715] /AP << /N 7 0 R >> >>".into());
+    let _ = within_limits(&noted.classic(root, ""));
+
+    let steps: String = (0..60_000).map(|step| format!("{} -0.1 Td (a) Tj 30 0 Td (b) Tj ", if step % 2 == 0 { 90 } else { 60 })).collect();
+    let _ = within_limits(&with_content("", format!("BT /F1 1 Tf {steps} ET").as_bytes()));
+    let back: String = (0..60_000).map(|step| format!("1 0 0 1 {} {} Tm (ab) Tj 30 0 Td (cd) Tj ", step * 100, -step)).collect();
+    let _ = within_limits(&with_content("", format!("BT /F1 1 Tf {back} ET").as_bytes()));
+
     let (mut wide, root) = sample(&["x"]);
     wide.set(2, format!("<< /Kids [{}] >>", "2 0 R 4 0 R ".repeat(200_000)).into());
     let _ = within_limits(&wide.classic(root, ""));
@@ -191,7 +238,7 @@ fn files_built_to_exhaust_the_reader_are_refused() {
 
 #[test]
 fn text_over_the_output_limit_is_cut_and_not_refused() {
-    let line = format!("BT /F1 1 Tf ({}) Tj ET ", "words ".repeat(5000));
+    let line = format!("1 0 0 1 0 -5 cm BT /F1 1 Tf ({}) Tj ET ", "words ".repeat(5000));
     let mut builder = Builder::default();
     let root = builder.pages(FONT, &[line.repeat(20)]);
     builder.set(2, format!("<< /Kids [{}] >>", "4 0 R ".repeat(40)).into());
@@ -200,7 +247,11 @@ fn text_over_the_output_limit_is_cut_and_not_refused() {
 }
 
 fn damage(data: &mut Vec<u8>, next: &mut impl FnMut() -> u64) {
-    const WORDS: [&[u8]; 16] = [
+    const WORDS: [&[u8]; 20] = [
+        b"/AP",
+        b"/Parent 6 0 R",
+        b"/Rect",
+        b"/Encrypt",
         b"endobj",
         b" 0 R",
         b"<<",

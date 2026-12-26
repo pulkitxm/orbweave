@@ -1,10 +1,12 @@
-use super::CryptoError;
 use super::framed::{Cipher, SALT_LEN, TAG_LEN};
+use super::{CryptoError, RawCipher};
 use std::ffi::c_void;
 
 const STATUS_AUTH_TAG_MISMATCH: i32 = 0xC000_A002_u32 as i32;
 const ALG_HANDLE_HMAC_FLAG: u32 = 0x8;
 const AUTH_MODE_INFO_VERSION: u32 = 1;
+const RC4_ALG_HANDLE: usize = 0x71;
+const AES_CBC_ALG_HANDLE: usize = 0x1a1;
 
 #[repr(C)]
 struct AuthenticatedCipherModeInfo {
@@ -102,6 +104,33 @@ impl Drop for Provider {
 
 fn len32(len: usize) -> Result<u32, CryptoError> {
     u32::try_from(len).map_err(|_| CryptoError::Unsupported("buffer over 4 GiB".into()))
+}
+
+struct Key(*mut c_void);
+
+impl Drop for Key {
+    fn drop(&mut self) {
+        unsafe { BCryptDestroyKey(self.0) };
+    }
+}
+
+pub fn raw_cipher(cipher: RawCipher, key: &[u8], iv: &[u8], data: &mut [u8]) -> Result<(), CryptoError> {
+    let algorithm = if cipher == RawCipher::Rc4 { RC4_ALG_HANDLE } else { AES_CBC_ALG_HANDLE };
+    let run = if cipher == RawCipher::AesCbcEncrypt { BCryptEncrypt } else { BCryptDecrypt };
+    let (len, key_len) = (len32(data.len())?, len32(key.len())?);
+    let mut handle = std::ptr::null_mut();
+    check(
+        unsafe { BCryptGenerateSymmetricKey(algorithm as *mut c_void, &mut handle, std::ptr::null_mut(), 0, key.as_ptr(), key_len, 0) },
+        "BCryptGenerateSymmetricKey",
+    )?;
+    let handle = Key(handle);
+    let mut iv = iv.to_vec();
+    let iv_pointer = if iv.is_empty() { std::ptr::null_mut() } else { iv.as_mut_ptr() };
+    let output = data.as_mut_ptr();
+    let mut written = 0u32;
+    let status = unsafe { run(handle.0, output, len, std::ptr::null(), iv_pointer, iv.len() as u32, output, len, &mut written, 0) };
+    check(status, "the CNG cipher")?;
+    if written == len { Ok(()) } else { Err(CryptoError::Os("the CNG cipher wrote a short buffer".into())) }
 }
 
 pub struct AesGcm {

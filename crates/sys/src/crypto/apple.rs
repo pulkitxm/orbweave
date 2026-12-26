@@ -1,4 +1,4 @@
-use super::CryptoError;
+use super::{CryptoError, RawCipher};
 use std::ffi::c_void;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::sync::Mutex;
@@ -32,6 +32,43 @@ unsafe extern "C" {
     fn AEAContextSetFieldBlob(context: Context, field: u32, representation: u32, buf: *const u8, len: usize) -> i32;
     fn AEAEncryptionOutputStreamOpen(stream: Stream, context: Context, flags: u64, threads: i32) -> Stream;
     fn AEADecryptionInputStreamOpen(stream: Stream, context: Context, flags: u64, threads: i32) -> Stream;
+}
+
+const CC_ENCRYPT: u32 = 0;
+const CC_DECRYPT: u32 = 1;
+const CC_ALGORITHM_AES: u32 = 0;
+const CC_ALGORITHM_RC4: u32 = 4;
+
+unsafe extern "C" {
+    fn CCCrypt(
+        operation: u32,
+        algorithm: u32,
+        options: u32,
+        key: *const u8,
+        key_len: usize,
+        iv: *const u8,
+        input: *const u8,
+        input_len: usize,
+        output: *mut u8,
+        output_len: usize,
+        written: *mut usize,
+    ) -> i32;
+}
+
+pub fn raw_cipher(cipher: RawCipher, key: &[u8], iv: &[u8], data: &mut [u8]) -> Result<(), CryptoError> {
+    let operation = if cipher == RawCipher::AesCbcEncrypt { CC_ENCRYPT } else { CC_DECRYPT };
+    let algorithm = if cipher == RawCipher::Rc4 { CC_ALGORITHM_RC4 } else { CC_ALGORITHM_AES };
+    let iv = if iv.is_empty() { std::ptr::null() } else { iv.as_ptr() };
+    let mut out = vec![0u8; data.len()];
+    let mut written = 0usize;
+    let status = unsafe {
+        CCCrypt(operation, algorithm, 0, key.as_ptr(), key.len(), iv, data.as_ptr(), data.len(), out.as_mut_ptr(), out.len(), &mut written)
+    };
+    if status != 0 || written != data.len() {
+        return Err(CryptoError::Os(format!("CCCrypt failed with {status}")));
+    }
+    data.copy_from_slice(&out);
+    Ok(())
 }
 
 struct Sink<W> {

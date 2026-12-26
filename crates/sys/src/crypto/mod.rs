@@ -92,6 +92,47 @@ impl From<CryptoError> for io::Error {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RawCipher {
+    AesCbcEncrypt,
+    AesCbcDecrypt,
+    Rc4,
+}
+
+fn raw_cipher(cipher: RawCipher, key: &[u8], iv: &[u8], data: &mut [u8]) -> Result<(), CryptoError> {
+    if data.is_empty() {
+        return Ok(());
+    }
+    #[cfg(target_vendor = "apple")]
+    return apple::raw_cipher(cipher, key, iv, data);
+    #[cfg(target_os = "windows")]
+    return cng::raw_cipher(cipher, key, iv, data);
+    #[cfg(all(unix, not(target_vendor = "apple")))]
+    return gcrypt::raw_cipher(cipher, key, iv, data);
+}
+
+fn aes_cbc(cipher: RawCipher, key: &[u8], iv: &[u8; 16], data: &mut [u8]) -> Result<(), CryptoError> {
+    if !matches!(key.len(), 16 | 32) || !data.len().is_multiple_of(16) {
+        return Err(CryptoError::Unsupported("AES needs a key of 16 or 32 bytes and whole blocks".into()));
+    }
+    raw_cipher(cipher, key, iv, data)
+}
+
+pub fn aes_cbc_encrypt(key: &[u8], iv: &[u8; 16], data: &mut [u8]) -> Result<(), CryptoError> {
+    aes_cbc(RawCipher::AesCbcEncrypt, key, iv, data)
+}
+
+pub fn aes_cbc_decrypt(key: &[u8], iv: &[u8; 16], data: &mut [u8]) -> Result<(), CryptoError> {
+    aes_cbc(RawCipher::AesCbcDecrypt, key, iv, data)
+}
+
+pub fn rc4(key: &[u8], data: &mut [u8]) -> Result<(), CryptoError> {
+    if !(5..=32).contains(&key.len()) {
+        return Err(CryptoError::Unsupported("RC4 needs a key of 5 to 32 bytes".into()));
+    }
+    raw_cipher(RawCipher::Rc4, key, &[], data)
+}
+
 #[cfg(target_vendor = "apple")]
 type NativeSealer<W> = apple::Sealer<W>;
 #[cfg(target_vendor = "apple")]
@@ -194,6 +235,48 @@ pub fn open(sealed: &[u8], password: &str) -> Result<Vec<u8>, CryptoError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn bytes(hex: &str) -> Vec<u8> {
+        hex.as_bytes().chunks(2).map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap()).collect()
+    }
+
+    #[test]
+    fn aes_cbc_matches_sp_800_38a() {
+        let iv: [u8; 16] = std::array::from_fn(|index| index as u8);
+        let plain = bytes("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51");
+        for (key, sealed) in [
+            ("2b7e151628aed2a6abf7158809cf4f3c", "7649abac8119b246cee98e9b12e9197d5086cb9b507219ee95db113a917678b2"),
+            (
+                "603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4",
+                "f58c4c04d6e5f1ba779eabfb5f7bfbd69cfc4e967edb808d679f777bc6702c7d",
+            ),
+        ] {
+            let mut data = plain.clone();
+            aes_cbc_encrypt(&bytes(key), &iv, &mut data).unwrap();
+            assert_eq!(data, bytes(sealed));
+            aes_cbc_decrypt(&bytes(key), &iv, &mut data).unwrap();
+            assert_eq!(data, plain);
+        }
+    }
+
+    #[test]
+    fn rc4_matches_rfc_6229() {
+        for (key, stream) in
+            [("0102030405", "b2396305f03dc027ccc3524a0a1118a8"), ("0102030405060708090a0b0c0d0e0f10", "9ac7cc9a609d1ef7b2932899cde41b97")]
+        {
+            let mut data = vec![0u8; 16];
+            rc4(&bytes(key), &mut data).unwrap();
+            assert_eq!(data, bytes(stream));
+        }
+    }
+
+    #[test]
+    fn raw_ciphers_refuse_wrong_sizes() {
+        assert!(aes_cbc_decrypt(&[0; 24], &[0; 16], &mut [0; 16]).is_err());
+        assert!(aes_cbc_decrypt(&[0; 16], &[0; 16], &mut [0; 15]).is_err());
+        assert!(aes_cbc_encrypt(&[0; 16], &[0; 16], &mut []).is_ok());
+        assert!(rc4(&[0; 4], &mut [0; 1]).is_err());
+    }
 
     #[test]
     fn magic_detection() {
