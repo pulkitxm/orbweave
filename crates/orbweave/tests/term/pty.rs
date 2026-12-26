@@ -23,7 +23,7 @@ const SIGHUP: i32 = 1;
 const SIGKILL: i32 = 9;
 const SIGABRT: i32 = 6;
 const SIGTERM: i32 = 15;
-const LEAVE: &str = "\x1b[?7h\x1b[?2004l\x1b[?1004l\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l";
+const LEAVE: &str = "\x1b[?2026l\x1b[r\x1b[?7h\x1b[?2004l\x1b[?1004l\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l";
 const NO_IMAGES: &[u8] = b"\x1b[?62;22c";
 const SIXEL: &[u8] = b"\x1b[?62;4;22c";
 const MARKERS: [&str; 6] = ["TMUX", "STY", "KITTY_WINDOW_ID", "TERM_PROGRAM", "LC_TERMINAL", "WT_SESSION"];
@@ -404,4 +404,27 @@ fn a_kill_in_the_middle_of_an_image_still_restores_the_terminal() {
     terminal.read(true);
     terminal.wait_for(&format!("\x1b\\\x1b_Ga=d,d=A,q=2\x1b\\{LEAVE}"));
     terminal.assert_restored();
+}
+
+#[test]
+fn a_scroll_moves_the_screen_except_inside_a_multiplexer() {
+    let lines = |offset: usize| image(COLS, ROWS, move |_, y| [((y + offset) * 37 % 251) as u8, ((y + offset) / 251) as u8, 90]);
+    for (mode, env, moved) in [
+        ("kitty", None, Some("\x1b_Ga=p,i=1,p=1,z=1,q=2,C=1,x=0,y=80,")),
+        ("sixel", None, Some("\x1b[1;20r\x1b[4S\x1b[r")),
+        ("sixel", Some(("TMUX", "/tmp/tmux-0/default,1,0")), None),
+    ] {
+        let data = TempDir::new("pty-scroll");
+        let browser = StandIn::start(data.path());
+        browser.show(|page| page.image = lines(0));
+        let mut terminal = Terminal::start(data.path(), &["--mode", mode], env.as_slice(), Some(SIXEL));
+        terminal.wait_for("Term fixture");
+        let start = terminal.shown();
+        browser.show(|page| page.image = lines(4 * usize::from(CELL.1)));
+        terminal.press("\x1b[<65;5;5M");
+        assert_eq!(browser.find("mouse.wheel", |_| true)["dy"], 80.0);
+        terminal.wait_after(start, moved.unwrap_or("\x1b[H\x1bP0;1;0q"));
+        terminal.quit();
+        assert_eq!(terminal.text().contains("\x1b[1;20r"), mode == "sixel" && moved.is_some());
+    }
 }

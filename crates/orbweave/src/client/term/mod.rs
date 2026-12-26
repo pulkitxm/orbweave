@@ -17,15 +17,17 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use canvas::Surface;
-use keys::{Decoder, Input, WHEEL_STEP};
+use keys::{Decoder, Input};
 use view::{Painter, View};
 
 use super::{Connection, RUN, ensure_running, hello, outcome_from_value};
 use crate::role::CliOptions;
 
+const TEXT_WHEEL_LINES: isize = 3;
 const LOOK_UP: Duration = Duration::from_millis(250);
 const LAST_ANSWER: Duration = Duration::from_millis(300);
 const MIN_VIEWPORT: f64 = 200.0;
+const WHEEL_STEP: f64 = 80.0;
 const GUESSED_CELL: (u16, u16) = (8, 16);
 const HELP: &str = "Usage: orbweave term [url] [--mode kitty|iterm|sixel|text]\n\nBrowse in this terminal with a hidden tab. Ctrl+L opens an address, Ctrl+R reloads, Alt+Left and Alt+Right go back and forward, Ctrl+Q quits.\n";
 
@@ -37,9 +39,19 @@ pub enum Mode {
     Text,
 }
 
+pub fn multiplexed(env: &dyn Fn(&str) -> Option<String>) -> bool {
+    let term = env("TERM").unwrap_or_default();
+    env("TMUX").is_some() || env("STY").is_some() || term.starts_with("tmux") || term.starts_with("screen")
+}
+
+pub fn wheel_step(viewport: (f64, f64), rows: u16) -> f64 {
+    let row = viewport.1 / f64::from(rows.max(1));
+    (WHEEL_STEP / row).round().max(1.0) * row
+}
+
 pub fn detect(env: &dyn Fn(&str) -> Option<String>) -> Option<Mode> {
     let term = env("TERM").unwrap_or_default();
-    if env("TMUX").is_some() || env("STY").is_some() || term.starts_with("tmux") || term.starts_with("screen") {
+    if multiplexed(env) {
         return None;
     }
     let program = env("TERM_PROGRAM").unwrap_or_default().to_ascii_lowercase();
@@ -165,8 +177,8 @@ impl Session<'_> {
                 self.show_address(Some(String::new()));
                 return Ok(true);
             }
-            Input::Wheel { dy, .. } if self.mode == Mode::Text => {
-                self.scroll_text((dy / WHEEL_STEP * 3.0) as isize);
+            Input::Wheel { turns, .. } if self.mode == Mode::Text => {
+                self.scroll_text(turns as isize * TEXT_WHEEL_LINES);
                 return Ok(true);
             }
             Input::Key(key @ ("PageDown" | "PageUp" | "ArrowDown" | "ArrowUp")) if self.mode == Mode::Text => {
@@ -179,7 +191,8 @@ impl Session<'_> {
                 ("mouse.click", json!({ "x": x, "y": y, "button": button }))
             }
             Input::Click { .. } => return Ok(true),
-            Input::Wheel { col, row, dy } => {
+            Input::Wheel { col, row, turns } => {
+                let dy = f64::from(turns) * wheel_step(viewport, rows);
                 let (x, y) = point(col, row.min(rows), self.size.cols, rows, viewport);
                 ("mouse.wheel", json!({ "x": x, "y": y, "dy": dy }))
             }
@@ -276,7 +289,7 @@ fn merged(inputs: Vec<Input>) -> Vec<Input> {
     let mut merged: Vec<Input> = Vec::with_capacity(inputs.len());
     for input in inputs {
         match (merged.last_mut(), input) {
-            (Some(Input::Wheel { dy: total, .. }), Input::Wheel { dy, .. }) => *total += dy,
+            (Some(Input::Wheel { turns: total, .. }), Input::Wheel { turns, .. }) => *total += turns,
             (_, input) => merged.push(input),
         }
     }
@@ -293,7 +306,8 @@ static ON_SCREEN: AtomicBool = AtomicBool::new(false);
 
 fn leave_screen() {
     if ON_SCREEN.swap(false, Ordering::SeqCst) {
-        let _ = write("\x1b\\\x1b_Ga=d,d=A,q=2\x1b\\\x1b[?7h\x1b[?2004l\x1b[?1004l\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l");
+        let _ =
+            write("\x1b\\\x1b_Ga=d,d=A,q=2\x1b\\\x1b[?2026l\x1b[r\x1b[?7h\x1b[?2004l\x1b[?1004l\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l");
     }
 }
 
@@ -359,16 +373,24 @@ fn browse(options: &CliOptions, url: &str, forced: Option<Mode>) -> Result<(), S
     let connect = || Connection::open(&endpoint, &hello("cli", &options.client)).map_err(|error| error.to_string());
     let mut remote = Remote { connection: connect()?, tab: String::new() };
     let size = measured(tty::size().ok_or("cannot read the terminal size")?, None);
-    let detected = detect(&|key| std::env::var(key).ok());
+    let env = |key: &str| std::env::var(key).ok();
+    let (detected, regions) = (detect(&env), !multiplexed(&env));
     let opened = remote.run("tab.open", json!({ "url": url, "background": true }))?;
     remote.tab = opened["tab"].as_str().ok_or("the browser did not open a tab")?.to_owned();
     let painting = Remote { connection: connect()?, tab: remote.tab.clone() };
-    let result = show(&mut remote, painting, size, forced, detected);
+    let result = show(&mut remote, painting, size, forced, detected, regions);
     let _ = remote.run("tab.close", json!({}));
     result
 }
 
-fn show(remote: &mut Remote, painting: Remote, size: tty::Size, forced: Option<Mode>, detected: Option<Mode>) -> Result<(), String> {
+fn show(
+    remote: &mut Remote,
+    painting: Remote,
+    size: tty::Size,
+    forced: Option<Mode>,
+    detected: Option<Mode>,
+    regions: bool,
+) -> Result<(), String> {
     let raw = tty::Raw::enter().map_err(|error| error.to_string())?;
     let replies = if asks_terminal(forced.or(detected), size, tty::REPORTS_PIXELS) {
         probe::ask().map_err(|error| error.to_string())?
@@ -380,7 +402,7 @@ fn show(remote: &mut Remote, painting: Remote, size: tty::Size, forced: Option<M
     let size = measured(size, cell);
     let _screen = Screen::enter(&raw).map_err(|error| error.to_string())?;
     let view = View::new(size);
-    let painter = Painter::new(&view, painting, mode);
+    let painter = Painter::new(&view, painting, mode, regions);
     std::thread::scope(|scope| {
         let painting = scope.spawn(|| painter.run());
         let mut session = Session { remote, view: &view, mode, cell, size, address: None };
@@ -455,8 +477,10 @@ mod tests {
 
     #[test]
     fn a_burst_of_wheel_turns_is_one_scroll() {
-        let turn = |dy| Input::Wheel { col: 3, row: 4, dy };
-        assert_eq!(merged(vec![turn(80.0), turn(80.0), turn(-80.0), Input::Ready, turn(80.0)]), vec![turn(80.0), Input::Ready, turn(80.0)]);
+        let turn = |turns| Input::Wheel { col: 3, row: 4, turns };
+        assert_eq!(merged(vec![turn(1), turn(1), turn(-1), Input::Ready, turn(1)]), vec![turn(1), Input::Ready, turn(1)]);
+        assert_eq!((wheel_step((1600.0, 944.0), 59), wheel_step((800.0, 580.0), 29)), (80.0, 80.0));
+        assert_eq!((wheel_step((800.0, 510.0), 30), wheel_step((800.0, 3000.0), 30)), (85.0, 100.0));
     }
 
     #[test]

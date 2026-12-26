@@ -101,6 +101,7 @@ pub struct Painter<'a> {
     view: &'a View,
     remote: Remote,
     mode: Mode,
+    regions: bool,
     size: tty::Size,
     viewport: (f64, f64),
     canvas: Canvas,
@@ -115,14 +116,15 @@ pub struct Painter<'a> {
 }
 
 impl<'a> Painter<'a> {
-    pub fn new(view: &'a View, remote: Remote, mode: Mode) -> Painter<'a> {
+    pub fn new(view: &'a View, remote: Remote, mode: Mode, regions: bool) -> Painter<'a> {
         Painter {
             view,
             remote,
             mode,
+            regions,
             size: tty::Size::default(),
             viewport: (0.0, 0.0),
-            canvas: Canvas::new(mode),
+            canvas: Canvas::new(mode, regions),
             page: String::new(),
             lines: Vec::new(),
             shown_text: None,
@@ -183,7 +185,7 @@ impl<'a> Painter<'a> {
         if self.mode != Mode::Text {
             let _ = self.remote.run("viewport.set", json!({ "width": self.viewport.0 as u64, "height": self.viewport.1 as u64 }));
         }
-        self.canvas = Canvas::new(self.mode);
+        self.canvas = Canvas::new(self.mode, self.regions);
         self.lines = wrap(&self.page, usize::from(size.cols));
         self.shown_text = None;
         self.shown_line.clear();

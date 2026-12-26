@@ -1,6 +1,5 @@
 use std::time::Duration;
 
-pub const WHEEL_STEP: f64 = 80.0;
 const ESCAPE_WAIT: Duration = Duration::from_millis(50);
 const PASTE_WAIT: Duration = Duration::from_secs(2);
 const LONGEST_SEQUENCE: usize = 64;
@@ -11,7 +10,7 @@ const STRING_END: &[u8] = b"\x1b\\";
 #[derive(Clone, Debug, PartialEq)]
 pub enum Input {
     Click { col: u16, row: u16, button: &'static str },
-    Wheel { col: u16, row: u16, dy: f64 },
+    Wheel { col: u16, row: u16, turns: i32 },
     Key(&'static str),
     Text(String),
     Paste(String),
@@ -46,8 +45,8 @@ fn sgr_mouse(body: &str, pressed: bool) -> Option<Input> {
     }
     let base = code & !(4 | 8 | 16);
     match base {
-        64 => Some(Input::Wheel { col, row, dy: -WHEEL_STEP }),
-        65 => Some(Input::Wheel { col, row, dy: WHEEL_STEP }),
+        64 => Some(Input::Wheel { col, row, turns: -1 }),
+        65 => Some(Input::Wheel { col, row, turns: 1 }),
         0..=2 if pressed => Some(Input::Click { col, row, button: ["left", "middle", "right"][usize::from(base)] }),
         _ => None,
     }
@@ -201,7 +200,7 @@ mod tests {
     fn mouse_keys_and_text_are_parsed() {
         assert_eq!(read(b"\x1b[<0;10;5M\x1b[<0;10;5m"), vec![Input::Click { col: 10, row: 5, button: "left" }]);
         assert_eq!(read(b"\x1b[<2;1;1M"), vec![Input::Click { col: 1, row: 1, button: "right" }]);
-        assert_eq!(read(b"\x1b[<65;3;4M"), vec![Input::Wheel { col: 3, row: 4, dy: WHEEL_STEP }]);
+        assert_eq!(read(b"\x1b[<65;3;4M"), vec![Input::Wheel { col: 3, row: 4, turns: 1 }]);
         assert_eq!(read(b"\x1b[<35;3;4M"), Vec::<Input>::new());
         assert_eq!(read(b"hi\r"), vec![Input::Text("hi".into()), Input::Key("Enter")]);
         assert_eq!(read("é".as_bytes()), vec![Input::Text("é".into())]);

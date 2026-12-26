@@ -190,6 +190,41 @@ impl Frame {
         Some(png)
     }
 
+    pub fn scroll_to(&self, next: &Frame, rows: u16) -> Option<i32> {
+        let rows = usize::from(rows.max(1));
+        if (self.width, self.height) != (next.width, next.height) || !self.height.is_multiple_of(rows) {
+            return None;
+        }
+        let step = self.height / rows;
+        let lines = |frame: &Frame| frame.rgb.chunks_exact(frame.width * 3).map(fingerprint).collect::<Vec<u64>>();
+        let (old, new) = (lines(self), lines(next));
+        let matching = |shift: i32| {
+            let distance = shift.unsigned_abs() as usize * step;
+            let (from, to) = if shift > 0 { (&old[distance..], &new[..]) } else { (&old[..], &new[distance..]) };
+            from.iter().zip(to).filter(|(a, b)| a == b).count()
+        };
+        let still = matching(0);
+        let farthest = rows as i32 - 1;
+        (-farthest..=farthest)
+            .filter(|&shift| shift != 0)
+            .map(|shift| (matching(shift), shift))
+            .max()
+            .filter(|&(lines, _)| lines > still && lines * 3 > self.height)
+            .map(|(_, shift)| shift)
+    }
+
+    pub fn scrolled(&self, shift: i32, rows: u16, next: &Frame) -> Frame {
+        let distance = shift.unsigned_abs() as usize * (self.height / usize::from(rows.max(1))) * self.width * 3;
+        let kept = self.rgb.len() - distance;
+        let mut rgb: Vec<u8> = next.rgb.iter().map(|value| !value).collect();
+        if shift > 0 {
+            rgb[..kept].copy_from_slice(&self.rgb[distance..]);
+        } else {
+            rgb[distance..].copy_from_slice(&self.rgb[..kept]);
+        }
+        Frame { rgb, color_chunks: self.color_chunks.clone(), ..*self }
+    }
+
     pub fn change(&self, next: &Frame, cols: u16, rows: u16) -> Change {
         if (self.width, self.height) != (next.width, next.height) || self.color_chunks != next.color_chunks {
             return Change::Full;
@@ -231,6 +266,15 @@ impl Frame {
             Change::Areas(areas)
         }
     }
+}
+
+fn fingerprint(line: &[u8]) -> u64 {
+    let (words, rest) = line.as_chunks::<8>();
+    let tail = rest.iter().fold(0, |tail, &byte| tail << 8 | u64::from(byte));
+    words.iter().map(|word| u64::from_le_bytes(*word)).chain([tail]).fold(0, |hash: u64, word| {
+        let mixed = (hash ^ word).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        mixed ^ mixed >> 32
+    })
 }
 
 fn stops(cells: u16, pixels: usize) -> Vec<(u16, usize)> {
@@ -411,6 +455,26 @@ mod tests {
         let apart = painted(&painted(&frame, 0, 0, 8, 20), 72, 20, 8, 20);
         let Change::Areas(areas) = frame.change(&apart, 10, 5) else { panic!("two areas") };
         assert_eq!(areas.iter().map(|area| (area.col, area.row, area.cols)).collect::<Vec<_>>(), vec![(0, 0, 1), (9, 1, 1)]);
+    }
+
+    #[test]
+    fn a_scroll_by_whole_rows_is_found_and_leaves_only_the_new_rows() {
+        let mut frame = blank(8, 100);
+        for (line, pixels) in frame.rgb.as_chunks_mut::<24>().0.iter_mut().enumerate() {
+            pixels.fill((line * 2) as u8);
+        }
+        let mut next = blank(8, 100);
+        next.rgb[..60 * 24].copy_from_slice(&frame.rgb[40 * 24..]);
+        next.rgb[60 * 24..].fill(201);
+        assert_eq!(frame.scroll_to(&next, 5), Some(2));
+        let below = Area { col: 0, row: 3, cols: 2, rows: 2, x: 0, y: 60, width: 8, height: 40 };
+        assert_eq!(frame.scrolled(2, 5, &next).change(&next, 2, 5), Change::Areas(vec![below]));
+        assert_eq!(next.scroll_to(&frame, 5), Some(-2));
+        let above = Area { row: 0, y: 0, ..below };
+        assert_eq!(next.scrolled(-2, 5, &frame).change(&frame, 2, 5), Change::Areas(vec![above]));
+        assert_eq!(frame.scroll_to(&frame.clone(), 5), None);
+        assert_eq!(frame.scroll_to(&next, 7), None);
+        assert_eq!(blank(8, 100).scroll_to(&painted(&blank(8, 100), 0, 0, 8, 100), 5), None);
     }
 
     #[test]

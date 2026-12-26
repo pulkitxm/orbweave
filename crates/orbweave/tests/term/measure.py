@@ -152,15 +152,13 @@ class Terminal:
         os.waitpid(self.pid, 0)
 
 
-def during(terminal, browser, seconds, work=None):
+def during(terminal, browser, seconds, work=None, pause=0.05):
     start, client, engine, began = len(terminal.log), cpu_of(terminal.pid)[1], tree_cpu(browser), time.perf_counter()
     ended = began + seconds
     while time.perf_counter() < ended:
         if work:
             work()
-            time.sleep(1 / 60)
-        else:
-            time.sleep(0.05)
+        time.sleep(pause)
     spent = time.perf_counter() - began
     return start, {
         "fps": round(len(terminal.updates(start)) / spent, 1),
@@ -201,7 +199,7 @@ def measure(options, base, mode, size, env, browser):
         terminal.stop()
     if "scroll" in tests:
         terminal = on("/long")
-        start, report["scroll"] = during(terminal, browser, options.seconds, lambda: terminal.send(b"\x1b[<65;40;12M"))
+        start, report["scroll"] = during(terminal, browser, options.seconds, lambda: terminal.send(b"\x1b[<65;40;12M"), 1 / options.turns)
         ended = time.perf_counter()
         terminal.quiet(0.6)
         report["scroll"]["lag ms"] = round((max(terminal.updates(start), default=ended) - ended) * 1000)
@@ -222,6 +220,7 @@ def main():
     parser.add_argument("--tests", default="key,idle,scroll,video")
     parser.add_argument("--seconds", type=float, default=2.5)
     parser.add_argument("--presses", type=int, default=10)
+    parser.add_argument("--turns", type=float, default=15)
     parser.add_argument("--rate", type=int, default=0)
     options = parser.parse_args()
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Pages)

@@ -6,6 +6,8 @@ use super::sixel;
 
 const CHUNK: usize = 4096;
 const BASE_LAYER: u32 = 1;
+const START_FRAME: &str = "\x1b[?2026h";
+const END_FRAME: &str = "\x1b[?2026l";
 const MAX_LAYERS: usize = 64;
 const SIXEL_LIMIT: usize = 1000;
 
@@ -24,11 +26,35 @@ pub struct Drawing {
     pub cells: usize,
 }
 
+struct Layer {
+    id: u32,
+    area: Area,
+    hidden: usize,
+}
+
+impl Layer {
+    fn moved(&mut self, shift: i32, rows: i32) -> bool {
+        let step = self.area.height / usize::from(self.area.rows);
+        let (top, bottom) = (i32::from(self.area.row) - shift, i32::from(self.area.row + self.area.rows) - shift);
+        let (first, last) = (top.max(0), bottom.min(rows));
+        if first >= last {
+            return false;
+        }
+        self.hidden += (first - top) as usize * step;
+        self.area.row = first as u16;
+        self.area.rows = (last - first) as u16;
+        self.area.y = first as usize * step;
+        self.area.height = (last - first) as usize * step;
+        true
+    }
+}
+
 pub struct Canvas {
+    regions: bool,
     mode: Mode,
     digest: Option<[u8; 32]>,
     shown: Option<Frame>,
-    layers: Vec<(Area, u32)>,
+    layers: Vec<Layer>,
     next_layer: u32,
 }
 
@@ -59,6 +85,24 @@ fn kitty_delete(layer: u32) -> String {
     format!("\x1b_Ga=d,d=I,i={layer},q=2\x1b\\")
 }
 
+fn kitty_move(layer: &Layer) -> String {
+    let Layer { id, area, hidden } = layer;
+    let Area { cols, rows, width, height, .. } = area;
+    format!("{}\x1b_Ga=p,i={id},p=1,z={id},q=2,C=1,x=0,y={hidden},w={width},h={height},c={cols},r={rows}\x1b\\", cursor(area))
+}
+
+fn framed(moves: &str, images: &str, areas: &[Area]) -> String {
+    if moves.is_empty() && areas.len() < 2 { images.to_owned() } else { format!("{START_FRAME}{moves}{images}{END_FRAME}") }
+}
+
+fn scroll_region(shift: i32, rows: u16) -> String {
+    if shift == 0 {
+        return String::new();
+    }
+    let direction = if shift > 0 { 'S' } else { 'T' };
+    format!("\x1b[1;{rows}r\x1b[{}{direction}\x1b[r", shift.unsigned_abs())
+}
+
 fn iterm_image(png: &str, area: &Area) -> String {
     let (cols, rows) = (area.cols, area.rows);
     format!("{}\x1b]1337;File=inline=1;width={cols};height={rows};preserveAspectRatio=0:{png}\x07", cursor(area))
@@ -69,8 +113,8 @@ fn sixel_images(frame: &Frame, areas: &[Area]) -> String {
 }
 
 impl Canvas {
-    pub fn new(mode: Mode) -> Canvas {
-        Canvas { mode, digest: None, shown: None, layers: Vec::new(), next_layer: BASE_LAYER + 1 }
+    pub fn new(mode: Mode, regions: bool) -> Canvas {
+        Canvas { regions, mode, digest: None, shown: None, layers: Vec::new(), next_layer: BASE_LAYER + 1 }
     }
 
     pub fn draw(&mut self, png: &str, surface: &Surface) -> Result<Option<Drawing>, String> {
@@ -80,52 +124,93 @@ impl Canvas {
         }
         self.digest = Some(digest);
         let frame = base64::decode(png).ok().and_then(|bytes| Frame::decode_png(&bytes));
-        if self.mode == Mode::Sixel {
-            let frame = frame.ok_or("the screenshot is not a readable PNG")?.scaled(surface.width, surface.height);
-            return Ok(self.draw_sixel(frame, surface));
-        }
-        let change = match (&self.shown, &frame) {
-            (Some(shown), Some(next)) => shown.change(next, surface.cols, surface.rows),
-            _ => Change::Full,
+        let next = match (frame, self.mode) {
+            (Some(frame), Mode::Sixel) => frame.scaled(surface.width, surface.height),
+            (Some(frame), _) => frame,
+            (None, Mode::Sixel) => return Err("the screenshot is not a readable PNG".into()),
+            (None, _) => Frame { width: 0, height: 0, rgb: Vec::new(), color_chunks: Vec::new() },
         };
-        let parts = match (&change, &frame) {
-            (Change::Same, _) => return Ok(None),
-            (Change::Areas(areas), Some(next)) => {
-                areas.iter().map(|area| Some((*area, base64::encode(&next.encode_png(area)?)))).collect::<Option<Vec<_>>>()
-            }
-            _ => None,
-        };
-        self.shown = frame;
+        let (shift, change) = self.change(&next, surface);
         let cells = change.cells(surface.cols, surface.rows);
-        let parts = parts.filter(|parts| parts.iter().map(|(_, part)| part.len()).sum::<usize>() < png.len());
-        let whole = Area { col: 0, row: 0, cols: surface.cols, rows: surface.rows, x: 0, y: 0, width: 0, height: 0 };
-        let out = match (self.mode, parts) {
-            (Mode::Kitty, Some(parts)) if self.layers.len() + parts.len() <= MAX_LAYERS => self.kitty_layers(&parts),
-            (Mode::Kitty, _) => self.kitty_base(png, &whole),
-            (_, Some(parts)) => parts.iter().map(|(area, part)| iterm_image(part, area)).collect(),
-            (_, None) => iterm_image(png, &whole),
-        };
-        Ok(Some(Drawing { out, cells }))
-    }
-
-    fn draw_sixel(&mut self, frame: Frame, surface: &Surface) -> Option<Drawing> {
-        let whole = frame.whole(surface.cols, surface.rows);
-        let change = self.shown.as_ref().map_or(Change::Full, |shown| shown.change(&frame, surface.cols, surface.rows));
-        let cells = change.cells(surface.cols, surface.rows);
-        let out = match change {
+        let out = match &change {
             Change::Same => None,
-            _ if !surface.measured => Some(cursor(&whole) + &sixel::encode(&frame, &whole)),
-            Change::Areas(areas) => Some(sixel_images(&frame, &areas)),
-            Change::Full => Some(sixel_images(&frame, &[whole])),
+            Change::Areas(areas) => {
+                self.draw_areas(png, &next, areas, shift, surface).or_else(|| Some(self.draw_whole(png, &next, surface)))
+            }
+            Change::Full => Some(self.draw_whole(png, &next, surface)),
         };
-        self.shown = Some(frame);
-        out.map(|out| Drawing { out, cells })
+        self.shown = Some(next).filter(|frame| frame.width > 0);
+        Ok(out.map(|out| Drawing { out, cells }))
     }
 
-    fn kitty_base(&mut self, png: &str, whole: &Area) -> String {
-        let mut out = kitty_image(png, whole, BASE_LAYER);
-        out.extend(self.layers.drain(..).map(|(_, layer)| kitty_delete(layer)));
+    fn change(&self, next: &Frame, surface: &Surface) -> (i32, Change) {
+        let Surface { cols, rows, .. } = *surface;
+        let Some(shown) = &self.shown else { return (0, Change::Full) };
+        let still = shown.change(next, cols, rows);
+        let scrolls = match self.mode {
+            Mode::Kitty => true,
+            Mode::Iterm => self.regions,
+            Mode::Sixel => self.regions && surface.measured,
+            Mode::Text => false,
+        };
+        if !scrolls || still != Change::Full {
+            return (0, still);
+        }
+        let Some(shift) = shown.scroll_to(next, rows) else { return (0, still) };
+        match shown.scrolled(shift, rows, next).change(next, cols, rows) {
+            Change::Full => (0, still),
+            moved => (shift, moved),
+        }
+    }
+
+    fn draw_whole(&mut self, png: &str, frame: &Frame, surface: &Surface) -> String {
+        let whole = frame.whole(surface.cols, surface.rows);
+        match self.mode {
+            Mode::Kitty => self.kitty_base(png, whole),
+            Mode::Sixel if surface.measured => sixel_images(frame, &[whole]),
+            Mode::Sixel => cursor(&whole) + &sixel::encode(frame, &whole),
+            _ => iterm_image(png, &whole),
+        }
+    }
+
+    fn draw_areas(&mut self, png: &str, frame: &Frame, areas: &[Area], shift: i32, surface: &Surface) -> Option<String> {
+        if self.mode == Mode::Sixel {
+            return surface.measured.then(|| framed(&scroll_region(shift, surface.rows), &sixel_images(frame, areas), areas));
+        }
+        let parts: Vec<(Area, String)> =
+            areas.iter().map(|area| Some((*area, base64::encode(&frame.encode_png(area)?)))).collect::<Option<_>>()?;
+        if parts.iter().map(|(_, part)| part.len()).sum::<usize>() >= png.len() {
+            return None;
+        }
+        if self.mode != Mode::Kitty {
+            let images: String = parts.iter().map(|(area, part)| iterm_image(part, area)).collect();
+            return Some(framed(&scroll_region(shift, surface.rows), &images, areas));
+        }
+        if self.layers.len() + parts.len() > MAX_LAYERS {
+            return None;
+        }
+        let moves = self.move_layers(shift, surface.rows);
+        Some(framed(&moves, &self.kitty_layers(&parts), areas))
+    }
+
+    fn kitty_base(&mut self, png: &str, whole: Area) -> String {
+        let mut out = kitty_image(png, &whole, BASE_LAYER);
+        out.extend(self.layers.drain(..).filter(|layer| layer.id != BASE_LAYER).map(|layer| kitty_delete(layer.id)));
+        self.layers.push(Layer { id: BASE_LAYER, area: whole, hidden: 0 });
         self.next_layer = BASE_LAYER + 1;
+        out
+    }
+
+    fn move_layers(&mut self, shift: i32, rows: u16) -> String {
+        if shift == 0 {
+            return String::new();
+        }
+        let mut out = String::new();
+        self.layers.retain_mut(|layer| {
+            let kept = layer.moved(shift, i32::from(rows));
+            out.push_str(&if kept { kitty_move(layer) } else { kitty_delete(layer.id) });
+            kept
+        });
         out
     }
 
@@ -133,14 +218,14 @@ impl Canvas {
         let mut out = String::new();
         for (area, png) in parts {
             out.push_str(&kitty_image(png, area, self.next_layer));
-            self.layers.retain(|(covered, layer)| {
-                let keep = !area.contains(covered);
+            self.layers.retain(|layer| {
+                let keep = !area.contains(&layer.area);
                 if !keep {
-                    out.push_str(&kitty_delete(*layer));
+                    out.push_str(&kitty_delete(layer.id));
                 }
                 keep
             });
-            self.layers.push((*area, self.next_layer));
+            self.layers.push(Layer { id: self.next_layer, area: *area, hidden: 0 });
             self.next_layer += 1;
         }
         out
@@ -217,7 +302,7 @@ mod tests {
         fn drawn(mode: Mode, before: &str, after: &str) -> (usize, Duration) {
             let mut best = (0, Duration::MAX);
             for _ in 0..ROUNDS {
-                let mut canvas = Canvas::new(mode);
+                let mut canvas = Canvas::new(mode, true);
                 canvas.draw(before, &SURFACE).unwrap().expect("a first frame");
                 let started = Instant::now();
                 let bytes = canvas.draw(after, &SURFACE).unwrap().map_or(0, |drawing| drawing.out.len());
@@ -254,7 +339,7 @@ mod tests {
         fn a_blinking_caret_keeps_one_kitty_layer() {
             let base = page(20, 250);
             let shots = [shot(&base), shot(&with_caret(&base))];
-            let mut canvas = Canvas::new(Mode::Kitty);
+            let mut canvas = Canvas::new(Mode::Kitty, true);
             assert!(canvas.draw(&shots[0], &SURFACE).unwrap().unwrap().out.contains("i=1,p=1,z=1,"));
             assert!(
                 canvas
@@ -266,23 +351,63 @@ mod tests {
             );
             let third = canvas.draw(&shots[0], &SURFACE).unwrap().unwrap().out;
             assert!(third.contains("i=3,p=1,z=3,") && third.ends_with("\x1b_Ga=d,d=I,i=2,q=2\x1b\\"));
-            assert_eq!(canvas.layers.len(), 1);
+            assert_eq!(canvas.layers.len(), 2);
             let repaint = canvas.draw(&shot(&page(230, 20)), &SURFACE).unwrap().unwrap().out;
             assert!(repaint.contains("i=1,p=1,z=1,") && repaint.ends_with("\x1b_Ga=d,d=I,i=3,q=2\x1b\\"));
-            assert!(canvas.layers.is_empty());
+            assert_eq!(canvas.layers.len(), 1);
+        }
+
+        fn scrolled_page(rows: usize) -> Frame {
+            let mut frame = page(20, 250);
+            for row in 0..50 {
+                write_line(&mut frame, row, 1 + (row + rows) as u32 * 7, 20, 250);
+            }
+            frame
+        }
+
+        #[test]
+        fn a_scroll_moves_what_is_shown_and_sends_only_the_new_rows() {
+            let shots = [0, 5, 10, 6].map(|rows| shot(&scrolled_page(rows)));
+            let draw = |canvas: &mut Canvas, at: usize| canvas.draw(&shots[at], &SURFACE).unwrap().unwrap();
+            for (mode, regions) in
+                [(Mode::Kitty, false), (Mode::Iterm, true), (Mode::Sixel, true), (Mode::Iterm, false), (Mode::Sixel, false)]
+            {
+                let mut canvas = Canvas::new(mode, regions);
+                let whole = draw(&mut canvas, 0);
+                let down = draw(&mut canvas, 1);
+                if mode != Mode::Kitty && !regions {
+                    assert_eq!(down.cells, whole.cells);
+                    assert!(!down.out.contains("\x1b[1;50r"));
+                    continue;
+                }
+                assert_eq!((whole.cells, down.cells), (160 * 50, 160 * 5));
+                assert!(down.out.len() * 5 < whole.out.len(), "{mode:?} {} of {}", down.out.len(), whole.out.len());
+                assert!(down.out.starts_with(START_FRAME) && down.out.ends_with(END_FRAME));
+                assert!(down.out.contains("\x1b[46;1H"));
+                draw(&mut canvas, 2);
+                let up = draw(&mut canvas, 3);
+                assert_eq!(up.cells, 160 * 4);
+                if mode != Mode::Kitty {
+                    assert!(down.out.contains("\x1b[1;50r\x1b[5S\x1b[r") && up.out.contains("\x1b[1;50r\x1b[4T\x1b[r"));
+                    continue;
+                }
+                assert!(down.out.contains("\x1b[H\x1b_Ga=p,i=1,p=1,z=1,q=2,C=1,x=0,y=80,w=1280,h=720,c=160,r=45\x1b\\"));
+                assert!(up.out.contains("\x1b[5;1H\x1b_Ga=p,i=1,p=1,z=1,q=2,C=1,x=0,y=160,w=1280,h=640,c=160,r=40\x1b\\"));
+                assert!(up.out.contains("\x1b[50;1H\x1b_Ga=p,i=3,p=1,z=3,q=2,C=1,x=0,y=0,w=1280,h=16,c=160,r=1\x1b\\"));
+            }
         }
 
         #[test]
         fn wide_sixel_frames_are_split_and_unmeasured_ones_are_sent_whole() {
             let base = page(20, 250);
             let caret = shot(&with_caret(&base));
-            let mut canvas = Canvas::new(Mode::Sixel);
+            let mut canvas = Canvas::new(Mode::Sixel, true);
             let first = canvas.draw(&shot(&base), &SURFACE).unwrap().unwrap().out;
             assert!(first.starts_with("\x1b[H\x1bP0;1;0q\"1;1;1000;800#"));
             assert!(first.contains("\x1b[1;126H\x1bP0;1;0q\"1;1;280;800#"));
             assert!(canvas.draw(&caret, &SURFACE).unwrap().unwrap().out.starts_with("\x1b[21;42H\x1bP0;1;0q\"1;1;8;16#"));
             let unmeasured = Surface { measured: false, ..SURFACE };
-            let mut canvas = Canvas::new(Mode::Sixel);
+            let mut canvas = Canvas::new(Mode::Sixel, true);
             for png in [&shot(&base), &caret] {
                 let out = canvas.draw(png, &unmeasured).unwrap().unwrap().out;
                 assert!(out.starts_with("\x1b[H\x1bP0;1;0q\"1;1;1280;800#"));
