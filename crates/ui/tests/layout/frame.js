@@ -3,6 +3,14 @@
 
   const KEPT = 2000;
 
+  function useMouse(doc) {
+    for (const rule of Array.from(doc.styleSheets).flatMap((sheet) => Array.from(sheet.cssRules))) {
+      const wanted = rule.media ? rule.media.mediaText : '';
+      if (wanted.includes('pointer: coarse')) rule.media.mediaText = 'not all';
+      else if (wanted.includes('pointer: fine')) rule.media.mediaText = 'all';
+    }
+  }
+
   async function open(query, width, height) {
     const frame = root.document.createElement('iframe');
     frame.style.cssText = 'position:fixed;left:0;top:0;border:0;width:' + width + 'px;height:' + height + 'px';
@@ -12,6 +20,7 @@
     await loaded;
     const view = frame.contentWindow;
     view.document.hasFocus = () => true;
+    useMouse(view.document);
     await view.MockClock.advance(1500);
     return {
       view,
