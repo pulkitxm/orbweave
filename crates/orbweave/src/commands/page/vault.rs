@@ -385,6 +385,24 @@ pub fn classify(probe: &Value) -> Seen {
     Seen::Unknown
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Complaint {
+    page: String,
+    message: String,
+}
+
+fn complaint(probe: &Value) -> Option<Complaint> {
+    let message = probe.get("error").and_then(Value::as_str)?.to_owned();
+    Some(Complaint { page: probe.get("loaded").and_then(Value::as_str).unwrap_or_default().to_owned(), message })
+}
+
+fn fresh(earlier: &mut Option<Complaint>, shown: Option<&Complaint>) -> bool {
+    if earlier.as_ref() != shown {
+        *earlier = None;
+    }
+    shown.is_some() && earlier.is_none()
+}
+
 struct Login {
     action: Action,
     responder: Responder,
@@ -397,6 +415,7 @@ struct Login {
     sent_username: bool,
     sent_password: bool,
     sent_otp: bool,
+    earlier: Option<Complaint>,
     start_url: String,
 }
 
@@ -457,6 +476,7 @@ fn login_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
             sent_username: false,
             sent_password: false,
             sent_otp: false,
+            earlier: None,
             start_url,
         };
         login_step(browser, app, login);
@@ -499,15 +519,16 @@ fn login_step(browser: &mut Browser, app: &mut App, login: Login) {
 
 fn decide(browser: &mut Browser, app: &mut App, mut login: Login, probe: Value) {
     let seen = classify(&probe);
-    let error = probe.get("error").and_then(Value::as_str).map(str::to_owned);
+    let shown = complaint(&probe);
     let reference = |key: &str| probe.get(key).and_then(Value::as_str).map(display_ref);
     let expired = Instant::now() >= login.deadline;
     if seen == Seen::Captcha {
         return conclude(browser, app, login, "captcha", Some("the page shows a CAPTCHA; hand off to the user".into()));
     }
-    if (login.sent_password || login.sent_otp) && error.is_some() && matches!(seen, Seen::Password | Seen::Otp | Seen::Username) {
+    let answered = fresh(&mut login.earlier, shown.as_ref()) || (shown.is_some() && expired);
+    if (login.sent_password || login.sent_otp) && answered && matches!(seen, Seen::Password | Seen::Otp | Seen::Username) {
         let state = if seen == Seen::Otp && login.sent_otp { "needs_2fa" } else { "wrong_credentials" };
-        return conclude(browser, app, login, state, error);
+        return conclude(browser, app, login, state, shown.map(|shown| shown.message));
     }
     if seen == Seen::SignedIn {
         return conclude(browser, app, login, "logged_in", None);
@@ -543,6 +564,7 @@ fn decide(browser: &mut Browser, app: &mut App, mut login: Login, probe: Value) 
                 vec![(first.clone(), code.clone())]
             };
             login.sent_otp = true;
+            login.earlier = shown;
             let next = reference("next");
             let last = boxes.last().cloned().unwrap_or_default();
             let label = format!("[vault:{}/totp]", entry.id);
@@ -570,6 +592,7 @@ fn decide(browser: &mut Browser, app: &mut App, mut login: Login, probe: Value) 
             let typed = probe.get("username_value").and_then(Value::as_str).unwrap_or_default().to_owned();
             let next = reference("next");
             login.sent_password = true;
+            login.earlier = shown;
             let fill_password = move |browser: &mut Browser, app: &mut App, login: Login| {
                 let tab = login.live.tab.clone();
                 let entry = login.entry.clone().expect("entry picked");
@@ -905,6 +928,18 @@ mod tests {
         challenge.failures = 1;
         let AuthAnswer::Ask { detail, .. } = ask_person(&challenge) else { panic!("a person is asked") };
         assert!(!detail.contains("not private") && detail.starts_with("The user name or password was wrong."));
+    }
+
+    #[test]
+    fn an_error_left_from_an_earlier_try_is_not_an_answer() {
+        let shown = |page: &str, message: &str| complaint(&json!({ "loaded": page, "error": message }));
+        let mut earlier = shown("1", "Wrong password");
+        assert!(!fresh(&mut earlier, shown("1", "Wrong password").as_ref()));
+        assert!(fresh(&mut earlier.clone(), shown("2", "Wrong password").as_ref()), "a new page says it again");
+        assert!(fresh(&mut earlier.clone(), shown("1", "Account locked").as_ref()));
+        assert!(!fresh(&mut earlier, None));
+        assert!(fresh(&mut earlier, shown("1", "Wrong password").as_ref()), "it was cleared and shown again");
+        assert!(fresh(&mut None, shown("1", "Wrong password").as_ref()));
     }
 
     #[test]
