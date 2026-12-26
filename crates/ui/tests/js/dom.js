@@ -101,7 +101,7 @@
       const doc = root.document;
       if (doc && doc.activeElement !== this && this.contains(doc.activeElement)) doc.activeElement = doc.body;
       this.childNodes.slice().forEach((child) => child.detach());
-      children.forEach((child) => this.appendChild(child));
+      children.forEach((child) => this.appendChild(typeof child === 'string' ? new FakeNode('#text', child) : child));
     }
 
     contains(node) {

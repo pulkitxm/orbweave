@@ -81,6 +81,6 @@ pub use link_cleaning::{TRACKING_PARAMETERS, TRACKING_PREFIXES, TRACKING_REDIREC
 pub use protections::{Autoplay, LAX_POLICIES, Protections, TRIMMED_POLICY, protections, set_protections, set_unshielded_sites};
 pub use translation::{TRANSLATES, Translated, TranslationFailure, TranslationJob, translate};
 pub use types::{
-    ChromeResolver, Content, Cookie, DialogKind, Event, HostId, Image, Key, Menu, MenuEntry, MenuItem, Modifiers, Parent, Rect, Reply,
-    Shortcut, StandardItem, Store, UserScript, WebViewId, WebViewOptions, WindowId, WindowOptions, World,
+    ChromeResolver, Content, Cookie, Corners, DialogKind, Event, HostId, Image, Key, Menu, MenuEntry, MenuItem, Modifiers, Parent, Rect,
+    Reply, Shortcut, StandardItem, Store, UserScript, WebViewId, WebViewOptions, WindowId, WindowOptions, World,
 };

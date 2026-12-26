@@ -1,5 +1,6 @@
 pub mod backup;
 pub mod import;
+pub mod import_page;
 pub mod jobs;
 pub mod schedule;
 pub mod settings;
@@ -80,6 +81,7 @@ pub fn commands() -> Vec<Command> {
     all.extend(settings::commands());
     all.extend(site::commands());
     all.extend(import::commands());
+    all.extend(import_page::commands());
     all.extend(backup::commands());
     all.extend(schedule::commands());
     all.extend(sync::commands());

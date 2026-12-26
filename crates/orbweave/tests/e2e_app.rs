@@ -88,3 +88,25 @@ fn the_data_dir_flag_finds_the_browser_of_that_directory() {
         support::command(elsewhere.path()).args(["--data-dir", "relative", "tabs", "list", "--no-launch"]).output().expect("run");
     assert_eq!(relative.status.code(), Some(2), "stderr: {}", String::from_utf8_lossy(&relative.stderr));
 }
+
+#[test]
+fn history_reads_page_by_page_newest_first() {
+    let fixture = Fixture::start();
+    let browser = Browser::launch();
+    for name in ["one", "two", "three"] {
+        let url = fixture.url(&format!("/page/{name}"));
+        assert!(support::command(browser.data_dir()).arg(&url).status().expect("hand over the page").success());
+    }
+    let page = |offset: &str| browser.json(&["history", "search", "--order", "recent", "--limit", "2", "--offset", offset]);
+    let started = std::time::Instant::now();
+    while page("1")["entries"].as_array().is_none_or(|found| found.len() < 2) {
+        assert!(started.elapsed() < std::time::Duration::from_secs(20), "visits never arrived: {}", page("0"));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let mut times = Vec::new();
+    for offset in ["0", "2"] {
+        times.extend(page(offset)["entries"].as_array().expect("entries").iter().filter_map(|entry| entry["last_ms"].as_i64()));
+    }
+    assert_eq!(times.len(), 3, "{times:?}");
+    assert!(times.is_sorted_by(|a, b| a >= b), "{times:?}");
+}

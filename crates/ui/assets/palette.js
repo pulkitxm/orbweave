@@ -2,17 +2,21 @@
   'use strict';
 
   const GROUPS = [
+    { kind: 'top', title: 'Top result' },
     { kind: 'go', title: 'Go to' },
+    { kind: 'search', title: 'Search' },
     { kind: 'tab', title: 'Tabs' },
     { kind: 'favorite', title: 'Favorites' },
     { kind: 'history', title: 'History' },
     { kind: 'space', title: 'Spaces' },
     { kind: 'command', title: 'Commands' },
     { kind: 'setting', title: 'Settings' },
-    { kind: 'search', title: 'Search' },
   ];
   const PER_GROUP = 6;
   const RECENT = 8;
+  const SITES = ['tab', 'favorite', 'history'];
+  const SITE_LETTERS = 2;
+  const tabLists = new WeakMap();
 
   function words(query) {
     return String(query || '')
@@ -104,42 +108,53 @@
     return out;
   }
 
-  function tabItems(state, terms, current) {
+  function listTabs(state) {
     const runtime = (state && state.tabs) || {};
     const multi = ((state && state.spaces) || []).length > 1;
-    return allTabs(state)
-      .filter(({ node }) => node.id !== current)
-      .map(({ node, space }) => {
-        const live = runtime[node.id] || {};
-        const title = live.title || node.title || live.url || node.url || 'New tab';
-        const url = live.url || node.url || '';
-        const host = root.OrbFormat ? root.OrbFormat.displayUrl(url) : url;
-        return {
-          kind: 'tab',
-          id: 'tab:' + node.id,
-          title,
-          subtitle: multi ? host + ' \u00b7 ' + space.name : host,
-          favicon: live.favicon || node.favicon || null,
-          icon: 'tabs',
-          recent: node.last_active_ms || 0,
-          command: 'tab.show',
-          args: { tab: node.id },
-        };
-      })
-      .map((item) => Object.assign(item, terms.length ? best(item, terms) || { score: -1 } : { score: item.recent / 1e13, matches: [] }))
+    return allTabs(state).map(({ node, space }) => {
+      const live = runtime[node.id] || {};
+      const title = live.title || node.title || live.url || node.url || 'New tab';
+      const url = live.url || node.url || '';
+      const host = root.OrbFormat ? root.OrbFormat.displayUrl(url) : url;
+      const item = {
+        kind: 'tab',
+        id: 'tab:' + node.id,
+        title,
+        url,
+        subtitle: multi ? host + ' \u00b7 ' + space.name : host,
+        favicon: live.favicon || node.favicon || null,
+        icon: 'tabs',
+        recent: node.last_active_ms || 0,
+        command: 'tab.show',
+        args: { tab: node.id },
+      };
+      return { item, text: (item.title + ' ' + item.subtitle).toLowerCase() };
+    });
+  }
+
+  function knownTabs(state) {
+    if (!state) return [];
+    if (!tabLists.has(state)) tabLists.set(state, listTabs(state));
+    return tabLists.get(state);
+  }
+
+  function tabItems(state, terms, current) {
+    return knownTabs(state)
+      .filter(({ item, text }) => item.args.tab !== current && terms.every((term) => text.includes(term)))
+      .map(({ item }) => Object.assign({}, item, terms.length ? best(item, terms) || { score: -1 } : { score: item.recent / 1e13, matches: [] }))
       .filter((item) => item.score >= 0);
   }
 
   function favoriteItems(state, terms, mode, tab) {
     return ((state && state.favorites) || [])
-      .map((f) => Object.assign({ kind: 'favorite', id: 'favorite:' + f.id, title: f.title || f.url, subtitle: f.url, favicon: f.favicon || null, icon: 'star' }, openItem(f.url, mode, tab)))
+      .map((f) => Object.assign({ kind: 'favorite', id: 'favorite:' + f.id, title: f.title || f.url, url: f.url, subtitle: f.url, favicon: f.favicon || null, icon: 'star' }, openItem(f.url, mode, tab)))
       .map((item) => Object.assign(item, best(item, terms) || { score: -1 }))
       .filter((item) => item.score >= 0 && terms.length);
   }
 
   function historyItems(hits, terms, mode, tab) {
     return (hits || [])
-      .map((hit) => Object.assign({ kind: 'history', id: 'history:' + hit.url, title: hit.title || hit.url, subtitle: hit.url, icon: 'reset' }, openItem(hit.url, mode, tab)))
+      .map((hit) => Object.assign({ kind: 'history', id: 'history:' + hit.url, title: hit.title || hit.url, url: hit.url, subtitle: hit.url, icon: 'reset' }, openItem(hit.url, mode, tab)))
       .map((item, index) => Object.assign(item, best(item, terms) || { score: 0, matches: [] }, { order: index }));
   }
 
@@ -211,17 +226,25 @@
 
   function group(items, limit) {
     const cap = limit || PER_GROUP;
+    const kinds = new Map(GROUPS.map((g) => [g.kind, []]));
+    items.forEach((item, order) => kinds.has(item.kind) && kinds.get(item.kind).push({ item, order }));
     const out = [];
     for (const g of GROUPS) {
-      const list = items
-        .map((item, order) => ({ item, order }))
-        .filter((x) => x.item.kind === g.kind)
+      const list = kinds
+        .get(g.kind)
         .sort((a, b) => b.item.score - a.item.score || (a.item.order || 0) - (b.item.order || 0) || a.order - b.order)
         .slice(0, cap)
         .map((x) => x.item);
       if (list.length) out.push({ kind: g.kind, title: g.title, items: list });
     }
     return out;
+  }
+
+  function topResult(items, terms) {
+    if (terms.length !== 1 || terms[0].length < SITE_LETTERS || items.some((item) => item.kind === 'go')) return null;
+    const typed = items.filter((item) => SITES.includes(item.kind) && root.OrbFormat.siteKey(item.url).startsWith(terms[0]));
+    typed.sort((a, b) => SITES.indexOf(a.kind) - SITES.indexOf(b.kind) || b.score - a.score);
+    return typed[0] || null;
   }
 
   function build(input) {
@@ -251,7 +274,8 @@
       seen.add(key);
       return true;
     });
-    const groups = group(unique);
+    const top = topResult(unique, terms);
+    const groups = group(unique.map((item) => (item === top ? Object.assign({}, item, { kind: 'top' }) : item)));
     const flat = [];
     groups.forEach((g) => g.items.forEach((item) => flat.push(item)));
     return { groups, flat };

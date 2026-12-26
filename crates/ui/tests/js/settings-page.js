@@ -19,7 +19,7 @@
     const doc = globalThis.FakeDom.createDocument();
     const fakes = {
       document: doc,
-      OrbIcons: { install() {} },
+      OrbIcons: { install() {}, icon: () => doc.createElement('svg') },
       location: { hash: '' },
       addEventListener: (type, handler) => (windowEvents[type] = handler),
       setTimeout: (run, ms) => {

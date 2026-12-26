@@ -18,7 +18,7 @@
 
 .start-search input[type="search"] {
   flex: 1;
-  height: 48px;
+  height: max(48px, 2rem);
   padding-inline: var(--space-10) var(--space-4);
   border-radius: var(--radius-lg);
   font-size: var(--type-md);
@@ -33,6 +33,26 @@ h2 {
   font-size: var(--type-md);
   line-height: var(--type-md-lh);
   font-weight: 600;
+}
+
+.offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+}
+
+.offer .item-main {
+  flex: 1 1 14rem;
+}
+
+.offer .item-sub {
+  white-space: normal;
+}
+
+.offer .btn {
+  text-decoration: none;
 }
 
 .tiles {
@@ -54,7 +74,6 @@ h2 {
   background: var(--control);
   color: var(--text);
   text-decoration: none;
-  transition: background-color var(--dur-hover) ease;
 }
 
 .start .list {
@@ -74,8 +93,8 @@ h2 {
   display: inline-grid;
   place-items: center;
   background: var(--control-hover);
-  color: var(--text-secondary);
-  font-size: var(--type-xs);
+  color: var(--text);
+  font-size: min(var(--type-xs), 14px);
   line-height: 1;
   font-weight: 600;
 }

@@ -17,7 +17,7 @@ $ orbweave tab reader t4 --state off</code></pre>
 <p>Pages are translated to your system language. Choose another under <strong>Translate pages to</strong> in Settings, or name one for a single page:</p>
 <pre data-lang="sh" data-title="Terminal"><code>$ orbweave tab translate t4 --state on --to de
 $ orbweave tab translate t4 --state off</code></pre>
-<p>Code, text fields and parts a site marks as not for translation stay as they are. Text that a page adds later stays in its own language until you run <code>tab translate --state on</code> again. The MCP tool is <code>tab_translate</code>. Windows and Linux have no system translator that orbweave can use, so the command answers <code>unsupported_on_platform</code> there.</p>
+<p>Code, text fields and parts a site marks as not for translation stay as they are. Text that a page adds later is translated too, and translation stays on while you follow links on the same site. Finished translations are kept in memory until you quit or clear browsing data, and are never written to disk. The MCP tool is <code>tab_translate</code>. Windows and Linux have no system translator that orbweave can use, so the command answers <code>unsupported_on_platform</code> there.</p>
 
 <h2>Reading list</h2>
 <p>Each Space has its own reading list. To save a page:</p>

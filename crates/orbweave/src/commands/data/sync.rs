@@ -650,6 +650,7 @@ fn remove_space(browser: &mut Browser, app: &mut App, id: &str) {
     }
     browser.state.closed.retain(|entry| entry.space_id != id);
     browser.state.remove_space(id);
+    crate::commands::browse::translate::clear(browser, id);
     browser.events.emit("space.deleted", json!({ "space": id }));
     if let Some(store) = store {
         app.clear_store(store, Box::new(|_app, _cleared| {}));

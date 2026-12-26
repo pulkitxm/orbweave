@@ -30,7 +30,11 @@
   }
 
   function withSignatures(items, pick) {
-    return items.map((item) => Object.assign({}, item, { sig: signature(pick ? pick(item) : item) }));
+    for (const item of items) {
+      item.sig = undefined;
+      item.sig = pick ? signature(pick(item)) : JSON.stringify(item);
+    }
+    return items;
   }
 
   function createKeyedList(container, create, update) {

@@ -1,5 +1,5 @@
 use orbweave_core::{Node, Section, SplitLayout};
-use orbweave_platform::{App, Content, Parent, Rect, Store, WebViewId, WebViewOptions, WindowId, WindowOptions};
+use orbweave_platform::{App, Content, Corners, Parent, Rect, Store, WebViewId, WebViewOptions, WindowId, WindowOptions};
 use serde_json::{Map, Value, json};
 
 use super::Browser;
@@ -13,8 +13,10 @@ pub const CHROME_STORE: Store = Store::Ephemeral(0);
 const MIN_SIZE: (f64, f64) = (640.0, 420.0);
 const QUICK_MIN_SIZE: (f64, f64) = (420.0, 320.0);
 const QUICK_SIZE: (f64, f64) = (760.0, 560.0);
-pub const PANE_GAP: f64 = 1.0;
-pub const FOCUS_EDGE: f64 = 2.0;
+pub const PANE_GAP: f64 = 8.0;
+const FRAME: f64 = 8.0;
+const PEEK_RADIUS: f64 = 15.0;
+const MAX_RADIUS: f64 = 32.0;
 pub const SIDEBAR_WIDTH: f64 = 240.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +49,7 @@ pub struct ChromeWindow {
     pub shown: Vec<String>,
     pub fullscreen: bool,
     pub slide_ms: u32,
+    pub radius: f64,
 }
 
 #[derive(Debug, Default)]
@@ -96,24 +99,24 @@ impl Windows {
     }
 }
 
-fn initial_content(width: f64, height: f64) -> Rect {
-    Rect::new(SIDEBAR_WIDTH, 0.0, (width - SIDEBAR_WIDTH).max(1.0), height.max(1.0))
+fn initial_content(width: f64, height: f64, framed: bool) -> Rect {
+    let frame = if framed { FRAME } else { 0.0 };
+    Rect::new(SIDEBAR_WIDTH, frame, (width - SIDEBAR_WIDTH - frame).max(1.0), (height - frame * 2.0).max(1.0))
 }
 
 pub fn pane_rects(content: Rect, layout: SplitLayout, count: usize) -> Vec<Rect> {
     if count <= 1 {
         return vec![content];
     }
-    let inner = |rect: Rect| Rect::new(rect.x, rect.y + FOCUS_EDGE, rect.width.max(1.0), (rect.height - FOCUS_EDGE).max(1.0));
     let n = count as f64;
     match layout {
         SplitLayout::Columns => {
             let width = ((content.width - PANE_GAP * (n - 1.0)) / n).max(1.0);
-            (0..count).map(|i| inner(Rect::new(content.x + i as f64 * (width + PANE_GAP), content.y, width, content.height))).collect()
+            (0..count).map(|i| Rect::new(content.x + i as f64 * (width + PANE_GAP), content.y, width, content.height)).collect()
         }
         SplitLayout::Rows => {
             let height = ((content.height - PANE_GAP * (n - 1.0)) / n).max(1.0);
-            (0..count).map(|i| inner(Rect::new(content.x, content.y + i as f64 * (height + PANE_GAP), content.width, height))).collect()
+            (0..count).map(|i| Rect::new(content.x, content.y + i as f64 * (height + PANE_GAP), content.width, height)).collect()
         }
         SplitLayout::Grid => {
             let columns = if count > 2 { 2 } else { count };
@@ -125,12 +128,7 @@ pub fn pane_rects(content: Rect, layout: SplitLayout, count: usize) -> Vec<Rect>
                     let (row, column) = (i / columns, i % columns);
                     let last_alone = i == count - 1 && count % columns == 1;
                     let w = if last_alone { content.width } else { width };
-                    inner(Rect::new(
-                        content.x + column as f64 * (width + PANE_GAP),
-                        content.y + row as f64 * (height + PANE_GAP),
-                        w,
-                        height,
-                    ))
+                    Rect::new(content.x + column as f64 * (width + PANE_GAP), content.y + row as f64 * (height + PANE_GAP), w, height)
                 })
                 .collect()
         }
@@ -173,7 +171,7 @@ fn add_window(browser: &mut Browser, app: &mut App, kind: WindowKind) -> WindowI
     let (width, height) = app.window_size(window);
     let chrome = chrome_webview(app, window, width, height, &path);
     let content = match kind {
-        WindowKind::Main => initial_content(width, height),
+        WindowKind::Main => initial_content(width, height, browser.settings.appearance.page_frame),
         WindowKind::Quick => Rect::new(0.0, 40.0, width.max(1.0), (height - 40.0).max(1.0)),
     };
     browser.windows.list.push(ChromeWindow {
@@ -190,6 +188,7 @@ fn add_window(browser: &mut Browser, app: &mut App, kind: WindowKind) -> WindowI
         shown: Vec::new(),
         fullscreen: false,
         slide_ms: 0,
+        radius: 0.0,
     });
     browser.windows.mark_dirty();
     window
@@ -301,6 +300,7 @@ pub fn present(browser: &mut Browser, app: &mut App, window: WindowId) {
             browse::lifecycle::hidden(browser, old);
         }
     }
+    let over_page = peek.is_some() && !entry.peek_pip;
     let rects = pane_rects(entry.content, layout, panes.len());
     let slide = f64::from(entry.slide_ms) / 1000.0;
     for (tab, rect) in panes.iter().zip(rects) {
@@ -316,9 +316,13 @@ pub fn present(browser: &mut Browser, app: &mut App, window: WindowId) {
             None => browser.wake_tab(app, tab, Parent::Window(window), rect),
         };
         if let Some(webview) = webview {
-            app.set_visible(webview, !entry.overlay && (peek.is_none() || entry.peek_pip));
+            app.set_corner_radius(webview, entry.radius, Corners::All);
+            app.set_visible(webview, App::LAYERS_CHROME || !(entry.overlay || over_page));
             app.raise(webview);
         }
+    }
+    if App::LAYERS_CHROME && over_page {
+        app.raise(entry.chrome);
     }
     if let Some(tab) = &peek {
         let frame = entry.peek_frame.unwrap_or_else(|| {
@@ -337,9 +341,13 @@ pub fn present(browser: &mut Browser, app: &mut App, window: WindowId) {
             None => browser.wake_tab(app, tab, Parent::Window(window), frame),
         };
         if let Some(webview) = webview {
+            app.set_corner_radius(webview, PEEK_RADIUS, Corners::Bottom);
             app.set_visible(webview, true);
             app.raise(webview);
         }
+    }
+    if App::LAYERS_CHROME && entry.overlay {
+        app.raise(entry.chrome);
     }
     if let Some(entry) = browser.windows.by_id_mut(window) {
         entry.shown = panes;
@@ -420,7 +428,9 @@ fn apply_layout(browser: &mut Browser, app: &mut App, chrome: WebViewId, message
     window.peek_frame = message.get("peek").filter(|peek| peek.is_object()).map(rect);
     window.overlay = message.get("overlay").and_then(Value::as_bool).unwrap_or(false);
     window.slide_ms = message.get("slide").and_then(Value::as_u64).map_or(0, |ms| ms.min(MAX_SLIDE_MS) as u32);
+    window.radius = message.get("radius").and_then(Value::as_f64).unwrap_or(0.0).clamp(0.0, MAX_RADIUS);
     let id = window.id;
+    app.set_window_buttons(id, message.get("buttons").and_then(Value::as_f64));
     present(browser, app, id);
     if let Some(window) = browser.windows.by_chrome_mut(chrome) {
         window.slide_ms = 0;
@@ -648,8 +658,8 @@ mod tests {
 
     #[test]
     fn the_initial_content_rect_leaves_room_for_the_sidebar() {
-        let rect = initial_content(1280.0, 800.0);
-        assert_eq!(rect, Rect::new(SIDEBAR_WIDTH, 0.0, 1280.0 - SIDEBAR_WIDTH, 800.0));
+        assert_eq!(initial_content(1280.0, 800.0, false), Rect::new(SIDEBAR_WIDTH, 0.0, 1280.0 - SIDEBAR_WIDTH, 800.0));
+        assert_eq!(initial_content(1280.0, 800.0, true), Rect::new(SIDEBAR_WIDTH, 8.0, 1272.0 - SIDEBAR_WIDTH, 784.0));
     }
 
     #[test]
@@ -657,9 +667,8 @@ mod tests {
         let content = Rect::new(100.0, 10.0, 901.0, 600.0);
         let columns = pane_rects(content, SplitLayout::Columns, 2);
         assert_eq!(columns.len(), 2);
-        assert_eq!(columns[0].width, 450.0);
-        assert_eq!(columns[1].x, 551.0);
-        assert_eq!(columns[0].y, 10.0 + FOCUS_EDGE);
+        assert_eq!(columns[0], Rect::new(100.0, 10.0, 446.5, 600.0));
+        assert_eq!(columns[1].x, 554.5);
         let rows = pane_rects(content, SplitLayout::Rows, 3);
         assert!(rows[1].y > rows[0].y + rows[0].height);
         let grid = pane_rects(content, SplitLayout::Grid, 3);

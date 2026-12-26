@@ -43,8 +43,20 @@
     eq(Th.safeColor('#FFF', '#000000'), '#ffffff');
   });
 
-  test('theme vars carry the Space color only', () => {
-    eq(Th.themeVars({ color: '#7C6CF2' }), { '--space-color': '#7c6cf2' });
+  test('theme vars carry the Space color and marks that stay visible', () => {
+    eq(Th.themeVars({ color: '#7C6CF2' })['--space-color'], '#7c6cf2');
+    const looks = [
+      ['--space-mark-light', [244, 244, 245], [0, 0, 0], 0.08, 0.1],
+      ['--space-mark-dark', [25, 25, 28], [255, 255, 255], 0.12, 0.13],
+    ];
+    const steps = [0, 51, 102, 153, 204, 255];
+    for (const r of steps) for (const g of steps) for (const b of steps) {
+      const vars = Th.themeVars({ color: Th.toHex([r, g, b]) });
+      for (const [name, surface, ink, tint, fill] of looks) {
+        const under = Th.mix(Th.mix(surface, [r, g, b], tint), ink, fill);
+        ok(Th.contrast(Th.parseHex(vars[name]), under) >= 3, name + ' for ' + vars['--space-color']);
+      }
+    }
     eq(Th.themeVars(null)['--space-color'], '#7c6cf2');
     eq(Th.themeVars({ color: 'url(x)' })['--space-color'], '#7c6cf2');
   });

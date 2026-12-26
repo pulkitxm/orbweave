@@ -42,6 +42,10 @@
       .map((entry) => ({ key: 'archive:' + entry.entry, entry: entry.entry, url: entry.url, title: entry.title || entry.url, favicon: entry.favicon || null, at: entry.archived_ms }));
   }
 
+  function untouched(state) {
+    return !!state && !(state.favorites || []).length && (state.spaces || []).every((space) => !(space.pinned || []).length && !(space.reading || []).length);
+  }
+
   function unread(entries) {
     return entries.map((entry) => ({ key: 'reading:' + entry.item, item: entry.item, url: entry.url, title: entry.title || entry.url, at: entry.added_ms }));
   }
@@ -119,16 +123,30 @@
   }
 
   function tile(item) {
-    return h('li', {}, [link(item, 'tile', openFavorite, [favicon(item), h('span', { class: 'item-title', text: item.title })])]);
+    return h('li', {}, [link(item, 'tile', openFavorite, [favicon(item), h('span', { class: 'item-title', dir: 'auto', text: item.title })])]);
   }
 
   function row(open, icon) {
     return (item) =>
       h('li', { class: 'item' }, [
         icon ? favicon(item) : null,
-        link(item, 'item-main', open, [h('span', { class: 'item-title', text: item.title }), h('span', { class: 'item-sub', text: Format.displayUrl(item.url) })]),
+        link(item, 'item-main', open, [h('span', { class: 'item-title', dir: 'auto', text: item.title }), h('span', { class: 'item-sub', text: Format.displayUrl(item.url) })]),
         h('span', { class: 'item-meta tabular', text: Format.ago(item.at, Date.now()) }),
       ]);
+  }
+
+  function offer() {
+    return h('div', { class: 'section', id: 'import' }, [
+      h('div', { class: 'card offer' }, [
+        h('span', { class: 'item-main' }, [h('span', { class: 'item-title', text: 'Bring your bookmarks' }), h('span', { class: 'item-sub', text: 'From Arc, Brave, Chrome, Edge, Firefox or Safari' })]),
+        h('a', { class: 'btn', href: 'orbweave://import', 'data-key': 'import', text: 'Import from another browser', onclick: openImport }),
+      ]),
+    ]);
+  }
+
+  function openImport(event) {
+    event.preventDefault();
+    go('orbweave://import');
   }
 
   function section(id, title, className, items, render) {
@@ -137,12 +155,13 @@
   }
 
   function render() {
-    const shown = { favorites: favorites(view.state), reading: unread(view.reading), recent: recent(view.state) };
+    const shown = { empty: untouched(view.state), favorites: favorites(view.state), reading: unread(view.reading), recent: recent(view.state) };
     const key = JSON.stringify(shown);
     if (key === view.shownKey) return;
     view.shownKey = key;
     const focused = view.sections.contains(doc.activeElement) ? doc.activeElement.dataset.key : null;
     const sections = [
+      shown.empty && offer(),
       section('favorites', 'Favorites', 'tiles', shown.favorites, tile),
       section('reading', 'Reading list', 'list', shown.reading, row(openReading, false)),
       section('recent', 'Recently closed', 'list', shown.recent, row(restore, true)),
@@ -150,6 +169,7 @@
     view.sections.replaceChildren(...sections.filter(Boolean));
     const again = focused && Array.from(view.sections.querySelectorAll('a')).find((node) => node.dataset.key === focused);
     if (again) again.focus();
+    else if (focused) view.field.focus();
   }
 
   function loadReading() {
@@ -189,8 +209,9 @@
   }
 
   function start() {
-    build();
     const applyMotion = root.OrbTheme.watchMotion(doc, () => (view.state && view.state.settings.appearance.motion) || 'system');
+    applyMotion();
+    build();
     bridge.on('state', (message) => {
       view.state = message.state;
       applyMotion();
@@ -200,7 +221,7 @@
     bridge.send({ type: 'ready' });
   }
 
-  root.OrbStartPage = { spaceOf, target, favorites, recent, unread };
+  root.OrbStartPage = { spaceOf, target, favorites, recent, unread, untouched };
 
   if (!doc) return;
   if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', start);

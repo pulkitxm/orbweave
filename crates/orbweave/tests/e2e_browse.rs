@@ -880,7 +880,7 @@ fn a_page_is_translated_in_place_and_goes_back_to_the_original() {
     let add = "const p = document.createElement('p'); p.id = 'late'; p.textContent = 'spaeter'; document.body.prepend(p); return true;";
     session.ok("evaluate", json!({ "tab": tab, "js": add }));
     session.ok("tab.translate", json!({ "tab": tab, "state": "on" }));
-    assert_eq!(read("late"), "SPAETER", "text that came later is translated on request");
+    assert_eq!(read("late"), "SPAETER", "text that came later is translated");
 
     let hidden = session.ok("tab.translate", json!({ "tab": tab }));
     assert_eq!(hidden["translated"], json!(false), "{hidden}");
@@ -901,6 +901,283 @@ fn a_page_is_translated_in_place_and_goes_back_to_the_original() {
     assert_eq!(wrong["code"], json!("not_actionable"), "{wrong}");
     session.ok("settings.set", json!({ "key": "general.translate_to", "value": "fr" }));
     assert_eq!(session.ok("tab.translate", json!({ "tab": tab }))["to"], json!("fr"), "the setting names the language");
+}
+
+fn all_of(session: &Session, tab: &str, selector: &str) -> Vec<String> {
+    let js = format!("return [...document.querySelectorAll({})].map((item) => item.textContent);", json!(selector));
+    let found = session.ok("evaluate", json!({ "tab": tab, "js": js }))["value"].clone();
+    found.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect()
+}
+
+#[track_caller]
+fn shows(session: &Session, tab: &str, id: &str, text: &str) {
+    let mut last = String::new();
+    let started = std::time::Instant::now();
+    while last != text {
+        assert!(started.elapsed() < browse::WAIT, "{id} shows {last:?} and not {text:?}");
+        std::thread::sleep(Duration::from_millis(50));
+        let js = format!("return document.getElementById({})?.textContent ?? '';", json!(id));
+        last = session
+            .call("evaluate", json!({ "tab": tab, "js": js }))
+            .map_or(last, |found| found["value"].as_str().unwrap_or_default().to_owned());
+    }
+}
+
+#[track_caller]
+fn copies(session: &Session, tab: &str) -> String {
+    eventually("the counted copies", || {
+        let found = all_of(session, tab, ".copy");
+        let first = found.first().filter(|text| text.starts_with("COUNTED MENUE "))?.clone();
+        found.iter().all(|text| *text == first).then_some(first)
+    })
+}
+
+fn files_with(folder: &std::path::Path, needle: &[u8]) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            found.extend(files_with(&path, needle));
+        } else if entry.file_type().is_ok_and(|kind| kind.is_file())
+            && std::fs::read(&path).unwrap_or_default().windows(needle.len()).any(|part| part == needle)
+        {
+            found.push(path);
+        }
+    }
+    found
+}
+
+#[test]
+fn a_translated_text_is_sent_once_and_remembered_until_the_data_is_cleared() {
+    let pages = Pages::start();
+    let session = Session::launch_with(&[("ORBWEAVE_TEST_TRANSLATION", "de en")], |_| {});
+    let tab = session.open(&pages.url("/foreign/repeats"));
+    session.ok("tab.translate", json!({ "tab": tab }));
+    let first = copies(&session, &tab);
+    assert_eq!(all_of(&session, &tab, ".copy").len(), 4);
+
+    session.ok("tab.translate", json!({ "tab": tab, "state": "off" }));
+    assert_eq!(all_of(&session, &tab, ".copy"), ["counted menue", "counted menue", "counted menue", "counted   menue"]);
+    session.ok("tab.translate", json!({ "tab": tab, "state": "on" }));
+    assert_eq!(copies(&session, &tab), first, "turning it off and on asks nothing again");
+    session.ok("history.nav", json!({ "tab": tab, "action": "reload" }));
+    assert_eq!(copies(&session, &tab), first, "a reloaded page is translated from memory");
+
+    let other = session.open(&pages.url("/foreign/repeats"));
+    session.ok("tab.translate", json!({ "tab": other }));
+    assert_eq!(copies(&session, &other), first, "another tab of the Space shares the memory");
+    session.ok("tab.translate", json!({ "tab": other, "state": "on", "to": "fr" }));
+    let french = copies(&session, &other);
+    assert_ne!(french, first, "another language is another translation");
+
+    assert_eq!(files_with(&session.data_file(""), b"COUNTED MENUE"), Vec::<std::path::PathBuf>::new(), "nothing is written to disk");
+    for (command, args) in [("data.clear", json!({ "types": ["cache"] })), ("history.clear", json!({}))] {
+        let before = copies(&session, &tab);
+        session.ok(command, args);
+        session.ok("history.nav", json!({ "tab": tab, "action": "reload" }));
+        assert_ne!(copies(&session, &tab), before, "{command} clears the memory");
+    }
+}
+
+#[test]
+fn an_ephemeral_space_takes_its_translations_with_it() {
+    let pages = Pages::start();
+    let session = Session::launch_with(&[("ORBWEAVE_TEST_TRANSLATION", "de en")], |_| {});
+    let translate_in = |space: &str| {
+        let opened = session.ok("tab.open", json!({ "url": pages.url("/foreign/repeats"), "background": false, "space": space }));
+        let tab = opened["tab"].as_str().expect("a tab").to_owned();
+        session.ok("tab.translate", json!({ "tab": tab }));
+        copies(&session, &tab)
+    };
+    session.ok("space.create", json!({ "name": "scratch", "ephemeral": true }));
+    let first = translate_in("scratch");
+    assert_eq!(translate_in("scratch"), first);
+    assert_ne!(translate_in("Personal"), first, "a normal Space does not see it");
+    session.ok("space.delete", json!({ "space": "scratch" }));
+    session.ok("space.create", json!({ "name": "scratch", "ephemeral": true }));
+    assert_ne!(translate_in("scratch"), first);
+}
+
+#[test]
+fn translation_stays_on_while_the_reader_stays_on_the_site() {
+    let pages = Pages::start();
+    let session = Session::launch_with(&[("ORBWEAVE_TEST_TRANSLATION", "de en")], |_| {});
+    let tab = session.open(&pages.url("/foreign/repeats"));
+    session.ok("tab.translate", json!({ "tab": tab }));
+    let first = copies(&session, &tab);
+    session.ok("click", json!({ "tab": tab, "target": "css:#link" }));
+    shows(&session, &tab, "fresh", "NEUE SEITE");
+    assert_eq!(copies(&session, &tab), first);
+    session.ok("history.nav", json!({ "tab": tab, "action": "back" }));
+    shows(&session, &tab, "link", "WEITER");
+    assert_eq!(copies(&session, &tab), first);
+    session.ok("history.nav", json!({ "tab": tab, "action": "forward" }));
+    shows(&session, &tab, "home", "STARTSEITE");
+    session.ok("click", json!({ "tab": tab, "target": "css:#home" }));
+    shows(&session, &tab, "home", "an english page");
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(text_of(&session, &tab, "home"), "an english page", "a page in the reader's language is left alone");
+    session.ok("click", json!({ "tab": tab, "target": "css:#back" }));
+    shows(&session, &tab, "fresh", "NEUE SEITE");
+
+    let elsewhere = pages.url("/foreign/linked").replace("127.0.0.1", "localhost");
+    session.ok("navigate", json!({ "tab": tab, "url": elsewhere }));
+    shows(&session, &tab, "fresh", "neue seite");
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(text_of(&session, &tab, "fresh"), "neue seite", "another site starts in its own language");
+    session.ok("tab.translate", json!({ "tab": tab }));
+    session.ok("tab.translate", json!({ "tab": tab }));
+    session.ok("history.nav", json!({ "tab": tab, "action": "reload" }));
+    shows(&session, &tab, "fresh", "neue seite");
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(text_of(&session, &tab, "fresh"), "neue seite", "off stays off");
+}
+
+#[test]
+fn texts_that_read_the_same_in_every_language_are_not_sent() {
+    let pages = Pages::start();
+    let session = Session::launch_with(&[("ORBWEAVE_TEST_TRANSLATION", "de en")], |_| {});
+    let tab = session.open(&pages.url("/foreign/spared"));
+    let texts = || all_of(&session, &tab, "p:not(.sent), address, li, div");
+    let before = texts();
+    let done = session.ok("tab.translate", json!({ "tab": tab }));
+    eventually("the other texts", || (all_of(&session, &tab, ".sent") == ["IM JANUAR 2026", "ZIMMER 12", "DEUTSCH"]).then_some(()));
+    assert_eq!(texts(), before);
+    assert_eq!(done["left"], json!(0), "{done}");
+    assert_eq!(done["done"], json!(3), "{done}");
+}
+
+#[test]
+fn a_long_paragraph_arrives_sentence_by_sentence() {
+    let pages = Pages::start();
+    let session = Session::launch_with(&[("ORBWEAVE_TEST_TRANSLATION", "de en 250")], |_| {});
+    let tab = session.open(&pages.url("/foreign/long"));
+    let original = text_of(&session, &tab, "long");
+    let log = "window.steps = []; new MutationObserver(() => window.steps.push(document.getElementById('long').textContent)).observe(document.getElementById('long'), { characterData: true, subtree: true }); return true;";
+    in_page(&session, &tab, log);
+    session.ok("tab.translate", json!({ "tab": tab }));
+    shows(&session, &tab, "after", "DANACH");
+    let squeezed = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let translated = squeezed(&original).to_uppercase();
+    assert_eq!(squeezed(&text_of(&session, &tab, "long")), translated);
+    let steps = in_page(&session, &tab, "return window.steps;");
+    let steps: Vec<String> = steps.as_array().into_iter().flatten().filter_map(Value::as_str).map(squeezed).collect();
+    assert!(steps.len() >= 6, "{steps:?}");
+    assert!(steps[0].starts_with("DER ERSTE SATZ HAT EINEN LINK DARIN. Der zweite"), "{}", steps[0]);
+    let kept = "const p = document.getElementById('long'); return [p.querySelector('a[href]').textContent, p.querySelector('b').textContent.replace(/\\s+/g, ' '), p.querySelector('i').textContent].join('|');";
+    assert_eq!(in_page(&session, &tab, kept), json!("EINEN LINK|SEHR FETT. UND|GANZ ZUM SCHLUSS"));
+    session.ok("tab.translate", json!({ "tab": tab }));
+    assert_eq!(text_of(&session, &tab, "long"), original);
+}
+
+#[test]
+fn text_that_changes_during_the_translation_is_followed_without_a_loop() {
+    let pages = Pages::start();
+    let session = Session::launch_with(&[("ORBWEAVE_TEST_TRANSLATION", "de en 20")], |_| {});
+    let tab = session.open(&pages.url("/foreign/live"));
+    session.ok("tab.translate", json!({ "tab": tab }));
+    let change = "document.getElementById('edited').textContent = 'mittendrin'; document.querySelector('#part b').textContent = 'andere'; document.getElementById('feed').innerHTML = '<p id=\"added\">neu <b>dazu</b></p>'; return true;";
+    in_page(&session, &tab, change);
+    shows(&session, &tab, "added", "NEU DAZU");
+    shows(&session, &tab, "edited", "MITTENDRIN");
+    shows(&session, &tab, "part", "DAS ANDERE WORT");
+    shows(&session, &tab, "clock", "UHR FERTIG");
+    shows(&session, &tab, "z30", "ZEILE NUMMER 30");
+    let fights = |session: &Session| in_page(session, &tab, "return window.fights;").as_u64().unwrap_or(0);
+    std::thread::sleep(Duration::from_secs(5));
+    let before = fights(&session);
+    assert!((1..=12).contains(&before), "the page and the translation argued {before} times");
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(fights(&session) <= before + 1, "the argument goes on");
+    session.ok("tab.translate", json!({ "tab": tab }));
+    for (id, text) in [("edited", "mittendrin"), ("part", "das andere wort"), ("added", "neu dazu"), ("clock", "uhr fertig")] {
+        assert_eq!(text_of(&session, &tab, id), text, "{id} is back");
+    }
+    in_page(&session, &tab, "document.getElementById('edited').textContent = 'zuletzt'; return true;");
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(text_of(&session, &tab, "edited"), "zuletzt", "nothing is watched once it is off");
+}
+
+#[test]
+fn a_hidden_tab_is_not_watched_until_it_is_shown_again() {
+    let pages = Pages::start();
+    let session = Session::launch_with(&[("ORBWEAVE_TEST_TRANSLATION", "de en")], |_| {});
+    let tab = session.open(&pages.url("/foreign/linked"));
+    session.ok("tab.translate", json!({ "tab": tab }));
+    shows(&session, &tab, "fresh", "NEUE SEITE");
+    session.open(&pages.url("/page/cover"));
+    eventually("the tab to be hidden", || (in_page(&session, &tab, "return document.hidden;") == json!(true)).then_some(()));
+    in_page(&session, &tab, "document.getElementById('fresh').textContent = 'verdeckt'; return true;");
+    std::thread::sleep(Duration::from_millis(800));
+    assert_eq!(text_of(&session, &tab, "fresh"), "verdeckt");
+    session.ok("tab.show", json!({ "tab": tab }));
+    shows(&session, &tab, "fresh", "VERDECKT");
+    session.open(&pages.url("/page/cover"));
+    session.ok("tab.sleep", json!({ "tab": tab }));
+    session.ok("tab.show", json!({ "tab": tab }));
+    shows(&session, &tab, "fresh", "NEUE SEITE");
+}
+
+#[test]
+fn the_text_in_view_comes_first_and_scrolling_moves_the_front() {
+    let pages = Pages::start();
+    let session = Session::launch_with(&[("ORBWEAVE_TEST_TRANSLATION", "de en 40")], |_| {});
+    let tab = session.open(&pages.url("/foreign/far"));
+    let range = "scrollTo(0, 5000); return [Math.floor(scrollY / 50) + 1, Math.ceil((scrollY + innerHeight) / 50)];";
+    let view = |js: &str| {
+        let seen = in_page(&session, &tab, js);
+        (seen[0].as_u64().expect("first line"), seen[1].as_u64().expect("last line"))
+    };
+    let order = || -> Vec<u64> {
+        in_page(&session, &tab, "return window.order;").as_array().into_iter().flatten().filter_map(Value::as_u64).collect()
+    };
+    let (first, last) = view(range);
+    session.ok("tab.translate", json!({ "tab": tab }));
+    let seen = usize::try_from(last - first).expect("a small view");
+    let early = eventually("the lines under the view", || Some(order()).filter(|order| order.len() > seen + 12));
+    let slack = 2;
+    assert!(early.iter().take(seen - slack).all(|line| (first - 1..=last + 1).contains(line)), "{first} to {last}: {early:?}");
+    assert!(early.iter().all(|line| *line + 1 >= first), "nothing above comes before what is below: {early:?}");
+
+    let (first, last) = view(
+        "window.jump = window.order.length; scrollTo(0, 15000); return [Math.floor(scrollY / 50) + 1, Math.ceil((scrollY + innerHeight) / 50)];",
+    );
+    let jump = usize::try_from(in_page(&session, &tab, "return window.jump;").as_u64().expect("a count")).expect("small");
+    let after = eventually("the new view", || Some(order()).filter(|order| order.len() > jump + 12));
+    let front = after[jump..].iter().position(|line| (first - 1..=last + 1).contains(line));
+    assert!(front.is_some_and(|at| at <= 6), "{first} to {last} comes within one batch: {:?}", &after[jump..]);
+}
+
+#[test]
+fn a_page_with_5000_texts_stays_responsive() {
+    let pages = Pages::start();
+    let session = Session::launch_with(&[("ORBWEAVE_TEST_TRANSLATION", "de en")], |_| {});
+    let tab = session.open(&pages.url("/foreign/many"));
+    let pauses = |what: &str| -> Vec<f64> {
+        let js = "const gaps = window.gaps.sort((a, b) => b - a); window.gaps = []; return gaps.slice(0, 8).map((gap) => Math.round(gap));";
+        let found = in_page(&session, &tab, js);
+        eprintln!("longest pauses of the page in ms, {what}: {found}");
+        found.as_array().into_iter().flatten().filter_map(Value::as_f64).collect()
+    };
+    std::thread::sleep(Duration::from_secs(1));
+    pauses("loading");
+    std::thread::sleep(Duration::from_secs(1));
+    pauses("idle");
+    let started = std::time::Instant::now();
+    session.ok("tab.translate", json!({ "tab": tab }));
+    shows(&session, &tab, "z600", "ZEILE NUMMER 600");
+    let first = started.elapsed();
+    let translating = pauses("translating");
+    assert!(translating.get(2).is_none_or(|pause| *pause < 1000.0), "the page keeps standing still: {translating:?}");
+    session.ok("tab.translate", json!({ "tab": tab }));
+    pauses("turned off");
+    let started = std::time::Instant::now();
+    session.ok("tab.translate", json!({ "tab": tab }));
+    shows(&session, &tab, "z600", "ZEILE NUMMER 600");
+    let again = started.elapsed();
+    pauses("from memory");
+    eprintln!("600 texts took {first:?}, and {again:?} from memory");
+    assert!(again < first / 2, "{again:?} after {first:?}");
 }
 
 fn in_page(session: &Session, tab: &str, js: &str) -> Value {
@@ -996,6 +1273,21 @@ fn the_start_page_searches_and_opens_addresses_in_its_own_tab() {
     session.ok("settings.set", json!({ "key": "general.new_tab_url", "value": pages.url("/page/chosen") }));
     let chosen = new_window_tab(&session);
     assert!(url_of(&session, &chosen).ends_with("/page/chosen"), "a set address replaces the start page");
+}
+
+#[test]
+fn a_page_a_person_opens_shows_and_one_an_agent_opens_stays_hidden() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let tab = |opened: &Value| opened["tab"].as_str().expect("tab id").to_owned();
+    let mine = tab(&session.ok("tab.open", json!({ "url": pages.url("/page/mine") })));
+    let theirs = tab(&session.agent("tab.open", json!({ "url": pages.url("/page/theirs") })).expect("open an agent tab"));
+    let listed = session.ok("tabs.list", json!({}));
+    let hidden = |id: &str| {
+        listed["tabs"].as_array().expect("tabs").iter().find(|entry| entry["tab"] == json!(id)).map(|entry| entry["background"].clone())
+    };
+    assert_eq!(hidden(&mine), Some(json!(false)), "{listed}");
+    assert_eq!(hidden(&theirs), Some(json!(true)), "{listed}");
 }
 
 #[test]

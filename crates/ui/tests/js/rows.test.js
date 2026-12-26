@@ -40,6 +40,14 @@
     eq(writes(() => updateRow(node, tabRow())), 0);
   });
 
+  test('rows tell a screen reader what they are and hold no extra tab stops', () => {
+    const tab = rendered(tabRow({ depth: 1, index: 2, size: 5, muted: true }));
+    eq(['role', 'aria-level', 'aria-posinset', 'aria-setsize', 'aria-selected', 'aria-description'].map((name) => tab.attributes[name]), ['treeitem', '2', '3', '5', 'true', 'Muted']);
+    ok(tab.all((child) => child.tagName === 'button').every((button) => button.attributes.tabindex === '-1'));
+    const folder = rendered({ kind: 'folder', id: 'f1', name: 'Trips', depth: 0, index: 0, size: 1, tabs: 1, collapsed: true });
+    eq(['role', 'aria-label', 'aria-expanded'].map((name) => folder.attributes[name]), ['treeitem', 'Trips, 1 tab', 'false']);
+  });
+
   test('a new title keeps the elements of the row', () => {
     const node = rendered(tabRow());
     const children = node.childNodes.slice();

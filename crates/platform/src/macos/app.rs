@@ -1,16 +1,17 @@
 use std::collections::HashMap;
+use std::ffi::c_void;
 use std::path::Path;
+use std::ptr::NonNull;
 use std::time::Duration;
 
 use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, NSObjectProtocol};
+use objc2::runtime::{AnyObject, Bool, NSObjectProtocol};
 use objc2::{MainThreadMarker, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSPasteboard, NSPasteboardTypeString, NSView, NSWindowOrderingMode,
-    NSWindowStyleMask, NSWorkspace,
+    NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSPasteboard, NSPasteboardTypeString, NSView, NSWindowStyleMask, NSWorkspace,
 };
-use objc2_foundation::{NSArray, NSError, NSProcessInfo, NSRect, NSSize, NSURL, NSUUID};
+use objc2_foundation::{NSArray, NSComparisonResult, NSError, NSPoint, NSProcessInfo, NSRect, NSSize, NSURL, NSUUID};
 use objc2_web_kit::{WKContentWorld, WKMediaPlaybackState, WKWebsiteDataStore};
 
 use super::capture;
@@ -28,7 +29,7 @@ use super::webview::{self, Build, WebViewEntry, Worlds, load_address, set_occlus
 use super::window::{self, HostParts, WindowParts, content_size};
 use crate::script::{AGENT_WORLD, chrome_receive, eval_body};
 use crate::types::{
-    Content, Cookie, Event, HostId, Image, Key, Menu, Modifiers, Parent, Rect, Reply, Store, WebViewId, WebViewOptions, WindowId,
+    Content, Cookie, Corners, Event, HostId, Image, Key, Menu, Modifiers, Parent, Rect, Reply, Store, WebViewId, WebViewOptions, WindowId,
     WindowOptions, World,
 };
 use crate::uuid::uuid_string;
@@ -51,7 +52,22 @@ pub struct App {
     audio_polling: bool,
 }
 
+const BOTTOM_CORNERS: usize = 0b1100;
+const ALL_CORNERS: usize = 0b1111;
+
+unsafe extern "C-unwind" fn last_in_order(a: NonNull<NSView>, b: NonNull<NSView>, top: *mut c_void) -> NSComparisonResult {
+    if a.as_ptr().cast() == top {
+        NSComparisonResult::Descending
+    } else if b.as_ptr().cast() == top {
+        NSComparisonResult::Ascending
+    } else {
+        NSComparisonResult::Same
+    }
+}
+
 impl App {
+    pub const LAYERS_CHROME: bool = true;
+
     pub(crate) fn new(mtm: MainThreadMarker) -> Self {
         Self {
             mtm,
@@ -332,6 +348,35 @@ impl App {
         }
     }
 
+    pub fn set_window_buttons(&mut self, id: WindowId, offset: Option<f64>) {
+        let Some(parts) = self.windows.get(&id) else {
+            return;
+        };
+        let offset = if parts.window.styleMask().contains(NSWindowStyleMask::FullScreen) { Some(0.0) } else { offset };
+        for (button, x) in &parts.buttons {
+            button.setHidden(offset.is_none());
+            if let Some(offset) = offset {
+                button.setFrameOrigin(NSPoint::new(x + offset, button.frame().origin.y));
+            }
+        }
+    }
+
+    pub fn set_corner_radius(&mut self, id: WebViewId, radius: f64, corners: Corners) {
+        if let Some(entry) = self.webviews.get(&id) {
+            entry.view.setWantsLayer(true);
+            let layer: *mut AnyObject = unsafe { msg_send![&*entry.view, layer] };
+            if let Some(layer) = unsafe { layer.as_ref() } {
+                let mask = match corners {
+                    Corners::All => ALL_CORNERS,
+                    Corners::Bottom => BOTTOM_CORNERS,
+                };
+                let _: () = unsafe { msg_send![layer, setMaskedCorners: mask] };
+                let _: () = unsafe { msg_send![layer, setCornerRadius: radius] };
+                let _: () = unsafe { msg_send![layer, setMasksToBounds: Bool::new(radius > 0.0)] };
+            }
+        }
+    }
+
     pub fn set_visible(&mut self, id: WebViewId, visible: bool) {
         if let Some(entry) = self.webviews.get(&id) {
             entry.view.setHidden(!visible);
@@ -360,7 +405,8 @@ impl App {
             return;
         };
         if let Some(superview) = unsafe { entry.view.superview() } {
-            superview.addSubview_positioned_relativeTo(&entry.view, NSWindowOrderingMode::Above, None);
+            let top = Retained::as_ptr(&entry.view).cast::<c_void>().cast_mut();
+            unsafe { superview.sortSubviewsUsingFunction_context(last_in_order, top) };
         }
     }
 

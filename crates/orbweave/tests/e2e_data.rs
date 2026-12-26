@@ -386,6 +386,59 @@ fn imports_read_exported_bookmarks_into_a_new_space() {
 }
 
 #[test]
+fn arc_imports_bring_looks_and_accept_both_files() {
+    let app = App::launch();
+    let color = |red: f64, green: f64, blue: f64| json!({ "red": red, "green": green, "blue": blue, "alpha": 1 });
+    let gradient = json!({ "baseColors": [color(1.0, 0.5, 0.0), color(0.0, 0.2, 1.0)] });
+    let sidebar = json!({ "sidebar": { "containers": [{ "global": {} }, {
+        "spaces": ["A", {
+            "id": "A",
+            "title": "Research",
+            "customInfo": {
+                "iconType": { "icon": "star" },
+                "windowTheme": { "background": { "single": { "_0": { "style": { "color": { "_0": { "blendedGradient": { "_0": gradient } } } } } } } }
+            },
+            "newContainerIDs": [{ "pinned": {} }, "P", { "unpinned": {} }, "U"]
+        }],
+        "items": [
+            { "id": "P", "childrenIds": ["F"] },
+            { "id": "F", "title": "Docs", "childrenIds": ["T1"] },
+            { "id": "T1", "data": { "tab": { "savedURL": "https://docs.example.com/", "savedTitle": "Docs" } } },
+            { "id": "U", "childrenIds": ["T2"] },
+            { "id": "T2", "data": { "tab": { "savedURL": "https://today.example.com/", "savedTitle": "Today" } } }
+        ]
+    }] } });
+    let json_file = app.dir().join("StorableSidebar.json");
+    std::fs::write(&json_file, sidebar.to_string()).expect("write sidebar");
+    let json_path = json_file.to_string_lossy().into_owned();
+    let expected = json!({
+        "name": "Research", "icon": "\u{2b50}", "color": "#ff8000", "accent": "#0033ff",
+        "links": 2, "pinnedLinks": 1, "folders": 1, "todayLinks": 1, "created": true
+    });
+    for arguments in [vec!["import", "arc", "--file", &json_path, "--dry-run"], vec!["import", "arc", "--file", &json_path]] {
+        let mut result = app.human_json(&arguments);
+        let space = result["spaces"][0].as_object_mut().expect("space");
+        assert!(space.remove("space").is_some());
+        assert_eq!(result["spaces"][0], expected, "{result}");
+    }
+    let listed = app.agent_json(&["spaces", "list"]);
+    let research = listed["spaces"].as_array().expect("spaces").iter().find(|s| s["name"] == json!("Research")).expect("Research").clone();
+    assert_eq!((&research["color"], &research["icon"]), (&json!("#ff8000"), &json!("\u{2b50}")), "{listed}");
+
+    let export = app.dir().join("Arc Data Export.md");
+    let text = "# Travel\n\n## Favorites\n- https://maps.example.com/\n\n## Trips\n- https://trips.example.com/\n\n### 2026\n- https://trips.example.com/2026\n";
+    std::fs::write(&export, text).expect("write export");
+    let export_path = export.to_string_lossy().into_owned();
+    let travel = app.human_json(&["import", "arc", "--file", &export_path]);
+    let space = &travel["spaces"][0];
+    assert_eq!((&space["name"], &space["pinnedLinks"], &space["folders"]), (&json!("Travel"), &json!(3), &json!(2)), "{travel}");
+
+    std::fs::write(&export, "nothing to see").expect("write junk");
+    let refused = app.human(&["import", "arc", "--file", &export_path]);
+    assert!(!refused.0, "{}", refused.1);
+}
+
+#[test]
 fn backups_run_verify_restore_and_schedule_with_sessions_sealed() {
     let site = Site::start();
     let app = App::launch();

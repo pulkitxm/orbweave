@@ -1,59 +1,31 @@
-html {
-  scroll-padding-top: var(--space-6);
-}
-
-body {
-  overflow-y: auto;
-  background: var(--bg);
-}
-
-.column {
-  width: min(var(--w-form), 100%);
-  margin: 0 auto;
-  padding: var(--space-10) var(--space-4) var(--space-16);
-}
-
-h1 {
-  margin: 0 0 var(--space-4);
-  font-size: var(--type-lg);
-  line-height: var(--type-lg-lh);
-  font-weight: 600;
-  text-wrap: balance;
-}
-
-h2 {
-  margin: 0 0 var(--space-3);
-  font-size: var(--type-md);
-  line-height: var(--type-md-lh);
-  font-weight: 600;
-  scroll-margin-top: var(--space-6);
-}
-
-.section-nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  margin-bottom: var(--space-8);
-}
-
-.section-nav a {
-  display: inline-flex;
-  align-items: center;
-  height: var(--control-h-sm);
-  padding-inline: var(--space-2);
-  border-radius: var(--radius-sm);
-  color: var(--text-secondary);
-  text-decoration: none;
-  transition: background-color var(--dur-hover) ease, color var(--dur-hover) ease;
-}
-
-.section-nav a[aria-current] {
-  background: var(--control-hover);
-  color: var(--text);
+.section-picker {
+  display: none;
+  width: 100%;
 }
 
 .section {
-  margin-bottom: var(--space-10);
+  scroll-margin-top: var(--space-16);
+}
+
+.section:not([data-away], [data-miss]) ~ .section {
+  margin-top: var(--space-10);
+}
+
+.group,
+.panel {
+  margin-bottom: var(--space-6);
+}
+
+[data-away] {
+  display: none;
+}
+
+[data-loading] .field-control {
+  visibility: hidden;
+}
+
+[data-loading] .switch * {
+  transition: none;
 }
 
 .section-hint {
@@ -61,21 +33,15 @@ h2 {
   color: var(--text-secondary);
 }
 
-.card {
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--border-subtle);
-  background: var(--surface-raised);
-}
-
 .field {
   display: flex;
   align-items: center;
   gap: var(--space-4);
-  min-height: 48px;
-  padding: var(--space-2) var(--space-4);
+  min-height: 56px;
+  padding: var(--space-px10) var(--space-4);
 }
 
-.card > :not([hidden], [data-miss]) ~ :not([hidden], [data-miss]) {
+.card:not(.entry-form) > :not([hidden], [data-miss]) ~ :not([hidden], [data-miss]) {
   border-top: 1px solid var(--border-subtle);
 }
 
@@ -87,7 +53,7 @@ h2 {
   opacity: 0.4;
 }
 
-.field-group .engine-inputs {
+.field-group .list-form {
   padding: var(--space-1) var(--space-4) var(--space-3);
 }
 
@@ -97,6 +63,8 @@ h2 {
 }
 
 .field-label {
+  font-size: var(--type-row);
+  line-height: var(--type-row-lh);
   overflow-wrap: anywhere;
 }
 
@@ -130,11 +98,8 @@ h2 {
   max-width: 60%;
 }
 
-h3 {
-  margin: var(--space-6) 0 var(--space-2);
-  font-size: var(--type-base);
-  line-height: var(--type-base-lh);
-  font-weight: 600;
+.entry-place + h3 {
+  margin-top: var(--space-6);
 }
 
 .note {
@@ -157,10 +122,6 @@ h3 {
 .login-search,
 .settings-search {
   width: 100%;
-  margin-bottom: var(--space-2);
-}
-
-.settings-search {
   margin-bottom: var(--space-3);
 }
 
@@ -225,36 +186,69 @@ input[type="password"] {
   background: var(--control);
 }
 
-.engine-form {
+.entry-place {
   margin-top: var(--space-3);
 }
 
-.engine-inputs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
+.entry-place .note {
+  margin-top: var(--space-2);
 }
 
-.engine-inputs input,
-.engine-inputs select,
-.engine-inputs textarea {
-  flex: 1 1 8rem;
+.entry-form {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-3);
+  padding: var(--space-4);
 }
 
-.engine-inputs textarea {
+.entry-title {
+  font-size: var(--type-row);
+  line-height: var(--type-row-lh);
+  font-weight: 600;
+}
+
+.entry-title,
+.entry.wide,
+.entry-form .error,
+.entry-actions {
+  grid-column: 1 / -1;
+}
+
+.entry {
+  display: grid;
+  gap: var(--space-1);
+  align-content: start;
+}
+
+.entry textarea {
   height: auto;
   padding-block: var(--space-px6);
   resize: vertical;
 }
 
-.engine-inputs input.short {
-  flex: 0 1 6rem;
+.entry-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
 }
 
-@media (hover: hover) and (pointer: fine) {
-  .section-nav a:hover {
-    background: var(--control);
-    color: var(--text);
+.list-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.list-form input,
+.list-form select {
+  flex: 1 1 8rem;
+}
+
+@media (max-width: 720px) {
+  .side-nav {
+    display: none;
+  }
+  .section-picker {
+    display: block;
   }
 }
 
