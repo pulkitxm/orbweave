@@ -696,7 +696,7 @@ fn a_page_learns_only_common_facts_about_the_machine() {
     const GLASS: &str =
         "const gl = document.createElement('canvas').getContext('webgl'); const more = gl.getExtension('WEBGL_debug_renderer_info');
         return [gl.getParameter(gl.RENDERER), gl.getParameter(more.UNMASKED_RENDERER_WEBGL)].join()";
-    const CLOCK: &str = "const seen = new Set(); while (seen.size < 5) seen.add(performance.now()); const all = [...seen]; return Math.min(...all.slice(1).map((time, index) => time - all[index]))";
+    const CLOCK: &str = "const seen = new Set(); while (seen.size < 5) seen.add(performance.now()); const all = [...seen]; return Math.min(...all.slice(1).map((time, index) => Math.round((time - all[index]) * 1000) / 1000))";
     const FONTS: &str = "const pen = document.createElement('canvas').getContext('2d'); const width = (font) => { pen.font = '40px ' + font; return pen.measureText('mmmwwwlli').width; };
         return ['DejaVu Sans', 'Liberation Sans', 'Noto Sans', 'Ubuntu', 'Cantarell'].filter((name) => width(`'${name}', monospace`) !== width('monospace')).length";
     let web = Web::start();
