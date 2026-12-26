@@ -1,6 +1,7 @@
 mod annotations;
 mod budget;
 mod cmap;
+mod columns;
 mod content;
 mod document;
 mod encoding;
@@ -10,6 +11,7 @@ mod glyph_names;
 mod glyphs;
 mod inflate;
 mod layout;
+mod line;
 mod lock;
 mod lzw;
 mod metrics;

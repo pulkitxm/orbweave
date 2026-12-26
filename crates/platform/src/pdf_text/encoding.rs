@@ -52,7 +52,12 @@ pub(super) fn numbered_glyph(number: u8) -> Option<String> {
         15 | 31 => "ffl",
         16 => "“",
         17 => "”",
+        18 => "„",
+        19 => "«",
+        20 => "»",
         21 => "–",
+        22 => "\u{2014}",
+        25 => "ı",
         0x80.. => {
             let row = CORK_UPPER.get(usize::from(number - 0x80) / 32)?;
             return row.chars().nth(usize::from(number) % 32).map(String::from);
