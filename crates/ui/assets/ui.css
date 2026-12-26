@@ -1098,6 +1098,14 @@ textarea {
   z-index: 5;
 }
 
+.quick-bar .btn {
+  display: block;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .quick-host {
   flex: 1;
   min-width: 0;
