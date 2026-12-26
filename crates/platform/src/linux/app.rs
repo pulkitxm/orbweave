@@ -69,6 +69,8 @@ pub(crate) fn session_directories(store: [u8; 16]) -> (std::path::PathBuf, std::
 }
 
 impl App {
+    pub const LAYERS_CHROME: bool = true;
+
     pub(crate) fn new(main_loop: Ptr) -> Self {
         Self {
             next_id: 0,
@@ -307,6 +309,8 @@ impl App {
             self.refresh(entry.parent);
         }
     }
+
+    pub fn set_corner_radius(&mut self, _id: WebViewId, _radius: f64) {}
 
     pub fn set_visible(&mut self, id: WebViewId, visible: bool) {
         if !visible {

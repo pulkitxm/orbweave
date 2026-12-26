@@ -11,8 +11,8 @@
   const PIP_HEIGHT = 240;
   const PIP_BAR = 32;
   const PIP_MARGIN = 16;
-  const PANE_GAP = 1;
-  const FOCUS_EDGE = 2;
+  const PANE_GAP = 8;
+  const FRAME = 8;
 
   function clamp(value, low, high) {
     const n = Number(value);
@@ -40,14 +40,17 @@
     const lane = Math.max(0, Math.round(input.lane || 0));
     const foot = Math.max(0, Math.round(input.foot || 0));
     const reserved = mode === 'docked' ? Math.min(sidebarWidth, width) : 0;
-    const x = side === 'left' ? reserved : 0;
+    const frame = input.framed ? FRAME : 0;
+    const outer = mode === 'docked' ? frame : frame * 2;
+    const x = side === 'left' && mode === 'docked' ? reserved : frame;
     return {
       mode,
       side,
       lane,
       foot,
+      frame,
       sidebarWidth,
-      content: { x, y: lane, width: Math.max(0, width - reserved), height: Math.max(0, height - lane - foot) },
+      content: { x, y: frame + lane, width: Math.max(0, width - reserved - outer), height: Math.max(0, height - lane - foot - frame * 2) },
     };
   }
 
@@ -68,11 +71,10 @@
 
   function panes(content, layout, count) {
     if (count <= 1) return [Object.assign({}, content)];
-    const inner = (r) => ({ x: r.x, y: r.y + FOCUS_EDGE, width: Math.max(1, r.width), height: Math.max(1, r.height - FOCUS_EDGE) });
     const out = [];
     if (layout === 'rows') {
       const h = Math.max(1, (content.height - PANE_GAP * (count - 1)) / count);
-      for (let i = 0; i < count; i += 1) out.push(inner({ x: content.x, y: content.y + i * (h + PANE_GAP), width: content.width, height: h }));
+      for (let i = 0; i < count; i += 1) out.push({ x: content.x, y: content.y + i * (h + PANE_GAP), width: content.width, height: h });
       return out;
     }
     if (layout === 'grid') {
@@ -84,16 +86,16 @@
         const row = Math.floor(i / columns);
         const column = i % columns;
         const alone = i === count - 1 && count % columns === 1;
-        out.push(inner({ x: content.x + column * (w + PANE_GAP), y: content.y + row * (h + PANE_GAP), width: alone ? content.width : w, height: h }));
+        out.push({ x: content.x + column * (w + PANE_GAP), y: content.y + row * (h + PANE_GAP), width: alone ? content.width : w, height: h });
       }
       return out;
     }
     const w = Math.max(1, (content.width - PANE_GAP * (count - 1)) / count);
-    for (let i = 0; i < count; i += 1) out.push(inner({ x: content.x + i * (w + PANE_GAP), y: content.y, width: w, height: content.height }));
+    for (let i = 0; i < count; i += 1) out.push({ x: content.x + i * (w + PANE_GAP), y: content.y, width: w, height: content.height });
     return out;
   }
 
-  function message(layout, overlay, peek, slide) {
+  function message(layout, overlay, peek, slide, radius) {
     return {
       type: 'layout',
       content: Object.assign({}, layout.content),
@@ -101,6 +103,7 @@
       overlay: !!overlay || layout.mode === 'overlay',
       peek: peek ? Object.assign({}, peek) : null,
       slide: slide > 0 ? Math.round(slide) : 0,
+      radius: radius || 0,
     };
   }
 
@@ -117,7 +120,7 @@
 
   function sameMessage(a, b) {
     if (!a || !b) return false;
-    return sameRect(a.content, b.content) && sameRect(a.peek || null, b.peek || null) && a.sidebar === b.sidebar && a.overlay === b.overlay;
+    return sameRect(a.content, b.content) && sameRect(a.peek || null, b.peek || null) && a.sidebar === b.sidebar && a.overlay === b.overlay && a.radius === b.radius;
   }
 
   function offsets(heights) {
@@ -147,7 +150,7 @@
     PEEK_BAR,
     PIP_BAR,
     PANE_GAP,
-    FOCUS_EDGE,
+    FRAME,
     clamp,
     clampSidebarWidth,
     sidebarMode,

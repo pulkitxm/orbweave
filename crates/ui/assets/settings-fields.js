@@ -23,6 +23,7 @@ globalThis.OrbSettingsFields = [
     "fields": [
       { "key": "appearance.mode", "group": "Look", "type": "select", "label": "Light or dark", "options": [{"value": "system", "label": "Match system"}, {"value": "light", "label": "Light"}, {"value": "dark", "label": "Dark"}], "hint": "Colors of orbweave and of sites that support both." },
       { "key": "appearance.motion", "group": "Look", "type": "select", "label": "Animations", "options": [{"value": "system", "label": "Match system"}, {"value": "full", "label": "Full"}, {"value": "reduced", "label": "Reduced"}, {"value": "off", "label": "Off"}], "hint": "Reduced keeps fades and drops movement; off removes every animation." },
+      { "key": "appearance.page_frame", "group": "Look", "type": "toggle", "label": "Frame the page", "hint": "Show the page as a card, with a thin edge in the color of the Space around it." },
       { "key": "appearance.sidebar_side", "group": "Sidebar", "type": "select", "label": "Sidebar position", "options": [{"value": "left", "label": "Left"}, {"value": "right", "label": "Right"}], "hint": "The side of the window that holds your tabs." },
       { "key": "appearance.sidebar_width", "group": "Sidebar", "type": "number", "label": "Sidebar width", "min": 200, "max": 400, "unit": "px", "hint": "You can also drag the edge of the sidebar." },
       { "key": "appearance.sidebar_hidden", "group": "Sidebar", "type": "toggle", "label": "Hide sidebar", "hint": "Show it again with the sidebar shortcut." },

@@ -1,7 +1,7 @@
 html,
 body {
   overflow: hidden;
-  background: var(--surface);
+  background: transparent;
   user-select: none;
   -webkit-user-select: none;
 }
@@ -16,6 +16,9 @@ textarea {
   --space-color: #7c6cf2;
   --lane-h: 0px;
   --foot-h: 0px;
+  --tint: color-mix(in oklab, var(--space-color) var(--space-tint), var(--surface));
+  --frame: 0px;
+  --page-radius: 0px;
   --content-x: var(--sidebar-w);
   --content-w: calc(100vw - var(--sidebar-w));
   --folder-gray: #71717a;
@@ -29,6 +32,7 @@ textarea {
   --folder-pink: #db2777;
   position: fixed;
   inset: 0;
+  overflow: hidden;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -56,7 +60,7 @@ textarea {
   flex-direction: column;
   gap: var(--space-2);
   padding: 0 var(--space-2) var(--space-2);
-  background: color-mix(in oklab, var(--space-color) var(--space-tint), var(--surface));
+  background: var(--tint);
   border-inline-end: 1px solid var(--border-subtle);
   transition: transform var(--dur-chrome-exit) var(--ease-out);
 }
@@ -117,8 +121,8 @@ textarea {
   gap: var(--space-px6);
   height: var(--control-h);
   flex: none;
-  padding-inline: var(--space-3);
-  border-radius: var(--radius-full);
+  padding-inline: var(--space-px10) var(--space-px6);
+  border-radius: var(--radius-md);
   background: var(--control);
   overflow: hidden;
   color: var(--text-secondary);
@@ -392,7 +396,8 @@ textarea {
 
 .row-tab[aria-selected="true"],
 .row-tab[aria-selected="true"]:hover {
-  background: var(--control-hover);
+  background: var(--tab-on);
+  box-shadow: var(--shadow-sm);
 }
 
 .row-tab:focus-visible,
@@ -402,14 +407,23 @@ textarea {
   box-shadow: inset 0 0 0 2px var(--focus-ring);
 }
 
-.row .close {
-  visibility: hidden;
+.row [data-action="close"],
+.row [data-action="reset"] {
+  display: none;
 }
 
-.row:hover .close,
-.row:focus-within .close,
-.row[aria-selected="true"] .close {
-  visibility: visible;
+.row:hover [data-action],
+.row:focus-within [data-action] {
+  display: inline-grid;
+}
+
+.section-action {
+  height: var(--control-h-sm);
+  padding-inline: var(--space-2);
+  border-radius: var(--radius-sm);
+  font-size: var(--type-sm);
+  color: var(--text-secondary);
+  transition: background-color var(--dur-row) ease, color var(--dur-row) ease;
 }
 
 .row .state {
@@ -769,14 +783,26 @@ textarea {
 
 .page-area {
   position: absolute;
-  top: 0;
-  bottom: 0;
+  top: var(--frame);
+  bottom: var(--frame);
   left: var(--content-x);
   width: var(--content-w);
-  background: var(--bg);
+  border-radius: var(--page-radius);
+  box-shadow: var(--shadow-page), 0 0 0 100vmax var(--tint);
+  overflow: hidden;
+}
+
+#app[data-framed="true"] .sidebar {
+  border-inline: 0;
+}
+
+.page-area:has(.pane) {
+  overflow: visible;
 }
 
 .lane {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -784,6 +810,7 @@ textarea {
   padding-inline: var(--space-2);
   overflow: hidden;
   border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg);
 }
 
 #app[data-kind="quick"] .lane,
@@ -853,25 +880,31 @@ textarea {
   right: 0;
   top: var(--lane-h);
   bottom: var(--foot-h);
+  border-radius: var(--page-radius);
+  box-shadow: 0 0 0 100vmax var(--bg);
 }
 
-.panes:not(:empty) {
-  background: var(--border-subtle);
+.panes:has(.pane) {
+  box-shadow: none;
+}
+
+#app[data-layered="false"] .panes,
+#app[data-empty="true"] .panes {
+  background: var(--bg);
 }
 
 .pane {
   position: absolute;
+  border-radius: var(--page-radius);
+  box-shadow: var(--shadow-page), 0 0 0 8px var(--tint);
+}
+
+#app[data-layered="false"] .pane {
   background: var(--bg);
 }
 
-.pane.focused::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 0;
-  height: 2px;
-  background: var(--accent);
+.pane.focused {
+  outline: 2px solid var(--accent);
 }
 
 .toasts {
@@ -962,7 +995,6 @@ textarea {
   height: var(--peek-h);
   z-index: 24;
   border-radius: var(--radius-xl);
-  background: var(--surface-raised);
   border: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-lg);
   overflow: hidden;
@@ -982,6 +1014,7 @@ textarea {
   gap: 0;
   height: 40px;
   padding-inline: var(--space-3) var(--space-2);
+  background: var(--surface-raised);
 }
 
 .peek-card[data-mode="pip"] .peek-head {
@@ -1122,6 +1155,8 @@ textarea {
   z-index: 40;
   min-width: 180px;
   max-width: 300px;
+  max-height: calc(100vh - 8px);
+  overflow-y: auto;
   padding: var(--space-1);
   border-radius: var(--radius-lg);
   border: 1px solid var(--border-subtle);
@@ -1203,6 +1238,13 @@ textarea {
   .new-tab:hover {
     color: var(--text);
   }
+  .section-action:hover {
+    background: var(--control);
+    color: var(--text);
+  }
+  .section-action.danger:hover {
+    color: var(--danger);
+  }
   .menu-item:not([aria-disabled="true"]):hover {
     background: var(--control-hover);
   }
@@ -1214,6 +1256,9 @@ textarea {
 }
 
 @media (pointer: coarse) {
+  .row [data-action] {
+    display: inline-grid;
+  }
   .row,
   .menu-item,
   .result {

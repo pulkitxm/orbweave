@@ -20,6 +20,7 @@
   const FIND_DEBOUNCE = 120;
   const HISTORY_DEBOUNCE = 80;
   const QUICK_BAR = 40;
+  const PAGE_RADIUS = 10;
   const FOLDER_COLORS = ['gray', 'red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'pink'];
   const DIALOG_BUTTONS = {
     alert: [{ label: 'Dismiss', allow: true, primary: true }],
@@ -672,7 +673,7 @@
 
   function renderDivider(node) {
     node.removeAttribute('role');
-    node.replaceChildren(h('span', { class: 'section-label', text: 'Today' }), h('button', { class: 'btn quiet small', type: 'button', text: 'Clear', title: 'Archive every tab in Today', onclick: () => fire('today.clear') }));
+    node.replaceChildren(h('span', { class: 'section-label', text: 'Today' }), h('button', { class: 'section-action', type: 'button', text: 'Clear', title: 'Archive every tab in Today', onclick: () => fire('today.clear') }));
   }
 
   function renderFolder(node, row) {
@@ -889,13 +890,13 @@
     if (nodes.length && nodes[nodes.length - 1].className === 'menu-sep') nodes.pop();
     fill(el.menu, nodes);
     el.menu.hidden = false;
-    const rect = el.menu.getBoundingClientRect();
-    const left = Math.max(4, Math.min(x, ui.viewport.width - rect.width - 4));
-    const top = Math.max(4, Math.min(y, ui.viewport.height - rect.height - 4));
+    const width = el.menu.offsetWidth;
+    const left = Math.max(4, Math.min(x, ui.viewport.width - width - 4));
+    const top = Math.max(4, Math.min(y, ui.viewport.height - el.menu.offsetHeight - 4));
     el.menu.style.left = left + 'px';
     el.menu.style.top = top + 'px';
     const sidebarRight = ui.layout && ui.layout.mode !== 'hidden' && ui.layout.side === 'left' ? ui.layout.sidebarWidth : 0;
-    const spills = left + rect.width > sidebarRight || (ui.layout && ui.layout.side === 'right');
+    const spills = left + width > sidebarRight || (ui.layout && ui.layout.side === 'right');
     ui.menu = { overlay: spills, opener: opener || doc.activeElement };
     const first = el.menu.querySelector('.menu-item:not([aria-disabled])');
     if (first) first.focus();
@@ -1005,7 +1006,7 @@
     el.agents.hidden = !list.length;
     if (!list.length) return el.agents.replaceChildren();
     el.agents.replaceChildren(
-      h('div', { class: 'section-row' }, [h('span', { class: 'section-label', text: 'Agents' }), h('button', { class: 'btn quiet small danger', type: 'button', text: 'Stop all', onclick: () => fire('agents.stop', { all: true }) })]),
+      h('div', { class: 'section-row' }, [h('span', { class: 'section-label', text: 'Agents' }), h('button', { class: 'section-action danger', type: 'button', text: 'Stop all', onclick: () => fire('agents.stop', { all: true }) })]),
       ...list.map((agent) =>
         h('div', { class: 'agent-row' }, [
           h('span', { class: 'agent-icon', icon: 'agent', 'aria-hidden': 'true' }),
@@ -1074,7 +1075,7 @@
     if (!forced && el.downloads.dataset.key === key) return;
     el.downloads.dataset.key = key;
     const now = Date.now();
-    const head = h('div', { class: 'popover-head' }, [h('span', { class: 'section-label', text: 'Downloads' }), list.length ? h('button', { class: 'btn quiet small', type: 'button', text: 'Clear list', onclick: () => fire('downloads.clear') }) : null]);
+    const head = h('div', { class: 'popover-head' }, [h('span', { class: 'section-label', text: 'Downloads' }), list.length ? h('button', { class: 'section-action', type: 'button', text: 'Clear list', onclick: () => fire('downloads.clear') }) : null]);
     if (!list.length) {
       el.downloads.dataset.state = 'empty';
       return el.downloads.replaceChildren(head, h('div', { class: 'empty' }, [h('b', { text: 'No downloads yet' }), h('span', { text: 'Files you download show up here.' }), h('button', { class: 'btn small', type: 'button', text: 'Show history', onclick: () => fire('library.show') })]));
@@ -1276,8 +1277,9 @@
 
   function refreshPalette() {
     const model = Palette.build({ state: ui.state, query: ui.palette.query, mode: ui.palette.mode, tab: activeId(), commands: ui.commands, history: ui.palette.history });
+    const chosen = ui.palette.selected > 0 && ui.palette.model.flat[ui.palette.selected];
     ui.palette.model = model;
-    if (ui.palette.selected >= model.flat.length) ui.palette.selected = Math.max(0, model.flat.length - 1);
+    ui.palette.selected = Math.max(0, chosen ? model.flat.findIndex((item) => item.id === chosen.id) : 0);
     renderPaletteList();
   }
 
@@ -1416,18 +1418,25 @@
     const quick = ui.kind === 'quick';
     const lane = quick ? QUICK_BAR : ui.find.open || !el.agentBar.hidden ? TOP_LANE : 0;
     const foot = ui.toasts.length ? FOOT_LANE : 0;
+    const framed = !quick && appearance().page_frame !== false;
+    const radius = framed && ui.state.platform === 'macos' ? PAGE_RADIUS : 0;
     const look = quick ? Object.assign({}, appearance(), { sidebar_hidden: true }) : appearance();
-    const layout = Layout.compute({ width: ui.viewport.width, height: ui.viewport.height, appearance: look, revealed: ui.revealed && !quick, sidebarWidth: ui.localWidth, lane, foot });
+    const layout = Layout.compute({ width: ui.viewport.width, height: ui.viewport.height, appearance: look, revealed: ui.revealed && !quick, sidebarWidth: ui.localWidth, framed, lane, foot });
     const slide = Layout.slides(ui.layout, layout) ? slideMs() : 0;
     ui.layout = layout;
     const c = layout.content;
     setStyle(el.app, '--sidebar-w', layout.sidebarWidth + 'px');
     setStyle(el.app, '--content-x', c.x + 'px');
     setStyle(el.app, '--content-w', c.width + 'px');
+    setStyle(el.app, '--frame', layout.frame + 'px');
+    setStyle(el.app, '--page-radius', radius + 'px');
     setStyle(el.app, '--lane-h', lane + 'px');
     setStyle(el.app, '--foot-h', foot + 'px');
     setData(el.app, 'sidebar', quick ? 'hidden' : layout.mode);
     setData(el.app, 'side', layout.side);
+    setData(el.app, 'empty', String(!activeId()));
+    setData(el.app, 'framed', String(framed));
+    setData(el.app, 'layered', String(ui.state.platform !== 'windows'));
     renderPanes(c);
     const info = peekInfo();
     let peek = null;
@@ -1441,7 +1450,7 @@
     }
     const overlay = ui.palette.open || !!(ui.menu && ui.menu.overlay);
     setHidden(el.backdrop, !((info && info.mode === 'panel') || ui.palette.open || layout.mode === 'overlay'));
-    const message = Layout.message(layout, overlay, peek, slide);
+    const message = Layout.message(layout, overlay, peek, slide, radius);
     if (!Layout.sameMessage(message, ui.sent)) {
       ui.sent = message;
       bridge.send(message);
@@ -1460,7 +1469,7 @@
     const rects = Layout.panes({ x: 0, y: 0, width: content.width, height: content.height }, split.layout, count);
     fill(el.panes, rects.map((r, i) => {
         const node = h('div', { class: 'pane' + (i === split.focused ? ' focused' : '') });
-        node.style.cssText = 'left:' + r.x + 'px;top:' + (r.y - Layout.FOCUS_EDGE) + 'px;width:' + r.width + 'px;height:' + (r.height + Layout.FOCUS_EDGE) + 'px';
+        node.style.cssText = 'left:' + r.x + 'px;top:' + r.y + 'px;width:' + r.width + 'px;height:' + r.height + 'px';
         return node;
       }),
     );

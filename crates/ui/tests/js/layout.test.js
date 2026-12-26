@@ -8,6 +8,13 @@
     eq(out.mode, 'docked');
   });
 
+  test('a framed page keeps the same edge on every free side', () => {
+    const size = { width: 1000, height: 600, framed: true };
+    eq(L.compute({ ...size, appearance: { sidebar_width: 240 } }).content, { x: 240, y: 8, width: 752, height: 584 });
+    eq(L.compute({ ...size, appearance: { sidebar_width: 240, sidebar_side: 'right' } }).content, { x: 8, y: 8, width: 752, height: 584 });
+    eq(L.compute({ ...size, lane: 44, appearance: { sidebar_hidden: true } }).content, { x: 8, y: 52, width: 984, height: 540 });
+  });
+
   test('the default sidebar is 240 wide and clamps to 200 to 400', () => {
     eq(L.compute({ width: 1200, height: 800, appearance: {} }).sidebarWidth, 240);
     eq(L.compute({ width: 1200, height: 800, appearance: { sidebar_width: 9999 } }).sidebarWidth, 400);
@@ -78,12 +85,12 @@
     ok(L.sameMessage(peek, L.message(layout, false, L.peekFrame(800, 600).web)));
   });
 
-  test('panes split the content with a one pixel gap and a focus edge', () => {
+  test('panes split the content with a gap between them', () => {
     const content = { x: 0, y: 0, width: 1001, height: 600 };
     const columns = L.panes(content, 'columns', 2);
     eq(columns, [
-      { x: 0, y: 2, width: 500, height: 598 },
-      { x: 501, y: 2, width: 500, height: 598 },
+      { x: 0, y: 0, width: 496.5, height: 600 },
+      { x: 504.5, y: 0, width: 496.5, height: 600 },
     ]);
     const grid = L.panes({ x: 0, y: 0, width: 801, height: 401 }, 'grid', 3);
     eq(grid.length, 3);

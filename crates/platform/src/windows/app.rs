@@ -70,6 +70,8 @@ pub struct App {
 }
 
 impl App {
+    pub const LAYERS_CHROME: bool = false;
+
     pub(crate) fn new() -> Self {
         Self {
             next_id: 0,
@@ -653,6 +655,8 @@ impl App {
             apply_bounds(entry);
         }
     }
+
+    pub fn set_corner_radius(&mut self, _id: WebViewId, _radius: f64) {}
 
     pub fn set_visible(&mut self, id: WebViewId, visible: bool) {
         if let Some(entry) = self.webviews.get_mut(&id) {

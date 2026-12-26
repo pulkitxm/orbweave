@@ -1,16 +1,17 @@
 use std::collections::HashMap;
+use std::ffi::c_void;
 use std::path::Path;
+use std::ptr::NonNull;
 use std::time::Duration;
 
 use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, NSObjectProtocol};
+use objc2::runtime::{AnyObject, Bool, NSObjectProtocol};
 use objc2::{MainThreadMarker, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSPasteboard, NSPasteboardTypeString, NSView, NSWindowOrderingMode,
-    NSWindowStyleMask, NSWorkspace,
+    NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSPasteboard, NSPasteboardTypeString, NSView, NSWindowStyleMask, NSWorkspace,
 };
-use objc2_foundation::{NSArray, NSError, NSProcessInfo, NSRect, NSSize, NSURL, NSUUID};
+use objc2_foundation::{NSArray, NSComparisonResult, NSError, NSProcessInfo, NSRect, NSSize, NSURL, NSUUID};
 use objc2_web_kit::{WKContentWorld, WKMediaPlaybackState, WKWebsiteDataStore};
 
 use super::capture;
@@ -51,7 +52,19 @@ pub struct App {
     audio_polling: bool,
 }
 
+unsafe extern "C-unwind" fn last_in_order(a: NonNull<NSView>, b: NonNull<NSView>, top: *mut c_void) -> NSComparisonResult {
+    if a.as_ptr().cast() == top {
+        NSComparisonResult::Descending
+    } else if b.as_ptr().cast() == top {
+        NSComparisonResult::Ascending
+    } else {
+        NSComparisonResult::Same
+    }
+}
+
 impl App {
+    pub const LAYERS_CHROME: bool = true;
+
     pub(crate) fn new(mtm: MainThreadMarker) -> Self {
         Self {
             mtm,
@@ -332,6 +345,17 @@ impl App {
         }
     }
 
+    pub fn set_corner_radius(&mut self, id: WebViewId, radius: f64) {
+        if let Some(entry) = self.webviews.get(&id) {
+            entry.view.setWantsLayer(true);
+            let layer: *mut AnyObject = unsafe { msg_send![&*entry.view, layer] };
+            if let Some(layer) = unsafe { layer.as_ref() } {
+                let _: () = unsafe { msg_send![layer, setCornerRadius: radius] };
+                let _: () = unsafe { msg_send![layer, setMasksToBounds: Bool::new(radius > 0.0)] };
+            }
+        }
+    }
+
     pub fn set_visible(&mut self, id: WebViewId, visible: bool) {
         if let Some(entry) = self.webviews.get(&id) {
             entry.view.setHidden(!visible);
@@ -360,7 +384,8 @@ impl App {
             return;
         };
         if let Some(superview) = unsafe { entry.view.superview() } {
-            superview.addSubview_positioned_relativeTo(&entry.view, NSWindowOrderingMode::Above, None);
+            let top = Retained::as_ptr(&entry.view).cast::<c_void>().cast_mut();
+            unsafe { superview.sortSubviewsUsingFunction_context(last_in_order, top) };
         }
     }
 
