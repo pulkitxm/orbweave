@@ -3,6 +3,7 @@ use super::line::Line;
 const GUTTER: f64 = 1.0;
 const MAX_GAPS: usize = 8;
 const SHARED_LINES: usize = 4;
+const FIRST_LINES: usize = 32;
 const WORDS: usize = 4;
 const MAX_DEPTH: usize = 6;
 const FILLED: f64 = 0.7;
@@ -46,6 +47,9 @@ fn block(lines: &[Line], gutter: (f64, f64)) -> Block {
     let mut found = Block { lines: 1, shared: 1, gutter };
     let mut widest = 0f64;
     for pair in lines.windows(2) {
+        if found.lines >= FIRST_LINES && found.shared < SHARED_LINES {
+            break;
+        }
         let (above, line) = (&pair[0], &pair[1]);
         let Some(step) = above.above(line).filter(|_| line.right_to_left == 0) else { break };
         let usual = if widest > 0.0 { STEP * widest } else { 2.0 * STEP * line.height };

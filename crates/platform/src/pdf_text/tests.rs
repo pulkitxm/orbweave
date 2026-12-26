@@ -215,6 +215,18 @@ fn files_built_to_exhaust_the_reader_are_refused() {
     assert!(bomb.len() < 1 << 20);
     assert_eq!(within_limits(&with_content("/Filter /FlateDecode", &bomb)), None);
 
+    let (mut noted, root) = with_notes();
+    let shown = "/Subtype /Form /BBox [0 0 9 9] /Resources << /Font << /F1 3 0 R >> >>";
+    noted.set(7, stream(shown, "BT /F1 12 Tf (Ada) Tj ET ".repeat(200).as_bytes()));
+    noted.set(4, format!("<< /Type /Page /Contents 5 0 R /Annots [{}] >>", "10 0 R 9 0 R ".repeat(100_000)).into());
+    noted.object("<< /Subtype /Widget /Rect [100 695 200 715] /AP << /N 7 0 R >> >>".into());
+    let _ = within_limits(&noted.classic(root, ""));
+
+    let steps: String = (0..60_000).map(|step| format!("{} -0.1 Td (a) Tj 30 0 Td (b) Tj ", if step % 2 == 0 { 90 } else { 60 })).collect();
+    let _ = within_limits(&with_content("", format!("BT /F1 1 Tf {steps} ET").as_bytes()));
+    let back: String = (0..60_000).map(|step| format!("1 0 0 1 {} {} Tm (ab) Tj 30 0 Td (cd) Tj ", step * 100, -step)).collect();
+    let _ = within_limits(&with_content("", format!("BT /F1 1 Tf {back} ET").as_bytes()));
+
     let (mut wide, root) = sample(&["x"]);
     wide.set(2, format!("<< /Kids [{}] >>", "2 0 R 4 0 R ".repeat(200_000)).into());
     let _ = within_limits(&wide.classic(root, ""));
