@@ -58,6 +58,7 @@ pub struct LiveTab {
     pub audible: bool,
     pub can_go_back: bool,
     pub can_go_forward: bool,
+    pub page_url: Option<String>,
     waiters: Vec<LoadWaiter>,
     loads: Loads,
 }
@@ -71,6 +72,10 @@ impl LiveTab {
     pub fn end_load(&mut self) {
         self.loading = false;
         self.loads.ended();
+    }
+
+    pub fn take_waiters(&mut self) -> Vec<LoadWaiter> {
+        std::mem::take(&mut self.waiters)
     }
 }
 
@@ -156,12 +161,12 @@ impl Tabs {
         ids
     }
 
-    fn insert(&mut self, tab: String, live: LiveTab) {
-        self.by_webview.insert(live.webview, tab.clone());
-        self.live.insert(tab, live);
+    pub fn attach(&mut self, tab: &str, live: LiveTab) {
+        self.by_webview.insert(live.webview, tab.to_owned());
+        self.live.insert(tab.to_owned(), live);
     }
 
-    fn remove(&mut self, tab: &str) -> Option<LiveTab> {
+    pub fn detach(&mut self, tab: &str) -> Option<LiveTab> {
         let live = self.live.remove(tab)?;
         self.by_webview.remove(&live.webview);
         Some(live)
@@ -242,6 +247,13 @@ impl Browser {
         Ok(id)
     }
 
+    pub fn built_in_page(&self, tab: &str) -> Option<String> {
+        env::dangerous::page(self, tab).or_else(|| {
+            let url = self.tab_url(tab);
+            chrome_page(&url).map(|path| format!("{path}{}", url.find('#').map_or("", |at| &url[at..])))
+        })
+    }
+
     pub fn wake_tab(&mut self, app: &mut App, tab: &str, parent: Parent, frame: Rect) -> Option<WebViewId> {
         if let Some(webview) = self.tabs.webview(tab) {
             return Some(webview);
@@ -251,8 +263,8 @@ impl Browser {
         let url = entry.url.clone();
         let (muted, zoom) = (entry.muted, browse::zoom::effective(self, &space_id, &url));
         let store = self.space_store(&space_id)?;
-        let (content, user_scripts) = match chrome_page(&url) {
-            Some(path) => (Content::Chrome { path: format!("{path}{}", url.find('#').map_or("", |at| &url[at..])) }, Vec::new()),
+        let (content, user_scripts) = match self.built_in_page(tab) {
+            Some(path) => (Content::Chrome { path }, Vec::new()),
             None => (Content::Url(url), env::tab_scripts(self, tab)),
         };
         let session = browse::lifecycle::take_session(self, tab);
@@ -276,8 +288,8 @@ impl Browser {
         }
         crate::bench::mark_with("tab_created", || serde_json::json!({ "tab": tab }));
         browse::lifecycle::woke(self, tab);
-        self.tabs.insert(
-            tab.to_owned(),
+        self.tabs.attach(
+            tab,
             LiveTab {
                 webview,
                 parent,
@@ -286,6 +298,7 @@ impl Browser {
                 audible: false,
                 can_go_back: false,
                 can_go_forward: false,
+                page_url: None,
                 waiters: Vec::new(),
                 loads: Loads::default(),
             },
@@ -339,10 +352,11 @@ impl Browser {
     fn free_webview(&mut self, app: &mut App, tab: &str, reason: &str) {
         browse::prompts::forget_tab(self, tab);
         self.browse.find.forget_tab(tab);
-        if let Some(mut live) = self.tabs.remove(tab) {
+        env::dangerous::forget(self, app, tab);
+        if let Some(mut live) = self.tabs.detach(tab) {
             self.windows.pages.retain(|webview| *webview != live.webview);
             app.destroy_webview(live.webview);
-            for waiter in std::mem::take(&mut live.waiters) {
+            for waiter in live.take_waiters() {
                 waiter(self, app, Err(reason.into()));
             }
         }
@@ -399,7 +413,8 @@ impl Browser {
     }
 
     pub fn navigate_tab(&mut self, app: &mut App, tab: &str, url: &str) -> bool {
-        let was_chrome = chrome_page(&self.tab_url(tab)).is_some();
+        env::dangerous::dismiss(self, app, tab);
+        let was_chrome = self.built_in_page(tab).is_some();
         if let Some(entry) = self.state.find_tab_mut(tab) {
             entry.url = url.to_owned();
         }
@@ -435,6 +450,9 @@ impl Browser {
     }
 
     pub fn when_loaded(&mut self, app: &mut App, tab: &str, waiter: LoadWaiter) {
+        if let Some(refusal) = env::dangerous::refusal(self, tab) {
+            return waiter(self, app, Err(refusal.message));
+        }
         match self.tabs.live_mut(tab) {
             Some(live) if live.loading => live.waiters.push(waiter),
             Some(_) => {
@@ -458,7 +476,7 @@ fn settle(browser: &mut Browser, app: &mut App, tab: &str, result: Result<String
     let waiters = match browser.tabs.live_mut(tab) {
         Some(live) => {
             live.end_load();
-            std::mem::take(&mut live.waiters)
+            live.take_waiters()
         }
         None => Vec::new(),
     };
@@ -482,6 +500,7 @@ pub fn observe(browser: &mut Browser, app: &mut App, event: &Event) {
     let Some(tab) = browser.tabs.tab_of(webview).map(str::to_owned) else {
         return;
     };
+    let warned = env::dangerous::warned(browser, &tab);
     match event {
         Event::NavigationStarted { .. } => {
             if let Some(live) = browser.tabs.live_mut(&tab) {
@@ -490,7 +509,11 @@ pub fn observe(browser: &mut Browser, app: &mut App, event: &Event) {
                 live.progress = 0.0;
             }
         }
-        Event::NavigationCommitted { url, .. } | Event::UrlChanged { url, .. } => {
+        Event::NavigationCommitted { url, .. } | Event::UrlChanged { url, .. } if !warned => {
+            let committed = matches!(event, Event::NavigationCommitted { .. });
+            if let Some(live) = browser.tabs.live_mut(&tab).filter(|live| committed || !live.loading) {
+                live.page_url = Some(url.clone());
+            }
             if let Some(entry) = browser.state.find_tab_mut(&tab) {
                 entry.url = url.clone();
             }
@@ -511,13 +534,13 @@ pub fn observe(browser: &mut Browser, app: &mut App, event: &Event) {
             }
         }
         Event::LoadFinished { url, .. } => {
-            if let Some(entry) = browser.state.find_tab_mut(&tab) {
+            if let Some(entry) = browser.state.find_tab_mut(&tab).filter(|_| !warned) {
                 entry.url = url.clone();
             }
             let (back, forward) = (app.can_go_back(webview), app.can_go_forward(webview));
             if let Some(live) = browser.tabs.live_mut(&tab) {
                 live.progress = 1.0;
-                live.can_go_back = back;
+                live.can_go_back = back || warned;
                 live.can_go_forward = forward;
             }
             let load = browser.tabs.live(&tab).and_then(|live| live.loads.finished());
@@ -533,7 +556,9 @@ pub fn observe(browser: &mut Browser, app: &mut App, event: &Event) {
                         {
                             entry.title = title;
                         }
-                        browse::loaded(browser, app, &tab);
+                        if !env::dangerous::warned(browser, &tab) {
+                            browse::loaded(browser, app, &tab);
+                        }
                         browser.changed();
                         if load.is_some() && load == browser.tabs.live(&tab).and_then(|live| live.loads.finished()) {
                             settle(browser, app, &tab, Ok(url));

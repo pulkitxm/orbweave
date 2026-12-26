@@ -1,4 +1,8 @@
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
+
+use crate::types::WebViewId;
 
 static CLEANING: AtomicBool = AtomicBool::new(false);
 
@@ -78,7 +82,7 @@ fn tracking(name: &str) -> bool {
     TRACKING_PARAMETERS.contains(&name.as_str()) || TRACKING_PREFIXES.iter().any(|prefix| name.starts_with(prefix))
 }
 
-fn after_web_scheme(url: &str) -> Option<&str> {
+pub(crate) fn after_web_scheme(url: &str) -> Option<&str> {
     ["https://", "http://"].iter().find_map(|scheme| {
         let start = url.get(..scheme.len())?;
         start.eq_ignore_ascii_case(scheme).then(|| &url[scheme.len()..])
@@ -165,6 +169,38 @@ fn without_tracking(url: &str) -> Option<String> {
     Some(clean)
 }
 
+thread_local! {
+    static CLEANED_MOVES: RefCell<CleanedMoves> = RefCell::new(CleanedMoves::default());
+}
+
+#[derive(Default)]
+pub(crate) struct CleanedMoves {
+    views: HashMap<WebViewId, HashSet<String>>,
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn cleaned_moves<R>(act: impl FnOnce(&mut CleanedMoves) -> R) -> R {
+    CLEANED_MOVES.with_borrow_mut(act)
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+impl CleanedMoves {
+    pub(crate) fn clean(&self, id: WebViewId, url: &str, page: &str) -> Option<String> {
+        let document = |address: &str| address.split('#').next().unwrap_or_default().to_owned();
+        let clean = clean_url(url)?;
+        let repeats = self.views.get(&id).is_some_and(|cleaned| cleaned.contains(&clean));
+        (!repeats && document(&clean) != document(page)).then_some(clean)
+    }
+
+    pub(crate) fn took(&mut self, id: WebViewId, clean: &str) {
+        self.views.entry(id).or_default().insert(clean.to_owned());
+    }
+
+    pub(crate) fn forget(&mut self, id: WebViewId) {
+        self.views.remove(&id);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -236,6 +272,20 @@ mod tests {
             let url = format!("https://{host}{path}?{name}=https%3A%2F%2Fexample.com%2F%3Fid%3D7%26utm_source%3Dx");
             assert_eq!(clean_url(&url).as_deref(), Some("https://example.com/?id=7"), "{url}");
         }
+    }
+
+    #[test]
+    fn a_page_that_insists_on_a_tracked_address_gets_it() {
+        let (id, tracked, clean) = (WebViewId(7), "https://a.test/item?utm_source=x", "https://a.test/item");
+        let mut moves = CleanedMoves::default();
+        assert_eq!(moves.clean(id, tracked, "https://b.test/").as_deref(), Some(clean));
+        assert_eq!(moves.clean(id, tracked, "https://a.test/item#part"), None, "a page never moves to itself");
+        moves.took(id, clean);
+        assert_eq!(moves.clean(id, tracked, "https://b.test/"), None, "an address is cleaned once");
+        assert_eq!(moves.clean(WebViewId(8), tracked, "https://b.test/").as_deref(), Some(clean));
+        assert_eq!(moves.clean(id, "https://a.test/other?gclid=1", "https://b.test/").as_deref(), Some("https://a.test/other"));
+        moves.forget(id);
+        assert_eq!(moves.clean(id, tracked, "https://b.test/").as_deref(), Some(clean), "a person starts afresh");
     }
 
     #[test]

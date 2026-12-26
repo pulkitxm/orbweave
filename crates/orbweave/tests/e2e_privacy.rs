@@ -184,7 +184,6 @@ fn state(session: &Session, key: &str) -> Value {
 fn expected_state(key: &str, on: bool) -> &'static str {
     match key {
         "privacy.block_third_party_cookies" if cfg!(target_os = "macos") => "fixed_on",
-        "privacy.safe_browsing" if !cfg!(target_os = "macos") => "unsupported",
         "general.spell_check" if cfg!(windows) => "unsupported",
         "privacy.webrtc" if cfg!(target_os = "linux") => "fixed_on",
         _ if on => "on",
@@ -446,7 +445,7 @@ fn the_guard_scripts_do_what_the_docs_say() {
     assert_eq!(eval_page(&session, &tab, calls), json!("relay,relay,turn:relay.test,relay,true,true,all"));
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(not(target_os = "macos"))]
 fn eval_page(session: &Session, tab: &str, js: &str) -> Value {
     session.ok("evaluate", json!({ "tab": tab, "js": js, "world": "page" }))["value"].clone()
 }
@@ -641,7 +640,7 @@ while True:
         }
     }
 
-    struct Network {
+    pub struct Network {
         port: u16,
         log: Log,
         certificates: TempDir,
@@ -679,6 +678,8 @@ while True:
         let redirect = |to: String| format!("HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         let body = match (scheme, host, path) {
             ("https", "bounce.example.com", _) => return redirect(format!("http://{host}{path}")),
+            (_, _, "/tagged-form") => "<form method=\"post\" action=\"/posted?utm_source=x\"><button>post</button></form>".into(),
+            (_, _, "/danger") => return redirect("http://danger.test/landed".into()),
             (_, _, "/hop") => return redirect("http://good.example.com/hopped".into()),
             ("https", "script.example.com", _) => format!("<script>location.href = 'http://{host}{path}'</script>"),
             (_, _, "/links") => [
@@ -764,7 +765,7 @@ while True:
     }
 
     impl Network {
-        fn start() -> Network {
+        pub fn start() -> Network {
             let certificates = TempDir::new("certificates");
             let log: Log = Arc::default();
             let seen = Arc::clone(&log);
@@ -776,16 +777,17 @@ while True:
         }
 
         fn launch(&self) -> Session {
-            Session::launch_with(&[("ORBWEAVE_TEST_NETWORK", &self.plan().to_string())], |_| {})
+            let (name, value) = self.plan();
+            Session::launch_with(&[(name, &value)], |_| {})
         }
 
-        fn plan(&self) -> Value {
+        pub fn plan(&self) -> (&'static str, String) {
             let pem = self.certificates.path().join("trusted.pem");
             let trust: serde_json::Map<String, Value> = TRUSTED.iter().map(|host| ((*host).to_owned(), json!(pem))).collect();
-            json!({ "proxy": format!("http://127.0.0.1:{}", self.port), "trust": trust })
+            ("ORBWEAVE_TEST_NETWORK", json!({ "proxy": format!("http://127.0.0.1:{}", self.port), "trust": trust }).to_string())
         }
 
-        fn take(&self, host: &str) -> Vec<String> {
+        pub fn take(&self, host: &str) -> Vec<String> {
             let mut log = self.log.lock().unwrap_or_else(PoisonError::into_inner);
             let all = std::mem::take(&mut *log);
             all.into_iter().filter(|line| line.contains(host) && !line.contains("favicon")).collect()
@@ -804,16 +806,16 @@ while True:
         (opened["tab"].as_str().expect("tab id").to_owned(), opened["url"].clone())
     }
 
-    fn navigate(session: &Session, tab: &str, url: &str) -> Value {
+    pub fn navigate(session: &Session, tab: &str, url: &str) -> Value {
         session.ok("navigate", json!({ "tab": tab, "url": url }))["url"].clone()
     }
 
-    fn go(session: &Session, tab: &str, action: &str) -> Value {
+    pub fn go(session: &Session, tab: &str, action: &str) -> Value {
         session.ok("history.nav", json!({ "tab": tab, "action": action }));
         eval(session, tab, "location.href")
     }
 
-    fn arrives(session: &Session, tab: &str, url: &str) {
+    pub fn arrives(session: &Session, tab: &str, url: &str) {
         eventually(url, || {
             (eval(session, tab, "document.readyState + ' ' + location.href") == json!(format!("complete {url}"))).then_some(())
         });
@@ -953,6 +955,16 @@ while True:
     }
 
     #[test]
+    fn posted_forms_keep_their_address() {
+        let network = Network::start();
+        let session = network.launch();
+        let (tab, _) = open(&session, "http://shop.test/tagged-form");
+        eval(&session, &tab, "setTimeout(() => document.querySelector('button').click(), 50); 0");
+        arrives(&session, &tab, "http://shop.test/posted?utm_source=x");
+        assert_eq!(network.take("/posted"), ["POST http://shop.test/posted?utm_source=x"]);
+    }
+
+    #[test]
     fn the_test_network_does_not_change_which_addresses_are_upgraded() {
         let network = Network::start();
         let session = network.launch();
@@ -964,5 +976,249 @@ while True:
         let url = "http://good.example.com:8080/page";
         assert_eq!(open(&session, url).1, json!(url));
         assert_eq!(network.take("good.example.com"), [format!("GET {url}")]);
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+mod dangerous_sites {
+    use std::net::TcpListener;
+    use std::path::Path;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    use serde_json::{Value, json};
+
+    use super::browse::{Session, eventually};
+    use super::https_upgrade::{Network, arrives, go, navigate};
+    use super::{eval, eval_page, set, state};
+
+    const SETTING: &str = "privacy.safe_browsing";
+    const LISTS: [(&str, &str); 2] = [
+        ("urlhaus-malware", "! synthetic\n||danger.test^\n"),
+        ("phishing", "phish.test\nother.example.com\n||shared.test/bad/page^$all\n"),
+    ];
+
+    fn seed(data: &Path) {
+        let filters = data.join("filters");
+        std::fs::create_dir_all(&filters).expect("filters folder");
+        for (name, list) in LISTS.into_iter().chain([("easylist", "/ad-asset.js\n"), ("easyprivacy", "||tracker.invalid^\n")]) {
+            std::fs::write(filters.join(format!("{name}.txt")), list).expect("list");
+        }
+    }
+
+    fn list(session: &Session, name: &str) -> Value {
+        let status = session.ok("shields.status", json!({}));
+        let lists = status["lists"].as_array().cloned().unwrap_or_default();
+        lists.into_iter().find(|list| list["name"] == json!(name)).unwrap_or_default()
+    }
+
+    fn loaded(session: &Session) {
+        eventually("the lists of dangerous sites", || (list(session, "phishing")["rules"] == json!(3)).then_some(()));
+    }
+
+    fn launch(network: &Network) -> Session {
+        let (name, value) = network.plan();
+        let session = Session::launch_with(&[(name, &value)], seed);
+        loaded(&session);
+        session
+    }
+
+    fn denied(error: &Value) {
+        assert_eq!(error["code"], json!("denied_by_policy"), "{error}");
+    }
+
+    fn refused(session: &Session, tab: &str, url: &str) {
+        denied(&session.fails("navigate", json!({ "tab": tab, "url": url })));
+    }
+
+    fn warns(session: &Session, tab: &str, host: &str) {
+        eventually("the warning", || {
+            let shown = "[document.readyState, document.getElementById('host')?.textContent].join(' ')";
+            let found = session.call("evaluate", json!({ "tab": tab, "js": shown, "world": "page" })).ok()?;
+            (found["value"] == json!(format!("complete {host}"))).then_some(())
+        });
+    }
+
+    fn choose(session: &Session, tab: &str, button: &str) {
+        eval_page(session, tab, &format!("setTimeout(() => document.getElementById('{button}').click(), 0); return true;"));
+    }
+
+    fn pages(network: &Network, host: &str) -> Vec<String> {
+        network.take(host).into_iter().filter(|line| line.starts_with("GET")).collect()
+    }
+
+    #[test]
+    fn listed_sites_show_a_warning_instead_of_loading() {
+        let network = Network::start();
+        let session = launch(&network);
+        assert_eq!(state(&session, SETTING), json!("on"));
+        let tab = session.open("http://safe.test/start");
+        for (url, host) in [
+            ("http://danger.test/page", "danger.test"),
+            ("http://login.phish.test/page", "login.phish.test"),
+            ("http://shared.test/bad/page", "shared.test"),
+            ("http://other.example.com/upgraded", "other.example.com"),
+        ] {
+            refused(&session, &tab, url);
+            warns(&session, &tab, host);
+            assert_eq!(network.take(host), Vec::<String>::new(), "{url} is never requested");
+            choose(&session, &tab, "back");
+            arrives(&session, &tab, "http://safe.test/start");
+        }
+        assert_eq!(navigate(&session, &tab, "http://shared.test/good"), json!("http://shared.test/good"));
+        assert_eq!(go(&session, &tab, "back"), json!("http://safe.test/start"));
+
+        eval(&session, &tab, "setTimeout(() => { location.href = 'http://danger.test/scripted'; }, 50); 0");
+        warns(&session, &tab, "danger.test");
+        assert_eq!(network.take("danger.test"), Vec::<String>::new());
+        assert_eq!(navigate(&session, &tab, "http://safe.test/elsewhere"), json!("http://safe.test/elsewhere"));
+        assert_eq!(go(&session, &tab, "back"), json!("http://safe.test/start"));
+        let visits = session.ok("history.search", json!({ "query": "danger" })).to_string();
+        assert!(!visits.contains("danger.test"), "{visits}");
+    }
+
+    #[test]
+    fn a_redirect_to_a_listed_site_shows_the_warning() {
+        let network = Network::start();
+        let session = launch(&network);
+        let tab = session.open("http://safe.test/start");
+        refused(&session, &tab, "http://safe.test/danger");
+        warns(&session, &tab, "danger.test");
+        assert_eq!(pages(&network, "danger.test"), Vec::<String>::new());
+        choose(&session, &tab, "back");
+        arrives(&session, &tab, "http://safe.test/start");
+    }
+
+    #[test]
+    fn a_person_can_open_a_listed_site_anyway() {
+        let network = Network::start();
+        let session = launch(&network);
+        let tab = session.open("http://safe.test/start");
+        refused(&session, &tab, "http://danger.test/page");
+        warns(&session, &tab, "danger.test");
+        choose(&session, &tab, "open");
+        arrives(&session, &tab, "http://danger.test/page");
+        assert_eq!(navigate(&session, &tab, "http://danger.test/second"), json!("http://danger.test/second"));
+        refused(&session, &tab, "http://sub.danger.test/page");
+        warns(&session, &tab, "sub.danger.test");
+        choose(&session, &tab, "back");
+        arrives(&session, &tab, "http://danger.test/second");
+        assert_eq!(go(&session, &tab, "back"), json!("http://danger.test/page"));
+        assert_eq!(go(&session, &tab, "back"), json!("http://safe.test/start"));
+
+        session.ok("space.create", json!({ "name": "Other" }));
+        let opened = session.ok("tab.open", json!({ "url": "http://safe.test/other", "space": "Other", "background": false }));
+        let other = opened["tab"].as_str().expect("tab id").to_owned();
+        refused(&session, &other, "http://danger.test/page");
+    }
+
+    #[test]
+    fn agents_cannot_pass_the_warning() {
+        let network = Network::start();
+        let session = launch(&network);
+        let opened = session.agent("tab.open", json!({ "url": "http://safe.test/start" })).expect("an agent tab");
+        let tab = opened["tab"].as_str().expect("tab id").to_owned();
+        let refuse = |id: &str, args: Value| match session.agent(id, args) {
+            Ok(value) => panic!("{id} should be refused but returned {value}"),
+            Err(error) => denied(&error),
+        };
+        refuse("navigate", json!({ "tab": tab, "url": "http://danger.test/page" }));
+        let click = "setTimeout(() => document.getElementById('open').click(), 0)";
+        refuse("evaluate", json!({ "tab": tab, "js": click }));
+        refuse("evaluate", json!({ "tab": tab, "js": click, "world": "page" }));
+        refuse("click", json!({ "tab": tab, "target": "#open" }));
+        refuse("press", json!({ "tab": tab, "keys": "Enter" }));
+        refuse("snapshot", json!({ "tab": tab }));
+        refuse("history.nav", json!({ "tab": tab, "action": "reload" }));
+        refuse("settings.set", json!({ "key": SETTING, "value": false }));
+        refuse("tab.open", json!({ "url": "http://danger.test/new" }));
+        std::thread::sleep(Duration::from_secs(1));
+        assert_eq!(network.take("danger.test"), Vec::<String>::new());
+        let away = session.agent("navigate", json!({ "tab": tab, "url": "http://safe.test/away" })).expect("an agent can leave");
+        assert_eq!(away["url"], json!("http://safe.test/away"));
+    }
+
+    struct ListServer {
+        address: String,
+        asked: Arc<AtomicUsize>,
+    }
+
+    impl ListServer {
+        fn start() -> ListServer {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("the list server");
+            let address = format!("https://{}", listener.local_addr().expect("address"));
+            let asked: Arc<AtomicUsize> = Arc::default();
+            let count = Arc::clone(&asked);
+            std::thread::spawn(move || {
+                for client in listener.incoming().flatten() {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    drop(client);
+                }
+            });
+            ListServer { address, asked }
+        }
+
+        fn launch(&self, network: &Network, seed: impl FnOnce(&Path)) -> Session {
+            let (name, value) = network.plan();
+            let lists = [("ORBWEAVE_TEST_DANGEROUS_LISTS", self.address.as_str()), ("ORBWEAVE_FILTER_DOWNLOADS", "on")];
+            Session::launch_with(&[(name, value.as_str()), lists[0], lists[1]], seed)
+        }
+    }
+
+    #[test]
+    fn nothing_is_downloaded_or_checked_with_the_setting_off() {
+        let (network, server) = (Network::start(), ListServer::start());
+        let session = server.launch(&network, |data| {
+            seed(data);
+            for (name, _) in LISTS {
+                std::fs::remove_file(data.join(format!("filters/{name}.txt"))).expect("remove");
+            }
+            std::fs::write(data.join("settings.json"), json!({ "privacy": { "safe_browsing": false } }).to_string()).expect("settings");
+        });
+        assert_eq!(state(&session, SETTING), json!("off"));
+        let tab = session.open("http://danger.test/page");
+        arrives(&session, &tab, "http://danger.test/page");
+        assert_eq!(list(&session, "urlhaus-malware"), Value::Null);
+        assert_eq!(server.asked.load(Ordering::SeqCst), 0);
+
+        set(&session, SETTING, true);
+        assert_eq!(state(&session, SETTING), json!("on"));
+        eventually("a download", || (server.asked.load(Ordering::SeqCst) > 0).then_some(()));
+        set(&session, SETTING, false);
+        assert_eq!(state(&session, SETTING), json!("off"));
+    }
+
+    #[test]
+    fn a_fresh_list_is_not_downloaded_again() {
+        let (network, server) = (Network::start(), ListServer::start());
+        let session = server.launch(&network, seed);
+        loaded(&session);
+        std::thread::sleep(Duration::from_secs(1));
+        assert_eq!(server.asked.load(Ordering::SeqCst), 0);
+        assert_eq!(list(&session, "phishing")["error"], Value::Null);
+    }
+
+    #[test]
+    fn a_failed_download_is_reported_and_keeps_the_last_list() {
+        let (network, server) = (Network::start(), ListServer::start());
+        let session = server.launch(&network, |data| {
+            seed(data);
+            std::fs::remove_file(data.join("filters/phishing.txt")).expect("remove");
+            let old = std::time::SystemTime::now() - Duration::from_secs(12 * 3600);
+            let file = std::fs::File::options().write(true).open(data.join("filters/urlhaus-malware.txt")).expect("list");
+            file.set_modified(old).expect("an old list");
+        });
+        let failed = |name: &str| {
+            eventually("a failed download", || {
+                let list = list(&session, name);
+                list["error"].as_str().is_some_and(|error| error != "not downloaded yet").then_some(list)
+            })
+        };
+        assert_eq!(failed("phishing")["rules"], json!(0));
+        assert_eq!(failed("urlhaus-malware")["rules"], json!(1));
+        let tab = session.open("http://safe.test/start");
+        refused(&session, &tab, "http://danger.test/page");
+        assert_eq!(navigate(&session, &tab, "http://shared.test/bad/page"), json!("http://shared.test/bad/page"));
     }
 }

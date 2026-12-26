@@ -115,6 +115,7 @@ pub const USER_ONLY: &[&str] = &[
     "general.downloads_dir",
     "general.shortcuts",
     "page",
+    "privacy.safe_browsing",
     "search_engines",
 ];
 

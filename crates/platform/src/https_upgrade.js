@@ -37,6 +37,7 @@
     return target && URL.parse(target, document.baseURI)?.href === url;
   });
 
+  globalThis.orbweaveRedirected = () => (fresh(scheduled) ? scheduled.entry : "push");
   globalThis.orbweaveMoving = (kind, url) => {
     if (kind === LINK) return linked(url) ? "push" : "";
     if (kind === FORM) return sent(url) ? "push" : "";

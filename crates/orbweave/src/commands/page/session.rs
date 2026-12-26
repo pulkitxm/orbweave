@@ -9,6 +9,7 @@ use super::{engine, tabs};
 use crate::browser::Browser;
 use crate::browser::tabs::OpenTab;
 use crate::command::{Caller, Command, Ctx, Responder};
+use crate::commands::env::dangerous::warned;
 use crate::error::{CommandError, Failure};
 
 pub const MODES: &[&str] = &["markdown", "text", "snapshot", "extract"];
@@ -316,7 +317,8 @@ fn clone_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let limit = timeout(&args, NAV_TIMEOUT);
     let owner = ctx.caller.agent_id().map(str::to_owned);
     let source_live = ctx.browser.tabs.webview(&source).is_some();
-    let history = ctx.browser.tabs.webview(&source).and_then(|webview| ctx.app.session_state(webview));
+    let history =
+        ctx.browser.tabs.webview(&source).filter(|_| !warned(ctx.browser, &source)).and_then(|webview| ctx.app.session_state(webview));
     let open = move |browser: &mut Browser, app: &mut App, extras: Value, responder: Responder| {
         let request =
             OpenTab { url: url.clone(), space: Some(space), background: true, owner: owner.clone(), section: Some(Section::Today) };

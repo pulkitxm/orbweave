@@ -1,3 +1,4 @@
+pub mod dangerous;
 pub mod downloads;
 pub mod emulate;
 pub mod forget;
@@ -92,6 +93,7 @@ pub struct State {
     pub forks: HashMap<String, String>,
     pub shields: shields::Shields,
     pub forget: forget::Forget,
+    pub warnings: dangerous::Warnings,
 }
 
 impl Default for State {
@@ -112,6 +114,7 @@ impl Default for State {
             forks: HashMap::new(),
             shields: shields::Shields::default(),
             forget: forget::Forget::default(),
+            warnings: dangerous::Warnings::default(),
         }
     }
 }
@@ -218,8 +221,7 @@ pub fn user_scripts(browser: &Browser, tab: &str) -> Vec<UserScript> {
 }
 
 pub fn tab_scripts(browser: &Browser, tab: &str) -> Vec<UserScript> {
-    let chrome = browser.state.find_tab(tab).is_some_and(|(_, entry)| crate::browser::tabs::chrome_page(&entry.url).is_some());
-    if chrome {
+    if browser.built_in_page(tab).is_some() {
         return Vec::new();
     }
     let mut scripts = crate::commands::page::user_scripts(browser, tab);
@@ -281,6 +283,7 @@ pub fn on_webview(browser: &mut Browser, app: &mut App, tab: &str, webview: WebV
 pub fn on_start(browser: &mut Browser, app: &mut App) {
     watch::on_start(browser, app);
     shields::on_start(browser, app);
+    shields::load_dangerous(browser, app);
     shields::check_hourly(browser);
     forget::on_start(browser);
 }
@@ -345,8 +348,9 @@ pub fn on_event(browser: &mut Browser, app: &mut App, event: &Event) {
     }
 }
 
-pub fn on_platform(browser: &mut Browser, _app: &mut App, event: EnvEvent) {
+pub fn on_platform(browser: &mut Browser, app: &mut App, event: EnvEvent) {
     match event {
+        EnvEvent::DangerousSite { webview, url } => dangerous::blocked(browser, app, webview, &url),
         EnvEvent::DocumentResponse { webview, response } => {
             if let Some(tab) = browser.tabs.tab_of(webview).map(str::to_owned) {
                 let space = util::space_of_tab(browser, &tab).unwrap_or_default();

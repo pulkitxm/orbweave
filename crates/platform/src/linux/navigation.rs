@@ -9,11 +9,12 @@ use super::ffi::{
     webkit_response_policy_decision_is_mime_type_supported, webkit_uri_request_get_uri, webkit_uri_response_get_http_headers,
     webkit_web_view_get_estimated_load_progress, webkit_web_view_get_title, webkit_web_view_get_uri, webkit_web_view_is_playing_audio,
 };
+use super::ffi_env::webkit_uri_response_get_uri;
 use super::ffi_filters::{webkit_response_policy_decision_is_main_frame_main_resource, webkit_uri_response_get_status_code};
 use super::registry::{self, id_from};
 use super::runtime;
 use super::upgrade;
-use super::webview::trim_document_referrer;
+use super::webview::{trim_document_referrer, warned};
 use crate::chrome_url::is_chrome_url;
 use crate::files::is_attachment_disposition;
 use crate::https_upgrade::{answer_counts_as_failure, upgrades, webkit_failure_counts};
@@ -167,6 +168,11 @@ fn response_status(decision: Ptr) -> u32 {
     if response.is_null() { 0 } else { unsafe { webkit_uri_response_get_status_code(response) } }
 }
 
+fn response_url(decision: Ptr) -> String {
+    let response = unsafe { webkit_response_policy_decision_get_response(decision) };
+    if response.is_null() { String::new() } else { borrowed(unsafe { webkit_uri_response_get_uri(response) }) }
+}
+
 fn is_attachment(decision: Ptr) -> bool {
     response_header(decision, c"Content-Disposition").is_some_and(|value| is_attachment_disposition(&value))
 }
@@ -174,6 +180,10 @@ fn is_attachment(decision: Ptr) -> bool {
 fn response_policy(view: Ptr, webview: WebViewId, decision: Ptr) -> c_int {
     let supported = unsafe { webkit_response_policy_decision_is_mime_type_supported(decision) } != FALSE;
     if unsafe { webkit_response_policy_decision_is_main_frame_main_resource(decision) } != FALSE {
+        if warned(webview, &response_url(decision)) {
+            unsafe { webkit_policy_decision_ignore(decision) };
+            return TRUE;
+        }
         let started = upgrades(|upgrades| upgrades.running(webview)).is_some();
         if started && answer_counts_as_failure(response_status(decision), supported) && upgrade::fell_back(view, webview) {
             unsafe { webkit_policy_decision_ignore(decision) };

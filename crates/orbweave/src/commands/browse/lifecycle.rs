@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use super::util::{describe, int, since_ms, spec, tab_field, tab_shape, tab_text, target_tab, text};
 use crate::browser::Browser;
 use crate::command::{Command, Ctx, Responder};
+use crate::commands::env::dangerous::warned;
 use crate::error::{CommandError, ErrorCode};
 
 #[derive(Debug, Default)]
@@ -20,7 +21,7 @@ pub struct Lifecycle {
 }
 
 pub fn sleep_tab(browser: &mut Browser, app: &mut orbweave_platform::App, tab: &str) {
-    if let Some(webview) = browser.tabs.webview(tab)
+    if let Some(webview) = browser.tabs.webview(tab).filter(|_| !warned(browser, tab))
         && let Some(bytes) = app.session_state(webview)
     {
         let url = browser.tab_url(tab);
@@ -64,7 +65,7 @@ pub fn save_sessions(browser: &mut Browser, app: &mut orbweave_platform::App) {
         .map(|(tab, entry)| (tab.clone(), entry.clone()))
         .collect();
     for (_, tab) in kept.all_tabs() {
-        if let Some(webview) = browser.tabs.webview(&tab.id)
+        if let Some(webview) = browser.tabs.webview(&tab.id).filter(|_| !warned(browser, &tab.id))
             && let Some(bytes) = app.session_state(webview)
         {
             sessions.insert(tab.id.clone(), (browser.tab_url(&tab.id), bytes));

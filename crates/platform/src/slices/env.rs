@@ -14,6 +14,7 @@ pub fn pdf_text(path: &Path) -> Option<String> {
 #[derive(Debug)]
 pub enum EnvEvent {
     DocumentResponse { webview: WebViewId, response: DocumentResponse },
+    DangerousSite { webview: WebViewId, url: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

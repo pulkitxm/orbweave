@@ -4,6 +4,8 @@ mod chrome_url;
 mod content_rules;
 #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 mod cookie_fields;
+#[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
+mod dangerous_sites;
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 mod devtools;
 #[cfg(any(target_os = "windows", test))]
@@ -72,6 +74,7 @@ use unsupported as backend;
 
 pub use backend::{App, Proxy, run, set_chrome_resolver};
 pub use chrome_url::{CHROME_HOST, CHROME_SCHEME, chrome_url};
+pub use dangerous_sites::{DangerousSites, allow_dangerous_site, opens_dangerous_site, set_dangerous_sites};
 pub use hidden::{is_hidden, set_hidden};
 pub use link_cleaning::{TRACKING_PARAMETERS, TRACKING_PREFIXES, TRACKING_REDIRECTORS, clean_url, link_cleaning, set_link_cleaning};
 pub use protections::{Autoplay, LAX_POLICIES, Protections, TRIMMED_POLICY, protections, set_protections, set_unshielded_sites};

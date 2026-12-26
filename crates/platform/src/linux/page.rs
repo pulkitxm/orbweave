@@ -374,7 +374,11 @@ impl super::App {
         let Some(view) = self.view(id).filter(|_| has_scheme(url)) else {
             return false;
         };
-        let address = cstring(&webview::cleaned(url));
+        let clean = webview::cleaned(url);
+        if webview::warned(id, url) || webview::warned(id, &clean) {
+            return true;
+        }
+        let address = cstring(&clean);
         upgrades(|upgrades| upgrades.open_untouched(id));
         unsafe {
             let request = webkit_uri_request_new(address.as_ptr());

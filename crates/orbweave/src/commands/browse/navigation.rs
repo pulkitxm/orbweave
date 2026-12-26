@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use super::util::{describe, spec, tab_field, target_tab, text};
 use crate::browser::Browser;
 use crate::command::{Command, Ctx, Responder};
+use crate::commands::env::dangerous;
 use crate::error::{CommandError, ErrorCode};
 
 pub const NAV_TIMEOUT: Duration = Duration::from_secs(30);
@@ -63,10 +64,10 @@ pub fn wait_for_load(browser: &mut Browser, app: &mut App, tab: &str, responder:
                     value["loaded"] = json!(true);
                     responder.ok(value);
                 }
-                Err(error) => responder.fail(
+                Err(error) => responder.fail(dangerous::refusal(browser, &id).unwrap_or_else(|| {
                     CommandError::new(ErrorCode::NavigationFailed, format!("{id} did not load: {error}"))
-                        .with_hint(format!("snapshot --tab {id}")),
-                ),
+                        .with_hint(format!("snapshot --tab {id}"))
+                })),
             }
         }),
     );
@@ -122,6 +123,10 @@ fn run_history_nav(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         return responder
             .fail(CommandError::new(ErrorCode::NotActionable, format!("{tab} is asleep")).with_hint(format!("tab wake {tab}")));
     };
+    if dangerous::warned(ctx.browser, &tab) && action == "back" {
+        dangerous::go_back(ctx.browser, ctx.app, &tab);
+        return responder.ok(describe(ctx.browser, &tab));
+    }
     match action {
         "back" if !ctx.app.can_go_back(webview) => {
             return responder.fail(CommandError::new(ErrorCode::NotActionable, "there is no page to go back to").with_hint("navigate"));

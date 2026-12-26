@@ -199,6 +199,11 @@ impl Upgrades {
         self.views.get(&id).is_some_and(|view| view.moving)
     }
 
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(crate) fn untouched(&self, id: WebViewId) -> bool {
+        self.views.get(&id).is_some_and(|view| view.untouched)
+    }
+
     pub(crate) fn running(&self, id: WebViewId) -> Option<u64> {
         self.views.get(&id)?.attempt.as_ref().filter(|attempt| attempt.started).map(|attempt| attempt.number)
     }

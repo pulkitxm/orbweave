@@ -117,7 +117,10 @@ pub fn target_tab(ctx: &Ctx<'_>, args: &Value, permission: Permission) -> Result
 pub fn content_tab(ctx: &Ctx<'_>, args: &Value, permission: Permission) -> Result<String, CommandError> {
     let tab = target_tab(ctx, args, permission)?;
     content_allowed(ctx.browser, ctx.caller, &tab)?;
-    Ok(tab)
+    match crate::commands::env::dangerous::agent_refusal(ctx.browser, ctx.caller, &tab) {
+        Some(refusal) => Err(refusal),
+        None => Ok(tab),
+    }
 }
 
 pub fn content_allowed(browser: &Browser, caller: &Caller, tab: &str) -> Result<(), CommandError> {

@@ -431,7 +431,7 @@ pub fn on_chrome_message(browser: &mut Browser, app: &mut App, chrome: WebViewId
     let Ok(message) = serde_json::from_str::<Value>(json) else {
         return;
     };
-    let page_window = page_window(browser, chrome);
+    let page_window = page_window(browser, chrome).filter(|_| !owned_by_agent(browser, chrome));
     match message.get("type").and_then(Value::as_str) {
         Some("ready") => {
             if let Some(window) = browser.windows.by_chrome_mut(chrome) {
@@ -449,6 +449,7 @@ pub fn on_chrome_message(browser: &mut Browser, app: &mut App, chrome: WebViewId
                 app.start_window_drag(window);
             }
         }
+        Some("warning") => crate::commands::env::dangerous::on_choice(browser, app, chrome, &message),
         Some("invoke") => {
             let window = browser.windows.list.iter().find(|window| window.chrome == chrome).map(|window| window.id).or(page_window);
             if let Some(window) = window {
@@ -457,6 +458,10 @@ pub fn on_chrome_message(browser: &mut Browser, app: &mut App, chrome: WebViewId
         }
         _ => {}
     }
+}
+
+fn owned_by_agent(browser: &Browser, webview: WebViewId) -> bool {
+    browser.tabs.tab_of(webview).and_then(|tab| browser.state.find_tab(tab)).is_some_and(|(_, tab)| tab.owner.is_some())
 }
 
 fn page_window(browser: &Browser, webview: WebViewId) -> Option<WindowId> {

@@ -44,6 +44,7 @@ use super::strings::{hstring, read};
 use super::upgrade;
 use super::webview::Setup;
 use crate::chrome_url::is_chrome_url;
+use crate::dangerous_sites;
 use crate::devtools::{FileChooserRequest, binding_payload, file_chooser_request, file_input_params};
 use crate::formats::origin_of;
 use crate::https_upgrade::{upgrades, webview2_failure_counts};
@@ -126,11 +127,15 @@ fn starting(
     }
     let mut navigation = 0u64;
     let numbered = unsafe { args.NavigationId(&mut navigation) }.is_ok();
-    let taken_over = !chrome && upgrade::takes_over(id, webview, args, &url);
+    let dangerous = !chrome && dangerous_sites::opens_dangerous_site(id, &url);
+    let taken_over = dangerous || !chrome && upgrade::takes_over(id, webview, args, &url);
     if numbered {
         let attempt = upgrades(|upgrades| upgrades.running(id));
         let entry = if taken_over { Navigation::TakenOver } else { Navigation::Loading { url: url.clone(), attempt } };
         NAVIGATIONS.with_borrow_mut(|navigations| navigations.insert((id, navigation), entry));
+    }
+    if dangerous {
+        upgrade::warn(id, &url);
     }
     if taken_over {
         return unsafe { args.SetCancel(true) };
@@ -557,6 +562,7 @@ pub(crate) fn forget(id: WebViewId) {
     page_process::forget(id);
     NAVIGATIONS.with_borrow_mut(|navigations| navigations.retain(|(webview, _), _| *webview != id));
     upgrades(|upgrades| upgrades.forget(id));
+    dangerous_sites::closed(id);
     env::forget(id);
     scripting::forget(id);
     shields::forget(id);

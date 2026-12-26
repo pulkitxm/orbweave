@@ -67,6 +67,16 @@ impl Pages {
             .get("/tagged", |_req: Request, ex: &mut Exchange<'_>| {
                 ex.respond(html("tagged", "<iframe id=\"frame\" src=\"/page/framed?utm_source=ad\"></iframe><a id=\"out\" href=\"/page/linked?id=1&amp;utm_source=mail#part\">Out</a>"))
             })
+            .get("/redirect", |_req: Request, ex: &mut Exchange<'_>| {
+                ex.respond(Response::new(302).header("Location", "/page/landed?id=1&utm_source=x"))
+            })
+            .get("/insists", |req: Request, ex: &mut Exchange<'_>| {
+                let tagged = req.query_param("utm_source").is_some();
+                ex.respond(if tagged { html("insists", "<p>tagged</p>") } else { Response::new(302).header("Location", "/insists?utm_source=x") })
+            })
+            .get("/scripted", |_req: Request, ex: &mut Exchange<'_>| {
+                ex.respond(html("scripted", "<p>scripted</p><script>if (!location.search) location.href = '/scripted?utm_source=x';</script>"))
+            })
             .get("/ad-asset.js", |_req: Request, ex: &mut Exchange<'_>| {
                 ex.respond(Response::new(200).header("Content-Type", "text/javascript").body(b"document.documentElement.dataset.ad = 'loaded';".to_vec()))
             })

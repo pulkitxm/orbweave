@@ -5,13 +5,14 @@ use serde_json::{Value, json};
 
 use super::common::{
     ACT, Access, NAV_TIMEOUT, agent_sees_space, check_access, pick_tab, spec, tab_field, text, timeout, timeout_field, url_matches,
-    with_live,
+    with_page,
 };
 use super::regex::Regex;
 use super::{DialogRule, engine};
 use crate::browser::Browser;
-use crate::browser::tabs::{OpenTab, chrome_page};
+use crate::browser::tabs::OpenTab;
 use crate::command::{Caller, Command, Ctx, Responder};
+use crate::commands::env::dangerous;
 use crate::error::{CommandError, ErrorCode, Failure};
 
 pub const WAIT_STATES: &[&str] = &["load", "commit", "none"];
@@ -323,10 +324,10 @@ pub fn wait_loaded(browser: &mut Browser, app: &mut App, tab: &str, limit: u64, 
         tab,
         Box::new(move |browser, app, loaded| {
             let result = loaded.map(|_| Value::Null).map_err(|error| {
-                Failure::Command(
+                Failure::Command(dangerous::refusal(browser, &id).unwrap_or_else(|| {
                     CommandError::new(ErrorCode::NavigationFailed, format!("{id} did not load: {error}"))
-                        .with_hint(format!("snapshot --tab {id}")),
-                )
+                        .with_hint(format!("snapshot --tab {id}"))
+                }))
             });
             engine::release(browser, app, wait, result);
         }),
@@ -536,8 +537,8 @@ fn navigate_tab(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         Ok(headers) => headers,
         Err(error) => return responder.send(Err(error)),
     };
-    with_live(ctx, &args, Access::Write, responder, move |browser, app, live, responder| {
-        if chrome_page(&browser.tab_url(&live.tab)).is_some() {
+    with_page(ctx, &args, Access::Write, responder, move |browser, app, live, responder| {
+        if browser.built_in_page(&live.tab).is_some() {
             if !headers.is_empty() {
                 warnings.push("a built-in page cannot send a referrer or extra headers; the page loaded without them".to_owned());
             }

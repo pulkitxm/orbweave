@@ -30,6 +30,7 @@ use super::registry;
 use super::ui;
 use super::upgrade;
 use crate::chrome_url::chrome_url;
+use crate::dangerous_sites;
 use crate::launch::has_scheme;
 use crate::script::{AGENT_HANDLER, AGENT_WORLD, CHROME_HANDLER};
 use crate::types::{Content, Parent, UserScript, WebViewId, WebViewOptions, World};
@@ -205,6 +206,7 @@ pub(crate) fn build(build: Build<'_>) -> (WebViewEntry, bool) {
         unsafe { webkit_web_view_set_background_color(view, &clear) };
     }
     registry::register(view, build.id, chrome, matches!(options.parent, Parent::Host(_)));
+    dangerous_sites::opened(build.id, options.store);
     env::connect_view(view, data);
     navigation::connect_view(view, data);
     ui::connect_view(view, data);
@@ -232,11 +234,22 @@ pub(crate) fn cleaned(address: &str) -> String {
     clean.unwrap_or_else(|| address.to_owned())
 }
 
+pub(crate) fn warned(webview: WebViewId, address: &str) -> bool {
+    let blocked = dangerous_sites::opens_dangerous_site(webview, address);
+    if blocked {
+        upgrade::warn(webview, address);
+    }
+    blocked
+}
+
 pub(crate) fn load_address(view: Ptr, address: &str) -> bool {
     if !has_scheme(address) {
         return false;
     }
-    upgrade::open(view, &cleaned(address));
+    let clean = cleaned(address);
+    if !registry::id_for(view).is_some_and(|webview| warned(webview, address) || warned(webview, &clean)) {
+        upgrade::open(view, &clean);
+    }
     true
 }
 

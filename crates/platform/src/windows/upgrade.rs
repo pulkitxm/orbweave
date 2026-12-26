@@ -17,6 +17,7 @@ use super::scripting;
 use super::strings::{error_text, hstring, read};
 use super::test_network;
 use crate::https_upgrade::{ANSWER_LIMIT, Entry, Load, Secure, upgrades};
+use crate::slices::EnvEvent;
 use crate::types::{Event, Reply, WebViewId, World};
 
 const OTHER: i32 = 5;
@@ -113,6 +114,15 @@ fn ask(webview: ICoreWebView2, id: WebViewId, mut secure: Secure, url: &str) {
         proceed(&webview, id, secure);
     });
     scripting::evaluate(&target, World::Agent, &world, &question, Pending::new(reply, PAGE_LIMIT));
+}
+
+pub(crate) fn warn(id: WebViewId, url: &str) {
+    upgrades(|upgrades| {
+        if let Some(number) = upgrades.running(id) {
+            upgrades.cancelled(id, number);
+        }
+    });
+    runtime::emit(Event::Env(EnvEvent::DangerousSite { webview: id, url: url.to_owned() }));
 }
 
 pub(crate) fn takes_over(id: WebViewId, webview: &ICoreWebView2, args: &ICoreWebView2NavigationStartingEventArgs, url: &str) -> bool {

@@ -604,11 +604,7 @@ fn run_step(browser: &mut Browser, app: &mut App, plan: Plan, tab: String, index
         return done(browser, app, results);
     };
     if tool == "navigate" {
-        let url = step["url"].as_str().unwrap_or_default().to_owned();
-        app.load_url(webview, &url);
-        if let Some(live) = browser.tabs.live_mut(&tab) {
-            live.begin_load();
-        }
+        browser.navigate_tab(app, &tab, step["url"].as_str().unwrap_or_default());
         let waited = tab.clone();
         return util::when_loaded_within(
             browser,
@@ -628,6 +624,10 @@ fn run_step(browser: &mut Browser, app: &mut App, plan: Plan, tab: String, index
     }
     if !IN_PAGE_TOOLS.contains(&tool.as_str()) {
         return dispatch_step(browser, app, Dispatched { plan, tab, index, results, done, step, tool, started });
+    }
+    if let Some(refusal) = super::dangerous::refusal(browser, &tab) {
+        results.push(json!({ "index": index + 1, "tool": tool, "ok": false, "error": format!("{}: {}", refusal.code, refusal.message) }));
+        return done(browser, app, results);
     }
     let mut payload = step.clone();
     if let Some(target) = step["target"].as_str()

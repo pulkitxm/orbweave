@@ -582,6 +582,7 @@ impl App {
             }
         };
         self.webviews.insert(id, WebViewEntry::new(view, &options));
+        crate::dangerous_sites::opened(id, options.store);
         let session = options.session.clone();
         if self.restarting {
             self.waiting.push((id, options));

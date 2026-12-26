@@ -1,11 +1,11 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use orbweave_core::filters;
 use orbweave_core::settings::Settings;
 use orbweave_core::settings_browse::{self, COOKIE_NOTICES, FilterList, WebRtc};
-use orbweave_platform::{App, Autoplay, Protections, UserScript, World};
+use orbweave_platform::{App, Autoplay, DangerousSites, Protections, UserScript, World};
 use orbweave_registry::{Effects, Example, Field, Permission, Shape};
 use serde_json::{Value, json};
 
@@ -17,8 +17,15 @@ use crate::commands::browse::zoom::site_key;
 use crate::error::{CommandError, ErrorCode};
 
 pub const DOWNLOADS_ENV: &str = "ORBWEAVE_FILTER_DOWNLOADS";
+const NOT_DOWNLOADED: &str = "not downloaded yet";
 const FOLDER: &str = "filters";
 const MAX_LIST_BYTES: u64 = 16 * 1024 * 1024;
+const DANGEROUS_HOURS: u32 = 11;
+const DANGEROUS_LISTS: [(&str, &str); 2] = [
+    ("urlhaus-malware", "https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-agh.txt"),
+    ("phishing", "https://malware-filter.gitlab.io/malware-filter/phishing-filter.txt"),
+];
+const TEST_LISTS_ENV: &str = "ORBWEAVE_TEST_DANGEROUS_LISTS";
 const FETCH_TIMEOUT: Duration = Duration::from_secs(60);
 const HOUR_MS: i64 = 3_600_000;
 
@@ -41,6 +48,15 @@ pub struct Shields {
     pub stats: Vec<ListStat>,
     pub updating: bool,
     pub sites: HashMap<String, Option<String>>,
+    pub dangerous: Dangerous,
+}
+
+#[derive(Debug, Default)]
+pub struct Dangerous {
+    loads: u64,
+    updating: bool,
+    installed: bool,
+    stats: Vec<ListStat>,
 }
 
 pub fn commands() -> Vec<Command> {
@@ -126,7 +142,7 @@ fn prepare_lists(dir: &Path, lists: &[FilterList], updated: &HashMap<String, i64
                     target.push((list_id(&list.name, "c", index, &json), json));
                 }
             }
-            Err(_) => stat.error = Some("not downloaded yet".into()),
+            Err(_) => stat.error = Some(NOT_DOWNLOADED.into()),
         }
         prepared.stats.push(stat);
     }
@@ -135,33 +151,79 @@ fn prepare_lists(dir: &Path, lists: &[FilterList], updated: &HashMap<String, i64
 
 fn modified_ms(path: &Path) -> Option<i64> {
     let modified = std::fs::metadata(path).ok()?.modified().ok()?;
-    let since = modified.duration_since(std::time::UNIX_EPOCH).ok()?;
+    let since = modified.duration_since(UNIX_EPOCH).ok()?;
     i64::try_from(since.as_millis()).ok()
 }
 
-fn download(dir: &Path, list: &FilterList) -> Result<(), String> {
+fn tag_path(dir: &Path, name: &str) -> PathBuf {
+    dir.join(format!("{name}.etag"))
+}
+
+fn saved_tag(dir: &Path, list: &FilterList) -> Option<String> {
+    let saved = std::fs::read_to_string(tag_path(dir, &list.name)).ok().filter(|_| list_path(dir, &list.name).is_file())?;
+    saved.split_once('\n').filter(|(url, _)| *url == list.url).map(|(_, tag)| tag.to_owned())
+}
+
+fn save_tag(dir: &Path, list: &FilterList, tag: Option<&str>) -> std::io::Result<()> {
+    let path = tag_path(dir, &list.name);
+    match tag {
+        Some(tag) => std::fs::write(path, format!("{}\n{tag}", list.url)),
+        None if path.exists() => std::fs::remove_file(path),
+        None => Ok(()),
+    }
+}
+
+fn download(dir: &Path, list: &FilterList, usable: fn(&str) -> bool) -> Result<(), String> {
     if !list.url.starts_with("https://") {
         return Err("filter lists must use https".into());
     }
     let mut request = orbweave_sys::https::Request::new(list.url.clone());
     request.timeout = FETCH_TIMEOUT;
+    request.if_none_match = saved_tag(dir, list);
     let response = orbweave_sys::https::get(&request, MAX_LIST_BYTES).map_err(|error| format!("{error:?}"))?;
+    let path = list_path(dir, &list.name);
+    if response.status == 304 {
+        let file = std::fs::File::options().write(true).open(&path).map_err(|error| error.to_string())?;
+        return file.set_modified(SystemTime::now()).map_err(|error| error.to_string());
+    }
     if response.status != 200 {
         return Err(format!("the list server answered {}", response.status));
     }
+    let tag = response.header("etag").map(str::to_owned);
     let text = String::from_utf8(response.body).map_err(|_| "the list is not text".to_string())?;
-    if filters::convert(&text).converted() == 0 {
+    if !usable(&text) {
         return Err("the list has no rules orbweave can use".into());
     }
     std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
-    let path = list_path(dir, &list.name);
     let partial = path.with_extension("part");
-    std::fs::write(&partial, text).map_err(|error| error.to_string())?;
-    std::fs::rename(&partial, &path).map_err(|error| error.to_string())
+    std::fs::write(&partial, text)
+        .and_then(|()| std::fs::rename(&partial, &path))
+        .and_then(|()| save_tag(dir, list, tag.as_deref()))
+        .map_err(|error| error.to_string())
 }
 
 fn downloads_allowed() -> bool {
     std::env::var(DOWNLOADS_ENV).map_or(true, |value| value != "off")
+}
+
+fn has_rules(text: &str) -> bool {
+    filters::convert(text).converted() > 0
+}
+
+fn has_sites(text: &str) -> bool {
+    !DangerousSites::read(text).is_empty()
+}
+
+fn dangerous_url(url: &str) -> String {
+    let elsewhere = std::env::var(TEST_LISTS_ENV).ok().filter(|_| cfg!(debug_assertions));
+    elsewhere.map_or_else(|| url.to_owned(), |base| format!("{base}{}", &url[url.rfind('/').unwrap_or(0)..]))
+}
+
+fn dangerous_lists(privacy: &settings_browse::Privacy) -> Vec<FilterList> {
+    if !privacy.safe_browsing || !cfg!(any(target_os = "linux", target_os = "windows")) {
+        return Vec::new();
+    }
+    DANGEROUS_LISTS.map(|(name, url)| FilterList { name: name.into(), url: dangerous_url(url), enabled: true }).into()
 }
 
 fn stale(dir: &Path, lists: &[FilterList], hours: u32) -> bool {
@@ -252,14 +314,18 @@ pub fn before_engine_starts(settings: &Settings) {
     orbweave_platform::set_protections(wanted_protections(settings));
 }
 
-pub fn apply_privacy(browser: &Browser, app: &mut App) {
+pub fn apply_privacy(browser: &mut Browser, app: &mut App) {
     orbweave_platform::set_link_cleaning(browser.settings.privacy.clean_links);
     orbweave_platform::set_unshielded_sites(&browser.settings.privacy.shields_off);
     let protections = wanted_protections(&browser.settings);
-    if protections == orbweave_platform::protections() {
+    let before = orbweave_platform::protections();
+    if protections == before {
         return;
     }
     orbweave_platform::set_protections(protections);
+    if protections.safe_browsing != before.safe_browsing {
+        load_dangerous(browser, app);
+    }
     for tab in browser.tabs.live_ids() {
         if let Some(webview) = browser.tabs.webview(&tab) {
             app.env_protect(webview);
@@ -271,7 +337,7 @@ fn protection_state(os: &str, setting: &str, enabled: bool) -> &'static str {
     match (os, setting) {
         ("macos", "privacy.block_third_party_cookies") => "fixed_on",
         ("linux", "privacy.webrtc") => "fixed_on",
-        ("linux" | "windows", "privacy.safe_browsing") | ("windows", "general.spell_check") => "unsupported",
+        ("windows", "general.spell_check") => "unsupported",
         ("macos" | "linux" | "windows", _) if enabled => "on",
         ("macos" | "linux" | "windows", _) => "off",
         _ => "unsupported",
@@ -304,6 +370,80 @@ pub fn on_start(browser: &mut Browser, app: &mut App) {
     load(browser, app, refresh);
 }
 
+pub fn load_dangerous(browser: &mut Browser, _app: &mut App) {
+    let lists = dangerous_lists(&browser.settings.privacy);
+    let state = &mut browser.env.shields.dangerous;
+    state.loads += 1;
+    if lists.is_empty() {
+        state.installed = false;
+        state.stats.clear();
+        orbweave_platform::set_dangerous_sites(None);
+        return;
+    }
+    let (load, dir, proxy) = (state.loads, folder(browser), browser.proxy());
+    std::thread::spawn(move || {
+        let read = |list: &FilterList| {
+            let path = list_path(&dir, &list.name);
+            let sites = std::fs::read_to_string(&path).map(|text| DangerousSites::read(&text));
+            let error = sites.is_err().then(|| NOT_DOWNLOADED.to_owned());
+            let sites = sites.unwrap_or_default();
+            let (name, rules) = (list.name.clone(), sites.len());
+            (ListStat { name, rules, converted: rules, skipped: 0, updated_ms: modified_ms(&path), error }, sites)
+        };
+        let (stats, sites): (Vec<ListStat>, Vec<DangerousSites>) = lists.iter().map(read).unzip();
+        let sites = DangerousSites::joined(&sites);
+        proxy.send(Box::new(move |app| {
+            crate::browser::with(app, move |browser, app| install_dangerous(browser, app, load, stats, sites));
+        }));
+    });
+}
+
+fn install_dangerous(browser: &mut Browser, app: &mut App, load: u64, mut stats: Vec<ListStat>, sites: DangerousSites) {
+    let state = &mut browser.env.shields.dangerous;
+    if state.loads != load {
+        return;
+    }
+    keep_errors(&mut stats, &state.stats);
+    state.stats = stats;
+    let first = !std::mem::replace(&mut state.installed, true);
+    orbweave_platform::set_dangerous_sites(Some(sites));
+    if first {
+        for tab in browser.tabs.live_ids() {
+            let url = browser.tab_url(&tab);
+            if let Some(webview) = browser.tabs.webview(&tab).filter(|webview| orbweave_platform::opens_dangerous_site(*webview, &url)) {
+                super::dangerous::blocked(browser, app, webview, &url);
+            }
+        }
+    }
+    update_dangerous(browser);
+}
+
+fn update_dangerous(browser: &mut Browser) {
+    let dir = folder(browser);
+    let mut lists = dangerous_lists(&browser.settings.privacy);
+    lists.retain(|list| stale(&dir, std::slice::from_ref(list), DANGEROUS_HOURS));
+    let state = &mut browser.env.shields.dangerous;
+    if lists.is_empty() || state.updating || !downloads_allowed() {
+        return;
+    }
+    state.updating = true;
+    let proxy = browser.proxy();
+    std::thread::spawn(move || {
+        let results: Vec<(String, Option<String>)> =
+            lists.iter().map(|list| (list.name.clone(), download(&dir, list, has_sites).err())).collect();
+        proxy.send(Box::new(move |app| {
+            crate::browser::with(app, move |browser, app| {
+                let state = &mut browser.env.shields.dangerous;
+                state.updating = false;
+                note_errors(&mut state.stats, &results);
+                if results.iter().any(|(_, error)| error.is_none()) {
+                    load_dangerous(browser, app);
+                }
+            });
+        }));
+    });
+}
+
 pub fn check_hourly(browser: &mut Browser) {
     browser.timers.after(
         Duration::from_secs(3600),
@@ -312,6 +452,7 @@ pub fn check_hourly(browser: &mut Browser) {
             if stale(&folder(browser), &privacy.active_lists(), privacy.filter_update_hours) {
                 update(browser, app);
             }
+            update_dangerous(browser);
             check_hourly(browser);
         }),
     );
@@ -333,18 +474,29 @@ fn load(browser: &mut Browser, _app: &mut App, then_update: bool) {
     });
 }
 
+fn keep_errors(stats: &mut [ListStat], before: &[ListStat]) {
+    for stat in stats.iter_mut().filter(|stat| stat.error.is_none()) {
+        let error = before.iter().find(|old| old.name == stat.name).and_then(|old| old.error.clone());
+        stat.error = error.filter(|error| error != NOT_DOWNLOADED);
+    }
+}
+
+fn note_errors(stats: &mut Vec<ListStat>, results: &[(String, Option<String>)]) {
+    for (name, error) in results {
+        if let Some(stat) = stats.iter_mut().find(|stat| &stat.name == name) {
+            stat.error = error.clone();
+        } else {
+            stats.push(ListStat { name: name.clone(), error: error.clone(), ..ListStat::default() });
+        }
+    }
+}
+
 fn install(browser: &mut Browser, app: &mut App, load: u64, prepared: Prepared, then_update: bool) {
     if browser.env.shields.loads != load {
         return;
     }
-    let errors: HashMap<String, Option<String>> =
-        browser.env.shields.stats.iter().map(|stat| (stat.name.clone(), stat.error.clone())).collect();
     let mut stats = prepared.stats;
-    for stat in &mut stats {
-        if stat.error.is_none() {
-            stat.error = errors.get(&stat.name).cloned().flatten().filter(|error| error != "not downloaded yet");
-        }
-    }
+    keep_errors(&mut stats, &browser.env.shields.stats);
     browser.env.shields.stats = stats;
     let network_ids: Vec<String> = prepared.network.iter().map(|(id, _)| id.clone()).collect();
     let cosmetic_ids: Vec<String> = prepared.cosmetic.iter().map(|(id, _)| id.clone()).collect();
@@ -405,17 +557,12 @@ pub fn update(browser: &mut Browser, _app: &mut App) {
     let lists: Vec<FilterList> = browser.settings.privacy.active_lists().into_iter().filter(|list| valid_name(&list.name)).collect();
     let proxy = browser.proxy();
     std::thread::spawn(move || {
-        let results: Vec<(String, Option<String>)> = lists.iter().map(|list| (list.name.clone(), download(&dir, list).err())).collect();
+        let results: Vec<(String, Option<String>)> =
+            lists.iter().map(|list| (list.name.clone(), download(&dir, list, has_rules).err())).collect();
         proxy.send(Box::new(move |app| {
             crate::browser::with(app, move |browser, app| {
                 browser.env.shields.updating = false;
-                for (name, error) in &results {
-                    if let Some(stat) = browser.env.shields.stats.iter_mut().find(|stat| &stat.name == name) {
-                        stat.error = error.clone();
-                    } else {
-                        browser.env.shields.stats.push(ListStat { name: name.clone(), error: error.clone(), ..ListStat::default() });
-                    }
-                }
+                note_errors(&mut browser.env.shields.stats, &results);
                 browser.events.emit(
                     "shields_updated",
                     json!({ "lists": results.iter().map(|(name, error)| json!({ "name": name, "error": error })).collect::<Vec<_>>() }),
@@ -462,15 +609,17 @@ fn stat_json(stat: &ListStat, list: Option<&FilterList>) -> Value {
 }
 
 pub fn status_value(browser: &Browser, site: Option<String>) -> Value {
-    let active = browser.settings.privacy.active_lists();
+    let mut active = browser.settings.privacy.active_lists();
+    active.extend(dangerous_lists(&browser.settings.privacy));
     let forget = &browser.settings.privacy.forget_on_close;
-    let lists: Vec<Value> =
-        browser.env.shields.stats.iter().map(|stat| stat_json(stat, active.iter().find(|list| list.name == stat.name))).collect();
+    let shields = &browser.env.shields;
+    let stats = shields.stats.iter().chain(&shields.dangerous.stats);
+    let lists: Vec<Value> = stats.map(|stat| stat_json(stat, active.iter().find(|list| list.name == stat.name))).collect();
     json!({
         "enabled": browser.settings.privacy.block_trackers,
         "ready": ready(browser),
         "supported": cfg!(any(target_os = "macos", target_os = "linux", target_os = "windows")),
-        "updating": browser.env.shields.updating,
+        "updating": shields.updating || shields.dangerous.updating,
         "cosmetic": browser.settings.privacy.cosmetic_filtering,
         "cookieNotices": browser.settings.privacy.block_cookie_notices,
         "lists": lists,
@@ -677,16 +826,31 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_tag_belongs_to_one_address_and_a_saved_list() {
+        let dir = std::env::temp_dir().join(format!("orbweave-tags-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        let list = FilterList { name: "sites".into(), url: "https://lists.test/sites.txt".into(), enabled: true };
+        save_tag(&dir, &list, Some("W/\"1\"")).expect("saved");
+        assert_eq!(saved_tag(&dir, &list), None, "there is no list to keep");
+        std::fs::write(list_path(&dir, "sites"), "bad.test\n").expect("a list");
+        assert_eq!(saved_tag(&dir, &list).as_deref(), Some("W/\"1\""));
+        assert_eq!(saved_tag(&dir, &FilterList { url: "https://other.test/sites.txt".into(), ..list.clone() }), None);
+        save_tag(&dir, &list, None).expect("forgotten");
+        assert_eq!(saved_tag(&dir, &list), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn protections_report_what_the_platform_does_with_them() {
         let cookies = "privacy.block_third_party_cookies";
         assert_eq!(protection_state("macos", cookies, false), "fixed_on");
         assert_eq!(protection_state("linux", cookies, false), "off");
         assert_eq!(protection_state("macos", "privacy.safe_browsing", true), "on");
-        assert_eq!(protection_state("linux", "privacy.safe_browsing", true), "unsupported");
+        assert_eq!(protection_state("linux", "privacy.safe_browsing", true), "on");
         assert_eq!(protection_state("linux", "general.spell_check", true), "on");
         assert_eq!(protection_state("windows", "privacy.trim_referrer", true), "on");
         assert_eq!(protection_state("windows", cookies, false), "off");
-        assert_eq!(protection_state("windows", "privacy.safe_browsing", true), "unsupported");
+        assert_eq!(protection_state("windows", "privacy.safe_browsing", false), "off");
         assert_eq!(protection_state("windows", "general.spell_check", true), "unsupported");
         assert_eq!(protection_state("linux", "privacy.webrtc", false), "fixed_on");
         assert_eq!(protection_state("macos", "privacy.webrtc", true), "on");

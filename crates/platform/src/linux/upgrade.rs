@@ -18,9 +18,13 @@ use super::ffi_page::{
 use super::filters::allow_navigation;
 use super::navigation::current_url;
 use super::registry;
+use super::runtime;
 use super::webview::{world_name, world_ptr};
+use crate::dangerous_sites;
 use crate::https_upgrade::{ANSWER_LIMIT, Entry, Load, SCRIPT, Secure, upgrades};
-use crate::types::{UserScript, WebViewId, World};
+use crate::link_cleaning::{cleaned_moves, link_cleaning};
+use crate::slices::EnvEvent;
+use crate::types::{Event, UserScript, WebViewId, World};
 
 const LINK_CLICKED: c_int = 0;
 const FORM_SUBMITTED: c_int = 1;
@@ -32,6 +36,9 @@ struct Asked {
     webview: WebViewId,
     decision: Ptr,
     load: Load,
+    dangerous: bool,
+    clean: Option<String>,
+    redirected: bool,
 }
 
 pub(crate) fn script() -> UserScript {
@@ -88,6 +95,9 @@ fn attempt(view: Ptr, webview: WebViewId, secure: Secure) {
 
 pub(crate) fn open(view: Ptr, address: &str) {
     let webview = registry::id_for(view);
+    if let Some(webview) = webview {
+        cleaned_moves(|moves| moves.forget(webview));
+    }
     let secure = webview.and_then(|webview| Some((webview, upgrades(|upgrades| upgrades.open(webview, address, enabled()))?)));
     match secure {
         Some((webview, secure)) => attempt(view, webview, secure),
@@ -110,24 +120,65 @@ pub(crate) fn decide(view: Ptr, webview: WebViewId, decision: Ptr, action: Ptr, 
     let kind = unsafe { webkit_navigation_action_get_navigation_type(action) };
     if !redirected && (kind == BACK_FORWARD || unsafe { webkit_navigation_action_is_user_gesture(action) } != FALSE) {
         upgrades(|upgrades| upgrades.user_acted(webview));
+        cleaned_moves(|moves| moves.forget(webview));
     }
     let method = borrowed(unsafe { webkit_uri_request_get_http_method(request) });
-    let moves = matches!(kind, LINK_CLICKED | FORM_SUBMITTED | OTHER) && method.eq_ignore_ascii_case("GET");
-    if !moves || !upgrades(|upgrades| upgrades.applies_to(&url, enabled())) {
+    let by_page = matches!(kind, LINK_CLICKED | FORM_SUBMITTED | OTHER);
+    let moves = by_page && method.eq_ignore_ascii_case("GET");
+    let dangerous = dangerous_sites::opens_dangerous_site(webview, &url);
+    if dangerous && redirected {
+        settle_dangerous(webview, decision, &url, current_url(view) == url);
+        return;
+    }
+    let redirects_page = redirected && current_url(view) == url && upgrades(|upgrades| upgrades.moving(webview));
+    let clean = cleaner_address(view, webview, &url, redirects_page).filter(|_| moves && kind != FORM_SUBMITTED);
+    let upgrades_apply = || upgrades(|upgrades| upgrades.applies_to(&url, enabled()));
+    let asks = if dangerous { by_page } else { moves && (clean.is_some() || upgrades_apply()) };
+    if !asks {
         allow_navigation(decision, &url);
         return;
     }
     let load = Load { address: url, referrer: header(request, c"Referer"), entry: Entry::New };
-    if redirected {
+    if redirected && !(redirects_page && clean.is_some()) {
         let address = load.address.clone();
-        let main = current_url(view) == address && upgrades(|upgrades| upgrades.moving(webview));
-        let secure = if main { upgrades(|upgrades| upgrades.redirect(webview, load, enabled())) } else { None };
+        let secure = if redirects_page { upgrades(|upgrades| upgrades.redirect(webview, load, enabled())) } else { None };
         settle(view, webview, decision, &address, secure);
         return;
     }
-    let question = format!("orbweaveMoving({kind}, {})", json!(load.address));
+    let question = if redirected { "orbweaveRedirected()".to_owned() } else { format!("orbweaveMoving({kind}, {})", json!(load.address)) };
     let (view, decision) = unsafe { (g_object_ref(view), g_object_ref(decision)) };
-    run(view, &question, Some(on_answer), Box::into_raw(Box::new(Asked { view, webview, decision, load })).cast());
+    run(
+        view,
+        &question,
+        Some(on_answer),
+        Box::into_raw(Box::new(Asked { view, webview, decision, load, dangerous, clean, redirected })).cast(),
+    );
+}
+
+fn cleaner_address(view: Ptr, webview: WebViewId, url: &str, redirects_page: bool) -> Option<String> {
+    if !link_cleaning() || upgrades(|upgrades| upgrades.untouched(webview) && redirects_page) {
+        return None;
+    }
+    let page = if redirects_page { String::new() } else { current_url(view) };
+    cleaned_moves(|moves| moves.clean(webview, url, &page))
+}
+
+fn move_cleaned(view: Ptr, webview: WebViewId, decision: Ptr, cleaned: Load, redirected: bool) {
+    unsafe { webkit_policy_decision_ignore(decision) };
+    cleaned_moves(|moves| moves.took(webview, &cleaned.address));
+    if dangerous_sites::opens_dangerous_site(webview, &cleaned.address) {
+        return warn(webview, &cleaned.address);
+    }
+    let step = cleaned.clone();
+    let secure = upgrades(
+        |upgrades| {
+            if redirected { upgrades.redirect(webview, step, enabled()) } else { upgrades.follow(webview, step, enabled()) }
+        },
+    );
+    match secure {
+        Some(secure) => attempt(view, webview, secure),
+        None => load(view, &cleaned),
+    }
 }
 
 fn settle(view: Ptr, webview: WebViewId, decision: Ptr, url: &str, secure: Option<Secure>) {
@@ -138,6 +189,20 @@ fn settle(view: Ptr, webview: WebViewId, decision: Ptr, url: &str, secure: Optio
         }
         None => allow_navigation(decision, url),
     }
+}
+
+fn settle_dangerous(webview: WebViewId, decision: Ptr, url: &str, main_frame: bool) {
+    if main_frame {
+        unsafe { webkit_policy_decision_ignore(decision) };
+        warn(webview, url);
+    } else {
+        allow_navigation(decision, url);
+    }
+}
+
+pub(crate) fn warn(webview: WebViewId, url: &str) {
+    stopped(webview);
+    runtime::emit(Event::Env(EnvEvent::DangerousSite { webview, url: url.to_owned() }));
 }
 
 fn answer(view: Ptr, result: Ptr) -> String {
@@ -155,17 +220,21 @@ fn answer(view: Ptr, result: Ptr) -> String {
 }
 
 unsafe extern "C" fn on_answer(_view: Ptr, result: Ptr, data: Ptr) {
-    let Asked { view, webview, decision, mut load } = *unsafe { Box::from_raw(data.cast::<Asked>()) };
-    let entry = Entry::parse(&answer(view, result));
-    if registry::id_for(view) == Some(webview) {
+    let Asked { view, webview, decision, mut load, dangerous, clean, redirected } = *unsafe { Box::from_raw(data.cast::<Asked>()) };
+    let entry = Entry::parse(&answer(view, result)).or(redirected.then_some(Entry::New));
+    if registry::id_for(view) != Some(webview) {
+        unsafe { webkit_policy_decision_ignore(decision) };
+    } else if dangerous {
+        settle_dangerous(webview, decision, &load.address, entry.is_some());
+    } else if let (Some(address), Some(entry)) = (clean, entry) {
+        move_cleaned(view, webview, decision, Load { address, entry, ..load }, redirected);
+    } else {
         let address = load.address.clone();
         let secure = entry.and_then(|entry| {
             load.entry = entry;
             upgrades(|upgrades| upgrades.follow(webview, load, enabled()))
         });
         settle(view, webview, decision, &address, secure);
-    } else {
-        unsafe { webkit_policy_decision_ignore(decision) };
     }
     unsafe {
         g_object_unref(decision);
