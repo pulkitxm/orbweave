@@ -219,8 +219,8 @@ impl<'a> Painter<'a> {
 
     fn capture_image(&mut self) -> Result<Option<usize>, String> {
         let surface = surface_for(self.size);
-        let (scale, width) = if self.mode == Mode::Sixel { ("device", surface.width) } else { ("css", self.viewport.0 as usize) };
-        let shot = self.remote.run("screenshot", json!({ "format": "png", "scale": scale, "maxWidth": width }))?;
+        let width = if self.mode == Mode::Sixel { surface.width } else { self.viewport.0 as usize };
+        let shot = self.remote.run("screenshot", json!({ "format": "png", "scale": "device", "maxWidth": width }))?;
         let data = shot["image"]["data"].as_str().unwrap_or_default();
         let Some(drawing) = self.canvas.draw(data, &surface)? else { return Ok(None) };
         self.send_and_settle(&drawing.out).map_err(|error| error.to_string())?;
