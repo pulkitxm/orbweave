@@ -275,7 +275,7 @@ fn reads_pdf_text() -> bool {
 
 #[cfg(not(target_os = "linux"))]
 fn reads_pdf_text() -> bool {
-    true
+    cfg!(target_os = "macos")
 }
 
 #[test]
@@ -314,8 +314,9 @@ fn pdf_files_are_read_as_text_or_refused_with_a_hint() {
             refused("locked.pdf", "file_read --as meta");
         }
     } else {
+        let hint = if cfg!(target_os = "linux") { "libpoppler-glib8t64" } else { "file_read --as meta" };
         for name in ["two pages #1.pdf", "fake.pdf", "locked.pdf"] {
-            refused(name, "libpoppler-glib8t64");
+            refused(name, hint);
         }
     }
     let missing = env.fails(&["file", "read", "absent.pdf"]);
