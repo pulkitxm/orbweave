@@ -10,6 +10,7 @@
   };
   const HEIGHT = 800;
   const TEXT = [100, 200];
+  const WIDE_LETTERS = '* { letter-spacing: 0.12em !important; }';
   const WAIT = 5000;
   const LEAST_REMS = 6;
   const LONG_WORD = 'unbroken'.repeat(30);
@@ -75,6 +76,7 @@
     root.document.body.appendChild(frame);
     await loaded;
     const view = frame.contentWindow;
+    if (text === 200) view.document.head.appendChild(view.document.createElement('style')).textContent = WIDE_LETTERS;
     const base = view.orbweaveHost;
     view.orbweaveHost = (sent) => {
       const message = JSON.parse(sent);

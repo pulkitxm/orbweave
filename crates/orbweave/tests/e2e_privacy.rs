@@ -32,9 +32,9 @@ fn page(headers: &[(&str, &str)], head: &str, body: &str) -> Response {
 const AUTOPLAY_SCRIPT: &str = include_str!("../src/commands/env/js/autoplay.js");
 const SHIELDED_SCRIPT: &str = include_str!("../src/commands/env/js/shielded.js");
 const WEBRTC_SCRIPT: &str = include_str!("../src/commands/env/js/webrtc.js");
-const MEDIA: &str = "for (const kind of ['audible', 'muted']) { const media = document.createElement('video'); media.src = '/tone.wav'; media.muted = kind === 'muted'; document.body.append(media); media.play().then(() => 'played', (error) => error.name).then((result) => { document.documentElement.dataset[kind] = result; }); }";
+const MEDIA: &str = "for (const kind of ['audible', 'muted']) { const media = document.createElement(kind === 'muted' ? 'video' : 'audio'); media.src = '/tone.wav'; media.muted = kind === 'muted'; document.body.append(media); media.play().then(() => 'played', (error) => error.name).then((result) => { document.documentElement.dataset[kind] = result; }); }";
 #[cfg(target_os = "linux")]
-const PLAYERS: &str = "Array.from(document.querySelectorAll('video'), (media) => ['muted', 'paused', 'readyState', 'networkState', 'currentTime'].map((key) => key + ' ' + media[key]).concat(media.error ? media.error.message : 'no error').join(', ')).join('; ')";
+const PLAYERS: &str = "Array.from(document.querySelectorAll('audio, video'), (media) => ['muted', 'paused', 'readyState', 'networkState', 'currentTime'].map((key) => key + ' ' + media[key]).concat(media.error ? media.error.message : 'no error').join(', ')).join('; ')";
 const FAKE_CALLS: &str = "window.RTCPeerConnection = class RTCPeerConnection { constructor(given) { this.given = given; } setConfiguration(given) { this.given = given; } getConfiguration() { return this.given; } }";
 
 fn tone() -> Vec<u8> {
@@ -972,7 +972,7 @@ while True:
         network.take("");
         let own = json!({ "tab": tab, "url": "http://good.example.com/own", "headers": { "X-Synthetic": "1" } });
         assert_eq!(session.ok("navigate", own)["url"], json!("http://good.example.com/own"));
-        assert_eq!(network.take("good.example.com"), ["GET http://good.example.com/own"]);
+        assert_eq!(network.take("good.example.com/own"), ["GET http://good.example.com/own"]);
     }
 
     #[test]

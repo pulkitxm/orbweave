@@ -126,8 +126,10 @@ test("winget manifests carry uppercase hashes and product codes", () => {
   assert.ok(installer.includes(`ProductCode: "{${productCode(VERSION, "arm64")}}"`));
   assert.match(installer, /Scope: user/);
   assert.match(installer, /ReleaseDate: "2026-12-24"/);
-  for (const name of ["Pulkitxm.Orbweave.yaml", "Pulkitxm.Orbweave.installer.yaml", "Pulkitxm.Orbweave.locale.en-US.yaml"]) {
+  for (const [name, type] of [["Pulkitxm.Orbweave.yaml", "version"], ["Pulkitxm.Orbweave.installer.yaml", "installer"], ["Pulkitxm.Orbweave.locale.en-US.yaml", "defaultLocale"]]) {
     const text = read(`winget/${name}`);
+    assert.equal(text.split("\n")[0], `# yaml-language-server: $schema=https://aka.ms/winget-manifest.${type}.1.10.0.schema.json`);
+    assert.ok(text.includes(`ManifestType: ${type}\n`));
     assert.match(text, /^PackageIdentifier: Pulkitxm\.Orbweave$/m);
     assert.match(text, /^PackageVersion: "1\.2\.3"$/m);
     assert.match(text, /^ManifestVersion: 1\.10\.0$/m);

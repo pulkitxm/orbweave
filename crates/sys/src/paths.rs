@@ -178,9 +178,13 @@ pub fn append_line(path: &std::path::Path, line: &str) -> std::io::Result<()> {
     let before = file.metadata()?.len();
     let written = file.write_all(format!("{line}\n").as_bytes());
     if written.is_err() {
-        let _ = file.set_len(before);
+        let _ = cut(path, before);
     }
     written
+}
+
+fn cut(path: &std::path::Path, length: u64) -> std::io::Result<()> {
+    std::fs::OpenOptions::new().write(true).open(path)?.set_len(length)
 }
 
 pub fn mend_last_line(path: &std::path::Path, whole: impl Fn(&[u8]) -> bool) -> std::io::Result<()> {
@@ -194,8 +198,10 @@ pub fn mend_last_line(path: &std::path::Path, whole: impl Fn(&[u8]) -> bool) -> 
         return Ok(());
     }
     let start = bytes.iter().rposition(|byte| *byte == b'\n').map_or(0, |at| at + 1);
-    let mut file = std::fs::OpenOptions::new().append(true).open(path)?;
-    if whole(&bytes[start..]) { file.write_all(b"\n") } else { file.set_len(start as u64) }
+    if !whole(&bytes[start..]) {
+        return cut(path, start as u64);
+    }
+    std::fs::OpenOptions::new().append(true).open(path)?.write_all(b"\n")
 }
 
 fn is_temporary(name: &str) -> bool {

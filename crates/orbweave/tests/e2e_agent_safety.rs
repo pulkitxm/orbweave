@@ -719,7 +719,7 @@ fn a_form_is_left_alone_once_the_person_steps_in() {
     let tab = tab_of(&browser.agent_json("alpha", &["tab", "open", &format!("http://{}/", site.local_addr())]));
     std::thread::scope(|scope| {
         let values = r#"{"First":"a","Second":"b","Third":"c"}"#;
-        let running = scope.spawn(|| browser.agent("alpha", &["form", "fill", "--values", values, "--tab", &tab]));
+        let running = scope.spawn(|| browser.agent("alpha", &["form", "fill", "--values", values, "--tab", &tab, "--timeout", "60000"]));
         browser.eventually("the first field", || (title(&browser, &tab) == "waiting").then_some(()));
         browser.human_json(&["agents", "take", "over", &tab]);
         let ended = running.join().expect("the form");

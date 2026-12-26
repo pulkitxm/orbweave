@@ -12,7 +12,7 @@ const OWN_FAILURE_PAGE: bool = cfg!(not(windows));
 const REFUSED: &str = if cfg!(target_os = "macos") {
     "Could not connect to the server"
 } else if cfg!(windows) {
-    "cannot connect"
+    "the site cannot be reached"
 } else {
     "Connection refused"
 };
@@ -153,10 +153,17 @@ fn a_page_that_cannot_open_is_a_failed_load_and_says_why() {
     assert!(url_of(&session, &tab).ends_with("/page/after"));
 }
 
+fn save_at_home(session: &Session) {
+    if cfg!(windows) {
+        session.ok("settings.set", json!({ "key": "general.downloads_dir", "value": "~/Downloads" }));
+    }
+}
+
 #[test]
 fn an_address_that_is_a_file_downloads_without_waiting_for_a_page() {
     let pages = Pages::start();
     let session = Session::launch();
+    save_at_home(&session);
     let file = pages.url("/report.txt");
     let opened = session.ok("tab.open", json!({ "url": file, "background": false, "timeout": 5000 }));
     assert_eq!(opened["download"], json!("d1"), "{opened}");
@@ -522,6 +529,7 @@ fn typed_text_keeps_a_tab_awake_until_it_is_gone() {
 fn sleep_dialogs_downloads_windows_and_pages() {
     let pages = Pages::start();
     let session = Session::launch();
+    save_at_home(&session);
     let sleepy = session.open(&pages.url("/page/sleepy"));
     session.open(&pages.url("/page/awake"));
     assert_eq!(session.ok("tab.sleep", json!({ "tab": sleepy }))["state"], json!("asleep"));

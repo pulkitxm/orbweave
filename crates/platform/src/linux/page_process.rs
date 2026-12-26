@@ -175,8 +175,11 @@ fn pid_of(process: &OwnedFd) -> Option<u32> {
 fn measure(process: &OwnedFd) -> Option<PageUsage> {
     let pid = pid_of(process)?;
     let read = |file: &str| std::fs::read(format!("/proc/{pid}/{file}")).ok().map(|text| String::from_utf8_lossy(&text).into_owned());
-    let usage =
-        PageUsage { memory_bytes: parse_memory(&read("smaps_rollup")?)?, cpu_ms: parse_cpu_ms(&read("stat")?, ticks_per_second())? };
+    let usage = PageUsage {
+        process: pid,
+        memory_bytes: parse_memory(&read("smaps_rollup")?)?,
+        cpu_ms: parse_cpu_ms(&read("stat")?, ticks_per_second())?,
+    };
     (pid_of(process) == Some(pid)).then_some(usage)
 }
 

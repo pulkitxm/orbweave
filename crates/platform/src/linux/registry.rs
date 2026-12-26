@@ -14,7 +14,7 @@ pub(crate) enum FailurePage {
     Loading,
 }
 
-const REPEATS: u32 = 3;
+const CONNECTIONS_PER_HOST: u32 = 6;
 
 type Script = Box<dyn FnOnce(&mut App)>;
 
@@ -161,7 +161,7 @@ pub(crate) fn may_repeat(id: WebViewId, address: &str) -> bool {
             record.repeats = (address.to_owned(), 0);
         }
         record.repeats.1 += 1;
-        record.repeats.1 <= REPEATS
+        record.repeats.1 <= CONNECTIONS_PER_HOST
     })
 }
 
@@ -267,7 +267,7 @@ mod tests {
         let id = WebViewId(4711);
         register(std::ptr::without_provenance_mut(4711), id, false, false);
         let address = "https://shop.test/";
-        assert_eq!([(); 5].map(|()| may_repeat(id, address)), [true, true, true, false, false]);
+        assert_eq!([(); 8].map(|()| may_repeat(id, address)), [true, true, true, true, true, true, false, false]);
         assert!(may_repeat(id, "https://other.test/"));
         assert!(may_repeat(id, address));
         load_settled(id);

@@ -371,7 +371,11 @@ fn damaged_files_never_stop_the_browser_and_are_kept() {
     let tab = desk.open(&pages.url("kept"));
     desk.ok("settings.set", json!({ "key": "tabs.sleep_after_minutes", "value": 77 }));
     desk.eventually("the tab to be saved", |desk| desk.saved().filter(|state| state.find_tab(&tab).is_some()));
+    let settings_hold =
+        |desk: &Desk, value: &str| std::fs::read_to_string(desk.file("settings.json")).ok().filter(|text| text.contains(value));
+    desk.eventually("the setting to be saved", |desk| settings_hold(desk, "\"sleep_after_minutes\": 77"));
     desk.ok("settings.set", json!({ "key": "tabs.max_awake_tabs", "value": 33 }));
+    desk.eventually("the second setting to be saved", |desk| settings_hold(desk, "\"max_awake_tabs\": 33"));
     desk.open(&pages.url("later"));
     desk.eventually("a second save", |desk| {
         desk.saved().filter(|state| state.all_tabs().iter().any(|(_, tab)| tab.url.ends_with("later")))
@@ -434,12 +438,17 @@ mod pages {
         assert!(status.expect("send a signal").success());
     }
 
-    fn page_of(desk: &Desk, open: impl FnOnce(&Desk) -> String) -> (String, u32) {
-        let before = page_processes(desk);
+    fn page_of(desk: &mut Desk, open: impl FnOnce(&Desk) -> String) -> (String, u32) {
         let tab = open(desk);
-        let new: Vec<u32> = page_processes(desk).difference(&before).copied().collect();
-        assert_eq!(new.len(), 1, "a tab has one page process of its own");
-        (tab, new[0])
+        let page = page_process(desk, &tab);
+        (tab, page)
+    }
+
+    fn page_process(desk: &mut Desk, tab: &str) -> u32 {
+        desk.eventually("the process of the page", |desk| {
+            let found = desk.call("perf.metrics", json!({ "tab": tab })).ok()?;
+            found["process"].as_u64().and_then(|process| u32::try_from(process).ok())
+        })
     }
 
     fn open_as_helper(desk: &Desk, url: &str) -> String {
@@ -456,9 +465,9 @@ mod pages {
         let pages = Pages::start();
         let mut desk = Desk::started();
         let other = desk.open(&pages.url("other"));
-        let (tab, page) = page_of(&desk, |desk| desk.open(&pages.url("first")));
+        let tab = desk.open(&pages.url("first"));
         desk.ok("navigate", json!({ "tab": tab, "url": pages.url("second") }));
-        let page = page_processes(&desk).into_iter().filter(|pid| *pid >= page).max().expect("the page");
+        let page = page_process(&mut desk, &tab);
         signal(page, "KILL");
         let refused = desk.eventually("the crash to be known", |desk| heading(desk, person(), &tab).err());
         assert!(refused.contains("crashed") && refused.contains("history_nav reload"), "{refused}");
@@ -476,9 +485,9 @@ mod pages {
     #[test]
     fn a_helper_waiting_on_a_page_that_crashes_hears_of_it() {
         let pages = Pages::start();
-        let desk = Desk::started();
+        let mut desk = Desk::started();
         desk.ok("settings.set", json!({ "key": "agents.confirm_sensitive", "value": false }));
-        let (tab, page) = page_of(&desk, |desk| open_as_helper(desk, &pages.url("work")));
+        let (tab, page) = page_of(&mut desk, |desk| open_as_helper(desk, &pages.url("work")));
         let data = desk.data.path().to_path_buf();
         let waiting = {
             let tab = tab.clone();
@@ -486,7 +495,6 @@ mod pages {
                 call(&data, helper(), "evaluate", json!({ "tab": tab, "js": "document.title = 'busy'; await new Promise(() => {});" }))
             })
         };
-        let mut desk = desk;
         desk.eventually("the script to run", |desk| {
             let tabs = desk.ok("tabs.list", json!({ "scope": "all" }));
             tabs.to_string().contains("busy").then_some(())
@@ -505,7 +513,7 @@ mod pages {
     fn a_hung_page_is_reported_and_returns_when_it_answers_again() {
         let pages = Pages::start();
         let mut desk = Desk::started();
-        let (tab, page) = page_of(&desk, |desk| desk.open(&pages.url("stuck")));
+        let (tab, page) = page_of(&mut desk, |desk| desk.open(&pages.url("stuck")));
         signal(page, "STOP");
         for _ in 0..2 {
             let error = heading(&desk, person(), &tab).expect_err("the page hangs");
@@ -525,14 +533,13 @@ mod pages {
     #[test]
     fn a_page_that_dies_behind_a_certificate_page_opens_again_on_the_way_back() {
         let pages = Pages::start();
-        let desk = Desk::started();
-        let (tab, page) = page_of(&desk, |desk| desk.open(&pages.url("before")));
+        let mut desk = Desk::started();
+        let (tab, page) = page_of(&mut desk, |desk| desk.open(&pages.url("before")));
         let site = SelfSigned::start();
         desk.call("navigate", json!({ "tab": tab, "url": site.url() })).expect_err("a bad certificate");
         signal(page, "KILL");
         std::thread::sleep(Duration::from_secs(1));
         desk.ok("history.nav", json!({ "tab": tab, "action": "back" }));
-        let mut desk = desk;
         let title = desk.eventually("the page before", |desk| heading(desk, person(), &tab).ok());
         assert_eq!(title["value"], json!("before"));
     }

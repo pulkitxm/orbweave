@@ -16,7 +16,8 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN, COREWEBVIEW2_WEB_ERROR_STATUS_VALID_AUTHENTICATION_CREDENTIALS_REQUIRED,
     COREWEBVIEW2_WEB_ERROR_STATUS_VALID_PROXY_AUTHENTICATION_REQUIRED, ICoreWebView2, ICoreWebView2_2, ICoreWebView2_4, ICoreWebView2_8,
     ICoreWebView2Controller, ICoreWebView2NavigationCompletedEventArgs, ICoreWebView2NavigationCompletedEventArgs2,
-    ICoreWebView2NavigationStartingEventArgs, ICoreWebView2PermissionRequestedEventArgs, ICoreWebView2ScriptDialogOpeningEventArgs,
+    ICoreWebView2NavigationStartingEventArgs, ICoreWebView2PermissionRequestedEventArgs, ICoreWebView2PermissionRequestedEventArgs3,
+    ICoreWebView2ScriptDialogOpeningEventArgs,
 };
 use webview2_com::{
     AcceleratorKeyPressedEventHandler, ContentLoadingEventHandler, DOMContentLoadedEventHandler, DocumentTitleChangedEventHandler,
@@ -99,14 +100,14 @@ pub(crate) fn web_error_name(status: COREWEBVIEW2_WEB_ERROR_STATUS) -> &'static 
         9 => "connection aborted",
         10 => "connection reset",
         11 => "disconnected",
-        12 => "cannot connect",
+        12 => "the site cannot be reached, no connection",
         13 => "host name not resolved",
         14 => "operation canceled",
         15 => "redirect failed",
         16 => "unexpected error",
         17 => "authentication credentials required",
         18 => "proxy authentication required",
-        _ => "navigation failed",
+        _ => "the site cannot be reached",
     }
 }
 
@@ -287,6 +288,9 @@ pub(crate) fn permission_name(kind: COREWEBVIEW2_PERMISSION_KIND) -> &'static st
 }
 
 fn permission(id: WebViewId, args: ICoreWebView2PermissionRequestedEventArgs) -> windows::core::Result<()> {
+    if let Ok(args) = args.cast::<ICoreWebView2PermissionRequestedEventArgs3>() {
+        unsafe { args.SetSavesInProfile(false)? };
+    }
     let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
     unsafe { args.PermissionKind(&mut kind)? };
     if kind == COREWEBVIEW2_PERMISSION_KIND_MULTIPLE_AUTOMATIC_DOWNLOADS {

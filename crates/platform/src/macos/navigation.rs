@@ -27,6 +27,8 @@ use crate::types::{Event, WebViewId};
 
 const FRAME_LOAD_INTERRUPTED: isize = 102;
 const MIDDLE_BUTTON: isize = 2;
+const BLANK: &str = "about:blank";
+const NOT_ALLOWED: &str = "The browser does not allow this address";
 
 #[link(name = "Security", kind = "framework")]
 unsafe extern "C" {
@@ -116,13 +118,23 @@ define_class!(
             if self.is_failure_page(navigation) {
                 return;
             }
-            runtime::emit(Event::NavigationCommitted { webview: self.ivars().webview, url: current_url(web_view) });
+            let url = current_url(web_view);
+            let asked = self.ivars().started.borrow().clone();
+            if url == BLANK && asked.starts_with("http") {
+                runtime::emit(Event::LoadFailed { webview: self.ivars().webview, url: asked.clone(), error: NOT_ALLOWED.to_owned() });
+                self.show_failure(web_view, asked, NOT_ALLOWED);
+                return;
+            }
+            runtime::emit(Event::NavigationCommitted { webview: self.ivars().webview, url });
         }
 
         #[unsafe(method(webView:didFinishNavigation:))]
         fn did_finish(&self, web_view: &WKWebView, navigation: Option<&WKNavigation>) {
             if self.is_failure_page(navigation) {
                 self.failure_page_ends();
+                return;
+            }
+            if self.awaits_failure_page() {
                 return;
             }
             runtime::emit(Event::LoadFinished { webview: self.ivars().webview, url: current_url(web_view) });
@@ -135,7 +147,7 @@ define_class!(
                 return;
             }
             if let Some(url) = self.report_failure(error) {
-                self.show_failure(web_view, url, error);
+                self.show_failure(web_view, url, &error.localizedDescription().to_string());
             }
         }
 
@@ -277,11 +289,11 @@ impl NavigationDelegate {
         self.ivars().failure.borrow().as_ref().is_some_and(|failure| failure.url == url)
     }
 
-    fn show_failure(&self, web_view: &WKWebView, url: String, error: &NSError) {
+    fn show_failure(&self, web_view: &WKWebView, url: String, reason: &str) {
         let Some(address) = NSURL::URLWithString(&ns(&url)).filter(|_| !self.ivars().chrome) else {
             return;
         };
-        let html = ns(&failure_html(&url, &error.localizedDescription().to_string()));
+        let html = ns(&failure_html(&url, reason));
         self.ivars().failure.replace(Some(FailurePage { url: url_string(Some(address.clone())), navigation: None }));
         let navigation = unsafe { web_view.loadSimulatedRequest_responseHTMLString(&NSURLRequest::requestWithURL(&address), &html) };
         if let Some(failure) = self.ivars().failure.borrow_mut().as_mut() {

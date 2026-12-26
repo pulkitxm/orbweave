@@ -195,7 +195,7 @@ pub fn run(options: McpOptions) -> ExitCode {
         let mut state = input.state();
         state.input_done = true;
         if let Some(writer) = state.writer.as_ref() {
-            finish_writing(writer);
+            let _ = writer.shutdown_write();
         }
         input.changed.notify_all();
     });
@@ -226,17 +226,6 @@ pub fn run(options: McpOptions) -> ExitCode {
         bridge.disconnected();
     }
     ExitCode::SUCCESS
-}
-
-#[cfg(unix)]
-fn finish_writing(stream: &IpcStream) {
-    let _ = stream.shutdown_write();
-}
-
-#[cfg(not(unix))]
-fn finish_writing(stream: &IpcStream) {
-    let _ = stream;
-    std::process::exit(0);
 }
 
 #[cfg(test)]

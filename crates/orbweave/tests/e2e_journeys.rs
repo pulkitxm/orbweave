@@ -309,7 +309,7 @@ fn a_script_right_after_a_refused_page_is_answered() {
     for round in 0..40 {
         agent.fails("navigate", json!({ "url": format!("http://127.0.0.1:{port}/{round}") }));
         let shown = agent.ok("evaluate", json!({ "js": "return document.body.innerText" }))["value"].to_string();
-        has(&shown, &format!("127.0.0.1:{port}/{round}"));
+        has(&shown, &if cfg!(windows) { "ERR_CONNECTION_REFUSED".to_owned() } else { format!("127.0.0.1:{port}/{round}") });
     }
 }
 

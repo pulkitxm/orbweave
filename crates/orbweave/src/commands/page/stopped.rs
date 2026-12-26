@@ -17,6 +17,7 @@ pub const STOPPED_PAGE: &str = "stopped.html";
 
 const LOOK_AFTER: Duration = Duration::from_secs(2);
 const ANSWER_WITHIN: Duration = Duration::from_secs(8);
+const ARRIVE_WITHIN: Duration = Duration::from_secs(30);
 
 pub struct Stopped {
     hung: Option<LiveTab>,
@@ -172,9 +173,10 @@ fn check(browser: &mut Browser, app: &mut App, tab: &str) {
     }
     let answered = Rc::new(Cell::new(false));
     ask(app, tab, webview, Some(answered.clone()));
+    let arriving = browser.tabs.live(tab).is_some_and(|live| live.arriving);
     let tab = tab.to_owned();
     browser.timers.after(
-        ANSWER_WITHIN,
+        if arriving { ARRIVE_WITHIN } else { ANSWER_WITHIN },
         Box::new(move |browser, app| {
             let Some(state) = browser.page.tabs.get_mut(&tab) else {
                 return;
