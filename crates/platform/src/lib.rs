@@ -44,6 +44,7 @@ mod record_plan;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod script;
 pub mod slices;
+mod translation;
 mod types;
 #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 mod uuid;
@@ -78,6 +79,7 @@ pub use dangerous_sites::{DangerousSites, allow_dangerous_site, opens_dangerous_
 pub use hidden::{is_hidden, set_hidden};
 pub use link_cleaning::{TRACKING_PARAMETERS, TRACKING_PREFIXES, TRACKING_REDIRECTORS, clean_url, link_cleaning, set_link_cleaning};
 pub use protections::{Autoplay, LAX_POLICIES, Protections, TRIMMED_POLICY, protections, set_protections, set_unshielded_sites};
+pub use translation::{TRANSLATES, Translated, TranslationFailure, TranslationJob, translate};
 pub use types::{
     ChromeResolver, Content, Cookie, DialogKind, Event, HostId, Image, Key, Menu, MenuEntry, MenuItem, Modifiers, Parent, Rect, Reply,
     Shortcut, StandardItem, Store, UserScript, WebViewId, WebViewOptions, WindowId, WindowOptions, World,

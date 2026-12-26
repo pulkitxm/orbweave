@@ -21,6 +21,8 @@ mod settle;
 mod sign_in;
 mod strings;
 mod surfaces;
+#[cfg(orbweave_translation)]
+mod translation;
 mod ui_delegate;
 mod usage;
 mod views;
@@ -35,6 +37,8 @@ pub use app::App;
 pub use dispatch::Proxy;
 pub(crate) use env::pdf_text;
 pub use scheme::set_chrome_resolver;
+#[cfg(orbweave_translation)]
+pub(crate) use translation::translate;
 
 use crate::types::Event;
 
