@@ -125,15 +125,19 @@ fn iterm_image(png: &str, area: &Area) -> String {
 
 fn sixel_images(frame: &Frame, areas: &[Area], surface: &Surface) -> String {
     let cell = (surface.width / usize::from(surface.cols), surface.height / usize::from(surface.rows));
-    let mut out = String::new();
-    for area in areas {
-        let image = frame.scaled(area, usize::from(area.cols) * cell.0, usize::from(area.rows) * cell.1);
-        for part in image.whole(area.cols, area.rows).split(SIXEL_LIMIT) {
-            out.push_str(&cursor(&Area { col: area.col + part.col, row: area.row + part.row, ..part }));
-            out.push_str(&sixel::encode(&image, &part));
-        }
-    }
-    out
+    let scaled = |area: &Area| frame.scaled(area, usize::from(area.cols) * cell.0, usize::from(area.rows) * cell.1);
+    let images: Vec<(&Area, Frame)> = areas.iter().map(|area| (area, scaled(area))).collect();
+    let encode = |(area, image, part): (&Area, &Frame, Area)| {
+        cursor(&Area { col: area.col + part.col, row: area.row + part.row, ..part }) + &sixel::encode(image, &part)
+    };
+    let split = |(area, image): &'_ (&Area, Frame)| image.whole(area.cols, area.rows).split(SIXEL_LIMIT);
+    let mut parts: Vec<_> = images.iter().flat_map(|pair| split(pair).into_iter().map(move |part| (pair.0, &pair.1, part))).collect();
+    let Some(last) = parts.pop() else { return String::new() };
+    std::thread::scope(|scope| {
+        let others: Vec<_> = parts.into_iter().map(|part| scope.spawn(move || encode(part))).collect();
+        let last = encode(last);
+        others.into_iter().map(|part| part.join().unwrap_or_default()).chain([last]).collect()
+    })
 }
 
 impl Canvas {
