@@ -35,6 +35,8 @@ fn escape(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
+const SLOW_ANSWER: Duration = Duration::from_millis(1500);
+
 const LOGIN_FORM: &str = "<h1>Acme sign in</h1>{error}<form action=\"/session\" method=\"get\">\
 <label>Email <input name=\"email\" type=\"email\" autocomplete=\"username\"></label>\
 <label>Password <input name=\"password\" type=\"password\" autocomplete=\"current-password\"></label>\
@@ -114,6 +116,7 @@ impl Pages {
             .get("/session", |req: Request, ex: &mut Exchange<'_>| {
                 let ok = req.query_param("email").as_deref() == Some(EMAIL) && req.query_param("password").as_deref() == Some(PASSWORD);
                 if ok {
+                    std::thread::sleep(SLOW_ANSWER);
                     ex.respond(html("Verify", &OTP_FORM.replace("{error}", "")))
                 } else {
                     ex.respond(html("Sign in", &LOGIN_FORM.replace("{error}", "<p role=\"alert\">Wrong email or password</p>")))

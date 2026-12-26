@@ -31,7 +31,9 @@ fn page(headers: &[(&str, &str)], head: &str, body: &str) -> Response {
 const AUTOPLAY_SCRIPT: &str = include_str!("../src/commands/env/js/autoplay.js");
 const SHIELDED_SCRIPT: &str = include_str!("../src/commands/env/js/shielded.js");
 const WEBRTC_SCRIPT: &str = include_str!("../src/commands/env/js/webrtc.js");
-const MEDIA: &str = "for (const kind of ['audible', 'muted']) { const media = document.createElement('video'); media.src = '/tone.wav'; media.muted = kind === 'muted'; media.play().then(() => 'played', (error) => error.name).then((result) => { document.documentElement.dataset[kind] = result; }); }";
+const MEDIA: &str = "for (const kind of ['audible', 'muted']) { const media = document.createElement('video'); media.src = '/tone.wav'; media.muted = kind === 'muted'; document.body.append(media); media.play().then(() => 'played', (error) => error.name).then((result) => { document.documentElement.dataset[kind] = result; }); }";
+#[cfg(target_os = "linux")]
+const PLAYERS: &str = "Array.from(document.querySelectorAll('video'), (media) => ['muted', 'paused', 'readyState', 'networkState', 'currentTime'].map((key) => key + ' ' + media[key]).concat(media.error ? media.error.message : 'no error').join(', ')).join('; ')";
 const FAKE_CALLS: &str = "window.RTCPeerConnection = class RTCPeerConnection { constructor(given) { this.given = given; } setConfiguration(given) { this.given = given; } getConfiguration() { return this.given; } }";
 
 fn tone() -> Vec<u8> {
@@ -389,11 +391,20 @@ fn cookie_notices_are_blocked_only_while_their_switch_is_on() {
 
 #[cfg(target_os = "linux")]
 fn autoplayed(session: &Session, tab: &str, url: &str) -> Value {
-    visit(session, tab, url);
-    eventually("both sounds to be tried", || {
-        let found = eval(session, tab, "[document.documentElement.dataset.audible, document.documentElement.dataset.muted].join()");
-        found.as_str().is_some_and(|text| !text.starts_with(',') && !text.ends_with(',')).then_some(found)
-    })
+    const TRIES: usize = 3;
+    for _ in 0..TRIES {
+        visit(session, tab, url);
+        let started = std::time::Instant::now();
+        while started.elapsed() < std::time::Duration::from_secs(10) {
+            let found = eval(session, tab, "[document.documentElement.dataset.audible, document.documentElement.dataset.muted].join()");
+            if found.as_str().is_some_and(|text| !text.starts_with(',') && !text.ends_with(',')) {
+                return found;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        eprintln!("a sound never started at {url}: {}", eval(session, tab, PLAYERS));
+    }
+    panic!("no sound was played or refused at {url} in {TRIES} loads");
 }
 
 #[cfg(target_os = "linux")]
