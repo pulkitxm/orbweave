@@ -316,6 +316,10 @@ fn pause_takeover_and_the_kill_switch_stop_agents() {
     assert_eq!(agent(&listed, "alpha").map(|entry| entry["paused"].clone()), Some(json!(true)));
     let back = browser.human_json(&["agents", "take", "over", &tab]);
     assert_eq!(back["taken_over"], false);
+    for taken in [true, false] {
+        let found = browser.human_json(&["agents", "take", "over"]);
+        assert_eq!((found["tab"].as_str(), found["taken_over"].as_bool()), (Some(tab.as_str()), Some(taken)), "{found}");
+    }
     let stopped = browser.human_json(&["agents", "stop", "--all"]);
     assert_eq!(stopped["stopped"], json!(["all"]));
     for who in ["alpha", "beta"] {
@@ -532,7 +536,6 @@ fn http_streams_results_websocket_carries_calls_and_events_and_agents_cannot_ope
     let text = streamed.text();
     assert!(text.contains("event: progress") && text.contains("event: result") && text.contains("\"orbweave\""), "{text}");
     assert_eq!(send(addr, &ClientRequest::get("/api/v1/files/f1").bearer(&token)).status, 404);
-    assert_eq!(send(addr, &ClientRequest::get("/api/v1/files/f1")).status, 401);
     let open = json!({ "jsonrpc": "2.0", "id": 9, "method": "orbweave/open", "params": { "urls": [pages.url("/page/sneaky")] } });
     let over_http =
         send(addr, &ClientRequest::post("/mcp").bearer(&token).header("Accept", "application/json, text/event-stream").json(&open));

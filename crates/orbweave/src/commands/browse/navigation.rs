@@ -11,6 +11,7 @@ use super::util::{describe, spec, tab_field, target_tab, text};
 use crate::browser::Browser;
 use crate::command::{Command, Ctx, Responder};
 use crate::commands::env::dangerous;
+use crate::commands::page::stopped;
 use crate::error::{CommandError, ErrorCode};
 
 pub const NAV_TIMEOUT: Duration = Duration::from_secs(30);
@@ -111,6 +112,13 @@ fn run_history_nav(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     };
     let action = text(&args, "action").unwrap_or("reload");
     let wait = args.get("wait").and_then(Value::as_bool).unwrap_or(true);
+    if matches!(action, "reload" | "hard_reload") && stopped::reload(ctx.browser, ctx.app, &tab) {
+        return if wait {
+            wait_for_load(ctx.browser, ctx.app, &tab, responder, NAV_TIMEOUT)
+        } else {
+            responder.ok(describe(ctx.browser, &tab))
+        };
+    }
     let Some(webview) = ctx.browser.tabs.webview(&tab) else {
         if matches!(action, "reload" | "hard_reload") && super::lifecycle::wake_hidden(ctx.browser, ctx.app, &tab) {
             super::tabs::show_or_host(ctx, &tab);
@@ -127,7 +135,9 @@ fn run_history_nav(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         dangerous::go_back(ctx.browser, ctx.app, &tab);
         return responder.ok(describe(ctx.browser, &tab));
     }
+    let retried = matches!(action, "reload" | "hard_reload") && dangerous::try_again(ctx.browser, ctx.app, &tab);
     match action {
+        _ if retried => {}
         "back" if !ctx.app.can_go_back(webview) => {
             return responder.fail(CommandError::new(ErrorCode::NotActionable, "there is no page to go back to").with_hint("navigate"));
         }
@@ -139,7 +149,7 @@ fn run_history_nav(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         "hard_reload" => ctx.app.hard_reload(webview),
         _ => ctx.app.reload(webview),
     }
-    if let Some(live) = ctx.browser.tabs.live_mut(&tab) {
+    if let Some(live) = ctx.browser.tabs.live_mut(&tab).filter(|_| !retried) {
         live.begin_load();
     }
     ctx.browser.changed();
@@ -223,7 +233,10 @@ pub fn unique_path(path: PathBuf) -> PathBuf {
 fn save() -> Command {
     let spec = orbweave_registry::CommandSpec {
         positionals: &["tab"],
-        params: vec![tab_field(), Field::optional("output", "PDF file to write; defaults to the downloads folder", Shape::string())],
+        params: vec![
+            tab_field(),
+            Field::optional("output", "PDF file to write; defaults to the downloads folder", Shape::formatted("path")),
+        ],
         output: Shape::object(vec![
             Field::required("tab", "Short tab id", Shape::string()),
             Field::optional("path", "File that was written; missing when the person cancelled the save dialog", Shape::string()),
@@ -259,6 +272,9 @@ fn run_save(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         Some(output) => {
             let path = expand_home(output);
             let path = if path.is_relative() { std::env::current_dir().map(|dir| dir.join(&path)).unwrap_or(path) } else { path };
+            if let Err(error) = crate::commands::env::util::guard_file(ctx.browser, ctx.caller, &path) {
+                return responder.fail(error);
+            }
             if ctx.caller.is_agent() { unique_path(path) } else { path }
         }
         None => unique_path(downloads_dir(ctx.browser).join(pdf_name(&ctx.browser.tab_title(&tab), &ctx.browser.tab_url(&tab)))),

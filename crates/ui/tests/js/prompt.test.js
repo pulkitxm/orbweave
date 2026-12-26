@@ -67,6 +67,10 @@
     eq(focused('permission'), []);
   });
 
+  test('every card names its prompt, so a new one is told from the one already answered', () => {
+    eq(['alert', 'permission', 'save_password'].map((kind) => card(kind).attributes['data-id']), ['p7', 'p7', 'p7']);
+  });
+
   test('other cards keep their answers', () => {
     const node = promptCard({ id: 'p8', kind: 'permission', origin: 'https://example.com', message: 'camera', label: 'camera' });
     eq(tagged(node, 'p').map((p) => p.textContent), ['example.com wants to use your camera']);

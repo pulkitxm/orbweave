@@ -7,6 +7,7 @@ pub const INTERVAL_MS: i64 = 5 * HOUR_MS;
 pub const BACKOFF_BASE_MS: i64 = 15 * MINUTE_MS;
 pub const BACKOFF_MAX_MS: i64 = 5 * HOUR_MS;
 pub const RETRY_AFTER_CAP_SECS: u64 = 86_400;
+pub const LONGEST_WAIT_MS: i64 = RETRY_AFTER_CAP_SECS as i64 * SECOND_MS;
 
 pub trait Random {
     fn below(&mut self, bound: u64) -> u64;
@@ -35,10 +36,14 @@ pub fn backoff_ms(failures: u32) -> i64 {
 
 pub fn first_check_at(launch_ms: i64, last_success_ms: Option<i64>, random: &mut dyn Random) -> i64 {
     let warmup = launch_ms + FIRST_DELAY_MS + random.below(FIRST_SPREAD_MS as u64 + 1) as i64;
-    match last_success_ms {
+    match last_success_ms.filter(|last| *last <= launch_ms) {
         Some(last) => warmup.max(last + jitter(INTERVAL_MS, random)),
         None => warmup,
     }
+}
+
+pub fn is_due(next_ms: i64, now_ms: i64) -> bool {
+    next_ms <= now_ms || next_ms - now_ms > LONGEST_WAIT_MS
 }
 
 pub fn after_success(now_ms: i64, random: &mut dyn Random) -> i64 {
@@ -158,5 +163,16 @@ pub mod tests {
         assert_eq!(retry_after_secs("Thu, 24 Dec 2026 10:01:00 GMT", now), Some(60));
         assert_eq!(retry_after_secs("Thu, 24 Dec 2026 09:00:00 GMT", now), Some(0));
         assert_eq!(retry_after_secs("soon", now), None);
+    }
+
+    #[test]
+    fn a_clock_that_was_wrong_never_stops_the_checks() {
+        let now = 1_000 * HOUR_MS;
+        let year = 365 * 24 * HOUR_MS;
+        assert_eq!(first_check_at(now, Some(now + year), &mut Fixed(0)), now + FIRST_DELAY_MS);
+        assert!(is_due(now, now));
+        assert!(!is_due(now + INTERVAL_MS, now));
+        assert!(!is_due(now + LONGEST_WAIT_MS, now));
+        assert!(is_due(now + year, now));
     }
 }

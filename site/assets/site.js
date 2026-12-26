@@ -407,10 +407,12 @@
     palette.addEventListener("click", (e) => {
       if (e.target === palette) close();
     });
-    const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 1500));
-    idle(() => loadIndex());
   }
-  $$("[data-search]").forEach((b) => b.addEventListener("click", open));
+  $$("[data-search]").forEach((b) => {
+    b.addEventListener("click", open);
+    b.addEventListener("pointerenter", loadIndex);
+    b.addEventListener("focus", loadIndex);
+  });
 
   doc.addEventListener("keydown", (e) => {
     const active = doc.activeElement;

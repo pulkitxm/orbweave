@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::manifest::{Artifact, Channel, Kind, Os, Payload, Target, compare_dotted, dotted};
 use crate::time::{DAY, Timestamp};
+use crate::version::Version;
 
 pub const EXPIRY_GRACE_SECS: i64 = DAY;
 
@@ -31,6 +32,7 @@ pub struct Local<'a> {
     pub memory: &'a ChannelMemory,
     pub now: Timestamp,
     pub running_build: u64,
+    pub running_version: &'a str,
     pub blocked_builds: &'a [u64],
     pub target: Target,
     pub kind: Kind,
@@ -106,8 +108,18 @@ pub fn os_satisfies(minimum: &str, running: Option<&str>) -> bool {
     compare_dotted(&running, &minimum) != Ordering::Less
 }
 
+fn offers_nothing_newer(payload: &Payload, local: &Local<'_>) -> bool {
+    if local.running_build > 0 {
+        return payload.build <= local.running_build;
+    }
+    match (payload.semver(), Version::parse(local.running_version)) {
+        (Some(offered), Some(running)) => offered <= running,
+        _ => false,
+    }
+}
+
 pub fn eligible(payload: &Payload, local: &Local<'_>) -> Decision {
-    if payload.build <= local.running_build || local.blocked_builds.contains(&payload.build) {
+    if offers_nothing_newer(payload, local) || local.blocked_builds.contains(&payload.build) {
         return Decision::UpToDate { halted: false };
     }
     let Some(artifact) = payload.artifact(local.target, local.kind) else {
@@ -155,6 +167,7 @@ mod tests {
     struct Case {
         memory: ChannelMemory,
         running: u64,
+        version: &'static str,
         blocked: Vec<u64>,
         os: Option<&'static str>,
         bucket: u8,
@@ -169,6 +182,7 @@ mod tests {
             Case {
                 memory: ChannelMemory::default(),
                 running: 41,
+                version: "0.4.1",
                 blocked: Vec::new(),
                 os: Some("26.1"),
                 bucket: 10,
@@ -187,6 +201,7 @@ mod tests {
                 memory: &self.memory,
                 now: self.now,
                 running_build: self.running,
+                running_version: self.version,
                 blocked_builds: &self.blocked,
                 target: self.target,
                 kind: self.kind,
@@ -328,6 +343,15 @@ mod tests {
             Decision::Available { required: true, critical: false, .. } => {}
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn a_build_without_a_number_is_compared_by_version() {
+        let running = |version| Case { running: 0, version, check: CheckKind::Manual, ..Default::default() }.decide(&payload(|_| {}));
+        assert_eq!(running("0.4.2"), Decision::UpToDate { halted: false });
+        assert_eq!(running("0.5.0-beta.1"), Decision::UpToDate { halted: false });
+        assert!(available(&running("0.4.1")));
+        assert!(available(&running("0.4.2-beta.3")));
     }
 
     #[test]

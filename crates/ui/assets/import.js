@@ -134,7 +134,7 @@
   }
 
   function setStatus(text) {
-    view.status.textContent = text;
+    Format.tell(view.status, text);
   }
 
   function button(text, onclick, primary) {
@@ -299,7 +299,7 @@
     });
     const typed = () => {
       view.file.path = path.value;
-      error.textContent = '';
+      Format.tell(error, '');
       path.removeAttribute('aria-invalid');
     };
     path.addEventListener('input', typed);
@@ -310,14 +310,14 @@
         path.value = chosen.path;
         typed();
       } catch (failed) {
-        error.textContent = reason(failed);
+        Format.tell(error, reason(failed));
       }
     };
     const submit = (event) => {
       event.preventDefault();
       const file = cleanPath(path.value);
       const wrong = pathProblem(file);
-      error.textContent = wrong;
+      Format.tell(error, wrong);
       if (!wrong) return preview({ browser: view.file.browser, args: { file } });
       path.setAttribute('aria-invalid', 'true');
       path.focus();

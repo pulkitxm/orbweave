@@ -1,11 +1,30 @@
 (function (root) {
   'use strict';
 
-  const CONTROLS = 'button, input, summary, [role="treeitem"], [role="option"]';
+  const CONTROLS = 'button, input, select, textarea, a, summary, [role="treeitem"], [role="option"]';
   const OVERLAYS = '.menu, .palette, .peek-card, .downloads, .prompts.floating, .toast';
-  const LAYERS = '.menu, .palette, .peek-card, .downloads, .prompts.floating, .sidebar, .lane, .toasts, .quick-bar';
-  const MIN_TARGET = 24;
+  const LAYERS = '.menu, .palette, .peek-card, .downloads, .prompts.floating, .sidebar, .lane, .toasts, .quick-bar, .skip';
+  const LEAST = { mouse: 24, touch: 44 };
   const SLACK = 1;
+
+  let styles = new Map();
+  let rects = new Map();
+
+  function kept(store, node, read) {
+    if (!store.has(node)) store.set(node, read());
+    return store.get(node);
+  }
+
+  function styleOf(node) {
+    return kept(styles, node, () => {
+      const { position, overflowX, overflowY, textOverflow } = getComputedStyle(node);
+      return { position, overflowX, overflowY, textOverflow };
+    });
+  }
+
+  function rectOf(node) {
+    return kept(rects, node, () => node.getBoundingClientRect());
+  }
 
   function name(node) {
     const text = (node.getAttribute('aria-label') || node.textContent || '').trim().slice(0, 32);
@@ -41,10 +60,10 @@
     const out = [];
     let at = node;
     for (;;) {
-      const position = getComputedStyle(at).position;
+      const position = styleOf(at).position;
       if (position === 'fixed') return out;
       let next = at.parentElement;
-      if (position === 'absolute') while (next && next !== app && getComputedStyle(next).position === 'static') next = next.parentElement;
+      if (position === 'absolute') while (next && next !== app && styleOf(next).position === 'static') next = next.parentElement;
       if (!next || next === app) return out;
       out.push(next);
       at = next;
@@ -52,10 +71,10 @@
   }
 
   function visibleArea(node, app) {
-    let area = box(node.getBoundingClientRect());
+    let area = box(rectOf(node));
     for (const parent of around(node, app)) {
-      const style = getComputedStyle(parent);
-      const rect = parent.getBoundingClientRect();
+      const style = styleOf(parent);
+      const rect = rectOf(parent);
       if (clips(style, 'X')) area = meet(area, { left: rect.left, right: rect.right, top: -Infinity, bottom: Infinity });
       if (clips(style, 'Y')) area = meet(area, { left: -Infinity, right: Infinity, top: rect.top, bottom: rect.bottom });
     }
@@ -67,12 +86,12 @@
   }
 
   function extent(node) {
-    if (!hasText(node)) return box(node.getBoundingClientRect());
+    if (!hasText(node)) return box(rectOf(node));
     const range = node.ownerDocument.createRange();
     range.selectNodeContents(node);
-    const style = getComputedStyle(node);
+    const style = styleOf(node);
     const rect = range.getBoundingClientRect();
-    const own = node.getBoundingClientRect();
+    const own = rectOf(node);
     if (style.textOverflow === 'ellipsis' && clips(style, 'X')) return { left: own.left, right: own.right, top: rect.top, bottom: rect.bottom };
     return box(rect);
   }
@@ -82,8 +101,8 @@
     const parents = (hasText(node) ? [node] : []).concat(around(node, app));
     let free = { X: false, Y: false };
     for (const parent of parents) {
-      const style = getComputedStyle(parent);
-      const rect = parent.getBoundingClientRect();
+      const style = styleOf(parent);
+      const rect = rectOf(parent);
       free = { X: free.X || scrolls(style, 'X'), Y: free.Y || scrolls(style, 'Y') };
       const past = [];
       if (!free.X && (inner.left < rect.left - SLACK || inner.right > rect.right + SLACK)) past.push('sideways');
@@ -95,26 +114,26 @@
     return undefined;
   }
 
-  function reachable(control, app) {
+  function reachable(control, app, least) {
     const parents = around(control, app);
     return !parents.some((parent) => {
-      const style = getComputedStyle(parent);
-      return (scrolls(style, 'Y') || scrolls(style, 'X')) && (parent.clientHeight < MIN_TARGET || parent.clientWidth < MIN_TARGET);
+      const style = styleOf(parent);
+      return (scrolls(style, 'Y') || scrolls(style, 'X')) && (parent.clientHeight < least || parent.clientWidth < least);
     });
   }
 
   function containment(app, nodes, problems) {
     for (const node of nodes) {
-      if (node.matches('.resizer, .url-progress, .swatch, .icon') || node.closest('.panes')) continue;
+      if (node.matches('.resizer, .url-progress, .swatch, .icon, .switch input') || node.closest('.panes')) continue;
       escapes(node, app, problems);
     }
   }
 
-  function targets(app, controls, problems) {
+  function targets(app, controls, least, problems) {
     for (const control of controls) {
-      const rect = control.getBoundingClientRect();
-      if (rect.width < MIN_TARGET - 0.5 || rect.height < MIN_TARGET - 0.5) problems.push(name(control) + ' is ' + Math.round(rect.width) + ' by ' + Math.round(rect.height));
-      if (!reachable(control, app)) problems.push(name(control) + ' sits in a scroll area too small to show it');
+      const rect = rectOf(control);
+      if (rect.width < least - 0.5 || rect.height < least - 0.5) problems.push(name(control) + ' is ' + Math.round(rect.width) + ' by ' + Math.round(rect.height));
+      if (!reachable(control, app, least)) problems.push(name(control) + ' sits in a scroll area too small to show it');
     }
   }
 
@@ -133,7 +152,7 @@
   function insideWindow(view, app, problems) {
     for (const overlay of app.querySelectorAll(OVERLAYS)) {
       if (!shown(overlay)) continue;
-      const rect = overlay.getBoundingClientRect();
+      const rect = rectOf(overlay);
       if (rect.left < 0 || rect.top < 0 || rect.right > view.innerWidth || rect.bottom > view.innerHeight) {
         problems.push(name(overlay) + ' leaves the window: ' + [rect.left, rect.top, rect.right, rect.bottom].map(Math.round));
       }
@@ -144,19 +163,21 @@
     const page = view.document.scrollingElement;
     if (page.scrollWidth > view.innerWidth) problems.push('the window scrolls sideways');
     for (const node of nodes) {
-      const style = getComputedStyle(node);
+      const style = styleOf(node);
       if (!node.matches('input') && scrolls(style, 'X') && node.scrollWidth > node.clientWidth) problems.push(name(node) + ' scrolls sideways');
       if (node.scrollLeft && !node.matches('input')) problems.push(name(node) + ' is scrolled sideways');
     }
   }
 
   function check(view) {
-    const app = view.document.getElementById('app');
+    styles = new Map();
+    rects = new Map();
+    const app = view.document.getElementById('app') || view.document.body;
     const nodes = Array.from(app.querySelectorAll('*')).filter(shown);
     const controls = nodes.filter((node) => node.matches(CONTROLS));
     const problems = [];
     containment(app, nodes, problems);
-    targets(app, controls, problems);
+    targets(app, controls, LEAST[view.document.documentElement.dataset.pointer || 'mouse'], problems);
     overlaps(app, controls, problems);
     insideWindow(view, app, problems);
     sidewaysScroll(view, nodes, problems);

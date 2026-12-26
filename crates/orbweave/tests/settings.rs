@@ -81,6 +81,20 @@ fn every_control_has_a_label_a_hint_and_a_real_setting() {
     }
 }
 
+#[test]
+fn the_page_knows_the_default_of_every_setting_it_can_put_back() {
+    for field in fields() {
+        let key = part(&field, "key");
+        let stored = field.get("default");
+        if ["panel", "time"].contains(&part(&field, "type")) {
+            assert!(stored.is_none(), "{key} cannot be put back");
+        } else {
+            assert_eq!(stored, Some(&read(&Settings::default(), key).expect("a real setting")), "{key} has another default");
+        }
+        assert!(!part(&field, "words").is_empty(), "{key} needs other words to search for");
+    }
+}
+
 fn samples(field: &Value) -> Vec<Value> {
     match part(field, "type") {
         "toggle" => vec![json!(true), json!(false)],

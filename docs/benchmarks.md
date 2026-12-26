@@ -22,7 +22,7 @@ cargo run --release -p orbweave-bench -- load --runs 1 --pages 2 --browsers orbw
 |---|---|
 | `--runs N` | Repetitions per scenario and browser. |
 | `--cold N` | Cold starts per browser. Drops the file cache of the whole machine before each one, so it needs root or passwordless `sudo`. Off by default. |
-| `--tabs LIST` | Open tabs in the memory suite, such as `1,10,30`. The sleep suite uses the largest. |
+| `--tabs LIST` | Open tabs in the memory suite, such as `1,10,30`. The sleep and crowd suites use the largest. |
 | `--pages N` | How many corpus pages the load and idle suites use, up to 10. |
 | `--own-sites` | Open every tab from its own site, `N.localhost` (memory and sleep suites). WebKit keeps ended page processes per site, which tabs on one host hide. |
 | `--browsers LIST` | Only these browsers. |
@@ -101,7 +101,7 @@ Browsers round their own page timings, some to a full millisecond.
 | `idle.tree.cpu_pct` | CPU time of all processes of the browser while nobody touches it, as a percentage of one core. |
 | `idle.main.cpu_pct` | The same for the main process. |
 | `cpu.tree.start_and_load_ns` | CPU time used from launch until the idle window starts, by the processes still alive then. |
-| `idle.tree.wakeups_per_s` | Times per second the processes woke the CPU. macOS only. |
+| `idle.tree.wakeups_per_s` | Times per second the processes woke up. macOS reports the wakeups themselves; Linux counts the voluntary context switches of every thread. |
 
 Linux counts CPU time in steps of 10 ms per process, so keep the window long.
 
@@ -131,6 +131,16 @@ orbweave only, because the sleep timers of the others cannot be set or observed 
 | `sleep.reclaim_ratio` | Share of the cost of the hidden tabs that came back. 1 means all of it. |
 | `sleep.left_per_tab_bytes` | What a sleeping tab still costs. |
 | `sleep.time_to_reclaim_ns` | First tab asleep to 90% of the drop, sampled about twice a second. |
+
+### crowd
+
+orbweave only. A profile with 300 tabs, all but one asleep, and 50000 visits in the history, against a profile with one tab.
+
+| Metric | Meaning |
+|---|---|
+| `crowd.chrome_ready_ns` | From spawning the browser until its interface is ready. |
+| `crowd.open_tab_cpu_ns` | CPU time of all processes per opened tab, half a second after each load included. |
+| `crowd.wakeups_per_s` | Wakeups of all processes over ten seconds at rest, counted as in the idle suite. |
 
 ### agent and size
 

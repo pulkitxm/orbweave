@@ -55,6 +55,7 @@ pub struct FetchError {
 pub fn network_error(error: &HttpsError) -> ErrorInfo {
     match error {
         HttpsError::TooLarge(limit) => ErrorInfo::new("malformed_manifest", format!("the response is larger than {limit} bytes")),
+        HttpsError::Io(e) => ErrorInfo::from_io("apply_failed", "could not save the download", e),
         HttpsError::Cancelled => ErrorInfo::new("network", "the request was cancelled"),
         other => ErrorInfo::new("network", other.to_string()),
     }
@@ -105,10 +106,6 @@ pub fn done_path(dir: &Path, build: u64, artifact: &Artifact) -> PathBuf {
     dir.join(format!("{build}.{}", artifact.kind.as_str()))
 }
 
-fn etag_path(part: &Path) -> PathBuf {
-    part.with_extension("part.etag")
-}
-
 pub fn verify_file(path: &Path, artifact: &Artifact) -> Result<(), ErrorInfo> {
     let length = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     if length != artifact.size {
@@ -142,41 +139,64 @@ impl Job {
         if !is_release_download(&self.artifact.url) {
             return Err(ErrorInfo::new("malformed_manifest", "the artifact URL is not a release download"));
         }
-        std::fs::create_dir_all(&self.dir).map_err(|e| ErrorInfo::new("network", format!("could not create the download folder: {e}")))?;
+        std::fs::create_dir_all(&self.dir).map_err(|e| ErrorInfo::from_io("apply_failed", "could not create the download folder", &e))?;
         let part = part_path(&self.dir, self.build, &self.artifact);
         let done = done_path(&self.dir, self.build, &self.artifact);
+        self.clear_other_builds(&[&part, &done]);
         if verify_file(&done, &self.artifact).is_ok() {
             return Ok(done);
         }
+        let resumed = match self.fetch(transport, &part, progress, cancel) {
+            Err(error) if error.code == "disk_full" => {
+                let _ = std::fs::remove_file(&part);
+                return Err(error);
+            }
+            other => other?,
+        };
+        if let Err(error) = verify_file(&part, &self.artifact) {
+            if !resumed {
+                return Err(error);
+            }
+            self.fetch(transport, &part, progress, cancel)?;
+            verify_file(&part, &self.artifact)?;
+        }
+        std::fs::rename(&part, &done).map_err(|e| ErrorInfo::from_io("apply_failed", "could not keep the download", &e))?;
+        Ok(done)
+    }
+
+    fn fetch(
+        &self,
+        transport: &dyn Transport,
+        part: &Path,
+        progress: &mut dyn FnMut(u64, Option<u64>),
+        cancel: &AtomicBool,
+    ) -> Result<bool, ErrorInfo> {
         let mut request = Request::new(self.artifact.url.clone());
         request.user_agent = self.user_agent.clone();
         request.timeout = DOWNLOAD_IDLE_TIMEOUT;
         request.max_bytes = Some(self.artifact.size);
-        let have = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+        let have = std::fs::metadata(part).map(|m| m.len()).unwrap_or(0);
         if have > 0 && have < self.artifact.size {
             request.range_from = Some(have);
-            request.if_range = std::fs::read_to_string(etag_path(&part)).ok().filter(|t| !t.trim().is_empty());
         } else if have >= self.artifact.size {
-            let _ = std::fs::remove_file(&part);
+            let _ = std::fs::remove_file(part);
         }
-        let outcome = transport.download(&request, &part, progress, cancel);
-        let downloaded = match outcome {
-            Ok(downloaded) => downloaded,
+        match transport.download(&request, part, progress, cancel) {
+            Ok(downloaded) if matches!(downloaded.status, 200 | 206) => Ok(downloaded.resumed),
+            Ok(downloaded) => Err(ErrorInfo::new("http_status", format!("the download answered {}", downloaded.status))),
             Err(HttpsError::TooLarge(_)) => {
-                let _ = std::fs::remove_file(&part);
-                return Err(ErrorInfo::new("size_mismatch", format!("the server sent more than {} bytes", self.artifact.size)));
+                let _ = std::fs::remove_file(part);
+                Err(ErrorInfo::new("size_mismatch", format!("the server sent more than {} bytes", self.artifact.size)))
             }
-            Err(e) => return Err(network_error(&e)),
-        };
-        if !matches!(downloaded.status, 200 | 206) {
-            return Err(ErrorInfo::new("http_status", format!("the download answered {}", downloaded.status)));
+            Err(e) => Err(network_error(&e)),
         }
-        if let Some(tag) = downloaded.header("etag") {
-            let _ = std::fs::write(etag_path(&part), tag);
+    }
+
+    fn clear_other_builds(&self, keep: &[&Path]) {
+        for entry in std::fs::read_dir(&self.dir).into_iter().flatten().flatten() {
+            if !keep.contains(&entry.path().as_path()) {
+                let _ = std::fs::remove_file(entry.path());
+            }
         }
-        verify_file(&part, &self.artifact)?;
-        let _ = std::fs::remove_file(etag_path(&part));
-        std::fs::rename(&part, &done).map_err(|e| ErrorInfo::new("hash_mismatch", format!("could not keep the download: {e}")))?;
-        Ok(done)
     }
 }

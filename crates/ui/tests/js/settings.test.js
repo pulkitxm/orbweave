@@ -88,6 +88,10 @@
     });
   });
 
+  test('the settings open ready to search', () => {
+    open({}, (page) => ok(page.doc.activeElement === page.find('Search settings'), 'the search field has the keyboard'));
+  });
+
   test('buttons and forms that do the same thing have their own names', () => {
     const engines = [{ keyword: 'a', name: 'Alpha', url: 'https://a.test/%s' }, { keyword: 'b', name: 'Beta', url: 'https://b.test/%s' }, { keyword: 'c', name: 'Gamma', url: 'https://c.test/%s' }];
     open(null, (page) => {
@@ -143,6 +147,112 @@
       page.find('Search settings').fire('keydown', { key: 'Escape' });
       eq(root.OrbSettingsPage.view.unmatched.hidden, true);
       eq(FIELDS.filter((field) => !shown(page, field.key)), []);
+    });
+  });
+
+  const reset = (page, key) => page.find('Reset ' + spec(key).label);
+  const back = () => Object.fromEntries(FIELDS.filter((field) => 'default' in field).map((field) => [field.key, field.default]));
+  const push = (page, changes) => page.state({ settings: Object.assign(defaults(Object.assign(back(), changes)), { search_engines: [{ keyword: 'ddg', name: 'DuckDuckGo', url: 'https://a.test/%s' }] }), platform: 'linux', spaces: [] });
+
+  test('every setting that can be put back has a default, and only changed ones offer it', () => {
+    open(null, (page) => {
+      eq(FIELDS.filter((field) => !('default' in field)).map((field) => field.type).filter((kind) => kind !== 'panel' && kind !== 'time'), []);
+      push(page, {});
+      eq(FIELDS.filter((field) => 'default' in field && !reset(page, field.key).hidden).map((field) => field.key), []);
+      const changes = { 'tabs.sleep_after_minutes': 30, 'appearance.mode': 'dark', 'backup.target': { kind: 'folder', path: '/nas' }, 'privacy.filter_lists': [], 'agents.space_confirm': { s1: 'never' }, 'general.default_search': 'g' };
+      push(page, changes);
+      eq(FIELDS.filter((field) => 'default' in field && !reset(page, field.key).hidden).map((field) => field.key).sort(), Object.keys(changes).sort());
+      const titles = ['tabs.sleep_after_minutes', 'appearance.mode', 'backup.target', 'privacy.filter_lists', 'agents.space_confirm', 'general.default_search'].map((key) => reset(page, key).getAttribute('title'));
+      eq(titles, ['Default: 15 min', 'Default: Match system', 'Default: This computer', 'Default: easylist, easyprivacy', 'Default: Empty', 'Default: DuckDuckGo']);
+    });
+  });
+
+  test('stored lists compare by content, not by the order of their names', () => {
+    const lists = spec('privacy.filter_lists');
+    const turned = lists.default.map((list) => ({ enabled: list.enabled, url: list.url, name: list.name }));
+    const changed = (value) => root.OrbSettingsModel.changed(lists, { privacy: { filter_lists: value } });
+    eq([changed(turned), changed(turned.slice(1)), changed([Object.assign({}, turned[0], { enabled: false }), turned[1]])], [false, true, true]);
+  });
+
+  test('putting a setting back moves the keyboard to its control', () => {
+    open(null, (page) => {
+      push(page, { 'tabs.sleep_after_minutes': 30 });
+      page.click('Reset Sleep after');
+      eq(page.sent('settings.reset'), [{ key: 'tabs.sleep_after_minutes' }]);
+      eq(page.sent('settings.set'), []);
+      ok(root.OrbSettingsPage.view.said.textContent.includes('Sleep after is back to its default: 15 min'));
+      push(page, {});
+      const input = page.find('Sleep after');
+      eq([reset(page, 'tabs.sleep_after_minutes').hidden, input.value, page.doc.activeElement === input], [true, '15', true]);
+    });
+  });
+
+  test('putting back a list you filled asks twice', () => {
+    open(null, (page) => {
+      push(page, { 'page.never_save': ['https://example.com'] });
+      const label = spec('page.never_save').label;
+      page.click('Reset ' + label);
+      eq(page.sent('settings.reset'), []);
+      page.find('Reset now ' + label).fire('blur');
+      page.click('Reset ' + label);
+      page.click('Reset now ' + label);
+      eq(page.sent('settings.reset'), [{ key: 'page.never_save' }]);
+    });
+  });
+
+  test('a setting that could not be put back says why', () => {
+    open(null, (page) => {
+      push(page, { 'agents.port': 9000 });
+      page.replies['settings.reset'] = () => ({ error: 'the settings file cannot be written' });
+      page.click('Reset HTTP port');
+      ok(node(page, 'agents.port').textContent.includes('the settings file cannot be written'));
+      eq(reset(page, 'agents.port').hidden, false);
+    });
+  });
+
+  test('search finds a setting by its hint and by other words for it', () => {
+    open(null, (page) => {
+      const wanted = {
+        'underline misspelled': 'general.spell_check',
+        'dark mode': 'appearance.mode',
+        theme: 'appearance.mode',
+        Cookies: 'privacy.block_third_party_cookies',
+        homepage: 'general.new_tab_url',
+        'home page': 'general.new_tab_url',
+        password: 'page.save_passwords',
+        'password manager': 'page.vault',
+        adblock: 'privacy.block_trackers',
+        'credit card': 'page.cards',
+      };
+      for (const [words, key] of Object.entries(wanted)) {
+        type(page, words);
+        eq([words, shown(page, key), shown(page, 'tabs.max_awake_tabs')], [words, true, false]);
+      }
+    });
+  });
+
+  test('search finds the zoom keys', () => {
+    root.settingsPage('main', 'unused', { 'shortcuts.list': () => ({ shortcuts: [{ key: 'zoom.in', title: 'Zoom in', shortcut: 'Ctrl+=', default: 'Ctrl+=' }, { key: 'zoom.reset', title: 'Actual size', shortcut: 'Ctrl+0', default: 'Ctrl+0' }, { key: 'print', title: 'Print', shortcut: 'Ctrl+P', default: 'Ctrl+P' }] }) })({}, (page) => {
+      page.state({ settings: defaults(), platform: 'linux', spaces: [] });
+      type(page, 'zoom');
+      const rows = page.doc.getElementById('field-general-shortcuts').all((n) => n.className === 'field' && n.getAttribute('data-miss') === null);
+      eq(rows.map((row) => row.all((n) => n.className === 'field-label')[0].textContent), ['Zoom in', 'Actual size']);
+      eq(root.OrbSettingsPage.view.matches.textContent, '2 matches in Shortcuts');
+    });
+  });
+
+  test('search says where the matches are, or that there are none', () => {
+    const { matchText } = root.OrbSettingsModel;
+    eq([matchText(1, ['Tabs']), matchText(3, ['Tabs', 'Privacy']), matchText(4, ['Tabs', 'Privacy', 'Agents']), matchText(9, ['a', 'b', 'c', 'd'])], ['1 match in Tabs', '3 matches in Tabs and Privacy', '4 matches in Tabs, Privacy and Agents', '9 matches in 4 sections']);
+    open(null, (page) => {
+      const { matches, unmatched, main } = root.OrbSettingsPage.view;
+      type(page, 'misspelled');
+      eq([matches.textContent, main.getAttribute('data-searching'), unmatched.hidden], ['1 match in General', '', true]);
+      type(page, ' zzz ');
+      eq([matches.textContent, unmatched.hidden], ['0 matches', false]);
+      ok(unmatched.textContent.startsWith('No settings match "zzz"'));
+      type(page, '');
+      eq([matches.textContent, main.getAttribute('data-searching'), unmatched.hidden], ['', null, true]);
     });
   });
 
@@ -306,12 +416,12 @@
       page.click('Reveal Downloads folder');
       eq(page.sent('settings.choose').pop(), { key: 'general.downloads_dir', reveal: true });
       ok(row.textContent.includes('there is no folder at /home/ada/web'));
-      page.click('Use default Downloads folder');
-      eq(page.sent('settings.set'), [{ key: 'general.downloads_dir', value: null }]);
+      page.click('Reset Downloads folder');
+      eq(page.sent('settings.reset'), [{ key: 'general.downloads_dir' }]);
     });
     open(null, (page) => {
       ok(node(page, 'env.recordings_dir').textContent.includes('Agent files folder'));
-      eq(['Reveal', 'Use default'].map((name) => page.find(name + ' Recordings folder').hidden), [true, true]);
+      eq(['Reveal', 'Reset'].map((name) => page.find(name + ' Recordings folder').hidden), [true, true]);
     });
   });
 

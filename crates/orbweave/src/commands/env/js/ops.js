@@ -245,6 +245,7 @@ const ops = (() => {
   }
 
   function watch(args) {
+    if (args.site && args.site !== String(self.origin)) throw new Error("the page is on " + self.origin + ", and the script was allowed on " + args.site);
     if (args.js) {
       const value = Function('"use strict"; return (' + String(args.js) + ");")();
       return { present: !!value, value: value === undefined ? null : value };
@@ -257,6 +258,7 @@ const ops = (() => {
     const locator = args.selector ? "css:" + args.selector : args.target;
     const found = find(locator).filter(visible);
     if (!found.length) return { present: false, value: null };
+    if (String(found[0].type).toLowerCase() === "password") return { present: true, value: found[0].value ? "***" : "" };
     return { present: true, value: clean(found[0].innerText || found[0].textContent || found[0].value || "") };
   }
 

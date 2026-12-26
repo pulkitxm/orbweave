@@ -15,6 +15,7 @@ use super::ffi_env::{
 use super::ffi_filters::webkit_response_policy_decision_is_main_frame_main_resource;
 use super::registry::id_from;
 use super::{cookies, download, filters, runtime, webview};
+use crate::failure::escape_markup;
 use crate::slices::env::{CookieKey, DocumentResponse, EnvEvent, NativeEmulation};
 use crate::types::{Event, Reply, Store, UserScript, WebViewId};
 
@@ -25,10 +26,6 @@ const SERVER_CHOOSES_EXPIRY: i32 = -1;
 const NOTIFICATIONS_NAME: &CStr = c"org.freedesktop.Notifications";
 const NOTIFICATIONS_PATH: &CStr = c"/org/freedesktop/Notifications";
 const DESKTOP_ID: &CStr = c"page.pulkit.orbweave";
-
-pub(crate) fn escape_markup(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
-}
 
 fn send_notification(title: &str, body: &str) -> bool {
     let mut error: *mut GError = std::ptr::null_mut();
@@ -177,16 +174,5 @@ impl super::App {
     pub fn env_delete_cookies(&mut self, store: Store, keys: Vec<CookieKey>, reply: Reply<usize>) {
         let session = self.session(store);
         cookies::delete(unsafe { webkit_network_session_get_cookie_manager(session) }, keys, reply);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::escape_markup;
-
-    #[test]
-    fn notification_bodies_carry_no_markup() {
-        assert_eq!(escape_markup("a & <b>bold</b>"), "a &amp; &lt;b&gt;bold&lt;/b&gt;");
-        assert_eq!(escape_markup("plain"), "plain");
     }
 }

@@ -17,6 +17,8 @@ pub struct Entry {
     pub tab: String,
     #[serde(skip)]
     pub space: String,
+    #[serde(skip)]
+    pub owner: Option<String>,
     pub source: String,
     #[serde(rename = "type")]
     pub kind: String,
@@ -54,6 +56,7 @@ pub struct NetLog {
 pub struct Filter {
     pub tab: Option<String>,
     pub spaces: Option<BTreeSet<String>>,
+    pub owner: Option<String>,
     pub since: Option<u64>,
     pub pattern: Option<String>,
     pub method: Option<String>,
@@ -143,7 +146,7 @@ impl NetLog {
         self.next
     }
 
-    pub fn record(&mut self, tab: &str, space: &str, record: &Value) {
+    pub fn record(&mut self, tab: &str, space: &str, owner: Option<&str>, record: &Value) {
         let kind = record.get("k").and_then(Value::as_str).unwrap_or_default();
         let doc = text_of(record, "doc").unwrap_or_default();
         let shim_id = record.get("id").and_then(Value::as_u64).unwrap_or(0);
@@ -153,6 +156,7 @@ impl NetLog {
                 let entry = Entry {
                     tab: tab.to_owned(),
                     space: space.to_owned(),
+                    owner: owner.map(str::to_owned),
                     source: "page".into(),
                     kind: text_of(record, "type").unwrap_or_else(|| "fetch".into()),
                     method: text_of(record, "method").unwrap_or_else(|| "GET".into()),
@@ -211,6 +215,7 @@ impl NetLog {
                 let entry = Entry {
                     tab: tab.to_owned(),
                     space: space.to_owned(),
+                    owner: owner.map(str::to_owned),
                     source: "timing".into(),
                     kind: text_of(record, "type").unwrap_or_else(|| "other".into()),
                     method: "GET".into(),
@@ -232,6 +237,7 @@ impl NetLog {
         &mut self,
         tab: &str,
         space: &str,
+        owner: Option<&str>,
         url: &str,
         status: u16,
         mime: &str,
@@ -241,6 +247,7 @@ impl NetLog {
         let entry = Entry {
             tab: tab.to_owned(),
             space: space.to_owned(),
+            owner: owner.map(str::to_owned),
             source: "document".into(),
             kind: "document".into(),
             method: "GET".into(),
@@ -261,6 +268,7 @@ impl NetLog {
             .iter()
             .filter(|entry| filter.tab.as_deref().is_none_or(|tab| entry.tab == tab))
             .filter(|entry| filter.spaces.as_ref().is_none_or(|spaces| spaces.contains(&entry.space)))
+            .filter(|entry| filter.owner.is_none() || entry.owner == filter.owner)
             .filter(|entry| filter.since.is_none_or(|since| entry.seq > since))
             .filter(|entry| filter.pattern.as_deref().is_none_or(|pattern| matches_text(pattern, &entry.url)))
             .filter(|entry| filter.method.as_deref().is_none_or(|method| entry.method.eq_ignore_ascii_case(method)))
@@ -525,16 +533,17 @@ mod tests {
 
     fn log_with_requests() -> NetLog {
         let mut log = NetLog::default();
-        log.record("t1", "s1", &json!({ "k": "req", "id": 1, "doc": "d", "type": "fetch", "method": "GET", "url": "https://a.test/api/items/42?page=2", "t": 1000 }));
-        log.record("t1", "s1", &json!({ "k": "res", "id": 1, "doc": "d", "status": 200, "mime": "application/json", "headers": [["Set-Cookie", "s=1"]], "size": 120, "t": 1034 }));
-        log.record("t1", "s1", &json!({ "k": "body", "id": 1, "doc": "d", "shape": { "items": [{ "id": "number" }] }, "t": 1040 }));
+        log.record("t1", "s1", None, &json!({ "k": "req", "id": 1, "doc": "d", "type": "fetch", "method": "GET", "url": "https://a.test/api/items/42?page=2", "t": 1000 }));
+        log.record("t1", "s1", None, &json!({ "k": "res", "id": 1, "doc": "d", "status": 200, "mime": "application/json", "headers": [["Set-Cookie", "s=1"]], "size": 120, "t": 1034 }));
+        log.record("t1", "s1", None, &json!({ "k": "body", "id": 1, "doc": "d", "shape": { "items": [{ "id": "number" }] }, "t": 1040 }));
         log.record(
             "t1",
             "s1",
+            None,
             &json!({ "k": "req", "id": 2, "doc": "d", "type": "xhr", "method": "POST", "url": "https://a.test/api/items/43", "t": 1100 }),
         );
-        log.record("t1", "s1", &json!({ "k": "fail", "id": 2, "doc": "d", "error": "offline", "t": 1110 }));
-        log.document("t2", "s2", "https://b.test/", 200, "text/html", Vec::new(), Some(512));
+        log.record("t1", "s1", None, &json!({ "k": "fail", "id": 2, "doc": "d", "error": "offline", "t": 1110 }));
+        log.document("t2", "s2", None, "https://b.test/", 200, "text/html", Vec::new(), Some(512));
         log
     }
 

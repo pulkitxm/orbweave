@@ -10,7 +10,7 @@ use webview2_com::TrySuspendCompletedHandler;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::{RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, RedrawWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, PostQuitMessage, SW_SHOW, SetForegroundWindow, SetParent, SetWindowTextW, ShowWindow,
+    DestroyWindow, GetForegroundWindow, PostQuitMessage, SW_SHOW, SetForegroundWindow, SetParent, SetWindowTextW, ShowWindow,
 };
 use windows::core::{BOOL, Interface};
 
@@ -31,6 +31,7 @@ use super::webview::{
 };
 use super::window::{self, client_size};
 use crate::history::History;
+use crate::keyboard::Keyboard;
 use crate::script::chrome_receive;
 use crate::types::{
     Content, Cookie, Corners, Event, HostId, Image, Key, Menu, Modifiers, Parent, Rect, Reply, StandardItem, Store, WebViewId,
@@ -64,7 +65,7 @@ pub struct App {
     pub(crate) webviews: HashMap<WebViewId, WebViewEntry>,
     keepers: HashMap<Store, Keeper>,
     keeper_host: Option<HWND>,
-    focused: HashMap<WindowId, WebViewId>,
+    keyboard: Keyboard,
     pub(crate) world: String,
     restarting: bool,
     waiting: Vec<(WebViewId, WebViewOptions)>,
@@ -83,7 +84,7 @@ impl App {
             webviews: HashMap::new(),
             keepers: HashMap::new(),
             keeper_host: None,
-            focused: HashMap::new(),
+            keyboard: Keyboard::default(),
             world: format!("orbweave-agent-{:016x}", orbweave_sys::random_u64()),
             restarting: false,
             waiting: Vec::new(),
@@ -316,13 +317,25 @@ impl App {
     }
 
     pub(crate) fn note_focus(&mut self, id: WebViewId) {
-        if let Some(Parent::Window(window)) = self.webviews.get(&id).map(|entry| entry.parent) {
-            self.focused.insert(window, id);
+        if let Some(entry) = self.webviews.get(&id)
+            && let Parent::Window(window) = entry.parent
+        {
+            self.keyboard.arrived(window, id, entry.chrome);
         }
     }
 
+    pub(crate) fn note_blur(&mut self, id: WebViewId) {
+        if let Some(Parent::Window(window)) = self.webviews.get(&id).map(|entry| entry.parent) {
+            self.keyboard.left(window, id, self.is_active(window));
+        }
+    }
+
+    fn is_active(&self, window: WindowId) -> bool {
+        self.windows.get(&window).is_some_and(|hwnd| unsafe { GetForegroundWindow() } == *hwnd)
+    }
+
     pub(crate) fn restore_focus(&mut self, window: WindowId) {
-        if let Some(id) = self.focused.get(&window).copied() {
+        if let Some(id) = self.keyboard.last(window) {
             self.focus_webview(id);
         }
     }
@@ -375,7 +388,7 @@ impl App {
         let Some(window) = self.windows.iter().find(|(_, handle)| handle.0 as isize == hwnd).map(|(id, _)| *id) else {
             return;
         };
-        let Some(id) = self.focused.get(&window).copied() else {
+        let Some(id) = self.keyboard.last(window) else {
             return;
         };
         let control = Modifiers { control: true, ..Modifiers::default() };
@@ -507,7 +520,7 @@ impl App {
         let children: Vec<WebViewId> =
             self.webviews.iter().filter(|(_, entry)| entry.parent == Parent::Window(id)).map(|(child, _)| *child).collect();
         let retired: Vec<WebViewEntry> = children.into_iter().filter_map(|child| self.retire(child)).collect();
-        self.focused.remove(&id);
+        self.keyboard.close(id);
         let hwnd = self.windows.remove(&id);
         if let Some(hwnd) = hwnd {
             pick::dismiss_window(hwnd);
@@ -629,7 +642,7 @@ impl App {
     fn retire(&mut self, id: WebViewId) -> Option<WebViewEntry> {
         let mut entry = self.webviews.remove(&id)?;
         events::forget(id);
-        self.focused.retain(|_, focused| *focused != id);
+        self.keyboard.forget(id);
         window::show(entry.view, false);
         if let Some(live) = &entry.live {
             let _ = unsafe { live.controller.SetIsVisible(false) };
@@ -687,7 +700,7 @@ impl App {
         entry.parent = parent;
         window::place(entry.view, entry.frame);
         apply_bounds(entry);
-        self.focused.retain(|_, focused| *focused != id);
+        self.keyboard.forget(id);
     }
 
     pub fn raise(&mut self, id: WebViewId) {
@@ -697,16 +710,34 @@ impl App {
     }
 
     pub fn focus_webview(&mut self, id: WebViewId) {
-        if !self.webviews.get(&id).is_some_and(|entry| matches!(entry.parent, Parent::Window(_))) {
+        let Some(Parent::Window(window)) = self.webviews.get(&id).map(|entry| entry.parent) else {
+            return;
+        };
+        self.note_focus(id);
+        if !self.is_active(window) {
             return;
         }
         match self.access(id) {
             Access::Live(live) => {
                 let _ = unsafe { live.controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC) };
             }
-            Access::Pending => self.queue(id, Box::new(move |app| app.focus_webview(id))),
+            Access::Pending => self.queue(id, Box::new(move |app| app.focus_if_still_wanted(id))),
             Access::Gone(_) => {}
         }
+    }
+
+    fn focus_if_still_wanted(&mut self, id: WebViewId) {
+        if self.keyboard.holds(id) {
+            self.focus_webview(id);
+        }
+    }
+
+    pub fn has_keyboard(&self, id: WebViewId) -> bool {
+        self.keyboard.holds(id)
+    }
+
+    pub fn last_page(&self, window: WindowId) -> Option<WebViewId> {
+        self.keyboard.last_page(window)
     }
 
     pub fn load_url(&mut self, id: WebViewId, url: &str) {
@@ -740,6 +771,14 @@ impl App {
             return;
         }
         self.with_webview(id, |webview| unsafe { webview.GoBack() });
+    }
+
+    pub fn leave_failed_page(&mut self, id: WebViewId, url: &str) {
+        if let Some(live) = self.webviews.get(&id).and_then(|entry| entry.live.as_ref())
+            && super::events::source(&live.webview) == url
+        {
+            let _ = unsafe { live.webview.GoBack() };
+        }
     }
 
     pub fn go_forward(&mut self, id: WebViewId) {

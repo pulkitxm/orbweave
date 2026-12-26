@@ -1,10 +1,16 @@
 (function (root) {
   'use strict';
 
-  const { open, pointer, press } = root.LayoutFrame;
-  const { shown } = root.LayoutMeasure;
+  const { POINTERS, pointer, key, press } = root.LayoutFrame;
+  const { check, snapshot, shifts, shown } = root.LayoutMeasure;
 
   const ICON = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" fill="#4263eb"/></svg>');
+
+  let kind = 'mouse';
+
+  function open(query, width, height) {
+    return root.LayoutFrame.open(query, width, height, kind);
+  }
 
   const OPENERS = {
     'a menu': ['.menu', (ui) => pointer(ui, ui.find('.row-tab'), 'contextmenu')],
@@ -18,6 +24,10 @@
   function act(ui, command, args) {
     ui.core.handle(command, args);
     ui.core.pushState();
+  }
+
+  function sent(ui, command) {
+    return ui.core.log.filter((entry) => entry.command === command);
   }
 
   function same(problems, what, seen, wanted) {
@@ -96,7 +106,7 @@
         same(problems, 'after ' + end + ' the sidebar matches the setting', width(), ui.core.state.settings.appearance.sidebar_width);
         same(problems, 'after ' + end + ' the drag is over', !ui.find('.resizing'), true);
         await ui.change((state) => (state.settings.appearance.sidebar_width = 210));
-        same(problems, 'a width set elsewhere is used after ' + end, width(), 210);
+        same(problems, 'a width set elsewhere is used after ' + end, width(), Math.max(210, ui.chrome.ui.size.sidebar));
         ui.close();
       }
     },
@@ -114,6 +124,75 @@
       await ui.advance();
       same(problems, 'the next click opens', ui.core.state.window.active_tab, ui.all('.row-tab')[2].dataset.id);
       ui.close();
+    },
+    'a finger scrolls the list, holds a tab and opens its menu': async (problems) => {
+      const ui = await open('agents=1', 1000, 700);
+      const finger = { pointerType: 'touch' };
+      const [first, second] = ui.all('.row-tab');
+      const target = ui.find('.space-btn:not([aria-current])');
+      const moves = () => ui.core.log.filter((sent) => sent.command === 'tab.move').length;
+      const scrolls = () => {
+        const move = new ui.view.Event('touchmove', { bubbles: true, cancelable: true });
+        second.dispatchEvent(move);
+        return !move.defaultPrevented;
+      };
+      pointer(ui, second, 'pointerdown', finger);
+      same(problems, 'a finger that just landed scrolls', scrolls(), true);
+      pointer(ui, target, 'pointermove', finger);
+      same(problems, 'a finger that moves at once drags', !!ui.find('.dragging, .drag-source'), false);
+      pointer(ui, target, 'pointerup', finger);
+      await ui.advance();
+      same(problems, 'tabs moved by scrolling', moves(), 0);
+      pointer(ui, second, 'pointerdown', finger);
+      await ui.advance(400);
+      same(problems, 'a finger that held the tab scrolls', scrolls(), false);
+      pointer(ui, target, 'pointermove', finger);
+      same(problems, 'a finger that held the tab drags', !!ui.find('.dragging'), true);
+      pointer(ui, target, 'contextmenu');
+      pointer(ui, target, 'pointerup', finger);
+      await ui.advance();
+      same(problems, 'tabs moved by holding', moves(), 1);
+      const active = ui.core.state.window.active_tab;
+      const other = [first, ...ui.all('.row-tab')].find((row) => row.isConnected && row.dataset.id !== active);
+      pointer(ui, other, 'pointerdown', finger);
+      await ui.advance(600);
+      pointer(ui, other, 'contextmenu');
+      pointer(ui, other, 'pointerup', finger);
+      pointer(ui, other, 'click');
+      await ui.advance();
+      same(problems, 'a long press opens the menu', shown(ui.find('.menu')), true);
+      same(problems, 'letting go keeps the tab', ui.core.state.window.active_tab, active);
+      check(ui.view).forEach((problem) => problems.push('the menu: ' + problem));
+      ui.close();
+    },
+    'row actions without hover': async (problems) => {
+      const ui = await open('agents=1', 1000, 700);
+      const seen = ui.all('.row-tab').filter((row) => shown(row.querySelector('.close'))).length;
+      same(problems, 'close buttons in view', seen, kind === 'touch' ? ui.all('.row-tab').length : 0);
+      ui.close();
+    },
+    'the main pointer changes while the browser runs': async (problems) => {
+      const other = POINTERS.find((name) => name !== kind);
+      for (const [query, surface] of [['agents=1', 'the find bar'], ['agents=1&text=200', 'the find bar'], ['agents=1', 'downloads'], ['agents=1', 'a peek'], ['mode=quick', 'the command bar']]) {
+        const ui = await open(query, 1000, 700);
+        OPENERS[surface][1](ui);
+        await ui.advance();
+        const sent = () => JSON.stringify(ui.chrome.ui.sent);
+        const before = snapshot(ui.view);
+        const first = sent();
+        await ui.use(other);
+        const what = surface + ' in ' + query;
+        same(problems, what + ', the page area follows', sent() !== first, true);
+        check(ui.view).forEach((problem) => problems.push(what + ': ' + problem));
+        const settled = sent();
+        await ui.resize(1001, 700);
+        await ui.resize(1000, 700);
+        same(problems, what + ', the page area after a resize', sent(), settled);
+        await ui.use(kind);
+        same(problems, what + ', the page area comes back', sent(), first);
+        shifts(before, snapshot(ui.view)).forEach((shift) => problems.push(what + ', back again: ' + shift));
+        ui.close();
+      }
     },
     'tabs change while a folder is renamed': async (problems) => {
       const ui = await open('agents=1', 1000, 700);
@@ -158,6 +237,189 @@
       same(problems, 'the letter in place of an icon', ui.find('.row-tab').childNodes[0].textContent, 'B');
       ui.close();
     },
+    'a shortcut changes while tabs are open': async (problems) => {
+      const ui = await open('agents=1', 1000, 700);
+      const tip = () => ui.find('.row-tab .close').title;
+      await ui.change((state) => (state.platform = 'linux'));
+      for (const shortcut of ['Ctrl+W', 'Ctrl+Shift+Y']) {
+        ui.core.deliver({ type: 'commands', commands: [{ id: 'tab.close', args: {}, title: 'Close tab', shortcut }] });
+        await ui.advance();
+        same(problems, 'the tip of the close button', tip(), 'Close tab (' + shortcut + ')');
+      }
+      ui.close();
+    },
+    'the buttons name their shortcuts': async (problems) => {
+      const ui = await open('agents=1', 1000, 700);
+      const nav = (action, shortcut) => ({ id: 'history.nav', args: { action, wait: false }, title: action, shortcut });
+      ui.core.deliver({ type: 'commands', commands: [nav('back', 'Alt+Left'), nav('reload', 'Ctrl+R'), { id: 'palette.open', title: 'New tab', shortcut: 'Ctrl+T' }, { id: 'sidebar.toggle', title: 'Show or hide sidebar', shortcut: 'Ctrl+S' }] });
+      await ui.change((state) => (state.platform = 'linux'));
+      const tips = ui.all('.sidebar button').map((node) => node.title);
+      for (const tip of ['Go back (Alt+Left)', 'Reload page (Ctrl+R)', 'New tab (Ctrl+T)']) same(problems, 'a button says ' + tip, tips.includes(tip), true);
+      same(problems, 'the sidebar button names its shortcut', tips.some((tip) => tip.endsWith('(Ctrl+S)')), true);
+      ui.close();
+    },
+    'a new tab waits for an address': async (problems) => {
+      const ui = await open('agents=1', 1000, 700);
+      await ui.change((state) => (state.tabs[state.window.active_tab].url = 'orbweave://chrome/start.html'));
+      const field = ui.find('.url-input');
+      same(problems, 'the address field at rest', field.value, '');
+      field.focus();
+      await ui.advance();
+      same(problems, 'the address field in use', field.value, '');
+      ui.core.deliver({ type: 'palette', mode: 'current' });
+      await ui.advance();
+      same(problems, 'the command bar for this tab', ui.find('.palette input').value, '');
+      ui.core.deliver({ type: 'palette', mode: 'new_tab', query: 'example.com' });
+      await ui.advance(400);
+      press(ui, ui.find('.palette [role="option"]'));
+      await ui.advance();
+      same(problems, 'tabs opened beside an empty one', sent(ui, 'tab.open').length, 0);
+      same(problems, 'pages opened in the empty one', sent(ui, 'navigate').length, 1);
+      same(problems, 'what the command bar asks for', ui.find('.palette input').placeholder, 'Search or enter address');
+      ui.close();
+    },
+    'the current tab is closed from the command bar': async (problems) => {
+      const ui = await open('agents=1', 1000, 700);
+      const tab = ui.core.state.window.active_tab;
+      ui.core.deliver({ type: 'commands', commands: [{ id: 'tab.close', title: 'Close tab', summary: 'Close a tab' }] });
+      ui.core.deliver({ type: 'palette', mode: 'new_tab', query: 'close tab' });
+      await ui.advance(400);
+      const row = ui.all('.palette [role="option"]').find((node) => node.textContent.includes('Close tab'));
+      if (row) press(ui, row);
+      await ui.advance();
+      same(problems, 'the tab that closes', JSON.stringify((sent(ui, 'tab.close')[0] || {}).args), JSON.stringify({ tab }));
+      ui.close();
+    },
+    'the command bar makes a folder and renames the Space': async (problems) => {
+      const ui = await open('agents=1', 1000, 700);
+      const pick = async (query, title) => {
+        ui.core.deliver({ type: 'palette', mode: 'new_tab', query });
+        await ui.advance(400);
+        const row = ui.all('.palette [role="option"]').find((node) => node.textContent.includes(title));
+        same(problems, 'the command bar finds ' + title, !!row, true);
+        if (row) press(ui, row);
+        await ui.advance(400);
+        const field = ui.view.document.activeElement;
+        same(problems, title + ' ends in a name field', field.classList.contains('rename') && field.getAttribute('aria-label'), title === 'Rename Space' ? 'Space name' : 'Folder name');
+        key(ui, 'Escape');
+        await ui.advance();
+      };
+      await pick('create folder', 'Create folder');
+      await pick('rename space', 'Rename Space');
+      same(problems, 'folders made', sent(ui, 'folder.create').length, 1);
+      ui.close();
+    },
+    'a Space is made and named in one go': async (problems) => {
+      const ui = await open('agents=1', 1000, 700);
+      press(ui, ui.all('.sidebar button').find((node) => node.getAttribute('aria-label') === 'Create Space'));
+      await ui.advance();
+      same(problems, 'the new Space is shown', (sent(ui, 'space.create')[0] || { args: {} }).args.switch, true);
+      ui.close();
+    },
+    'a Space is renamed and deleted': async (problems) => {
+      const ui = await open('agents=1', 1000, 700);
+      const space = ui.core.state.active_space;
+      const icon = () => ui.find('.space-btn[data-id="' + space + '"]');
+      const choose = async (label) => {
+        const item = ui.all('.menu [role="menuitem"]').find((node) => node.textContent.includes(label));
+        same(problems, 'the menu offers ' + label, !!item, true);
+        if (item) press(ui, item);
+        await ui.advance();
+      };
+      pointer(ui, icon(), 'contextmenu');
+      await ui.advance();
+      await choose('Rename Space');
+      const field = ui.find('.row-header .rename');
+      same(problems, 'the name takes the keyboard', !!field && ui.view.document.activeElement === field, true);
+      if (field) {
+        field.value = 'Garden';
+        key(ui, 'Enter');
+        await ui.advance();
+      }
+      same(problems, 'the new name', JSON.stringify((sent(ui, 'space.set')[0] || {}).args), JSON.stringify({ space, name: 'Garden' }));
+      pointer(ui, icon(), 'contextmenu');
+      await ui.advance();
+      await choose('Delete Space');
+      same(problems, 'nothing is deleted before the second choice', sent(ui, 'space.delete').length, 0);
+      same(problems, 'the first choice keeps the Space', ui.view.document.activeElement.textContent.includes('Keep Space'), true);
+      ui.close();
+    },
+    'the pointer rests on the edge of a hidden sidebar': async (problems) => {
+      const ui = await open('hidden', 1000, 700);
+      const mode = () => ui.find('#app').dataset.sidebar;
+      const move = (type, clientX) => pointer(ui, ui.view.document.body, type, { clientX, clientY: 300, pointerType: 'mouse', buttons: 0 });
+      move('pointermove', 2);
+      move('pointermove', 300);
+      await ui.advance(400);
+      same(problems, 'a pointer that passes by', mode(), 'hidden');
+      move('pointermove', 2);
+      await ui.advance(400);
+      same(problems, 'a pointer that rests', mode(), 'overlay');
+      same(problems, 'the page keeps the keyboard', !!ui.view.document.activeElement.closest('.sidebar'), false);
+      ui.find('.sidebar').dispatchEvent(new ui.view.PointerEvent('pointerleave'));
+      await ui.advance(400);
+      same(problems, 'a pointer that leaves', mode(), 'hidden');
+      ui.close();
+    },
+    'a download ends': async (problems) => {
+      const ui = await open('agents=1', 1000, 700);
+      const file = { download: 'd_new', name: 'report.pdf', url: 'https://example.com/report.pdf', state: 'in_progress', received: 1, total: 2 };
+      await ui.change((state) => (state.downloads = [file].concat(state.downloads || [])));
+      same(problems, 'a download that runs says nothing', !!ui.find('.toast'), false);
+      await ui.change((state) => (state.downloads = [Object.assign({}, file, { state: 'done', path: '/tmp/report.pdf' })].concat(state.downloads.slice(1))));
+      same(problems, 'the message', (ui.find('.toast') || {}).textContent, 'report.pdf downloaded');
+      OPENERS.downloads[1](ui);
+      await ui.advance();
+      same(problems, 'the first download has the keyboard', !!ui.view.document.activeElement.closest('.download-actions'), true);
+      ui.close();
+    },
+    'a right click on the interface': async (problems) => {
+      const ui = await open('agents=1', 1000, 700);
+      const stopped = (node) => {
+        const event = new ui.view.MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+        node.dispatchEvent(event);
+        return event.defaultPrevented;
+      };
+      same(problems, 'the engine menu on a button', stopped(ui.find('.new-tab')), true);
+      same(problems, 'the engine menu in a text field', stopped(ui.find('.url-input')), false);
+      ui.close();
+    },
+    'a private Space has no tabs': async (problems) => {
+      const ui = await open('empty', 1000, 700);
+      const words = () => ui.find('.tree-empty').textContent;
+      const space = (state) => state.spaces.find((s) => s.id === state.active_space);
+      await ui.change((state) => Object.assign(space(state), { pinned: [], today: [], ephemeral: true }));
+      same(problems, 'it says what is kept', words().includes('gone when you quit'), true);
+      await ui.change((state) => (space(state).ephemeral = false));
+      same(problems, 'another Space does not', words().includes('gone when you quit'), false);
+      ui.close();
+    },
+    'a tab is moved into a folder from its menu': async (problems) => {
+      const ui = await open('agents=1', 1000, 700);
+      pointer(ui, ui.find('.row-tab'), 'contextmenu');
+      await ui.advance();
+      const names = ui.all('.menu [role="menuitem"]').map((node) => node.textContent);
+      const state = ui.core.state;
+      const folder = state.spaces.find((s) => s.id === state.active_space).pinned.find((node) => node.type === 'folder');
+      same(problems, 'the menu offers the folder', names.some((name) => name.includes('Move to ' + folder.name)), true);
+      ui.close();
+    },
+    'agent activity is asked for': async (problems) => {
+      const asked = async (query, message, before) => {
+        const ui = await open(query, 1000, 700);
+        if (before) await before(ui);
+        const start = ui.core.log.length;
+        ui.core.deliver(Object.assign({ type: 'agents' }, message));
+        await ui.advance();
+        const moves = ui.core.log.slice(start).filter((sent) => sent.type === 'focus').map((sent) => sent.target);
+        const inside = !!ui.view.document.activeElement.closest('.agent-row');
+        ui.close();
+        return moves + ' ' + inside;
+      };
+      same(problems, 'with an agent the keyboard goes to it', await asked('agents=1', {}), 'interface true');
+      same(problems, 'without one the page keeps the keyboard', await asked('agents=1', {}, (ui) => ui.change((state) => (state.agents = []))), 'page false');
+      same(problems, 'an agent that asks leaves the keyboard alone', await asked('agents=1', { quiet: true }), ' false');
+    },
     'an agent reports a failure': async (problems) => {
       const ui = await open('agents=1', 1000, 700);
       ui.core.deliver({ type: 'toast', message: 'Could not finish', level: 'error' });
@@ -176,12 +438,14 @@
 
   async function every(problems) {
     const names = Object.keys(USES);
-    for (const use of names) {
-      const found = [];
-      await USES[use](found);
-      problems.push(...found.map((problem) => use + ': ' + problem));
+    for (kind of POINTERS) {
+      for (const use of names) {
+        const found = [];
+        await USES[use](found);
+        problems.push(...found.map((problem) => use + ' with ' + kind + ': ' + problem));
+      }
     }
-    return names.length;
+    return names.length * POINTERS.length;
   }
 
   root.LayoutUses = { every };

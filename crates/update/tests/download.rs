@@ -64,20 +64,18 @@ fn hash_and_size_mismatches_delete_the_file() {
 }
 
 #[test]
-fn a_partial_file_resumes_with_if_range() {
+fn a_partial_file_resumes_where_it_stopped() {
     let dir = temp_dir("dl-resume");
     let body = b"0123456789abcdef".to_vec();
     let expected = artifact(&body);
     let part = part_path(&dir, 42, &expected);
     std::fs::write(&part, &body[..6]).unwrap();
-    std::fs::write(part.with_extension("part.etag"), "\"v1\"").unwrap();
     let transport = FakeTransport::default();
     transport.serve(URL, Served::ok(body.clone()).with("ETag", "\"v1\""));
     let path = job(&dir, expected).run(&transport, &mut |_, _| {}, &AtomicBool::new(false)).unwrap();
     assert_eq!(std::fs::read(path).unwrap(), body);
     let request = transport.last_request().unwrap();
     assert_eq!(request.range_from, Some(6));
-    assert_eq!(request.if_range.as_deref(), Some("\"v1\""));
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -134,4 +132,62 @@ fn manifests_use_etags_and_honor_retry_after() {
     transport.serve(&url, Served::ok(vec![b' '; 70_000]));
     let error = fetch_manifest(&transport, base, Channel::Beta, "orbweave/0.4.1", None, 0).unwrap_err();
     assert_eq!(error.error.code, "malformed_manifest");
+}
+
+#[test]
+fn a_connection_lost_at_any_byte_resumes_and_completes() {
+    let body: Vec<u8> = (0..97u8).collect();
+    let transport = FakeTransport::default();
+    transport.serve(URL, Served::ok(body.clone()));
+    for lost_at in 0..body.len() {
+        let dir = temp_dir("dl-lost");
+        transport.cut_after(lost_at);
+        let error = job(&dir, artifact(&body)).run(&transport, &mut |_, _| {}, &AtomicBool::new(false)).unwrap_err();
+        assert_eq!(error.code, "network", "lost at {lost_at}");
+        assert!(!done_path(&dir, 42, &artifact(&body)).exists());
+        let path = job(&dir, artifact(&body)).run(&transport, &mut |_, _| {}, &AtomicBool::new(false)).unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), body, "lost at {lost_at}");
+        assert_eq!(transport.last_request().unwrap().range_from, (lost_at > 0).then_some(lost_at as u64));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn a_damaged_partial_file_is_fetched_again_from_the_start() {
+    let dir = temp_dir("dl-damaged");
+    let body = b"0123456789abcdef".to_vec();
+    std::fs::write(part_path(&dir, 42, &artifact(&body)), b"XXXX").unwrap();
+    let transport = FakeTransport::default();
+    transport.serve(URL, Served::ok(body.clone()));
+    let path = job(&dir, artifact(&body)).run(&transport, &mut |_, _| {}, &AtomicBool::new(false)).unwrap();
+    assert_eq!(std::fs::read(path).unwrap(), body);
+    assert_eq!(transport.count(), 2);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_full_disk_says_so_and_gives_the_space_back() {
+    let dir = temp_dir("dl-full");
+    let body = b"the new build".to_vec();
+    let transport = FakeTransport::default();
+    transport.serve(URL, Served::ok(body.clone()));
+    transport.fill_disk_after(4);
+    let error = job(&dir, artifact(&body)).run(&transport, &mut |_, _| {}, &AtomicBool::new(false)).unwrap_err();
+    assert_eq!(error.code, "disk_full");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn files_of_older_builds_are_cleared() {
+    let dir = temp_dir("dl-old");
+    let body = b"the new build".to_vec();
+    std::fs::write(dir.join("41.bin.part"), b"old").unwrap();
+    std::fs::write(dir.join("40.bin"), b"older").unwrap();
+    let transport = FakeTransport::default();
+    transport.serve(URL, Served::ok(body.clone()));
+    let path = job(&dir, artifact(&body)).run(&transport, &mut |_, _| {}, &AtomicBool::new(false)).unwrap();
+    let left: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
+    assert_eq!(left, [path]);
+    std::fs::remove_dir_all(dir).unwrap();
 }

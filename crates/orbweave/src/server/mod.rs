@@ -4,9 +4,9 @@ pub mod profiles;
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Cursor, Read};
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
-use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use orbweave_core::AgentAccess;
 use orbweave_net::CancelFlag;
@@ -34,7 +34,6 @@ pub const OPEN: &str = "orbweave/open";
 pub const PING: &str = "orbweave/ping";
 pub const REMOTE: &str = "remote";
 pub const MAX_CALL: Duration = Duration::from_secs(600);
-const POLL: Duration = Duration::from_millis(100);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Session {
@@ -98,6 +97,20 @@ impl Session {
 
 pub fn http_principal(session: &Session) -> String {
     format!("{}|{}|{}|{}", session.client, session.agent.as_deref().unwrap_or_default(), session.profile, session.packs.join(","))
+}
+
+struct Answer(Sender<Outcome>);
+
+impl Answer {
+    fn send(self, outcome: Outcome) {
+        let _ = self.0.send(outcome);
+    }
+}
+
+impl Drop for Answer {
+    fn drop(&mut self) {
+        let _ = self.0.send(Err(Failure::Internal("the browser dropped the call".into())));
+    }
 }
 
 pub struct Shared {
@@ -186,27 +199,19 @@ impl Shared {
 
     pub fn call(&self, caller: Caller, id: &str, args: Value, cancel: &CancelFlag) -> Outcome {
         let (sender, receiver) = channel();
-        let id = id.to_owned();
+        let stopped = sender.clone();
+        let _stop = cancel.on_cancel(move || {
+            let _ = stopped.send(Err(Failure::Internal("cancelled".into())));
+        });
+        let (id, answer) = (id.to_owned(), Answer(sender));
         self.proxy.send(Box::new(move |app: &mut App| {
             browser::with(app, move |browser, app| {
-                let responder = Responder::new(move |outcome| {
-                    let _ = sender.send(outcome);
-                });
+                let responder = Responder::new(move |outcome| answer.send(outcome));
                 dispatch(app, browser, caller, &id, args, responder);
             });
         }));
-        let started = Instant::now();
-        loop {
-            match receiver.recv_timeout(POLL) {
-                Ok(outcome) => return outcome,
-                Err(RecvTimeoutError::Disconnected) => return Err(Failure::Internal("the browser dropped the call".into())),
-                Err(RecvTimeoutError::Timeout) if cancel.is_cancelled() => return Err(Failure::Internal("cancelled".into())),
-                Err(RecvTimeoutError::Timeout) if started.elapsed() > MAX_CALL => {
-                    return Err(Failure::Command(CommandError::timeout("the call did not finish in time")));
-                }
-                Err(RecvTimeoutError::Timeout) => {}
-            }
-        }
+        let late = || Err(Failure::Command(CommandError::timeout("the call did not finish in time")));
+        receiver.recv_timeout(MAX_CALL).unwrap_or_else(|_| late())
     }
 
     pub fn open(&self, urls: Vec<String>, new_window: bool) {

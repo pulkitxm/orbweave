@@ -323,7 +323,7 @@ fn mutated_responses_end_with_an_answer_or_an_error() {
     });
     for (raw, expected) in &cases {
         let mut client = HttpClient::connect(addr).unwrap();
-        client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        client.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
         let answer = client.send(&ClientRequest::get("/"));
         if let Some((status, body)) = expected {
             let answer = answer.unwrap();

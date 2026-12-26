@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -32,32 +30,12 @@ impl AgentAccess {
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum PermissionDecision {
-    Allow,
-    Block,
-}
-
-impl PermissionDecision {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            PermissionDecision::Allow => "allow",
-            PermissionDecision::Block => "block",
-        }
-    }
-}
-
-pub type SitePermissions = BTreeMap<String, BTreeMap<String, PermissionDecision>>;
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct SpacePolicy {
     #[serde(default)]
     pub agent_access: Option<AgentAccess>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created_by: Option<String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub site_permissions: SitePermissions,
 }
 
 pub fn site_key(site: &str) -> String {
@@ -70,20 +48,6 @@ pub fn site_key(site: &str) -> String {
         None => host.split(':').next().unwrap_or_default(),
     };
     host.trim_end_matches('.').to_ascii_lowercase()
-}
-
-impl SpacePolicy {
-    pub fn remember(&mut self, site: &str, kind: &str, decision: PermissionDecision) {
-        self.site_permissions.entry(site_key(site)).or_default().insert(kind.to_owned(), decision);
-    }
-
-    pub fn decision(&self, site: &str, kind: &str) -> Option<PermissionDecision> {
-        self.site_permissions.get(&site_key(site))?.get(kind).copied()
-    }
-
-    pub fn forget(&mut self, site: &str) -> usize {
-        self.site_permissions.remove(&site_key(site)).map_or(0, |kinds| kinds.len())
-    }
 }
 
 #[cfg(test)]
@@ -107,17 +71,6 @@ mod tests {
         assert_eq!(site_key("meet.example.com"), "meet.example.com");
         assert_eq!(site_key("http://user@[::1]:80/"), "::1");
         assert_eq!(site_key("Example.COM."), "example.com");
-    }
-
-    #[test]
-    fn permission_decisions_are_remembered_per_site() {
-        let mut policy = SpacePolicy::default();
-        policy.remember("https://meet.example.com/a", "camera", PermissionDecision::Allow);
-        policy.remember("meet.example.com", "microphone", PermissionDecision::Block);
-        assert_eq!(policy.decision("MEET.example.com", "camera"), Some(PermissionDecision::Allow));
-        assert_eq!(policy.decision("meet.example.com", "location"), None);
-        assert_eq!(policy.forget("https://meet.example.com"), 2);
-        assert!(policy.site_permissions.is_empty());
     }
 
     #[test]

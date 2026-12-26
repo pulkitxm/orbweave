@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -18,7 +17,6 @@ use crate::jsonrpc::{self, Error, Id, Message, Notification, Request};
 use crate::sync::lock;
 
 const MAX_IN_FLIGHT: usize = 256;
-const POLL: Duration = Duration::from_millis(100);
 
 pub(crate) struct Outbox<W> {
     writer: Mutex<W>,
@@ -166,22 +164,17 @@ impl Server {
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();
         let handle = thread::spawn(move || {
             let subscription = server.hub.subscribe();
+            let _stop = subscription.stop_on(&stop);
             let _ = ready_tx.send(());
             let filter =
                 Filter { tools: true, resources: server.has_resources(), prompts: server.has_prompts(), resource_uris: Vec::new() };
-            loop {
-                match subscription.receiver.recv_timeout(POLL) {
-                    Ok(Change::Shutdown) | Err(RecvTimeoutError::Disconnected) => return,
-                    Ok(change) => {
-                        if let Some((method, _)) = filter.notification_for(&change)
-                            && !out.send(&hub::untagged_notification(method))
-                        {
-                            return;
-                        }
-                    }
-                    Err(RecvTimeoutError::Timeout) => {}
+            for change in &subscription.receiver {
+                if matches!(change, Change::Shutdown | Change::Stopped) || stop.is_cancelled() {
+                    return;
                 }
-                if stop.is_cancelled() {
+                if let Some((method, _)) = filter.notification_for(&change)
+                    && !out.send(&hub::untagged_notification(method))
+                {
                     return;
                 }
             }
@@ -266,28 +259,21 @@ impl Server {
     fn stream_listen<W: Write>(&self, out: &Outbox<W>, context: &CallContext, filter: Filter) {
         let id = &context.request_id;
         let subscription = self.hub.subscribe();
+        let _stop = subscription.stop_on(&context.cancel);
         if !out.send(&hub::acknowledgement(id, &filter)) {
             return;
         }
-        loop {
-            match subscription.receiver.recv_timeout(POLL) {
-                Ok(Change::Shutdown) => {
-                    if !context.is_cancelled() {
-                        out.send(&jsonrpc::success(id, self.listen_closed(&context.protocol, id)));
-                    }
-                    return;
-                }
-                Ok(change) => {
-                    if let Some((method, params)) = filter.notification_for(&change)
-                        && !out.send(&hub::tagged_notification(id, method, params))
-                    {
-                        return;
-                    }
-                }
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return,
-            }
+        for change in &subscription.receiver {
             if context.is_cancelled() {
+                return;
+            }
+            if change == Change::Shutdown {
+                out.send(&jsonrpc::success(id, self.listen_closed(&context.protocol, id)));
+                return;
+            }
+            if let Some((method, params)) = filter.notification_for(&change)
+                && !out.send(&hub::tagged_notification(id, method, params))
+            {
                 return;
             }
         }

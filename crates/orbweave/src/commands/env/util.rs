@@ -8,6 +8,7 @@ use serde_json::Value;
 use crate::browser::Browser;
 use crate::browser::tabs::{LoadWaiter, OpenTab};
 use crate::command::{Caller, Ctx};
+use crate::commands::page::common::{Access, check_access};
 use crate::commands::surfaces::policy;
 use crate::error::{CommandError, ErrorCode};
 
@@ -61,9 +62,14 @@ pub fn space_of_tab(browser: &Browser, tab: &str) -> Option<String> {
     browser.state.find_tab(tab).map(|(space, _)| space.id.clone())
 }
 
+pub fn owner_of_tab(browser: &Browser, tab: &str) -> Option<String> {
+    browser.state.find_tab(tab).and_then(|(_, entry)| entry.owner.clone())
+}
+
 pub fn allow_tab(browser: &Browser, caller: &Caller, tab: &str, permission: Permission) -> Result<(), CommandError> {
     let space = space_of_tab(browser, tab).ok_or_else(|| CommandError::not_found(format!("no tab {tab}")).with_hint("tabs_list"))?;
-    allow_space(browser, caller, &space, permission)
+    allow_space(browser, caller, &space, permission)?;
+    check_access(browser, caller, tab, if permission == Permission::Read { Access::Read } else { Access::Write })
 }
 
 pub fn readable_space(browser: &Browser, caller: &Caller, space: &str) -> bool {
@@ -148,7 +154,19 @@ pub fn op_result(result: Result<Value, String>) -> Result<Value, CommandError> {
 }
 
 pub fn run_op(app: &mut App, webview: WebViewId, op: &str, args: &Value, done: OpDone) {
-    eval(app, webview, World::Agent, &op_script(op, args), Box::new(move |browser, app, result| done(browser, app, op_result(result))));
+    eval(
+        app,
+        webview,
+        World::Agent,
+        &op_script(op, args),
+        Box::new(move |browser, app, result| {
+            let mut result = op_result(result);
+            if let (Ok(value), Some(state)) = (&mut result, browser.tabs.tab_of(webview).and_then(|tab| browser.page.tabs.get(tab))) {
+                crate::commands::page::engine::redact(value, &state.secrets);
+            }
+            done(browser, app, result);
+        }),
+    );
 }
 
 pub fn when_loaded_within(browser: &mut Browser, app: &mut App, tab: &str, limit: std::time::Duration, then: LoadWaiter) {
@@ -157,7 +175,8 @@ pub fn when_loaded_within(browser: &mut Browser, app: &mut App, tab: &str, limit
     browser.timers.after(
         limit,
         Box::new(move |browser: &mut Browser, app: &mut App| {
-            if let Some(then) = late.borrow_mut().take() {
+            let waiting = late.borrow_mut().take();
+            if let Some(then) = waiting {
                 then(browser, app, Err(format!("the page did not finish loading within {} ms", limit.as_millis())));
             }
         }),
@@ -166,7 +185,8 @@ pub fn when_loaded_within(browser: &mut Browser, app: &mut App, tab: &str, limit
         app,
         tab,
         Box::new(move |browser: &mut Browser, app: &mut App, loaded| {
-            if let Some(then) = slot.borrow_mut().take() {
+            let waiting = slot.borrow_mut().take();
+            if let Some(then) = waiting {
                 then(browser, app, loaded);
             }
         }),
@@ -250,8 +270,18 @@ pub fn safe_name(text: &str) -> String {
     if trimmed.is_empty() { "agent".into() } else { trimmed }
 }
 
+const PERSON_FOLDER: &str = "user";
+
+fn folder_name(agent: Option<&str>) -> String {
+    match agent.map(safe_name) {
+        None => PERSON_FOLDER.into(),
+        Some(name) if name.eq_ignore_ascii_case(PERSON_FOLDER) => format!("agent-{name}"),
+        Some(name) => name,
+    }
+}
+
 pub fn agent_folder(browser: &Browser, owner: Option<&str>) -> PathBuf {
-    downloads_root(browser).join("orbweave").join(safe_name(owner.unwrap_or("user")))
+    downloads_root(browser).join("orbweave").join(folder_name(owner))
 }
 
 pub fn caller_folder(browser: &Browser, caller: &Caller) -> PathBuf {
@@ -270,14 +300,72 @@ pub fn inside(root: &Path, requested: &str) -> Result<PathBuf, CommandError> {
     Ok(root.join(path))
 }
 
+const PRIVATE_FOLDERS: &[&str] = &[".ssh", ".gnupg", ".aws", ".kube", ".docker", ".config", ".local", ".git", "LaunchAgents", "Startup"];
+
+fn settled(path: &Path) -> Option<PathBuf> {
+    let (real, rest) =
+        path.ancestors().find_map(|parent| Some((parent.canonicalize().ok()?, path.strip_prefix(parent).ok()?.to_path_buf())))?;
+    let plain = rest.components().all(|part| matches!(part, std::path::Component::Normal(_)));
+    let dangling = rest.components().next().is_some_and(|name| real.join(name).symlink_metadata().is_ok());
+    (plain && !dangling).then(|| if rest.as_os_str().is_empty() { real } else { real.join(rest) })
+}
+
+fn private(path: &Path, home: &Path, own: &[PathBuf]) -> bool {
+    let Some(real) = settled(path) else {
+        return true;
+    };
+    if own.iter().filter_map(|folder| settled(folder)).any(|folder| real.starts_with(folder)) {
+        return true;
+    }
+    let home = settled(home).unwrap_or_else(|| home.to_path_buf());
+    real.strip_prefix(home).is_ok_and(|rest| {
+        rest.file_name().is_some_and(|name| name.to_string_lossy().starts_with('.'))
+            || rest.components().any(|part| PRIVATE_FOLDERS.iter().any(|folder| part.as_os_str().eq_ignore_ascii_case(folder)))
+    })
+}
+
+pub fn guard_file(browser: &Browser, caller: &Caller, path: &Path) -> Result<(), CommandError> {
+    if !caller.is_agent() {
+        return Ok(());
+    }
+    let folder = caller_folder(browser, caller);
+    if let (Some(real), Some(folder)) = (settled(path), settled(&folder))
+        && real.starts_with(folder)
+    {
+        return Ok(());
+    }
+    let mut own = vec![orbweave_sys::paths::data_dir(), orbweave_sys::paths::run_dir()];
+    own.extend(super::macros::macros_dir().parent().map(Path::to_path_buf));
+    if private(path, &orbweave_sys::paths::home_dir(), &own) {
+        return Err(CommandError::denied(format!("{} is not a place for agents to read or write files", path.display()))
+            .with_hint("use a name inside the agent folder"));
+    }
+    Ok(())
+}
+
+pub fn own_file(browser: &Browser, caller: &Caller, requested: &str) -> Result<PathBuf, CommandError> {
+    let root = caller_folder(browser, caller);
+    let path = inside(&root, requested)?;
+    if !caller.is_agent() || settled(&path).zip(settled(&root)).is_some_and(|(path, root)| path.starts_with(root)) {
+        return Ok(path);
+    }
+    Err(CommandError::denied(format!("{requested} is outside the agent folder")).with_hint(format!("put it in {}", root.display())))
+}
+
 pub fn output_path(browser: &Browser, caller: &Caller, requested: Option<&str>, default_name: &str) -> Result<PathBuf, CommandError> {
     let root = caller_folder(browser, caller);
-    inside(&root, requested.unwrap_or(default_name))
+    let path = inside(&root, requested.unwrap_or(default_name))?;
+    guard_file(browser, caller, &path)?;
+    Ok(path)
 }
 
 pub fn recording_path(browser: &Browser, caller: &Caller, requested: Option<&str>, default_name: &str) -> Result<PathBuf, CommandError> {
     match folder_setting(browser.settings.env.recordings_dir.as_deref()) {
-        Some(dir) => inside(&dir.join(safe_name(caller.agent_id().unwrap_or("user"))), requested.unwrap_or(default_name)),
+        Some(dir) => {
+            let path = inside(&dir.join(folder_name(caller.agent_id())), requested.unwrap_or(default_name))?;
+            guard_file(browser, caller, &path)?;
+            Ok(path)
+        }
         None => output_path(browser, caller, requested, default_name),
     }
 }
@@ -369,6 +457,7 @@ pub fn origin_tab(browser: &mut Browser, app: &mut App, space: &str, url: &str, 
             entry
                 .tabs()
                 .into_iter()
+                .filter(|tab| owner.is_none() || tab.owner == owner)
                 .filter(|tab| origin_of(&tab.url).as_deref() == Some(origin.as_str()))
                 .map(|tab| tab.id.clone())
                 .collect::<Vec<_>>()

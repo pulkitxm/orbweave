@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -55,8 +56,8 @@ pub fn can_transition(from: Phase, to: Phase) -> bool {
             | (Checking, UpToDate | Available | Ready)
             | (Available | Error | Ready, Downloading)
             | (Available, Available)
-            | (Downloading, Downloading | Verifying)
-            | (Verifying, Ready)
+            | (Downloading, Downloading | Verifying | Ready)
+            | (Available | Verifying, Ready)
             | (Ready | Error, Applying)
     )
 }
@@ -111,25 +112,62 @@ pub const ERROR_CODES: &[&str] = &[
     "busy",
     "apply_failed",
     "rolled_back",
+    "disk_full",
+    "wont_start",
 ];
+
+pub fn plain_words(code: &str) -> Option<&'static str> {
+    Some(match code {
+        "network" => "orbweave could not reach the update server. It will try again by itself.",
+        "http_status" | "rate_limited" => "The update server cannot answer right now. orbweave will try again by itself.",
+        "bad_signature" | "unsupported_schema" | "malformed_manifest" | "channel_mismatch" | "replayed_manifest" | "rollback_rejected" => {
+            "The update information could not be trusted, so nothing was installed. orbweave will try again by itself."
+        }
+        "expired_manifest" => "The update information is out of date. Check that the date and time on this computer are right.",
+        "no_artifact" => "There is no download of the new version for this computer.",
+        "size_mismatch" | "hash_mismatch" => {
+            "The download was damaged or changed on the way, so orbweave did not install it. It will try again by itself."
+        }
+        "code_signature" => "The new version is not signed by the maker of this copy, so orbweave did not install it.",
+        "apply_failed" => "The new version could not be put in place. The version you have keeps working.",
+        "disk_full" => "There is not enough free space on the disk for the update. orbweave will try again by itself.",
+        "wont_start" => "The new version does not start on this computer, so orbweave kept the version you have.",
+        _ => return None,
+    })
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ErrorInfo {
     pub code: String,
     pub message: String,
+    pub detail: Option<String>,
     pub retry_at: Option<Timestamp>,
 }
 
 impl ErrorInfo {
-    pub fn new(code: &str, message: impl Into<String>) -> Self {
+    pub fn new(code: &str, detail: impl Into<String>) -> Self {
+        let detail = detail.into();
+        match plain_words(code) {
+            Some(message) => ErrorInfo { detail: Some(detail), ..ErrorInfo::said(code, message) },
+            None => ErrorInfo::said(code, detail),
+        }
+    }
+
+    pub fn said(code: &str, message: impl Into<String>) -> Self {
         debug_assert!(ERROR_CODES.contains(&code), "unknown error code {code}");
-        ErrorInfo { code: code.to_string(), message: message.into(), retry_at: None }
+        ErrorInfo { code: code.to_string(), message: message.into(), detail: None, retry_at: None }
+    }
+
+    pub fn from_io(code: &str, what: &str, error: &io::Error) -> Self {
+        let full = matches!(error.kind(), io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded);
+        ErrorInfo::new(if full { "disk_full" } else { code }, format!("{what}: {error}"))
     }
 }
 
 impl fmt::Display for ErrorInfo {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}", self.code, self.message)
+        write!(f, "{}: {}", self.code, self.message)?;
+        self.detail.as_ref().map_or(Ok(()), |detail| write!(f, " ({detail})"))
     }
 }
 
@@ -310,7 +348,7 @@ impl Machine {
             Event::Failed(error) => {
                 self.progress = None;
                 self.error = Some(error);
-                Phase::Error
+                if self.staged.is_some() && self.phase != Phase::Applying { Phase::Ready } else { Phase::Error }
             }
         };
         debug_assert!(can_transition(self.phase, next) || next == self.phase);
@@ -354,6 +392,8 @@ pub struct Persisted {
     #[serde(default)]
     pub failures: u32,
     #[serde(default)]
+    pub download_failures: u32,
+    #[serde(default)]
     pub retry_after: Option<Timestamp>,
     #[serde(default)]
     pub blocked_builds: Vec<u64>,
@@ -371,6 +411,7 @@ impl Default for Persisted {
             last_checked_at: None,
             last_success_at: None,
             failures: 0,
+            download_failures: 0,
             retry_after: None,
             blocked_builds: Vec::new(),
             staged: None,
@@ -432,14 +473,6 @@ impl Store {
         self.dir.join("download")
     }
 
-    pub fn transaction_path(&self) -> PathBuf {
-        self.dir.join("transaction.json")
-    }
-
-    pub fn history_path(&self) -> PathBuf {
-        self.dir.join("history.json")
-    }
-
     pub fn load(&self) -> Persisted {
         std::fs::read(self.state_path()).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
     }
@@ -456,22 +489,18 @@ impl Store {
     pub fn save_envelope(&self, channel: Channel, bytes: &[u8]) -> io::Result<()> {
         orbweave_sys::paths::write_atomic(&self.envelope_path(channel), bytes)
     }
-
-    pub fn lock(&self) -> Result<Lock, LockError> {
-        Lock::acquire(&self.dir)
-    }
 }
 
 #[derive(Debug)]
 pub enum LockError {
-    Held(u32),
+    Held,
     Io(io::Error),
 }
 
 impl fmt::Display for LockError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            LockError::Held(pid) => write!(f, "the update state is locked by process {pid}"),
+            LockError::Held => f.write_str("another orbweave is changing this copy right now"),
             LockError::Io(e) => write!(f, "update lock: {e}"),
         }
     }
@@ -485,20 +514,17 @@ pub struct Lock {
 }
 
 impl Lock {
-    pub fn acquire(dir: &Path) -> Result<Lock, LockError> {
-        std::fs::create_dir_all(dir).map_err(LockError::Io)?;
-        let path = dir.join("lock");
-        let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path).map_err(LockError::Io)?;
-        match file.try_lock() {
-            Ok(()) => {}
-            Err(std::fs::TryLockError::WouldBlock) => {
-                let holder = std::fs::read_to_string(dir.join("lock.pid")).ok().and_then(|t| t.trim().parse::<u32>().ok()).unwrap_or(0);
-                return Err(LockError::Held(holder));
+    pub fn acquire(path: &Path, wait: Duration) -> Result<Lock, LockError> {
+        let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path).map_err(LockError::Io)?;
+        let started = Instant::now();
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(Lock { _file: file }),
+                Err(std::fs::TryLockError::WouldBlock) if started.elapsed() < wait => std::thread::sleep(Duration::from_millis(20)),
+                Err(std::fs::TryLockError::WouldBlock) => return Err(LockError::Held),
+                Err(std::fs::TryLockError::Error(e)) => return Err(LockError::Io(e)),
             }
-            Err(std::fs::TryLockError::Error(e)) => return Err(LockError::Io(e)),
         }
-        std::fs::write(dir.join("lock.pid"), orbweave_sys::process::current_pid().to_string()).map_err(LockError::Io)?;
-        Ok(Lock { _file: file })
     }
 }
 
@@ -669,21 +695,38 @@ mod tests {
     }
 
     #[test]
-    fn the_lock_is_exclusive_and_stale_locks_are_taken_over() {
-        let dir = std::env::temp_dir().join(format!("ow-lock-{}", orbweave_sys::random_u64()));
-        let store = Store::new(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("lock"), "").unwrap();
-        std::fs::write(dir.join("lock.pid"), "999999999").unwrap();
-        let lock = store.lock().unwrap();
-        let pid = orbweave_sys::process::current_pid();
-        assert_eq!(std::fs::read_to_string(dir.join("lock.pid")).unwrap(), pid.to_string());
-        for _ in 0..3 {
-            assert!(matches!(store.lock(), Err(LockError::Held(holder)) if holder == pid));
-        }
+    fn the_lock_is_exclusive_and_ends_with_its_owner() {
+        let path = std::env::temp_dir().join(format!("ow-lock-{}", orbweave_sys::random_u64()));
+        let lock = Lock::acquire(&path, Duration::ZERO).unwrap();
+        assert!(matches!(Lock::acquire(&path, Duration::from_millis(50)), Err(LockError::Held)));
         drop(lock);
-        let again = store.lock().unwrap();
-        drop(again);
-        std::fs::remove_dir_all(dir).unwrap();
+        assert!(Lock::acquire(&path, Duration::ZERO).is_ok());
+        assert!(matches!(Lock::acquire(&path.join("missing"), Duration::ZERO), Err(LockError::Io(_))));
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn people_read_plain_words_and_the_detail_stays_apart() {
+        for code in ERROR_CODES {
+            let error = ErrorInfo::new(code, "errno 28");
+            if let Some(words) = plain_words(code) {
+                assert_eq!(error.message, words);
+                assert_eq!(error.detail.as_deref(), Some("errno 28"));
+                assert!(words.ends_with('.'), "{words}");
+            } else {
+                assert!(["managed", "busy", "rolled_back"].contains(code), "{code} has no words");
+            }
+        }
+        let full = ErrorInfo::from_io("apply_failed", "copy", &io::Error::from(io::ErrorKind::StorageFull));
+        assert_eq!(full.code, "disk_full");
+    }
+
+    #[test]
+    fn a_failure_never_hides_a_ready_build() {
+        let mut m = Machine::new(Some(staged(42)));
+        m.apply(Event::CheckStarted).unwrap();
+        m.apply(Event::Failed(ErrorInfo::new("network", "offline"))).unwrap();
+        assert_eq!(m.phase, Phase::Ready);
+        assert!(m.error.is_some() && m.can_apply());
     }
 }

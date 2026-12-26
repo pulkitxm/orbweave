@@ -1,7 +1,7 @@
 use std::io;
 use std::net::{Shutdown, TcpStream};
 use std::sync::Arc;
-use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::mpsc::{self, RecvError, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -17,11 +17,11 @@ use crate::http::{DisconnectWatch, Exchange, Handler, Request, Response, SseStre
 use crate::jsonrpc::{self, Error, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, Message, PARSE_ERROR};
 
 const KEEPALIVE: Duration = Duration::from_secs(15);
-const POLL: Duration = Duration::from_millis(200);
 
 enum CallEvent {
     Progress(Value),
     Done(Outcome),
+    Stopped,
 }
 
 pub(crate) fn http_status(error: &Error, era: Option<Era>) -> u16 {
@@ -58,7 +58,7 @@ impl Drop for ClosingStream {
 }
 
 fn open_event_stream(exchange: &mut Exchange<'_>, cancel: &CancelFlag) -> io::Result<(SseStream<TcpStream>, ClosingStream)> {
-    let watch = exchange.watch_disconnect(cancel)?;
+    let watch = exchange.watch_until_closed(cancel)?;
     let stream = exchange.detach()?;
     let closing = ClosingStream { watch: Some(watch), stream: stream.try_clone()? };
     Ok((SseStream::start(stream, &[])?, closing))
@@ -140,6 +140,10 @@ impl Server {
                 }
             };
         }
+        let stopped = tx.clone();
+        let _stop = context.cancel.on_cancel(move || {
+            let _ = stopped.send(CallEvent::Stopped);
+        });
         let server = Arc::clone(self);
         let worker_context = context.clone();
         let method = rpc.method.clone();
@@ -161,19 +165,14 @@ impl Server {
         };
         let mut last_write = Instant::now();
         loop {
-            let event = match rx.recv_timeout(POLL) {
+            let event = match rx.recv_timeout(KEEPALIVE.saturating_sub(last_write.elapsed())) {
                 Ok(event) => event,
                 Err(RecvTimeoutError::Timeout) => {
-                    if context.is_cancelled() {
+                    if sse.keepalive().is_err() {
+                        context.cancel.cancel();
                         return Ok(());
                     }
-                    if last_write.elapsed() >= KEEPALIVE {
-                        if sse.keepalive().is_err() {
-                            context.cancel.cancel();
-                            return Ok(());
-                        }
-                        last_write = Instant::now();
-                    }
+                    last_write = Instant::now();
                     continue;
                 }
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
@@ -202,6 +201,7 @@ impl Server {
                     let _ = sse.finish();
                     return Ok(());
                 }
+                CallEvent::Stopped => return Ok(()),
             }
         }
     }
@@ -209,7 +209,7 @@ impl Server {
     fn json_call(&self, exchange: &mut Exchange<'_>, context: &CallContext, rx: &mpsc::Receiver<CallEvent>) -> io::Result<()> {
         let watch = exchange.watch_disconnect(&context.cancel)?;
         loop {
-            match rx.recv_timeout(POLL) {
+            match rx.recv() {
                 Ok(CallEvent::Progress(_)) => {}
                 Ok(CallEvent::Done(Outcome::Reply(result))) => {
                     drop(watch);
@@ -224,15 +224,9 @@ impl Server {
                     };
                     return exchange.respond(response);
                 }
-                Ok(CallEvent::Done(_)) | Err(RecvTimeoutError::Disconnected) => {
+                Ok(CallEvent::Done(_) | CallEvent::Stopped) | Err(RecvError) => {
                     exchange.abort();
                     return Ok(());
-                }
-                Err(RecvTimeoutError::Timeout) => {
-                    if context.is_cancelled() {
-                        exchange.abort();
-                        return Ok(());
-                    }
                 }
             }
         }
@@ -241,13 +235,15 @@ impl Server {
     fn http_listen(&self, exchange: &mut Exchange<'_>, context: &CallContext, filter: Filter) -> io::Result<()> {
         let shutdown = exchange.shutdown_signal();
         let subscription = self.hub.subscribe();
+        let _stop = subscription.stop_on(&context.cancel);
+        let _shutdown = subscription.stop_when(&shutdown);
         let (mut sse, _closing) = open_event_stream(exchange, &context.cancel)?;
         let id = &context.request_id;
         sse.data(&hub::acknowledgement(id, &filter).to_string())?;
         let mut last_write = Instant::now();
         loop {
-            let closing = match subscription.receiver.recv_timeout(POLL) {
-                Ok(Change::Shutdown) => true,
+            let closing = match subscription.receiver.recv_timeout(KEEPALIVE.saturating_sub(last_write.elapsed())) {
+                Ok(Change::Shutdown | Change::Stopped) => true,
                 Ok(change) => {
                     if let Some((method, params)) = filter.notification_for(&change) {
                         if sse.data(&hub::tagged_notification(id, method, params).to_string()).is_err() {
@@ -257,7 +253,7 @@ impl Server {
                     }
                     false
                 }
-                Err(RecvTimeoutError::Timeout) => shutdown.is_set(),
+                Err(RecvTimeoutError::Timeout) => false,
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
             };
             if context.is_cancelled() {

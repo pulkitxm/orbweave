@@ -94,10 +94,20 @@ fn units() -> Option<(u64, u64)> {
     })
 }
 
+pub fn parse_switches(status: &str) -> Option<u64> {
+    status.lines().find_map(|line| line.strip_prefix("voluntary_ctxt_switches:"))?.trim().parse().ok()
+}
+
+fn wakeups(pid: u32) -> Option<u64> {
+    let threads = fs::read_dir(format!("/proc/{pid}/task")).ok()?;
+    let statuses = threads.flatten().filter_map(|thread| fs::read_to_string(thread.path().join("status")).ok());
+    Some(statuses.filter_map(|status| parse_switches(&status)).sum())
+}
+
 pub fn usage(pid: u32) -> Option<Usage> {
     let stat = stat(pid)?;
     let (ticks_per_second, page) = units()?;
-    Some(Usage { resident: stat.resident_pages * page, cpu_ns: stat.cpu_ticks * 1_000_000_000 / ticks_per_second, wakeups: None })
+    Some(Usage { resident: stat.resident_pages * page, cpu_ns: stat.cpu_ticks * 1_000_000_000 / ticks_per_second, wakeups: wakeups(pid) })
 }
 
 pub fn memory(pid: u32) -> Option<u64> {
@@ -141,6 +151,13 @@ mod tests {
         assert_eq!(parse_pss(rollup), Some(2048 * 1024));
         assert_eq!(parse_pss("Pss_Dirty:  100 kB\n"), None);
         assert_eq!(parse_pss(""), None);
+    }
+
+    #[test]
+    fn wakeups_are_the_voluntary_switches() {
+        let status = "Name:\tx\nvoluntary_ctxt_switches:\t41\nnonvoluntary_ctxt_switches:\t7\n";
+        assert_eq!(parse_switches(status), Some(41));
+        assert_eq!(parse_switches("nonvoluntary_ctxt_switches:\t7\n"), None);
     }
 
     #[test]

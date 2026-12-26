@@ -1,4 +1,3 @@
-use std::path::PathBuf;
 use std::time::Duration;
 
 use orbweave_core::Section;
@@ -11,9 +10,12 @@ use super::netlog::Filter;
 use super::spec;
 use super::util::{self, text};
 use crate::browser::Browser;
-use crate::browser::tabs::OpenTab;
-use crate::command::{Command, Ctx, Responder};
-use crate::error::{CommandError, ErrorCode};
+use crate::browser::tabs::{OpenTab, chrome_page};
+use crate::command::{Agent, Caller, Command, Ctx, Responder};
+use crate::commands::page::scripts::{self, Script};
+use crate::commands::page::secrecy;
+use crate::commands::surfaces::policy;
+use crate::error::{CommandError, ErrorCode, Failure};
 
 pub const CONDITIONS: &[&str] = &["changed", "appears", "disappears", "matches", "number_below", "number_above"];
 pub const MODES: &[&str] = &["poll", "live"];
@@ -48,6 +50,7 @@ pub struct Watcher {
     pub fired: u64,
     pub history: Vec<Value>,
     pub net_since: u64,
+    pub site: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -58,14 +61,13 @@ pub struct Watchers {
     pub loaded: bool,
 }
 
-pub fn store_path() -> PathBuf {
-    orbweave_sys::paths::data_dir().join("watchers.json")
-}
+const FILE: &str = "watchers.json";
 
 fn save(browser: &Browser) {
     let document = json!({ "next": browser.env.watchers.next, "watchers": browser.env.watchers.items });
-    let _ = std::fs::create_dir_all(orbweave_sys::paths::data_dir());
-    let _ = orbweave_sys::paths::write_atomic(&store_path(), &serde_json::to_vec_pretty(&document).unwrap_or_default());
+    if let Err(error) = browser.persist.store().save(FILE, &document) {
+        eprintln!("orbweave: saving the watchers failed: {error}");
+    }
 }
 
 pub fn on_start(browser: &mut Browser, _app: &mut App) {
@@ -73,12 +75,11 @@ pub fn on_start(browser: &mut Browser, _app: &mut App) {
         return;
     }
     browser.env.watchers.loaded = true;
-    let Ok(bytes) = std::fs::read(store_path()) else {
-        return;
-    };
-    let Ok(document) = serde_json::from_slice::<Value>(&bytes) else {
-        return;
-    };
+    let loaded = browser.persist.store().load::<Value>(FILE, |document| Vec::<Watcher>::deserialize(&document["watchers"]).is_ok());
+    if let Some(trouble) = loaded.trouble("watched pages") {
+        browser.persist.report(trouble);
+    }
+    let document = loaded.into_inner();
     browser.env.watchers.next = document["next"].as_u64().unwrap_or(0);
     browser.env.watchers.items = serde_json::from_value(document["watchers"].clone()).unwrap_or_default();
     let ids: Vec<(String, u64)> = browser.env.watchers.items.iter().map(|watcher| (watcher.id.clone(), interval(watcher))).collect();
@@ -193,7 +194,7 @@ fn watch_create() -> Command {
                     Field::required("height", "Height in CSS pixels", Shape::number()),
                 ]),
             ),
-            Field::optional("js", "Expression whose value to read", Shape::string()),
+            Field::optional("js", "Expression whose value to read; needs approval where evaluate does", Shape::string()),
             Field::optional("request", "URL pattern of a request the page makes", Shape::string()),
             Field::optional("condition", "changed, appears, disappears, matches, number_below or number_above", Shape::one_of(CONDITIONS))
                 .with_default(json!("changed")),
@@ -257,6 +258,9 @@ fn create_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let tab = text(&args, "tab").map(str::to_owned);
     if url.is_none() && tab.is_none() {
         return responder.fail(CommandError::new(ErrorCode::NotActionable, "say which page to watch").with_hint("pass a URL or --tab"));
+    }
+    if let Some(refusal) = url.as_deref().and_then(built_in) {
+        return responder.fail(refusal);
     }
     if let Some(tab) = &tab
         && ctx.browser.state.find_tab(tab).is_none()
@@ -329,15 +333,12 @@ fn create_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     {
         return responder.fail(error);
     }
-    let space = Some(space);
-    ctx.browser.env.watchers.next += 1;
-    let id = format!("w{}", ctx.browser.env.watchers.next);
+    let site = url.as_deref().map(|url| scripts::site_of(url).unwrap_or_else(|| url.to_owned()));
     let watcher = Watcher {
-        id: id.clone(),
         name: text(&args, "name").map(str::to_owned),
         url,
-        tab,
-        space,
+        tab: tab.clone(),
+        space: Some(space.clone()),
         owner: ctx.caller.agent_id().map(str::to_owned),
         what,
         condition: text(&args, "condition").unwrap_or("changed").to_owned(),
@@ -352,12 +353,43 @@ fn create_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         net_since: ctx.browser.env.netlog.last_seq(),
         ..Watcher::default()
     };
-    let every = interval(&watcher);
-    ctx.browser.env.watchers.items.push(watcher);
-    save(ctx.browser);
-    ctx.browser.events.emit("watcher_created", json!({ "watcher": id }));
-    schedule(ctx.browser, id.clone(), Duration::from_millis(50));
-    responder.ok(json!({ "watcher": id, "everyMs": every }));
+    if !scripted(&watcher) {
+        return responder.ok(add(ctx.browser, watcher));
+    }
+    if let Some(tab) = tab {
+        let script = Script { command: "watch.create", args: &args, as_page: false };
+        let allowed = move |browser: &mut Browser, _: &mut App, allowed: Result<Option<String>, Failure>| {
+            responder.send(allowed.map(|site| add(browser, Watcher { site, ..watcher })));
+        };
+        return scripts::allow(ctx.browser, ctx.app, ctx.caller, &tab, script, Box::new(allowed));
+    }
+    let asked = policy::scripts_ask(ctx.browser, ctx.caller, &space, false).and_then(|asks| {
+        let site = site.filter(|_| asks);
+        site.as_deref().map_or(Ok(()), |site| scripts::allow_on(ctx.browser, ctx.caller, "watch.create", &args, None, (site, &space)))?;
+        Ok(site)
+    });
+    responder.result(asked.map(|site| add(ctx.browser, Watcher { site, ..watcher })));
+}
+
+fn add(browser: &mut Browser, mut watcher: Watcher) -> Value {
+    browser.env.watchers.next += 1;
+    let id = format!("w{}", browser.env.watchers.next);
+    watcher.id.clone_from(&id);
+    let (every, owner) = (interval(&watcher), watcher.owner.clone());
+    browser.env.watchers.items.push(watcher);
+    save(browser);
+    browser.events.emit("watcher_created", json!({ "watcher": id, "owner": owner }));
+    schedule(browser, id.clone(), Duration::from_millis(50));
+    json!({ "watcher": id, "everyMs": every })
+}
+
+fn scripted(watcher: &Watcher) -> bool {
+    watcher.owner.is_some() && watcher.what["js"].is_string()
+}
+
+fn owner_of(watcher: &Watcher) -> Option<Caller> {
+    let id = watcher.owner.clone()?;
+    Some(Caller::Agent(Agent { client: id.clone(), id, connection: 0 }))
 }
 
 fn listing(watcher: &Watcher) -> Value {
@@ -420,10 +452,52 @@ fn watch_list() -> Command {
     })
 }
 
+fn built_in(url: &str) -> Option<CommandError> {
+    chrome_page(url).map(|_| CommandError::denied("watchers do not open the browser's own pages").with_hint("watch a web page"))
+}
+
+pub fn same_client(owner: Option<&str>, agent: Option<&str>) -> bool {
+    let client = |id: &str| id.split('#').next().unwrap_or_default().to_owned();
+    agent.is_none_or(|agent| owner.is_some_and(|owner| client(owner) == client(agent)))
+}
+
+fn may_probe(browser: &mut Browser, watcher: &Watcher, tab: &str) -> Result<(), CommandError> {
+    if !scripted(watcher) {
+        return Ok(());
+    }
+    let space = util::space_of_tab(browser, tab).unwrap_or_default();
+    let allowed_on = (watcher.site.as_deref(), watcher.space.as_deref().unwrap_or_default());
+    if owner_of(watcher).is_some_and(|owner| !scripts::still_allowed(browser, &owner, allowed_on, &space)) {
+        return Err(CommandError::denied("the user has not allowed this script here").with_hint("create the watcher again"));
+    }
+    secrecy::run_agent_script(browser, tab)
+}
+
+fn halted(browser: &Browser, watcher: &Watcher, space: &str) -> Option<CommandError> {
+    if let Some(refusal) = watcher.url.as_deref().and_then(built_in) {
+        return Some(refusal);
+    }
+    let owner = owner_of(watcher)?;
+    if let Err(error) = policy::running(browser, owner.agent_id().unwrap_or_default()) {
+        return Some(error);
+    }
+    match &watcher.tab {
+        Some(tab) => policy::still_allowed(browser, &owner, tab, Permission::Manage).err(),
+        None => util::allow_space(browser, &owner, space, Permission::Manage).err(),
+    }
+}
+
 fn list_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let id = text(&args, "id");
-    let items: Vec<Value> =
-        ctx.browser.env.watchers.items.iter().filter(|watcher| id.is_none_or(|id| watcher.id == id)).map(listing).collect();
+    let items: Vec<Value> = ctx
+        .browser
+        .env
+        .watchers
+        .items
+        .iter()
+        .filter(|watcher| id.is_none_or(|id| watcher.id == id) && same_client(watcher.owner.as_deref(), ctx.caller.agent_id()))
+        .map(listing)
+        .collect();
     if let Some(id) = id
         && items.is_empty()
     {
@@ -453,7 +527,7 @@ fn watch_delete() -> Command {
 fn delete_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let id = text(&args, "id").unwrap_or_default();
     let before = ctx.browser.env.watchers.items.len();
-    ctx.browser.env.watchers.items.retain(|watcher| watcher.id != id);
+    ctx.browser.env.watchers.items.retain(|watcher| watcher.id != id || !same_client(watcher.owner.as_deref(), ctx.caller.agent_id()));
     if ctx.browser.env.watchers.items.len() == before {
         return responder.fail(CommandError::not_found(format!("no watcher {id}")).with_hint("watch_list"));
     }
@@ -468,7 +542,7 @@ fn check(browser: &mut Browser, app: &mut App, id: String) {
     if watcher.expires_ms.is_some_and(|expires| orbweave_sys::now_ms() >= expires) {
         browser.env.watchers.items.retain(|item| item.id != id);
         save(browser);
-        browser.events.emit("watcher_expired", json!({ "watcher": id }));
+        browser.events.emit("watcher_expired", json!({ "watcher": id, "owner": watcher.owner }));
         return;
     }
     if browser.env.watchers.running.contains(&id) {
@@ -476,7 +550,7 @@ fn check(browser: &mut Browser, app: &mut App, id: String) {
     }
     let watched_space =
         watcher.tab.as_deref().and_then(|tab| util::space_of_tab(browser, tab)).or_else(|| watcher.space.clone()).unwrap_or_default();
-    if let Err(error) = util::allow_space_for(browser, watcher.owner.is_some(), &watched_space, Permission::Read) {
+    if let Some(error) = halted(browser, &watcher, &watched_space) {
         observed(browser, app, &id, Err(error.message));
         return schedule(browser, id, Duration::from_millis(interval(&watcher)));
     }
@@ -485,6 +559,7 @@ fn check(browser: &mut Browser, app: &mut App, id: String) {
         let entries = browser.env.netlog.query(&Filter {
             tab: watcher.tab.clone(),
             spaces,
+            owner: watcher.owner.clone(),
             since: Some(watcher.net_since),
             pattern: Some(pattern.to_owned()),
             ..Filter::default()
@@ -499,7 +574,8 @@ fn check(browser: &mut Browser, app: &mut App, id: String) {
         observed(browser, app, &id, Ok((present, last)));
         return schedule(browser, id, Duration::from_millis(interval(&watcher)));
     }
-    let payload = what_payload(&watcher.what);
+    let mut payload = what_payload(&watcher.what);
+    payload["site"] = json!(watcher.site);
     browser.env.watchers.running.push(id.clone());
     if let Some(tab) = &watcher.tab {
         let Some(webview) = browser.tabs.webview(tab) else {
@@ -509,6 +585,11 @@ fn check(browser: &mut Browser, app: &mut App, id: String) {
             return schedule(browser, id, Duration::from_millis(interval(&watcher)));
         };
         if let Some(refusal) = super::dangerous::refusal(browser, tab).or_else(|| super::dangerous::script_refusal(browser, tab)) {
+            browser.env.watchers.running.retain(|running| running != &id);
+            observed(browser, app, &id, Err(refusal.message));
+            return schedule(browser, id, Duration::from_millis(interval(&watcher)));
+        }
+        if let Err(refusal) = may_probe(browser, &watcher, tab) {
             browser.env.watchers.running.retain(|running| running != &id);
             observed(browser, app, &id, Err(refusal.message));
             return schedule(browser, id, Duration::from_millis(interval(&watcher)));
@@ -542,6 +623,7 @@ fn check(browser: &mut Browser, app: &mut App, id: String) {
         }
     };
     let opened = tab.clone();
+    let probed = tab.clone();
     browser.when_loaded(
         app,
         &tab,
@@ -571,7 +653,13 @@ fn check(browser: &mut Browser, app: &mut App, id: String) {
                     let wait = Duration::from_millis(400);
                     browser.timers.after(
                         wait,
-                        Box::new(move |_browser: &mut Browser, app: &mut App| {
+                        Box::new(move |browser: &mut Browser, app: &mut App| {
+                            if let Some(error) = halted(browser, &watcher, &watched_space) {
+                                return finish(browser, app, Err(error.message));
+                            }
+                            if let Err(error) = may_probe(browser, &watcher, &probed) {
+                                return finish(browser, app, Err(error.message));
+                            }
                             util::run_op(
                                 app,
                                 webview,
@@ -654,7 +742,9 @@ pub fn webhook_script(url: &str, payload: &Value) -> String {
 
 fn deliver(browser: &mut Browser, app: &mut App, watcher: &Watcher, payload: &Value) -> Option<String> {
     let mut webhook = None;
-    browser.events.emit("watcher_fired", payload.clone());
+    let mut event = payload.clone();
+    event["owner"] = json!(watcher.owner);
+    browser.events.emit("watcher_fired", event);
     let label = watcher.name.clone().or_else(|| watcher.url.clone()).unwrap_or_else(|| watcher.id.clone());
     let body = match (&payload["old"], &payload["new"]) {
         (Value::String(old), Value::String(new)) => format!("{old} -> {new}"),

@@ -39,10 +39,14 @@ const FakeDom = (() => {
       this.propagationStopped = true;
     }
   }
+  const details = new WeakMap();
   class CustomEvent extends Event {
     constructor(type, init) {
       super(type, init);
-      this.detail = init && "detail" in init ? init.detail : null;
+      details.set(this, init && "detail" in init ? init.detail : null);
+    }
+    get detail() {
+      return details.get(this);
     }
   }
   class MouseEvent extends Event {}

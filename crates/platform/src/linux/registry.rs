@@ -3,13 +3,33 @@ use std::collections::{HashMap, VecDeque};
 
 use super::dispatch::Pending;
 use super::ffi::Ptr;
+use super::{app::App, runtime};
 use crate::types::WebViewId;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum FailurePage {
+    #[default]
+    None,
+    Asked,
+    Loading,
+}
+
+const REPEATS: u32 = 3;
+
+type Script = Box<dyn FnOnce(&mut App)>;
 
 struct Record {
     widget: usize,
     chrome: bool,
     hosted: bool,
     load_failed: bool,
+    loading: String,
+    failure_page: FailurePage,
+    held_address: Option<String>,
+    held_scripts: Vec<Script>,
+    sent_to: Option<String>,
+    repeats: (String, u32),
+    printable: bool,
     finds: VecDeque<Pending<bool>>,
     last_find: Option<(String, bool)>,
 }
@@ -28,7 +48,21 @@ pub(crate) fn id_from(data: Ptr) -> WebViewId {
 }
 
 pub(crate) fn register(widget: Ptr, id: WebViewId, chrome: bool, hosted: bool) {
-    let record = Record { widget: widget as usize, chrome, hosted, load_failed: false, finds: VecDeque::new(), last_find: None };
+    let record = Record {
+        widget: widget as usize,
+        chrome,
+        hosted,
+        load_failed: false,
+        loading: String::new(),
+        failure_page: FailurePage::None,
+        held_address: None,
+        held_scripts: Vec::new(),
+        sent_to: None,
+        repeats: Default::default(),
+        printable: false,
+        finds: VecDeque::new(),
+        last_find: None,
+    };
     RECORDS.with_borrow_mut(|records| records.insert(id, record));
     WIDGETS.with_borrow_mut(|widgets| widgets.insert(widget as usize, id));
 }
@@ -41,6 +75,7 @@ pub(crate) fn unregister(id: WebViewId) {
     let record = RECORDS.with_borrow_mut(|records| records.remove(&id));
     if let Some(record) = record {
         WIDGETS.with_borrow_mut(|widgets| widgets.remove(&record.widget));
+        record.held_scripts.into_iter().for_each(runtime::schedule);
         for pending in record.finds {
             pending.settle(Err("web view was destroyed".to_string()));
         }
@@ -65,6 +100,97 @@ pub(crate) fn set_hosted(id: WebViewId, hosted: bool) {
             record.hosted = hosted;
         }
     });
+}
+
+pub(crate) fn load_started(id: WebViewId, url: &str) {
+    RECORDS.with_borrow_mut(|records| {
+        if let Some(record) = records.get_mut(&id) {
+            record.load_failed = false;
+            record.loading = url.to_owned();
+        }
+    });
+}
+
+pub(crate) fn set_failure_page(id: WebViewId, step: FailurePage) {
+    let scripts = RECORDS.with_borrow_mut(|records| {
+        let record = records.get_mut(&id)?;
+        record.failure_page = step;
+        (step == FailurePage::None).then(|| std::mem::take(&mut record.held_scripts))
+    });
+    scripts.into_iter().flatten().for_each(runtime::schedule);
+}
+
+pub(crate) fn hold_script(id: WebViewId, script: Script) {
+    RECORDS.with_borrow_mut(|records| {
+        if let Some(record) = records.get_mut(&id) {
+            record.held_scripts.push(script);
+        }
+    });
+}
+
+pub(crate) fn hold_until_failure_shows(id: WebViewId, address: &str) -> bool {
+    RECORDS.with_borrow_mut(|records| match records.get_mut(&id) {
+        Some(record) if record.failure_page != FailurePage::None => {
+            record.held_address = Some(address.to_owned());
+            true
+        }
+        _ => false,
+    })
+}
+
+pub(crate) fn take_held_address(id: WebViewId) -> Option<String> {
+    RECORDS.with_borrow_mut(|records| records.get_mut(&id).and_then(|record| record.held_address.take()))
+}
+
+pub(crate) fn asked_for(id: WebViewId, address: &str, sends_data: bool) {
+    RECORDS.with_borrow_mut(|records| {
+        if let Some(record) = records.get_mut(&id)
+            && (sends_data || record.sent_to.as_deref() == Some(address))
+        {
+            record.sent_to = sends_data.then(|| address.to_owned());
+        }
+    });
+}
+
+pub(crate) fn may_repeat(id: WebViewId, address: &str) -> bool {
+    RECORDS.with_borrow_mut(|records| {
+        let Some(record) = records.get_mut(&id).filter(|record| record.sent_to.as_deref() != Some(address)) else {
+            return false;
+        };
+        if record.repeats.0 != address {
+            record.repeats = (address.to_owned(), 0);
+        }
+        record.repeats.1 += 1;
+        record.repeats.1 <= REPEATS
+    })
+}
+
+pub(crate) fn load_settled(id: WebViewId) {
+    RECORDS.with_borrow_mut(|records| {
+        if let Some(record) = records.get_mut(&id) {
+            record.repeats = Default::default();
+        }
+    });
+}
+
+pub(crate) fn failure_page(id: WebViewId) -> FailurePage {
+    RECORDS.with_borrow(|records| records.get(&id).map(|record| record.failure_page).unwrap_or_default())
+}
+
+pub(crate) fn set_printable(id: WebViewId, printable: bool) {
+    RECORDS.with_borrow_mut(|records| {
+        if let Some(record) = records.get_mut(&id) {
+            record.printable = printable;
+        }
+    });
+}
+
+pub(crate) fn is_printable(widget: Ptr) -> bool {
+    id_for(widget).is_some_and(|id| RECORDS.with_borrow(|records| records.get(&id).is_some_and(|record| record.printable)))
+}
+
+pub(crate) fn loading(id: WebViewId) -> String {
+    RECORDS.with_borrow(|records| records.get(&id).map(|record| record.loading.clone()).unwrap_or_default())
 }
 
 pub(crate) fn set_load_failed(id: WebViewId, failed: bool) {
@@ -134,6 +260,24 @@ mod tests {
         assert_eq!(find_step(Some(&last), "a", true), FindStep::Search);
         let backwards = ("a".to_string(), true);
         assert_eq!(find_step(Some(&backwards), "a", true), FindStep::Previous);
+    }
+
+    #[test]
+    fn a_dropped_load_is_repeated_a_few_times_unless_it_sent_data() {
+        let id = WebViewId(4711);
+        register(std::ptr::without_provenance_mut(4711), id, false, false);
+        let address = "https://shop.test/";
+        assert_eq!([(); 5].map(|()| may_repeat(id, address)), [true, true, true, false, false]);
+        assert!(may_repeat(id, "https://other.test/"));
+        assert!(may_repeat(id, address));
+        load_settled(id);
+        asked_for(id, address, true);
+        assert!(!may_repeat(id, address), "a form would be sent as a plain request");
+        asked_for(id, "https://frame.test/", false);
+        assert!(!may_repeat(id, address));
+        asked_for(id, address, false);
+        assert!(may_repeat(id, address));
+        unregister(id);
     }
 
     #[test]

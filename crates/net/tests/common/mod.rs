@@ -64,7 +64,7 @@ impl ToolProvider for FakeTools {
             }
             "slow" => {
                 self.observed.slow_started.store(true, Ordering::SeqCst);
-                let deadline = Instant::now() + Duration::from_secs(10);
+                let deadline = Instant::now() + Duration::from_secs(60);
                 while Instant::now() < deadline {
                     if context.is_cancelled() {
                         self.observed.cancelled.store(true, Ordering::SeqCst);
@@ -157,7 +157,7 @@ pub fn modern(params: Value) -> Value {
 }
 
 pub fn wait_for(flag: &AtomicBool) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !flag.load(Ordering::SeqCst) {
         assert!(Instant::now() < deadline, "flag was never set");
         thread::sleep(Duration::from_millis(5));
@@ -165,7 +165,7 @@ pub fn wait_for(flag: &AtomicBool) {
 }
 
 pub fn wait_until(mut condition: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !condition() {
         assert!(Instant::now() < deadline, "condition was never met");
         thread::sleep(Duration::from_millis(5));

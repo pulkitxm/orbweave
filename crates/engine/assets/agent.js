@@ -4,6 +4,12 @@
   if (host.__orbweave && typeof host.__orbweave.run === "function") return host.__orbweave;
   const channel = String((config && config.channel) || "");
 
+  const refuseCookies = () => {
+    throw new Error("scripts in the agent world cannot use cookies; use cookies_get");
+  };
+  if (typeof Document === "function") Object.defineProperty(Document.prototype, "cookie", { get: refuseCookies, set: refuseCookies, enumerable: true, configurable: false });
+  if ("cookieStore" in host) Object.defineProperty(host, "cookieStore", { get: refuseCookies, enumerable: true, configurable: false });
+
   const ELEMENT_NODE = 1;
   const TEXT_NODE = 3;
   const DOCUMENT_NODE = 9;
@@ -88,7 +94,13 @@
 
   const clock = {
     now: () => (host.performance && typeof performance.now === "function" ? performance.now() : Date.now()),
-    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    halts: 0,
+    sleep: (ms) => {
+      const started = clock.halts;
+      return new Promise((resolve, reject) =>
+        setTimeout(() => (clock.halts === started ? resolve() : reject(fail("paused_by_user", "the user stopped this action"))), ms),
+      );
+    },
     frame: () =>
       new Promise((resolve) => {
         let done = false;
@@ -383,10 +395,16 @@
         const record = ref ? records.get(ref) : null;
         const doc = record && (weak && record.doc ? record.doc.deref() : record.doc);
         if (!record || doc !== node.el.ownerDocument) continue;
+        release(ref, held(record));
         record.holder = weak ? new WeakRef(node.el) : node.el;
         refOf.set(node.el, ref);
         nodeIds.set(node.el, record.node);
       }
+    }
+    function release(ref, el) {
+      if (!el || refOf.get(el) !== ref) return;
+      refOf.delete(el);
+      nodeIds.delete(el);
     }
     function resume(floor) {
       refSequence = Math.max(refSequence, floor);
@@ -400,8 +418,9 @@
       const doc = weak && record.doc ? record.doc.deref() : record.doc;
       const again = doc ? roles.refind(record.print, doc) : null;
       if (again) {
+        release(ref, el);
         record.holder = weak ? new WeakRef(again) : again;
-        refOf.set(again, ref);
+        if (!refOf.has(again)) refOf.set(again, ref);
         return again;
       }
       throw fail("detached", "@" + ref + " (" + [record.print.role || record.print.tag, record.print.name ? text.quote(record.print.name) : ""].join(" ").trim() + ") is no longer on the page");
@@ -3681,18 +3700,18 @@
         visibility: document.visibilityState || null,
       };
     }
+    function originOf(el) {
+      try {
+        return dom.docOf(el).location.origin;
+      } catch (error) {
+        return null;
+      }
+    }
     function origin(source) {
       const el = targets.resolve(source);
-      const doc = dom.docOf(el);
-      let value = null;
-      try {
-        value = doc.location.origin;
-      } catch (error) {
-        value = null;
-      }
-      return { ref: refs.refFor(el), origin: value, top: String(location.origin), secret: el.localName === "input" && (el.getAttribute("type") || "").toLowerCase() === "password" };
+      return { ref: refs.refFor(el), origin: originOf(el), top: String(location.origin), secret: el.localName === "input" && (el.getAttribute("type") || "").toLowerCase() === "password" };
     }
-    return { describe, searchText, frames, html, pageInfo, origin };
+    return { describe, searchText, frames, html, pageInfo, origin, originOf };
   })();
 
   const helpers = (() => {
@@ -4277,6 +4296,11 @@
       const value = args.string(source, "value", null);
       if (value == null) throw fail("invalid_args", "fill needs value");
       const found = await actionability.wait(source, { visible: true, enabled: true, editable: true });
+      const expected = args.object(source.expect, "expect");
+      if (expected.top != null && (expected.top !== String(location.origin) || expected.origin !== inspect.originOf(found.el))) {
+        throw fail("detached", "the page moved to another site");
+      }
+      if (args.flag(source, "private", false)) attempt(() => found.el.style.setProperty("-webkit-text-security", "disc", "important"));
       await typeAhead(found.el, () => input.fill(found.el, value));
       return { ref: refs.refFor(found.el), value: reportValue(found.el) };
     }
@@ -4392,6 +4416,7 @@
       try {
         return await findOption(el, wanted, 200);
       } catch (error) {
+        if (error.code === "paused_by_user") throw error;
         input.fill(el, wanted);
         return findOption(el, wanted, timeout);
       }
@@ -4706,6 +4731,7 @@
           results.push({ key, ref: field.ref, status: "filled" });
         } catch (error) {
           const normalized = errors.normalize(error, "internal");
+          if (normalized.code === "paused_by_user") throw error;
           results.push({ key, ref: hits[0].ref, status: "error", code: normalized.code, message: normalized.message });
         }
       }
@@ -4795,7 +4821,10 @@
     refs.resume(refFloor);
     snapshot.resume(snapshotFloor);
   }
-  const api = { run, resume, mark: () => [refs.issued(), snapshot.issued()], version: 1, document: String(Math.random()) };
+  const halt = () => {
+    clock.halts += 1;
+  };
+  const api = { run, resume, halt, mark: () => [refs.issued(), snapshot.issued()], version: 1, document: String(Math.random()) };
   try {
     Object.defineProperty(host, "__orbweave", { value: api, configurable: false, enumerable: false, writable: false });
   } catch (error) {

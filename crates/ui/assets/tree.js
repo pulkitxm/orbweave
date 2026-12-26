@@ -2,7 +2,7 @@
   'use strict';
 
   const HEIGHTS = { header: 34, folder: 32, tab: 32, divider: 40 };
-  const TAB_FIELDS = ['title', 'url', 'favicon', 'loading', 'progress', 'audible', 'muted', 'sleeping', 'owner', 'background', 'can_go_back', 'can_go_forward'];
+  const TAB_FIELDS = ['title', 'url', 'favicon', 'loading', 'failed', 'progress', 'audible', 'muted', 'sleeping', 'owner', 'background', 'can_go_back', 'can_go_forward'];
 
   function activeSpace(state) {
     if (!state || !Array.isArray(state.spaces) || !state.spaces.length) return null;
@@ -16,6 +16,7 @@
       out[field] = live !== undefined && live !== null ? live : node[field] !== undefined ? node[field] : null;
     }
     out.loading = !!out.loading;
+    out.failed = !!out.failed;
     out.audible = !!out.audible;
     out.muted = !!out.muted;
     out.sleeping = !!out.sleeping;
@@ -56,19 +57,41 @@
     return total;
   }
 
+  function samePlace(row, place) {
+    return row.section === place.section && row.parent === place.parent && row.index === place.index && row.depth === place.depth && row.size === place.size && row.ancestors.every((id, at) => id === place.ancestors[at]);
+  }
+
+  function rowFor(memory, node, live, marks, place, draw) {
+    const old = memory.get(node);
+    const same = old && old.live === live && old.marks === marks;
+    if (same && samePlace(old.row, place)) return old.row;
+    let face = same && old.face;
+    if (!same) {
+      face = draw();
+      face.look = JSON.stringify(face);
+    }
+    const sig = [face.look, place.section, place.parent, place.index, place.depth, place.size].join('|');
+    const row = Object.assign(place, face, { sig });
+    memory.set(node, { live, marks, face, row });
+    return row;
+  }
+
   function flatten(state, options) {
     const space = activeSpace(state);
     if (!space) return [];
+    const memory = (options && options.memory) || new WeakMap();
+    const activity = !!(options && options.activity);
+    const tips = (options && options.tips) || '';
     const runtime = (state && state.tabs) || {};
     const agents = new Map(((state && state.agents) || []).map((a) => [a.id, a]));
     const editing = options && options.editing;
-    const rows = [{ key: 'header:' + space.id, kind: 'header', id: space.id, name: space.name, icon: space.icon || '' }];
+    const rows = [{ key: 'header:' + space.id, kind: 'header', id: space.id, name: space.name, icon: space.icon || '', editing: editing === space.id, sig: JSON.stringify([space.name, space.icon, editing === space.id, !!space.ephemeral]) }];
     function walk(nodes, section, parent, depth, ancestors) {
       (nodes || []).forEach((node, index) => {
-        const base = { section, parent, index, depth, ancestors, size: nodes.length };
+        const place = { section, parent, index, depth, ancestors, size: nodes.length };
         if (node.type === 'folder') {
           rows.push(
-            Object.assign(base, {
+            rowFor(memory, node, null, String(editing === node.id), place, () => ({
               key: 'folder:' + node.id,
               kind: 'folder',
               id: node.id,
@@ -79,26 +102,28 @@
               owner: node.owner || null,
               color: node.color || null,
               editing: editing === node.id,
-            }),
+            })),
           );
           if (!node.collapsed) walk(node.children, section, node.id, depth + 1, ancestors.concat(node.id));
           return;
         }
-        const tab = mergeTab(node, runtime[node.id]);
-        const agent = tab.owner ? agents.get(tab.owner) : null;
+        const live = runtime[node.id];
+        const active = space.active_tab === node.id;
+        const owner = live && live.owner != null ? live.owner : node.owner;
+        const driver = owner ? agents.get(owner) : null;
+        const agent = driver ? { id: driver.id, name: driver.name || driver.id, color: driver.color || null, status: driver.status || '' } : owner ? { id: owner, name: owner, color: null, status: '' } : null;
+        const marks = [active, activity, tips, section, agent && JSON.stringify(agent)].join('|');
         rows.push(
-          Object.assign(base, tab, {
-            key: 'tab:' + node.id,
-            kind: 'tab',
-            active: space.active_tab === node.id,
-            drifted: section === 'pinned' && !!tab.pinned_url && !!tab.url && tab.pinned_url !== tab.url,
-            agent: agent ? { id: agent.id, name: agent.name || agent.id, color: agent.color || null, status: agent.status || '' } : tab.owner ? { id: tab.owner, name: tab.owner, color: null, status: '' } : null,
+          rowFor(memory, node, live, marks, place, () => {
+            const tab = mergeTab(node, live);
+            const drifted = section === 'pinned' && !!tab.pinned_url && !!tab.url && tab.pinned_url !== tab.url;
+            return Object.assign(tab, { key: 'tab:' + node.id, kind: 'tab', active, activity, tips, drifted, agent });
           }),
         );
       });
     }
     walk(space.pinned, 'pinned', null, 0, []);
-    rows.push({ key: 'divider', kind: 'divider', id: 'divider', section: 'today', depth: 0 });
+    rows.push({ key: 'divider', kind: 'divider', id: 'divider', section: 'today', depth: 0, sig: '' });
     walk(space.today, 'today', null, 0, []);
     return rows;
   }
@@ -209,5 +234,19 @@
     return found ? found.key : null;
   }
 
-  root.OrbTree = { HEIGHTS, activeSpace, mergeTab, findNode, findTab, activeTab, countTabs, flatten, heightOf, rootCount, dropTarget, isItem, startingWith, neighbor, survivor, tabStop };
+  function stepTarget(rows, key, down) {
+    const at = rows.findIndex((row) => row.key === key);
+    const drag = rows[at];
+    if (!drag || drag.kind !== 'tab') return null;
+    for (let i = at + (down ? 1 : -1); i >= 0 && i < rows.length; i += down ? 1 : -1) {
+      const row = rows[i];
+      const crosses = isItem(row) && row.parent !== drag.parent && row.id !== drag.parent;
+      const enters = row.kind === 'folder' && !row.count && !crosses;
+      const target = dropTarget(rows, drag, i, enters ? 0.5 : down === crosses ? 0 : 1);
+      if (target) return target;
+    }
+    return null;
+  }
+
+  root.OrbTree = { HEIGHTS, activeSpace, mergeTab, findNode, findTab, activeTab, countTabs, flatten, heightOf, rootCount, dropTarget, stepTarget, isItem, startingWith, neighbor, survivor, tabStop };
 })(globalThis);

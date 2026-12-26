@@ -119,4 +119,26 @@
   test('row heights follow kinds', () => {
     eq(T.flatten(F.state()).map(T.heightOf), [34, 32, 32, 32, 32, 40, 32, 32]);
   });
+
+  test('with 300 tabs only the rows that changed are drawn again', () => {
+    const memory = new WeakMap();
+    const node = (id) => ({ type: 'tab', id, title: id, url: 'https://' + id + '.example.com/' });
+    const today = Array.from({ length: 300 }, (value, at) => node('t' + at));
+    const state = (changes) => Object.assign({ active_space: 's', tabs: {}, spaces: [{ id: 's', name: 'S', pinned: [], today, active_tab: 't0' }] }, changes);
+    const looks = (rows) => new Set(rows.filter(T.isItem).map((r) => r.look));
+    const fresh = (rows, known) => rows.filter((r) => T.isItem(r) && !known.has(r.look)).map((r) => r.id);
+    const first = T.flatten(state(), { memory });
+    const again = T.flatten(state(), { memory });
+    ok(again.filter(T.isItem).every((r, at) => r === first.filter(T.isItem)[at]));
+    const known = looks(first);
+    const space = (changes) => [Object.assign({}, state().spaces[0], changes)];
+    eq(fresh(T.flatten(state({ spaces: space({ active_tab: 't9' }) }), { memory }), known), ['t0', 't9']);
+    T.flatten(state(), { memory });
+    const settled = looks(T.flatten(state(), { memory }));
+    const opened = T.flatten(state({ spaces: space({ today: [node('new')].concat(today) }) }), { memory });
+    eq(fresh(opened, settled), ['new']);
+    eq(opened[opened.length - 1].index, 300);
+    eq(fresh(T.flatten(state({ spaces: space({ today: today.slice(1) }) }), { memory }), settled), []);
+    eq(fresh(T.flatten(state({ tabs: { t5: { title: 'Loaded' } } }), { memory }), settled), ['t5']);
+  });
 })();

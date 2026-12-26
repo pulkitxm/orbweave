@@ -27,7 +27,7 @@ description: Where orbweave is today: what works in the current release on each 
 <tr><td>Right-click menu drawn by orbweave from registry commands</td><td>macOS, Windows and Linux; the system menu is one setting away</td></tr>
 <tr><td>Animation levels: match system, full, reduced or off</td><td>Works</td></tr>
 <tr><td>Agents changing settings after you approve, never their own permissions</td><td>Works</td></tr>
-<tr><td><code>orbweave term</code>: the browser inside a terminal</td><td>Kitty, iTerm2, sixel and text modes, in Unix terminals and Windows consoles</td></tr>
+<tr><td><a href="/docs/terminal/"><code>orbweave term</code></a>: the browser inside a terminal</td><td>Kitty, iTerm2, sixel and text modes, in Unix terminals and Windows consoles</td></tr>
 <tr><td>Backups to a folder, iCloud Drive and GitHub, restore, scheduled backups</td><td>Works</td></tr>
 <tr><td>Settings sync between your machines through a backup destination</td><td>Works through a folder; not yet run against the real cloud apps or GitHub</td></tr>
 <tr><td>Automatic updates with signed manifests</td><td>Checked from 0.1.2 to 0.1.3: the app downloaded, applied and relaunched into the new version</td></tr>
@@ -41,11 +41,11 @@ description: Where orbweave is today: what works in the current release on each 
 
 <h2>Known gaps</h2>
 <ul>
-<li><strong>Text from PDF files:</strong> locked files cannot be read on Windows, or on Linux without the poppler library. Text in filled form fields and notes is not read by the built-in reader.</li>
+<li><strong>Text from PDF files:</strong> files that need a password to open cannot be read, and scanned pages have no text to read.</li>
 <li><strong>Linux:</strong> <code>emulate</code> sets the user agent and turns page scripts off, but reports the color scheme, print media and device pixel ratio as unsupported, because WebKitGTK has no setting for them on a single tab. Page archives are MHTML, and the console command opens the inspector without switching to its Console tab.</li>
 <li><strong>Windows:</strong> the inspector opens without switching to its Console tab, and the print dialog has not been tried by hand.</li>
 <li><strong>Site data on Windows:</strong> WebView2 cannot list every site with data. The list comes from cookies, databases and open pages, so a site that only kept local storage is missing from it. Clearing a whole Space still removes everything. Clearing one site covers the site itself on its standard ports, the subdomains in that list and every other port orbweave has opened, and clearing one site's cache empties the HTTP cache of the whole Space.</li>
-<li><strong>Camera and location prompts</strong> need the bundled app; the bare binary denies them.</li>
+<li><strong>Camera and location prompts on macOS</strong> need the bundled app; the bare binary denies them.</li>
 <li><strong>Benchmarks:</strong> the harness exists, but no measured results are published yet. Numbers on the <a href="/benchmarks/">benchmarks</a> page are targets.</li>
 <li><strong>Signing:</strong> the macOS app is signed ad hoc and not notarized, so the first launch needs a click in System Settings. See <a href="/docs/install/#first-launch">first launch</a>.</li>
 <li><strong>Install channels:</strong> npm, PyPI, winget, Chocolatey, the AUR and the Ubuntu PPA are not published yet. See <a href="/docs/install/">Install</a> for the channels that work.</li>

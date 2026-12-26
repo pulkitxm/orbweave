@@ -129,6 +129,7 @@
     }
     const w = state.window;
     w.active_tab = active().active_tab;
+    w.page = w.active_tab;
     const split = w.active_tab && splitWith(w.active_tab);
     w.shown = split ? split.tabs.slice() : w.active_tab ? [w.active_tab] : [];
     if (w.peek && !find(w.peek) && !state.tabs[w.peek]) w.peek = null;

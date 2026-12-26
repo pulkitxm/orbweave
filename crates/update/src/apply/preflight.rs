@@ -1,0 +1,118 @@
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
+
+use crate::manifest::Kind;
+use crate::state::ErrorInfo;
+
+pub const PREFLIGHT_LIMIT: Duration = Duration::from_secs(20);
+const POLL: Duration = Duration::from_millis(10);
+const BUSY_RETRIES: u32 = 50;
+
+pub type Preflight = fn(Kind, &Path) -> Result<(), ErrorInfo>;
+
+pub fn program(kind: Kind, build: &Path) -> Option<PathBuf> {
+    match kind {
+        Kind::AppZip => Some(build.join("Contents").join("MacOS").join("orbweave")),
+        Kind::Exe | Kind::Bin => Some(build.to_path_buf()),
+        Kind::Msi => None,
+    }
+}
+
+pub fn starts(kind: Kind, build: &Path) -> Result<(), ErrorInfo> {
+    match program(kind, build) {
+        Some(program) => runs(&program, PREFLIGHT_LIMIT),
+        None => Ok(()),
+    }
+}
+
+fn spawn(program: &Path) -> io::Result<Child> {
+    let mut command = Command::new(program);
+    command.arg("--version").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut attempt = 0;
+    loop {
+        match command.spawn() {
+            Err(e) if e.kind() == io::ErrorKind::ExecutableFileBusy && attempt < BUSY_RETRIES => {
+                attempt += 1;
+                std::thread::sleep(POLL);
+            }
+            other => return other,
+        }
+    }
+}
+
+fn wait(child: &mut Child, limit: Duration) -> io::Result<Option<ExitStatus>> {
+    let started = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(Some(status));
+        }
+        if started.elapsed() > limit {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(None);
+        }
+        std::thread::sleep(POLL);
+    }
+}
+
+pub fn runs(program: &Path, limit: Duration) -> Result<(), ErrorInfo> {
+    let mut child = spawn(program).map_err(|e| ErrorInfo::new("wont_start", format!("could not run the new build: {e}")))?;
+    match wait(&mut child, limit) {
+        Ok(Some(status)) if status.success() => Ok(()),
+        Ok(Some(status)) => Err(ErrorInfo::new("wont_start", format!("the new build answered --version with {status}"))),
+        Ok(None) => Err(ErrorInfo::new("apply_failed", format!("the new build did not answer within {} seconds", limit.as_secs()))),
+        Err(e) => Err(ErrorInfo::new("apply_failed", format!("could not watch the new build: {e}"))),
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    fn script(name: &str, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = std::env::temp_dir().join(format!("ow-preflight-{}-{name}", orbweave_sys::random_u64()));
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    #[test]
+    fn only_a_build_that_answers_is_accepted() {
+        let good = script("good", "[ \"$1\" = --version ]");
+        let bad = script("bad", "echo missing library >&2; exit 127");
+        let slow = script("slow", "exec sleep 30");
+        assert_eq!(starts(Kind::Bin, &good), Ok(()));
+        assert_eq!(starts(Kind::Bin, &bad).unwrap_err().code, "wont_start");
+        assert_eq!(starts(Kind::Bin, &good.with_extension("gone")).unwrap_err().code, "wont_start");
+        let started = Instant::now();
+        assert_eq!(runs(&slow, Duration::from_millis(200)).unwrap_err().code, "apply_failed");
+        assert!(started.elapsed() < Duration::from_secs(10));
+        for path in [good, bad, slow] {
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_file_for_another_kind_of_computer_is_refused() {
+        let path = script("elf", "");
+        std::fs::write(&path, b"\x7fELF not really").unwrap();
+        assert_eq!(starts(Kind::Bin, &path).unwrap_err().code, "wont_start");
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn each_layout_names_its_program() {
+        assert_eq!(program(Kind::AppZip, Path::new("/a/.Orbweave.app.new")), Some("/a/.Orbweave.app.new/Contents/MacOS/orbweave".into()));
+        assert_eq!(program(Kind::Exe, Path::new("/a/orbweave.new.exe")), Some("/a/orbweave.new.exe".into()));
+        assert_eq!(program(Kind::Msi, Path::new("/a/42.msi")), None);
+    }
+}

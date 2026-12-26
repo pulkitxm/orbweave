@@ -1,5 +1,4 @@
 use std::collections::VecDeque;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use orbweave_registry::CommandSpec;
@@ -56,6 +55,7 @@ pub struct Log {
     dir: Option<PathBuf>,
     last_hash: String,
     next_seq: u64,
+    unwritten: Vec<String>,
 }
 
 pub fn civil_from_days(days: i64) -> (i64, u32, u32) {
@@ -159,22 +159,29 @@ pub fn verify_chain(lines: &[&str]) -> Result<(), usize> {
     Ok(())
 }
 
-fn last_line(dir: &Path) -> Option<String> {
+fn parsed(line: &[u8]) -> Option<Entry> {
+    serde_json::from_slice(line).ok()
+}
+
+fn last_line(dir: &Path) -> Option<(String, u64)> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
         .ok()?
         .filter_map(|entry| entry.ok().map(|entry| entry.path()))
         .filter(|path| path.extension().is_some_and(|ext| ext == "jsonl"))
         .collect();
     files.sort();
-    let text = std::fs::read_to_string(files.last()?).ok()?;
-    text.lines().rev().find(|line| !line.trim().is_empty()).map(str::to_owned)
+    files.iter().rev().find_map(|file| {
+        let _ = orbweave_sys::paths::mend_last_line(file, |line| parsed(line).is_some());
+        let bytes = std::fs::read(file).ok()?;
+        let mut lines = bytes.split(|byte| *byte == b'\n').rev().filter(|line| !line.trim_ascii().is_empty());
+        lines.find_map(|line| Some((String::from_utf8(line.to_vec()).ok()?, parsed(line)?.seq)))
+    })
 }
 
 impl Log {
     pub fn open(dir: PathBuf) -> Log {
-        let last = last_line(&dir);
-        let next_seq = last.as_deref().and_then(|line| serde_json::from_str::<Entry>(line).ok()).map_or(0, |entry| entry.seq);
-        Log { entries: VecDeque::new(), last_hash: last.as_deref().map(line_hash).unwrap_or_default(), dir: Some(dir), next_seq }
+        let (last_hash, next_seq) = last_line(&dir).map(|(line, seq)| (line_hash(&line), seq)).unwrap_or_default();
+        Log { last_hash, next_seq, dir: Some(dir), ..Log::default() }
     }
 
     pub fn dir(&self) -> Option<&Path> {
@@ -192,19 +199,10 @@ impl Log {
         let line = serde_json::to_string(&entry).unwrap_or_default();
         self.last_hash = line_hash(&line);
         if let Some(path) = self.file_for(entry.at_ms) {
-            let written = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| {
-                let mut options = std::fs::OpenOptions::new();
-                options.create(true).append(true);
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::OpenOptionsExt;
-                    options.mode(0o600);
-                }
-                let mut file = options.open(&path)?;
-                file.write_all(format!("{line}\n").as_bytes())
-            });
-            if let Err(error) = written {
-                eprintln!("orbweave: cannot write the audit log: {error}");
+            self.unwritten.push(line);
+            match orbweave_sys::paths::append_line(&path, &self.unwritten.join("\n")) {
+                Ok(()) => self.unwritten.clear(),
+                Err(error) => eprintln!("orbweave: cannot write the audit log: {error}"),
             }
         }
         self.entries.push_back(entry.clone());
@@ -355,6 +353,36 @@ mod tests {
         let tampered = lines[1].replace("click", "press");
         assert_eq!(verify_chain(&[lines[0], &tampered, lines[2]]), Err(2));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_chain_goes_on_after_a_crash_or_a_full_disk() {
+        let endings: [&[u8]; 4] = [b"", b"{\"seq\":3,\"t\":\"20", b"\xff\xfe\n", b"\0\0\0\0"];
+        for ending in endings {
+            let dir = std::env::temp_dir().join(format!("ow-audit-{}", orbweave_sys::random_u64()));
+            let mut log = Log::open(dir.clone());
+            log.append(entry("codex", "tab_open"));
+            let last = log.append(entry("codex", "click"));
+            let file = log.file_for(last.at_ms).unwrap();
+            let line = std::fs::read_to_string(&file).unwrap().lines().last().unwrap().to_owned();
+            let mut bytes = std::fs::read(&file).unwrap();
+            bytes.extend_from_slice(ending);
+            std::fs::write(&file, bytes).unwrap();
+            std::fs::write(dir.join("9999-01-01.jsonl"), b"").unwrap();
+            let mut reopened = Log::open(dir.clone());
+            std::fs::rename(&dir, dir.with_extension("away")).unwrap();
+            std::fs::write(&dir, b"in the way").unwrap();
+            let missed = reopened.append(entry("codex", "read"));
+            assert_eq!((missed.seq, missed.prev.as_str()), (3, line_hash(&line).as_str()), "{ending:?}");
+            std::fs::remove_file(&dir).unwrap();
+            std::fs::rename(dir.with_extension("away"), &dir).unwrap();
+            reopened.append(entry("codex", "read"));
+            let bytes = std::fs::read(&file).unwrap();
+            let text = String::from_utf8_lossy(&bytes);
+            let lines: Vec<&str> = text.lines().filter(|line| line.starts_with('{')).collect();
+            assert_eq!((lines.len(), verify_chain(&lines)), (4, Ok(())), "{ending:?}");
+            std::fs::remove_dir_all(dir).unwrap();
+        }
     }
 
     #[test]

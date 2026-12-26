@@ -53,7 +53,7 @@ $ TOKEN=$(cat "$RUN/token")</code></pre>
 <h2>Running commands with curl</h2>
 <pre data-lang="sh" data-title="Terminal"><code># how many commands are there
 $ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/commands" | jq '.commands | length'
-247
+252
 
 # open a background tab in the Work Space
 $ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"url": "https://app.example.com/billing", "space": "Work"}' "$BASE/api/v1/commands/tab.open"

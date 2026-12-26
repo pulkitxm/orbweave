@@ -2,16 +2,13 @@ mod support;
 
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use orbweave::catalogue::{Catalogue, Slice};
 use orbweave_net::endpoint::RunDir;
 use orbweave_net::http::{Exchange, Request, Response, Router, Server, ServerConfig};
 use serde_json::{Value, json};
-use support::{BINARY, READY_WAIT, Run, TempDir};
-
-static LAUNCHES: Mutex<()> = Mutex::new(());
+use support::{BINARY, Run, Seat, TempDir};
 
 const QUIET_ENV: [(&str, &str); 3] = [
     ("ORBWEAVE_SCHEDULER", "off"),
@@ -28,6 +25,10 @@ impl Site {
         let router = Router::new()
             .get("/", |_req: Request, ex: &mut Exchange<'_>| {
                 ex.respond(Response::new(200).header("Content-Type", "text/html").body(b"<title>home</title><h1>home</h1>".to_vec()))
+            })
+            .get("/slow", |_req: Request, ex: &mut Exchange<'_>| {
+                std::thread::sleep(Duration::from_secs(3));
+                ex.respond(Response::new(200))
             })
             .get("/login", |_req: Request, ex: &mut Exchange<'_>| {
                 ex.respond(
@@ -51,7 +52,7 @@ impl Site {
 struct App {
     child: Option<Child>,
     data: TempDir,
-    _guard: MutexGuard<'static, ()>,
+    _seat: Seat,
 }
 
 fn quiet(data_dir: &Path) -> Command {
@@ -73,20 +74,15 @@ fn first_json(text: &str) -> Value {
 
 impl App {
     fn launch() -> App {
-        let guard = LAUNCHES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let seat = Seat::take();
         let data = TempDir::new("e2e-data");
-        let child = quiet(data.path()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::inherit()).spawn();
-        let child = child.unwrap_or_else(|error| panic!("cannot start {BINARY}: {error}"));
-        let mut app = App { child: Some(child), data, _guard: guard };
-        app.wait_ready();
-        app
+        let child = support::start(&mut quiet(data.path()), data.path());
+        App { child: Some(child), data, _seat: seat }
     }
 
     fn relaunch(mut previous: App) -> App {
         previous.stop();
-        let child = quiet(previous.dir()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::inherit()).spawn();
-        previous.child = Some(child.unwrap_or_else(|error| panic!("cannot start {BINARY}: {error}")));
-        previous.wait_ready();
+        previous.child = Some(support::start(&mut quiet(previous.dir()), previous.dir()));
         previous
     }
 
@@ -116,20 +112,6 @@ impl App {
             }
             assert!(started.elapsed() < Duration::from_secs(10), "{file} never contained {needle}: {saved}");
             std::thread::sleep(Duration::from_millis(200));
-        }
-    }
-
-    fn wait_ready(&mut self) {
-        let started = Instant::now();
-        let run = RunDir::new(self.data.path().join("run"));
-        while run.live_endpoint().ok().flatten().is_none() {
-            if let Some(child) = self.child.as_mut()
-                && let Ok(Some(status)) = child.try_wait()
-            {
-                panic!("the browser exited before it was ready: {status}");
-            }
-            assert!(started.elapsed() < READY_WAIT, "the browser did not start within {READY_WAIT:?}");
-            std::thread::sleep(Duration::from_millis(100));
         }
     }
 
@@ -165,6 +147,18 @@ impl App {
         let (ok, text) = self.human(args);
         assert!(ok, "human orbweave {} failed: {text}", args.join(" "));
         first_json(&text)
+    }
+
+    fn wait_cookie(&self, url: &str, name: &str) {
+        let started = Instant::now();
+        loop {
+            let found = self.human_json(&["cookies", "get", "--url", url]);
+            if found["cookies"].as_array().is_some_and(|cookies| cookies.iter().any(|cookie| cookie["name"] == json!(name))) {
+                return;
+            }
+            assert!(started.elapsed() < Duration::from_secs(20), "{url} never set {name}: {found}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
     }
 
     fn eventually(&self, args: &[&str], test: impl Fn(&Value) -> bool) -> Value {
@@ -443,8 +437,9 @@ fn arc_imports_bring_looks_and_accept_both_files() {
 fn backups_run_verify_restore_and_schedule_with_sessions_sealed() {
     let site = Site::start();
     let app = App::launch();
-    app.agent_json(&["tab", "open", &site.url("/login")]);
-    std::thread::sleep(Duration::from_millis(500));
+    app.human_json(&["tab", "open", &site.url("/login")]);
+    app.eventually(&["history", "search", "login"], |found| found["entries"].as_array().is_some_and(|entries| !entries.is_empty()));
+    app.wait_cookie(&site.url("/"), "session");
     let folder = app.dir().join("bundles");
     let folder_text = folder.to_string_lossy().into_owned();
 
@@ -457,6 +452,8 @@ fn backups_run_verify_restore_and_schedule_with_sessions_sealed() {
     assert_eq!(run["sealed"], json!(true), "{run}");
     assert_eq!(run["key"], json!("password"));
     assert!(run["cookies"].as_u64().unwrap_or(0) >= 1, "the login cookie was not backed up: {run}");
+    let visited = || app.agent_json(&["history", "search", "login"])["entries"].as_array().map_or(0, Vec::len);
+    assert_eq!(visited(), 1, "the page is in the history");
     let name = run["name"].as_str().expect("bundle name").to_owned();
     assert!(bundle_in(&folder, &name), "{name} is not in this device's folder");
     let everywhere = app.agent_json(&["backup", "list", "--target", "nas", "--all-devices"]);
@@ -491,7 +488,10 @@ fn backups_run_verify_restore_and_schedule_with_sessions_sealed() {
     assert!(!preview["spaces"].as_array().expect("spaces").contains(&json!("Later")), "{preview}");
     assert!(names(&app.agent_json(&["spaces", "list"])).contains(&"Later".to_owned()));
 
+    app.human_json(&["history", "clear"]);
+    assert_eq!(visited(), 0);
     let restored = app.human_json(&["backup", "restore", "latest", "--target", "nas", "--password", "correct horse"]);
+    assert_eq!((restored["history"].as_u64(), visited()), (Some(1), 1), "{restored}");
     assert_eq!(restored["scope"], json!("whole"), "{restored}");
     assert!(restored["cookies"].as_u64().unwrap_or(0) >= 1, "{restored}");
     let undo = restored["undo"].as_str().expect("undo bundle").to_owned();
@@ -560,6 +560,8 @@ fn a_scheduled_job_backs_up_while_the_browser_is_closed_and_then_quits() {
     assert!(refused.stderr.starts_with("denied_by_policy"), "{}", refused.stderr);
     let mixed = app.agent(&["backup", "run", "--schedule", &id, "--password", "x"]);
     assert_eq!(mixed.status, Some(2), "{}", mixed.stderr);
+    let named = app.agent(&["--agent", "alpha", "backup", "run", "--schedule", &id]);
+    assert!(named.stderr.starts_with("denied_by_policy"), "{}", named.stderr);
     app.wait_saved("settings.json", "\"agents\":{\"enabled\":false");
     app.wait_saved("settings.json", "\"cron\":\"03***\"");
     app.stop();
@@ -596,4 +598,27 @@ fn a_scheduled_job_backs_up_while_the_browser_is_closed_and_then_quits() {
     assert_eq!(listed["schedules"][0]["lastBackup"], json!(name), "{listed}");
     let soon = again.agent(&["backup", "run", "--schedule", &id]);
     assert!(soon.stderr.starts_with("resource_limit"), "{}", soon.stderr);
+}
+
+#[test]
+fn an_mcp_call_cut_off_by_the_end_of_the_input_says_so() {
+    let site = Site::start();
+    let app = App::launch();
+    let requests = app.dir().join("requests.jsonl");
+    let initialize = json!({
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": { "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": { "name": "pipe", "version": "1" } },
+    });
+    let wait = json!({
+        "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+        "params": { "name": "read", "arguments": { "url": site.url("/slow") } },
+    });
+    std::fs::write(&requests, format!("{initialize}\n{wait}\n")).expect("requests written");
+    let input = std::fs::File::open(&requests).expect("requests opened");
+    let output = quiet(app.dir()).args(["mcp", "--no-launch"]).stdin(input).output().expect("the bridge runs");
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    let answers: Vec<Value> = text.lines().filter_map(|line| serde_json::from_str(line).ok()).collect();
+    let answer = answers.iter().find(|answer| answer["id"] == json!(2)).unwrap_or_else(|| panic!("no answer: {text}"));
+    let message = answer["error"]["message"].as_str().unwrap_or_default();
+    assert!(message.contains("the input ended"), "{answer}");
 }

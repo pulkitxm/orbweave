@@ -204,8 +204,24 @@ fn checked_color(args: &Value) -> Result<Option<String>, CommandError> {
     }
 }
 
+fn folder_space(ctx: &Ctx<'_>, args: &Value, tabs: &[String]) -> Result<String, CommandError> {
+    let space = match (text(args, "space"), tabs.first()) {
+        (None, Some(first)) => super::util::space_of(ctx.browser, first).ok_or_else(|| super::util::no_tab(first))?,
+        (space, _) => ctx.browser.resolve_space(space)?,
+    };
+    for tab in tabs {
+        super::util::guard_node(ctx.browser, ctx.caller, tab, Permission::Manage)?;
+        if ctx.browser.state.space(&space).is_none_or(|space| space.tab(tab).is_none()) {
+            return Err(CommandError::new(ErrorCode::NotActionable, format!("{tab} is in another Space than the folder"))
+                .with_hint(format!("tab move {tab} --space {space}")));
+        }
+    }
+    Ok(space)
+}
+
 fn create(ctx: &mut Ctx<'_>, args: &Value, responder: Responder, owner: Option<String>, default_section: Section) {
-    let space = match ctx.browser.resolve_space(text(args, "space")) {
+    let tabs = super::util::strings(args, "tabs");
+    let space = match folder_space(ctx, args, &tabs) {
         Ok(space) => space,
         Err(error) => return responder.fail(error),
     };
@@ -225,10 +241,8 @@ fn create(ctx: &mut Ctx<'_>, args: &Value, responder: Responder, owner: Option<S
     if let Some(folder) = ctx.browser.state.space_mut(&space).and_then(|s| s.folder_mut(&id)) {
         folder.color = color;
     }
-    for tab in super::util::strings(args, "tabs") {
-        if ctx.browser.state.space(&space).and_then(|s| s.tab(&tab)).is_some() {
-            ctx.browser.state.move_node(&tab, &space, section, Some(&id), None);
-        }
+    for tab in tabs {
+        ctx.browser.state.move_node(&tab, &space, section, Some(&id), None);
     }
     answer_folder(ctx, responder, &id);
 }
@@ -238,7 +252,7 @@ fn folder_create() -> Command {
         positionals: &["name"],
         params: vec![
             Field::required("name", "Folder name", Shape::text(1, 80)),
-            Field::optional("space", "Space for the folder; defaults to the active Space", Shape::string()),
+            Field::optional("space", "Space for the folder; defaults to the Space of the tabs, else the active Space", Shape::string()),
             Field::optional("section", "Sidebar section", Shape::one_of(SECTIONS)).with_default(json!("pinned")),
             Field::optional("color", "Folder color", Shape::one_of(COLORS)),
             Field::optional("tabs", "Tabs to move into the new folder", Shape::array(Shape::string())),

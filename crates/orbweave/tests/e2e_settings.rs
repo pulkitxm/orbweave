@@ -68,6 +68,22 @@ fn one_setting_opens_in_the_settings_page() {
 }
 
 #[test]
+fn a_tab_moves_between_sites_and_built_in_pages_at_once() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let tab = session.open(&pages.url("/page/first"));
+    let started = std::time::Instant::now();
+    for (url, title) in [("orbweave://settings", "Settings"), ("orbweave://library", "Library")] {
+        let page = session.ok("navigate", json!({ "tab": tab, "url": url }));
+        assert_eq!(page["title"], json!(title), "{page}");
+        assert!(page["snapshot"].is_null(), "{page}");
+    }
+    let back = session.ok("navigate", json!({ "tab": tab, "url": pages.url("/page/second") }));
+    assert!(back["snapshot"].is_string(), "{back}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(9), "three moves took {:?}", started.elapsed());
+}
+
+#[test]
 fn launch_and_quit_settings_are_followed() {
     let pages = Pages::start();
     let mut session = Session::launch();
@@ -90,6 +106,34 @@ fn launch_and_quit_settings_are_followed() {
     assert!(ids.contains(&json!(pinned)) && !ids.contains(&json!(today)), "{ids:?}");
     let kept = session.ok("history.search", json!({ "query": "today" }));
     assert!(!kept.to_string().contains("/page/today"), "{kept}");
+}
+
+#[test]
+fn what_is_cleared_at_the_end_leaves_no_copy_on_disk() {
+    let pages = Pages::start();
+    let mut session = Session::launch();
+    let stays = session.open(&pages.url("/page/stays"));
+    let closed = session.open(&pages.url("/page/private"));
+    session.ok("tab.close", json!({ "tab": closed }));
+    session.ok("navigate", json!({ "tab": stays, "url": pages.url("/report.txt"), "snapshot": false }));
+    let files =
+        ["state.json", "state.previous.json", "history.jsonl", "history.previous.jsonl", "downloads.json", "downloads.previous.json"];
+    let holds = |session: &Session, name: &str, words: &str| {
+        std::fs::read_to_string(session.data_file(name)).is_ok_and(|text| text.contains(words))
+    };
+    let on_disk = |session: &Session, words: &str| files.into_iter().filter(|name| holds(session, name, words)).count();
+    eventually("the closed tab to be saved", || (on_disk(&session, "/page/private") > 0).then_some(()));
+    eventually("the download to be saved", || (on_disk(&session, "\"done\"") > 0).then_some(()));
+    set(&session, "privacy.clear_history_on_exit", json!(true));
+    session.relaunch();
+    for name in ["state.json", "state.previous.json"] {
+        let text = std::fs::read_to_string(session.data_file(name)).expect(name);
+        let state: Value = serde_json::from_str(&text).expect(name);
+        assert_eq!(state["closed"].as_array().map_or(0, Vec::len), 0, "{name}: {}", state["closed"]);
+    }
+    let left: Vec<&str> =
+        files.into_iter().skip(2).filter(|name| ["/page/private", "report.txt"].iter().any(|words| holds(&session, name, words))).collect();
+    assert_eq!(left, [] as [&str; 0]);
 }
 
 struct Dialogs {
@@ -212,4 +256,22 @@ fn only_people_choose_and_only_known_places_are_shown() {
     assert_eq!(session.fails("settings.choose", reveal.clone())["code"], json!("not_found"));
     set(&session, "general.downloads_dir", json!("~/not-there"));
     assert_eq!(session.fails("settings.choose", reveal)["code"], json!("not_found"));
+}
+
+#[test]
+fn a_changed_setting_is_put_back_from_the_page() {
+    let session = Session::launch();
+    set(&session, "tabs.sleep_after_minutes", json!(30));
+    let tab = session.open("orbweave://settings#tabs");
+    let look = |code: &str| {
+        let reply = session.call("evaluate", json!({ "tab": tab, "js": code, "world": "page" }));
+        reply.map(|value| value["value"].clone()).unwrap_or_default()
+    };
+    let button = "document.querySelector('[aria-label=\"Reset Sleep after\"]')";
+    eventually("the way back", || (look(&format!("{button}?.checkVisibility()")) == json!(true)).then_some(()));
+    assert_eq!(look("document.querySelector('[aria-label=\"Reset Most awake tabs\"]').checkVisibility()"), json!(false));
+    look(&format!("{button}.focus(); {button}.click(); return 1;"));
+    let after = format!("[{button}.checkVisibility(), document.activeElement.value, document.activeElement.ariaLabel]");
+    eventually("the default to be back", || (look(&after) == json!([false, "15", "Sleep after"])).then_some(()));
+    assert_eq!(session.ok("settings.get", json!({ "key": "tabs.sleep_after_minutes" }))["value"], json!(15));
 }

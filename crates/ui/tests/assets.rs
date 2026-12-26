@@ -96,7 +96,9 @@ fn pages_only_reference_served_assets() {
         orbweave_ui::START_PAGE,
         orbweave_ui::TASKS_PAGE,
         orbweave_ui::IMPORT_PAGE,
+        "stopped.html",
         "warning.html",
+        "certificate.html",
     ] {
         let (_, body) = orbweave_ui::asset(page).expect("page served");
         let html = std::str::from_utf8(body).expect("utf-8");
@@ -118,6 +120,15 @@ fn chrome_page_loads_logic_before_the_app() {
     {
         let at = html.find(&format!("src=\"{module}\"")).unwrap_or_else(|| panic!("{module} not loaded"));
         assert!(at < app, "{module} must load before ui.js");
+    }
+}
+
+#[test]
+fn the_chrome_listens_to_every_message_the_browser_posts() {
+    let (_, body) = orbweave_ui::asset("ui.js").expect("served");
+    let script = std::str::from_utf8(body).expect("utf-8");
+    for kind in ["state", "commands", "toast", "palette", "find", "downloads", "focus", "agents"] {
+        assert!(script.contains(&format!("bridge.on('{kind}'")), "nothing happens on {kind}");
     }
 }
 

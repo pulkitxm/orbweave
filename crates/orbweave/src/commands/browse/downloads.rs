@@ -1,8 +1,10 @@
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use orbweave_platform::slices::browse::{Destination, SaveRequest};
 use orbweave_platform::{App, Event, Pick, Reply, WebViewId, WindowId};
 use orbweave_registry::{Field, Permission, Shape};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::util::{spec, text};
@@ -11,10 +13,13 @@ use crate::command::{Caller, Command, Ctx, Surface};
 use crate::error::{CommandError, ErrorCode};
 
 pub const KEEP: usize = 200;
+pub const DOWNLOADS_FILE: &str = "downloads.json";
+const INTERRUPTED: &str = "orbweave closed before this download finished";
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Download {
     pub id: String,
+    #[serde(skip)]
     pub platform: u32,
     pub url: String,
     pub name: String,
@@ -22,10 +27,12 @@ pub struct Download {
     pub chosen: Option<PathBuf>,
     pub received: u64,
     pub total: Option<u64>,
-    pub state: &'static str,
+    pub state: Cow<'static, str>,
     pub error: Option<String>,
     pub tab: Option<String>,
     pub space: Option<String>,
+    #[serde(skip)]
+    pub private: bool,
     pub started_ms: i64,
     pub finished_ms: Option<i64>,
 }
@@ -36,6 +43,23 @@ pub struct Downloads {
 }
 
 impl Downloads {
+    pub fn saved(&self) -> Vec<Download> {
+        self.list.iter().filter(|download| !download.private).cloned().collect()
+    }
+
+    pub fn restore(&mut self, saved: Vec<Download>) {
+        for (index, mut download) in saved.into_iter().enumerate() {
+            download.id = format!("r{}", index + 1);
+            download.tab = None;
+            if download.state == "in_progress" {
+                download.state = "failed".into();
+                download.error = Some(INTERRUPTED.into());
+                download.finished_ms = Some(download.started_ms);
+            }
+            self.list.push(download);
+        }
+    }
+
     pub fn by_platform(&mut self, platform: u32) -> Option<&mut Download> {
         self.list.iter_mut().rev().find(|download| download.platform == platform)
     }
@@ -66,6 +90,12 @@ pub fn download_json(download: &Download) -> Value {
         "started_ms": download.started_ms,
         "finished_ms": download.finished_ms,
     })
+}
+
+fn owned_json(download: &Download, owner: Option<String>) -> Value {
+    let mut value = download_json(download);
+    value["owner"] = json!(owner);
+    value
 }
 
 pub fn active_in(browser: &Browser, tab: &str) -> bool {
@@ -171,6 +201,7 @@ pub fn observe(browser: &mut Browser, event: &Event) {
         Event::DownloadStarted { webview, id, url, suggested_name } => {
             let tab = tab_of(browser, *webview);
             let space = tab.as_deref().and_then(|tab| super::util::space_of(browser, tab));
+            let private = space.as_deref().and_then(|space| browser.state.space(space)).is_none_or(|space| space.ephemeral);
             let download = Download {
                 id: format!("d{id}"),
                 platform: *id,
@@ -180,14 +211,16 @@ pub fn observe(browser: &mut Browser, event: &Event) {
                 chosen: None,
                 received: 0,
                 total: None,
-                state: "in_progress",
+                state: "in_progress".into(),
                 error: None,
                 tab,
                 space,
+                private,
                 started_ms: now,
                 finished_ms: None,
             };
-            browser.events.emit("download_started", download_json(&download));
+            let owner = download.tab.as_deref().and_then(|tab| browser.state.find_tab(tab)).and_then(|(_, entry)| entry.owner.clone());
+            browser.events.emit("download_started", owned_json(&download, owner));
             browser.browse.downloads.list.push(download);
             let overflow = browser.browse.downloads.list.len().saturating_sub(KEEP);
             browser.browse.downloads.list.drain(..overflow);
@@ -202,7 +235,7 @@ pub fn observe(browser: &mut Browser, event: &Event) {
             if let Some(download) = browser.browse.downloads.by_platform(*id) {
                 download.finished_ms = Some(now);
                 download.error = error.clone();
-                download.state = if error.is_some() { "failed" } else { "done" };
+                download.state = if error.is_some() { "failed" } else { "done" }.into();
                 if let Some(path) = path {
                     download.name =
                         path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| download.name.clone());
@@ -211,13 +244,25 @@ pub fn observe(browser: &mut Browser, event: &Event) {
                 if download.total.is_none() && download.state == "done" {
                     download.total = Some(download.received);
                 }
-                let value = download_json(download);
+                let owner = browser.env.downloads.by_platform(*id).and_then(|item| item.owner.clone());
+                let value = owned_json(download, owner);
                 browser.events.emit("download_done", value);
             }
         }
         _ => return,
     }
     browser.windows.mark_dirty();
+    if !matches!(event, Event::DownloadProgress { .. }) {
+        browser.persist.mark_dirty();
+    }
+}
+
+pub fn load(browser: &mut Browser) {
+    let loaded = browser.persist.store().load::<Vec<Download>>(DOWNLOADS_FILE, |_| true);
+    if let Some(trouble) = loaded.trouble("downloads list") {
+        browser.persist.report(trouble);
+    }
+    browser.browse.downloads.restore(loaded.into_inner());
 }
 
 pub fn commands() -> Vec<Command> {
@@ -255,7 +300,7 @@ fn show() -> Command {
     };
     Command::new(spec, |ctx, _args, responder| {
         let window = super::util::main_window(ctx.browser, ctx.caller);
-        super::window::post(ctx.browser, ctx.app, window, &json!({ "type": "downloads" }));
+        super::window::post(ctx.browser, ctx.app, window, &json!({ "type": "downloads", "quiet": ctx.caller.is_agent() }));
         responder.ok(json!({ "downloads": visible_to(ctx.browser, ctx.caller) }));
     })
     .with_text(|value| {
@@ -283,6 +328,7 @@ fn clear() -> Command {
     };
     Command::new(spec, |ctx, _args, responder| {
         let cleared = ctx.browser.browse.downloads.clear_finished();
+        ctx.browser.persist.clear_copies();
         ctx.browser.windows.mark_dirty();
         responder.ok(json!({ "cleared": cleared }));
     })
@@ -317,7 +363,7 @@ pub fn retry_webview(browser: &Browser, download: &Download) -> Option<WebViewId
 }
 
 fn finished_path(download: &Download) -> Result<PathBuf, CommandError> {
-    match (&download.path, download.state) {
+    match (&download.path, download.state.as_ref()) {
         (Some(path), "done") if path.exists() => Ok(path.clone()),
         (Some(path), "done") => Err(CommandError::not_found(format!("{} was moved or deleted", path.display()))),
         _ => Err(CommandError::new(ErrorCode::NotActionable, format!("{} has not finished", download.id)).with_hint("downloads_wait")),
@@ -439,10 +485,11 @@ mod tests {
             chosen: None,
             received: 0,
             total: None,
-            state,
+            state: state.into(),
             error: None,
             tab: None,
             space: None,
+            private: false,
             started_ms: 0,
             finished_ms: None,
         }
@@ -454,6 +501,19 @@ mod tests {
         assert_eq!(downloads.clear_finished(), vec!["d1".to_owned(), "d3".to_owned()]);
         assert_eq!(downloads.list.len(), 1);
         assert!(downloads.by_platform(2).is_some());
+    }
+
+    #[test]
+    fn the_list_comes_back_with_running_downloads_marked_as_stopped() {
+        let private = Download { private: true, ..sample(3, "done") };
+        let before = Downloads { list: vec![sample(1, "done"), sample(2, "in_progress"), private] };
+        let mut after = Downloads::default();
+        after.restore(serde_json::from_str(&serde_json::to_string(&before.saved()).unwrap()).unwrap());
+        let states: Vec<_> = after.list.iter().map(|download| (download.id.as_str(), download.state.as_ref())).collect();
+        assert_eq!(states, [("r1", "done"), ("r2", "failed")]);
+        assert_eq!(after.list[1].error.as_deref(), Some(INTERRUPTED));
+        after.list.push(sample(1, "in_progress"));
+        assert_eq!(after.by_platform(1).map(|download| download.id.clone()), Some("d1".into()));
     }
 
     const ASKED: Saving = Saving { setting: true, hidden: false, agent: false, background: false, visible: true };

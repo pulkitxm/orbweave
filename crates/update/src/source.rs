@@ -83,7 +83,7 @@ fn managed(source: &str, probe: &dyn Probe) -> Install {
     }
 }
 
-fn app_bundle(exe: &Path) -> Option<PathBuf> {
+pub fn app_bundle(exe: &Path) -> Option<PathBuf> {
     let macos = exe.parent()?;
     let contents = macos.parent()?;
     let bundle = contents.parent()?;
@@ -264,7 +264,7 @@ impl Probe for SystemProbe {
     }
 
     fn exe(&self) -> PathBuf {
-        let exe = std::env::current_exe().unwrap_or_default();
+        let exe = orbweave_sys::paths::current_exe().unwrap_or_default();
         std::fs::canonicalize(&exe).unwrap_or(exe)
     }
 

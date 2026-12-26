@@ -60,6 +60,7 @@ tr[data-state="asleep"] .item-title {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
+  min-width: var(--target-sm);
   min-height: var(--control-h-sm);
   border-radius: var(--radius-xs);
   font-weight: inherit;
@@ -87,10 +88,4 @@ tr[data-state="asleep"] .item-title {
 .summary {
   margin: 0 0 var(--space-2);
   color: var(--text-secondary);
-}
-
-@media (pointer: coarse) {
-  .sort {
-    min-height: 44px;
-  }
 }

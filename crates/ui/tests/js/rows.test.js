@@ -19,9 +19,9 @@
   }
 
   function writes(act) {
-    const start = dom.writes;
+    const start = globalThis.FakeDom.writes;
     act();
-    return dom.writes - start;
+    return globalThis.FakeDom.writes - start;
   }
 
   function rendered(row) {
@@ -66,5 +66,12 @@
     updateRow(node, tabRow({ favicon: 'https://example.com/new.png' }));
     eq(buttons(node), ['Close tab']);
     eq(node.childNodes[0].attributes.src, 'https://example.com/new.png');
+  });
+
+  test('a row that only moved writes its new place and nothing else', () => {
+    const row = tabRow({ look: 1, index: 0, size: 300 });
+    const node = rendered(row);
+    eq(writes(() => updateRow(node, Object.assign({}, row, { title: 'Unseen', index: 1, size: 301 }), row)), 2);
+    eq([node.attributes['aria-posinset'], node.attributes['aria-label']], ['2', 'Inbox']);
   });
 })();

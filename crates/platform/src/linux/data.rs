@@ -137,6 +137,28 @@ impl super::App {
         });
     }
 
+    pub fn lasting_sites(&mut self, store: Store, reply: Reply<Vec<String>>) {
+        self.cookies(
+            store,
+            Box::new(move |app, cookies| {
+                let pending = Pending::new(reply, DATA_TIMEOUT);
+                let cookies = match cookies {
+                    Ok(cookies) => cookies.into_iter().filter(|cookie| cookie.expires.is_some()),
+                    Err(error) => return pending.settle(Err(error)),
+                };
+                let mut sites: Vec<String> = cookies.map(|cookie| cookie.domain.trim_start_matches('.').to_owned()).collect();
+                fetch(app.website_data(store), LOCAL_STORAGE | INDEXED_DB | SERVICE_WORKERS, move |records| {
+                    pending.settle(records.map(|records| {
+                        sites.extend(names(&records));
+                        sites.sort();
+                        sites.dedup();
+                        sites
+                    }));
+                });
+            }),
+        );
+    }
+
     pub fn clear_site_data(&mut self, store: Store, sites: Vec<String>, kinds: Vec<SiteData>, reply: Reply<Vec<String>>) {
         if kinds.is_empty() {
             return fail_later(reply, "no kinds of site data were chosen");

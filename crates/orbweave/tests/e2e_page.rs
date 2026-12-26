@@ -2,6 +2,9 @@ mod page;
 mod support;
 
 use orbweave::catalogue::{Catalogue, Slice};
+use orbweave::client::Connection;
+use orbweave::server::RUN;
+use orbweave_net::endpoint::RunDir;
 use page::{App, EMAIL, PASSWORD, Pages, TOTP_SECRET, first_ref, initialize};
 use serde_json::{Value, json};
 
@@ -202,8 +205,8 @@ fn auth_login_signs_in_with_the_vault_and_totp_without_leaking_secrets() {
     let again = app.open(&pages.url("/login"));
     let reference = app.json(&["fill", "label:Password", "vault:acme/password", "--tab", &again]);
     assert!(!reference.to_string().contains(PASSWORD), "{reference}");
-    let read_back = app.eval(&again, "document.querySelector('input[type=password]').value");
-    assert_eq!(read_back, json!("[vault:acme/password]"));
+    let read_back = person(&app, "evaluate", json!({ "tab": again, "js": "document.querySelector('input[type=password]').value" }));
+    assert_eq!(read_back["value"], json!("[vault:acme/password]"));
     let refused = app.json(&["form", "fill", "--tab", &again, "--values", &json!({ "Password": "typed-secret" }).to_string()]);
     assert!(refused.to_string().contains("use_vault"), "{refused}");
 }
@@ -278,7 +281,8 @@ fn sensitive_work_hidden_behind_other_tools_still_needs_approval() {
     let values = json!({ "Password": "vault:acme/password" }).to_string();
     let filled = app.cli(&["form", "fill", "--tab", &form, "--values", &values]);
     assert!(filled.stderr.starts_with("approval_required: "), "{}", filled.stderr);
-    assert_eq!(app.eval(&form, "document.querySelector('input[type=password]').value"), json!(""));
+    let typed = person(&app, "evaluate", json!({ "tab": form, "js": "document.querySelector('input[type=password]').value" }));
+    assert_eq!(typed["value"], json!(""));
     let page_world = app.cli(&["evaluate", "document.title", "--world", "page", "--tab", &form]);
     assert!(page_world.stderr.starts_with("approval_required: "), "{}", page_world.stderr);
     let upload = app.open(&pages.url("/upload"));
@@ -413,11 +417,8 @@ fn run_batches_steps_and_console_and_eval_report_page_state() {
 
     let console = app.open(&pages.url("/console"));
     app.wait_text(&console, "Console");
-    std::thread::sleep(std::time::Duration::from_millis(300));
-    let errors = app.json(&["console", "read", "--levels", "error", "--tab", &console]);
-    assert!(errors.to_string().contains("boom happened"), "{errors}");
-    let uncaught = app.json(&["errors", "read", "--tab", &console]);
-    assert!(uncaught.to_string().contains("kaboom"), "{uncaught}");
+    app.reads(&["console", "read", "--levels", "error", "--tab", &console], "boom happened");
+    app.reads(&["errors", "read", "--tab", &console], "kaboom");
     assert_eq!(app.eval(&console, "1 + 2"), json!(3));
     let denied = app.cli(&["evaluate", "document.title", "--world", "page", "--tab", &console]);
     assert!(denied.stderr.starts_with("denied_by_policy: "), "{}", denied.stderr);
@@ -438,4 +439,57 @@ fn mcp_screenshots_come_back_as_image_content() {
     assert_eq!(image["mimeType"], json!("image/jpeg"));
     assert!(image["data"].as_str().unwrap_or_default().len() > 1000);
     assert!(replies[3].to_string().contains("Load more"), "{}", replies[3]);
+}
+
+fn person(app: &App, id: &str, args: Value) -> Value {
+    let endpoint = RunDir::new(app.data_dir().join("run")).live_endpoint().ok().flatten().expect("the browser is running");
+    let mut connection = Connection::open(&endpoint, &json!({ "client": "cli", "human": true })).expect("connect to the browser");
+    connection.request(RUN, json!({ "id": id, "args": args })).unwrap_or_else(|error| panic!("{id} failed to send: {error}"))["ok"].clone()
+}
+
+#[test]
+fn a_password_does_not_follow_a_tab_to_another_site() {
+    let pages = Pages::start();
+    let app = App::launch();
+    let tab = app.open(&pages.url("/login"));
+    let elsewhere = json!({ "top": "https://bank.test", "origin": "https://bank.test" });
+    let request = json!({ "op": "fill", "args": { "target": "css:input[type=password]", "value": "pw-9911", "expect": elsewhere } });
+    let script = format!("try {{ await __orbweave.run({request}); return 'filled' }} catch (error) {{ return error.code }}");
+    assert_eq!(app.eval(&tab, &script), json!("detached"));
+    assert_eq!(app.eval(&tab, "document.querySelector('input[type=password]').value"), json!(""));
+}
+
+const SPELLED: &str = "[...document.querySelector('input[type=password]').value].join(' ')";
+
+fn vault_app(pages: &Pages) -> App {
+    App::launch_with(vault_settings(pages), Some(json!({ "acme:password": PASSWORD })))
+}
+
+#[test]
+fn an_agent_cannot_spell_out_a_filled_password() {
+    let pages = Pages::start();
+    let app = vault_app(&pages);
+    let tab = app.open(&pages.url("/login"));
+    let other = app.open(&pages.url("/login"));
+    app.json(&["fill", "label:Password", "vault:acme/password", "--tab", &tab]);
+    for (words, place) in [(["evaluate", SPELLED].as_slice(), &tab), (&["evaluate", "1"], &other), (&["wait", "for", "--js", "true"], &tab)]
+    {
+        let run = app.cli(&[words, &["--tab", place]].concat());
+        assert!(run.stderr.starts_with("denied_by_policy: "), "{words:?}: {} {}", run.stdout, run.stderr);
+    }
+    app.json(&["navigate", &pages.url("/login"), "--tab", &tab]);
+    assert_eq!(app.eval(&tab, SPELLED), json!(""));
+    let prepared = app.cli(&["fill", "label:Password", "vault:acme/password", "--tab", &tab]);
+    assert!(prepared.stderr.starts_with("not_actionable: "), "{} {}", prepared.stdout, prepared.stderr);
+}
+
+#[test]
+fn a_password_shown_by_the_page_stays_masked_in_pictures() {
+    let pages = Pages::start();
+    let app = vault_app(&pages);
+    let tab = app.open(&pages.url("/login"));
+    app.json(&["fill", "label:Password", "vault:acme/password", "--tab", &tab]);
+    let js = "const el = document.querySelector('input[type=password]'); el.type = 'text'; return getComputedStyle(el).webkitTextSecurity";
+    let shown = person(&app, "evaluate", json!({ "tab": tab, "js": js }));
+    assert_eq!(shown["value"], json!("disc"), "{shown}");
 }

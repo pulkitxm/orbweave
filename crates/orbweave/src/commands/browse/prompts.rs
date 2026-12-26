@@ -111,7 +111,7 @@ pub fn permission(browser: &mut Browser, app: &mut App, webview: WebViewId, orig
         return reply(decision);
     }
     if browser.settings.appearance.sidebar_hidden
-        && let Place::Sidebar(window, _) = place_of(browser, &tab)
+        && let Place::Sidebar(window) = place_of(browser, &tab)
     {
         reveal_card(browser, app, window);
     }
@@ -131,8 +131,8 @@ pub fn permission(browser: &mut Browser, app: &mut App, webview: WebViewId, orig
 }
 
 enum Place {
-    Sidebar(WindowId, WebViewId),
-    OverPage(WebViewId),
+    Sidebar(WindowId),
+    OverPage,
     Later,
 }
 
@@ -140,22 +140,14 @@ fn place_of(browser: &Browser, tab: &str) -> Place {
     match browser.windows.showing(tab) {
         None => Place::Later,
         Some(window) if window.kind == WindowKind::Main && window.active_tab.as_deref() == Some(tab) && window.peek.is_none() => {
-            Place::Sidebar(window.id, window.chrome)
+            Place::Sidebar(window.id)
         }
-        Some(window) => Place::OverPage(window.chrome),
+        Some(_) => Place::OverPage,
     }
 }
 
 fn reveal_card(browser: &Browser, app: &mut App, window: WindowId) {
-    post(browser, app, Some(window), &json!({ "type": "focus", "target": "sidebar" }));
-}
-
-fn return_keyboard(browser: &Browser, app: &mut App, tab: &str) {
-    if !matches!(place_of(browser, tab), Place::Later)
-        && let Some(page) = browser.tabs.webview(tab)
-    {
-        app.focus_webview(page);
-    }
+    post(browser, app, Some(window), &json!({ "type": "focus", "target": "prompt" }));
 }
 
 pub fn dialog(
@@ -171,13 +163,9 @@ pub fn dialog(
         return reply(None);
     };
     match place_of(browser, &tab) {
-        Place::OverPage(_) if app.show_dialog_in_page(webview) => return,
-        Place::OverPage(chrome) => app.focus_webview(chrome),
-        Place::Sidebar(window, chrome) => {
-            app.focus_webview(chrome);
-            reveal_card(browser, app, window);
-        }
-        Place::Later => {}
+        Place::OverPage if app.show_dialog_in_page(webview) => return,
+        Place::Sidebar(window) => reveal_card(browser, app, window),
+        Place::OverPage | Place::Later => {}
     }
     let origin = origin_of(&browser.tab_url(&tab));
     let id = browser.browse.prompts.next_id();
@@ -333,9 +321,6 @@ fn run_respond(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
             record.remember_permission(&prompt.origin, &prompt.message, allow);
             ctx.browser.changed();
         }
-    }
-    if matches!(prompt.answer, Answer::Dialog(_)) {
-        return_keyboard(ctx.browser, ctx.app, &prompt.tab);
     }
     settle(prompt, allow, text(&args, "text").map(str::to_owned));
     ctx.browser.events.emit("prompt_answered", json!({ "prompt": id, "allow": allow }));

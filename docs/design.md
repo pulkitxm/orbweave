@@ -205,10 +205,31 @@ Every clickable control has a hover fill, a stronger pressed fill and a focus ri
 | Danger | `--danger` text on `--control` | Destructive. Never the default, never autofocused. |
 | Icon | 16px glyph in a 28px target, no border | Needs an accessible name and a tooltip |
 
-- Heights: `--control-h-sm` 24px, `--control-h` 32px, `--control-h-lg` 40px. Under `pointer: coarse`, targets grow to 44px. No target is smaller than 24 by 24 px. Padding inline 12px (16px at lg). Weight 600 at `--type-base` in chrome, 0.875rem on the site.
+- Heights: `--control-h-sm` 24px, `--control-h` 32px, `--control-h-lg` 40px. No target is smaller than 24 by 24 px, or 44 by 44 px under `pointer: coarse` (see Touch). Padding inline 12px (16px at lg). Weight 600 at `--type-base` in chrome, 0.875rem on the site.
 - Pressed: push buttons `transform: scale(0.97)`. Rows and large surfaces use a pressed fill instead.
 - Disabled: `aria-disabled="true"`, `opacity: 0.4`, no hover or pressed state, stays in place. Back and forward at the ends of history stay visible and dimmed.
 - Adjacent icon buttons have contiguous hit areas (`gap: 0`, padding inside each) so hover never flickers in a gap.
+
+### Touch
+
+- The size tokens in `tokens.css` are the only source of sizes that depend on the pointer. One `@media (pointer: coarse)` block on `:root` changes them; components use the tokens and hold no 44px of their own. `ui.js` reads the same tokens to place the page area, so a bar and the room kept for it always agree.
+
+| Token | Mouse | Coarse | Used for |
+|---|---|---|---|
+| `--control-h-sm`, `--control-h`, `--control-h-lg` | 24, 32, 40px | 44px | Buttons, fields, rows, the sidebar top and foot |
+| `--line-h` | 28px | 44px | Section heads, menu items |
+| `--target`, `--target-sm` | 28, 24px | 44px | Icon buttons, Space buttons |
+| `--find-h` | 36px | 48px | Find bar |
+| `--lane-row` | 44px | 56px | One row of the lane above the page |
+| `--bar-h`, `--pip-bar-h` | 40, 32px | 48, 44px | Quick window bar, peek headers |
+| `--sidebar-min` | 200px | 264px | Narrowest sidebar. A smaller saved width is kept and comes back with the mouse. |
+| `--grip` | 8px | 12px | Sidebar edge |
+
+- Heights that hold text also grow with the text size.
+- Nothing depends on hover. The row actions stay visible, and a long press opens the context menu where the engine sends one.
+- A finger scrolls the tab list. It drags a tab only after it has held still on it for 300 ms.
+- The main pointer can change while the browser runs. The script measures the tokens again and lays out the window without a restart.
+- The layout checks run with a mouse and with touch, whatever the machine reports.
 
 ### Links
 
@@ -260,7 +281,7 @@ Every clickable control has a hover fill, a stronger pressed fill and a focus ri
 ### Command bar and search palette
 
 - Opens instantly from its registry shortcut in chrome, and from `/` or `Cmd/Ctrl+K` on the site, centered, `top: 16vh`, `width: min(640px, 100vw - 32px)`, `--radius-xl`, float material, `--shadow-lg`.
-- Field 48px at `--type-md`. The placeholder names the scope: Search tabs, history or commands; Search docs.
+- Field 48px at `--type-md`. The placeholder names the scope: Search or enter address; Search docs.
 - `role="combobox"` with a `listbox`, `aria-activedescendant`, Up, Down, Enter and Escape. Recent items show before typing. Results refine on every keystroke with no animation, grouped under short section labels, most relevant first.
 - Result rows 36px, `--radius-md` (concentric with the 8px inset), selected row uses `--control-hover`. Shortcuts trail. A clear button appears only when there is text. At most two trailing icons sit in the field.
 - No results: `No results for "query"` plus one action, Clear search. The docs index is a static JSON file prefetched on idle; the field is real and focusable before it arrives.
@@ -270,6 +291,8 @@ Every clickable control has a hover fill, a stronger pressed fill and a focus ri
 
 - `--surface`, default width 240px, resizable 200 to 400px by dragging its edge (1:1 tracking). Under 720px window width it collapses into an overlay with `--backdrop`, opened by the sidebar toggle.
 - Two levels at most: Space, then folders of tabs. Section labels `--type-sm`, weight 600, `--text-secondary`. No dividers between rows. The Space tint applies to the sidebar background only.
+- **Hidden sidebar.** A mouse that rests 150 ms on the window edge shows the sidebar over the page, and it hides when the mouse leaves. The page keeps the keyboard.
+- **A new Space is named where its name stands.** The heading turns into a text field, and Enter goes on to the command bar. The context menu of a Space icon renames and deletes it.
 - **Spaces switcher.** A row of Space icons at the sidebar foot, 28px targets, the current Space on a selected fill with `aria-current="true"`. Each icon has the Space name as its accessible name and tooltip. Spaces are also reachable from the command bar and by shortcut. Space shortcuts never take `Cmd/Ctrl+1` to `9`, which keep their tab meaning. Swiping between Spaces tracks the pointer 1:1. When the Spaces do not fit beside the foot buttons they move to rows of their own above them. A Space without an icon shows the first letters of its first two words. Icons and letters are always whole characters.
 - The address and the foot stay in place. Everything between them scrolls.
 
@@ -277,7 +300,7 @@ Every clickable control has a hover fill, a stronger pressed fill and a focus ri
 
 - Tab rows: 32px tall, `--radius-md`, padding inline 8px, 16px favicon, title at `--type-base` on one line with an ellipsis. The full title is in the tooltip and the accessible name.
 - Selected tab: persistent `--control-hover` fill and `aria-selected="true"`. Selection is instant.
-- The close button (24px, `aria-label="Close tab"`) is always in the DOM, shown on hover, focus and selection, and is also in the context menu.
+- The close button (24px, `aria-label="Close tab"`) is always in the DOM, shown on hover, focus and selection, always shown under `pointer: coarse`, and is also in the context menu.
 - Audio, agent and sleeping state each have an icon plus accessible text, never color alone. Pinned tabs are favicon tiles in an even grid.
 - Folders use `role="tree"`. A disclosure chevron turns without animation, children indent 16px, the folder opens with a measured height. Folder names are nouns the user chose.
 
@@ -310,6 +333,7 @@ Every clickable control has a hover fill, a stronger pressed fill and a focus ri
 
 - Bottom center of the page area, `max-width: 360px`, `--surface-raised`, `--radius-lg`, `--shadow-lg`. One line of status and at most one action.
 - `role="status"` for success and info, `role="alert"` for errors. Text wraps and never truncates.
+- A download that ends says so in one toast, unless the downloads list is open or an agent asked for the file.
 - Toasts without an action leave after 4 s, paused on hover and focus. Toasts with an action (Undo) stay until dismissed or replaced by the next action. The same undo is always available from the command bar and its shortcut. Stacked notices order error, warning, success, info.
 
 ### Permission and agent approval prompts
@@ -352,6 +376,10 @@ Every clickable control has a hover fill, a stronger pressed fill and a focus ri
 - `:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }`, following the element's radius, appearing instantly. Fields use `outline-offset: 0` plus `border-color: var(--focus-ring)`. `outline: none` without a replacement fails review.
 - In lists (tab rows, command bar results, menus, tree) the whole row highlights instead of a ring.
 - Tab order follows reading order. No positive `tabindex`. Composite widgets use roving focus: one Tab stop, arrows inside, Home and End to the ends. Opening a transient surface moves focus into it. Closing returns focus to what opened it. Focus never moves without a user action and never moves when content replaces a skeleton.
+- What an agent or a page in the background does never takes the keyboard from a person who types in a page or in the address field. An agent cannot open the command bar, its peek is always the small card in the corner, and the sidebar or the downloads it shows leave the keyboard alone.
+- A page gets Escape first. Escape stops loading or closes the peek only when the page did not use it.
+- The warning about a dangerous site starts on Go back. Escape goes back too. Open anyway takes a click or Space, never Enter.
+- A site with a bad certificate shows a page of the browser with the address, what is wrong, Go back and Try again. It starts on Go back and offers no way to continue.
 - Escape steps back one level: clear a field with text, then close the topmost layer. Outside click dismisses transient surfaces unless an operation in progress owns them. Dialogs with unsaved input ask before discarding.
 - Platform and browser-standard shortcuts are never repurposed: address, new tab, close tab, reopen, find, reload, back, forward, zoom, tab 1 to 9. Custom shortcuts exist only for the most frequent orbweave commands. Shortcuts appear in menus, tooltips and command bar results in `<kbd>`, with macOS modifiers ordered ⌃ ⌥ ⇧ ⌘.
 
@@ -466,7 +494,7 @@ Every data region (tab list, history, downloads, command bar results, search pal
 - [ ] Status, verdicts and selection never rely on color alone.
 - [ ] Every control is one element with a role, a name and a working keyboard action. No click handlers on `div` or `span`.
 - [ ] Focus is visible, follows reading order, enters transient surfaces and returns to the opener.
-- [ ] Targets are at least 24 by 24 px; 44px under coarse pointers.
+- [ ] Targets are at least 24 by 24 px; 44 by 44 px under coarse pointers, inside their container and without overlap.
 - [ ] Reflows at 320px wide and survives 200% text zoom.
 - [ ] Reduced motion removes movement but keeps fades. Reduced transparency makes float opaque. Forced colors keep focus and selection visible.
 - [ ] Images have alt text or `aria-hidden`. Icon-only links and buttons have names.

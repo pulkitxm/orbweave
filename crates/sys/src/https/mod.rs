@@ -21,6 +21,8 @@ use soup as backend;
 #[cfg(target_os = "windows")]
 use winhttp as backend;
 
+#[cfg(all(debug_assertions, unix, not(target_vendor = "apple")))]
+pub use soup::trust_only;
 pub use url::Url;
 
 pub const MAX_REDIRECTS: usize = 10;

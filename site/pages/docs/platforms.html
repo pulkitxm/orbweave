@@ -3,18 +3,18 @@ description: orbweave on macOS 26+, Windows 11 and Linux with GTK 4 and WebKitGT
 ---
 <p>orbweave runs on the web engine that each operating system ships. The core, the commands and the agent tools are the same everywhere. This page covers what each OS needs, what differs and what is missing.</p>
 
-<div class="callout"><p>Early builds are released for all three platforms. macOS is the most complete. Linux has most features. Windows runs the browser and basic agent work, but many features still answer <code>unsupported_on_platform</code> or do nothing.</p></div>
+<div class="callout"><p>Early builds are released for all three platforms. macOS is the most complete. Linux and Windows have nearly every feature; the table and the known gaps below say what differs.</p></div>
 
 <h2>Requirements at a glance</h2>
 <table>
-<thead><tr><th></th><th>macOS</th><th>Windows</th><th>Linux</th></tr></thead>
+<thead><tr><th>Requirement</th><th>macOS</th><th>Windows</th><th>Linux</th></tr></thead>
 <tbody>
 <tr><td>OS</td><td>macOS 26 or newer</td><td>Windows 11</td><td>GTK 4 and WebKitGTK 6.0, for example Ubuntu 24.04</td></tr>
 <tr><td>CPU</td><td>Apple silicon and Intel</td><td>x64 and arm64</td><td>x64 and arm64</td></tr>
 <tr><td>Engine</td><td>WKWebView</td><td>WebView2 runtime 120 or newer</td><td>WebKitGTK 6.0</td></tr>
 <tr><td>Secrets</td><td>Keychain</td><td>Credential Manager</td><td>Secret Service</td></tr>
 <tr><td>Backup encryption</td><td>Apple Encrypted Archive</td><td>CNG AES-256-GCM</td><td>libgcrypt AES-256-GCM</td></tr>
-<tr><td>Video recording</td><td>AVFoundation</td><td class="no">Not built yet</td><td>GStreamer</td></tr>
+<tr><td>Video recording</td><td>AVFoundation</td><td>Media Foundation</td><td>GStreamer</td></tr>
 </tbody>
 </table>
 

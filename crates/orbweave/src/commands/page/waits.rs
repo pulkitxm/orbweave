@@ -1,12 +1,13 @@
 use std::time::{Duration, Instant};
 
 use orbweave_platform::App;
-use orbweave_registry::{CommandSpec, Example, Field, Shape};
+use orbweave_registry::{CommandSpec, Example, Field, Permission, Shape};
 use serde_json::{Value, json};
 
-use super::common::{Access, Live, display_ref, envelope_shape, spec, tab_field, text, timeout, timeout_field, with_live};
-use super::engine;
+use super::common::{Access, Live, Then, display_ref, envelope_shape, escalate, spec, tab_field, text, timeout, timeout_field, with_live};
 use super::envelope::{Action, Marks, envelope_text, finish, marks};
+use super::scripts::{self, Script};
+use super::{engine, secrecy};
 use crate::browser::Browser;
 use crate::command::{Command, Responder};
 use crate::error::{CommandError, ErrorCode, Failure};
@@ -36,7 +37,7 @@ fn condition_fields() -> Vec<Field> {
         Field::optional("state", "visible, hidden, attached, detached or enabled", Shape::one_of(STATES)),
         Field::optional("url", "URL glob, such as **/orders/*", Shape::string()),
         Field::optional("load", "domcontentloaded, load or network", Shape::one_of(LOADS)),
-        Field::optional("js", "JavaScript expression that should become true", Shape::string()),
+        Field::optional("js", "JavaScript expression that should become true; needs approval where evaluate does", Shape::string()),
         Field::optional(
             "event",
             "download, popup, dialog or navigation, also when the previous action already caused it",
@@ -130,11 +131,43 @@ struct Race {
     marks: Marks,
     deadline: Instant,
     limit: Duration,
+    script: Option<Scripted>,
     done: Fired,
 }
 
+struct Scripted {
+    args: Value,
+    site: Option<String>,
+}
+
+fn allow_scripts(browser: &mut Browser, app: &mut App, live: &Live, args: &Value, done: Then<Option<String>>) {
+    let (caller, tab) = (live.caller.clone(), live.tab.clone());
+    let marked = move |browser: &mut Browser, app: &mut App, allowed: Result<Option<String>, Failure>| {
+        let allowed = allowed.and_then(|site| {
+            secrecy::run_script(browser, &caller, &tab).map_err(Failure::Command)?;
+            Ok(site)
+        });
+        done(browser, app, allowed);
+    };
+    scripts::allow(browser, app, &live.caller, &live.tab, Script { command: "wait.for", args, as_page: false }, Box::new(marked));
+}
+
+fn race_on(browser: &mut Browser, app: &mut App, mut race_state: Race) {
+    let (live, asked) = (race_state.live.clone(), race_state.script.as_ref().map(|script| script.args.clone()).unwrap_or_default());
+    let again = move |browser: &mut Browser, app: &mut App, allowed: Result<Option<String>, Failure>| match allowed {
+        Ok(site) => {
+            if let Some(script) = &mut race_state.script {
+                script.site = site;
+            }
+            race(browser, app, race_state);
+        }
+        Err(failure) => (race_state.done)(browser, app, Err(failure)),
+    };
+    allow_scripts(browser, app, &live, &asked, Box::new(again));
+}
+
 fn race(browser: &mut Browser, app: &mut App, race_state: Race) {
-    let Race { live, conditions, marks, deadline, limit, done } = race_state;
+    let Race { live, conditions, marks, deadline, limit, script, done } = race_state;
     for (index, condition) in conditions.iter().enumerate() {
         if let Condition::Event(kind) = condition
             && event_fired(browser, &live.tab, kind, &marks)
@@ -151,7 +184,7 @@ fn race(browser: &mut Browser, app: &mut App, race_state: Race) {
         })
         .collect();
     let single = conditions.len() == 1;
-    probe(browser, app, Race { live, conditions, marks, deadline, limit, done }, engines, single);
+    probe(browser, app, Race { live, conditions, marks, deadline, limit, script, done }, engines, single);
 }
 
 fn probe(browser: &mut Browser, app: &mut App, race_state: Race, mut engines: Vec<(usize, Value)>, single: bool) {
@@ -175,14 +208,17 @@ fn probe(browser: &mut Browser, app: &mut App, race_state: Race, mut engines: Ve
     let remaining = race_state.deadline.saturating_duration_since(Instant::now()).as_millis() as u64;
     args["timeout_ms"] = json!(if single { remaining.min(CHUNK_MS) } else { 0 });
     let tab = race_state.live.tab.clone();
-    engine::call(
+    let site = race_state.script.as_ref().filter(|_| !args["function"].is_null()).and_then(|script| script.site.clone());
+    engine::call_on(
         browser,
         app,
         &tab,
+        site.as_deref(),
         "wait",
         args,
         Box::new(move |browser, app, result| match result {
             Ok(value) => (race_state.done)(browser, app, Ok((index, value))),
+            Err(failure) if scripts::moved(&failure) && Instant::now() < race_state.deadline => race_on(browser, app, race_state),
             Err(failure) if retryable(&failure) => {
                 if single && engines.is_empty() && !Instant::now().ge(&race_state.deadline) {
                     if matches!(&failure, Failure::Command(error) if error.code == ErrorCode::Timeout) {
@@ -211,12 +247,18 @@ fn fired_value(index: usize, condition: &Condition, value: &Value, started: Inst
 }
 
 fn run_wait(ctx: &mut crate::command::Ctx<'_>, args: Value, responder: Responder, name: &'static str, conditions: Vec<Condition>) {
+    let scripted = conditions.iter().any(|condition| matches!(condition, Condition::Engine { args, .. } if !args["function"].is_null()));
+    if scripted && let Err(error) = escalate(ctx, "wait.for", Permission::Interact, &args) {
+        return responder.fail(error);
+    }
     let limit = Duration::from_millis(timeout(&args, WAIT_TIMEOUT));
     let mut settled = args.clone();
     if settled.get("settle").is_none() {
         settled["settle"] = json!("none");
     }
-    with_live(ctx, &args, Access::Read, responder, move |browser, app, live, responder| {
+    let asked = args.clone();
+    let access = if scripted { Access::Write } else { Access::Read };
+    with_live(ctx, &args, access, responder, move |browser, app, live, responder| {
         let action = match Action::new(browser, live.clone(), name, String::new(), &settled) {
             Ok(action) => action,
             Err(failure) => return responder.send(Err(failure)),
@@ -229,7 +271,10 @@ fn run_wait(ctx: &mut crate::command::Ctx<'_>, args: Value, responder: Responder
             let result = result.map(|(index, value)| fired_value(index, &listed[index], &value, started));
             finish(browser, app, action, result, responder);
         });
-        race(browser, app, Race { live, conditions, marks: start_marks, deadline: Instant::now() + limit, limit, done });
+        let deadline = Instant::now() + limit;
+        let script = scripted.then_some(Scripted { args: asked, site: None });
+        let start = if scripted { race_on } else { race };
+        start(browser, app, Race { live, conditions, marks: start_marks, deadline, limit, script, done });
     });
 }
 

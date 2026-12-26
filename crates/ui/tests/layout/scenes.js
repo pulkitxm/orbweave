@@ -1,7 +1,7 @@
 (function (root) {
   'use strict';
 
-  const { open, pointer, press } = root.LayoutFrame;
+  const { POINTERS, open, pointer, press } = root.LayoutFrame;
   const { check } = root.LayoutMeasure;
 
   const WINDOWS = [
@@ -25,6 +25,12 @@
 
   const SURFACES = {
     rows: async (ui) => {
+      await ui.change((state) => {
+        const tab = ui.core.active().pinned.find((entry) => entry.type === 'tab');
+        if (!tab) return;
+        tab.pinned_url = 'https://example.com/pinned';
+        state.tabs[tab.id] = Object.assign({}, state.tabs[tab.id], { audible: true, state: 'asleep' });
+      });
       ui.all('.row-tab').slice(0, 4).forEach((row) => row.focus());
       ui.find('.row-tab').querySelector('[data-action]').focus();
     },
@@ -85,12 +91,13 @@
     for (const { width, height, sidebar, query } of looks.filter((look, at) => at % parts === part)) {
       const ui = await open(query, width, height);
       const saved = JSON.stringify(ui.core.state);
-      for (const surface of Object.keys(SURFACES)) {
+      for (const [kind, surface] of POINTERS.flatMap((pointer) => Object.keys(SURFACES).map((name) => [pointer, name]))) {
+        if (ui.view.document.documentElement.dataset.pointer !== kind) await ui.use(kind);
         if (sidebar !== 'mode=quick' && (sidebar === 'hidden' || width < 720)) ui.core.deliver({ type: 'focus', target: 'sidebar' });
         await ui.advance();
         await SURFACES[surface](ui);
         await ui.advance();
-        check(ui.view).forEach((problem) => problems.push(width + 'x' + height + ' ' + query + ' ' + surface + ': ' + problem));
+        check(ui.view).forEach((problem) => problems.push([width + 'x' + height, query, surface, kind].join(' ') + ': ' + problem));
         ran += 1;
         await clear(ui, saved);
       }

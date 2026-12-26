@@ -167,6 +167,8 @@ unsafe extern "C" fn on_print_finished(operation: Ptr, data: Ptr) {
     job.pending.settle(outcome);
 }
 
+pub(crate) const NOT_PRINTABLE: &str = "the page has not loaded; wait for it or reload it";
+
 pub(crate) fn print_dir() -> PathBuf {
     orbweave_sys::paths::data_dir().join("print")
 }
@@ -179,6 +181,10 @@ fn print_path() -> Result<PathBuf, String> {
 
 pub(crate) fn pdf(view: Ptr, reply: Reply<Vec<u8>>) {
     let pending = Pending::new(reply, PRINT_TIMEOUT);
+    if !registry::is_printable(view) {
+        pending.settle(Err(NOT_PRINTABLE.to_string()));
+        return;
+    }
     let Some(printer) = file_printer() else {
         pending.settle(Err("no print-to-file backend is installed for GTK".to_string()));
         return;

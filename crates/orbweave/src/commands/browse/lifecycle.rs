@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 use super::util::{describe, int, since_ms, spec, tab_field, tab_shape, tab_text, target_tab, text};
 use crate::browser::Browser;
+use crate::browser::tabs::stands_in;
 use crate::command::{Command, Ctx, Responder};
-use crate::commands::env::dangerous::warned;
 use crate::error::{CommandError, ErrorCode};
 
 #[derive(Debug, Default)]
@@ -24,13 +24,17 @@ pub struct Lifecycle {
     checking: HashSet<String>,
 }
 
-pub fn sleep_tab(browser: &mut Browser, app: &mut App, tab: &str) {
-    if let Some(webview) = browser.tabs.webview(tab).filter(|_| !warned(browser, tab))
+pub fn keep_session(browser: &mut Browser, app: &mut App, tab: &str) {
+    if let Some(webview) = browser.tabs.webview(tab).filter(|_| !stands_in(browser, tab))
         && let Some(bytes) = app.session_state(webview)
     {
         let url = browser.tab_url(tab);
         browser.browse.lifecycle.sessions.insert(tab.to_owned(), (url, bytes));
     }
+}
+
+pub fn sleep_tab(browser: &mut Browser, app: &mut App, tab: &str) {
+    keep_session(browser, app, tab);
     if let Some(webview) = browser.tabs.webview(tab) {
         app.end_page_process(webview);
     }
@@ -72,25 +76,23 @@ pub fn save_sessions(browser: &mut Browser, app: &mut App) {
         .map(|(tab, entry)| (tab.clone(), entry.clone()))
         .collect();
     for (_, tab) in kept.all_tabs() {
-        if let Some(webview) = browser.tabs.webview(&tab.id).filter(|_| !warned(browser, &tab.id))
+        if let Some(webview) = browser.tabs.webview(&tab.id).filter(|_| !stands_in(browser, &tab.id))
             && let Some(bytes) = app.session_state(webview)
         {
             sessions.insert(tab.id.clone(), (browser.tab_url(&tab.id), bytes));
         }
     }
-    let path = browser.persist.dir().join(HISTORY_FILE);
-    if let Err(error) = orbweave_sys::paths::write_atomic(&path, encode_sessions(&sessions).to_string().as_bytes()) {
+    if let Err(error) = browser.persist.store().save(HISTORY_FILE, &encode_sessions(&sessions)) {
         eprintln!("orbweave: saving tab history failed: {error}");
     }
 }
 
 pub fn load_sessions(browser: &mut Browser) {
-    let path = browser.persist.dir().join(HISTORY_FILE);
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return;
-    };
-    let saved = decode_sessions(&serde_json::from_str(&text).unwrap_or(Value::Null));
-    for (tab, (url, bytes)) in saved {
+    let loaded = browser.persist.store().load::<Value>(HISTORY_FILE, Value::is_object);
+    if let Some(trouble) = loaded.trouble("back and forward history of open tabs") {
+        browser.persist.report(trouble);
+    }
+    for (tab, (url, bytes)) in decode_sessions(&loaded.into_inner()) {
         if browser.state.find_tab(&tab).is_some_and(|(_, entry)| entry.url == url) {
             browser.browse.lifecycle.sessions.insert(tab, (url, bytes));
         }
@@ -213,7 +215,7 @@ pub fn sleep_timeout_ms(policy: &orbweave_core::TabPolicy, bench_sleep_after_s: 
 }
 
 fn awake_facts(browser: &Browser) -> Vec<TabFacts> {
-    browser.state.all_tabs().iter().filter_map(|(_, tab)| facts(browser, &tab.id)).filter(|facts| facts.awake).collect()
+    browser.tabs.live_ids().iter().filter_map(|tab| facts(browser, tab)).collect()
 }
 
 pub const HOLDS_INPUT: &str = r#"
@@ -697,6 +699,7 @@ fn search() -> Command {
             Field::optional("query", "Words that must all appear in the title or URL", Shape::string()).with_default(json!("")),
             Field::optional("since", "Only entries archived within this span, such as 7d", Shape::string()),
             Field::optional("limit", "Most entries to return", Shape::int_range(1, 500)).with_default(json!(20)),
+            Field::optional("offset", "Skip this many entries, to read further down the list", Shape::integer()).with_default(json!(0)),
         ],
         output: Shape::object(vec![Field::required(
             "entries",
@@ -727,6 +730,7 @@ fn search() -> Command {
             Err(error) => return responder.fail(error),
         };
         let limit = int(&args, "limit").unwrap_or(20).max(1) as usize;
+        let offset = int(&args, "offset").unwrap_or(0).max(0) as usize;
         let readable = super::util::readable_spaces(ctx.browser, ctx.caller);
         let entries: Vec<Value> = ctx
             .browser
@@ -736,6 +740,7 @@ fn search() -> Command {
             .filter(|entry| {
                 readable.contains(&entry.space_id) || ctx.browser.state.space(&entry.space_id).is_none() && !ctx.caller.is_agent()
             })
+            .skip(offset)
             .take(limit)
             .map(entry_json)
             .collect();

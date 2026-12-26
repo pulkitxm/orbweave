@@ -41,7 +41,34 @@ struct Api {
     cancellable_cancel: unsafe extern "C" fn(Object),
     object_unref: unsafe extern "C" fn(Object),
     error_free: unsafe extern "C" fn(*mut GError),
-    _library: Library,
+    #[cfg_attr(not(debug_assertions), expect(dead_code))]
+    library: Library,
+}
+
+#[cfg(debug_assertions)]
+static ONLY_AUTHORITY: OnceLock<usize> = OnceLock::new();
+
+#[cfg(debug_assertions)]
+pub fn trust_only(authority: &CStr) -> Result<(), HttpsError> {
+    type NewDatabase = unsafe extern "C" fn(*const c_char, *mut *mut GError) -> Object;
+    let api = api()?;
+    let new: NewDatabase = unsafe { api.library.symbol(c"g_tls_file_database_new") }.map_err(HttpsError::Unsupported)?;
+    let mut error: *mut GError = std::ptr::null_mut();
+    let database = unsafe { new(authority.as_ptr(), &mut error) };
+    if database.is_null() {
+        return Err(take_error(api, error, "g_tls_file_database_new"));
+    }
+    ONLY_AUTHORITY.get_or_init(|| database as usize);
+    Ok(())
+}
+
+#[cfg(debug_assertions)]
+fn apply_only_authority(api: &Api, session: &Unref<'_>) -> Result<(), HttpsError> {
+    type SetDatabase = unsafe extern "C" fn(Object, Object);
+    let Some(database) = ONLY_AUTHORITY.get() else { return Ok(()) };
+    let set: SetDatabase = unsafe { api.library.symbol(c"soup_session_set_tls_database") }.map_err(HttpsError::Unsupported)?;
+    unsafe { set(session.object, *database as Object) };
+    Ok(())
 }
 
 fn load() -> Result<Api, String> {
@@ -67,7 +94,7 @@ fn load() -> Result<Api, String> {
             cancellable_cancel: library.symbol(c"g_cancellable_cancel")?,
             object_unref: library.symbol(c"g_object_unref")?,
             error_free: library.symbol(c"g_error_free")?,
-            _library: library,
+            library,
         })
     }
 }
@@ -144,6 +171,8 @@ pub(crate) fn exchange(exchange: &Exchange<'_>, sink: &mut dyn Sink) -> Result<(
         (api.session_set_timeout)(session.object, exchange.timeout.as_secs().clamp(1, u32::MAX as u64) as c_uint);
         (api.session_remove_feature_by_type)(session.object, (api.content_decoder_get_type)());
     }
+    #[cfg(debug_assertions)]
+    apply_only_authority(api, &session)?;
     let url = c_string(&exchange.url.to_string())?;
     let message = Unref { api, object: unsafe { (api.message_new)(c"GET".as_ptr(), url.as_ptr()) } };
     if message.object.is_null() {

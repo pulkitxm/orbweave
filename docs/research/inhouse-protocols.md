@@ -766,7 +766,6 @@ Remote binding (opt-in, `agents.remote_bind = "0.0.0.0:7777"` or a specific inte
 | `/api/v1/commands` | `GET` | Registry listing: id, title, description, params JSON Schema, output schema, permission, CLI usage. |
 | `/api/v1/commands/{id}` | `POST` | Invoke a command. Body is the params object. `Accept: text/event-stream` streams `progress` events then a `result` or `error` event; otherwise a JSON response. |
 | `/api/v1/events` | `GET` | SSE stream of browser events (`tab.created`, `tab.updated`, `tab.closed`, `download.*`, `recording.*`, `agent.activity`). |
-| `/api/v1/files/{id}` | `GET` | Binary download of screenshots and recordings referenced by `resource_link` results. |
 | `/ws` | `GET` + Upgrade | WebSocket JSON-RPC: `orbweave/invoke`, `events/subscribe`, `events/unsubscribe`. |
 | `/healthz` | `GET` | Liveness, no auth, no data. |
 

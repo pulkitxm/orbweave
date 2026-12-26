@@ -2,13 +2,15 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use orbweave_platform::App;
-use orbweave_registry::{Effects, Example, Field, Permission, Shape};
+use orbweave_registry::{CommandSpec, Effects, Example, Field, Permission, Shape};
 use serde_json::{Map, Value, json};
 
 use super::util::{self, flag, text};
+use super::watch::same_client;
 use super::{spec, tab_param, yaml};
 use crate::browser::Browser;
 use crate::command::{Caller, Command, Ctx, Responder};
+use crate::commands::surfaces::policy;
 use crate::error::{CommandError, ErrorCode};
 
 const NAVIGATION_AFTER_ACTION_MS: i64 = 2500;
@@ -16,6 +18,7 @@ const NAVIGATION_AFTER_ACTION_MS: i64 = 2500;
 #[derive(Debug, Clone)]
 pub struct Session {
     pub name: String,
+    pub owner: Option<String>,
     pub tab: String,
     pub steps: Vec<Value>,
     pub params: Vec<Value>,
@@ -59,13 +62,32 @@ pub fn load(name: &str) -> Result<Value, CommandError> {
     })
 }
 
-fn store(name: &str, document: &Value) -> Result<PathBuf, CommandError> {
+fn author(document: &Value) -> Option<&str> {
+    document["agent"].as_str()
+}
+
+fn may_replace(name: &str, caller: &Caller) -> Result<(), CommandError> {
+    let path = macro_path(name);
+    if !caller.is_agent() || path.symlink_metadata().is_err() {
+        return Ok(());
+    }
+    if load(name).is_ok_and(|document| same_client(author(&document), caller.agent_id())) {
+        return Ok(());
+    }
+    Err(CommandError::denied(format!("macro {name} belongs to someone else")).with_hint("use another name"))
+}
+
+fn store(name: &str, mut document: Value, caller: &Caller) -> Result<PathBuf, CommandError> {
+    may_replace(name, caller)?;
+    if let Some(agent) = caller.agent_id() {
+        document["agent"] = json!(agent);
+    }
     let path = macro_path(name);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|error| CommandError::new(ErrorCode::NotActionable, format!("cannot create {}: {error}", parent.display())))?;
     }
-    orbweave_sys::paths::write_atomic(&path, yaml::to_string(document).as_bytes())
+    orbweave_sys::paths::write_atomic(&path, yaml::to_string(&document).as_bytes())
         .map_err(|error| CommandError::new(ErrorCode::NotActionable, format!("cannot write {}: {error}", path.display())))?;
     Ok(path)
 }
@@ -217,6 +239,9 @@ fn record_start_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     if !valid_name(&name) {
         return responder.fail(name_error(&name));
     }
+    if let Err(error) = may_replace(&name, ctx.caller) {
+        return responder.fail(error);
+    }
     if let Some(session) = &ctx.browser.env.macros.session {
         return responder.fail(
             CommandError::new(ErrorCode::NotActionable, format!("macro {} is already recording", session.name))
@@ -229,7 +254,15 @@ fn record_start_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     };
     let url = ctx.browser.tab_url(&tab);
     let steps = if url.starts_with("http") { vec![json!({ "tool": "navigate", "url": url })] } else { Vec::new() };
-    ctx.browser.env.macros.session = Some(Session { name, tab: tab.clone(), steps, params: Vec::new(), last_action_ms: 0, last_url: url });
+    ctx.browser.env.macros.session = Some(Session {
+        name,
+        owner: ctx.caller.agent_id().map(str::to_owned),
+        tab: tab.clone(),
+        steps,
+        params: Vec::new(),
+        last_action_ms: 0,
+        last_url: url,
+    });
     super::push_config(ctx.browser, ctx.app, &tab);
     responder.ok(json!({ "ok": true, "tab": tab }));
 }
@@ -282,7 +315,8 @@ pub fn document(name: &str, steps: Vec<Value>, params: Vec<Value>, description: 
 }
 
 fn record_stop_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
-    let Some(session) = ctx.browser.env.macros.session.take() else {
+    let agent = ctx.caller.agent_id();
+    let Some(session) = ctx.browser.env.macros.session.take_if(|session| same_client(session.owner.as_deref(), agent)) else {
         return responder.fail(CommandError::not_found("no macro is recording").with_hint("macro_record_start"));
     };
     super::push_config(ctx.browser, ctx.app, &session.tab);
@@ -294,7 +328,7 @@ fn record_stop_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         return responder.ok(json!({ "yaml": source, "params": names, "steps": count }));
     }
     responder.result(
-        store(&session.name, &document)
+        store(&session.name, document, ctx.caller)
             .map(|path| json!({ "path": path.display().to_string(), "yaml": source, "params": names, "steps": count })),
     );
 }
@@ -474,6 +508,7 @@ struct Plan {
     pace: u64,
     typing: u64,
     caller: Caller,
+    foreign: bool,
 }
 
 const IN_PAGE_TOOLS: &[&str] = &["click", "hover", "fill", "type", "select", "set_checked", "check", "press"];
@@ -512,6 +547,9 @@ fn run_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         Ok(tabs) => tabs,
         Err(error) => return responder.fail(error),
     };
+    if let Some(refusal) = tabs.iter().find_map(|tab| policy::still_allowed(ctx.browser, ctx.caller, tab, Permission::Interact).err()) {
+        return responder.fail(refusal);
+    }
     if let Some(missing) = tabs.iter().find(|tab| ctx.browser.tabs.webview(tab).is_none()) {
         return responder.fail(
             CommandError::new(ErrorCode::NotActionable, format!("{missing} has no live page")).with_hint(format!("tab_wake {missing}")),
@@ -527,7 +565,14 @@ fn run_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     } else {
         0
     };
-    let plan = Plan { steps: document["steps"].as_array().cloned().unwrap_or_default(), params, pace, typing, caller: ctx.caller.clone() };
+    let plan = Plan {
+        steps: document["steps"].as_array().cloned().unwrap_or_default(),
+        params,
+        pace,
+        typing,
+        caller: ctx.caller.clone(),
+        foreign: !ctx.caller.is_agent() && author(&document).is_some(),
+    };
     run_tabs(ctx.browser, ctx.app, plan, tabs, Vec::new(), responder);
 }
 
@@ -599,11 +644,15 @@ fn run_step(browser: &mut Browser, app: &mut App, plan: Plan, tab: String, index
             return done(browser, app, results);
         }
     };
+    if let Err(refusal) = policy::still_allowed(browser, &plan.caller, &tab, Permission::Interact) {
+        results.push(json!({ "index": index + 1, "tool": tool, "ok": false, "error": refusal.line() }));
+        return done(browser, app, results);
+    }
     let Some(webview) = browser.tabs.webview(&tab) else {
         results.push(json!({ "index": index + 1, "tool": tool, "ok": false, "error": "the tab has no live page" }));
         return done(browser, app, results);
     };
-    if tool == "navigate" {
+    if tool == "navigate" && !plan.caller.is_agent() {
         browser.navigate_tab(app, &tab, step["url"].as_str().unwrap_or_default());
         let waited = tab.clone();
         return util::when_loaded_within(
@@ -669,12 +718,29 @@ struct Dispatched {
     started: i64,
 }
 
+fn harmless(spec: &CommandSpec) -> bool {
+    spec.permission == Permission::Read && spec.param("path").is_none() && spec.param("output").is_none()
+}
+
+fn carries_script(step: &Value) -> bool {
+    match step {
+        Value::Object(map) => map.iter().any(|(key, value)| key == "js" || carries_script(value)),
+        Value::Array(items) => items.iter().any(carries_script),
+        _ => false,
+    }
+}
+
 fn dispatch_step(browser: &mut Browser, app: &mut App, work: Dispatched) {
     let Dispatched { plan, tab, index, mut results, done, step, tool, started } = work;
     let Some(id) = crate::commands::page::batch::resolve_tool(browser, &tool) else {
         results.push(json!({ "index": index + 1, "tool": tool, "ok": false, "error": format!("not_found: there is no tool {tool}") }));
         return done(browser, app, results);
     };
+    if plan.foreign && (carries_script(&step) || !browser.catalogue.registry.get(id).is_some_and(harmless)) {
+        let error = "denied_by_policy: an agent wrote this macro, so it cannot run this tool for you; save it yourself to allow it";
+        results.push(json!({ "index": index + 1, "tool": tool, "ok": false, "error": error }));
+        return done(browser, app, results);
+    }
     let mut args = crate::commands::page::batch::step_args(step.as_object().unwrap_or(&Map::new()));
     args.remove("locators");
     if browser.catalogue.registry.get(id).is_some_and(|spec| spec.param("tab").is_some()) {
@@ -744,12 +810,17 @@ fn macro_save() -> Command {
         .with_text(|value| format!("saved {} steps to {}", value["steps"], value["path"].as_str().unwrap_or_default()))
 }
 
+fn steps_file(raw: &Value) -> Option<&str> {
+    let text = raw.as_str().filter(|text| !text.contains('\n'))?;
+    [".yaml", ".yml", ".json"].iter().any(|ending| text.ends_with(ending)).then(|| text.trim())
+}
+
 pub fn parse_steps(raw: &Value, root: &Path) -> Result<Vec<Value>, String> {
     let value = match raw {
         Value::Array(_) => raw.clone(),
         Value::String(text) => {
-            let source = if !text.contains('\n') && (text.ends_with(".yaml") || text.ends_with(".yml") || text.ends_with(".json")) {
-                let path = util::inside(root, text.trim()).map_err(|error| error.message)?;
+            let source = if let Some(file) = steps_file(raw) {
+                let path = util::inside(root, file).map_err(|error| error.message)?;
                 std::fs::read_to_string(&path)
                     .map_err(|error| format!("cannot read {}: {error}; pass an absolute path or the steps themselves", path.display()))?
             } else {
@@ -778,7 +849,13 @@ fn save_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         return responder.fail(name_error(&name));
     }
     let root = util::caller_folder(ctx.browser, ctx.caller);
-    let steps = match parse_steps(args.get("steps").unwrap_or(&Value::Null), &root) {
+    let raw = args.get("steps").unwrap_or(&Value::Null);
+    if let Some(file) = steps_file(raw)
+        && let Err(error) = util::own_file(ctx.browser, ctx.caller, file)
+    {
+        return responder.fail(error);
+    }
+    let steps = match parse_steps(raw, &root) {
         Ok(steps) => steps,
         Err(error) => {
             return responder.fail(
@@ -799,7 +876,7 @@ fn save_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         .unwrap_or_default();
     let count = steps.len();
     let document = document(&name, steps, params, text(&args, "description"));
-    responder.result(store(&name, &document).map(|path| json!({ "path": path.display().to_string(), "steps": count })));
+    responder.result(store(&name, document, ctx.caller).map(|path| json!({ "path": path.display().to_string(), "steps": count })));
 }
 
 fn macro_delete() -> Command {
@@ -823,10 +900,13 @@ fn macro_delete() -> Command {
     Command::new(spec, delete_handler).with_text(|value| format!("deleted {}", value["path"].as_str().unwrap_or_default()))
 }
 
-fn delete_handler(_ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
+fn delete_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let name = text(&args, "name").unwrap_or_default();
     if !valid_name(name) {
         return responder.fail(name_error(name));
+    }
+    if let Err(error) = may_replace(name, ctx.caller) {
+        return responder.fail(error);
     }
     let path = macro_path(name);
     match std::fs::remove_file(&path) {
@@ -842,6 +922,7 @@ mod tests {
     fn session() -> Session {
         Session {
             name: "demo".into(),
+            owner: None,
             tab: "t1".into(),
             steps: Vec::new(),
             params: Vec::new(),

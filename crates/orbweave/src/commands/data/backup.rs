@@ -6,6 +6,7 @@ use orbweave_backup::restore::{Restored, restore};
 use orbweave_backup::retention::select_expired;
 use orbweave_backup::targets::{self, Destination, Env, FolderDestination, GitHub, SystemRunner, Target};
 use orbweave_backup::{BackupOptions, Error as BackupError, run_backup};
+use orbweave_core::history::Visit;
 use orbweave_core::{AgentAccess, BackupPolicy, NamedTarget, Node, Settings, Space, State};
 use orbweave_platform::{App, Cookie, Store};
 use orbweave_registry::{Effects, Example, Field, Permission, Shape};
@@ -179,6 +180,7 @@ pub fn commands() -> Vec<Command> {
                     Field::required("scope", "whole or space", Shape::string()),
                     Field::required("spaces", "Spaces restored", Shape::array(Shape::string())),
                     Field::required("cookies", "Cookies written", Shape::int_min(0)),
+                    Field::required("history", "Visits added to the history", Shape::int_min(0)),
                     Field::required("settings", "Whether settings were replaced", Shape::Bool),
                     Field::optional("undo", "Pre-restore bundle that undoes this restore", Shape::string()),
                     Field::optional("recoveryCode", "Shown once when a new keychain key was made for the undo bundle", Shape::string()),
@@ -269,7 +271,7 @@ pub fn commands() -> Vec<Command> {
                 positionals: &["kind", "path"],
                 params: vec![
                     Field::required("kind", "Kind of target", Shape::one_of(TARGET_KINDS)),
-                    Field::optional("path", "Folder path for folder targets", Shape::string()),
+                    Field::optional("path", "Folder path for folder targets", Shape::formatted("path")),
                     Field::optional("repo", "owner/name for GitHub; defaults to <your login>/orbweave-backup", Shape::string()),
                     Field::optional("id", "Short name for the target; defaults to the kind", Shape::text(1, 32)),
                     Field::optional("default", "Make this the default target", Shape::Bool),
@@ -611,19 +613,26 @@ fn remember_run(target: &str, print: &str, name: &str) {
     }
     runs[target] = json!({ "fingerprint": print, "name": name });
     let path = last_runs_file();
-    let partial = path.with_extension("json.partial");
-    let written = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&partial, runs.to_string()));
-    if written.and_then(|()| std::fs::rename(&partial, &path)).is_err() {
-        let _ = std::fs::remove_file(&partial);
+    if let Err(error) = orbweave_sys::paths::write_atomic(&path, runs.to_string().as_bytes()) {
+        eprintln!("orbweave: saving the list of last backups failed: {error}");
     }
 }
 
-pub fn history_file() -> PathBuf {
-    orbweave_sys::paths::data_dir().join("history.json")
+pub fn history_in(browser: &Browser, state: &State) -> Option<Value> {
+    let visits: Vec<&Visit> = browser.browse.history.get().visits().iter().filter(|visit| state.space(&visit.space).is_some()).collect();
+    serde_json::to_value(&visits).ok().filter(|_| !visits.is_empty())
 }
 
-pub fn read_history() -> Option<Value> {
-    std::fs::read(history_file()).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok())
+fn visits_in(restored: &Restored, space: Option<&str>) -> Vec<Visit> {
+    let visits: Vec<Visit> = restored.history.clone().and_then(|saved| serde_json::from_value(saved).ok()).unwrap_or_default();
+    visits.into_iter().filter(|visit| space.is_none_or(|space| visit.space == space)).collect()
+}
+
+fn merge_history(browser: &mut Browser, visits: Vec<Visit>) -> usize {
+    browser.browse.history.get_mut().merge(visits).unwrap_or_else(|error| {
+        eprintln!("orbweave: cannot restore history: {error}");
+        0
+    })
 }
 
 pub struct Parts {
@@ -704,7 +713,7 @@ pub fn start_backup(browser: &mut Browser, app: &mut App, request: Request, fini
                 let state = persist::persistable(&browser.state);
                 let input = BackupInput {
                     settings: Some(browser.settings.clone()),
-                    history: if request.parts.history { read_history() } else { None },
+                    history: if request.parts.history { history_in(browser, &state) } else { None },
                     state: Some(state),
                     cookies,
                     website_data: Vec::new(),
@@ -1159,6 +1168,7 @@ fn release_space_tabs(browser: &mut Browser, app: &mut App, space: &str) {
 struct Applied {
     spaces: Vec<String>,
     cookies: Vec<(Store, Vec<Cookie>, bool)>,
+    history: usize,
     settings: bool,
 }
 
@@ -1261,7 +1271,9 @@ fn apply_space(
     {
         cookies.push((store, saved.cookies.iter().cloned().map(to_cookie).collect(), replace));
     }
-    Ok(Applied { spaces: vec![id], cookies, settings: false })
+    let visits = visits_in(restored, Some(&source.id)).into_iter().map(|visit| Visit { space: id.clone(), ..visit }).collect();
+    let history = merge_history(browser, visits);
+    Ok(Applied { spaces: vec![id], cookies, history, settings: false })
 }
 
 #[derive(Clone, Copy)]
@@ -1309,7 +1321,8 @@ fn apply_whole(browser: &mut Browser, app: &mut App, restored: &Restored, replac
             cookies.push((store, saved.cookies.iter().cloned().map(to_cookie).collect(), replace));
         }
     }
-    Applied { spaces, cookies, settings }
+    let history = merge_history(browser, visits_in(restored, None));
+    Applied { spaces, cookies, history, settings }
 }
 
 pub fn destination_for(target: &Target) -> Result<Box<dyn Destination>, Failure> {
@@ -1450,6 +1463,10 @@ fn restore_bundle(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
                     "scope": scope,
                     "spaces": spaces,
                     "cookies": cookies,
+                    "history": match (&restored.state, &space) {
+                        (Some(state), Some(wanted)) => find_in(state, wanted).map_or(0, |s| visits_in(&restored, Some(&s.id)).len()),
+                        _ => visits_in(&restored, None).len(),
+                    },
                     "settings": space.is_none() && restored.settings.is_some(),
                 }));
             }
@@ -1485,6 +1502,7 @@ fn restore_bundle(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
                     browser.changed();
                     let spaces = applied.spaces.clone();
                     let settings = applied.settings;
+                    let history = applied.history;
                     write_cookies(
                         app,
                         applied.cookies,
@@ -1497,6 +1515,7 @@ fn restore_bundle(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
                                 "scope": scope,
                                 "spaces": spaces,
                                 "cookies": written,
+                                "history": history,
                                 "settings": settings,
                                 "undo": undo["name"],
                             });
@@ -1581,10 +1600,11 @@ pub fn restore_line(value: &Value) -> String {
         value.get("spaces").and_then(Value::as_array).map(|items| items.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
     if value.get("dryRun").and_then(Value::as_bool) == Some(true) {
         return format!(
-            "would restore {} from {} ({} cookies)",
+            "would restore {} from {} ({} cookies, {} visits)",
             spaces.join(", "),
             field(value, "bundle"),
-            value.get("cookies").and_then(Value::as_u64).unwrap_or(0)
+            value.get("cookies").and_then(Value::as_u64).unwrap_or(0),
+            value.get("history").and_then(Value::as_u64).unwrap_or(0)
         );
     }
     let mut line = format!(
@@ -1881,7 +1901,7 @@ mod tests {
         assert_eq!(list_lines(&json!({ "target": "icloud", "bundles": [] })), "no backups in icloud");
         assert_eq!(format_ms(1_798_081_200_000), "2026-12-24 03:00 UTC");
         let dry = json!({ "bundle": "b", "dryRun": true, "spaces": ["Work"], "cookies": 4 });
-        assert_eq!(restore_line(&dry), "would restore Work from b (4 cookies)");
+        assert_eq!(restore_line(&dry), "would restore Work from b (4 cookies, 0 visits)");
         let done = json!({ "bundle": "b", "dryRun": false, "scope": "space", "spaces": ["Work"], "undo": "orbweave-u.owbk" });
         assert_eq!(restore_line(&done), "ok restore Work from b (undo: orbweave backup restore orbweave-u.owbk)");
     }

@@ -379,11 +379,11 @@ fn focus_previous() -> Command {
     Command::new(spec, |ctx, _args, responder| focus(ctx, responder, -1)).with_text(split_text)
 }
 
-pub fn show_peek(browser: &mut Browser, app: &mut App, window: WindowId, tab: &str) {
+pub fn show_peek(browser: &mut Browser, app: &mut App, window: WindowId, tab: &str, pip: bool) {
     let previous = browser.windows.by_id(window).and_then(|entry| entry.peek.clone());
     if let Some(entry) = browser.windows.by_id_mut(window) {
         entry.peek = Some(tab.to_owned());
-        entry.peek_pip = false;
+        entry.peek_pip = pip;
     }
     if let Some(previous) = previous.filter(|previous| previous != tab) {
         put_away(browser, app, &previous);
@@ -440,7 +440,7 @@ fn peek() -> Command {
             "split",
             "Peek",
             "Show a tab or a link in a floating card over the current page without adding it to the sidebar",
-            "Use to let the user watch an agent tab live, or to preview a link",
+            "Use to let the user watch an agent tab live, or to preview a link; what an agent opens always sits in the corner, as pip",
             Permission::Manage,
         )
     };
@@ -451,7 +451,7 @@ fn peek() -> Command {
 }
 
 fn run_peek(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
-    let pip = text(&args, "mode") == Some("pip");
+    let pip = ctx.caller.is_agent() || text(&args, "mode") == Some("pip");
     let tab = match (text(&args, "tab"), text(&args, "url")) {
         (Some(tab), _) => {
             if ctx.browser.state.find_tab(tab).is_none() {
@@ -472,10 +472,7 @@ fn run_peek(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     if ctx.browser.windows.by_id(window).is_some_and(|entry| entry.shown.contains(&tab)) {
         return responder.fail(CommandError::new(ErrorCode::NotActionable, format!("{tab} is already on screen")));
     }
-    show_peek(ctx.browser, ctx.app, window, &tab);
-    if let Some(entry) = ctx.browser.windows.by_id_mut(window) {
-        entry.peek_pip = pip;
-    }
+    show_peek(ctx.browser, ctx.app, window, &tab, pip);
     let mut value = describe(ctx.browser, &tab);
     value["mode"] = json!(if pip { "pip" } else { "panel" });
     responder.ok(value);

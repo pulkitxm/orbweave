@@ -52,12 +52,13 @@ pub fn run(ctx: &Ctx) -> Result<(), String> {
             "metrics": {
                 "idle.tree.cpu_pct": "CPU time of every process of the browser over wall time, as a percentage of one core",
                 "idle.main.cpu_pct": "the same for the main process alone",
+                "idle.tree.wakeups_per_s": "macOS: idle and interrupt wakeups; Linux: voluntary context switches of every thread",
                 "cpu.tree.start_and_load_ns": "CPU time of the processes alive when the idle window starts, counted since each one started",
             },
         }),
     );
-    if !cfg!(target_os = "macos") {
-        run.skip("wakeups per second", "all", "Linux does not report them per process");
+    if !cfg!(any(target_os = "macos", target_os = "linux")) {
+        run.skip("wakeups per second", "all", "this system does not report them per process");
     }
     let mut table = Table::default();
     for round in 0..runs {

@@ -61,11 +61,20 @@ impl Served {
 pub struct FakeTransport {
     pub routes: Mutex<HashMap<String, Served>>,
     pub requests: Mutex<Vec<Request>>,
+    failure: Mutex<Option<(usize, HttpsError)>>,
 }
 
 impl FakeTransport {
     pub fn serve(&self, url: &str, served: Served) {
         self.routes.lock().unwrap().insert(url.to_string(), served);
+    }
+
+    pub fn cut_after(&self, bytes: usize) {
+        *self.failure.lock().unwrap() = Some((bytes, HttpsError::Network("connection lost".into())));
+    }
+
+    pub fn fill_disk_after(&self, bytes: usize) {
+        *self.failure.lock().unwrap() = Some((bytes, HttpsError::Io(std::io::ErrorKind::StorageFull.into())));
     }
 
     pub fn last_request(&self) -> Option<Request> {
@@ -107,6 +116,10 @@ impl Transport for FakeTransport {
             && served.body.len() as u64 > limit
         {
             return Err(HttpsError::TooLarge(limit));
+        }
+        if let Some((bytes, error)) = self.failure.lock().unwrap().take() {
+            std::fs::write(dest, &served.body[..bytes]).map_err(HttpsError::Io)?;
+            return Err(error);
         }
         let (status, bytes, resumed) = match request.range_from {
             Some(from) if from > 0 && (from as usize) < served.body.len() => {

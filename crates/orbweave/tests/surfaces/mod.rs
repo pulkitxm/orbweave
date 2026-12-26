@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use orbweave::catalogue::Catalogue;
@@ -14,18 +14,17 @@ use orbweave_net::endpoint::{EndpointInfo, RunDir};
 use orbweave_net::http::{Exchange, Request, Response, Router, Server, ServerConfig};
 use serde_json::{Value, json};
 
-use crate::support::{self, BINARY, Run, TempDir, command};
+use crate::support::{self, BINARY, Run, Seat, TempDir, command};
 
 pub const WAIT: Duration = Duration::from_secs(30);
 
-static LAUNCHES: Mutex<()> = Mutex::new(());
 static SPAWNS: Mutex<()> = Mutex::new(());
 
 pub struct Instance {
     child: Option<Child>,
     data: TempDir,
     pub home: TempDir,
-    _guard: MutexGuard<'static, ()>,
+    _seat: Seat,
 }
 
 fn start(process: &mut Command) -> std::io::Result<Child> {
@@ -47,14 +46,7 @@ fn run(process: &mut Command) -> Run {
 
 fn spawn(data: &Path, home: &Path, args: &[&str]) -> Child {
     let mut process = command(data);
-    support::home(&mut process, home);
-    process
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::inherit())
-        .spawn()
-        .unwrap_or_else(|error| panic!("cannot start {BINARY}: {error}"))
+    support::start(support::home(&mut process, home).args(args), data)
 }
 
 impl Instance {
@@ -67,7 +59,7 @@ impl Instance {
     }
 
     pub fn launch_seeded(args: &[&str], settings: Option<Value>, state: Option<Value>) -> Instance {
-        let guard = LAUNCHES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let seat = Seat::take();
         let data = TempDir::new("surfaces");
         let home = TempDir::new("surfaces-home");
         if let Some(settings) = settings {
@@ -77,9 +69,7 @@ impl Instance {
             std::fs::write(data.path().join("state.json"), state.to_string()).expect("write state.json");
         }
         let child = spawn(data.path(), home.path(), args);
-        let mut instance = Instance { child: Some(child), data, home, _guard: guard };
-        instance.wait_ready();
-        instance
+        Instance { child: Some(child), data, home, _seat: seat }
     }
 
     pub fn restart(&mut self) {
@@ -90,7 +80,6 @@ impl Instance {
             std::thread::sleep(Duration::from_millis(100));
         }
         self.child = Some(spawn(self.data.path(), self.home.path(), &[]));
-        self.wait_ready();
     }
 
     pub fn data_dir(&self) -> &Path {
@@ -103,19 +92,6 @@ impl Instance {
 
     pub fn endpoint(&self) -> Option<EndpointInfo> {
         self.run_dir().live_endpoint().ok().flatten()
-    }
-
-    fn wait_ready(&mut self) {
-        let started = Instant::now();
-        while self.endpoint().is_none() {
-            if let Some(child) = self.child.as_mut()
-                && let Ok(Some(status)) = child.try_wait()
-            {
-                panic!("the browser exited before it was ready: {status}");
-            }
-            assert!(started.elapsed() < Duration::from_secs(60), "the browser did not write endpoint.json");
-            std::thread::sleep(Duration::from_millis(100));
-        }
     }
 
     pub fn command(&self) -> Command {
@@ -170,6 +146,10 @@ impl Instance {
         McpProcess::spawn(self.command().arg("mcp").args(args).arg("--no-launch"))
     }
 
+    pub fn mcp_as(&self, agent: &str) -> McpProcess {
+        McpProcess::spawn(self.command().args(["--agent", agent, "mcp", "--profile", "full", "--no-launch"]))
+    }
+
     pub fn eventually<T>(&self, what: &str, mut probe: impl FnMut() -> Option<T>) -> T {
         let started = Instant::now();
         loop {
@@ -177,7 +157,7 @@ impl Instance {
                 return found;
             }
             assert!(started.elapsed() < WAIT, "timed out waiting for {what}");
-            std::thread::sleep(Duration::from_millis(200));
+            std::thread::sleep(Duration::from_millis(100));
         }
     }
 

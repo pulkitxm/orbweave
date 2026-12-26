@@ -28,11 +28,11 @@ pub const CORPUS: [&str; 10] = [
     "article-3.html",
 ];
 
-const SUITES: [&str; 8] = ["size", "startup", "tabs", "load", "idle", "memory", "sleep", "agent"];
+const SUITES: [&str; 9] = ["size", "startup", "tabs", "load", "idle", "memory", "sleep", "crowd", "agent"];
 
 pub const BLANK: &str = "blank-ntp.html";
 
-const USAGE: &str = "usage: bench <preflight|size|startup|tabs|load|idle|memory|sleep|agent|all|report> [options]
+const USAGE: &str = "usage: bench <preflight|size|startup|tabs|load|idle|memory|sleep|crowd|agent|all|report> [options]
 
 suites:
   preflight           print the machine and whether it is quiet enough to measure
@@ -43,6 +43,7 @@ suites:
   idle                CPU use at rest, and CPU time used to get there
   memory              memory with a number of open tabs
   sleep               orbweave memory before and after its tabs go to sleep
+  crowd               orbweave start, tab opening and rest with 300 tabs in the profile
   agent               orbweave command latency over the CLI and MCP
   all                 every suite above
   report DIR [--html] print the results in a directory again as tables
@@ -51,12 +52,12 @@ options:
   --runs N            measured repetitions per scenario and browser
   --warmup N          discarded launches before measuring (startup, agent)
   --cold N            cold starts per browser; drops the file cache, needs root or passwordless sudo
-  --opens N           tabs opened per run (tabs, default 5)
+  --opens N           tabs opened per run (tabs, crowd, default 5)
   --pages N           corpus pages to use (load, idle, default 10)
   --duration S        idle sampling window in seconds (default 60)
   --settle S          seconds to wait after pages load (default 15 idle, 10 memory)
   --window S          memory sampling window in seconds (default 10)
-  --tabs LIST         tab counts, such as 1,10,30 (memory) or 20 (sleep)
+  --tabs LIST         tab counts, such as 1,10,30 (memory), 20 (sleep) or 300 (crowd)
   --own-sites         open every tab from its own site, N.localhost (memory, sleep)
   --sleep-after S     bench tab sleep timer in seconds (sleep, default 30)
   --browsers LIST     orbweave,chromium,chrome,firefox,brave,epiphany,orbweave-open (default: all)
@@ -421,6 +422,7 @@ fn measure(options: Options, root: PathBuf, app: PathBuf, work: PathBuf, preflig
             "idle" => suites::idle::run(&ctx),
             "memory" => suites::memory::run(&ctx),
             "sleep" => suites::sleep::run(&ctx),
+            "crowd" => suites::crowd::run(&ctx),
             _ => suites::agent::run(&ctx),
         };
         failures.extend(outcome.err());

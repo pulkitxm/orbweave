@@ -42,6 +42,14 @@ impl GValue {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct GdkKeymapKey {
+    pub keycode: c_uint,
+    pub group: c_int,
+    pub level: c_int,
+}
+
+#[repr(C)]
 pub(crate) struct GdkRectangle {
     pub x: c_int,
     pub y: c_int,
@@ -186,6 +194,7 @@ api! {
     fn g_main_loop_run(main_loop: Ptr);
     fn g_main_loop_quit(main_loop: Ptr);
     fn g_timeout_add_full(priority: c_int, interval: c_uint, function: SourceFunc, data: Ptr, notify: Ptr) -> c_uint;
+    fn g_source_remove(id: c_uint) -> c_int;
     fn g_idle_add_full(priority: c_int, function: SourceFunc, data: Ptr, notify: Ptr) -> c_uint;
     fn g_unix_signal_add(signal: c_int, function: SourceFunc, data: Ptr) -> c_uint;
     fn g_bytes_new(data: *const c_void, size: usize) -> Ptr;
@@ -256,6 +265,7 @@ api! {
     fn gtk_window_is_fullscreen(window: Ptr) -> c_int;
     fn gtk_window_minimize(window: Ptr);
     fn gtk_window_is_active(window: Ptr) -> c_int;
+    fn gtk_window_get_focus(window: Ptr) -> Ptr;
     fn gtk_widget_set_visible(widget: Ptr, visible: c_int);
     fn gtk_widget_get_visible(widget: Ptr) -> c_int;
     fn gtk_widget_set_parent(widget: Ptr, parent: Ptr);
@@ -283,6 +293,7 @@ api! {
     fn gtk_widget_grab_focus(widget: Ptr) -> c_int;
     fn gtk_widget_set_can_target(widget: Ptr, can_target: c_int);
     fn gtk_widget_set_can_focus(widget: Ptr, can_focus: c_int);
+    fn gtk_widget_set_focusable(widget: Ptr, focusable: c_int);
     fn gtk_widget_set_opacity(widget: Ptr, opacity: c_double);
     fn gtk_widget_set_overflow(widget: Ptr, overflow: c_int);
     fn gtk_widget_add_css_class(widget: Ptr, class: *const c_char);
@@ -292,6 +303,9 @@ api! {
     fn gtk_style_context_add_provider_for_display(display: Ptr, provider: Ptr, priority: c_uint);
     fn gtk_widget_insert_after(widget: Ptr, parent: Ptr, previous: Ptr);
     fn gtk_accessible_update_state_value(accessible: Ptr, count: c_int, states: *const c_int, values: *const GValue);
+    fn gtk_widget_action_set_enabled(widget: Ptr, action: *const c_char, enabled: c_int);
+    fn gtk_accessible_role_get_type() -> GType;
+    fn gtk_accessible_update_property_value(accessible: Ptr, count: c_int, names: *const c_int, values: *const GValue);
     fn gtk_widget_add_controller(widget: Ptr, controller: Ptr);
     fn gtk_widget_remove_controller(widget: Ptr, controller: Ptr);
     fn gtk_box_new(orientation: c_int, spacing: c_int) -> Ptr;
@@ -313,6 +327,8 @@ api! {
     fn gtk_printer_is_virtual(printer: Ptr) -> c_int;
     fn gtk_printer_accepts_pdf(printer: Ptr) -> c_int;
     fn gdk_display_get_default() -> Ptr;
+    fn gdk_display_map_keyval(display: Ptr, keyval: c_uint, keys: *mut *mut GdkKeymapKey, count: *mut c_int) -> c_int;
+    fn gdk_display_translate_key(display: Ptr, keycode: c_uint, state: c_uint, group: c_int, keyval: *mut c_uint, group_used: *mut c_int, level: *mut c_int, consumed: *mut c_uint) -> c_int;
     fn gdk_display_get_clipboard(display: Ptr) -> Ptr;
     fn gdk_display_get_default_seat(display: Ptr) -> Ptr;
     fn gdk_seat_get_pointer(seat: Ptr) -> Ptr;
@@ -361,6 +377,7 @@ api! {
     fn webkit_network_session_new(data: *const c_char, cache: *const c_char) -> Ptr;
     fn webkit_network_session_new_ephemeral() -> Ptr;
     fn webkit_network_session_get_cookie_manager(session: Ptr) -> Ptr;
+    fn webkit_cookie_manager_set_persistent_storage(manager: Ptr, filename: *const c_char, storage: c_int);
     fn webkit_network_session_get_website_data_manager(session: Ptr) -> Ptr;
     fn webkit_user_content_manager_new() -> Ptr;
     fn webkit_user_content_manager_add_script(manager: Ptr, script: Ptr);
@@ -390,9 +407,11 @@ api! {
     fn jsc_value_to_json(value: Ptr, indent: c_uint) -> *mut c_char;
     fn webkit_settings_new() -> Ptr;
     fn webkit_settings_set_user_agent(settings: Ptr, agent: *const c_char);
+    fn webkit_settings_set_hardware_acceleration_policy(settings: Ptr, policy: c_int);
     fn webkit_settings_set_enable_developer_extras(settings: Ptr, enabled: c_int);
     fn webkit_settings_set_enable_back_forward_navigation_gestures(settings: Ptr, enabled: c_int);
     fn webkit_web_view_load_uri(view: Ptr, uri: *const c_char);
+    fn webkit_web_view_load_alternate_html(view: Ptr, content: *const c_char, content_uri: *const c_char, base_uri: *const c_char);
     fn webkit_web_view_reload(view: Ptr);
     fn webkit_web_view_stop_loading(view: Ptr);
     fn webkit_web_view_go_back(view: Ptr);
@@ -405,6 +424,7 @@ api! {
     fn webkit_web_view_can_go_forward(view: Ptr) -> c_int;
     fn webkit_web_view_get_estimated_load_progress(view: Ptr) -> c_double;
     fn webkit_web_view_is_playing_audio(view: Ptr) -> c_int;
+    fn webkit_web_view_get_is_web_process_responsive(view: Ptr) -> c_int;
     fn webkit_web_view_set_background_color(view: Ptr, color: *const GdkRgba);
     fn webkit_web_view_execute_editing_command(view: Ptr, command: *const c_char);
     fn webkit_web_view_evaluate_javascript(

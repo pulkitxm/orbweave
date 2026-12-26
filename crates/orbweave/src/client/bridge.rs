@@ -13,6 +13,8 @@ use crate::role::McpOptions;
 pub const REPLAY_ID: &str = "orbweave-bridge-initialize";
 pub const RECONNECT_ATTEMPTS: u32 = 3;
 const RECONNECT_PAUSE: Duration = Duration::from_millis(500);
+const RESTARTED: &str = "the browser restarted; retry the call";
+const INPUT_ENDED: &str = "the input ended before the call finished, so it was cancelled";
 
 pub fn hello(options: &McpOptions) -> Value {
     json!({ "client": "mcp", "agent": options.client.agent, "profile": options.profile, "packs": options.packs })
@@ -40,9 +42,9 @@ pub fn classify(line: &str) -> Line {
     }
 }
 
-pub fn restart_error(id: &str) -> String {
+pub fn lost_error(id: &str, reason: &str) -> String {
     let id: Value = serde_json::from_str(id).unwrap_or(Value::Null);
-    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32000, "message": "the browser restarted; retry the call" } }).to_string()
+    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32000, "message": reason } }).to_string()
 }
 
 pub fn replayed_initialize(line: &str) -> Option<String> {
@@ -88,7 +90,7 @@ impl Bridge {
         if let Line::Request { id, .. } = kind
             && self.state().inflight.remove(id)
         {
-            self.print(&restart_error(id));
+            self.print(&lost_error(id, RESTARTED));
         }
     }
 
@@ -150,10 +152,11 @@ impl Bridge {
     fn disconnected(&self) {
         let mut state = self.state();
         state.writer = None;
+        let reason = if state.input_done { INPUT_ENDED } else { RESTARTED };
         let lost: Vec<String> = std::mem::take(&mut state.inflight).into_iter().collect();
         drop(state);
         for id in lost {
-            self.print(&restart_error(&id));
+            self.print(&lost_error(&id, reason));
         }
     }
 
@@ -256,10 +259,10 @@ mod tests {
 
     #[test]
     fn lost_calls_get_an_error_with_their_own_id() {
-        let error: Value = serde_json::from_str(&restart_error("\"x1\"")).unwrap();
+        let error: Value = serde_json::from_str(&lost_error("\"x1\"", RESTARTED)).unwrap();
         assert_eq!(error["id"], "x1");
         assert_eq!(error["error"]["code"], -32000);
-        let numeric: Value = serde_json::from_str(&restart_error("7")).unwrap();
+        let numeric: Value = serde_json::from_str(&lost_error("7", INPUT_ENDED)).unwrap();
         assert_eq!(numeric["id"], 7);
     }
 

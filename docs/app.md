@@ -41,7 +41,7 @@ Every OS uses the same layout under the data directory (`~/Library/Application S
 All browser state lives on the main thread in one `Browser` value (`browser/mod.rs`), kept in a thread local. Nothing else owns state.
 
 - `browser::with(app, |browser, app| ...)` is the only way in. If a call is already running (a handler that triggers a platform callback), the job is queued and runs right after the current one, so there is no reentrancy.
-- After each job, `Browser::flush` pushes one `state` message to every ready chrome window if anything changed, and schedules a debounced save.
+- After each job, `Browser::flush` sends every ready chrome window the whole `state` once and then one `patch` with what changed (`browser/patch.rs`), and schedules a debounced save.
 - Platform events arrive through `browser::handle` and are routed in `Browser::on_event`:
 
 | Event | Goes to |
@@ -70,6 +70,21 @@ Every command, from every surface, goes through `dispatch::dispatch(app, browser
 5. `commands/surfaces/audit.rs` records the agent call, allowed or denied.
 6. The handler runs with `Ctx { app, browser, caller }` and answers once through its `Responder`. A handler may keep the responder and answer later (after a load, a timer or a reply from the page). Dropping it unanswered reports an internal error.
 
+### Agent scripts and the storage of a site
+
+Agents send their own JavaScript with `evaluate`, with `js` in `wait.for`, `wait.any` and `watch.create`, with `init.script`, and as markup in a canned `route` response. Steps of `run`, `parallel` and `macro.run` call the same commands. Extraction takes locators, not code, and boosts are for the person only (`boost.*` is Admin, `boosts` is a reserved setting).
+
+A script world hides variables, not storage. `WKContentWorld` on macOS, the isolated world on Windows and the script world on Linux all share the document with the page, so a script in any of them can read `localStorage`, `sessionStorage` and IndexedDB, open a frame or a worker of the same site, send a request with the person's cookies, or add a script element that the page then runs itself. Taking storage out of the agent world would leave the last way open, so there is no complete wall on any of the three engines, and the rule is the same on all of them:
+
+- In a Space that keeps sign-ins, an agent's script waits for the person's approval, once per site, Space and task. The question names the site and says that scripts can read what it keeps. **Allow for this task** covers every script command on that site in that Space until the agent is stopped; **Allow once** covers one call.
+- A Space keeps sign-ins unless it is temporary (`ephemeral`). A temporary Space counts too once it was forked or loaded from a saved session, a saved login or card was filled there, or a tab of it was handed to the person (`keeps_sign_ins` in `commands/env/storage.rs`). A person who signs in to a temporary Space without a handoff shares that sign-in with its agents.
+- The site is the origin the page itself reports, not the address in the tab, so a blank window counts as the site whose storage it can reach. The script carries the site it was allowed on and does nothing on another one. A wait that follows the page to another site asks again; a watcher or a canned response stays on its site.
+- `evaluate` with `world: page` asks in every Space, after the `page.page_world_eval` grant. `init.script` is Sensitive, and its question says that it runs on every site.
+- The approval follows the Space's confirm setting: `never` asks nothing, `always` asks in temporary Spaces too. A remote token without the `full` scope runs no scripts where they would need approval.
+- Cookies stay off limits in the agent world (`document.cookie` throws). This is a reminder to use `cookies.get`, not a wall.
+
+The rule lives in `commands/page/scripts.rs` and `scripts_ask` in `commands/surfaces/policy.rs`. Any new command that runs code from an agent goes through `scripts::allow`.
+
 `Caller` is `Human(Surface)` (chrome window, menu, shortcut, terminal, handoff) or `Agent { id, client, connection }`. The CLI counts as human only when stdin and stdout are a terminal and no agent marker is set (`ORBWEAVE_AGENT`, `--agent`, or a known agent environment variable).
 
 ### Errors
@@ -94,7 +109,7 @@ A command error is `{code, message, hint}`. Only these 16 codes exist: `not_foun
 | `timers` | one heap of deadlines; fires jobs back on the main thread (`browser.timers.after(delay, job)`) |
 | `ipc-accept` | accepts local socket connections |
 | `ipc-connection` (one per client) | reads the hello line, then runs `mcp::Server::serve_stream`; each call crosses to the main thread through `Proxy::send` and waits on a channel |
-| `watch-parent` | only with `ORBWEAVE_WATCH_PID` |
+| `watch-parent` | only with `ORBWEAVE_WATCH_PID`; waits for that process to end |
 
 ### Connections
 

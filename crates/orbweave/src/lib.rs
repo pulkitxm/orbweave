@@ -17,13 +17,16 @@ pub fn main() -> ExitCode {
     let entered = orbweave_sys::clock::monotonic_ns();
     let (args, bench_flags) = bench::take_flags(std::env::args().skip(1).collect());
     let args = commands::data::update::take_launch_flags(args);
+    if let Some(code) = commands::data::update::helper(&args) {
+        return code;
+    }
     match role::parse(&args, &ProcessEnvironment).and_then(role::prepare) {
         Ok(Role::Browser(options)) => {
             bench::start(bench::resolve(bench_flags, &ProcessEnvironment), entered);
             if bench::enabled() {
                 return browser::launch(options);
             }
-            commands::data::update::early_guard().unwrap_or_else(|| browser::launch(options))
+            commands::data::update::early_guard(&options).unwrap_or_else(|| browser::launch(options))
         }
         Ok(Role::Cli(options)) => client::run(options),
         Ok(Role::Mcp(options)) => client::bridge::run(options),

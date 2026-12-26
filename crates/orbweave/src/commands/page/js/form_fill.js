@@ -12,10 +12,12 @@
     if (job.document !== null && !(rules.visible(el) && rules.free(el))) continue;
     const entry = rules.entryFor(el, kind, value);
     if (!entry) continue;
+    if (job.private) el.style.setProperty("-webkit-text-security", "disc", "important");
     try {
       await __orbweave.run({ op: entry.op, args: Object.assign({ ref, timeout_ms: job.timeout }, entry.args) });
       filled += 1;
     } catch (error) {
+      if (error.code === "paused_by_user") throw error;
       continue;
     }
   }

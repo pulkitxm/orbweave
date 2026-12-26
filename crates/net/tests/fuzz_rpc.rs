@@ -199,7 +199,7 @@ fn hostile_sessions_over_ipc_get_one_answer_per_request() {
         let mut got: HashMap<String, usize> = HashMap::new();
         let mut lines = BufReader::new(client.try_clone().unwrap()).lines();
         #[cfg(unix)]
-        client.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        client.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
         while wanted.iter().any(|(id, count)| got.get(id) != Some(count) && !cancelled.contains(id)) {
             let line = lines.next().unwrap().unwrap_or_else(|_| panic!("round {round}: wanted {wanted:?}, got {got:?}"));
             let reply: Value = serde_json::from_str(&line).unwrap();

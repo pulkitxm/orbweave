@@ -26,6 +26,7 @@ pub struct PageRules {
     pub neutral: Vec<Value>,
     pub parameters: Vec<Value>,
     pub policies: Vec<Value>,
+    pub policies_off: Vec<Value>,
     pub hiding_off: Vec<Value>,
     pub scripts_off: Vec<Value>,
 }
@@ -37,6 +38,7 @@ impl PageRules {
         self.neutral.extend(other.neutral);
         self.parameters.extend(other.parameters);
         self.policies.extend(other.policies);
+        self.policies_off = other.policies_off;
         self.hiding_off = other.hiding_off;
         self.scripts_off = other.scripts_off;
     }
@@ -209,6 +211,7 @@ fn page_rules(parsed: &mut Parsed, exceptions: &Exceptions, shared: &Rules) -> P
         neutral: std::mem::take(&mut parsed.rules.neutral),
         parameters: std::mem::take(&mut parsed.rules.parameters),
         policies: std::mem::take(&mut parsed.rules.policies),
+        policies_off: shared.policy_exceptions.clone(),
         hiding_off: off_pages(&[&shared.allowed_pages, &shared.no_specific_hiding]),
         scripts_off: off_pages(&[&shared.allowed_pages]),
         ..PageRules::default()

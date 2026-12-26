@@ -42,6 +42,7 @@ $ orbweave space access Research read_only</code></pre>
 <ol class="steps">
   <li>A Sensitive call returns <code>approval_required</code> with an id and does nothing yet.</li>
   <li>A card in the sidebar says which agent wants what. Choose <strong>Allow once</strong>, <strong>Allow for this task</strong>, <strong>Deny</strong> or <strong>Always deny</strong>.</li>
+  <li>Scripts an agent writes can read everything a site keeps, your sign-in included. So <code>evaluate</code>, <code>js</code> in waits and watchers, and <code>route</code> with a response ask once per site, Space and task. An ephemeral Space without sign-ins asks nothing.</li>
   <li>The agent waits with <code>approval_wait</code> and calls again. Without an answer the request is denied after 120 seconds.</li>
 </ol>
 <pre data-lang="sh" data-title="Terminal"><code>$ orbweave upload label:CV --files /home/ada/cv.pdf
@@ -80,7 +81,7 @@ $ orbweave agents resume</code></pre>
 
 <h2>What agents cannot do</h2>
 <ul>
-  <li><strong>Read saved passwords.</strong> The browser fills them. No tool returns them, and filled secrets are removed from results.</li>
+  <li><strong>Read saved passwords.</strong> The browser fills them. No tool returns them, filled secrets are removed from results, and agents cannot run scripts on a site while it holds a filled secret.</li>
   <li><strong>Read cookie values,</strong> except in ephemeral Spaces and those in <code>env.cookie_value_spaces</code>. Listing cookies needs approval too.</li>
   <li><strong>Answer their own approvals,</strong> or change their own access.</li>
   <li><strong>Move your cursor.</strong> Input goes to the agent's page only.</li>

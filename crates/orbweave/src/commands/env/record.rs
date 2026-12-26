@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use orbweave_core::AgentAccess;
 use orbweave_platform::slices::env::{BarStyle, HighlightBox, Overlay, RecorderOptions, Ripple, VideoFormat};
 use orbweave_platform::{App, Rect, WebViewId, World};
 use orbweave_registry::{Effects, Example, Field, Permission, Shape};
@@ -11,6 +12,7 @@ use super::util::{self, flag, int, num, text};
 use super::{spec, tab_param};
 use crate::browser::Browser;
 use crate::command::{Caller, Command, Ctx, Responder};
+use crate::commands::page::common::space_access;
 use crate::error::{CommandError, ErrorCode};
 
 pub const FORMATS: &[&str] = &["mp4", "webm", "gif"];
@@ -19,6 +21,7 @@ pub const CHROME: &[&str] = &["none", "minimal", "window"];
 pub const PACES: &[&str] = &["human", "fast"];
 pub const PATHS: &[&str] = &["eased", "direct"];
 pub const POSITIONS: &[&str] = &["bottom", "top"];
+const WAITING: Duration = Duration::from_millis(200);
 const RIPPLE_MS: u128 = 600;
 const IDLE_CAP_MS: u64 = 400;
 const GLIDE_MS: u128 = 450;
@@ -488,14 +491,41 @@ fn schedule(browser: &mut Browser, id: String, delay: Duration) {
     browser.timers.after(delay, Box::new(move |browser: &mut Browser, app: &mut App| tick(browser, app, id)));
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Standing {
+    Rolling,
+    Waiting,
+    Over,
+}
+
+fn standing(browser: &Browser, recording: &Recording) -> Standing {
+    let Some(agent) = &recording.owner else {
+        return Standing::Rolling;
+    };
+    let Some((space, tab)) = browser.state.find_tab(&recording.tab) else {
+        return Standing::Waiting;
+    };
+    let own = tab.owner.as_ref().map_or(tab.background, |owner| owner == agent);
+    if !own || browser.agents.is_stopped(agent) {
+        Standing::Over
+    } else if browser.agents.is_paused(agent) || space_access(browser, &space.id) == AgentAccess::Off {
+        Standing::Waiting
+    } else {
+        Standing::Rolling
+    }
+}
+
 fn tick(browser: &mut Browser, app: &mut App, id: String) {
     let now = Instant::now();
+    match browser.env.recordings.items.get(&id).filter(|recording| !recording.stopping).map(|recording| standing(browser, recording)) {
+        None => return,
+        Some(Standing::Over) => return finish_when_idle(browser, app, id, Responder::discard(), 0),
+        Some(Standing::Waiting) => return schedule(browser, id, WAITING),
+        Some(Standing::Rolling) => {}
+    }
     let Some(recording) = browser.env.recordings.items.get_mut(&id) else {
         return;
     };
-    if recording.stopping {
-        return;
-    }
     let interval = recording.interval;
     if recording.inflight || browser.tabs.webview(&recording.tab) != Some(recording.webview) {
         schedule(browser, id, interval);
@@ -715,7 +745,7 @@ fn tab_recordings(ctx: &mut Ctx<'_>, args: &Value) -> Result<Vec<String>, Comman
         .recordings
         .items
         .values()
-        .filter(|recording| !recording.stopping)
+        .filter(|recording| !recording.stopping && (owner.is_none() || recording.owner == owner))
         .filter(|recording| match (&explicit, &current) {
             (Some(tab), _) => &recording.tab == tab,
             (None, Some(tab)) => &recording.tab == tab || recording.owner == owner,

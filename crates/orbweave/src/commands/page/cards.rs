@@ -4,11 +4,11 @@ use orbweave_registry::{CommandSpec, Effects, Example, Field, Permission, Shape}
 use serde_json::{Value, json};
 
 use super::common::{ACT, ACTION_TIMEOUT, Access, Then, action_params, display_ref, envelope_shape, text, with_live};
-use super::engine;
 use super::envelope::{Action, envelope_text, finish};
 use super::form_autofill::{Form, Job, card_value, job_body};
 use super::vault::{remember_secret, vault_spec};
 use super::vault_store::{Saved, delete_secret, person_only, site_origin, store_secret, stored_secret};
+use super::{engine, secrecy};
 use crate::browser::Browser;
 use crate::command::Command;
 use crate::error::{CommandError, ErrorCode, Failure};
@@ -345,10 +345,19 @@ fn fill_part(browser: &mut Browser, app: &mut App, tab: &str, target: &str, card
                 Err(error) => return done(browser, app, Err(Failure::Command(error))),
             };
             if kind == "cc-number" {
+                if let Err(error) = secrecy::hold_secret(browser, &tab) {
+                    return done(browser, app, Err(Failure::Command(error)));
+                }
                 remember_number(browser, &tab, &card.id, &value);
             }
             let field = get("ref").unwrap_or_default().to_owned();
-            let job = Job { origin: &origin, document: None, timeout: ACTION_TIMEOUT, fields: vec![(field.clone(), kind, value)] };
+            let job = Job {
+                origin: &origin,
+                document: None,
+                private: kind == "cc-number",
+                timeout: ACTION_TIMEOUT,
+                fields: vec![(field.clone(), kind, value)],
+            };
             engine::call_eval(
                 browser,
                 app,

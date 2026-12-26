@@ -22,7 +22,7 @@ description: An open source Arc alternative with an agent API, compared with Arc
 </table>
 <p>Notes:</p>
 <ul>
-<li><strong>Arc</strong> stopped receiving new features in 2025 when The Browser Company shifted to Dia, Atlassian completed its acquisition of the company in October 2025, and Arc was shut down on December 22, 2026. Arc's design is the main inspiration for orbweave's sidebar and <a href="/docs/spaces/#spaces-compared-with-browser-profiles">Spaces</a>.</li>
+<li><strong>Arc</strong> stopped receiving new features in 2025 when The Browser Company shifted to Dia, Atlassian completed its acquisition of the company in October 2025, and Arc was shut down on December 22, 2026. If you used it, see <a href="/move-from-arc/">how to move from Arc to orbweave</a>. Arc's design is the main inspiration for orbweave's sidebar and <a href="/docs/spaces/#spaces-compared-with-browser-profiles">Spaces</a>.</li>
 <li><strong>"Bundled engine: large"</strong> means the browser downloads and updates its own engine, typically adding hundreds of megabytes. Safari and orbweave use the engine the OS already has.</li>
 <li><strong>Built-in agent API</strong> means a way for your own agent to drive your everyday browser. Automation protocols (DevTools Protocol, WebDriver) exist in several browsers, but they are designed for testing and debugging, usually need a separate profile or a debugging port, and have no permission model for logged-in sessions.</li>
 </ul>
@@ -110,7 +110,7 @@ description: An open source Arc alternative with an agent API, compared with Arc
 <details><summary>Is orbweave a Chromium fork?</summary><p>No. It uses the engine your OS ships: WebKit through WKWebView on macOS, WebView2 (which is Chromium based) on Windows, and WebKitGTK on Linux. orbweave does not modify any engine.</p></details>
 <details><summary>Can I use orbweave with Playwright?</summary><p>Not through a debugging port, because orbweave does not open one. Agents use orbweave's own CLI, MCP server or HTTP API instead, which cover the same kinds of actions: snapshots, clicks, form fills, waits, screenshots and extraction.</p></details>
 <details><summary>Does orbweave include an AI assistant?</summary><p>No. orbweave ships no model. You connect the agent you already use, such as Claude Code, Codex or Cursor, through MCP or the CLI.</p></details>
-<details><summary>Will orbweave import from Arc?</summary><p>Yes. It reads Spaces and pinned tabs from Arc's sidebar file, and bookmarks from Chrome, Edge, Brave, Firefox and Safari. See <a href="/docs/import/#importing-from-arc">importing from Arc</a>.</p></details>
+<details><summary>Will orbweave import from Arc?</summary><p>Yes. It reads Spaces and pinned tabs from Arc's sidebar file, and bookmarks from Chrome, Edge, Brave, Firefox and Safari. <a href="/move-from-arc/">Move from Arc to orbweave</a> has the steps and what stays behind.</p></details>
 
 <h2>Related</h2>
 <div class="cards">

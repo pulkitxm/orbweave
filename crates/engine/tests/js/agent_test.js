@@ -913,13 +913,48 @@ test("a message shows up in the next diff", async () => {
   includes(second.text, '+ text "Two rooms left"');
 });
 
+function renew(...names) {
+  const main = document.querySelector("main");
+  for (const child of main.childNodes.slice()) main.removeChild(child);
+  for (const name of names) main.appendChild(document.createElement("button")).appendChild(document.createTextNode(name));
+}
+
 test("a replaced node with the same name keeps its ref", async () => {
   load('<html><body><main><button>Save</button></main></body></html>');
   const before = (await run("snapshot", { interactive: true })).text.match(/@e\d+/)[0];
-  const main = document.querySelector("main");
-  main.innerHTML = "<button>Save</button><button>Cancel</button>";
+  renew("Save", "Cancel");
   const after = await run("snapshot", { interactive: true });
   includes(after.text, 'button "Save" ' + before);
+});
+
+async function sharesNoRef(takeOver) {
+  load("<html><body><main><button>Save</button></main></body></html>");
+  const before = (await run("snapshot", { interactive: true })).text.match(/@(e\d+)/)[1];
+  const old = document.querySelector("button");
+  renew("Save");
+  await takeOver(before);
+  const fresh = document.querySelector("button");
+  document.querySelector("main").appendChild(old);
+  const refs = [];
+  for (const el of [fresh, old]) refs.push(internals.refs.refFor(el));
+  equal(refs[0], before, "the new button keeps the ref");
+  truthy(refs[1] !== refs[0], "the old button has a ref of its own, not " + refs[1]);
+  truthy(internals.refs.nodeId(old) !== internals.refs.nodeId(fresh), "the old button is another node");
+  truthy(internals.refs.deref(refs[0]) === fresh && internals.refs.deref(refs[1]) === old, "each ref leads to its own button");
+}
+
+test("an element that comes back after a snapshot gave its ref away gets its own", () => sharesNoRef(() => run("snapshot", { interactive: true })));
+
+test("an element that comes back after its ref was found again gets its own", () => sharesNoRef((ref) => run("rect", { refs: [ref] })));
+
+test("an element found again keeps the ref it was shown with", async () => {
+  load("<html><body><main><button>Save</button></main></body></html>");
+  const lost = internals.refs.refFor(document.querySelector("button"));
+  renew("Save");
+  const fresh = document.querySelector("button");
+  const shown = internals.refs.refFor(fresh);
+  truthy(internals.refs.deref(lost) === fresh, "the lost ref finds the button");
+  equal(internals.refs.refFor(fresh), shown);
 });
 
 test("lists of cards read without empty lines", async () => {

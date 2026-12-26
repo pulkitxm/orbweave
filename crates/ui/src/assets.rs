@@ -22,7 +22,9 @@ pub const ASSETS: &[Asset] = &[
     asset!("start.html", HTML),
     asset!("tasks.html", HTML),
     asset!("import.html", HTML),
+    asset!("stopped.html", HTML),
     asset!("warning.html", HTML),
+    asset!("certificate.html", HTML),
     asset!("tokens.css", CSS),
     asset!("ui.css", CSS),
     asset!("pages.css", CSS),
@@ -50,5 +52,7 @@ pub const ASSETS: &[Asset] = &[
     asset!("start.js", JS),
     asset!("tasks.js", JS),
     asset!("import.js", JS),
+    asset!("stopped.js", JS),
     asset!("warning.js", JS),
+    asset!("certificate.js", JS),
 ];

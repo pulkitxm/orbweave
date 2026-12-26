@@ -84,10 +84,10 @@
   });
 
   test('the peek bar grows with the text size', () => {
-    eq(L.peekFrame(1200, 800, 'panel', 1).web.y, 48 + L.PEEK_BAR);
-    eq(L.peekFrame(1200, 800, 'panel', 2).web.y, 48 + L.PEEK_BAR * 2);
-    const { card, web } = L.peekFrame(1200, 800, 'pip', 2);
-    eq([web.y - card.y, web.height + web.y], [L.PIP_BAR * 2, card.y + card.height]);
+    eq(L.peekFrame(1200, 800, 'panel', 40).web.y, 88);
+    eq(L.peekFrame(1200, 800, 'panel', 80).web.y, 128);
+    const { card, web } = L.peekFrame(1200, 800, 'pip', 64);
+    eq([web.y - card.y, web.height + web.y], [64, card.y + card.height]);
   });
 
   test('changes in the background are read out once', () => {
@@ -100,12 +100,23 @@
     eq(A.news(null, before), []);
     eq(next(() => {}), []);
     eq(next((s) => (s.downloads[0].received = 9)), []);
-    eq(next((s) => (s.downloads[0].state = 'done')), ['a.pdf downloaded']);
-    eq(next((s) => Object.assign(s.downloads[0], { state: 'failed', error: 'no space' })), ['a.pdf did not download: no space']);
+    eq(next((s) => (s.downloads[0].state = 'done')), []);
     eq(next((s) => (s.active_space = 's_work')), ['Space: Work']);
     eq(next((s) => (s.agents[0].paused = true)), ['Research agent paused']);
     eq(next((s) => (s.agents = [])).length, A.visible(Object.assign({}, before, { agents: [] })) ? 1 : 0);
     eq(next((s) => (s.update = { pill: { label: 'Relaunch to update' } })), ['Relaunch to update']);
+  });
+
+  test('a download that ends is told once, and not when an agent asked for it', () => {
+    const before = Object.assign(Fixtures.state(), { downloads: [{ download: 'd1', tab: 't_news', name: 'a.pdf', state: 'in_progress', received: 1 }] });
+    const after = (change, tab) => Object.assign({}, before, { tabs: { t_agent: { id: 't_agent', owner: 'a_1' } }, downloads: [Object.assign({}, before.downloads[0], change, tab ? { tab } : {})] });
+    const told = (next, from) => A.finishedDownloads(from || before, next);
+    eq(told(after({ received: 9 })), []);
+    eq(told(after({ state: 'done' })), [{ failed: false, text: 'a.pdf downloaded' }]);
+    eq(told(after({ state: 'failed', error: 'no space' })), [{ failed: true, text: 'a.pdf did not download: no space' }]);
+    eq(told(after({ state: 'done' }), after({ state: 'done' })), []);
+    eq(told(after({ state: 'done' }, 't_agent')), []);
+    eq(A.finishedDownloads(null, after({ state: 'done' })), []);
   });
 
   const NOW = new Date(2027, 0, 10, 12).getTime();

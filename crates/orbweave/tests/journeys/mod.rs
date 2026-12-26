@@ -3,7 +3,7 @@
 use std::io::{BufRead, BufReader, Lines, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use orbweave::client::Connection;
@@ -19,6 +19,7 @@ use crate::support::{Run, command};
 const CITIES: &[&str] = &["Lisbon", "Lisburn", "Lima", "Lille", "Porto"];
 const STOCK_PAGES: usize = 3;
 const STOCK_ROWS: usize = 24;
+static STARTING: Mutex<()> = Mutex::new(());
 
 #[derive(Default)]
 pub struct Ledger {
@@ -278,6 +279,7 @@ impl Agent {
     }
 
     fn connect(app: &App, name: &str, words: &[&str]) -> Agent {
+        let one_at_a_time = STARTING.lock().unwrap_or_else(PoisonError::into_inner);
         let mut child = command(app.data_dir())
             .args(words)
             .arg("--no-launch")
@@ -286,6 +288,7 @@ impl Agent {
             .stderr(Stdio::inherit())
             .spawn()
             .expect("start orbweave mcp");
+        drop(one_at_a_time);
         let stdin = child.stdin.take();
         let lines = BufReader::new(child.stdout.take().expect("stdout")).lines();
         let mut agent = Agent { child, stdin, lines, next: 0 };
@@ -310,7 +313,7 @@ impl Agent {
             let line = self.lines.next().expect("a reply line").expect("read a reply");
             let Ok(reply) = serde_json::from_str::<Value>(&line) else { continue };
             if reply["id"] == json!(id) {
-                return reply["result"].clone();
+                return reply.get("result").unwrap_or(&reply).clone();
             }
         }
     }
@@ -337,7 +340,7 @@ impl Agent {
     pub fn says(&mut self, tool: &str, arguments: Value) -> String {
         let result = self.request("tools/call", json!({ "name": tool, "arguments": arguments }));
         let text = result["content"][0]["text"].as_str().unwrap_or_default().to_owned();
-        assert_eq!(result["isError"], json!(false), "{tool} {arguments} failed: {text}");
+        assert_eq!(result["isError"], json!(false), "{tool} {arguments} failed: {result}");
         text
     }
 

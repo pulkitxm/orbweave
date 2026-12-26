@@ -32,6 +32,10 @@
     return host + rest;
   }
 
+  function addressOf(url) {
+    return /^orbweave:\/\/(start|chrome\/start\.html)\/?$/.test(url) ? '' : url;
+  }
+
   function displayTitle(tab) {
     if (!tab) return '';
     if (tab.title && tab.title.trim()) return tab.title.trim();
@@ -145,6 +149,12 @@
     return (words[0][0] + words[1][0]).toUpperCase();
   }
 
+  function security(url, failed) {
+    if (failed) return 'none';
+    if (/^https:/i.test(url)) return 'secure';
+    return /^http:/i.test(url) && !/^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(url) ? 'insecure' : 'none';
+  }
+
   function siteKey(url) {
     const match = /^(https?):\/\/([^\/?#]*)/i.exec(String(url || ''));
     if (!match) return '';
@@ -153,5 +163,13 @@
     return host.replace(/^(www\.)+/i, '').toLowerCase();
   }
 
-  root.OrbFormat = { day, time, siteKey, splitUrl, hostOf, displayUrl, displayTitle, bytes, middle, timeLeft, count, ago, fraction, downloadCaption, looksLikeUrl, toUrl, initials };
+  function tell(node, text) {
+    if (node.textContent === text) return;
+    const line = root.document.createElement('p');
+    line.className = 'told';
+    line.textContent = text;
+    node.replaceChildren(...(text ? [line] : []));
+  }
+
+  root.OrbFormat = { addressOf, day, time, security, siteKey, splitUrl, hostOf, displayUrl, displayTitle, bytes, middle, timeLeft, count, ago, fraction, downloadCaption, looksLikeUrl, toUrl, initials, tell };
 })(globalThis);

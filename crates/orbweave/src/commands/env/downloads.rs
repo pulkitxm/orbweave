@@ -71,7 +71,7 @@ impl Downloads {
         self.items.iter().find(|item| item.id == id)
     }
 
-    fn by_platform(&mut self, platform: u32) -> Option<&mut Download> {
+    pub fn by_platform(&mut self, platform: u32) -> Option<&mut Download> {
         self.items.iter_mut().rev().find(|item| item.platform == platform)
     }
 
@@ -643,8 +643,8 @@ pub fn on_event(browser: &mut Browser, app: &mut App, event: &Event) {
     match event {
         Event::DownloadStarted { webview, id, url, suggested_name } => {
             let (tab, owner) = tab_owner(browser, *webview);
-            let download = browser.env.downloads.start(*id, url, suggested_name, tab.clone(), owner);
-            browser.events.emit("download_started", json!({ "download": download, "name": suggested_name, "tab": tab }));
+            let download = browser.env.downloads.start(*id, url, suggested_name, tab.clone(), owner.clone());
+            browser.events.emit("download_started", json!({ "download": download, "name": suggested_name, "tab": tab, "owner": owner }));
         }
         Event::DownloadProgress { id, received, total } => {
             if let Some(item) = browser.env.downloads.by_platform(*id) {
@@ -691,7 +691,10 @@ fn finish(browser: &mut Browser, app: &mut App, platform: u32, path: Option<Path
         }
     }
     let item = item.clone();
-    browser.events.emit("download_done", json!({ "download": item.id, "state": item.state, "path": item.path, "name": item.name }));
+    browser.events.emit(
+        "download_done",
+        json!({ "download": item.id, "state": item.state, "path": item.path, "name": item.name, "owner": item.owner }),
+    );
     let waiters = std::mem::take(&mut browser.env.downloads.waiters);
     let mut claimed = false;
     for waiter in waiters {

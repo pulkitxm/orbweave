@@ -11,4 +11,4 @@ pub mod ws;
 mod sync;
 mod timed;
 
-pub use cancel::CancelFlag;
+pub use cancel::{CancelFlag, CancelHook};

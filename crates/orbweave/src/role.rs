@@ -83,7 +83,7 @@ pub fn looks_like_url(word: &str) -> bool {
     word.contains("://") || word.starts_with("about:") || word.starts_with("data:")
 }
 
-fn address(word: &str) -> Option<String> {
+pub fn address(word: &str) -> Option<String> {
     if looks_like_url(word) {
         return Some(word.to_owned());
     }

@@ -9,7 +9,8 @@ use super::common::{
 use super::engine;
 use super::envelope::{Action, envelope_text, finish};
 use crate::browser::Browser;
-use crate::command::{Command, Ctx, Responder};
+use crate::command::{Caller, Command, Ctx, Responder};
+use crate::commands::env::util::guard_file;
 use crate::error::{CommandError, ErrorCode, Failure};
 
 pub const BUTTONS: &[&str] = &["left", "right", "middle"];
@@ -605,12 +606,13 @@ pub fn allowed_upload(roots: &[String], path: &str) -> bool {
     roots.iter().filter_map(|root| std::fs::canonicalize(root).ok()).any(|root| real.starts_with(root))
 }
 
-pub fn check_uploads(browser: &Browser, paths: &[String]) -> Result<(), CommandError> {
+pub fn check_uploads(browser: &Browser, caller: &Caller, paths: &[String]) -> Result<(), CommandError> {
     let roots = &browser.settings.page.upload_roots;
     for path in paths {
         if !std::path::Path::new(path).is_absolute() {
             return Err(CommandError::denied(format!("{path} is not an absolute path")).with_hint("pass an absolute path"));
         }
+        guard_file(browser, caller, std::path::Path::new(path))?;
         let meta = std::fs::metadata(path).map_err(|error| CommandError::not_found(format!("{path}: {error}")))?;
         if !meta.is_file() {
             return Err(CommandError::not_found(format!("{path} is not a file")).with_hint("pass a file path"));
@@ -625,8 +627,8 @@ pub fn check_uploads(browser: &Browser, paths: &[String]) -> Result<(), CommandE
     Ok(())
 }
 
-pub fn load_files(browser: &Browser, paths: &[String]) -> Result<Vec<Value>, CommandError> {
-    check_uploads(browser, paths)?;
+pub fn load_files(browser: &Browser, caller: &Caller, paths: &[String]) -> Result<Vec<Value>, CommandError> {
+    check_uploads(browser, caller, paths)?;
     let mut files = Vec::new();
     for path in paths {
         let bytes = read_file(path, UPLOAD_LIMIT)?;
@@ -669,7 +671,7 @@ fn upload_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         .unwrap_or_default();
     let mode = text(&args, "mode").unwrap_or("auto").to_owned();
     if mode == "chooser" {
-        if let Err(error) = check_uploads(ctx.browser, &paths) {
+        if let Err(error) = check_uploads(ctx.browser, ctx.caller, &paths) {
             return responder.fail(error);
         }
         let label = text(&args, "target").unwrap_or_default().to_owned();
@@ -703,7 +705,7 @@ fn upload_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
             );
         });
     }
-    let files = match load_files(ctx.browser, &paths) {
+    let files = match load_files(ctx.browser, ctx.caller, &paths) {
         Ok(files) => files,
         Err(error) => return responder.fail(error),
     };
@@ -890,7 +892,7 @@ pub fn paste() -> Command {
             if let Err(error) = super::common::escalate(ctx, "upload", Permission::Sensitive, &args) {
                 return responder.fail(error);
             }
-            match load_files(ctx.browser, &paths) {
+            match load_files(ctx.browser, ctx.caller, &paths) {
                 Ok(files) => engine_args["files"] = json!(files),
                 Err(error) => return responder.fail(error),
             }

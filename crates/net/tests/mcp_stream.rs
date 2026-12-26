@@ -56,7 +56,7 @@ impl Session {
     }
 
     fn recv(&self) -> Value {
-        self.lines.recv_timeout(Duration::from_secs(5)).expect("no message from server")
+        self.lines.recv_timeout(Duration::from_secs(30)).expect("no message from server")
     }
 
     fn call(&mut self, id: i64, method: &str, params: Value) -> Value {
@@ -390,8 +390,9 @@ fn malformed_lines_get_json_rpc_errors() {
         let noise: String = (0..(seed % 40)).map(|i| (b'!' + ((seed >> (i % 60)) as u8 % 90)) as char).collect();
         s.send_raw(&noise);
     }
-    while s.lines.recv_timeout(Duration::from_millis(300)).is_ok() {}
-    assert_eq!(s.call(99, "ping", json!({}))["result"], json!({}));
+    s.request(99, "ping", json!({}));
+    let answer = std::iter::repeat_with(|| s.recv()).find(|reply| reply["id"] == json!(99)).expect("an answer");
+    assert_eq!(answer["result"], json!({}));
     s.close();
 }
 

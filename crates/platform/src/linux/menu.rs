@@ -3,16 +3,16 @@ use std::ffi::{c_int, c_uint};
 
 use super::dispatch;
 use super::ffi::{
-    FALSE, GdkRectangle, GraphenePoint, Ptr, TRUE, connect, cstring, disconnect_data, g_action_map_add_action, g_menu_append,
-    g_menu_append_section, g_menu_append_submenu, g_menu_new, g_object_ref, g_object_unref, g_signal_connect_data,
+    FALSE, GdkKeymapKey, GdkRectangle, GraphenePoint, Ptr, TRUE, connect, cstring, disconnect_data, g_action_map_add_action, g_free,
+    g_menu_append, g_menu_append_section, g_menu_append_submenu, g_menu_new, g_object_ref, g_object_unref, g_signal_connect_data,
     g_simple_action_group_new, g_simple_action_new, g_simple_action_set_enabled, gbool, gdk_display_get_default,
-    gdk_display_get_default_seat, gdk_seat_get_pointer, gdk_surface_get_device_position, gtk_callback_action_new,
-    gtk_event_controller_set_propagation_phase, gtk_keyval_trigger_new, gtk_native_get_surface, gtk_native_get_surface_transform,
-    gtk_popover_menu_new_from_model_full, gtk_popover_popup, gtk_popover_set_has_arrow, gtk_popover_set_pointing_to,
-    gtk_shortcut_controller_add_shortcut, gtk_shortcut_controller_new, gtk_shortcut_controller_set_scope, gtk_shortcut_new,
-    gtk_widget_add_controller, gtk_widget_compute_point, gtk_widget_get_height, gtk_widget_get_mapped, gtk_widget_get_native,
-    gtk_widget_get_width, gtk_widget_insert_action_group, gtk_widget_set_halign, gtk_widget_set_parent, gtk_widget_unparent,
-    gtk_window_fullscreen, gtk_window_is_fullscreen, gtk_window_minimize, gtk_window_unfullscreen,
+    gdk_display_get_default_seat, gdk_display_map_keyval, gdk_display_translate_key, gdk_seat_get_pointer, gdk_surface_get_device_position,
+    gtk_callback_action_new, gtk_event_controller_set_propagation_phase, gtk_keyval_trigger_new, gtk_native_get_surface,
+    gtk_native_get_surface_transform, gtk_popover_menu_new_from_model_full, gtk_popover_popup, gtk_popover_set_has_arrow,
+    gtk_popover_set_pointing_to, gtk_shortcut_controller_add_shortcut, gtk_shortcut_controller_new, gtk_shortcut_controller_set_scope,
+    gtk_shortcut_new, gtk_widget_add_controller, gtk_widget_compute_point, gtk_widget_get_height, gtk_widget_get_mapped,
+    gtk_widget_get_native, gtk_widget_get_width, gtk_widget_insert_action_group, gtk_widget_set_halign, gtk_widget_set_parent,
+    gtk_widget_unparent, gtk_window_fullscreen, gtk_window_is_fullscreen, gtk_window_minimize, gtk_window_unfullscreen,
 };
 use super::runtime;
 use crate::types::{Event, Menu, MenuEntry, Modifiers, Shortcut, StandardItem, WebViewId};
@@ -21,6 +21,7 @@ const SHIFT_MASK: c_uint = 1;
 const CONTROL_MASK: c_uint = 1 << 2;
 const ALT_MASK: c_uint = 1 << 3;
 const PHASE_CAPTURE: c_int = 1;
+const PHASE_BUBBLE: c_int = 2;
 const SCOPE_LOCAL: c_int = 0;
 const UNICODE_KEYVAL: u32 = 0x0100_0000;
 const ESCAPE_KEYVAL: u32 = 0xff1b;
@@ -76,6 +77,47 @@ pub(crate) fn keyval(key: &str) -> Option<u32> {
         }
     };
     Some(value)
+}
+
+fn typed_with_shift(key: &str, modifiers: Modifiers) -> bool {
+    let mut chars = key.chars();
+    let symbol = matches!((chars.next(), chars.next()), (Some(c), None) if !c.is_alphabetic() && !c.is_whitespace());
+    modifiers.shift && (symbol || matches!(key, "Plus" | "Minus"))
+}
+
+fn shifted_keyvals(keyval: u32) -> Vec<u32> {
+    let display = unsafe { gdk_display_get_default() };
+    let (mut keys, mut count) = (std::ptr::null_mut::<GdkKeymapKey>(), 0);
+    if display.is_null() || unsafe { gdk_display_map_keyval(display, keyval, &mut keys, &mut count) } == FALSE {
+        return Vec::new();
+    }
+    let found = unsafe { std::slice::from_raw_parts(keys, usize::try_from(count).unwrap_or(0)) }.to_vec();
+    unsafe { g_free(keys.cast()) };
+    let mut shifted: Vec<u32> = found
+        .into_iter()
+        .filter(|key| key.level == 0)
+        .filter_map(|key| {
+            let (mut typed, mut group, mut level, mut consumed) = (0, 0, 0, 0);
+            let known = unsafe {
+                gdk_display_translate_key(display, key.keycode, SHIFT_MASK, key.group, &mut typed, &mut group, &mut level, &mut consumed)
+            };
+            (known != FALSE && typed != keyval).then_some(typed)
+        })
+        .collect();
+    shifted.sort_unstable();
+    shifted.dedup();
+    shifted
+}
+
+fn keyvals(shortcut: &Shortcut) -> Vec<u32> {
+    let Some(key) = keyval(&shortcut.key) else {
+        return Vec::new();
+    };
+    let mut all = vec![key];
+    if typed_with_shift(&shortcut.key, shortcut.modifiers) {
+        all.extend(shifted_keyvals(key));
+    }
+    all
 }
 
 pub(crate) fn modifier_mask(modifiers: Modifiers) -> c_uint {
@@ -150,11 +192,6 @@ unsafe extern "C" fn on_shortcut(widget: Ptr, _arguments: Ptr, data: Ptr) -> c_i
     TRUE
 }
 
-unsafe extern "C" fn on_shared_shortcut(widget: Ptr, arguments: Ptr, data: Ptr) -> c_int {
-    unsafe { on_shortcut(widget, arguments, data) };
-    FALSE
-}
-
 pub(crate) fn perform_standard(window: Ptr, standard: usize) {
     match standard {
         STANDARD_QUIT => runtime::emit(Event::QuitRequested),
@@ -170,25 +207,32 @@ pub(crate) fn perform_standard(window: Ptr, standard: usize) {
     }
 }
 
-pub(crate) fn install(window: Ptr, menus: &[Menu]) -> Ptr {
+fn yields_to_page(shortcut: &Shortcut) -> bool {
+    shortcut.key == "Escape" && shortcut.modifiers == Modifiers::default()
+}
+
+fn controller(window: Ptr, phase: c_int, bindings: &[(Shortcut, Binding)]) -> Ptr {
     let controller = unsafe { gtk_shortcut_controller_new() };
     unsafe {
         gtk_shortcut_controller_set_scope(controller, SCOPE_LOCAL);
-        gtk_event_controller_set_propagation_phase(controller, PHASE_CAPTURE);
+        gtk_event_controller_set_propagation_phase(controller, phase);
     }
-    for (shortcut, binding) in bindings(menus) {
-        let Some(key) = keyval(&shortcut.key) else {
-            continue;
-        };
-        let handler = if key == ESCAPE_KEYVAL { on_shared_shortcut } else { on_shortcut };
-        unsafe {
-            let trigger = gtk_keyval_trigger_new(key, modifier_mask(shortcut.modifiers));
-            let action = gtk_callback_action_new(handler, encode(binding), std::ptr::null_mut());
-            gtk_shortcut_controller_add_shortcut(controller, gtk_shortcut_new(trigger, action));
+    for (shortcut, binding) in bindings {
+        for key in keyvals(shortcut) {
+            unsafe {
+                let trigger = gtk_keyval_trigger_new(key, modifier_mask(shortcut.modifiers));
+                let action = gtk_callback_action_new(on_shortcut, encode(*binding), std::ptr::null_mut());
+                gtk_shortcut_controller_add_shortcut(controller, gtk_shortcut_new(trigger, action));
+            }
         }
     }
     unsafe { gtk_widget_add_controller(window, controller) };
     controller
+}
+
+pub(crate) fn install(window: Ptr, menus: &[Menu]) -> [Ptr; 2] {
+    let (after, before): (Vec<_>, Vec<_>) = bindings(menus).into_iter().partition(|(shortcut, _)| yields_to_page(shortcut));
+    [controller(window, PHASE_CAPTURE, &before), controller(window, PHASE_BUBBLE, &after)]
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -379,6 +423,14 @@ mod tests {
     }
 
     #[test]
+    fn only_symbols_and_digits_change_with_shift() {
+        let shift = Modifiers { shift: true, control: true, ..Modifiers::default() };
+        assert!(["=", "-", "]", "1", "Plus", "Minus"].iter().all(|key| typed_with_shift(key, shift)));
+        assert!(!["T", "Tab", "ArrowUp", " "].iter().any(|key| typed_with_shift(key, shift)));
+        assert!(!typed_with_shift("=", Modifiers { control: true, ..Modifiers::default() }));
+    }
+
+    #[test]
     fn command_modifiers_become_control() {
         let meta = Modifiers { meta: true, shift: true, ..Modifiers::default() };
         assert_eq!(modifier_mask(meta), CONTROL_MASK | SHIFT_MASK);
@@ -409,6 +461,14 @@ mod tests {
         }];
         let found: Vec<Binding> = bindings(&menus).into_iter().map(|(_, binding)| binding).collect();
         assert_eq!(found, vec![Binding::Command(1), Binding::Standard(STANDARD_QUIT), Binding::Command(3)]);
+    }
+
+    #[test]
+    fn only_a_plain_escape_waits_for_the_page() {
+        let shortcut = |key: &str, modifiers| Shortcut { key: key.into(), modifiers };
+        assert!(yields_to_page(&shortcut("Escape", Modifiers::default())));
+        assert!(!yields_to_page(&shortcut("Escape", Modifiers { shift: true, ..Modifiers::default() })));
+        assert!(!yields_to_page(&shortcut("F5", Modifiers::default())));
     }
 
     #[test]

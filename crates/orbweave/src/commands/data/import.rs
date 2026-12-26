@@ -126,7 +126,7 @@ fn import_spec(origin: Origin) -> Spec {
             Field::optional("profile", "Profile to read; defaults to the first one found", Shape::string()),
             Field::optional("into", "Put the links in this existing Space instead of a new one", Shape::string()),
             Field::optional("spaceName", "Name for the new Space", Shape::text(1, 64)),
-            Field::optional("file", "Read this exported file instead of the browser's own", Shape::string()),
+            Field::optional("file", "Read this exported file instead of the browser's own", Shape::formatted("path")),
             Field::optional("dryRun", "Show what would be imported without changing anything", Shape::Bool).with_default(json!(false)),
         ],
         output: result_shape(),

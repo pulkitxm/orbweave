@@ -33,6 +33,7 @@ const ENGINE_TYPES: [(u16, &str); 10] = [
 ];
 
 const SUBDOMAIN: &str = "different on a site and its subdomain";
+const BY_PARTY: &str = "content security policy by party";
 const OBJECT: &str = "plug-in requests are not told apart";
 const RESOURCE: &str = "replacement is a neutral file, or a block where the engine has none";
 
@@ -158,6 +159,7 @@ pub(super) struct Rules {
     pub neutral: Vec<Value>,
     pub parameters: Vec<Value>,
     pub policies: Vec<Value>,
+    pub policy_exceptions: Vec<Value>,
 }
 
 fn option_name(option: &str) -> &str {
@@ -296,7 +298,7 @@ pub(super) fn parse(line: &str) -> Result<Rule, &'static str> {
                 rule.purpose = parse_purpose(&name, value);
             }
             "rewrite" | "redirect" | "redirect-rule" | "removeparam" | "queryprune" => return Err("exception for one replacement"),
-            "csp" if exception || value.is_empty() => return Err("exception for a content security policy"),
+            "csp" if value.is_empty() && !exception => return Err("content security policy without a value"),
             "csp" => rule.purpose = Purpose::Policy(value.to_owned()),
             "empty" | "mp4" => rule.purpose = parse_purpose("redirect", if name == "empty" { "nooptext" } else { "noopmp4" }),
             filler if filler.bytes().all(|byte| byte == b'_') => {}
@@ -336,7 +338,11 @@ pub(super) fn parse(line: &str) -> Result<Rule, &'static str> {
         return Err("address parameters left in place");
     }
     if matches!(rule.purpose, Purpose::Policy(_)) && rule.third_party.is_some() {
-        return Err("content security policy by party");
+        if !exception {
+            return Err(BY_PARTY);
+        }
+        rule.third_party = None;
+        rule.approximation = Some(BY_PARTY);
     }
     rule.sites = rule.sites.settled().ok_or("its sites leave each other out")?;
     Ok(rule)
@@ -423,7 +429,10 @@ impl Rule {
             Purpose::Policy(policy) => {
                 let mut value = json!({ "policy": policy, "filters": self.filters });
                 self.describe(&mut value);
-                rules.policies.push(value);
+                if self.important {
+                    value["important"] = json!(true);
+                }
+                if self.exception { &mut rules.policy_exceptions } else { &mut rules.policies }.push(value);
                 return fate;
             }
             Purpose::Neutral { resource, only_when_blocked } => {

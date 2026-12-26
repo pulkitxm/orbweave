@@ -39,6 +39,15 @@
     ok(!built.flat.some((i) => i.args.tab === 't_news'));
   });
 
+  test('an empty new tab is not offered as a place to go back to', () => {
+    const state = F.state();
+    state.tabs.t_docs.url = 'orbweave://chrome/start.html';
+    const tabs = (query) => P.build({ state, query, tab: 't_news' }).flat.filter((item) => item.command === 'tab.show');
+    ok(!tabs('').some((item) => item.args.tab === 't_docs'));
+    ok(tabs('').length > 0);
+    ok(tabs('docs').every((item) => !item.subtitle.includes('start.html')));
+  });
+
   test('typing groups a known site, search, history and commands in a fixed order', () => {
     const state = F.state();
     const built = P.build({
@@ -55,11 +64,39 @@
     eq(built.groups[3].items.map((i) => i.command), ['history.show']);
   });
 
+  test('a page that is open is listed once, as its tab', () => {
+    const state = F.state();
+    const tab = P.build({ state, query: 'docs', tab: 't_news' }).flat.find((item) => item.command === 'tab.show');
+    const history = [{ url: tab.url, title: tab.title }, { url: 'https://docs.example.com/old', title: 'Old docs' }];
+    const built = P.build({ state, query: 'docs', tab: 't_news', history });
+    eq(built.flat.filter((item) => item.kind === 'history').map((item) => item.url), ['https://docs.example.com/old']);
+    ok(built.flat.some((item) => item.command === 'tab.show' && item.url === tab.url));
+  });
+
   test('Enter searches unless the words start a known address', () => {
     const state = F.state();
     const first = (query) => P.build({ state, query, tab: 't_news', history: [{ url: 'https://www.github.com/', title: 'GitHub' }] }).flat[0];
     eq(first('git').args.url, 'https://www.github.com/');
     for (const query of ['g', 'hub', 'git help', 'sleep', 'roadmap', 'old docs']) eq([query, first(query).kind], [query, 'search']);
+  });
+
+  test('commands and settings are found by the words people use', () => {
+    const state = F.state();
+    const privately = { ephemeral: true, switch: true };
+    const commands = [
+      { id: 'history.nav', args: { action: 'back', wait: false }, title: 'Back', summary: 'Back' },
+      { id: 'history.show', title: 'Show history', summary: 'Open the history page in a tab' },
+      { id: 'space.create', args: {}, title: 'Create Space', summary: 'Create a Space with its own logins and site data' },
+      { id: 'space.create', args: privately, title: 'New private Space', summary: 'New private Space' },
+      { id: 'tab.close', title: 'Close tab', summary: 'Close a tab' },
+    ];
+    const found = (query, kind) => P.build({ state, query, tab: 't_news', commands }).flat.filter((item) => item.kind === kind);
+    eq(found('incognito', 'command').map((item) => item.args), [privately]);
+    eq(found('history', 'command').map((item) => item.command), ['history.show']);
+    eq(found('close tab', 'command')[0].command, 'tab.close');
+    eq(found('private', 'command')[0].subtitle, '');
+    ok(found('dark mode', 'setting').some((item) => item.key === 'appearance.mode'), 'dark mode finds the appearance');
+    eq(found('zzz', 'command'), []);
   });
 
   test('the current mode navigates the active tab instead of opening one', () => {

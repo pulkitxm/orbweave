@@ -13,7 +13,7 @@ const NEAR_LABEL: f64 = 4.0;
 const SAME_PLACE: f64 = 0.1;
 const SAME_LEVEL: f64 = 0.2;
 
-pub(super) const OUTPUT_LIMIT: usize = 16 << 20;
+pub(super) const OUTPUT_LIMIT: usize = if cfg!(test) { 1 << 20 } else { 16 << 20 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 enum Break {

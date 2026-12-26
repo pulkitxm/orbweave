@@ -789,7 +789,7 @@ fn rebuild_pins(
                 let mut tab = Tab::new(text(&value, "url"));
                 tab.id = next_tab();
                 tab.title = text(&value, "title");
-                tab.pinned_url = Some(tab.url.clone());
+                tab.remember_pin();
                 tab
             }))
         };

@@ -199,9 +199,9 @@ fn agents_fill_a_card_but_never_see_save_or_remove_one() {
         call(&app, false, "card.fill", json!({ "tab": tab, "target": "css:[name=number]", "id": id })).expect("the card is filled");
     assert!(!filled.to_string().contains(NUMBER) && !filled.to_string().contains(TYPED), "{filled}");
     assert!(number_filled(&app, &tab));
-    let read =
-        call(&app, false, "evaluate", json!({ "tab": tab, "js": "document.querySelector('[name=number]').value" })).expect("evaluate");
-    assert!(!read.to_string().contains(NUMBER), "{read}");
+    let read = call(&app, false, "evaluate", json!({ "tab": tab, "js": "document.querySelector('[name=number]').value" }))
+        .expect_err("no scripts beside a card number");
+    assert_eq!(read["code"], json!("denied_by_policy"), "{read}");
     assert_eq!(holding_the_number(app.data_dir()), Vec::<PathBuf>::new());
 }
 

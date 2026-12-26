@@ -123,6 +123,7 @@ fn list() -> Command {
             Field::optional("unread", "Only pages not read yet", Shape::Bool).with_default(json!(false)),
             Field::optional("space", "Only this Space; defaults to every Space you can read", Shape::string()),
             Field::optional("limit", "Most pages to return", Shape::int_range(1, 500)).with_default(json!(50)),
+            Field::optional("offset", "Skip this many pages, to read further down the list", Shape::integer()).with_default(json!(0)),
         ],
         output: Shape::object(vec![Field::required("entries", "Saved pages, unread first, then newest", Shape::array(page_shape()))]),
         examples: &[
@@ -164,12 +165,14 @@ fn run_list(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     };
     let unread = flag(&args, "unread").unwrap_or(false);
     let limit = int(&args, "limit").unwrap_or(50).clamp(1, 500) as usize;
+    let offset = int(&args, "offset").unwrap_or(0).max(0) as usize;
     let entries: Vec<Value> = ctx
         .browser
         .state
         .search_reading(text(&args, "query").unwrap_or_default())
         .into_iter()
         .filter(|(space, page)| spaces.contains(&space.id) && !(unread && page.read_ms.is_some()))
+        .skip(offset)
         .take(limit)
         .map(|(space, page)| page_json(&space.id, page))
         .collect();

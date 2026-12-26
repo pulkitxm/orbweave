@@ -146,9 +146,10 @@ fn sweep(browser: &mut Browser, app: &mut orbweave_platform::App) {
             sites.clone(),
             kinds,
             Box::new(move |app, result| {
-                crate::browser::with(app, move |browser, _| match result {
+                crate::browser::with(app, move |browser, app| match result {
                     Ok(_) => {
                         save(browser);
+                        super::bounce::after_data_cleared(browser, app, &space);
                         crate::commands::browse::translate::clear(browser, &space);
                         browser.events.emit("data.cleared", cleared);
                     }

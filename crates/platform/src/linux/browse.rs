@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::ffi::{CStr, c_int};
 use std::path::Path;
 
+use super::capture::NOT_PRINTABLE;
 use super::desktop::file_uri;
 use super::ffi::{
     FALSE, GError, Ptr, TRUE, connect, cstring, disconnect_data, g_app_info_launch_default_for_uri, g_object_ref, g_object_unref,
@@ -15,7 +16,7 @@ use super::ffi_page::{
     webkit_web_view_download_uri, webkit_web_view_reload_bypass_cache,
 };
 use super::navigation::error_text;
-use super::registry::{id_from, is_hosted};
+use super::registry::{self, id_from, is_hosted};
 use super::window::headless_hosts;
 use super::{dispatch, download, pick, runtime};
 use crate::launch::has_scheme;
@@ -124,7 +125,7 @@ unsafe extern "C" fn on_print(view: Ptr, _operation: Ptr, data: Ptr) -> c_int {
 
 unsafe extern "C" fn on_print_response(dialog: Ptr, response: c_int, view: Ptr) {
     unsafe {
-        if response == RESPONSE_OK {
+        if response == RESPONSE_OK && registry::is_printable(view) {
             let operation = webkit_print_operation_new(view);
             let settings = gtk_print_unix_dialog_get_settings(dialog);
             webkit_print_operation_set_print_settings(operation, settings);
@@ -140,7 +141,7 @@ unsafe extern "C" fn on_print_response(dialog: Ptr, response: c_int, view: Ptr) 
     }
 }
 
-pub(crate) fn children(widget: Ptr) -> impl Iterator<Item = Ptr> {
+fn children(widget: Ptr) -> impl Iterator<Item = Ptr> {
     let present = |widget: Ptr| (!widget.is_null()).then_some(widget);
     std::iter::successors(present(unsafe { gtk_widget_get_first_child(widget) }), move |child| {
         present(unsafe { gtk_widget_get_next_sibling(*child) })
@@ -205,6 +206,10 @@ impl super::App {
             dispatch::fail_later(reply, "unknown web view");
             return;
         };
+        if !registry::is_printable(view) {
+            dispatch::fail_later(reply, NOT_PRINTABLE);
+            return;
+        }
         let owner = Owner { page: Some(id), window: self.dialog_parent(window) };
         if let Some(dialog) = printing_in(owner.window) {
             unsafe { gtk_window_present(dialog) };

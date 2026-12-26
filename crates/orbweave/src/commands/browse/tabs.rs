@@ -7,6 +7,7 @@ use super::util::{describe, flag, int, space_of, spec, tab_field, tab_shape, tab
 use crate::browser::Browser;
 use crate::browser::windows;
 use crate::command::{Command, Ctx, Responder};
+use crate::commands::page::common::{Access, check_access};
 use crate::error::{CommandError, ErrorCode};
 
 pub const SOURCE_LIMIT: usize = 2_000_000;
@@ -492,6 +493,9 @@ fn stop() -> Command {
             Ok(tab) => tab,
             Err(error) => return responder.fail(error),
         };
+        if let Err(error) = check_access(ctx.browser, ctx.caller, &tab, Access::Write) {
+            return responder.fail(error);
+        }
         if let Some(webview) = ctx.browser.tabs.webview(&tab) {
             ctx.app.stop(webview);
             if let Some(live) = ctx.browser.tabs.live_mut(&tab) {
@@ -573,7 +577,7 @@ fn copy_url() -> Command {
             "tab.copy.url",
             &["tab", "copy", "url"],
             "tab",
-            "Copy URL",
+            "Copy link",
             "Copy the address of a tab to the clipboard",
             "Use to share or paste the page address",
             Permission::Admin,
@@ -617,7 +621,7 @@ fn copy_markdown() -> Command {
             "tab.copy.markdown",
             &["tab", "copy", "markdown"],
             "tab",
-            "Copy URL as Markdown",
+            "Copy link as Markdown",
             "Copy the title and address of a tab as a Markdown link",
             "Use to paste a titled link into notes, issues or chat",
             Permission::Admin,
@@ -660,6 +664,13 @@ fn copied_text(value: &Value) -> String {
     format!("copied {}", value.get("text").and_then(Value::as_str).unwrap_or_default())
 }
 
+fn archived_text(count: usize) -> String {
+    match count {
+        1 => "Archived 1 tab. Find it in the Library.".to_owned(),
+        _ => format!("Archived {count} tabs. Find them in the Library."),
+    }
+}
+
 fn copy(ctx: &mut Ctx<'_>, args: &Value, responder: Responder, kind: Copied) {
     let tab = match target_tab(ctx, args, Permission::Manage) {
         Ok(tab) => tab,
@@ -667,7 +678,7 @@ fn copy(ctx: &mut Ctx<'_>, args: &Value, responder: Responder, kind: Copied) {
     };
     let url = ctx.browser.tab_url(&tab);
     let (text, message) = match kind {
-        Copied::Url => (url, "URL copied"),
+        Copied::Url => (url, "Link copied"),
         Copied::Clean => (clean_link(&url), "Clean link copied"),
         Copied::Markdown => (markdown_link(&ctx.browser.tab_title(&tab), &url), "Link copied"),
     };
@@ -817,7 +828,7 @@ fn run_today_clear(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     }
     let count = archived.len();
     if count > 0 {
-        super::window::toast(ctx.browser, ctx.app, &format!("Archived {count} tabs"));
+        super::window::toast(ctx.browser, ctx.app, &archived_text(count));
     }
     responder.ok(json!({ "archived": archived, "count": count }));
 }
@@ -835,6 +846,12 @@ mod tests {
 
     fn ids(n: usize) -> Vec<String> {
         (1..=n).map(|i| format!("t{i}")).collect()
+    }
+
+    #[test]
+    fn clearing_today_says_where_the_tabs_went() {
+        assert_eq!(archived_text(1), "Archived 1 tab. Find it in the Library.");
+        assert_eq!(archived_text(13), "Archived 13 tabs. Find them in the Library.");
     }
 
     #[test]

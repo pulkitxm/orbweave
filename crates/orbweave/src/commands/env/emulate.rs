@@ -42,7 +42,11 @@ fn emulate() -> Command {
                 ]),
             ),
             Field::optional("locale", "BCP 47 locale such as de-DE", Shape::string()),
-            Field::optional("timezone", "IANA timezone such as Europe/Berlin", Shape::string()),
+            Field::optional(
+                "timezone",
+                "IANA timezone such as Europe/Berlin, for formatted dates and the offset; getHours and the like keep the system zone",
+                Shape::string(),
+            ),
             Field::optional("javascript", "Run page scripts", Shape::Bool),
             Field::optional("zoom", "Page zoom factor", Shape::num_range(0.25, 5.0)),
             Field::optional("reset", "Clear every emulation on the tab first", Shape::Bool).with_default(json!(false)),
@@ -70,19 +74,18 @@ fn emulate() -> Command {
             Example { summary: "Back to normal", args: r#"{"reset":true}"#, cli: "emulate --reset" },
         ],
     );
-    Command::new(spec, emulate_handler).with_text(|value| {
-        let list = |key: &str| {
-            value[key].as_array().map(|items| items.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default()
-        };
-        let mut line = if list("applied").is_empty() { "no emulation".to_string() } else { format!("applied {}", list("applied")) };
-        if !list("pageLevel").is_empty() {
-            line.push_str(&format!("; page-level: {}", list("pageLevel")));
-        }
-        if !list("unsupported").is_empty() {
-            line.push_str(&format!("; unsupported here: {}", list("unsupported")));
-        }
-        line
-    })
+    Command::new(spec, emulate_handler).with_text(emulation_line)
+}
+
+fn emulation_line(value: &Value) -> String {
+    let parts: Vec<String> = [("applied", "applied"), ("pageLevel", "page-level:"), ("unsupported", "unsupported here:")]
+        .into_iter()
+        .filter_map(|(key, label)| {
+            let names: Vec<&str> = value[key].as_array()?.iter().filter_map(Value::as_str).collect();
+            (!names.is_empty()).then(|| format!("{label} {}", names.join(", ")))
+        })
+        .collect();
+    if parts.is_empty() { "no emulation".to_owned() } else { parts.join("; ") }
 }
 
 fn emulate_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
@@ -271,6 +274,16 @@ fn measure(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_answer_names_every_kind_of_emulation() {
+        let line = |applied: &[&str], page: &[&str], unsupported: &[&str]| {
+            emulation_line(&json!({ "applied": applied, "pageLevel": page, "unsupported": unsupported }))
+        };
+        assert_eq!(line(&[], &[], &[]), "no emulation");
+        assert_eq!(line(&[], &["locale", "timezone"], &[]), "page-level: locale, timezone");
+        assert_eq!(line(&["zoom"], &["locale"], &["media"]), "applied zoom; page-level: locale; unsupported here: media");
+    }
 
     #[test]
     fn page_level_names_keep_existing_overrides() {

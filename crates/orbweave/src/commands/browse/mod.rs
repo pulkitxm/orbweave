@@ -34,7 +34,7 @@ use crate::command::Command;
 
 #[derive(Default)]
 pub struct State {
-    pub history: Option<orbweave_core::history::History>,
+    pub history: history::Ledger,
     pub downloads: downloads::Downloads,
     pub prompts: prompts::Prompts,
     pub find: find::Finds,
@@ -95,16 +95,23 @@ pub fn on_start(browser: &mut Browser, app: &mut App) {
     lifecycle::load_sessions(browser);
     lifecycle::archive_unrestored(browser, app);
     let path = browser.persist.dir().join(orbweave_core::history::HISTORY_FILE);
-    browser.browse.history = Some(orbweave_core::history::History::open(path));
+    browser.browse.history = history::Ledger::open(path);
+    downloads::load(browser);
     shortcuts::install_menus(browser, app);
-    app.watch_memory_pressure();
+    if crate::bench::tab_sleep_after_s().is_none() {
+        app.watch_memory_pressure();
+    }
 }
 
 pub fn on_quit(browser: &mut Browser) {
-    if browser.settings.privacy.clear_history_on_exit
-        && let Some(history) = browser.browse.history.as_mut()
-        && let Err(error) = history.clear(None, None, None)
-    {
+    if !browser.settings.privacy.clear_history_on_exit {
+        return;
+    }
+    super::env::bounce::before_history_clears(browser, None);
+    browser.browse.downloads.clear_finished();
+    browser.state.closed.clear();
+    browser.persist.clear_copies();
+    if let Err(error) = browser.browse.history.get_mut().clear(None, None, None) {
         eprintln!("orbweave: cannot clear history: {error}");
     }
 }
@@ -119,6 +126,7 @@ pub fn on_event(browser: &mut Browser, app: &mut App, event: &Event) {
         Event::WindowFocusChanged { window, focused } => {
             if *focused {
                 browser.windows.focused = Some(*window);
+                crate::browser::windows::follow(browser, *window);
             } else if browser.windows.focused == Some(*window) {
                 browser.windows.focused = None;
             }
@@ -133,12 +141,6 @@ pub fn on_event(browser: &mut Browser, app: &mut App, event: &Event) {
         Event::NewWindowRequested { webview, url, user_gesture } => window::popup(browser, app, *webview, url, *user_gesture),
         Event::DownloadStarted { .. } | Event::DownloadProgress { .. } | Event::DownloadFinished { .. } => {
             downloads::observe(browser, event);
-        }
-        Event::WebProcessTerminated { webview } => {
-            if let Some(tab) = browser.tabs.tab_of(*webview).map(str::to_owned) {
-                browser.release_webview(app, &tab);
-                crate::browser::windows::show_tab(browser, app, &tab);
-            }
         }
         _ => {}
     }

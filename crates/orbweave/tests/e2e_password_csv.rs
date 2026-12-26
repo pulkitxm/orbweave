@@ -153,8 +153,9 @@ fn agents_and_unusable_files_are_refused() {
     assert!(!out.exists());
     assert_eq!(vault_size(&app), 0);
 
-    let relative = as_person(&app, &["vault", "import", "in.csv"]);
-    assert!(!relative.ok() && relative.stderr.contains("absolute"), "{}", relative.stderr);
+    let relative = as_person(&app, &["vault", "import", "missing.csv"]);
+    let looked_for = std::env::current_dir().expect("a current folder").join("missing.csv");
+    assert!(!relative.ok() && relative.stderr.contains(path_text(&looked_for)), "{}", relative.stderr);
     std::fs::write(&file, "https://example.com,ada,synthetic-secret\n").expect("write the CSV file");
     let unnamed = as_person(&app, &["vault", "import", path_text(&file)]);
     assert!(!unnamed.ok() && unnamed.stderr.contains("web address column"), "{}", unnamed.stderr);

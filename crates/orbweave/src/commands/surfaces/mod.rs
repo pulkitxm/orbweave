@@ -1,7 +1,6 @@
 pub mod approvals;
 pub mod audit;
 pub mod control;
-pub mod files;
 pub mod human;
 pub mod jsonfile;
 pub mod leases;
@@ -30,7 +29,6 @@ pub struct State {
     pub takeover_previous: BTreeMap<String, String>,
     pub remote_scope: Permission,
     pub known_tabs: BTreeSet<String>,
-    pub files: files::Files,
 }
 
 impl Default for State {
@@ -43,7 +41,6 @@ impl Default for State {
             takeover_previous: BTreeMap::new(),
             remote_scope: Permission::Read,
             known_tabs: BTreeSet::new(),
-            files: files::Files::default(),
         }
     }
 }

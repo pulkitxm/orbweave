@@ -5,6 +5,7 @@
   const pending = new Map();
   const queue = [];
   let nextId = 1;
+  let state = null;
 
   function channel() {
     const handlers = root.webkit && root.webkit.messageHandlers;
@@ -56,6 +57,28 @@
     return () => listeners.get(type).delete(handler);
   }
 
+  function patched(before, changes) {
+    const fresh = new Set();
+    const own = (value) => {
+      if (fresh.has(value)) return value;
+      const copy = Array.isArray(value) ? value.slice() : Object.assign({}, value);
+      fresh.add(copy);
+      return copy;
+    };
+    const after = own(before);
+    for (const change of changes) {
+      const key = change.at[change.at.length - 1];
+      let node = after;
+      for (const step of change.at.slice(0, -1)) node = node[step] = own(node[step]);
+      if (change.put) {
+        node[key] = own(node[key]);
+        node[key].splice(change.from, change.cut, ...change.put);
+      } else if ('value' in change) node[key] = change.value;
+      else delete node[key];
+    }
+    return after;
+  }
+
   function receive(input) {
     let message = input;
     if (typeof input === 'string') {
@@ -66,6 +89,11 @@
       }
     }
     if (!message || typeof message.type !== 'string') return false;
+    if (message.type === 'patch') {
+      if (!state) return false;
+      message = { type: 'state', state: patched(state, message.changes) };
+    }
+    if (message.type === 'state') state = message.state;
     if (message.type === 'result' && pending.has(message.id)) {
       const waiter = pending.get(message.id);
       pending.delete(message.id);

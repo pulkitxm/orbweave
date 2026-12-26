@@ -27,7 +27,8 @@ use orbweave_registry::{CommandSpec, Effects, Example, Field, Group, Permission,
 use serde_json::{Value, json};
 
 use crate::browser::Browser;
-use crate::command::Command;
+use crate::command::{Caller, Command};
+use crate::commands::page::scripts;
 
 pub const AGENT_HANDLER: &str = "agent";
 
@@ -38,6 +39,9 @@ pub struct Route {
     pub method: Option<String>,
     pub response: Value,
     pub abort: bool,
+    pub site: Option<String>,
+    pub space: String,
+    pub by: Option<Caller>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -59,7 +63,7 @@ impl TabConfig {
         let routes: Vec<Value> = self
             .routes
             .iter()
-            .map(|route| json!({ "pattern": route.pattern, "method": route.method, "response": route.response, "abort": route.abort }))
+            .map(|route| json!({ "pattern": route.pattern, "method": route.method, "response": route.response, "abort": route.abort, "site": route.site }))
             .collect();
         json!({
             "bodies": self.bodies,
@@ -92,6 +96,7 @@ pub struct State {
     pub watchers: watch::Watchers,
     pub configured: HashSet<WebViewId>,
     pub forks: HashMap<String, String>,
+    pub signed_in: HashSet<String>,
     pub shields: shields::Shields,
     pub bounces: bounce::Bounces,
     pub forget: forget::Forget,
@@ -114,6 +119,7 @@ impl Default for State {
             watchers: watch::Watchers::default(),
             configured: HashSet::new(),
             forks: HashMap::new(),
+            signed_in: HashSet::new(),
             shields: shields::Shields::default(),
             bounces: bounce::Bounces::default(),
             forget: forget::Forget::default(),
@@ -208,7 +214,13 @@ fn page_menu(browser: &Browser, tab: &str) -> bool {
 }
 
 fn page_settings(browser: &Browser, tab: &str) -> Value {
-    browser.env.configs.get(tab).cloned().unwrap_or_default().page_value()
+    let mut config = browser.env.configs.get(tab).cloned().unwrap_or_default();
+    let space = util::space_of_tab(browser, tab).unwrap_or_default();
+    config.routes.retain(|route| {
+        let still = |caller| scripts::still_allowed(browser, caller, (route.site.as_deref(), &route.space), &space);
+        route.abort || route.by.as_ref().is_none_or(still)
+    });
+    config.page_value()
 }
 
 pub fn user_scripts(browser: &Browser, tab: &str) -> Vec<UserScript> {
@@ -290,7 +302,7 @@ pub fn on_start(browser: &mut Browser, app: &mut App) {
     shields::load_dangerous(browser, app);
     shields::check_hourly(browser);
     forget::on_start(browser);
-    bounce::on_start(browser);
+    bounce::on_start(browser, app);
 }
 
 fn on_message(browser: &mut Browser, app: &mut App, webview: WebViewId, json: &str) {
@@ -323,7 +335,8 @@ fn on_message(browser: &mut Browser, app: &mut App, webview: WebViewId, json: &s
         Some("menu") => crate::commands::browse::context::open(browser, app, &tab, webview, &record),
         Some("req" | "res" | "fail" | "body" | "ws" | "timing") => {
             let space = util::space_of_tab(browser, &tab).unwrap_or_default();
-            browser.env.netlog.record(&tab, &space, &record);
+            let owner = util::owner_of_tab(browser, &tab);
+            browser.env.netlog.record(&tab, &space, owner.as_deref(), &record);
             if record.get("k").and_then(Value::as_str) == Some("fail") {
                 browser.events.emit("request_failed", json!({ "tab": tab, "error": record.get("error") }));
             }
@@ -348,7 +361,7 @@ pub fn on_event(browser: &mut Browser, app: &mut App, event: &Event) {
             if let Some(tab) = browser.tabs.tab_of(*webview).map(str::to_owned) {
                 shields::on_navigation(browser, app, &tab, url);
                 forget::on_navigation(browser, &tab, url);
-                bounce::on_arrival(browser, &tab, url);
+                bounce::on_arrival(browser, app, &tab, url);
             }
         }
         Event::NavigationStarted { webview, url } | Event::UrlChanged { webview, url } => {
@@ -363,12 +376,15 @@ pub fn on_event(browser: &mut Browser, app: &mut App, event: &Event) {
 pub fn on_platform(browser: &mut Browser, app: &mut App, event: EnvEvent) {
     match event {
         EnvEvent::DangerousSite { webview, url } => dangerous::blocked(browser, app, webview, &url),
+        EnvEvent::BadCertificate { webview, url, faults } => dangerous::distrusted(browser, app, webview, &url, faults),
         EnvEvent::DocumentResponse { webview, response } => {
             if let Some(tab) = browser.tabs.tab_of(webview).map(str::to_owned) {
                 let space = util::space_of_tab(browser, &tab).unwrap_or_default();
+                let owner = util::owner_of_tab(browser, &tab);
                 browser.env.netlog.document(
                     &tab,
                     &space,
+                    owner.as_deref(),
                     &response.url,
                     response.status,
                     &response.mime,

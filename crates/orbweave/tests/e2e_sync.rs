@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use orbweave_core::sync::Document;
 use orbweave_net::endpoint::RunDir;
 use serde_json::{Value, json};
-use support::{BINARY, Fixture, READY_WAIT, TempDir, person};
+use support::{BINARY, Fixture, Seat, TempDir, person};
 use world::{TOKEN, World};
 
 const QUIET_ENV: [(&str, &str); 3] = [
@@ -53,10 +53,7 @@ impl Machine {
     }
 
     fn start(&mut self) {
-        let child = self.command().stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::inherit()).spawn();
-        self.child = Some(child.unwrap_or_else(|error| panic!("cannot start {BINARY}: {error}")));
-        let run = self.run_dir();
-        wait_for("the browser to start", READY_WAIT, || run.live_endpoint().ok().flatten().is_some());
+        self.child = Some(support::start(&mut self.command(), self.data.path()));
     }
 
     fn run_dir(&self) -> RunDir {
@@ -187,6 +184,7 @@ fn contents(path: &Path) -> String {
 
 #[test]
 fn two_browsers_share_settings_and_layout_through_a_folder() {
+    let _seat = Seat::take();
     let site = Fixture::start();
     let folder = TempDir::new("sync-folder");
     let folder = folder.path();
@@ -243,6 +241,7 @@ fn two_browsers_share_settings_and_layout_through_a_folder() {
 
 #[test]
 fn a_browser_catches_up_at_start_and_skips_files_it_cannot_use() {
+    let _seat = Seat::take();
     let folder = TempDir::new("sync-start");
     let folder = folder.path();
     let mut first = Machine::sharing("sync-start-first", folder);
@@ -280,6 +279,7 @@ fn a_browser_catches_up_at_start_and_skips_files_it_cannot_use() {
 
 #[test]
 fn sync_says_what_is_missing_and_agents_cannot_pass_a_code() {
+    let _seat = Seat::take();
     let folder = TempDir::new("sync-limits");
     let machine = Machine::launch("sync-limits-first");
     assert_eq!(machine.status()["on"], json!(false));
@@ -314,6 +314,7 @@ fn github_env(world: &World) -> Vec<(&'static str, OsString)> {
 
 #[test]
 fn a_new_machine_restores_from_github_and_failures_change_nothing() {
+    let _seat = Seat::take();
     const REPO: &str = "ada/orbweave-backup";
     let world = World::new("browser");
     let env = github_env(&world);

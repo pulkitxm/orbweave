@@ -7,6 +7,7 @@
   const dispatch = EventTarget.prototype.dispatchEvent;
   const listen = EventTarget.prototype.addEventListener;
   const NativeCustomEvent = CustomEvent;
+  const detailOf = Object.getOwnPropertyDescriptor(CustomEvent.prototype, "detail").get;
   const stringify = JSON.stringify;
   const parse = JSON.parse;
   const apply = Reflect.apply;
@@ -41,7 +42,7 @@
   function onControl(event) {
     let message;
     try {
-      message = parse(String(event.detail));
+      message = parse(apply(detailOf, event, []));
     } catch (error) {
       return;
     }

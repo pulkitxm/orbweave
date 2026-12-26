@@ -3,22 +3,19 @@
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use orbweave::commands::page::totp::Totp;
-use orbweave_net::endpoint::RunDir;
 use orbweave_net::http::{Exchange, Request, Response, Router, Server, ServerConfig};
 use serde_json::{Value, json};
 
-use crate::support::{READY_WAIT, Run, TempDir, command};
+use crate::support::{Run, Seat, TempDir, command, start};
 
 pub const EMAIL: &str = "ada@example.com";
 pub const PASSWORD: &str = "correct-horse-battery";
 pub const TOTP_SECRET: &str = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
-
-static LAUNCHES: Mutex<()> = Mutex::new(());
 
 pub struct Pages {
     server: Server,
@@ -195,7 +192,7 @@ pub struct App {
     child: Option<Child>,
     data: TempDir,
     pub files: TempDir,
-    _guard: MutexGuard<'static, ()>,
+    _seat: Seat,
 }
 
 pub fn default_settings() -> Value {
@@ -207,12 +204,19 @@ impl App {
         App::launch_with(default_settings(), None)
     }
 
+    pub fn launch_alone() -> App {
+        App::launch_seated(Seat::take_all(), default_settings(), None, None)
+    }
+
     pub fn launch_with(settings: Value, vault: Option<Value>) -> App {
         App::launch_full(settings, vault, None)
     }
 
     pub fn launch_full(settings: Value, vault: Option<Value>, state: Option<Value>) -> App {
-        let guard = LAUNCHES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        App::launch_seated(Seat::take(), settings, vault, state)
+    }
+
+    fn launch_seated(seat: Seat, settings: Value, vault: Option<Value>, state: Option<Value>) -> App {
         let data = TempDir::new("page");
         let files = TempDir::new("page-files");
         std::fs::write(data.path().join("settings.json"), settings.to_string()).expect("write settings");
@@ -226,24 +230,8 @@ impl App {
             std::fs::write(&path, vault.to_string()).expect("write vault seed");
             launcher.env("ORBWEAVE_TEST_VAULT", &path);
         }
-        let child = launcher.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::inherit()).spawn().expect("start orbweave");
-        let mut app = App { child: Some(child), data, files, _guard: guard };
-        app.wait_ready();
-        app
-    }
-
-    fn wait_ready(&mut self) {
-        let started = Instant::now();
-        let run = RunDir::new(self.data.path().join("run"));
-        while run.live_endpoint().ok().flatten().is_none() {
-            if let Some(child) = self.child.as_mut()
-                && let Ok(Some(status)) = child.try_wait()
-            {
-                panic!("orbweave exited before it was ready: {status}");
-            }
-            assert!(started.elapsed() < READY_WAIT, "orbweave was not ready within {READY_WAIT:?}");
-            std::thread::sleep(Duration::from_millis(100));
-        }
+        let child = start(&mut launcher, data.path());
+        App { child: Some(child), data, files, _seat: seat }
     }
 
     pub fn file(&self, name: &str) -> PathBuf {
@@ -280,6 +268,18 @@ impl App {
 
     pub fn eval(&self, tab: &str, js: &str) -> Value {
         self.json(&["evaluate", js, "--tab", tab])["value"].clone()
+    }
+
+    pub fn reads(&self, args: &[&str], text: &str) {
+        let started = Instant::now();
+        loop {
+            let found = self.json(args);
+            if found.to_string().contains(text) {
+                return;
+            }
+            assert!(started.elapsed() < Duration::from_secs(30), "{args:?} never held {text:?}: {found}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
     }
 
     pub fn wait_text(&self, tab: &str, text: &str) -> Value {

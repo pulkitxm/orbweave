@@ -1,6 +1,7 @@
 (function () {
   'use strict';
   const L = globalThis.OrbLayout;
+  const LEAST = 200;
 
   test('docked sidebar leaves the page flush against the window', () => {
     const out = L.compute({ width: 1440, height: 900, appearance: { sidebar_width: 260 } });
@@ -24,10 +25,10 @@
   });
 
   test('the default sidebar is 240 wide and clamps to 200 to 400', () => {
-    eq(L.compute({ width: 1200, height: 800, appearance: {} }).sidebarWidth, 240);
-    eq(L.compute({ width: 1200, height: 800, appearance: { sidebar_width: 9999 } }).sidebarWidth, 400);
-    eq(L.compute({ width: 1200, height: 800, appearance: { sidebar_width: 10 } }).sidebarWidth, 200);
-    eq(L.clampSidebarWidth('abc'), L.MIN_SIDEBAR);
+    eq(L.compute({ width: 1200, height: 800, appearance: {}, least: LEAST }).sidebarWidth, 240);
+    eq(L.compute({ width: 1200, height: 800, appearance: { sidebar_width: 9999 }, least: LEAST }).sidebarWidth, 400);
+    eq(L.compute({ width: 1200, height: 800, appearance: { sidebar_width: 10 }, least: LEAST }).sidebarWidth, 200);
+    eq(L.clampSidebarWidth('abc', LEAST), LEAST);
   });
 
   test('a right sidebar keeps the page at the leading edge', () => {
@@ -71,26 +72,26 @@
   });
 
   test('the peek panel is centered, capped at 960 and leaves room for its header', () => {
-    const wide = L.peekFrame(2400, 1000, 'panel');
+    const wide = L.peekFrame(2400, 1000, 'panel', 40);
     eq(wide.card, { x: 720, y: 48, width: 960, height: 904 });
-    eq(wide.web, { x: 720, y: 48 + L.PEEK_BAR, width: 960, height: 904 - L.PEEK_BAR });
-    const small = L.peekFrame(400, 300, 'panel');
+    eq(wide.web, { x: 720, y: 88, width: 960, height: 864 });
+    const small = L.peekFrame(400, 300, 'panel', 40);
     eq(small.card, { x: 32, y: 48, width: 336, height: 204 });
   });
 
   test('picture in picture sits in the trailing corner', () => {
-    const pip = L.peekFrame(1200, 800, 'pip');
+    const pip = L.peekFrame(1200, 800, 'pip', 32);
     eq(pip.card, { x: 824, y: 544, width: 360, height: 240 });
-    eq(pip.web.y, 544 + L.PIP_BAR);
+    eq(pip.web.y, 576);
   });
 
   test('an open peek changes the layout message', () => {
     const layout = L.compute({ width: 800, height: 600, appearance: {} });
     const plain = L.message(layout, false);
-    const peek = L.message(layout, false, L.peekFrame(800, 600).web);
+    const peek = L.message(layout, false, L.peekFrame(800, 600, 'panel', 40).web);
     eq(plain.peek, null);
     ok(!L.sameMessage(plain, peek));
-    ok(L.sameMessage(peek, L.message(layout, false, L.peekFrame(800, 600).web)));
+    ok(L.sameMessage(peek, L.message(layout, false, L.peekFrame(800, 600, 'panel', 40).web)));
   });
 
   test('panes split the content with a gap between them', () => {

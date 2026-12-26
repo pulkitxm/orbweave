@@ -72,6 +72,7 @@ if (location.search === "?seed") {
 }
 </script></body></html>"#;
     const BALLAST_SEEN: u64 = 80 * 1024 * 1024;
+    const BUSY_CPU_MS: u64 = 200;
     const FRAMED_PAGE: &str = "<!doctype html><title>Framed</title><iframe src=\"/site\"></iframe>";
     const TEST_AGENT: &str = "orbweave-test-agent/1.0";
 
@@ -1270,14 +1271,16 @@ if (location.search === "?seed") {
         });
         step("second navigation builds history", |app| {
             let page = page();
+            let before = loads(page);
             app.load_url(page, &data_url(PAGE_B));
-            wait_until(app, "page B", move |app| loads(page) >= 2 && app.can_go_back(page));
+            wait_until(app, "page B", move |app| {
+                loads(page) > before && app.can_go_back(page) && app.title(page).as_deref() == Some("Page B")
+            });
         });
         step("title and url follow the page", |app| {
             let page = page();
-            check(app.title(page).as_deref() == Some("Page B"), &format!("title {:?}", app.title(page)));
             check(app.url(page).is_some_and(|url| url.starts_with("data:text/html")), "url is the data URL");
-            next(app);
+            wait_until(app, "the title of page B", move |app| app.title(page).as_deref() == Some("Page B"));
         });
         step("session state restores into a fresh web view", |app| {
             let state = app.session_state(page()).unwrap_or_else(|| fail("no session state"));
@@ -1561,6 +1564,27 @@ if (location.search === "?seed") {
         );
     }
 
+    fn cpu(app: &App) -> u64 {
+        app.page_usage(extra()).map_or(0, |usage| usage.cpu_ms)
+    }
+
+    fn burn_until_counted(app: &mut App, before: u64, started: Instant) {
+        app.eval(
+            extra(),
+            World::Page,
+            "const end = performance.now() + 100; while (performance.now() < end); return true;",
+            Box::new(move |app, result| {
+                let after = cpu(app);
+                check(result.is_ok(), &format!("busy page {result:?}"));
+                if after >= before + BUSY_CPU_MS {
+                    return next(app);
+                }
+                check(started.elapsed() < WAIT_LIMIT, &format!("cpu {before} ms, then {after} ms"));
+                burn_until_counted(app, before, started);
+            }),
+        );
+    }
+
     fn queue_usage_steps() {
         step("every loaded page reports its process", |app| {
             check(app.page_usage(WebViewId(9999)).is_none(), "unknown pages have no process");
@@ -1574,17 +1598,8 @@ if (location.search === "?seed") {
         });
         step("the new process is the one measured", expect_own_memory);
         step("a busy page uses CPU time", |app| {
-            let before = app.page_usage(extra()).map_or(0, |usage| usage.cpu_ms);
-            app.eval(
-                extra(),
-                World::Page,
-                "const end = performance.now() + 500; while (performance.now() < end); return true;",
-                Box::new(move |app, result| {
-                    let after = app.page_usage(extra()).map_or(0, |usage| usage.cpu_ms);
-                    check(result.is_ok() && after >= before + 200, &format!("cpu {before} ms, then {after} ms"));
-                    next(app);
-                }),
-            );
+            let before = cpu(app);
+            burn_until_counted(app, before, Instant::now());
         });
     }
 

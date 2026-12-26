@@ -9,9 +9,9 @@ status: building
 <table>
 <thead><tr><th>Action</th><th>macOS and Linux</th><th>Windows</th></tr></thead>
 <tbody>
-<tr><td><strong>Open</strong> a finished file</td><td class="yes">Yes</td><td class="no">No</td></tr>
+<tr><td><strong>Open</strong> a finished file</td><td class="yes">Yes</td><td class="yes">Yes, except programs and scripts</td></tr>
 <tr><td><strong>Show in folder</strong></td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
-<tr><td><strong>Retry</strong> a failed download</td><td class="yes">Yes</td><td class="no">No</td></tr>
+<tr><td><strong>Retry</strong> a failed download</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
 <tr><td><strong>Clear list</strong></td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
 </tbody>
 </table>
@@ -76,7 +76,7 @@ $ orbweave data clear --space research --types cookies,storage
 # everything one site stored in the current Space
 $ orbweave site data clear example.com</code></pre>
 <p>The types are <code>cookies</code>, <code>storage</code>, <code>cache</code> and <code>permissions</code>. Leave them out to clear all four. Clearing cookies signs you out. It cannot be undone, so make a <a href="/docs/backups/">backup</a> first if you are not sure.</p>
-<div class="callout"><p><code>data clear</code> and <code>site data clear</code> work on macOS and Linux. On Windows they fail with <code>unsupported_on_platform</code>. The <code>permissions</code> type does not remove answers stored with <code>--remember</code>, see <a href="/docs/site-permissions/#stored-decisions-and-reset">Site permissions</a>.</p></div>
+<p>The <code>permissions</code> type removes the answers you stored with <code>--remember</code>, see <a href="/docs/site-permissions/#stored-decisions-and-reset">Site permissions</a>. On Windows, WebView2 cannot list every site with data; the <a href="/docs/status/">status page</a> has the details.</p>
 
 <h2>CLI and MCP equivalents</h2>
 <table>

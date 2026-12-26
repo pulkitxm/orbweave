@@ -197,7 +197,7 @@ fn set(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
             if !install {
                 return Ok(None);
             }
-            let program = std::env::current_exe().map_err(|e| Failure::Internal(e.to_string()))?;
+            let program = orbweave_sys::paths::current_exe().map_err(|e| Failure::Internal(e.to_string()))?;
             let job = Job::new(&name, program, target, parsed).map_err(|e| backup::backup_failure(&e))?.with_data_dir(custom_data_dir());
             os_scheduler::install(&job).map_err(|e| backup::backup_failure(&e))?;
             Ok(Some(name))

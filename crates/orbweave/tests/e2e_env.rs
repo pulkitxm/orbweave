@@ -175,7 +175,7 @@ fn blocking_rules_and_emulation_change_what_the_page_sees() {
     ]);
     assert!(entries(&emulated, native).contains(&json!("colorScheme")), "{emulated}");
     assert!(entries(&emulated, "pageLevel").contains(&json!("locale")), "{emulated}");
-    env.page_text_until(&tab, "#probe", &format!("de-DE | Europe/Berlin | reduce | {seen}"));
+    env.page_text_until(&tab, "#probe", &format!("de-DE | Europe/Berlin | 1,5 | reduce | {seen}"));
     let printed = env.json(&["emulate", "--media", "print", "--no-javascript", "--tab", &tab]);
     assert!(entries(&printed, native).contains(&json!("media")), "{printed}");
     assert!(entries(&printed, "applied").contains(&json!("javascript")), "{printed}");

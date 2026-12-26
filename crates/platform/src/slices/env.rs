@@ -23,6 +23,7 @@ pub fn pdf_text(path: &Path) -> Result<String, PdfRefusal> {
 pub enum EnvEvent {
     DocumentResponse { webview: WebViewId, response: DocumentResponse },
     DangerousSite { webview: WebViewId, url: String },
+    BadCertificate { webview: WebViewId, url: String, faults: Vec<crate::CertificateFault> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

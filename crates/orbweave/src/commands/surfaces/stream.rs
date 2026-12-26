@@ -43,7 +43,13 @@ fn events_shape(extra: Vec<Field>) -> Shape {
 }
 
 pub fn filter_for(browser: &Browser, caller: &Caller, types: Vec<String>, tabs: Vec<String>) -> EventFilter {
-    EventFilter { types, tabs, include_hidden: !caller.is_agent(), hidden_tabs: super::hidden_tabs(browser) }
+    EventFilter {
+        types,
+        tabs,
+        include_hidden: !caller.is_agent(),
+        agent: caller.agent_id().map(str::to_owned),
+        hidden_tabs: super::hidden_tabs(browser),
+    }
 }
 
 pub fn listed(args: &Value, key: &str) -> Vec<String> {
@@ -55,7 +61,9 @@ fn filter_of(ctx: &Ctx<'_>, args: &Value) -> EventFilter {
 }
 
 pub fn event_json(event: &BrowserEvent) -> Value {
-    json!({ "cursor": event.cursor, "kind": event.kind, "at_ms": event.at_ms, "data": compact(event.data.clone()) })
+    let mut shown = json!({ "cursor": event.cursor, "kind": event.kind, "at_ms": event.at_ms, "data": compact(event.data.clone()) });
+    crate::commands::page::secrecy::hide(&mut shown);
+    shown
 }
 
 fn event_lines(value: &Value) -> String {

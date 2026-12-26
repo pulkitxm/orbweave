@@ -13,9 +13,9 @@
     { id: 'archive', title: 'Archive', icon: 'archive' },
   ];
   const SOURCES = {
-    history: { command: 'history.search', search: 'Search history', render: renderHistory },
-    reading: { command: 'reading.list', search: 'Search reading list', render: renderReading },
-    archive: { command: 'archive.search', search: 'Search archived tabs', render: renderArchive },
+    history: { command: 'history.search', order: 'recent', search: 'Search history', title: 'No history yet', text: 'Pages you visit show up here.', key: keyOf, row: historyRow, day: (entry) => entry.last_ms },
+    reading: { command: 'reading.list', search: 'Search reading list', title: 'Nothing saved yet', text: 'Pages you add to the reading list show up here.', key: (entry) => entry.item, row: readingRow },
+    archive: { command: 'archive.search', search: 'Search archived tabs', title: 'No archived tabs', text: 'Tabs you close from Today, and idle ones, are kept here.', key: (entry) => entry.entry, row: archiveRow },
   };
   const CLEAR = { history: 'Delete all history', downloads: 'Clear list' };
   const DEBOUNCE = 120;
@@ -24,12 +24,11 @@
   const ROW_HEIGHT = 57;
   const NEAR = '1500px';
   const FAR = '6000px';
-  const LIST_LIMIT = 200;
 
   const view = { state: null, pane: 'history', links: new Map(), query: '', timer: 0, seq: 0, title: null, field: null, list: null, log: null, rows: null, more: null, names: '', asked: false, downloads: { shape: '', rows: [] } };
 
-  function createLog() {
-    return { query: '', days: [], seen: new Set(), count: 0, done: false, loading: false, rowHeight: 0 };
+  function createLog(source) {
+    return { source: source || SOURCES.history, query: '', days: [], seen: new Set(), count: 0, done: false, loading: false, rowHeight: 0 };
   }
 
   function keyOf(entry) {
@@ -39,14 +38,15 @@
   function place(log, entries, now) {
     const touched = new Set();
     for (const entry of entries) {
-      const key = keyOf(entry);
+      const key = log.source.key(entry);
       if (log.seen.has(key)) continue;
       log.seen.add(key);
       log.count += 1;
-      const start = new Date(entry.last_ms).setHours(0, 0, 0, 0);
+      const at = log.source.day ? log.source.day(entry) : null;
+      const start = at == null ? null : new Date(at).setHours(0, 0, 0, 0);
       let day = log.days[log.days.length - 1];
       if (!day || day.start !== start) {
-        const label = Format.day(entry.last_ms, now);
+        const label = at == null ? '' : Format.day(at, now);
         if (!day || day.label !== label) log.days.push((day = { label, start, blocks: [], node: null, list: null }));
       }
       let block = day.blocks[day.blocks.length - 1];
@@ -59,6 +59,10 @@
 
   function allBlocks(log) {
     return log ? log.days.flatMap((day) => day.blocks) : [];
+  }
+
+  function shownKeys() {
+    return view.log ? allBlocks(view.log).flatMap((block) => block.entries.map(view.log.source.key)) : listItems().map((item) => item.dataset.key);
   }
 
   function older(log, fresh) {
@@ -119,12 +123,13 @@
   }
 
   function setStatus(text) {
-    view.status.textContent = text;
+    view.status.replaceChildren();
+    Format.tell(view.status, text);
   }
 
   function say(text) {
-    view.said.textContent = '';
-    root.setTimeout(() => (view.said.textContent = text), 50);
+    view.said.replaceChildren();
+    root.setTimeout(() => Format.tell(view.said, text), 50);
   }
 
   function controls(item) {
@@ -138,13 +143,16 @@
   function heldFocus() {
     const node = doc.activeElement;
     const item = view.list.contains(node) ? node.closest('.item') : null;
-    return item ? { key: item.dataset.key, at: listItems().indexOf(item), control: controls(item).indexOf(node) } : null;
+    return item ? { key: item.dataset.key, at: shownKeys().indexOf(item.dataset.key), control: controls(item).indexOf(node) } : null;
   }
 
   function restoreFocus(held) {
     if (!held) return;
-    const items = listItems();
-    const item = items.find((node) => held.key && node.dataset.key === held.key) || items[Math.min(held.at, items.length - 1)];
+    const keys = shownKeys();
+    const key = keys.includes(held.key) ? held.key : keys[Math.min(held.at, keys.length - 1)];
+    const hidden = allBlocks(view.log).find((block) => !block.shown && block.entries.some((entry) => view.log.source.key(entry) === key));
+    if (hidden) showBlock(hidden);
+    const item = listItems().find((node) => node.dataset.key === key);
     const choices = item ? controls(item) : [];
     const node = choices[Math.min(held.control, choices.length - 1)] || (view.field.hidden ? view.title : view.field);
     node.focus({ preventScroll: node.isConnected && !!item });
@@ -180,7 +188,7 @@
     const side = h('div', { class: 'side' }, [h('h1', { text: 'Library' }), nav]);
     const content = h('div', { class: 'content' }, [h('div', { class: 'head' }, [view.title, view.clear]), view.field, view.status, view.said, view.list, view.end]);
     doc.body.appendChild(h('button', { class: 'btn skip', type: 'button', text: 'Skip to content', onclick: () => view.title.focus() }));
-    doc.body.appendChild(h('main', { class: 'layout', id: 'main' }, [side, content]));
+    doc.body.appendChild(h('main', { class: 'page', id: 'main' }, [h('div', { class: 'layout' }, [side, content])]));
     root.addEventListener('hashchange', fromHash);
     doc.addEventListener('visibilitychange', () => {
       if (doc.visibilityState === 'visible') load();
@@ -233,17 +241,16 @@
     const query = view.query.trim();
     if (view.pane === 'downloads') return renderDownloads();
     const source = SOURCES[view.pane];
+    const before = view.log && view.log.query === query ? view.log : null;
     view.list.setAttribute('aria-busy', 'true');
-    bridge
-      .invoke(source.command, view.pane === 'history' ? historyPage(query, 0) : { query, limit: LIST_LIMIT })
-      .then((value) => {
+    fetchPages(source, query, before && !source.day ? before.count : PAGE)
+      .then(({ entries, done }) => {
         if (seq !== view.seq) return;
-        const entries = (value && value.entries) || [];
         const held = heldFocus();
         view.list.removeAttribute('aria-busy');
-        source.render(entries, query);
+        renderLog(source, entries, query, done);
         restoreFocus(held);
-        if (view.asked && query) say(countText(entries.length, entries.length < (view.pane === 'history' ? PAGE : LIST_LIMIT)));
+        if (view.asked && query) say(countText(entries.length, done));
         view.asked = false;
       })
       .catch((error) => {
@@ -255,6 +262,20 @@
       });
   }
 
+  function fetchPages(source, query, wanted, loaded, skipped) {
+    const entries = loaded || [];
+    return bridge.invoke(source.command, pageOf(source, query, entries.length + (skipped || 0))).then((value) => {
+      const fresh = (value && value.entries) || [];
+      const all = entries.concat(fresh);
+      const done = fresh.length < PAGE;
+      return done || all.length >= wanted ? { entries: all, done } : fetchPages(source, query, wanted, all);
+    });
+  }
+
+  function pageOf(source, query, offset) {
+    return Object.assign({ query, limit: PAGE, offset }, source.order ? { order: source.order } : {});
+  }
+
   function show(rows) {
     fill(view.list, [h('div', { class: 'list', role: 'list', 'aria-labelledby': 'title' }, rows)]);
   }
@@ -263,27 +284,32 @@
     return h('div', { class: 'list empty' }, [h('b', { text: title }), h('span', { text }), action || null]);
   }
 
-  function renderHistory(entries, query) {
+  function renderLog(source, entries, query, done) {
     view.list.dataset.state = entries.length ? 'content' : 'empty';
     const before = view.log && view.log.query === query ? view.log : null;
-    const kept = older(before, entries);
-    const focused = heldFocus();
+    const kept = source.day ? older(before, entries) : [];
+    const top = root.scrollY;
     dropLog();
     if (!entries.length) {
-      view.list.replaceChildren(query ? empty('No results for "' + query + '"', 'Try other words.', clearButton()) : empty('No history yet', 'Pages you visit show up here.'));
+      view.list.replaceChildren(query ? empty('No results for "' + query + '"', 'Try other words.', clearButton()) : empty(source.title, source.text));
       return;
     }
-    view.log = createLog();
+    view.log = createLog(source);
     view.log.query = query;
-    view.log.done = entries.length < PAGE;
+    view.log.done = done;
     view.list.replaceChildren();
     showPlaced(place(view.log, entries.concat(kept), Date.now()));
-    for (const block of allBlocks(view.log)) if (!block.shown && focused && block.entries.some((entry) => keyOf(entry) === focused.key)) showBlock(block);
+    if (before) backTo(top);
     view.more.observe(view.end);
   }
 
-  function historyPage(query, offset) {
-    return { query, limit: PAGE, offset, order: 'recent' };
+  function backTo(top) {
+    root.scrollTo(0, top);
+    const near = allBlocks(view.log).filter((block) => {
+      const rect = block.node.getBoundingClientRect();
+      return !block.shown && rect.bottom > 0 && rect.top < root.innerHeight;
+    });
+    near.forEach(showBlock);
   }
 
   function dropLog() {
@@ -296,20 +322,19 @@
     const log = view.log;
     if (!log || log.done || log.loading) return;
     log.loading = true;
-    bridge
-      .invoke('history.search', historyPage(log.query, log.count))
-      .then((value) => {
+    fetchPages(log.source, log.query, 0, null, log.count)
+      .then(({ entries, done }) => {
         if (log !== view.log) return;
-        const entries = (value && value.entries) || [];
-        log.done = entries.length < PAGE;
+        log.done = done;
         log.loading = false;
         showPlaced(place(log, entries, Date.now()));
+        if (done) sizeLast();
         view.more.unobserve(view.end);
         view.more.observe(view.end);
       })
       .catch(() => {
         log.loading = false;
-        if (log === view.log) setStatus('More history did not load');
+        if (log === view.log) setStatus('The rest of the list did not load');
       });
   }
 
@@ -317,8 +342,8 @@
     for (const block of touched) {
       const day = block.day;
       if (!day.node) {
-        day.list = h('div', { class: 'list', role: 'list', 'aria-label': day.label });
-        day.node = h('div', { class: 'day' }, [h('h3', { text: day.label }), day.list]);
+        day.list = h('div', Object.assign({ class: 'list', role: 'list' }, day.label ? { 'aria-label': day.label } : { 'aria-labelledby': 'title' }));
+        day.node = h('div', { class: 'day' }, [day.label ? h('h3', { text: day.label }) : null, day.list]);
         view.list.appendChild(day.node);
       }
       if (!block.node) {
@@ -331,14 +356,38 @@
     }
   }
 
+  function sizeOf(day) {
+    return view.log.done || day !== view.log.days[view.log.days.length - 1] ? lengthOf(day.blocks) : -1;
+  }
+
+  function lengthOf(blocks) {
+    return blocks.reduce((sum, one) => sum + one.entries.length, 0);
+  }
+
+  function sizeLast() {
+    const day = view.log.days[view.log.days.length - 1];
+    const size = String(sizeOf(day));
+    day.node.querySelectorAll('.item').forEach((item) => item.setAttribute('aria-setsize', size));
+  }
+
   function showBlock(block) {
     const { day, node, entries } = block;
-    const first = day.blocks.indexOf(block) * BLOCK;
-    const size = view.log.done || day !== view.log.days[view.log.days.length - 1] ? day.blocks.reduce((sum, one) => sum + one.entries.length, 0) : -1;
+    const first = lengthOf(day.blocks.slice(0, day.blocks.indexOf(block)));
+    const size = sizeOf(day);
+    if (node.offsetHeight) node.style.height = node.offsetHeight + 'px';
+    fill(node, entries.map((entry, at) => row(entry, first + at + 1, size)));
+    node.getBoundingClientRect();
     node.style.height = '';
-    fill(node, entries.map((entry, at) => historyRow(entry, first + at + 1, size)));
     block.shown = true;
     if (!view.log.rowHeight) view.log.rowHeight = node.offsetHeight / entries.length || ROW_HEIGHT;
+  }
+
+  function count(day) {
+    day.blocks.filter((block) => block.shown).forEach(showBlock);
+  }
+
+  function row(entry, position, size) {
+    return h('div', { class: 'item', role: 'listitem', 'aria-posinset': String(position), 'aria-setsize': String(size), 'data-key': view.log.source.key(entry), 'data-state': 'read' in entry ? (entry.read ? 'read' : 'unread') : null }, view.log.source.row(entry));
   }
 
   function recycle(seen) {
@@ -369,14 +418,15 @@
       .then(() => {
         if (!view.log) return load();
         const held = heldFocus();
-        for (const block of withoutUrl(view.log, entry.url)) {
-          if (block.entries.length) showBlock(block);
-          else {
+        const touched = withoutUrl(view.log, entry.url);
+        for (const block of touched) {
+          if (!block.entries.length) {
             view.rows.unobserve(block.node);
             block.node.remove();
           }
           if (!block.day.blocks.length) block.day.node.remove();
         }
+        for (const day of new Set(Array.from(touched, (block) => block.day))) count(day);
         say('Removed ' + (entry.title || entry.url));
         if (!view.log.count) load();
         restoreFocus(held);
@@ -384,36 +434,27 @@
       .catch(() => {});
   }
 
-  function historyRow(entry, position, size) {
-    return h('div', { class: 'item', role: 'listitem', 'aria-posinset': String(position), 'aria-setsize': String(size), 'data-key': keyOf(entry) }, [
+  function historyRow(entry) {
+    return [
       h('a', { class: 'item-main', href: entry.url, onclick: (event) => open(event, entry.url) }, [
         h('span', { class: 'item-title', dir: 'auto', text: entry.title || entry.url }),
         h('span', { class: 'item-sub', text: Format.displayUrl(entry.url) }),
       ]),
       h('span', { class: 'item-meta tabular', text: [spaceName(entry.space), Format.time(entry.last_ms)].filter(Boolean).join(', ') }),
       iconButton('trash', 'Remove ' + (entry.title || entry.url) + ' from history', () => removeVisits(entry)),
-    ]);
+    ];
   }
 
-  function renderReading(entries, query) {
-    view.list.dataset.state = entries.length ? 'content' : 'empty';
-    if (!entries.length) {
-      view.list.replaceChildren(query ? empty('No results for "' + query + '"', 'Try other words.', clearButton()) : empty('Nothing saved yet', 'Pages you add to the reading list show up here.'));
-      return;
-    }
-    const now = Date.now();
-    show(entries.map((entry) =>
-        h('div', { class: 'item', role: 'listitem', 'data-key': entry.item, 'data-state': entry.read ? 'read' : 'unread' }, [
-          h('a', { class: 'item-main', href: entry.url, onclick: (event) => openSaved(event, entry) }, [
-            h('span', { class: 'item-title', dir: 'auto', text: entry.title || entry.url }),
-            h('span', { class: 'item-sub', text: Format.displayUrl(entry.url) }),
-          ]),
-          h('span', { class: 'item-meta tabular', text: Format.ago(entry.added_ms, now) + (spaceName(entry.space) ? ', ' + spaceName(entry.space) : '') }),
-          h('button', { class: 'btn', type: 'button', text: entry.read ? 'Mark unread' : 'Mark read', 'aria-label': (entry.read ? 'Mark unread: ' : 'Mark read: ') + (entry.title || entry.url), onclick: () => mark(entry, entry.read ? 'unread' : 'read') }),
-          iconButton('trash', 'Remove ' + (entry.title || entry.url) + ' from the reading list', () => run('reading.remove', { item: entry.item }).then(() => say('Removed ' + (entry.title || entry.url))).then(load).catch(() => {})),
-        ]),
-      ),
-    );
+  function readingRow(entry) {
+    return [
+      h('a', { class: 'item-main', href: entry.url, onclick: (event) => openSaved(event, entry) }, [
+        h('span', { class: 'item-title', dir: 'auto', text: entry.title || entry.url }),
+        h('span', { class: 'item-sub', text: Format.displayUrl(entry.url) }),
+      ]),
+      h('span', { class: 'item-meta tabular', text: Format.ago(entry.added_ms, Date.now()) + (spaceName(entry.space) ? ', ' + spaceName(entry.space) : '') }),
+      h('button', { class: 'btn', type: 'button', text: entry.read ? 'Mark unread' : 'Mark read', 'aria-label': (entry.read ? 'Mark unread: ' : 'Mark read: ') + (entry.title || entry.url), onclick: () => mark(entry, entry.read ? 'unread' : 'read') }),
+      iconButton('trash', 'Remove ' + (entry.title || entry.url) + ' from the reading list', () => run('reading.remove', { item: entry.item }).then(() => say('Removed ' + (entry.title || entry.url))).then(load).catch(() => {})),
+    ];
   }
 
   function mark(entry, state) {
@@ -427,21 +468,12 @@
       .catch(() => {});
   }
 
-  function renderArchive(entries, query) {
-    view.list.dataset.state = entries.length ? 'content' : 'empty';
-    if (!entries.length) {
-      view.list.replaceChildren(query ? empty('No results for "' + query + '"', 'Try other words.', clearButton()) : empty('No archived tabs', 'Tabs you close from Today, and idle ones, are kept here.'));
-      return;
-    }
-    const now = Date.now();
-    show(entries.map((entry) =>
-        h('div', { class: 'item', role: 'listitem', 'data-key': entry.entry }, [
-          h('span', { class: 'item-main' }, [h('span', { class: 'item-title', dir: 'auto', text: entry.title || entry.url }), h('span', { class: 'item-sub', text: Format.displayUrl(entry.url) })]),
-          h('span', { class: 'item-meta tabular', text: Format.ago(entry.archived_ms, now) }),
-          h('button', { class: 'btn', type: 'button', text: 'Restore', 'aria-label': 'Restore ' + (entry.title || entry.url), onclick: () => run('archive.restore', { entry: entry.entry }).then(() => setStatus('Tab restored')).then(load).catch(() => {}) }),
-        ]),
-      ),
-    );
+  function archiveRow(entry) {
+    return [
+      h('span', { class: 'item-main' }, [h('span', { class: 'item-title', dir: 'auto', text: entry.title || entry.url }), h('span', { class: 'item-sub', text: Format.displayUrl(entry.url) })]),
+      h('span', { class: 'item-meta tabular', text: Format.ago(entry.archived_ms, Date.now()) }),
+      h('button', { class: 'btn', type: 'button', text: 'Restore', 'aria-label': 'Restore ' + (entry.title || entry.url), onclick: () => run('archive.restore', { entry: entry.entry }).then(() => setStatus('Tab restored')).then(load).catch(() => {}) }),
+    ];
   }
 
   function renderDownloads() {
@@ -536,6 +568,7 @@
     applyMotion();
     build();
     fromHash();
+    if (!view.field.hidden) view.field.focus();
     bridge.on('state', (message) => {
       view.state = message.state;
       applyMotion();
@@ -545,7 +578,7 @@
     bridge.send({ type: 'ready' });
   }
 
-  root.OrbLibraryPage = { start, view, createLog, place, older, withoutUrl, countText, allBlocks, PAGE, BLOCK };
+  root.OrbLibraryPage = { start, view, SOURCES, createLog, place, older, withoutUrl, countText, allBlocks, PAGE, BLOCK };
 
   if (!doc) return;
   if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', start);

@@ -10,6 +10,7 @@ use super::engine;
 use crate::browser::Browser;
 use crate::browser::hosts::HOST_SIZE;
 use crate::command::{Command, Ctx, Responder};
+use crate::commands::env::util::guard_file;
 use crate::error::{CommandError, Failure};
 
 pub const FORMATS: &[&str] = &["jpeg", "png"];
@@ -253,6 +254,9 @@ pub fn screenshot() -> Command {
 }
 
 fn take_screenshot(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
+    if let Err(error) = guard_files(ctx, &args) {
+        return responder.fail(error);
+    }
     let named_png = text(&args, "output").is_some_and(|path| path.to_ascii_lowercase().ends_with(".png"));
     let format = match text(&args, "format") {
         Some("png") => ImageFormat::Png,
@@ -361,6 +365,9 @@ pub fn pdf() -> Command {
 }
 
 fn save_pdf(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
+    if let Err(error) = guard_files(ctx, &args) {
+        return responder.fail(error);
+    }
     let path = text(&args, "path").unwrap_or_default().to_owned();
     let paginated = flag(&args, "paginated", true);
     let landscape = flag(&args, "landscape", false);
@@ -542,6 +549,9 @@ pub fn visual_diff() -> Command {
 }
 
 fn diff_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
+    if let Err(error) = guard_files(ctx, &args) {
+        return responder.fail(error);
+    }
     let baseline = match super::common::read_file(text(&args, "baseline").unwrap_or_default(), 64 * 1024 * 1024) {
         Ok(bytes) => bytes,
         Err(error) => return responder.fail(error),
@@ -575,6 +585,11 @@ fn diff_handler(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     });
 }
 
+fn guard_files(ctx: &Ctx<'_>, args: &Value) -> Result<(), CommandError> {
+    let named = ["output", "path", "baseline"].into_iter().filter_map(|name| text(args, name)).map(std::path::Path::new);
+    named.filter(|path| path.is_absolute()).try_for_each(|path| guard_file(ctx.browser, ctx.caller, path))
+}
+
 pub fn archive_page() -> Command {
     let spec = CommandSpec {
         params: read_params(vec![
@@ -606,6 +621,9 @@ pub fn archive_page() -> Command {
                 CommandError::unsupported(format!("the {format} format is not available on this engine"))
                     .with_hint(format!("archive page --format {ARCHIVE}")),
             );
+        }
+        if let Err(error) = guard_files(ctx, &args) {
+            return responder.fail(error);
         }
         let path = text(&args, "path").unwrap_or_default().to_owned();
         with_live(ctx, &args, Access::Read, responder, move |_browser, app, live, responder| {

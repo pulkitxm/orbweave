@@ -3,13 +3,14 @@
 
   const doc = root.document;
   const Model = root.OrbSettingsModel;
+  const Format = root.OrbFormat;
   const Icons = root.OrbIcons;
   const bridge = root.orbweave;
 
   const REVEAL_MS = 30000;
   const EXPORT_WARNING = 'Anyone who opens this file can read every password. Delete it when you are done.';
 
-  const view = { sync: null, syncRow: null, settings: null, spaces: [], platform: null, update: null, updates: null, controls: new Map(), errors: new Map(), hints: new Map(), sections: new Map(), links: new Map(), at: Model.SECTIONS[0].id, picker: null, query: null, matches: null, said: null, unmatched: null, engines: null, boosts: null, shortcuts: null, shortcutList: null, shortcutRows: new Map(), history: null, passwords: null, addresses: null, cards: null };
+  const view = { sync: null, syncRow: null, settings: null, spaces: [], platform: null, update: null, updates: null, controls: new Map(), errors: new Map(), hints: new Map(), resets: new Map(), sections: new Map(), links: new Map(), at: Model.SECTIONS[0].id, picker: null, query: null, matches: null, said: null, unmatched: null, engines: null, boosts: null, shortcuts: null, shortcutList: null, shortcutRows: new Map(), history: null, passwords: null, addresses: null, cards: null };
 
   function fill(node, list) {
     node.replaceChildren(...list.filter((child) => child != null && child !== false));
@@ -37,8 +38,8 @@
   }
 
   function say(text) {
-    view.said.textContent = '';
-    view.said.textContent = text;
+    view.said.replaceChildren();
+    Format.tell(view.said, text);
   }
 
   function setBusy(button, on) {
@@ -51,9 +52,9 @@
   }
 
   function run(command, args, errorNode) {
-    if (errorNode) errorNode.textContent = '';
+    if (errorNode) Format.tell(errorNode, '');
     return bridge.invoke(command, args || {}).catch((error) => {
-      if (errorNode) errorNode.textContent = (error && error.message) || 'That did not work';
+      if (errorNode) Format.tell(errorNode, (error && error.message) || 'That did not work');
       throw error;
     });
   }
@@ -61,7 +62,7 @@
   function submit(spec, raw) {
     const result = Model.coerce(spec, raw);
     const error = view.errors.get(spec.key);
-    if (error) error.textContent = result.ok ? '' : result.error;
+    if (error) Format.tell(error, result.ok ? '' : result.error);
     setInvalid(spec.key, !result.ok);
     if (!result.ok) return;
     const current = Model.get(view.settings, spec.key);
@@ -137,13 +138,7 @@
       }
       case 'folder': {
         const folder = folderParts(spec);
-        const clear = h('button', { class: 'btn', type: 'button', onclick: () => run('settings.set', { key: spec.key, value: null }, view.errors.get(spec.key)).then(() => folder.choose.focus()).catch(() => {}) });
-        caption(clear, 'Use default', spec.label);
-        const set = (v) => {
-          folder.show(v);
-          clear.hidden = !v;
-        };
-        return { node: h('span', { class: 'target' }, [folder.choose, folder.reveal, clear]), set, input: null, first: folder.choose, shown: folder.shown };
+        return { node: h('span', { class: 'target' }, [folder.choose, folder.reveal]), set: folder.show, input: null, first: folder.choose, shown: folder.shown };
       }
       case 'engine': {
         const select = h('select', aria);
@@ -215,11 +210,46 @@
     return h('div', { class: 'field-text' }, [h('div', { class: 'field-label', id: id + '-label', text: spec.label }), hint, shown, error]);
   }
 
+  function resetButton(spec) {
+    const button = h('button', { class: 'btn small reset', type: 'button', hidden: true });
+    const arm = (confirm) => {
+      button.dataset.confirm = String(confirm);
+      caption(button, confirm ? 'Reset now' : 'Reset', spec.label);
+    };
+    button.addEventListener('blur', () => arm(false));
+    button.addEventListener('click', () => {
+      if (spec.type === 'list' && button.dataset.confirm !== 'true') {
+        arm(true);
+        return say('Press again to reset ' + spec.label);
+      }
+      arm(false);
+      run('settings.reset', { key: spec.key }, view.errors.get(spec.key))
+        .then(() => {
+          setInvalid(spec.key, false);
+          say(spec.label + ' is back to its default: ' + Model.defaultText(spec, view.settings));
+        })
+        .catch(() => {});
+    });
+    arm(false);
+    view.resets.set(spec.key, { spec, button });
+    return button;
+  }
+
+  function renderResets() {
+    view.resets.forEach(({ spec, button }, key) => {
+      const shown = Model.changed(spec, view.settings);
+      const { input, first } = view.controls.get(key);
+      if (!shown && doc.activeElement === button) (input || first).focus();
+      button.hidden = !shown;
+      button.setAttribute('title', 'Default: ' + Model.defaultText(spec, view.settings));
+    });
+  }
+
   function fieldRow(spec) {
     if (spec.type === 'list') return listGroup(spec);
     const id = fieldId(spec.key);
     const c = control(spec, id + '-hint ' + id + '-error');
-    c.box = h('div', { class: 'field-control' }, [c.node]);
+    c.box = h('div', { class: 'field-control' }, ['default' in spec && resetButton(spec), c.node]);
     view.controls.set(spec.key, c);
     return h('div', { class: 'field field-' + spec.type, id, 'data-key': spec.key }, [fieldText(spec, c.shown), c.box]);
   }
@@ -252,7 +282,7 @@
     const onsubmit = (event) => {
       event.preventDefault();
       const added = Model.listAdd(spec, current(), Object.fromEntries(names.map((name) => [name, inputs[name].value])));
-      error.textContent = added.ok ? '' : added.error;
+      Format.tell(error, added.ok ? '' : added.error);
       mark(added.field);
       if (!added.ok) return inputs[added.field].focus();
       save(added.value)
@@ -287,11 +317,11 @@
       place(list, Model.listRows(spec, value, view.spaces).map(itemRow));
     };
     const choose = spec.choose && chooser(spec.key, spec.label, () => error, null, spec.add).button;
-    const form = choose ? h('div', { class: 'list-form' }, [choose]) : h('form', { class: 'list-form', 'aria-label': spec.add + ', ' + spec.label, onsubmit }, names.map((name) => inputs[name]).concat([h('button', { class: 'btn', type: 'submit', text: spec.add })]));
+    const form = choose ? h('div', { class: 'list-form' }, [choose]) : h('form', { class: 'list-form', 'aria-label': spec.add + ', ' + spec.label, onsubmit }, names.map((name) => inputs[name]).concat([h('button', { class: 'btn', type: 'submit', text: spec.add, 'aria-label': spec.add + ', ' + spec.label })]));
     const box = h('div', {}, [list, form]);
     reset();
     view.controls.set(spec.key, { set, input: null, box, first: choose || inputs[names[0]] });
-    return h('div', { class: 'field-group', id, 'data-key': spec.key, role: 'group', 'aria-labelledby': id + '-label', 'aria-describedby': id + '-hint' }, [h('div', { class: 'field' }, [text]), box]);
+    return h('div', { class: 'field-group', id, 'data-key': spec.key, role: 'group', 'aria-labelledby': id + '-label', 'aria-describedby': id + '-hint' }, [h('div', { class: 'field' }, [text, h('div', { class: 'field-control' }, [resetButton(spec)])]), box]);
   }
 
   function panel(spec, titled) {
@@ -322,7 +352,7 @@
         }
         arm(false);
         run('history.clear', {}, error)
-          .then((value) => (error.textContent = 'History deleted: ' + ((value && value.removed) || 0) + ' visits'))
+          .then((value) => Format.tell(error, 'History deleted: ' + ((value && value.removed) || 0) + ' visits'))
           .catch(() => {});
       },
     });
@@ -335,13 +365,14 @@
   function defaultRow() {
     const error = message('error');
     const label = h('div', { class: 'field-label', text: 'Default browser' });
-    const hint = h('div', { class: 'field-hint', 'aria-live': 'polite', text: 'Open links from other apps in orbweave.' });
+    const hint = h('div', { class: 'field-hint', tabindex: '-1', 'aria-live': 'polite', text: 'Open links from other apps in orbweave.' });
     const button = h('button', { class: 'btn', type: 'button', text: 'Make default', onclick: () => run('default.browser.set', {}, error).then(refresh, () => {}) });
     const row = h('div', { class: 'field', hidden: true }, [h('div', { class: 'field-text' }, [label, hint, error]), h('div', { class: 'field-control' }, [button])]);
     const refresh = (answer) =>
       run('default.browser.status', {}).then((status) => {
         const note = Model.defaultNote(status, answer);
         setText(hint, note.hint);
+        if (note.done && doc.activeElement === button) hint.focus();
         button.hidden = note.done;
         row.hidden = false;
       }, () => (row.hidden = true));
@@ -394,11 +425,11 @@
     now.addEventListener('click', () => {
       if (isBusy(now)) return;
       const password = code.hidden ? '' : code.value.trim();
-      note.textContent = '';
+      Format.tell(note, '');
       run('backup.sync', password ? { password } : {}, error)
         .then((value) => {
           code.value = '';
-          note.textContent = Model.syncNote(value);
+          Format.tell(note, Model.syncNote(value));
         })
         .catch(() => {});
     });
@@ -415,8 +446,8 @@
     const shown = Model.syncState(view.sync, Date.now());
     row.node.hidden = !shown;
     if (!shown) return;
-    setText(row.state, shown.state);
-    setText(row.error, shown.error);
+    Format.tell(row.state, shown.state);
+    Format.tell(row.error, shown.error);
     setText(row.boosts, shown.boosts);
     row.code.hidden = !shown.needsCode;
     setBusy(row.now, shown.running);
@@ -620,7 +651,7 @@
 
     show.addEventListener('click', () => {
       const shown = !secret.hidden;
-      note.textContent = '';
+      Format.tell(note, '');
       hide();
       if (shown) return;
       const current = request;
@@ -636,11 +667,11 @@
         .catch(() => {});
     });
     copy.addEventListener('click', () => {
-      note.textContent = '';
+      Format.tell(note, '');
       spec
         .reveal(error)
         .then((text) => run('clipboard.copy', { text }, error))
-        .then(() => (note.textContent = spec.copied))
+        .then(() => Format.tell(note, spec.copied))
         .catch(() => {});
     });
     edit.addEventListener('click', () => {
@@ -729,8 +760,8 @@
       all.forEach((key) => (inputs[key].value = values[key] || ''));
       heading.textContent = id == null ? spec.title : 'Edit ' + spec.noun;
       save.textContent = id == null ? spec.title : 'Save changes';
-      error.textContent = '';
-      note.textContent = '';
+      Format.tell(error, '');
+      Format.tell(note, '');
       mark(null);
     };
     const show = (on) => {
@@ -741,9 +772,9 @@
     const onsubmit = (event) => {
       event.preventDefault();
       if (saving) return;
-      note.textContent = '';
+      Format.tell(note, '');
       const entry = spec.check((key) => inputs[key].value, editing);
-      error.textContent = entry.ok ? '' : entry.error;
+      Format.tell(error, entry.ok ? '' : entry.error);
       mark(entry.field);
       if (!entry.ok) return inputs[entry.field].focus();
       saving = true;
@@ -752,7 +783,7 @@
         .then((done) => {
           load(null, {});
           show(false);
-          note.textContent = done;
+          Format.tell(note, done);
         })
         .catch(() => {})
         .then(() => (saving = false));
@@ -850,7 +881,7 @@
     const shown = h('div', { class: 'field-hint mono', dir: 'auto', text: 'No file chosen' });
     let file = '';
     const button = h('button', { class: 'btn', type: 'button', text: action });
-    const say = (text) => (note.textContent = text);
+    const say = (text) => Format.tell(note, text);
     const { button: choose } = chooser(key, 'a file: ' + label, () => error, (path) => {
       file = path;
       setText(shown, path);
@@ -860,7 +891,7 @@
     button.addEventListener('click', () => {
       if (isBusy(button)) return;
       say('');
-      error.textContent = file ? '' : 'Choose a CSV file first';
+      Format.tell(error, file ? '' : 'Choose a CSV file first');
       if (file) start({ file, button, error, say });
       else choose.focus();
     });
@@ -1015,8 +1046,8 @@
     setBusy(u.check, status.state === 'checking' || status.state === 'downloading');
     u.relaunch.hidden = status.state !== 'ready';
     const notes = Model.updateNotes(status);
-    setText(u.note, notes.note);
-    if (notes.error) setText(u.result, notes.error);
+    Format.tell(u.note, notes.note);
+    if (notes.error) Format.tell(u.result, notes.error);
   }
 
   function hasClass(node, name) {
@@ -1032,8 +1063,12 @@
     return Array.from(node.childNodes).flatMap((child) => (hasClass(child, 'panel') ? blocks(child) : child.tagName.toLowerCase() === 'h2' ? [] : [child]));
   }
 
+  function otherWords(node) {
+    return (Model.field(node.getAttribute('data-key') || '') || {}).words;
+  }
+
   function searchText(node) {
-    return [node.textContent, node.getAttribute('aria-label'), node.getAttribute('data-key')].filter(Boolean).join(' ');
+    return [node.textContent, node.getAttribute('aria-label'), node.getAttribute('data-key'), otherWords(node)].filter(Boolean).join(' ');
   }
 
   function flag(node, name, on) {
@@ -1048,7 +1083,8 @@
 
   function siftBlock(block, terms, all) {
     const found = units(block);
-    const named = all || (hasClass(block, 'group') && Model.hasWords(block.getAttribute('aria-label'), terms));
+    const title = hasClass(block, 'group') ? block.getAttribute('aria-label') : otherWords(block.parentNode);
+    const named = all || Model.hasWords(title, terms);
     let shown = 0;
     for (const unit of found.length ? found : [block]) {
       const hit = named || Model.hasWords(searchText(unit), terms);
@@ -1061,7 +1097,9 @@
 
   function sift() {
     const terms = view.query.value.toLowerCase().split(/\s+/).filter(Boolean);
+    const titles = [];
     let shown = 0;
+    flag(view.main, 'data-searching', terms.length > 0);
     view.sections.forEach((node, id) => {
       const link = view.links.get(id);
       const title = link.textContent;
@@ -1072,12 +1110,13 @@
       flag(node, 'data-away', !terms.length && id !== view.at);
       if (!terms.length && id === view.at) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');
+      if (count) titles.push(title);
       shown += count;
     });
     view.picker.value = view.at;
     view.unmatched.hidden = shown > 0;
-    const said = !terms.length ? '' : shown === 1 ? '1 match' : shown + ' matches';
-    if (view.matches.textContent !== said) view.matches.textContent = said;
+    setText(view.unmatched.childNodes[0], 'No settings match "' + view.query.value.trim() + '"');
+    Format.tell(view.matches, terms.length ? Model.matchText(shown, titles) : '');
   }
 
   function clearSearch() {
@@ -1091,8 +1130,8 @@
     view.query.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') clearSearch();
     });
-    view.matches = h('span', { class: 'visually-hidden', 'aria-live': 'polite' });
-    view.unmatched = h('div', { class: 'empty', hidden: true }, [h('b', { text: 'No settings match' }), h('span', { text: 'Try another word, such as tabs or privacy.' })]);
+    view.matches = h('div', { class: 'status', 'aria-live': 'polite' });
+    view.unmatched = h('div', { class: 'empty', hidden: true }, [h('b'), h('span', { text: 'Try another word, such as tabs or privacy.' })]);
     return [view.query, view.matches];
   }
 
@@ -1147,7 +1186,7 @@
       nav.appendChild(link);
       content.appendChild(node);
     }
-    view.main = h('main', { class: 'layout', id: 'main', 'data-loading': true }, [side, content]);
+    view.main = h('main', { class: 'page', id: 'main', 'data-loading': true }, [h('div', { class: 'layout' }, [side, content])]);
     view.said = h('div', { class: 'visually-hidden', role: 'status', 'aria-live': 'polite' });
     const skip = h('button', { class: 'btn skip', type: 'button', text: 'Skip to settings', onclick: () => doc.getElementById('heading-' + view.at).focus() });
     doc.body.appendChild(skip);
@@ -1187,6 +1226,7 @@
       if (c.input && doc.activeElement === c.input && c.input.type !== 'checkbox' && c.input.tagName.toLowerCase() !== 'select') return;
       c.set(Model.get(view.settings, key));
     });
+    renderResets();
     renderEngines();
     renderBoosts();
     renderPasswords();
@@ -1214,6 +1254,7 @@
       if (first) {
         view.main.removeAttribute('data-loading');
         jumpToHash();
+        if (doc.activeElement === doc.body) view.query.focus({ preventScroll: true });
         loadShortcuts().then(() => view.query.value || jumpToHash());
       }
     });

@@ -15,6 +15,7 @@ $ orbweave settings get tabs.sleep_after_minutes
 $ orbweave settings get appearance
 appearance.mode = system
 appearance.motion = system
+appearance.page_frame = true
 appearance.show_url_bar = true
 appearance.sidebar_hidden = false
 appearance.sidebar_side = left
@@ -59,7 +60,9 @@ $ orbweave --data-dir /tmp/orbweave-test settings get tabs</code></pre>
 <tbody>
 <tr><td><code>settings.json</code></td><td>All settings. Change it with the commands above while the browser runs, because the browser overwrites the file.</td></tr>
 <tr><td><code>state.json</code></td><td>Spaces, tabs, folders, favorites and the archive.</td></tr>
-<tr><td><code>history.json</code></td><td>Browsing history.</td></tr>
+<tr><td><code>history.jsonl</code></td><td>Browsing history, one visit per line.</td></tr>
+<tr><td><code>downloads.json</code>, <code>tab-history.json</code></td><td>The downloads list, and the back and forward history of open tabs.</td></tr>
+<tr><td><code>*.previous.*</code>, <code>*.corrupt-*</code>, <code>*.newer-*</code></td><td>The last good copy of a file, a damaged file that was set aside, and a file from a newer version.</td></tr>
 <tr><td><code>run/</code></td><td>Files of the running browser: its address, the access token and the local socket. Private to your user.</td></tr>
 <tr><td><code>audit/</code></td><td>The log of agent actions, one file per day.</td></tr>
 <tr><td><code>backups/</code></td><td>Local backups and the ones taken before a restore.</td></tr>

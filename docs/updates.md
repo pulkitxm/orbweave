@@ -27,7 +27,7 @@ Non-goals for now:
 | `beta` | tagged prereleases `vX.Y.Z-beta.N` | weekly-ish |
 | `nightly` | `main`, prerelease `vX.Y.Z-nightly.YYYYMMDD` | daily when `main` changed |
 
-- `version` is a semver string for display. `build` is a `u64` that orders every build of every channel. The release workflow sets `build = github.run_number` of `release.yml`, so it only grows. All comparisons use `build`, never `version`.
+- `version` is a semver string for display. `build` is a `u64` that orders every build of every channel. The release workflow sets `build = github.run_number` of `release.yml`, so it only grows. Comparisons use `build`; only a running program without a build number (build `0`) is compared by `version`.
 - Builds are compiled with `ORBWEAVE_BUILD` (u64) and `ORBWEAVE_CHANNEL` env vars (read with `option_env!`); unset means build `0`, channel `stable`, and an install source of `source` unless `ORBWEAVE_INSTALL_SOURCE` names one (section 7). Package builds from source set it: the flake sets `nix` and the PPA sets `apt`. A `source` build that a package manager installed (`cargo install`, a Nix profile, a deb) is still named after that manager by the path rules.
 - Switching channel never downgrades. Moving from nightly build 120 to stable stays on 120 until stable publishes a build above 120.
 
@@ -246,7 +246,7 @@ Pure function `policy::decide(&Payload, &Local) -> Decision`, in this order:
 3. `build` below the stored `highest_build` for this channel: reject `rollback_rejected`.
 4. `now > expires_at + 24h`: reject `expired_manifest` (freeze defense).
 5. Only after 1 to 4 pass, persist `issued_at`, `highest_build` and the ETag for the channel.
-6. `build <= running build` or `build` in `blocked_builds`: `UpToDate`.
+6. `build <= running build` or `build` in `blocked_builds`: `UpToDate`. A running build `0` has no number, so there it is `version <= running version`.
 7. No artifact for `(target, layout kind)`: `NoArtifact`.
 8. `min_os` for this OS above the running OS version: `UnsupportedOs`.
 9. `rollout_percent == 0`: `UpToDate` with `halted: true`.
@@ -258,8 +258,8 @@ Pure function `policy::decide(&Payload, &Local) -> Decision`, in this order:
 ### 5.2 Timing
 
 - First background check: `max(launch + 60 s + random(0..60 s), last_success + interval)`.
-- `interval` is 5 hours, each wait multiplied by a random factor in `[0.9, 1.1]`. Timers use wall-clock deadlines and are re-evaluated on wake from sleep.
-- Failure backoff: `min(15 min * 2^(failures - 1), 5 h)`, same jitter, reset on success.
+- `interval` is 5 hours, each wait multiplied by a random factor in `[0.9, 1.1]`. Timers use wall-clock deadlines and are re-evaluated on wake from sleep. A deadline more than 24 hours away means the clock moved back, and the check runs at once; a `last_success` in the future is ignored.
+- Failure backoff: `min(15 min * 2^(failures - 1), 5 h)`, same jitter, reset on success. Failed downloads count separately (`download_failures`) and back off the same way.
 - `Retry-After` on 429 or 503 other than `no_release`: background checks wait `max(backoff, min(retry_after, 86400 s))`.
 - Metered or constrained network, as reported by the OS: background checks and downloads are skipped and retried at the next interval. `orbweave_sys::netcost::metered() -> Option<bool>`: macOS `nw_path_monitor` (`nw_path_is_expensive` or `nw_path_is_constrained`), Windows `INetworkCostManager::GetCost` (not `NLM_CONNECTION_COST_UNRESTRICTED`, or roaming, or over the data limit), Linux `g_network_monitor_get_network_metered`. `None` means unknown and counts as not metered.
 - Automatic updates off: no background checks or downloads at all.
@@ -279,6 +279,7 @@ Pure function `policy::decide(&Payload, &Local) -> Decision`, in this order:
   "last_checked_at": "2026-12-24T11:00:00Z",
   "last_success_at": "2026-12-24T11:00:00Z",
   "failures": 0,
+  "download_failures": 0,
   "retry_after": null,
   "blocked_builds": [],
   "staged": { "build": 42, "version": "0.4.2", "kind": "app_zip", "path": "...", "ready_since": "2026-12-24T11:02:00Z" }
@@ -286,6 +287,15 @@ Pure function `policy::decide(&Payload, &Local) -> Decision`, in this order:
 ```
 
 The last verified envelope is stored beside it as `<data_dir>/update/<channel>.envelope.json`, so a `304` can be answered from disk and re-verified.
+
+One copy of the browser can serve several data dirs (`--instance`, `ORBWEAVE_DATA_DIR`), so everything about the copy itself lives beside it, not in a data dir. `<name>` is `orbweave`, `orbweave.exe` or `Orbweave.app`:
+
+| File beside the install | Contents |
+|---|---|
+| `.<name>.lock` | OS lock held while staging, swapping, installing an MSI, counting a launch or rolling back; the others wait up to 10 s |
+| `.<name>.transaction.json` | the update that is being proved (section 8.4) |
+| `.<name>.history.json` | the last 10 finished updates; a build that failed here is blocked for every data dir |
+| `.<name>.relaunch` | present when somebody opened the browser during an MSI install |
 
 ## 6. Privacy
 
@@ -340,7 +350,8 @@ Check-only installs follow section 5 for checks; `update.download` and `update.a
 ### 8.2 Download
 
 - `orbweave_sys::https` only. URLs must be `https://`; redirects must stay `https://`, at most 10. The initial URL must pass the prefix rule of section 3.2.
-- Download to `<data_dir>/update/download/<build>.<kind>.part`. Resume with `Range: bytes=N-` and `If-Range: <etag>` (NSURLSession resume data on macOS); accept only `206` with a matching `Content-Range`, otherwise restart from zero.
+- Download to `<data_dir>/update/download/<build>.<kind>.part`. Resume with `Range: bytes=N-`; accept only `206` with a matching `Content-Range`, otherwise restart from zero. A resumed file that fails verification is deleted and downloaded once more from zero, since the first part may be the damaged one. Partial files of other builds are deleted.
+- A full disk is `disk_full`, and the partial file is deleted to give the space back.
 - Abort when more than `size` bytes arrive. Progress events every 256 KiB or 250 ms.
 
 ### 8.3 Verify (state `verifying`), in this order
@@ -353,34 +364,49 @@ Check-only installs follow section 5 for checks; `update.download` and `update.a
    - Windows: `WinVerifyTrust` with `WINTRUST_ACTION_GENERIC_VERIFY_V2`, `WTD_UI_NONE`, `WTD_REVOKE_WHOLECHAIN`, `WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT`, then the leaf subject CN (`WTHelperProvDataFromStateData`, `WTHelperGetProvSignerFromChain`, `CertGetNameStringW`) equals both the running exe's signer and `signer`. A running exe without a signature accepts only an artifact without `signer`.
    - Linux: no OS code signature; the signed manifest plus SHA-256 is the chain.
    - On macOS and Windows, when the running code's own signature cannot be read (an OS error, as opposed to "unsigned"), the check fails closed with `code_signature`; it never falls back to treating the running code as unsigned.
-5. Write `staged` to `state.json`, including the artifact `sha256` and `signer`. State becomes `ready`, `ready_since = now`. If the staging slot of an older `ready` build was cleared by a failed attempt, that `ready` build is dropped.
+5. Run the staged build once with `--version` (20 s limit). A build that cannot be run or exits with an error is `wont_start`: it is removed and added to `blocked_builds`, and the running copy is never touched. An MSI cannot be tried here; the helper does it after the install.
+6. Write `staged` to `state.json`, including the artifact `sha256` and `signer`. State becomes `ready`, `ready_since = now`. If the staging slot of an older `ready` build was cleared by a failed attempt, that `ready` build is dropped.
 
-Any failure here is an `error` with the matching code; staging is removed; the next background check retries.
+Any failure here is an `error` with the matching code; staging is removed; the next background check retries. A `ready` build that is still on disk stays `ready`.
 
 ### 8.4 Apply (state `applying`)
 
 Preconditions: state `ready`; no agent task running other than the caller's (else `busy`, unless `force`); sessions flushed through the normal quit path.
 
-0. Re-verify the staged build, because it may have sat on disk for days: `app_zip` repeats the step 4 code signature check on the staged bundle; `exe`, `msi` and `bin` hash the staged file against the stored `sha256`. Failure is `code_signature` or `hash_mismatch`, removes the staging slot and clears `staged`; nothing is swapped and the previous copy is kept.
-1. Write `<data_dir>/update/transaction.json`: `{from_build, from_version, to_build, to_version, layout, installed_path, previous_path, started_at, launches: 0, healthy: false}`.
+Everything below runs under the lock beside the install. If another browser already put this build on disk, only the relaunch is left to do.
+
+0. Re-verify the staged build, because it may have sat on disk for days: `app_zip` repeats the step 4 code signature check on the staged bundle; `exe`, `msi` and `bin` hash the staged file against the stored `sha256`. Failure is `code_signature` or `hash_mismatch`, removes the staging slot and clears `staged`; nothing is swapped and the previous copy is kept. Then the `--version` run of section 8.3 is repeated, because the computer may have changed since.
+1. Write `.<name>.transaction.json` and flush it: `{from_build, from_version, to_build, to_version, layout, installed_path, staging_path, previous_path, started_at, launches: 0, healthy: false, asked: false}`.
 2. Swap, per layout:
-   - `app_zip`: `renamex_np(staging, installed, RENAME_SWAP)`, then rename the staging path (now the old bundle) to `<dir>/.Orbweave.app.previous`. The running process keeps its mapped files.
-   - `exe`: `MoveFileExW(installed, <dir>\orbweave.previous.exe, 0)`, then `MoveFileExW(staging, installed, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`. Never `MOVEFILE_DELAY_UNTIL_REBOOT`.
+   - `app_zip`: every file of the bundle was flushed when it was staged; `renamex_np(staging, installed, RENAME_SWAP)`, then rename the staging path (now the old bundle) to `<dir>/.Orbweave.app.previous`. The running process keeps its mapped files. If the process dies between the two, the next start finishes the rename.
+   - `exe`: `MoveFileExW(installed, <dir>\orbweave.previous.exe, 0)`, then `MoveFileExW(staging, installed, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`. Never `MOVEFILE_DELAY_UNTIL_REBOOT`. Each move is retried for 2 s while another program (a virus scanner) holds the file, and if the second move fails the first is undone. Windows cannot replace a running exe in one step, so a power cut exactly between the two moves leaves no `orbweave.exe`; `orbweave.previous.exe` beside it is the complete old build.
    - `bin`: `link(installed, <dir>/.orbweave.previous)`, `fsync`, `chmod 0755` on staging, `rename(staging, installed)`, `fsync` the directory.
-   - `msi`: copy the running exe to `<data_dir>\update\helper\orbweave.exe`, spawn it detached as `orbweave update finish --wait-pid <pid> --msi <staged.msi> [--relaunch]`, which waits for the pid to exit, runs `%SystemRoot%\System32\msiexec.exe /i <msi> /qn /norestart` by full path (never a search-path lookup), accepts exit codes 0 and 3010, then relaunches. The previous MSI is kept as `<data_dir>\update\previous.msi`.
-3. Relaunch (unless applying on quit): macOS `/usr/bin/open -n <bundle> --args --after-update <pid>` (LaunchServices, so the app stays its own TCC-responsible process); Windows `CreateProcessW` with `DETACHED_PROCESS`; Linux spawn with `setsid`. The new process waits for `<pid>` to exit before taking `instance.lock`.
+   - `msi`: copy the installed exe to `<install dir>\orbweave.previous.exe` and to `<data_dir>\update\helper\orbweave.exe`, then spawn the helper detached as `orbweave update finish --wait-pid <pid> --msi <staged.msi> --sha256 <hex> --installed <exe> [--relaunch] -- <launch words>`. This is an internal call, not a command. The helper takes the lock, waits up to 120 s for the pid to exit, checks the hash again, runs `%SystemRoot%\System32\msiexec.exe /i <msi> /qn /norestart` by full path (never a search-path lookup) and then:
+     - `0` or `3010`: installed. The new exe is run with `--version`; if that fails the previous exe is put back and the build is blocked.
+     - `1618` (another install is running), a changed file, or no exit code: nothing is blocked, a later check tries again.
+     - any other code: the build is blocked.
+     - In every case, if the installed exe is gone the previous exe is put back, and the browser is started again when it was asked for, also when the helper itself fails. Opening the browser during the install prints a line and exits; the helper opens it when it is done.
+3. Relaunch (unless applying on quit): macOS `/usr/bin/open -n <bundle> --args --after-update <pid>` (LaunchServices, so the app stays its own TCC-responsible process); Windows `CreateProcessW` with `DETACHED_PROCESS`; Linux spawn with `setsid`. The new process waits up to 30 s for `<pid>` to exit or let go of `instance.lock`. It gets the launch words of the old one, without addresses, so the session restore brings back windows and tabs.
 4. Exit.
 
-Apply on quit: when automatic updates are on and a build is `ready`, a normal quit performs steps 1, 2 and 4 without relaunching. Applying never relaunches while an agent task is running.
+Apply on quit: when automatic updates are on and a build is `ready`, a normal quit performs steps 0, 1, 2 and 4 without relaunching, and waits at most 5 s for it. Applying never relaunches while an agent task is running.
 
-Forced updates: when the running build is below `minimum_supported_build` and a verified build is staged, the next launch applies it before opening any window, then relaunches.
+A `required` update (running build below `minimum_supported_build`) is not forced: it skips the rollout bucket and turns the pill red, and is applied by the pill or on the next quit like any other.
 
 ### 8.5 Health and rollback
 
-- Early in `main`, before platform init, the binary reads `transaction.json`. If present and not `healthy`, it increments `launches` (atomic write).
-- The new build marks `healthy: true` when its first chrome view sent `ready` and either 30 s passed or the user quit cleanly. Then the transaction moves to `<data_dir>/update/history.json` (last 10 entries).
-- If `launches > 2` while not healthy, the early guard rolls back: reverse swap (`app_zip`: `renamex_np` swap with `.Orbweave.app.previous`; `exe`: rename the running installed exe to `orbweave.failed.exe` (Windows lets a running image be renamed but never replaced), then rename previous to installed, and the next apply deletes `orbweave.failed.exe`; `bin`: rename previous over installed; `msi`: `update finish --msi previous.msi`), adds `to_build` to `blocked_builds`, relaunches the previous build with `--update-rolled-back`, and exits. The restored build shows a toast and an `error` with code `rolled_back`.
-- `update.rollback` does the same on request while the previous copy exists. Previous copies are deleted at the start of the next apply.
+Two guards make sure that a new build which does not work is replaced by the old one without anybody doing anything.
+
+- **At start.** Early in `main`, before platform init, the binary reads the transaction and compares its own build number:
+  - It is `to_build`: count the launch (`launches + 1`, flushed). At the third launch that never became healthy, roll back.
+  - It is `from_build` and `launches` is 0: the swap never happened (the process was killed before it). Drop the transaction; the staged build stays `ready`.
+  - It is `from_build` and `launches` is above 0: a rollback moved the files and was killed before it was written down. Block `to_build`.
+- **While it runs.** The new build starts a second process of itself, `orbweave --update-watch <launch words>`, and holds the other end of its stdin. When the pipe closes and the build was not healthy yet, the browser died: after the first death the watcher starts the build once more, after the second it rolls back and starts the old build. The watcher exits when the build is healthy, or when the person quits.
+- A launch counts only when it can prove something: not for headed launches without a display, a browser tied to another process (`ORBWEAVE_WATCH_PID`), or a second launch that only hands its address to the running browser.
+- **Healthy** means 30 s passed and a window's chrome sent `ready`, or the person quit after that `ready`. Then the transaction moves to the history. A build whose window never gets ready does not become healthy.
+- **Rolling back**, in this order, so that being killed at any point is repaired by the next start: write the transaction with `launches` of at least 1; reverse the swap (`app_zip`: `renamex_np` swap with `.Orbweave.app.previous`; `exe` and `msi`: rename the installed exe to `orbweave.failed.exe`, since Windows lets a running image be renamed but never replaced, then rename the previous one back; `bin`: rename previous over installed); record the failure in the history, which blocks `to_build` in every data dir; relaunch with `--update-rolled-back`. The restored build shows its windows and tabs, a toast, and an `error` with code `rolled_back`.
+- After an MSI rollback Windows still lists the newer version as installed until the next update.
+- `update.rollback` does the same on request while the previous copy exists, and the message says it was asked for (`asked`). Previous copies are deleted at the start of the next apply.
 - Downgrade protection: the client never stages a build at or below the running build, except through rollback. Rollback never removes entries from `blocked_builds`; a higher build fixes things.
 
 ## 9. UX
@@ -390,9 +416,9 @@ Forced updates: when the running build is below `minimum_supported_build` and a 
   - `critical` or `required`: red at once, "Critical update, relaunch" or "Update required, relaunch".
   - `available` with a managed source: "Update available"; click opens the settings section.
   - Hidden in every other state. No OS notifications, no modal dialogs.
-- Settings, section "Updates": current version and build, channel select (Stable, Beta, Nightly; choosing Nightly shows a one-line warning), "Automatic updates" toggle, "Last checked" relative time (absolute on hover), "Check now" button with inline progress and result, "Relaunch to update" button when `ready`, release notes link, error line with the code's message, and for managed or disabled installs the command with a copy button or the download link.
+- Settings, section "Updates": current version and build, channel select (Stable, Beta, Nightly; choosing Nightly shows a one-line warning), "Automatic updates" toggle, "Last checked" relative time (absolute on hover), "Check now" button with inline progress and result, "Relaunch to update" button when `ready`, release notes link, error line with the message in plain words, and for managed or disabled installs the command with a copy button or the download link.
 - Command bar entries and the macOS app menu item "Check for Updates..." run `update.check` and open the settings section.
-- After rollback: toast "Update rolled back to <version>".
+- After rollback: a toast with the sentence of the `rolled_back` error, such as "Version 0.4.2 did not work on this computer, so orbweave went back to 0.4.1. It will not install 0.4.2 again."
 - Outdated nag: with automatic updates off and the build older than 56 days (`ORBWEAVE_BUILD_TIME`), the pill shows "Orbweave is out of date" and opens settings.
 
 ## 10. Commands (agent parity)
@@ -429,11 +455,11 @@ Status shape:
 }
 ```
 
-`state` is one of the section 5 states. `blocked_reason` is null or `automatic_off`, `metered`, `managed`, `unsupported_os`, `not_writable`, `translocated`, `read_only`, `busy`. `error` is null or `{code, message, retry_at}` with codes `network`, `http_status`, `rate_limited`, `bad_signature`, `unsupported_schema`, `malformed_manifest`, `channel_mismatch`, `replayed_manifest`, `rollback_rejected`, `expired_manifest`, `no_artifact`, `size_mismatch`, `hash_mismatch`, `code_signature`, `managed`, `busy`, `apply_failed`, `rolled_back`.
+`state` is one of the section 5 states. `blocked_reason` is null or `automatic_off`, `metered`, `managed`, `unsupported_os`, `not_writable`, `translocated`, `read_only`, `busy`. `error` is null or `{code, message, detail, retry_at}`; `message` is a sentence for a person, `detail` the technical reason. Codes: `network`, `http_status`, `rate_limited`, `bad_signature`, `unsupported_schema`, `malformed_manifest`, `channel_mismatch`, `replayed_manifest`, `rollback_rejected`, `expired_manifest`, `no_artifact`, `size_mismatch`, `hash_mismatch`, `code_signature`, `managed`, `busy`, `apply_failed`, `rolled_back`, `disk_full`, `wont_start`.
 
 - Every status change emits `update.changed` (payload: Status) on the event stream and refreshes `state.update` in the chrome state.
 - Setting `channel` triggers a background-style check at once. Setting `automatic` to true schedules the normal first check.
-- When no browser is running, the CLI runs `update.*` handlers in-process with the same `orbweave-update` code instead of launching the browser. `update apply` then swaps without relaunching unless `--relaunch` is given.
+- When no browser is running, `update` commands start one like every other command; with `--no-launch` they say that orbweave is not running.
 
 ## 11. Code layout
 
@@ -451,7 +477,9 @@ Depends on `orbweave-sys`, `orbweave-registry`, `serde`, `serde_json`. No platfo
 | `state.rs` | `State` enum, transitions, persisted `state.json`, lock file |
 | `source.rs` | `Probe` trait and `detect` of section 7 |
 | `download.rs` | resumable download and verification steps 1 and 2 |
-| `apply/mod.rs`, `apply/macos.rs`, `apply/windows.rs`, `apply/linux.rs` | staging, code signature step, swap, relaunch, `transaction.json`, early guard, rollback |
+| `apply/mod.rs`, `apply/macos.rs`, `apply/windows.rs`, `apply/linux.rs` | staging, code signature step, swap, relaunch, `Ledger` (the files beside the install), `judge_start`, `judge_exit`, rollback |
+| `apply/bundle.rs` | the bundle swap, its repair and its flush; plain functions that also run in the Linux tests |
+| `apply/preflight.rs` | the `--version` run of a staged build |
 | `service.rs` | `Updater`: one worker thread, a command channel, the timer; `trait Host { fn agents_busy(&self, caller: Option<&str>) -> bool; fn emit(&self, status: &Status); }` |
 | `commands.rs` | the `CommandSpec` list of section 10 and handlers `fn handle(&Updater, id, args) -> Result<Value, String>`; the `orbweave` crate registers them |
 
@@ -473,7 +501,7 @@ Same style as today: raw `#[link]` blocks and Linux `dlopen` through `dylib.rs`.
 ### 11.3 Tests (client)
 
 - `sys`: the section 3.4 vector verifies and every single-bit flip fails, on all three OSes in CI; malformed keys error; `Sha256` streaming equals one-shot. `orbweave-net` has no TLS, so `https` cannot be tested against a loopback server; it gets CI-only tests against `https://orbweave.pulkit.page/`, gated by `ORBWEAVE_NET_TESTS=1`, for 200, 304 with `If-None-Match`, a resumed range download, and refusing an `http://` URL.
-- `update`: fixtures in `crates/update/tests/vectors/` (envelopes signed by a test key whose public key is committed, private key discarded; a Node script `make.mjs` beside them regenerates them). Cases: valid, tampered payload, unknown key only, one bad and one good signature, bad base64, oversize, non-canonical but validly signed (accepted by the client), every field rule. `policy` table tests for each step of 5.1, including that a rejected manifest never updates stored values. `schedule` bounds for jitter, backoff and Retry-After caps. `state` transitions. `source` with a fake `Probe` for each row of section 7. Apply swaps on temp directories (Linux and Windows CI; macOS with an ad-hoc signed temp bundle). Early-guard rollback logic as a pure function of `transaction.json`. `parity::check` over `commands.rs`.
+- `update`: fixtures in `crates/update/tests/vectors/` (envelopes signed by a test key whose public key is committed, private key discarded; a Node script `make.mjs` beside them regenerates them). Cases: valid, tampered payload, unknown key only, one bad and one good signature, bad base64, oversize, non-canonical but validly signed (accepted by the client), every field rule. `policy` table tests for each step of 5.1, including that a rejected manifest never updates stored values. `schedule` bounds for jitter, backoff and Retry-After caps. `state` transitions. `source` with a fake `Probe` for each row of section 7. Apply swaps on temp directories (Linux and Windows CI; macOS with an ad-hoc signed temp bundle). Early-guard and watcher decisions as pure functions of the transaction. `tests/interrupted.rs` stops every layout's swap and rollback at each step and starts the browser again; `tests/download.rs` cuts, damages and fills up downloads; `crates/orbweave/tests/e2e_update.rs` crashes a real new build and expects the old one back (Linux). `parity::check` over `commands.rs`.
 
 ### 11.4 Cloudflare side (under `site/`)
 
@@ -489,6 +517,7 @@ site/worker/tools/canonical.mjs
 site/worker/tools/make-manifest.mjs    payload from release assets: size and sha256 computed locally
 site/worker/tools/sign-manifest.mjs    crypto.sign("sha256", prefix + payload, {key, dsaEncoding: "ieee-p1363"})
 site/worker/tools/verify-manifest.mjs  envelope checks, canonical form, signatures, expiry, URLs
+site/worker/tools/local-service.mjs    the whole update service on 127.0.0.1 over HTTPS, with faults (section 11.5)
 site/worker/test/*.test.mjs   node --test
 ```
 
@@ -501,3 +530,18 @@ Publishing:
 - Caching: up to 5 minutes at the GitHub CDN, 5 at the Cloudflare edge (`cf.cacheTtl`) and `max-age=300` at clients, so a halt reaches every client within about 15 minutes of the push. The check endpoint `max-age=60`. The Cache API is not used.
 
 Worker tests (`node --test site/worker/test/`, light): routing (non-`/api` falls through to `ASSETS`, unknown `/api` is a JSON 404); the manifest endpoint through an in-memory GitHub fetcher (byte-for-byte body, headers, strong ETag, `If-None-Match` to `304`, the exact source URL and `cf` options, `no_release` on `404`, `manifest_unavailable` on other failures, never serving an envelope that does not verify); the embedded keys match `keys.rs`; every 400 case; each `status` value; `required`; `HEAD`; 405 with `Allow`; 429 with `Retry-After` from a fake limiter; 503 for missing, unparsable, unsigned, unknown-key and expired manifests; headers on every response; the section 3.4 vector through WebCrypto; canonical serializer; make, sign, verify round trip with a key generated at test time. CI also runs `npx wrangler@4 deploy --dry-run --outdir <tmp> --config site/wrangler.json`. Nothing is deployed from a branch.
+
+### 11.5 Trying the whole path locally
+
+`local-service.mjs` serves the real Worker handler and release assets from a folder, with a certificate you make:
+
+```text
+node site/worker/tools/local-service.mjs --dir <dir> --cert <pem> --cert-key <pem> --public-key <id>=<hex> [--port 8443]
+<dir>/manifest/stable.json          an envelope from make-manifest.mjs and sign-manifest.mjs
+<dir>/download/v0.4.2/<asset>       the files the manifest names
+<dir>/fault.json                    read on every request; {} or no file means no fault
+```
+
+Faults: `raw` (answer the manifest request with this file of `<dir>`), `corrupt` (flip the byte at this offset), `size` (send this many bytes), `cut` (drop the connection after this many bytes), `redirect` (send this `Location`), `status` (answer with this status).
+
+`ORBWEAVE_UPDATE_BASE` points a browser at it, but the browser still trusts only the keys in `keys.rs` and only `https`. A full run therefore needs a throwaway build with a test key in `keys.rs`, the asset host name pointed at 127.0.0.1 and the test certificate trusted, all in a sandbox. Never commit such a key.

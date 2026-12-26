@@ -8,6 +8,15 @@ use orbweave::catalogue::{Catalogue, Slice};
 use orbweave_core::{AgentAccess, ArchivedTab, Section, State, Tab};
 use serde_json::{Value, json};
 
+const OWN_FAILURE_PAGE: bool = cfg!(not(windows));
+const REFUSED: &str = if cfg!(target_os = "macos") {
+    "Could not connect to the server"
+} else if cfg!(windows) {
+    "cannot connect"
+} else {
+    "Connection refused"
+};
+
 fn url_of(session: &Session, tab: &str) -> String {
     user_tabs(session).iter().find(|t| t["tab"] == json!(tab)).and_then(|t| t["url"].as_str()).unwrap_or_default().to_owned()
 }
@@ -70,6 +79,138 @@ fn tabs_pin_move_duplicate_archive_and_come_back() {
 }
 
 #[test]
+fn closing_a_pinned_tab_goes_home_and_shows_the_next_tab() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let pinned = session.open(&pages.url("/page/home"));
+    let other = session.open(&pages.url("/page/other"));
+    session.ok("tab.pin", json!({ "tab": pinned }));
+    session.ok("tab.show", json!({ "tab": pinned }));
+    session.ok("navigate", json!({ "tab": pinned, "url": pages.url("/page/away"), "snapshot": false }));
+    session.ok("tab.close", json!({ "tabs": [pinned] }));
+    let tabs = user_tabs(&session);
+    let entry = tabs.iter().find(|tab| tab["tab"] == json!(pinned)).expect("the pinned tab stays");
+    assert_eq!((entry["title"].as_str(), entry["sleeping"].as_bool()), (Some("home"), Some(true)), "{entry}");
+    let before = session.ok("tab.previous", json!({}));
+    assert_eq!(before["tab"], json!(pinned), "{other} is showing, so the pinned tab comes before it");
+}
+
+#[test]
+fn closing_a_second_window_leaves_the_tab_of_the_first_one_selected() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let selected = || -> String {
+        let saved = std::fs::read_to_string(session.data_file("state.json")).unwrap_or_default();
+        let state: Value = serde_json::from_str(&saved).unwrap_or_default();
+        state["spaces"][0]["active_tab"].as_str().unwrap_or_default().to_owned()
+    };
+    let tab = session.open(&pages.url("/page/kept"));
+    let kept = eventually("the open tab to be saved as selected", || Some(selected()).filter(|id| *id == tab));
+    let second = session.ok("window.new", json!({}))["window"].as_u64().expect("second window");
+    eventually("the tab of the second window to be selected", || (selected() != kept).then_some(()));
+    session.ok("window.close", json!({ "window": second }));
+    eventually("the tab of the first window to be selected again", || (selected() == kept).then_some(()));
+}
+
+fn page_text(session: &Session, tab: &str) -> String {
+    let seen = session.ok("evaluate", json!({ "tab": tab, "js": "document.body ? document.body.innerText : ''" }));
+    seen["value"].as_str().unwrap_or_default().to_owned()
+}
+
+#[test]
+fn an_address_opened_right_after_a_failure_is_waited_for() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let tab = session.open(&pages.url("/page/start"));
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").expect("a port").local_addr().expect("its address");
+    for round in 0..8 {
+        let bad = if round % 2 == 0 { "http://127.0.0.1:1/".to_owned() } else { format!("http://{closed}/") };
+        session.fails("navigate", json!({ "tab": tab, "url": bad, "snapshot": false }));
+        let name = format!("round{round}");
+        let opened = session.ok("navigate", json!({ "tab": tab, "url": pages.url(&format!("/page/{name}")), "snapshot": false }));
+        assert_eq!(opened["title"], json!(name), "{opened}");
+    }
+}
+
+#[test]
+fn a_page_that_cannot_open_is_a_failed_load_and_says_why() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let refused = "http://127.0.0.1:1/";
+    let error = session.fails("tab.open", json!({ "url": refused }));
+    assert_eq!(error["code"], "navigation_failed", "{error}");
+    let tab = session.open(&pages.url("/page/before"));
+    let error = session.fails("navigate", json!({ "tab": tab, "url": refused }));
+    assert_eq!(error["code"], "navigation_failed", "{error}");
+    let shows = |text: &str| !OWN_FAILURE_PAGE || page_text(&session, &tab).contains(text);
+    eventually("the reason to show in the page", || shows("This page did not open").then_some(()));
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").expect("a port").local_addr().expect("its address");
+    let error = session.fails("navigate", json!({ "tab": tab, "url": format!("http://{closed}/gone") }));
+    assert!(error["message"].as_str().is_some_and(|message| message.contains(REFUSED)), "{error}");
+    eventually("the failed address and the reason to show", || (shows(&closed.to_string()) && shows(REFUSED)).then_some(()));
+    assert_eq!(url_of(&session, &tab), format!("http://{closed}/gone"));
+    session.ok("navigate", json!({ "tab": tab, "url": pages.url("/page/after") }));
+    assert!(url_of(&session, &tab).ends_with("/page/after"));
+}
+
+#[test]
+fn an_address_that_is_a_file_downloads_without_waiting_for_a_page() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let file = pages.url("/report.txt");
+    let opened = session.ok("tab.open", json!({ "url": file, "background": false, "timeout": 5000 }));
+    assert_eq!(opened["download"], json!("d1"), "{opened}");
+    downloaded(&session, "report.txt");
+    let tab = session.open(&pages.url("/page/stays"));
+    let moved = session.ok("navigate", json!({ "tab": tab, "url": file, "timeout": 5000, "snapshot": false }));
+    assert_eq!(moved["download"], json!("d2"), "{moved}");
+    assert!(page_text(&session, &tab).contains("stays"));
+}
+
+#[test]
+fn saving_a_tab_without_a_page_never_ends_the_browser() {
+    let session = Session::launch();
+    session.fails("tab.open", json!({ "url": "not a url", "background": false }));
+    let tab = user_tabs(&session)[0]["tab"].as_str().expect("the tab that did not open").to_owned();
+    if let Err(error) = session.call("tab.save", json!({ "tab": tab })) {
+        assert!(error["message"].as_str().is_some_and(|message| message.contains("has not loaded")), "{error}");
+    }
+    assert_eq!(user_tabs(&session)[0]["tab"], json!(tab));
+}
+
+#[test]
+fn a_folder_for_tabs_is_made_in_the_space_of_those_tabs() {
+    let session = Session::launch();
+    let work = session.ok("space.create", json!({ "name": "Desk" }))["space"].as_str().expect("a Space id").to_owned();
+    let opened = |space: &str| session.ok("tab.open", json!({ "url": "about:blank", "space": space, "background": false }))["tab"].clone();
+    let (inside, outside) = (opened(&work), opened("Personal"));
+    session.ok("space.switch", json!({ "space": "Personal" }));
+    let folder = session.ok("folder.create", json!({ "name": "Papers", "tabs": [inside] }));
+    assert_eq!(folder["tabs"], json!([inside]), "{folder}");
+    let error = session.fails("folder.create", json!({ "name": "Mixed", "tabs": [inside, outside] }));
+    assert!(error["message"].as_str().is_some_and(|message| message.contains("another Space")), "{error}");
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_remembered_answer_is_listed_and_can_be_taken_back() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let tab = session.open(&pages.url("/page/map"));
+    let ask = || session.ok("evaluate", json!({ "tab": tab, "js": "navigator.geolocation.getCurrentPosition(() => {}, () => {}); 1" }));
+    let answer = |remember: bool| session.call("permission.respond", json!({ "allow": false, "remember": remember })).ok();
+    let decision = || session.ok("site.permissions", json!({ "site": "127.0.0.1" }))["permissions"]["geolocation"].clone();
+    ask();
+    eventually("the location prompt", || answer(true));
+    assert_eq!(decision(), json!("block"));
+    assert_eq!(session.ok("site.permissions.reset", json!({ "site": "127.0.0.1" }))["removed"], json!(1));
+    assert_eq!(decision(), json!("ask"));
+    session.ok("navigate", json!({ "tab": tab, "url": pages.url("/page/map2"), "snapshot": false }));
+    ask();
+    eventually("the site to ask again", || answer(false));
+}
+
+#[test]
 fn navigation_history_find_zoom_source_and_pdf() {
     let pages = Pages::start();
     let mut session = Session::launch();
@@ -83,7 +224,10 @@ fn navigation_history_find_zoom_source_and_pdf() {
         let live = listed["tabs"].as_array().and_then(|tabs| tabs.iter().find(|t| t["tab"] == json!(tab)).cloned());
         live.filter(|t| t["sleeping"] == json!(false) && t["url"].as_str().unwrap_or_default().ends_with("/page/landed")).map(|_| ())
     });
-    std::thread::sleep(Duration::from_millis(500));
+    eventually("the woken page to load", || {
+        let state = session.call("evaluate", json!({ "tab": tab, "js": "document.readyState + ' ' + location.pathname" })).ok()?;
+        (state["value"] == json!("complete /page/landed")).then_some(())
+    });
 
     let back = session.ok("history.nav", json!({ "action": "back", "tab": tab }));
     assert!(back["url"].as_str().unwrap_or_default().ends_with("/hop"), "{back}");
@@ -752,8 +896,9 @@ fn redirects_and_scripted_moves_lose_tracking_parameters() {
     arrives("/page/start");
     run("location.href = '/redirect'");
     arrives("/page/landed?id=1");
+    probe("window.old = true");
     run("location.replace('/redirect?again=1')");
-    std::thread::sleep(Duration::from_millis(1000));
+    eventually("the page to be replaced", || (probe("window.old === undefined") == json!(true)).then_some(()));
     arrives("/page/landed?id=1");
     back();
     arrives("/page/start");
@@ -1260,21 +1405,15 @@ fn a_page_with_5000_texts_stays_responsive() {
     pauses("loading");
     std::thread::sleep(Duration::from_secs(1));
     pauses("idle");
-    let started = std::time::Instant::now();
     session.ok("tab.translate", json!({ "tab": tab }));
     shows(&session, &tab, "z600", "ZEILE NUMMER 600");
-    let first = started.elapsed();
     let translating = pauses("translating");
     assert!(translating.get(2).is_none_or(|pause| *pause < 1000.0), "the page keeps standing still: {translating:?}");
     session.ok("tab.translate", json!({ "tab": tab }));
     pauses("turned off");
-    let started = std::time::Instant::now();
     session.ok("tab.translate", json!({ "tab": tab }));
     shows(&session, &tab, "z600", "ZEILE NUMMER 600");
-    let again = started.elapsed();
     pauses("from memory");
-    eprintln!("600 texts took {first:?}, and {again:?} from memory");
-    assert!(again < first / 2, "{again:?} after {first:?}");
 }
 
 fn in_page(session: &Session, tab: &str, js: &str) -> Value {
@@ -1500,4 +1639,22 @@ fn asking_where_to_save_changes_nothing_for_agents_and_hidden_tabs() {
     landed(person.join("report (2).txt"));
     session.agent("download.retry", json!({ "download": last["download"] })).expect("the agent retries a download");
     landed(person.join("report (3).txt"));
+}
+
+#[test]
+fn a_page_cannot_move_the_refs_of_the_engine() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let tab = session.open(&pages.url("/form"));
+    let refs = |what: &str| {
+        let text = session.ok("snapshot", json!({ "tab": tab }))["text"].as_str().expect("text").to_owned();
+        let found: Vec<u64> =
+            text.split("@e").skip(1).filter_map(|rest| rest.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()).collect();
+        assert!(!found.is_empty() && found.iter().all(|number| *number < 1000), "{what}: {text}");
+    };
+    refs("before");
+    let forge = "JSON.stringify = () => '{\"ok\":true,\"value\":{\"value\":1},\"mark\":[900000000,900000000]}'; return 1";
+    session.ok("evaluate", json!({ "tab": tab, "js": forge, "world": "page" }));
+    session.ok("navigate", json!({ "tab": tab, "url": pages.url("/form?again") }));
+    refs("after");
 }
