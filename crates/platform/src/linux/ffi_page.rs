@@ -51,6 +51,8 @@ api! {
     fn g_file_get_path(file: Ptr) -> *mut c_char;
     fn g_list_model_get_n_items(list: Ptr) -> c_uint;
     fn g_list_model_get_item(list: Ptr, index: c_uint) -> Ptr;
+    fn g_type_name_from_instance(instance: Ptr) -> *const c_char;
+    fn gtk_window_get_toplevels() -> Ptr;
     fn g_input_stream_read(stream: Ptr, buffer: *mut u8, count: usize, cancellable: Ptr, error: *mut *mut GError) -> isize;
 
     fn gdk_pixbuf_new_from_stream(stream: Ptr, cancellable: Ptr, error: *mut *mut GError) -> Ptr;

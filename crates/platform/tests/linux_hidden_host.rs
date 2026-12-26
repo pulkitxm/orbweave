@@ -334,7 +334,7 @@ mod scenario {
                 let response = if pick.is_some() { RESPONSE_ACCEPT } else { RESPONSE_CANCEL };
                 let settled = Rc::clone(&chosen);
                 let answered = move || {
-                    let open = settled.borrow().is_none() && gtk::windows(FILE_DIALOG).contains(&dialog);
+                    let open = settled.borrow().is_none() && gtk::windows(FILE_DIALOG).contains(&dialog) && gtk::shows_folder(dialog);
                     if open && pick.as_ref().is_none_or(|path| gtk::selects(dialog, path)) {
                         gtk::respond(dialog, response);
                     }
@@ -347,6 +347,35 @@ mod scenario {
                 });
             },
         );
+    }
+
+    const EARLY_CLOSES: [u64; 8] = [0, 2, 4, 8, 12, 20, 35, 60];
+
+    fn close_while_reading(app: &mut App) {
+        let home = std::env::home_dir().unwrap_or_else(|| fail("home missing"));
+        let deep = scratch("a/b/c/d/e/f/g/h/i/j/k/l");
+        std::fs::create_dir_all(&deep).unwrap_or_else(|error| fail(&format!("deep folder: {error}")));
+        unsafe { std::env::set_var("HOME", &deep) };
+        close_early(app, EARLY_CLOSES.to_vec(), home);
+    }
+
+    fn close_early(app: &mut App, mut delays: Vec<u64>, home: PathBuf) {
+        let Some(delay) = delays.pop() else {
+            unsafe { std::env::set_var("HOME", home) };
+            return later(app, Duration::from_secs(3), next);
+        };
+        let answered = Rc::new(RefCell::new(None));
+        let answer = Rc::clone(&answered);
+        app.choose_files(Some(window()), delay % 4 == 0, Box::new(move |paths| *answer.borrow_mut() = Some(paths)));
+        later(app, Duration::from_millis(delay), move |app| {
+            gtk::windows(FILE_DIALOG).into_iter().for_each(|dialog| gtk::respond(dialog, RESPONSE_CANCEL));
+            wait_then(
+                app,
+                "a dialog closed while it reads its folder",
+                move || answered.borrow().as_ref().is_some_and(Vec::is_empty),
+                move |app| close_early(app, delays, home),
+            );
+        });
     }
 
     fn open_print_dialog(app: &mut App, then: impl FnOnce(&mut App) + 'static) {
@@ -372,6 +401,7 @@ mod scenario {
         step("one file can be chosen", |app| choose(app, false, Some(scratch("note.txt"))));
         step("several files can be chosen", |app| choose(app, true, Some(scratch("note.txt"))));
         step("a cancelled file dialog chooses nothing", |app| choose(app, false, None));
+        step("a file dialog can close while it still reads its folder", close_while_reading);
         step("a cancelled print dialog prints nothing", |app| {
             open_print_dialog(app, |app| {
                 gtk::respond(gtk::windows(PRINT_DIALOG)[0], RESPONSE_CANCEL);
@@ -501,6 +531,7 @@ mod scenario {
     pub fn start() {
         unsafe { std::env::remove_var("ORBWEAVE_HEADLESS") };
         unsafe { std::env::set_var("GDK_DEBUG", "no-portals") };
+        gtk::fail_on_criticals();
         install_default_app();
         std::thread::spawn(|| {
             std::thread::sleep(WATCHDOG);
@@ -550,6 +581,55 @@ mod gtk {
                 window
             })
             .collect()
+    }
+
+    #[repr(C)]
+    struct LogField {
+        key: *const c_char,
+        value: *const c_void,
+        length: isize,
+    }
+
+    const CRITICAL_LEVEL: c_int = 1 << 3;
+    const SEATLESS_KEYBOARD: &str = "gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed";
+
+    fn field(fields: &[LogField], key: &CStr) -> String {
+        let found = fields.iter().find(|field| unsafe { CStr::from_ptr(field.key) } == key);
+        found.map_or_else(String::new, |field| unsafe { CStr::from_ptr(field.value.cast()) }.to_string_lossy().into_owned())
+    }
+
+    unsafe extern "C" fn write_log(level: c_int, fields: *const LogField, count: usize, data: Ptr) -> c_int {
+        let named = unsafe { std::slice::from_raw_parts(fields, count) };
+        let message = field(named, c"MESSAGE");
+        if level & CRITICAL_LEVEL != 0 && message != SEATLESS_KEYBOARD {
+            eprintln!("FAIL: {}-CRITICAL: {message}", field(named, c"GLIB_DOMAIN"));
+            std::process::exit(3);
+        }
+        gtk!(g_log_writer_default(level => c_int, fields => *const LogField, count => usize, data => Ptr) -> c_int)
+    }
+
+    pub fn fail_on_criticals() {
+        type Writer = unsafe extern "C" fn(c_int, *const LogField, usize, Ptr) -> c_int;
+        gtk!(g_log_set_writer_func(write_log => Writer, std::ptr::null_mut() => Ptr, std::ptr::null_mut() => Ptr) -> ());
+    }
+
+    fn find(widget: Ptr, kind: &str) -> Option<Ptr> {
+        if is(widget, kind) {
+            return Some(widget);
+        }
+        let mut child = gtk!(gtk_widget_get_first_child(widget => Ptr) -> Ptr);
+        while !child.is_null() {
+            if let Some(found) = find(child, kind) {
+                return Some(found);
+            }
+            child = gtk!(gtk_widget_get_next_sibling(child => Ptr) -> Ptr);
+        }
+        None
+    }
+
+    pub fn shows_folder(dialog: Ptr) -> bool {
+        let buttons = find(dialog, "GtkPathBar").and_then(|bar| find(bar, "GtkBox"));
+        buttons.is_some_and(|buttons| !gtk!(gtk_widget_get_first_child(buttons => Ptr) -> Ptr).is_null())
     }
 
     pub fn toplevel_count() -> usize {

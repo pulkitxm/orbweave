@@ -1,18 +1,20 @@
-use std::ffi::c_int;
+use std::cell::RefCell;
+use std::ffi::{CStr, c_int};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use super::desktop::file_uri;
 use super::ffi::{
     FALSE, GError, Ptr, TRUE, connect, cstring, disconnect_data, g_app_info_launch_default_for_uri, g_error_free, g_file_new_for_path,
-    g_object_ref, g_object_unref, gtk_window_destroy, gtk_window_present, owned, take_error, webkit_print_operation_new,
-    webkit_print_operation_print, webkit_print_operation_set_print_settings,
+    g_object_ref, g_object_unref, gtk_widget_get_first_child, gtk_widget_get_next_sibling, gtk_window_destroy, gtk_window_present, owned,
+    take_error, webkit_print_operation_new, webkit_print_operation_print, webkit_print_operation_set_print_settings,
 };
 use super::ffi_page::{
-    g_file_get_path, g_list_model_get_item, g_list_model_get_n_items, gtk_dialog_error_quark, gtk_file_dialog_new, gtk_file_dialog_open,
-    gtk_file_dialog_open_finish, gtk_file_dialog_open_multiple, gtk_file_dialog_open_multiple_finish, gtk_file_dialog_save,
-    gtk_file_dialog_save_finish, gtk_file_dialog_set_initial_folder, gtk_file_dialog_set_initial_name,
-    gtk_print_unix_dialog_get_page_setup, gtk_print_unix_dialog_get_settings, gtk_print_unix_dialog_new,
-    gtk_print_unix_dialog_set_embed_page_setup, gtk_print_unix_dialog_set_manual_capabilities, has_file_dialog,
+    g_file_get_path, g_list_model_get_item, g_list_model_get_n_items, g_type_name_from_instance, gtk_dialog_error_quark,
+    gtk_file_dialog_new, gtk_file_dialog_open, gtk_file_dialog_open_finish, gtk_file_dialog_open_multiple,
+    gtk_file_dialog_open_multiple_finish, gtk_file_dialog_save, gtk_file_dialog_save_finish, gtk_file_dialog_set_initial_folder,
+    gtk_file_dialog_set_initial_name, gtk_print_unix_dialog_get_page_setup, gtk_print_unix_dialog_get_settings, gtk_print_unix_dialog_new,
+    gtk_print_unix_dialog_set_embed_page_setup, gtk_print_unix_dialog_set_manual_capabilities, gtk_window_get_toplevels, has_file_dialog,
     webkit_print_operation_set_page_setup, webkit_web_view_download_uri, webkit_web_view_reload_bypass_cache,
 };
 use super::navigation::error_text;
@@ -25,6 +27,9 @@ use crate::types::{Reply, WebViewId, WindowId};
 
 const RESPONSE_OK: c_int = -5;
 const DIALOG_ERROR_FAILED: c_int = 0;
+const PATH_BAR: &CStr = c"GtkPathBar";
+const PATH_BAR_BUTTONS: &CStr = c"GtkBox";
+const PATH_BAR_LOOKUPS: Duration = Duration::from_secs(2);
 const PRINT_PAGE_SET: c_int = 1;
 const PRINT_COPIES: c_int = 1 << 1;
 const PRINT_COLLATE: c_int = 1 << 2;
@@ -34,6 +39,15 @@ const PRINT_NUMBER_UP: c_int = 1 << 8;
 const PRINT_NUMBER_UP_LAYOUT: c_int = 1 << 9;
 const WEBKIT_PRINT_CAPABILITIES: c_int =
     PRINT_PAGE_SET | PRINT_COPIES | PRINT_COLLATE | PRINT_REVERSE | PRINT_SCALE | PRINT_NUMBER_UP | PRINT_NUMBER_UP_LAYOUT;
+
+struct OpenDialog {
+    dialog: Ptr,
+    path_bars: Vec<Ptr>,
+}
+
+thread_local! {
+    static OPEN: RefCell<Vec<OpenDialog>> = const { RefCell::new(Vec::new()) };
+}
 
 pub(crate) fn windows_stay_hidden() -> bool {
     crate::hidden::is_hidden() || headless_hosts()
@@ -63,6 +77,60 @@ unsafe extern "C" fn on_print_response(dialog: Ptr, response: c_int, view: Ptr) 
         gtk_window_destroy(dialog);
         g_object_unref(view);
     }
+}
+
+fn children(widget: Ptr) -> impl Iterator<Item = Ptr> {
+    let present = |widget: Ptr| (!widget.is_null()).then_some(widget);
+    std::iter::successors(present(unsafe { gtk_widget_get_first_child(widget) }), move |child| {
+        present(unsafe { gtk_widget_get_next_sibling(*child) })
+    })
+}
+
+fn descendant(widget: Ptr, kind: &CStr) -> Option<Ptr> {
+    if unsafe { CStr::from_ptr(g_type_name_from_instance(widget)) } == kind {
+        return Some(widget);
+    }
+    children(widget).find_map(|child| descendant(child, kind))
+}
+
+fn path_bars() -> Vec<Ptr> {
+    let windows = unsafe { gtk_window_get_toplevels() };
+    (0..unsafe { g_list_model_get_n_items(windows) })
+        .filter_map(|index| {
+            let window = unsafe { g_list_model_get_item(windows, index) };
+            let bar = descendant(window, PATH_BAR);
+            unsafe { g_object_unref(window) };
+            bar
+        })
+        .collect()
+}
+
+fn opened(dialog: Ptr) {
+    OPEN.with_borrow_mut(|open| {
+        let mut path_bars = path_bars();
+        path_bars.retain(|bar| !open.iter().any(|other| other.path_bars.contains(bar)));
+        for bar in &path_bars {
+            unsafe { g_object_ref(*bar) };
+        }
+        open.push(OpenDialog { dialog, path_bars });
+    });
+}
+
+fn closed(dialog: Ptr) {
+    let finished = OPEN.with_borrow_mut(|open| {
+        let position = open.iter().position(|entry| entry.dialog == dialog)?;
+        Some(open.remove(position))
+    });
+    let Some(OpenDialog { path_bars, .. }) = finished else {
+        return;
+    };
+    dispatch::after(PATH_BAR_LOOKUPS, move || {
+        for bar in path_bars {
+            if descendant(bar, PATH_BAR_BUTTONS).is_some_and(|buttons| children(buttons).next().is_some()) {
+                unsafe { g_object_unref(bar) };
+            }
+        }
+    });
 }
 
 struct FileJob {
@@ -102,6 +170,7 @@ fn chosen_paths(dialog: Ptr, result: Ptr, multiple: bool) -> Vec<PathBuf> {
 
 unsafe extern "C" fn on_files_chosen(dialog: Ptr, result: Ptr, data: Ptr) {
     let job = unsafe { Box::from_raw(data.cast::<FileJob>()) };
+    closed(dialog);
     (job.reply)(chosen_paths(dialog, result, job.multiple));
 }
 
@@ -122,6 +191,7 @@ fn chosen_save_path(dialog: Ptr, result: Ptr) -> Result<Option<PathBuf>, String>
 unsafe extern "C" fn on_save_path_chosen(dialog: Ptr, result: Ptr, data: Ptr) {
     let reply = *unsafe { Box::from_raw(data.cast::<Reply<Option<PathBuf>>>()) };
     let chosen = chosen_save_path(dialog, result);
+    closed(dialog);
     runtime::schedule(move |app| reply(app, chosen));
 }
 
@@ -216,6 +286,7 @@ impl super::App {
                 gtk_file_dialog_set_initial_name(dialog, cstring(&name.to_string_lossy()).as_ptr());
             }
             gtk_file_dialog_save(dialog, parent, std::ptr::null_mut(), Some(on_save_path_chosen), data);
+            opened(dialog);
             g_object_unref(dialog);
         }
     }
@@ -246,6 +317,7 @@ impl super::App {
             } else {
                 gtk_file_dialog_open(dialog, parent, null, Some(on_files_chosen), data);
             }
+            opened(dialog);
             g_object_unref(dialog);
         }
     }
