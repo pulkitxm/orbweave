@@ -119,7 +119,7 @@ jobs:
           mkdir -p context/linux-amd64
           cp target/release/orbweave context/linux-amd64/orbweave
           cp packaging/docker/vnc.sh context/vnc.sh
-          docker build --target latest --build-arg TARGETARCH=amd64 --file packaging/docker/Dockerfile --tag orbweave:ci context
+          sh packaging/scripts/retry.sh docker build --target latest --build-arg TARGETARCH=amd64 --file packaging/docker/Dockerfile --tag orbweave:ci context
       - name: headless end to end in the container
         timeout-minutes: 10
         run: sh packaging/test/container-e2e.sh orbweave:ci

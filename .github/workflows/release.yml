@@ -399,7 +399,7 @@ jobs:
           ARCH: ${{ matrix.arch }}
         run: |
           for variant in latest full vnc; do
-            docker buildx build --load --platform "linux/$ARCH" --target "$variant" \
+            sh packaging/scripts/retry.sh docker buildx build --load --platform "linux/$ARCH" --target "$variant" \
               --build-arg VERSION="$VERSION" \
               --file packaging/docker/Dockerfile --tag "orbweave:$variant" context
           done
@@ -440,7 +440,7 @@ jobs:
         run: |
           mkdir -p digests
           for variant in latest full vnc; do
-            docker buildx build --platform "linux/$ARCH" --target "$variant" \
+            sh packaging/scripts/retry.sh docker buildx build --platform "linux/$ARCH" --target "$variant" \
               --build-arg VERSION="$VERSION" \
               --file packaging/docker/Dockerfile \
               --output "type=image,name=$IMAGE,push-by-digest=true,name-canonical=true,push=true" \
