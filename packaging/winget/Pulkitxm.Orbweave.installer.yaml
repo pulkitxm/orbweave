@@ -12,6 +12,9 @@ InstallModes:
 UpgradeBehavior: install
 Commands:
   - orbweave
+Dependencies:
+  PackageDependencies:
+    - PackageIdentifier: Microsoft.EdgeWebView2Runtime
 ReleaseDate: "@DATE@"
 Installers:
   - Architecture: x64
