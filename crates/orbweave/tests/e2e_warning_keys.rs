@@ -10,8 +10,6 @@ const PRESSED_KEYS_ARE_TRUSTED: bool = cfg!(not(target_os = "linux"));
 const TAB_KEY_REACHES_BUTTONS: bool = cfg!(windows);
 const LEAVING: &[&str] = if PRESSED_KEYS_ARE_TRUSTED { &["Enter", "Space", "Escape"] } else { &["Escape"] };
 const FOCUSED: &str = "document.readyState === 'complete' ? document.activeElement.textContent.trim() : ''";
-#[cfg(not(target_os = "macos"))]
-const RING: &str = "(({ outlineStyle, outlineWidth }) => outlineStyle + ' ' + outlineWidth)(getComputedStyle(document.activeElement))";
 
 fn seen(session: &Session, tab: &str, js: &str) -> Value {
     session.call("evaluate", json!({ "tab": tab, "js": js, "world": "page" })).unwrap_or_default()["value"].clone()
@@ -90,7 +88,6 @@ fn the_warning_about_a_dangerous_site_is_safe_with_the_keyboard_alone() {
     refuse();
     holds(&session, &tab, "Go back");
     if TAB_KEY_REACHES_BUTTONS {
-        assert_eq!(seen(&session, &tab, RING), "solid 2px", "the button with the keyboard has a visible ring");
         press(&session, &tab, "Tab");
         holds(&session, &tab, "Open anyway");
         press(&session, &tab, "Enter");

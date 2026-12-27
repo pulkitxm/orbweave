@@ -12,6 +12,7 @@ use page::{App, EMAIL, PASSWORD, Pages, TOTP_SECRET};
 use serde_json::{Value, json};
 
 const SETTLE: Duration = Duration::from_millis(700);
+const FOCUS_NEEDS_A_WINDOW_IN_USE: bool = cfg!(windows);
 const EMAIL_FIELD: &str = "document.querySelector('input[name=email]')";
 const PASSWORD_FIELD: &str = "document.querySelector('input[name=password]')";
 const CODE_FIELD: &str = "document.querySelector('input[name=code]')";
@@ -227,12 +228,21 @@ fn the_list_script_comes_with_the_first_field_a_person_uses_and_only_once() {
     eval(&app, &tab, &format!("{EMAIL_FIELD}.focus(); {EMAIL_FIELD}.click(); return true;"));
     std::thread::sleep(SETTLE);
     assert_eq!(eval(&app, &tab, "loads"), json!(0), "a page cannot ask for it");
-    let focus = |field: &str| format!("document.activeElement.blur(); {hook}.gesture = performance.now(); {field}.focus(); return true;");
-    eval(&app, &tab, &focus(EMAIL_FIELD));
+    let focus = |name: &str| {
+        if FOCUS_NEEDS_A_WINDOW_IN_USE {
+            person(&app, "click", json!({ "tab": tab, "target": format!("css:input[name={name}]"), "input": "native" }));
+        } else {
+            let js = format!(
+                "document.activeElement.blur(); {hook}.gesture = performance.now(); document.querySelector('input[name={name}]').focus(); return true;"
+            );
+            eval(&app, &tab, &js);
+        }
+    };
+    focus("email");
     let lists = "document.querySelectorAll('[popover]').length";
     eventually("the list to open", || (eval(&app, &tab, lists) == json!(1)).then_some(()));
-    for field in [PASSWORD_FIELD, EMAIL_FIELD] {
-        eval(&app, &tab, &focus(field));
+    for name in ["password", "email"] {
+        focus(name);
     }
     std::thread::sleep(SETTLE);
     assert_eq!(eval(&app, &tab, "loads"), json!(1));

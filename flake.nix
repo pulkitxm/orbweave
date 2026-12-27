@@ -59,16 +59,18 @@
               pkgs.zlib
             ]
           );
-          buildInputs = lib.optionals stdenv.hostPlatform.isLinux [
-            pkgs.glib
-            pkgs.glib-networking
-            pkgs.gtk4
-            pkgs.webkitgtk_6_0
-            pkgs.gst_all_1.gst-plugins-base
-            pkgs.gst_all_1.gst-plugins-good
-            pkgs.gst_all_1.gst-plugins-bad
-            pkgs.gst_all_1.gst-libav
-          ];
+          buildInputs =
+            lib.optionals stdenv.hostPlatform.isDarwin [ pkgs.apple-sdk_26 ]
+            ++ lib.optionals stdenv.hostPlatform.isLinux [
+              pkgs.glib
+              pkgs.glib-networking
+              pkgs.gtk4
+              pkgs.webkitgtk_6_0
+              pkgs.gst_all_1.gst-plugins-base
+              pkgs.gst_all_1.gst-plugins-good
+              pkgs.gst_all_1.gst-plugins-bad
+              pkgs.gst_all_1.gst-libav
+            ];
           postInstall =
             if stdenv.hostPlatform.isDarwin then
               ''
