@@ -1,7 +1,7 @@
 mod page;
 mod support;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use orbweave_net::http::{Exchange, Request, Response, Router, Server, ServerConfig};
 use page::App;
@@ -9,15 +9,19 @@ use serde_json::{Value, json};
 
 const SETTLED: Duration = Duration::from_millis(800);
 
+const LOADED: &str = "<script>addEventListener('load', () => { document.title = 'settled'; })</script>";
+
 const EARLY_LOOK: &str = "globalThis.early = [typeof __orbweave]; \
     try { early.push(document.cookie); } catch (error) { early.push('refused'); }\
     globalThis.__orbweave = null;";
 
 const EARLY: &str = "<script>\
+    let left = 2;\
+    const done = () => { left -= 1; if (!left) setTimeout(() => { document.title = 'settled'; }); };\
     console.log('before load');\
-    fetch('/data').then((answer) => answer.text()).then((text) => console.log('got ' + text));\
+    fetch('/data').then((answer) => answer.text()).then((text) => { console.log('got ' + text); done(); });\
     document.title = 'confirm ' + (typeof confirm);\
-    setTimeout(() => { throw new Error('thrown early'); });\
+    setTimeout(() => { done(); throw new Error('thrown early'); });\
     Promise.reject(new Error('rejected early'));\
     </script><p>Early</p>";
 
@@ -28,7 +32,7 @@ const REWRITTEN: &str = "<script>\
         document.write('<!doctype html><title>Rewritten</title><p>Second text</p><script>fetch(\"/data\")<\\/script>');\
         document.close();\
         console.log('after rewrite');\
-        setTimeout(() => { throw new Error('thrown after rewrite'); });\
+        setTimeout(() => { setTimeout(() => { document.title = 'settled'; }); throw new Error('thrown after rewrite'); });\
     }, 100));\
     </script><p>First text</p>";
 
@@ -55,7 +59,7 @@ const WATCHFUL: &str = "<script>\
     const names = () => Reflect.ownKeys(window).length;\
     const before = names();\
     seen.length = 0;\
-    setInterval(() => { document.body.dataset.seen = seen.join(' ') + '|' + (names() - before); }, 50);\
+    setInterval(() => { document.body.dataset.seen = seen.join(' ') + '|' + (names() - before); document.title = 'settled'; }, 50);\
     </script><p>Watchful</p>";
 
 fn html(body: &str) -> Response {
@@ -68,8 +72,10 @@ struct Site(Server);
 impl Site {
     fn start() -> Site {
         let router = Router::new()
-            .get("/plain", |_: Request, ex: &mut Exchange<'_>| ex.respond(html("<h1>Plain</h1><button>Go</button>")))
-            .get("/framed", |_: Request, ex: &mut Exchange<'_>| ex.respond(html("<p>Outer</p><iframe src=\"/early\"></iframe>")))
+            .get("/plain", |_: Request, ex: &mut Exchange<'_>| ex.respond(html(&format!("<h1>Plain</h1><button>Go</button>{LOADED}"))))
+            .get("/framed", |_: Request, ex: &mut Exchange<'_>| {
+                ex.respond(html(&format!("<p>Outer</p><iframe src=\"/early\"></iframe>{LOADED}")))
+            })
             .get("/early", |_: Request, ex: &mut Exchange<'_>| ex.respond(html(EARLY)))
             .get("/data", |_: Request, ex: &mut Exchange<'_>| ex.respond(Response::new(200).body(b"data".to_vec())))
             .get("/rewritten", |_: Request, ex: &mut Exchange<'_>| ex.respond(html(REWRITTEN)))
@@ -90,8 +96,21 @@ impl Site {
 
 fn open_settled(app: &App, site: &Site, path: &str) -> String {
     let tab = app.open(&site.url(path));
-    std::thread::sleep(SETTLED);
+    settled(app, &tab, &site.url(path));
     tab
+}
+
+fn settled(app: &App, tab: &str, url: &str) {
+    let started = Instant::now();
+    loop {
+        let listed = app.json(&["tabs", "list"]);
+        let entry = listed["tabs"].as_array().and_then(|tabs| tabs.iter().find(|entry| entry["tab"] == tab));
+        if entry.is_some_and(|entry| entry["title"] == "settled" && entry["url"] == url) {
+            return;
+        }
+        assert!(started.elapsed() < Duration::from_secs(30), "{url} never settled: {listed}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 fn runtime(app: &App, tab: &str) -> Value {
@@ -188,7 +207,7 @@ fn a_tab_in_use_keeps_one_runtime_and_all_messages_on_every_page() {
     let mut last = runtime(&app, &tab);
     for path in ["/early", "/framed", "/early"] {
         assert_eq!(app.eval(&tab, &format!("setTimeout(() => {{ location.href = '{path}' }}, 50); return 1")), json!(1));
-        std::thread::sleep(SETTLED);
+        settled(&app, &tab, &site.url(path));
         let documents: Vec<Value> = std::thread::scope(|scope| {
             let calls: Vec<_> = (0..4).map(|_| scope.spawn(|| runtime(&app, &tab))).collect();
             calls.into_iter().map(|call| call.join().expect("a call")).collect()
