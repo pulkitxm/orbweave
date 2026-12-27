@@ -102,6 +102,7 @@
     const reveal = h('button', { class: 'btn', type: 'button', onclick: () => run('settings.choose', { key: spec.key, reveal: true }, error()).catch(() => {}) });
     caption(reveal, 'Reveal', spec.label);
     const show = (path) => {
+      shown.className = path ? 'field-hint mono' : 'field-hint';
       setText(shown, path || spec.placeholder || '');
       reveal.hidden = !path;
     };
@@ -878,12 +879,13 @@
   function fileRow(key, label, hint, action, start, changed) {
     const note = message('note');
     const error = message('error');
-    const shown = h('div', { class: 'field-hint mono', dir: 'auto', text: 'No file chosen' });
+    const shown = h('div', { class: 'field-hint', dir: 'auto', text: 'No file chosen' });
     let file = '';
     const button = h('button', { class: 'btn', type: 'button', text: action });
     const say = (text) => Format.tell(note, text);
     const { button: choose } = chooser(key, 'a file: ' + label, () => error, (path) => {
       file = path;
+      shown.className = 'field-hint mono';
       setText(shown, path);
       say('');
       if (changed) changed();

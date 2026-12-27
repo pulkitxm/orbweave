@@ -179,9 +179,11 @@
       .filter((item) => item.score >= 0);
   }
 
-  function favoriteItems(state, terms, mode, tab) {
+  function favoriteItems(state, terms, mode, tab, open) {
+    const listed = new Set(open.map((item) => item.url));
     return ((state && state.favorites) || [])
-      .map((f) => Object.assign({ kind: 'favorite', id: 'favorite:' + f.id, title: f.title || f.url, url: f.url, subtitle: f.url, favicon: f.favicon || null, icon: 'star' }, openItem(f.url, mode, tab)))
+      .filter((f) => !listed.has(f.url))
+      .map((f) => Object.assign({ kind: 'favorite', id: 'favorite:' + f.id, title: f.title || f.url, url: f.url, subtitle: root.OrbFormat.displayUrl(f.url), favicon: f.favicon || null, icon: 'star' }, openItem(f.url, mode, tab)))
       .map((item) => Object.assign(item, best(item, terms) || { score: -1 }))
       .filter((item) => item.score >= 0 && terms.length);
   }
@@ -190,7 +192,7 @@
     const listed = new Set(open.map((item) => item.url));
     return (hits || [])
       .filter((hit) => !listed.has(hit.url))
-      .map((hit) => Object.assign({ kind: 'history', id: 'history:' + hit.url, title: hit.title || hit.url, url: hit.url, subtitle: hit.url, icon: 'reset' }, openItem(hit.url, mode, tab)))
+      .map((hit) => Object.assign({ kind: 'history', id: 'history:' + hit.url, title: hit.title || hit.url, url: hit.url, subtitle: root.OrbFormat.displayUrl(hit.url), icon: 'reset' }, openItem(hit.url, mode, tab)))
       .map((item, index) => Object.assign(item, best(item, terms) || { score: 0, matches: [] }, { order: index }));
   }
 
@@ -302,7 +304,7 @@
       const open = tabItems(state, terms, tab);
       items = goItems(state, query, mode, tab)
         .concat(open)
-        .concat(favoriteItems(state, terms, mode, tab))
+        .concat(favoriteItems(state, terms, mode, tab, open))
         .concat(historyItems(input.history, terms, mode, tab, open))
         .concat(spaceItems(state, terms, mode, tab))
         .concat(commandItems(input.commands, terms))

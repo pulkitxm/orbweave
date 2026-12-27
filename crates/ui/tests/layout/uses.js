@@ -384,6 +384,48 @@
       same(problems, 'the engine menu in a text field', stopped(ui.find('.url-input')), false);
       ui.close();
     },
+    'icons line up along both edges of the sidebar': async (problems) => {
+      for (const size of ['', '&text=150']) {
+        const ui = await open('platform=linux&agents=2' + size, 1000, 700);
+        const middle = (node) => {
+          const rect = node.getBoundingClientRect();
+          return Math.round(rect.left + rect.width / 2);
+        };
+        const sameLine = (what, selectors) => {
+          const seen = selectors.map((selector) => middle(ui.find(selector)));
+          same(problems, what + size, seen, seen.map(() => seen[0]));
+        };
+        sameLine('the first icons', ['.row-tab .favicon', '.sidebar-top .icon-btn .icon', '.url-icon .icon', '.new-tab .icon', '.agent-row .agent-icon .icon', '.sidebar-foot .icon-btn .icon']);
+        sameLine('the last icons', ['.sidebar-top .icon-btn:last-child .icon', '.url-shields .icon', '.row-header .icon-btn .icon', '.agent-row .icon-btn:last-child .icon', '.sidebar-foot .icon-btn:last-child .icon']);
+        ui.close();
+      }
+    },
+    'answers to a question fill the card': async (problems) => {
+      const ui = await open('prompts', 1000, 700);
+      for (const actions of ui.all('.sidebar .prompt-actions')) {
+        const lines = new Map();
+        for (const button of actions.querySelectorAll('.btn')) {
+          const rect = button.getBoundingClientRect();
+          const line = lines.get(rect.top) || { left: rect.left, right: rect.right };
+          lines.set(rect.top, { left: Math.min(line.left, rect.left), right: Math.max(line.right, rect.right) });
+        }
+        const whole = actions.getBoundingClientRect();
+        for (const line of lines.values()) same(problems, 'a line of answers', [line.left, line.right].map(Math.round), [whole.left, whole.right].map(Math.round));
+      }
+      ui.close();
+    },
+    'the pane in use shows its whole ring': async (problems) => {
+      const ui = await open('split=2', 1000, 700);
+      same(problems, 'the sidebar paints over it', ui.view.getComputedStyle(ui.find('.sidebar')).backgroundColor, 'rgba(0, 0, 0, 0)');
+      ui.close();
+    },
+    'an empty Space offers nothing twice': async (problems) => {
+      const ui = await open('single', 1000, 700);
+      await ui.change((state) => Object.assign(ui.core.active(), { pinned: [], today: [] }));
+      same(problems, 'ways to open a tab', ui.all('.sidebar button').filter((node) => shown(node) && node.textContent === 'New tab').length, 1);
+      same(problems, 'a button that clears nothing', shown(ui.find('.section-action')), false);
+      ui.close();
+    },
     'a private Space has no tabs': async (problems) => {
       const ui = await open('empty', 1000, 700);
       const words = () => ui.find('.tree-empty').textContent;

@@ -141,7 +141,7 @@
         { download: 'd3', name: 'dataset.zip', state: 'failed', error: 'Network error', received: 0 },
       ],
       find: {},
-      update: { pill: opts.update ? { label: 'Restart to update to version 0.2.0', tone: 'amber', command: 'update.restart' } : null },
+      update: { pill: opts.update ? { label: 'Update ready, relaunch', tone: 'amber', command: 'update.restart' } : null },
       archive: [
         { entry: 'a1', title: 'Ten minute miso soup', url: SITES.recipe.url, space: 's_personal', archived_ms: Date.now() - 86400000 },
         { entry: 'a2', title: 'Flights to Lisbon', url: SITES.flights.url, space: 's_trip', archived_ms: Date.now() - 4 * 86400000 },

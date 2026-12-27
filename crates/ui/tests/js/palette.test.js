@@ -71,6 +71,9 @@
     const built = P.build({ state, query: 'docs', tab: 't_news', history });
     eq(built.flat.filter((item) => item.kind === 'history').map((item) => item.url), ['https://docs.example.com/old']);
     ok(built.flat.some((item) => item.command === 'tab.show' && item.url === tab.url));
+    state.favorites = [{ id: 'f_docs', url: tab.url, title: 'Docs' }, { id: 'f_old', url: 'https://docs.example.com/old', title: 'Old docs' }];
+    const favorites = P.build({ state, query: 'docs', tab: 't_news' }).flat.filter((item) => item.kind === 'favorite');
+    eq(favorites.map((item) => item.subtitle), ['docs.example.com/old']);
   });
 
   test('Enter searches unless the words start a known address', () => {

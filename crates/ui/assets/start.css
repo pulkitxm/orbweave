@@ -83,8 +83,8 @@ h2 {
 }
 
 .favicon {
-  width: 16px;
-  height: 16px;
+  width: var(--icon);
+  height: var(--icon);
   flex: none;
   border-radius: var(--radius-xs);
 }

@@ -203,7 +203,9 @@ Every clickable control has a hover fill, a stronger pressed fill and a focus ri
 | Secondary | `--control` fill, `--text` | Everything else that needs a button shape |
 | Quiet | No fill until hover | Toolbar text actions, low emphasis |
 | Danger | `--danger` text on `--control` | Destructive. Never the default, never autofocused. |
-| Icon | 16px glyph in a 28px target, no border | Needs an accessible name and a tooltip |
+| Icon | `--icon` glyph in a 28px target, no border | Needs an accessible name and a tooltip |
+
+`--icon` is 16px and grows with the text size up to 20px. Icons and favicons both use it.
 
 - Heights: `--control-h-sm` 24px, `--control-h` 32px, `--control-h-lg` 40px. No target is smaller than 24 by 24 px, or 44 by 44 px under `pointer: coarse` (see Touch). Padding inline 12px (16px at lg). Weight 600 at `--type-base` in chrome, 0.875rem on the site.
 - Pressed: push buttons `transform: scale(0.97)`. Rows and large surfaces use a pressed fill instead.
@@ -260,7 +262,7 @@ Every clickable control has a hover fill, a stronger pressed fill and a focus ri
 - `<pre data-title data-lang>` on `--surface`, 1px `--border-subtle`, `--radius-lg`, padding `--space-4`, `font: 0.875rem/1.6 var(--font-mono)`, `tab-size: 2`, `overflow-x: auto`. The scrolling body is focusable (`tabindex="0"` with an `aria-label`) so keyboard users can scroll it.
 - A caption bar shows the title in `--type-sm` mono and the language in `--type-xs`.
 - One icon-only Copy button, 28px, `aria-label="Copy code"` or more specific (`Copy command`). On success the icon swaps to a check and a polite `role="status"` region announces Copied for 2 s. On failure it shows the platform copy shortcut. The button keeps a fixed width across both states.
-- Shell prompts are a non-selectable `$ ` in `--text-tertiary`. Inline code: `--surface`, `--radius-xs`, padding 0.125em 0.375em, `overflow-wrap: anywhere`. `kbd`: `--font-mono` at `--type-xs`, `--radius-xs`, 1px `--border-control` bottom edge. Syntax highlighting happens at build time into static spans.
+- Shell prompts are a non-selectable `$ ` in `--text-tertiary`. Inline code: `--surface`, `--radius-xs`, padding 0.125em 0.375em, `overflow-wrap: anywhere`. `kbd` on the site: `--font-mono` at `--type-xs`, `--radius-xs`, 1px `--border-control` bottom edge. `kbd` in the browser: `--font-sans` at `--type-xs` on a `--control` fill, and no fill in menus. Syntax highlighting happens at build time into static spans.
 
 **Badges.** `--type-xs`, weight 600, `--radius-xs`, padding 2px 6px, tinted background at 12% with text in the status color. `.badge.planned` neutral (`--text-secondary` on `--control`), `.badge.building` warn, `.badge.shipped` ok. The word itself carries the meaning.
 
@@ -275,7 +277,7 @@ Every clickable control has a hover fill, a stronger pressed fill and a focus ri
 
 - `role="menu"`, float material, `--radius-lg`, padding `--space-1`, min width 180px, max width 300px, `--shadow-lg`.
 - Items 28px tall, padding inline 8px, `--radius-md`. Frequent items first, destructive last, groups split by a 1px separator with 4px margin.
-- Actions are verbs, options are nouns. A label ends in `…` (U+2026) when more input follows. Icons on every item in a group or on none. Shortcuts trail in `--text-tertiary`, mono, `--type-xs`.
+- Actions are verbs, options are nouns. A label ends in `…` (U+2026) when more input follows. Icons on every item in a group or on none. Shortcuts trail in `--text-secondary`, sans, `--type-xs`.
 - One submenu level at most. Disabled items stay rendered. Toggles use a check mark or one label that reflects state.
 
 ### Command bar and search palette
@@ -294,11 +296,14 @@ Every clickable control has a hover fill, a stronger pressed fill and a focus ri
 - **Hidden sidebar.** A mouse that rests 150 ms on the window edge shows the sidebar over the page, and it hides when the mouse leaves. The page keeps the keyboard.
 - **A new Space is named where its name stands.** The heading turns into a text field, and Enter goes on to the command bar. The context menu of a Space icon renames and deletes it.
 - **Spaces switcher.** A row of Space icons at the sidebar foot, 28px targets, the current Space on a selected fill with `aria-current="true"`. Each icon has the Space name as its accessible name and tooltip. Spaces are also reachable from the command bar and by shortcut. Space shortcuts never take `Cmd/Ctrl+1` to `9`, which keep their tab meaning. Swiping between Spaces tracks the pointer 1:1. When the Spaces do not fit beside the foot buttons they move to rows of their own above them. A Space without an icon shows the first letters of its first two words. Icons and letters are always whole characters.
-- The address and the foot stay in place. Everything between them scrolls.
+- The address and the foot stay in place. Everything between them scrolls. Tabs fade out over 12px above New tab instead of ending in a cut line.
+- **Two edges.** Every first icon (sidebar button, address, tab, New tab, agent, downloads) shares one center line, and so does every last icon. `--lead`, `--edge` and `--edge-sm` place them. Counts and text buttons end where those icons end.
+- An empty Space says so once. New tab below it is the way to start, and Clear is hidden while there is nothing to clear.
 
 ### Tab rows and folders
 
-- Tab rows: 32px tall, `--radius-md`, padding inline 8px, 16px favicon, title at `--type-base` on one line with an ellipsis. The full title is in the tooltip and the accessible name.
+- Tab rows: 32px tall, `--radius-md`, padding inline 8px, `--icon` favicon, title at `--type-base` on one line with an ellipsis. The full title is in the tooltip and the accessible name.
+- A built-in page shows its own icon in the row and in the address. A site without a favicon shows its first letter.
 - Selected tab: persistent `--control-hover` fill and `aria-selected="true"`. Selection is instant.
 - The close button (24px, `aria-label="Close tab"`) is always in the DOM, shown on hover, focus and selection, always shown under `pointer: coarse`, and is also in the context menu.
 - Audio, agent and sleeping state each have an icon plus accessible text, never color alone. Pinned tabs are favicon tiles in an even grid.
@@ -327,6 +332,7 @@ Every clickable control has a hover fill, a stronger pressed fill and a focus ri
 ### Find bar
 
 - Attaches to the top trailing corner of the page area, opens instantly from `Cmd/Ctrl+F` with focus in the field and the current selection as the query.
+- It sits in the lane without a border or shadow of its own, and Close is its only cross.
 - Field, a count in tabular figures (`3 of 12`), Previous, Next and Close. No match reads `No matches` in `--text-secondary`, not red. Enter goes to the next match, Shift+Enter to the previous. Escape closes and returns focus to the page.
 
 ### Toasts
@@ -342,6 +348,7 @@ Every clickable control has a hover fill, a stronger pressed fill and a focus ri
 - **Agent approval prompts** state who is asking, the exact action and the target in plain words: `Fill 3 fields on example.com and submit`. A disclosure shows the raw command in mono. Buttons: Allow once, Allow on this site, Deny. Deny holds initial focus. A prompt never approves on a timer; if the request expires it changes to an expired state with no buttons that act.
 - **Page dialogs** (alert, confirm, prompt, leaving a page) take the keyboard, because the page waits for them, and give it back once answered.
 - A prompt from a page that is not the active tab appears with its page: under the header of a peek or a quick window, where the page moves down to make room, or over the top of a split pane.
+- In the sidebar the answers are 32px tall and fill each line of the card. Over a page they keep their own width at the trailing edge. When an agent offers several answers, none of them is primary.
 - All use `--surface-raised`, `--radius-lg`, `--w-form` at most, and `role="alertdialog"` with a name and description.
 
 ### Agent activity indicators
@@ -354,7 +361,7 @@ Every clickable control has a hover fill, a stronger pressed fill and a focus ri
 
 - A popover anchored to the downloads button, also a command. Rows 48px: file icon, name truncated in the middle so the extension stays visible, size and progress in tabular figures, a labeled `<progress>` while active.
 - Row actions: Open, Show in folder, Cancel, Retry. They exist in the DOM and the context menu, not only on hover.
-- Times are rounded: `About 2 minutes left`. Sizes keep three significant digits: `1.24 GB`. Empty: `No downloads yet`, `Files you download show up here.`, one action.
+- The time left comes first, and a unit both sizes share is written once: `2 min left, 30.0 of 50.0 MB`. Times are rounded. Sizes keep three significant digits: `1.24 GB`. Empty: `No downloads yet`, `Files you download show up here.`, one action.
 
 ### Settings page
 
@@ -450,7 +457,7 @@ Every data region (tab list, history, downloads, command bar results, search pal
 
 - Centered in its region: optional 32px icon in `--text-tertiary`, a title at `--type-md` weight 600, one sentence in `--text-secondary` within 36ch, one action. `display: grid; place-items: center; gap: var(--space-2); padding: var(--space-8)`.
 - One message, never two stacked messages that say the same thing, never an alert. Never shown before the first load finishes. Counts stay hidden until real data arrives; no fake zero.
-- Examples: `No tabs in this Space yet` with New tab. `No bookmarks yet`, `Pages you bookmark show up here.`, with Import bookmarks.
+- Examples: `No tabs in this Space yet`, `Open a page to start.`, with the New tab row below the list as its one action. `No bookmarks yet`, `Pages you bookmark show up here.`, with Import bookmarks.
 
 ### Loading
 
@@ -467,6 +474,7 @@ Every data region (tab list, history, downloads, command bar results, search pal
 ### Errors
 
 - Next to the problem, replacing only the data region. Header, toolbar and sidebar stay.
+- A warning that takes the whole page (dangerous site, certificate, stopped page) starts with a 48px tinted icon tile above its title.
 - Say what happened, say how to fix it, never blame. Offer Retry that works in place.
 - Fields: `aria-invalid="true"`, `aria-describedby` to the message, `--danger` with an icon. A failed form submit moves focus to the summary.
 - A failed refresh keeps the content and shows a small inline notice with Retry. Success messages state what changed: `Bookmarks imported`, not `Successfully imported`.
@@ -474,7 +482,7 @@ Every data region (tab list, history, downloads, command bar results, search pal
 ## Icons
 
 - One orbweave icon set, drawn for orbweave, served as one SVG sprite of `<symbol>` elements used through `<use>`. No icon fonts, no third-party packs, no emoji as icons. The logo lives apart from the sprite.
-- Two cuts: 16px for dense rows (tab rows, menus, docs nav) and 20px for the toolbar and command bar, each drawn separately. Icons render only at those sizes. Outline style, `stroke-width: 1.5` on both cuts, round caps and joins, straight edges on the pixel grid, about 1 unit of padding on the 16 cut and 2 on the 20 cut. One small corner radius rule for the whole set; pointed tips stay pointed.
+- Two cuts: 16px for dense rows (tab rows, menus, docs nav) and 20px for the toolbar and command bar, each drawn separately. Icons render only at those sizes, except that the 16px cut follows larger text up to 20px. Outline style, `stroke-width: 1.5` on both cuts, round caps and joins, straight edges on the pixel grid, about 1 unit of padding on the 16 cut and 2 on the 20 cut. One small corner radius rule for the whole set; pointed tips stay pointed.
 - `stroke: currentColor` and one color. Depth comes only from a second layer at `opacity: 0.4`. Selection is shown by the control, not a different drawing.
 - Decorative icons get `aria-hidden="true" focusable="false"`. Icon-only controls get an `aria-label` that starts with a verb and a matching tooltip with the shortcut.
 - Tooltips use sentence case, start with a verb, stay under about 60 characters, end without a period, appear only on icon-only controls, sit 4px from the target and close on blur, pointer leave or Escape. Critical information never lives only in a tooltip.

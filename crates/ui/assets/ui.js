@@ -31,6 +31,7 @@
   const FOLDERS_IN_MENU = 5;
   const KEY_NAMES = { Cmd: 'Meta', Ctrl: 'Control', Opt: 'Alt', Up: 'ArrowUp', Down: 'ArrowDown' };
   const FOLDER_COLORS = ['gray', 'red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'pink'];
+  const PAGE_ICONS = { start: 'search', settings: 'gear', library: 'history', tasks: 'tabs', import: 'download' };
   const BLOCKING = ['alert', 'confirm', 'prompt', 'beforeunload'];
   const GOES_TO_PAGE = ['navigate', 'tab.open', 'tab.show', 'settings.show', 'library.show', 'history.show', 'reading.show', 'audit.show', 'tasks.show', 'tab.reopen', 'tab.view.source', 'space.create'];
   const LOCAL_COMMANDS = [
@@ -265,8 +266,8 @@
     const parts = String(text).split('+');
     if (!isMac()) return parts.join('+');
     const order = { Ctrl: 0, Opt: 1, Alt: 1, Shift: 2, Cmd: 3 };
-    const glyph = { Ctrl: '\u2303', Opt: '\u2325', Alt: '\u2325', Shift: '\u21e7', Cmd: '\u2318' };
-    const keys = parts.filter((p) => !(p in order));
+    const glyph = { Ctrl: '\u2303', Opt: '\u2325', Alt: '\u2325', Shift: '\u21e7', Cmd: '\u2318', Up: '\u2191', Down: '\u2193', Left: '\u2190', Right: '\u2192' };
+    const keys = parts.filter((p) => !(p in order)).map((p) => glyph[p] || p);
     const mods = parts.filter((p) => p in order).sort((a, b) => order[a] - order[b]);
     return mods.map((m) => glyph[m]).join('') + keys.join('');
   }
@@ -317,6 +318,16 @@
     const s = space();
     if (!s || !tabId) return null;
     return (s.splits || []).find((split) => split.tabs.includes(tabId)) || null;
+  }
+
+  function builtInIcon(url) {
+    const page = /^orbweave:\/\/(?:chrome\/)?([a-z]+)/.exec(url || '');
+    return (page && PAGE_ICONS[page[1]]) || null;
+  }
+
+  function rowIcon(row, title) {
+    const own = row.favicon ? null : builtInIcon(row.url);
+    return own ? Icons.icon(doc, own, 'favicon') : faviconNode(row.favicon, title);
   }
 
   function faviconNode(url, label) {
@@ -587,7 +598,7 @@
     const url = (tab && tab.url) || '';
     const security = Format.security(url, !!tab && tab.failed);
     const insecure = security === 'insecure';
-    const icon = { insecure: 'warning', secure: 'lock', none: 'globe' }[security];
+    const icon = { insecure: 'warning', secure: 'lock', none: builtInIcon(url) || 'globe' }[security];
     setHidden(el.url, appearance().show_url_bar === false);
     if (el.urlIcon.dataset.icon !== icon) {
       el.urlIcon.dataset.icon = icon;
@@ -775,7 +786,7 @@
     const respond = (answer) => fire('ask.respond', answer == null ? { id: prompt.id, declined: true } : { id: prompt.id, answer });
     const dismiss = h('button', { class: 'btn small', type: 'button', text: 'Dismiss', onclick: () => respond(null) });
     const options = Array.isArray(prompt.options) ? prompt.options.filter((o) => typeof o === 'string') : [];
-    if (options.length) return [dismiss].concat(options.map((o) => h('button', { class: 'btn small primary', type: 'button', text: o, onclick: () => respond(o) })));
+    if (options.length) return [dismiss].concat(options.map((o) => h('button', { class: 'btn small', type: 'button', text: o, onclick: () => respond(o) })));
     const field = h('input', { type: 'text', class: 'prompt-field', 'aria-label': 'Answer' });
     const send = () => respond(field.value.trim() || (prompt.style === 'confirm' ? 'yes' : ''));
     field.addEventListener('keydown', (event) => {
@@ -926,7 +937,7 @@
     if (typing && ui.editing) field.focus();
     else if (held && !held.node.contains(doc.activeElement) && (kept || ui.at)) focusRow(kept || ui.at);
     if (!el.treeEmpty) {
-      el.treeEmpty = h('div', { class: 'empty tree-empty' }, [h('b'), h('span'), h('button', { class: 'btn small', type: 'button', text: 'New tab', onclick: () => openPalette('', 'new_tab') })]);
+      el.treeEmpty = h('div', { class: 'empty tree-empty' }, [h('b'), h('span')]);
       el.treeWrap.appendChild(el.treeEmpty);
     }
     const hidden = !!(space() && space().ephemeral);
@@ -1009,7 +1020,7 @@
     const name = row.editing
       ? h('input', { class: 'rename', type: 'text', maxlength: '80', 'aria-label': 'Space name', value: row.name })
       : h('span', { class: 'section-label', role: 'heading', 'aria-level': '2', dir: 'auto', text: row.name || 'Pinned' });
-    node.replaceChildren(name, iconButton('folder', 'Create folder', () => newFolder('pinned'), { props: { class: 'icon-btn small' } }));
+    node.replaceChildren(name, iconButton('newfolder', 'Create folder', () => newFolder('pinned'), { props: { class: 'icon-btn small' } }));
     if (row.editing) editName(node);
   }
 
@@ -1074,11 +1085,11 @@
     setAttr(node, 'aria-label', title);
     setAttr(node, 'aria-description', states || null);
     setAttr(node, 'title', title);
-    const look = JSON.stringify([row.favicon, tabLetter(title), working, row.audible, row.muted, asleep, row.drifted, muteTip, closeTip]);
+    const look = JSON.stringify([row.favicon, builtInIcon(row.url), tabLetter(title), working, row.audible, row.muted, asleep, row.drifted, muteTip, closeTip]);
     if (node.dataset.look === look) return setText(node.childNodes[1], title);
     node.dataset.look = look;
     const known = node.childNodes[0];
-    const icon = known && row.favicon && known.getAttribute('src') === row.favicon ? known : faviconNode(row.favicon, title);
+    const icon = known && row.favicon && known.getAttribute('src') === row.favicon ? known : rowIcon(row, title);
     const children = [icon, h('span', { class: 'title', dir: 'auto', text: title })];
     if (working) children.push(h('span', { class: 'state', icon: 'agent', title: 'Agent working', 'aria-hidden': 'true' }));
     if (row.audible || row.muted) {
@@ -1247,7 +1258,7 @@
     }
     if (row.kind === 'tab') openMenu(event.clientX, event.clientY, tabMenu(row), null, Format.displayTitle(row));
     else if (row.kind === 'folder') openMenu(event.clientX, event.clientY, folderMenu(row), null, row.name);
-    else if (row.kind === 'header') openMenu(event.clientX, event.clientY, [{ label: 'Create folder', icon: 'folder', run: () => newFolder('pinned') }].concat(null, spaceMenu(space())));
+    else if (row.kind === 'header') openMenu(event.clientX, event.clientY, [{ label: 'Create folder', icon: 'newfolder', run: () => newFolder('pinned') }].concat(null, spaceMenu(space())));
     else openMenu(event.clientX, event.clientY, [{ label: 'Clear Today', icon: 'archive', run: () => fire('today.clear') }, { label: 'Sleep other tabs', icon: 'moon', run: () => fire('tabs.sleep.others') }]);
   }
 
@@ -1579,7 +1590,7 @@
   function downloadRow(d) {
     const button = (icon, label, action, command) => iconButton(icon, label, () => fire(command, { download: d.download }), { props: { class: 'icon-btn small', 'data-id': d.download + ':' + action } });
     const actions = [];
-    if (d.state === 'done') actions.push(button('globe', 'Open ' + d.name, 'open', 'download.open'), button('folderopen', 'Show ' + d.name + ' in folder', 'reveal', 'download.reveal'));
+    if (d.state === 'done') actions.push(button('expand', 'Open ' + d.name, 'open', 'download.open'), button('folderopen', 'Show ' + d.name + ' in folder', 'reveal', 'download.reveal'));
     if (d.state === 'failed') actions.push(button('reload', 'Retry ' + d.name, 'retry', 'download.retry'));
     return h('div', { class: 'download', 'data-state': d.state }, [
       h('span', { class: 'download-icon', icon: d.state === 'failed' ? 'warning' : 'file', 'aria-hidden': 'true' }),
@@ -1997,7 +2008,7 @@
       pipBar: token('--pip-bar-h'),
       sidebar: token('--sidebar-min'),
       spaceStep: target + token('--space-px2'),
-      footTaken: 2 * token('--space-2') + 3 * (target + token('--space-1')) + 1,
+      footTaken: 2 * (token('--space-2') + token('--space-px2')) + 3 * (target + token('--space-1')) + 1,
     };
   }
 

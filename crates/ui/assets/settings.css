@@ -172,7 +172,7 @@ input[type="password"] {
 
 .field-control select,
 .field-control input[type="text"] {
-  min-width: 10rem;
+  width: 13rem;
   max-width: 100%;
 }
 
@@ -204,10 +204,6 @@ input[type="password"] {
   min-width: 0;
   overflow-wrap: anywhere;
   color: var(--text-secondary);
-}
-
-.keys {
-  width: 9rem;
 }
 
 [aria-invalid="true"] {
