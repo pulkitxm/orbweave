@@ -218,8 +218,9 @@ fn completed(id: WebViewId, webview: &ICoreWebView2, args: &ICoreWebView2Navigat
     let url = requested.clone().unwrap_or_else(|| current.clone());
     if let Some(fault) = distrusted.or_else(|| certificates::from_webview2(status.0, None, 0.0)) {
         runtime::schedule(move |app| {
-            app.navigation_settled(id, None);
-            runtime::emit(Event::Env(EnvEvent::BadCertificate { webview: id, url, faults: vec![fault] }));
+            if !app.navigation_settled(id, None) {
+                runtime::emit(Event::Env(EnvEvent::BadCertificate { webview: id, url, faults: vec![fault] }));
+            }
         });
         return Ok(());
     }

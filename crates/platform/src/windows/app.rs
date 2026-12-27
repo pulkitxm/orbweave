@@ -261,7 +261,8 @@ impl App {
         let Some(entry) = self.webviews.get_mut(&id) else {
             return true;
         };
-        let quiet = std::mem::take(&mut entry.downloading);
+        let passes_by = !entry.restoring.is_empty();
+        let quiet = std::mem::take(&mut entry.downloading) || passes_by;
         entry.find_term = None;
         let live = entry.live.clone();
         let success = finished.is_some();
