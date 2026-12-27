@@ -22,6 +22,7 @@ pub struct Pages {
     pub inflight: Arc<AtomicUsize>,
     pub peak: Arc<AtomicUsize>,
     pub challenged: Arc<AtomicUsize>,
+    pub signed: Arc<AtomicUsize>,
 }
 
 fn html(title: &str, body: &str) -> Response {
@@ -109,7 +110,8 @@ impl Pages {
         let inflight = Arc::new(AtomicUsize::new(0));
         let peak = Arc::new(AtomicUsize::new(0));
         let challenged = Arc::new(AtomicUsize::new(0));
-        let (busy, top, asked) = (Arc::clone(&inflight), Arc::clone(&peak), Arc::clone(&challenged));
+        let signed = Arc::new(AtomicUsize::new(0));
+        let (busy, top, asked, carried) = (Arc::clone(&inflight), Arc::clone(&peak), Arc::clone(&challenged), Arc::clone(&signed));
         let router = Router::new()
             .get("/login", |_req: Request, ex: &mut Exchange<'_>| ex.respond(html("Sign in", &LOGIN_FORM.replace("{error}", ""))))
             .get("/session", |req: Request, ex: &mut Exchange<'_>| {
@@ -130,6 +132,7 @@ impl Pages {
             })
             .get("/staff", move |req: Request, ex: &mut Exchange<'_>| {
                 let expected = format!("Basic {}", orbweave_sys::base64::encode(format!("{EMAIL}:{PASSWORD}").as_bytes()));
+                carried.fetch_add(usize::from(req.header("authorization").is_some()), Ordering::SeqCst);
                 if req.header("authorization") == Some(expected.as_str()) {
                     ex.respond(html("Staff", "<h1>Staff area</h1>"))
                 } else {
@@ -179,7 +182,7 @@ impl Pages {
             Ok(server) => server,
             Err(error) => panic!("the page fixture server did not start: {error}"),
         };
-        Pages { server, inflight, peak, challenged }
+        Pages { server, inflight, peak, challenged, signed }
     }
 
     pub fn url(&self, path: &str) -> String {

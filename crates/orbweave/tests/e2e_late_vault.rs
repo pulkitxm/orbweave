@@ -239,7 +239,7 @@ fn a_deleted_login_answers_no_http_challenge() {
     let _login = send(&app, None, "vault.remove", json!({ "id": "acme" }));
     let answer = visit.answer();
     eventually("the locked page", || (eval(&app, &tab, "document.title") == json!("Locked")).then_some(()));
-    assert_eq!(pages.challenged.load(Ordering::SeqCst), 1, "{answer:?}");
+    assert_eq!(pages.signed.load(Ordering::SeqCst), 0, "no request carries a login: {answer:?}");
 }
 
 #[test]
