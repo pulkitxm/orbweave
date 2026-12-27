@@ -28,6 +28,8 @@ pub const CONTROL: u32 = 37;
 pub const SHIFT: u32 = 50;
 pub const ALT: u32 = 64;
 
+pub const SPOKEN: [&str; 3] = ["paragraph", "status bar", "notification"];
+
 pub const EXPANDED: u32 = 10;
 pub const FOCUSABLE: u32 = 11;
 pub const FOCUSED: u32 = 12;
@@ -303,7 +305,7 @@ impl Screen {
     }
 
     pub fn says(&self, text: &str) -> bool {
-        self.tree().iter().filter(|node| node.role == "paragraph").any(|node| {
+        self.tree().iter().filter(|node| SPOKEN.contains(&node.role.as_str())).any(|node| {
             let said = self.call(&node.bus, &node.path, "org.a11y.atspi.Text.GetText", &["0", "-1"]);
             said.is_some_and(|said| said.contains(text))
         })

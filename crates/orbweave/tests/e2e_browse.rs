@@ -179,6 +179,7 @@ fn trying_again_on_a_failure_page_opens_the_site_once_it_is_back() {
             page_text(&session, &tab).contains("The site refused the connection.").then_some(())
         });
         let back = Router::new().get("/back", |_req: Request, ex: &mut Exchange<'_>| {
+            ex.close_after_response();
             ex.respond(Response::new(200).header("Content-Type", "text/html").body(b"<title>back</title><p>here again</p>".to_vec()))
         });
         let site = Server::bind(closed.to_string(), ServerConfig::default(), back).expect("the site starts");
