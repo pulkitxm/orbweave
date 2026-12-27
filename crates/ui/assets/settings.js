@@ -883,13 +883,13 @@
       if (file) start({ file, button, error, say });
       else choose.focus();
     });
-    const node = h('div', { class: 'field file', 'data-words': words },[h('div', { class: 'field-text' }, [h('div', { class: 'field-label', text: label }), h('div', { class: 'field-hint', text: hint }), shown, note, error]), h('div', { class: 'field-control' }, [choose, button])]);
+    const node = h('div', { class: 'field file', 'data-words': words }, [h('div', { class: 'field-text' }, [h('div', { class: 'field-label', text: label }), h('div', { class: 'field-hint', text: hint }), shown, note, error]), h('div', { class: 'field-control' }, [choose, button])]);
     return { node, button };
   }
 
   function importRow() {
     const hint = 'Adds every login in a CSV file from another browser or password manager.';
-    return fileRow('passwords.import', 'Import passwords', hint, 'import passwords from chrome brave arc safari 1password bitwarden csv', 'Import',({ file, button, error, say }) => {
+    return fileRow('passwords.import', 'Import passwords', hint, 'import passwords from chrome brave arc safari 1password bitwarden csv', 'Import', ({ file, button, error, say }) => {
       setBusy(button, true);
       run('vault.import', { path: file }, error)
         .then((counts) => say(Model.importNote(counts)))
@@ -899,7 +899,7 @@
   }
 
   function exportRow() {
-    const row = fileRow('passwords.export', 'Export passwords', 'Writes every saved login to a CSV file that is not encrypted.', 'download passwords csv', 'Export',({ file, button, error, say }) => {
+    const row = fileRow('passwords.export', 'Export passwords', 'Writes every saved password to a CSV file that is not encrypted.', 'download passwords csv', 'Export', ({ file, button, error, say }) => {
       if (button.dataset.confirm !== 'true') {
         button.dataset.confirm = 'true';
         button.textContent = 'Export without encryption';
@@ -984,7 +984,7 @@
     const saved = Model.savedLogins(view.settings, p.search.value);
     p.search.hidden = !saved.searchable;
     if (!saved.searchable) p.search.value = '';
-    p.none = saved.total ? ['No logins match', 'Search by site or user name.'] : ['No saved logins yet', 'Passwords you save are kept in the system keychain.'];
+    p.none = saved.total ? ['No passwords match', 'Search by site or user name.'] : ['No saved passwords yet', 'Passwords you save are kept in the system keychain.'];
     placeRows(p, saved.logins, loginRow);
   }
 

@@ -68,7 +68,7 @@
       save.checked = false;
       save.fire('change');
       eq(page.sent('settings.set'), [{ key: 'page.save_passwords', value: false }]);
-      ok(page.section().textContent.includes('No saved logins yet'));
+      ok(page.section().textContent.includes('No saved passwords yet'));
     });
   });
 
@@ -168,7 +168,7 @@
       eq(page.leaks(), false);
       search.value = 'nowhere';
       search.fire('input');
-      ok(page.section().textContent.includes('No logins match'));
+      ok(page.section().textContent.includes('No passwords match'));
     });
   });
 

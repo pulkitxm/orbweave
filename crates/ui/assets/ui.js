@@ -20,6 +20,7 @@
   const TOAST_MS = 4000;
   const FILE_TOAST_MS = 10000;
   const READ_MS = 60;
+  const SETTLE_MS = 500;
   const DRAG_SLOP = 4;
   const DRAG_HOLD = 300;
   const FIND_DEBOUNCE = 120;
@@ -941,6 +942,8 @@
       prompt.kind === 'permission'
         ? permissionButtons(prompt)
         : DIALOG_BUTTONS[prompt.kind] || DIALOG_BUTTONS.alert;
+    const shown = Date.now();
+    const meantForPage = (event) => prompt.kind === 'permission' && event.detail > 0 && Date.now() - shown < SETTLE_MS;
     const answer = (allow, remember) => {
       if (prompt.saving) return;
       const args = { prompt: prompt.id, allow };
@@ -955,7 +958,7 @@
       { class: 'prompt-actions' },
       prompt.saving
         ? [h('button', { class: 'btn small', type: 'button', 'aria-disabled': 'true', text: 'Saving\u2026' })]
-        : buttons.map((b) => h('button', { class: 'btn small' + (b.primary && prompt.kind !== 'permission' ? ' primary' : ''), type: 'button', 'data-focus': b.primary && dialog ? '' : null, text: b.label, onclick: () => answer(b.allow, b.remember) })),
+        : buttons.map((b) => h('button', { class: 'btn small' + (b.primary && prompt.kind !== 'permission' ? ' primary' : ''), type: 'button', 'data-focus': b.primary && dialog ? '' : null, text: b.label, onclick: (event) => meantForPage(event) || answer(b.allow, b.remember) })),
     );
     children.push(actions);
     const described = children.slice(1).map((child) => child.getAttribute('id')).filter(Boolean).join(' ');

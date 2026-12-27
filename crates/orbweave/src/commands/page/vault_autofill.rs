@@ -209,7 +209,7 @@ fn fill(browser: &mut Browser, app: &mut App, tab: &str, entry: &VaultEntry, fie
         body,
         Box::new(move |browser, app, result| match result {
             Ok(_) => touch(browser, &id),
-            Err(_) => crate::commands::browse::window::toast(browser, app, "The saved login could not be filled"),
+            Err(_) => crate::commands::browse::window::toast(browser, app, "The saved password could not be filled"),
         }),
     );
 }

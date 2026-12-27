@@ -27,7 +27,7 @@
 }
 `;
 
-  const TITLES = { code: "One-time code for ", login: "Saved logins for ", address: "Saved addresses for ", card: "Saved cards for " };
+  const TITLES = { code: "One-time code for ", login: "Saved passwords for ", address: "Saved addresses for ", card: "Saved cards for " };
   const COUNTED = { address: ["address", "addresses"], card: ["card", "cards"] };
 
   let gesture = early.gesture;

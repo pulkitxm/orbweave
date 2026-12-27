@@ -96,6 +96,18 @@
     eq(node.attributes['aria-describedby'], 'prompt-p8-text');
   });
 
+  test('a click that was meant for the page does not answer a question that just appeared', () => {
+    const { now } = Date;
+    let time = 1000;
+    Date.now = () => time;
+    const node = promptCard({ id: 'p8', kind: 'permission', origin: 'https://example.com', message: 'camera', label: 'camera', asker: 'page', keeps: true });
+    const click = () => answers(() => tagged(node, 'button')[1].fire('click', { detail: 1 }));
+    eq(click(), []);
+    time += 500;
+    eq(click(), [['permission.respond', { prompt: 'p8', allow: true, remember: true }]]);
+    Date.now = now;
+  });
+
   test('a page inside the page is named and its answer is not kept', () => {
     const title = (asker) => tagged(promptCard({ id: 'p8', kind: 'permission', origin: 'https://other.test', label: 'location', asker, keeps: false }), 'p').map((p) => p.textContent);
     eq(title('frame'), ['other.test, inside this page, wants to use your location']);
