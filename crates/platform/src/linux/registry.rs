@@ -32,6 +32,7 @@ struct Record {
     repeats: (String, u32),
     printable: bool,
     blank: bool,
+    tinted: bool,
     finds: VecDeque<Pending<bool>>,
     last_find: Option<(String, bool)>,
 }
@@ -64,6 +65,7 @@ pub(crate) fn register(widget: Ptr, id: WebViewId, chrome: bool, interface: bool
         repeats: Default::default(),
         printable: false,
         blank: !interface && !hosted,
+        tinted: !interface && !hosted,
         finds: VecDeque::new(),
         last_find: None,
     };
@@ -94,10 +96,16 @@ pub(crate) fn blank_views() -> Vec<Ptr> {
     RECORDS.with_borrow(|records| records.values().filter(|record| record.blank).map(|record| record.widget as Ptr).collect())
 }
 
-pub(crate) fn stops_being_blank(id: WebViewId) -> Option<Ptr> {
+pub(crate) fn tinted_page(id: WebViewId) -> Option<Ptr> {
     RECORDS.with_borrow_mut(|records| {
-        records.get_mut(&id).and_then(|record| std::mem::take(&mut record.blank).then_some(record.widget as Ptr))
+        let record = records.get_mut(&id)?;
+        record.blank = false;
+        record.tinted.then_some(record.widget as Ptr)
     })
+}
+
+pub(crate) fn stops_being_tinted(id: WebViewId) -> bool {
+    RECORDS.with_borrow_mut(|records| records.get_mut(&id).is_some_and(|record| std::mem::take(&mut record.tinted)))
 }
 
 pub(crate) fn is_chrome(id: WebViewId) -> bool {

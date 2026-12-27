@@ -73,7 +73,7 @@ unsafe extern "C" fn on_load_changed(view: Ptr, event: c_int, data: Ptr) {
     registry::set_printable(webview, event >= LOAD_COMMITTED);
     if event >= LOAD_COMMITTED && url != "about:blank" && !registry::is_chrome(webview) {
         dispatch::after(FIRST_PAINT, move || {
-            if let Some(view) = registry::stops_being_blank(webview) {
+            if let Some(view) = registry::tinted_page(webview) {
                 theme::color_shown(view);
             }
         });

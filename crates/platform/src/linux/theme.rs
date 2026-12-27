@@ -9,7 +9,7 @@ use super::ffi::{
     g_variant_is_of_type, g_variant_new_string, g_variant_new_tuple, g_variant_unref, gtk_settings_get_default,
     gtk_settings_reset_property, webkit_web_view_set_background_color,
 };
-use super::{layout, registry, runtime, session_bus};
+use super::{layout, registry, runtime, session_bus, upgrade};
 use crate::types::Event;
 
 const COLOR_SCHEME: &CStr = c"gtk-interface-color-scheme";
@@ -28,6 +28,13 @@ const PORTAL_DARK: u32 = 1;
 const PORTAL_LIGHT: u32 = 2;
 const BLANK_DARK: [u8; 3] = [17, 17, 19];
 const BLANK_LIGHT: [u8; 3] = [255; 3];
+const PAGE_IS_DARK: &str = r#"(() => {
+  const root = document.documentElement;
+  const own = root ? getComputedStyle(root).colorScheme : "normal";
+  const meta = document.querySelector('meta[name="color-scheme" i]');
+  const schemes = (own === "normal" && meta ? meta.content : own).toLowerCase().split(/\s+/);
+  return schemes.includes("dark") && (!schemes.includes("light") || matchMedia("(prefers-color-scheme: dark)").matches);
+})()"#;
 
 thread_local! {
     static CHOSEN: Cell<Option<bool>> = const { Cell::new(None) };
@@ -218,7 +225,13 @@ pub(crate) fn color_new(view: Ptr) {
 }
 
 pub(crate) fn color_shown(view: Ptr) {
-    color_blank(view, false);
+    upgrade::run(view, PAGE_IS_DARK, Some(on_page_scheme), std::ptr::null_mut());
+}
+
+unsafe extern "C" fn on_page_scheme(view: Ptr, result: Ptr, _data: Ptr) {
+    if upgrade::answer(view, result) != "true" && registry::id_for(view).is_some_and(registry::stops_being_tinted) {
+        color_blank(view, false);
+    }
 }
 
 fn write(settings: Ptr, name: &CStr, setting: Setting) {

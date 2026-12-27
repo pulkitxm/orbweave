@@ -49,7 +49,7 @@ fn enabled() -> bool {
     crate::protections().https_upgrade
 }
 
-fn run(view: Ptr, source: &str, done: Option<AsyncReady>, data: Ptr) {
+pub(crate) fn run(view: Ptr, source: &str, done: Option<AsyncReady>, data: Ptr) {
     let source = cstring(source);
     let world = world_name(World::Agent);
     let null = std::ptr::null_mut();
@@ -205,7 +205,7 @@ pub(crate) fn warn(webview: WebViewId, url: &str) {
     runtime::emit(Event::Env(EnvEvent::DangerousSite { webview, url: url.to_owned() }));
 }
 
-fn answer(view: Ptr, result: Ptr) -> String {
+pub(crate) fn answer(view: Ptr, result: Ptr) -> String {
     let mut error: *mut GError = std::ptr::null_mut();
     let value = unsafe { webkit_web_view_evaluate_javascript_finish(view, result, &mut error) };
     if value.is_null() {

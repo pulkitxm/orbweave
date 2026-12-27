@@ -74,6 +74,30 @@ fn the_marks_of_a_search_leave_the_page_with_it() {
 }
 
 #[test]
+fn a_page_in_the_dark_scheme_keeps_a_dark_background() {
+    const DARK: &str = "data:text/html,<meta name=color-scheme content=dark><title>dark</title>";
+    const BOTH: &str = "data:text/html,<title>both</title><style>:root{color-scheme:light dark}</style>";
+    const PLAIN: &str = "data:text/html,<title>plain</title>";
+    let Some(screen) = Screen::open() else { return };
+    let ends_in = |page: &str| {
+        let seen = colors_after(&screen, || _ = screen.open_tab(page));
+        *seen.last().expect("a color")
+    };
+    for (mode, page, dark) in
+        [("light", DARK, true), ("light", BOTH, false), ("light", PLAIN, false), ("dark", DARK, true), ("dark", BOTH, true)]
+    {
+        screen.person("settings.set", json!({ "key": "appearance.mode", "value": mode }));
+        let color = ends_in(page);
+        assert_eq!(color.iter().all(|part| *part < 90), dark, "{page} in {mode} mode is {color:?}");
+    }
+    let tab = screen.open_tab(DARK);
+    screen.titled(&tab, "dark");
+    screen.person("navigate", json!({ "tab": tab, "url": PLAIN }));
+    screen.titled(&tab, "plain");
+    screen.wait("the white of a plain page", || (screen.pixel(900, 500) == WHITE).then_some(()));
+}
+
+#[test]
 fn nothing_bright_flashes_in_dark_mode() {
     let server = site();
     let Some(screen) = Screen::open() else { return };
