@@ -21,7 +21,7 @@ use super::download;
 use super::events::web_error_name;
 use super::runtime;
 use super::strings::{error_text, hstring, read};
-use super::webview::create_controller;
+use super::webview::{close_later, create_controller};
 use super::window::{build_host, build_view};
 use crate::page_rules::{Verdict, paused_response};
 use crate::slices::browse::Destination;
@@ -56,13 +56,7 @@ fn pending(key: u64, check: impl FnOnce(&Transfer) -> bool) -> bool {
 
 fn finish(key: u64) -> Option<Transfer> {
     let mut transfer = TRANSFERS.with_borrow_mut(|transfers| transfers.remove(&key))?;
-    let (controller, host) = (transfer.controller.take(), transfer.host);
-    dispatch::after(Duration::ZERO, move || unsafe {
-        if let Some(controller) = controller {
-            let _ = controller.Close();
-        }
-        let _ = DestroyWindow(host);
-    });
+    close_later(transfer.controller.take(), Some(transfer.host));
     Some(transfer)
 }
 
@@ -162,7 +156,8 @@ fn open(key: u64, controller: ICoreWebView2Controller) -> WinResult<()> {
         transfer.controller = Some(controller.clone());
         Some((transfer.page, transfer.url.clone(), transfer.user_agent.take()))
     }) else {
-        return unsafe { controller.Close() };
+        close_later(Some(controller), None);
+        return Ok(());
     };
     let webview = unsafe { controller.CoreWebView2()? };
     attach(key, page, &webview)?;

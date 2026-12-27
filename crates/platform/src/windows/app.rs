@@ -10,7 +10,7 @@ use webview2_com::TrySuspendCompletedHandler;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::{RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, RedrawWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, GetForegroundWindow, PostQuitMessage, SW_SHOW, SetForegroundWindow, SetParent, SetWindowTextW, ShowWindow,
+    DestroyWindow, GetForegroundWindow, HWND_MESSAGE, PostQuitMessage, SW_SHOW, SetForegroundWindow, SetParent, SetWindowTextW, ShowWindow,
 };
 use windows::core::{BOOL, Interface};
 
@@ -64,6 +64,7 @@ pub struct App {
     pub(crate) windows: HashMap<WindowId, HWND>,
     hosts: HashMap<HostId, HWND>,
     pub(crate) webviews: HashMap<WebViewId, WebViewEntry>,
+    leaving: HashMap<WebViewId, HWND>,
     keepers: HashMap<Store, Keeper>,
     keeper_host: Option<HWND>,
     keyboard: Keyboard,
@@ -83,6 +84,7 @@ impl App {
             windows: HashMap::new(),
             hosts: HashMap::new(),
             webviews: HashMap::new(),
+            leaving: HashMap::new(),
             keepers: HashMap::new(),
             keeper_host: None,
             keyboard: Keyboard::default(),
@@ -194,20 +196,16 @@ impl App {
         let id = setup.id;
         match result {
             Ok(controller) if self.webviews.contains_key(&id) => webview::prepare(setup, controller, view),
-            Ok(controller) => unsafe {
-                let _ = controller.Close();
-            },
+            Ok(controller) => self.left_while_opening(id, Some(controller)),
             Err(error) => self.webview_failed(id, error),
         }
     }
 
     pub(crate) fn webview_ready(&mut self, id: WebViewId, live: Live) {
         let Some(entry) = self.webviews.get_mut(&id) else {
-            unsafe {
-                let _ = live.controller.Close();
-            }
-            return;
+            return self.left_while_opening(id, Some(live.controller));
         };
+        entry.opening = false;
         unsafe {
             let _ = live.controller.SetZoomFactor(entry.zoom);
             if entry.muted
@@ -231,10 +229,19 @@ impl App {
         }
     }
 
+    fn left_while_opening(&mut self, id: WebViewId, controller: Option<ICoreWebView2Controller>) {
+        webview::close_later(controller, self.leaving.remove(&id));
+    }
+
+    pub(crate) fn replays_history(&self, id: WebViewId) -> bool {
+        self.webviews.get(&id).is_some_and(|entry| !entry.restoring.is_empty())
+    }
+
     pub(crate) fn webview_failed(&mut self, id: WebViewId, error: String) {
         let Some(entry) = self.webviews.get_mut(&id) else {
-            return;
+            return self.left_while_opening(id, None);
         };
+        entry.opening = false;
         let url = entry.address.take().unwrap_or_default();
         entry.restoring.clear();
         entry.failed = true;
@@ -645,6 +652,9 @@ impl App {
             world: self.world.clone(),
             environment: environment.clone(),
         };
+        if let Some(entry) = self.webviews.get_mut(&id) {
+            entry.opening = true;
+        }
         create_controller(&environment, view, options.store, move |result| {
             runtime::schedule(move |app| app.controller_created(setup, view, result));
         });
@@ -660,6 +670,11 @@ impl App {
         }
         for job in std::mem::take(&mut entry.queued) {
             job(self);
+        }
+        if entry.opening {
+            let _ = unsafe { SetParent(entry.view, Some(HWND_MESSAGE)) };
+            self.leaving.insert(id, entry.view);
+            return None;
         }
         Some(entry)
     }

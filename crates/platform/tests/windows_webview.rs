@@ -236,6 +236,26 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
         Some((width, height))
     }
 
+    const EARLY_CLOSES: [u64; 12] = [0, 5, 10, 20, 40, 60, 80, 120, 160, 240, 400, 800];
+
+    fn close_while_opening(app: &mut App, mut delays: Vec<u64>) {
+        let Some(delay) = delays.pop() else {
+            return later(app, Duration::from_secs(3), next);
+        };
+        let window = app.create_window(WindowOptions { title: "early".into(), frame: None, min_size: (400.0, 300.0) });
+        let host = STATE.with_borrow(|state| state.host).unwrap_or_else(|| fail("host missing"));
+        let opening = [Parent::Window(window), Parent::Host(host)].map(|parent| {
+            let mut options = page_options(parent, Content::Url(data_url(PAGE_A)));
+            options.store = PROBE_STORE;
+            app.create_webview(options)
+        });
+        later(app, Duration::from_millis(delay), move |app| {
+            app.close_window(window);
+            app.destroy_webview(opening[1]);
+            close_while_opening(app, delays);
+        });
+    }
+
     fn page_options(parent: Parent, content: Content) -> WebViewOptions {
         WebViewOptions {
             parent,
@@ -644,6 +664,7 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
             app.load_url(probe, &url);
             wait_until(app, "load failure", |_| STATE.with_borrow(|state| !state.probe_failures.is_empty()));
         });
+        step("views and windows can close while a view still opens", |app| close_while_opening(app, EARLY_CLOSES.to_vec()));
         step("probe view goes away", |app| {
             let (failures, url) = STATE.with_borrow(|state| (state.probe_failures.clone(), state.closed_url.clone()));
             check(failures.iter().any(|failure| failure.starts_with(&url)), &format!("failure {failures:?}"));

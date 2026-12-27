@@ -147,7 +147,7 @@ impl Desk {
 
     #[track_caller]
     fn ok(&self, id: &str, args: Value) -> Value {
-        self.call(id, args.clone()).unwrap_or_else(|error| panic!("{id} {args} failed: {error}"))
+        self.call(id, args.clone()).unwrap_or_else(|error| panic!("{id} {args} failed: {error}; the browser said: {}", self.said()))
     }
 
     fn open(&self, url: &str) -> String {

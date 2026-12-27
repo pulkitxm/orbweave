@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::time::Duration;
 
 use webview2_com::CreateCoreWebView2ControllerCompletedHandler;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
@@ -13,6 +14,7 @@ use windows::core::Interface;
 
 use super::app::App;
 use super::cdp::{self, Countdown};
+use super::dispatch;
 use super::events;
 use super::runtime;
 use super::scripting;
@@ -54,6 +56,7 @@ pub(crate) struct WebViewEntry {
     pub zoom: f64,
     pub muted: bool,
     pub live: Option<Live>,
+    pub opening: bool,
     pub address: Option<String>,
     pub queued: Vec<Job>,
     pub history: Option<History>,
@@ -81,6 +84,7 @@ impl WebViewEntry {
             zoom: 1.0,
             muted: false,
             live: None,
+            opening: false,
             address: Some(content_address(&options.content)),
             queued: Vec::new(),
             history: None,
@@ -108,6 +112,17 @@ impl WebViewEntry {
         }
         let _ = unsafe { DestroyWindow(self.view) };
     }
+}
+
+pub(crate) fn close_later(controller: Option<ICoreWebView2Controller>, view: Option<HWND>) {
+    dispatch::after(Duration::ZERO, move || unsafe {
+        if let Some(controller) = controller {
+            let _ = controller.Close();
+        }
+        if let Some(view) = view {
+            let _ = DestroyWindow(view);
+        }
+    });
 }
 
 pub(crate) fn content_address(content: &Content) -> String {
@@ -237,12 +252,12 @@ pub(crate) fn prepare(setup: Setup, controller: ICoreWebView2Controller, view: H
     let webview = match unsafe { controller.CoreWebView2() } {
         Ok(webview) => webview,
         Err(error) => {
-            fail(id, &controller, &error_text(&error));
+            fail(id, controller, &error_text(&error));
             return;
         }
     };
     if let Err(error) = configure(&setup, &controller, &webview, view) {
-        fail(id, &controller, &error_text(&error));
+        fail(id, controller, &error_text(&error));
         return;
     }
     let live = Live { controller, webview: webview.clone() };
@@ -251,10 +266,8 @@ pub(crate) fn prepare(setup: Setup, controller: ICoreWebView2Controller, view: H
     countdown.tick();
 }
 
-fn fail(id: WebViewId, controller: &ICoreWebView2Controller, error: &str) {
-    unsafe {
-        let _ = controller.Close();
-    }
+fn fail(id: WebViewId, controller: ICoreWebView2Controller, error: &str) {
+    close_later(Some(controller), None);
     let message = error.to_string();
     runtime::schedule(move |app| app.webview_failed(id, message));
 }
