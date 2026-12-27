@@ -77,6 +77,9 @@ fn site(url: &str) -> Option<String> {
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub(crate) fn browser_arguments(base: &str, protections: Protections) -> String {
     let mut arguments = base.to_owned();
+    if protections.block_third_party_cookies {
+        arguments.push_str(" --test-third-party-cookie-phaseout");
+    }
     if protections.webrtc_proxied_only {
         for switch in ["force-webrtc-ip-handling-policy", "webrtc-ip-handling-policy"] {
             arguments.push_str(&format!(" --{switch}=disable_non_proxied_udp"));
@@ -148,11 +151,12 @@ mod tests {
 
     #[test]
     fn browser_arguments_follow_the_settings() {
-        assert_eq!(browser_arguments("--base", DEFAULTS), "--base");
-        let arguments = browser_arguments("--base", Protections { webrtc_proxied_only: true, autoplay: Autoplay::Allow, ..DEFAULTS });
+        assert_eq!(browser_arguments("--base", DEFAULTS), "--base --test-third-party-cookie-phaseout");
+        let open = Protections { block_third_party_cookies: false, ..DEFAULTS };
+        let arguments = browser_arguments("--base", Protections { webrtc_proxied_only: true, autoplay: Autoplay::Allow, ..open });
         assert!(arguments.starts_with("--base --force-webrtc-ip-handling-policy=disable_non_proxied_udp "), "{arguments}");
         assert!(arguments.ends_with(" --autoplay-policy=no-user-gesture-required"), "{arguments}");
-        assert_eq!(browser_arguments("--base", Protections { autoplay: Autoplay::Block, ..DEFAULTS }), "--base");
+        assert_eq!(browser_arguments("--base", Protections { autoplay: Autoplay::Block, ..open }), "--base");
     }
 
     #[test]

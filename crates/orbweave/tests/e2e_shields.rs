@@ -5,7 +5,7 @@ use browse::{Session, eventually};
 use orbweave_net::http::{Exchange, Request, Response, Router, Server, ServerConfig};
 use serde_json::{Value, json};
 
-const LINK_AFTER_A_LISTED_PARAMETER: &str = if cfg!(target_os = "linux") { "?id=1&preference=2" } else { "?id=1&ref=home&preference=2" };
+const LINK_AFTER_A_LISTED_PARAMETER: &str = if cfg!(target_os = "macos") { "?id=1&ref=home&preference=2" } else { "?id=1&preference=2" };
 
 struct Site {
     server: Server,

@@ -13,6 +13,7 @@ const SETTINGS: [&str; 5] =
 const THIRD_PARTY_COOKIES_ARE_A_CHOICE: bool = cfg!(not(target_os = "macos"));
 const AUTOPLAY_NEEDS_A_NEW_TAB: bool = cfg!(target_os = "macos");
 const ALLOWED_AUTOPLAY_NEEDS_A_RESTART: bool = cfg!(windows);
+const ALLOWED_COOKIES_NEED_A_RESTART: bool = cfg!(windows);
 const BLOCKED_AUTOPLAY_WITH_SHIELDS_DOWN: &str = if cfg!(target_os = "linux") {
     "played,played"
 } else if cfg!(windows) {
@@ -270,21 +271,29 @@ fn lax_pages_send_only_their_origin_to_other_sites() {
 #[test]
 fn third_party_cookies_follow_the_setting_in_open_tabs() {
     let recorder = Recorder::start();
-    let session = Session::launch();
-    let tab = session.open(&recorder.url("/plain"));
-    let stored = |name: &str| {
-        visit(&session, &tab, &recorder.url(&format!("/embed/{name}")));
+    let mut session = Session::launch();
+    let mut tab = session.open(&recorder.url("/plain"));
+    let stored = |session: &Session, tab: &str, name: &str| {
+        visit(session, tab, &recorder.url(&format!("/embed/{name}")));
         recorder.next(name);
-        visit(&session, &tab, &recorder.url("/plain"));
+        visit(session, tab, &recorder.url("/plain"));
         let found = session.ok("cookies.get", json!({ "domain": "localhost", "names": [name] }));
         found["cookies"].as_array().is_some_and(|cookies| !cookies.is_empty())
     };
 
-    assert!(!stored("default"), "an embedded site stores nothing by default");
+    assert!(!stored(&session, &tab, "default"), "an embedded site stores nothing by default");
     set(&session, "privacy.block_third_party_cookies", false);
-    assert_eq!(stored("allowed"), THIRD_PARTY_COOKIES_ARE_A_CHOICE, "it can once the setting is off, where the engine leaves a choice");
+    if ALLOWED_COOKIES_NEED_A_RESTART {
+        session.relaunch();
+        tab = session.open(&recorder.url("/plain"));
+    }
+    assert_eq!(
+        stored(&session, &tab, "allowed"),
+        THIRD_PARTY_COOKIES_ARE_A_CHOICE,
+        "it can once the setting is off, where the engine leaves a choice"
+    );
     set(&session, "privacy.block_third_party_cookies", true);
-    assert!(!stored("blocked"), "it is blocked again without a restart");
+    assert!(!stored(&session, &tab, "blocked"), "it is blocked again without a restart");
 }
 
 #[cfg(target_os = "linux")]

@@ -535,7 +535,7 @@ const DRAW: &str = "const draw = (canvas) => { canvas.width = 220; canvas.height
 const PRINT: &str = "const element = document.createElement('canvas'); const pen = draw(element); const whole = pen.getImageData(0, 0, 220, 40).data;
     const parts = new Uint8ClampedArray(whole.length);
     for (let x = 0; x < 220; x += 20) { const part = pen.getImageData(x, 0, 20, 40).data; for (let y = 0; y < 40; y += 1) parts.set(part.subarray(y * 80, y * 80 + 80), (y * 220 + x) * 4); }
-    const image = new Image(); image.src = element.toDataURL(); await image.decode();
+    const image = new Image(); await new Promise((done, failed) => { image.onload = done; image.onerror = failed; image.src = element.toDataURL(); });
     const again = document.createElement('canvas'); again.width = 220; again.height = 40; again.getContext('2d').drawImage(image, 0, 0);
     const offscreen = new OffscreenCanvas(9, 9);
     const readings = [whole, pen.getImageData(0, 0, 220, 40).data, parts, again.getContext('2d').getImageData(0, 0, 220, 40).data, draw(offscreen).getImageData(0, 0, 220, 40).data].map(sum);
