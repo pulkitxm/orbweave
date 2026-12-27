@@ -103,7 +103,8 @@
     for (const parent of parents) {
       const style = styleOf(parent);
       const rect = rectOf(parent);
-      free = { X: free.X || scrolls(style, 'X'), Y: free.Y || scrolls(style, 'Y') };
+      const cut = parent !== node && styleOf(node).display === 'inline' && style.textOverflow === 'ellipsis' && clips(style, 'X');
+      free = { X: free.X || cut || scrolls(style, 'X'), Y: free.Y || scrolls(style, 'Y') };
       const past = [];
       if (!free.X && (inner.left < rect.left - SLACK || inner.right > rect.right + SLACK)) past.push('sideways');
       const lines = hasText(node) && parent === node;

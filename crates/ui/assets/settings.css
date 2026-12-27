@@ -154,15 +154,10 @@
 }
 
 .search-state {
-  display: grid;
+  display: flex;
   align-items: center;
-  justify-items: start;
   min-height: var(--space-8);
   margin-bottom: var(--space-2);
-}
-
-.search-state > * {
-  grid-area: 1 / 1;
 }
 
 .entry-place + h3 {
