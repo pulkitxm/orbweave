@@ -422,7 +422,7 @@ impl super::App {
         for (name, value) in headers {
             request.setValue_forHTTPHeaderField(Some(&ns(value)), &ns(name));
         }
-        unsafe { entry.view.loadRequest(&request) };
+        entry.navigation.open(&entry.view, &request);
         true
     }
 

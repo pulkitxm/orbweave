@@ -1,9 +1,10 @@
 use std::cell::RefCell;
 use std::ptr::NonNull;
 
+use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::NSEventModifierFlags;
 use objc2_foundation::{
     NSArray, NSDate, NSDictionary, NSError, NSHTTPURLResponse, NSMutableCopying, NSMutableURLRequest, NSObject, NSString, NSURL,
@@ -28,7 +29,7 @@ use crate::slices::EnvEvent;
 use crate::types::{Event, WebViewId};
 
 const FRAME_LOAD_INTERRUPTED: isize = 102;
-const MIDDLE_BUTTON: isize = 2;
+const MIDDLE_BUTTON: isize = 1 << 2;
 const BLANK: &str = "about:blank";
 const NOT_ALLOWED: &str = "The browser does not allow this address";
 
@@ -46,10 +47,18 @@ pub(crate) struct NavigationIvars {
     chrome: bool,
     started: RefCell<String>,
     failure: RefCell<Option<FailurePage>>,
+    asked: RefCell<Option<Asked>>,
     held_scripts: RefCell<Vec<Script>>,
 }
 
 type Script = Box<dyn FnOnce(&mut App)>;
+
+struct Asked {
+    navigation: Retained<WKNavigation>,
+    request: Retained<NSURLRequest>,
+    decided: bool,
+    overtaken: bool,
+}
 
 struct FailurePage {
     url: String,
@@ -80,11 +89,12 @@ define_class!(
                 return;
             }
             let policy = self.action_policy(action);
+            self.asked_is_decided(action, policy);
             if policy == WKNavigationActionPolicy::Allow
                 && let Some(clean) = cleaned_request(self.ivars().webview, &current_url(web_view), action)
             {
                 decision.call((WKNavigationActionPolicy::Cancel, NonNull::from(preferences)));
-                unsafe { web_view.loadRequest(&clean) };
+                self.open(web_view, &clean);
                 return;
             }
             decision.call((policy, NonNull::from(preferences)));
@@ -113,6 +123,9 @@ define_class!(
                 return;
             }
             self.failure_page_ends();
+            if let Some(navigation) = navigation {
+                self.take_asked(navigation);
+            }
             let url = current_url(web_view);
             self.ivars().started.replace(url.clone());
             runtime::emit(Event::NavigationStarted { webview: self.ivars().webview, url });
@@ -123,6 +136,7 @@ define_class!(
             if self.is_failure_page(navigation) {
                 return;
             }
+            self.asked_is_overtaken();
             let url = current_url(web_view);
             let asked = self.ivars().started.borrow().clone();
             if url == BLANK && asked.starts_with("http") {
@@ -145,7 +159,7 @@ define_class!(
                 self.failure_page_ends();
                 return;
             }
-            if self.awaits_failure_page() {
+            if self.awaits_failure_page() || self.asks_again_if_lost(web_view) {
                 return;
             }
             runtime::emit(Event::LoadFinished { webview: self.ivars().webview, url: current_url(web_view) });
@@ -153,6 +167,9 @@ define_class!(
 
         #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
         fn did_fail_provisional(&self, web_view: &WKWebView, navigation: Option<&WKNavigation>, error: &NSError) {
+            if let Some(navigation) = navigation {
+                self.take_asked(navigation);
+            }
             if self.is_failure_page(navigation) {
                 self.failure_page_ends();
                 return;
@@ -298,9 +315,59 @@ impl NavigationDelegate {
             chrome,
             started: RefCell::default(),
             failure: RefCell::default(),
+            asked: RefCell::default(),
             held_scripts: RefCell::default(),
         });
         unsafe { msg_send![super(this), init] }
+    }
+
+    pub(crate) fn open(&self, view: &WKWebView, request: &NSURLRequest) {
+        let navigation = unsafe { view.loadRequest(request) };
+        let asked = navigation.map(|navigation| Asked { navigation, request: request.retain(), decided: false, overtaken: false });
+        self.ivars().asked.replace(asked.filter(|_| !self.ivars().chrome));
+    }
+
+    pub(crate) fn forget_asked(&self) {
+        self.ivars().asked.take();
+    }
+
+    fn asked_is_decided(&self, action: &WKNavigationAction, policy: WKNavigationActionPolicy) {
+        if !unsafe { action.targetFrame() }.is_some_and(|frame| unsafe { frame.isMainFrame() }) {
+            return;
+        }
+        let mut asked = self.ivars().asked.borrow_mut();
+        asked.take_if(|asked| {
+            if url_string(asked.request.URL()) != action_url(action) {
+                return asked.decided && !asked.overtaken;
+            }
+            (asked.decided, asked.overtaken) = (true, false);
+            policy != WKNavigationActionPolicy::Allow
+        });
+    }
+
+    fn asked_is_overtaken(&self) {
+        if let Some(asked) = self.ivars().asked.borrow_mut().as_mut() {
+            asked.overtaken = true;
+        }
+    }
+
+    fn asks_again_if_lost(&self, view: &WKWebView) -> bool {
+        let asked = self.ivars().asked.borrow();
+        let Some(asked) = asked.as_ref().filter(|asked| asked.overtaken) else {
+            return false;
+        };
+        let (webview, navigation, shown, url) = (self.ivars().webview, asked.navigation.clone(), view.retain(), current_url(view));
+        let answered = RcBlock::new(move |_: *mut AnyObject, error: *mut NSError| {
+            let (navigation, shown, url, alive) = (navigation.clone(), shown.clone(), url.clone(), error.is_null());
+            runtime::schedule(move |app| app.page_answered(webview, &shown, &navigation, url, alive));
+        });
+        unsafe { view.evaluateJavaScript_completionHandler(ns_string!("0"), Some(&answered)) };
+        true
+    }
+
+    fn take_asked(&self, navigation: &WKNavigation) -> Option<Retained<NSURLRequest>> {
+        let asked = self.ivars().asked.borrow_mut().take_if(|asked| std::ptr::eq(&*asked.navigation, navigation));
+        asked.map(|asked| asked.request)
     }
 
     pub(crate) fn awaits_failure_page(&self) -> bool {
@@ -354,6 +421,9 @@ impl NavigationDelegate {
             runtime::emit(Event::NewWindowRequested { webview: self.ivars().webview, url, user_gesture: true, behind });
             return WKNavigationActionPolicy::Cancel;
         }
+        if !self.ivars().chrome && is_chrome_url(&url) {
+            return WKNavigationActionPolicy::Cancel;
+        }
         WKNavigationActionPolicy::Allow
     }
 
@@ -380,5 +450,18 @@ impl NavigationDelegate {
         }
         runtime::emit(Event::LoadFailed { webview, url: url.clone(), error: error_message(error) });
         Some(url)
+    }
+}
+
+impl App {
+    fn page_answered(&mut self, id: WebViewId, view: &WKWebView, asked: &WKNavigation, url: String, alive: bool) {
+        let Some(entry) = self.entry(id) else {
+            return;
+        };
+        match entry.navigation.take_asked(asked) {
+            Some(request) if alive => drop(unsafe { view.loadRequest(&request) }),
+            Some(_) => runtime::emit(Event::LoadFinished { webview: id, url }),
+            None => {}
+        }
     }
 }

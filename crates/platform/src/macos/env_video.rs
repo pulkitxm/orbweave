@@ -134,8 +134,12 @@ fn make_writer(path: &Path, width: usize, height: usize) -> Result<Writer, Strin
     };
     let writer = writer.ok_or("the video writer could not be created")?;
     let (w, h) = (number(width), number(height));
-    let keys = unsafe { [AVVideoCodecKey, AVVideoWidthKey, AVVideoHeightKey] };
-    let settings = NSDictionary::from_slices(&keys, &[unsafe { AVVideoCodecTypeH264 } as &AnyObject, &*w as &AnyObject, &*h as &AnyObject]);
+    let in_order = NSDictionary::from_slices(&[unsafe { AVVideoAllowFrameReorderingKey }], &[&*NSNumber::new_bool(false) as &AnyObject]);
+    let keys = unsafe { [AVVideoCodecKey, AVVideoWidthKey, AVVideoHeightKey, AVVideoCompressionPropertiesKey] };
+    let settings = NSDictionary::from_slices(
+        &keys,
+        &[unsafe { AVVideoCodecTypeH264 } as &AnyObject, &*w as &AnyObject, &*h as &AnyObject, &*in_order as &AnyObject],
+    );
     let input: Retained<AnyObject> =
         unsafe { msg_send![input_class, assetWriterInputWithMediaType: AVMediaTypeVideo, outputSettings: &*settings] };
     unsafe {

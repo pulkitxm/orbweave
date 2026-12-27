@@ -97,9 +97,12 @@ fn split_key(text: &str) -> Option<(String, &str)> {
     Some((key.to_owned(), &text[at + 1..]))
 }
 
+const MAX_DEPTH: usize = 64;
+
 struct Parser {
     lines: Vec<Line>,
     at: usize,
+    depth: usize,
 }
 
 impl Parser {
@@ -112,6 +115,16 @@ impl Parser {
         }
         let indent = first.indent;
         if first.text == "-" || first.text.starts_with("- ") { self.sequence(indent) } else { self.mapping(indent) }
+    }
+
+    fn deeper(&mut self, read: fn(&mut Self, usize) -> Result<Value, String>, indent: usize) -> Result<Value, String> {
+        if self.depth == MAX_DEPTH {
+            return Err(format!("line {}: more than {MAX_DEPTH} levels", self.lines.get(self.at).map_or(0, |line| line.number)));
+        }
+        self.depth += 1;
+        let value = read(self, indent);
+        self.depth -= 1;
+        value
     }
 
     fn sequence(&mut self, indent: usize) -> Result<Value, String> {
@@ -127,11 +140,11 @@ impl Parser {
             let number = line.number;
             if rest.is_empty() {
                 self.at += 1;
-                items.push(self.block(indent + 1)?);
+                items.push(self.deeper(Self::block, indent + 1)?);
             } else if split_key(&rest).is_some() {
                 let child_indent = indent + 2;
                 self.lines[self.at] = Line { indent: child_indent, text: rest, number };
-                items.push(self.mapping(child_indent)?);
+                items.push(self.deeper(Self::mapping, child_indent)?);
             } else {
                 self.at += 1;
                 items.push(scalar(&rest).map_err(|error| format!("line {number}: {error}"))?);
@@ -158,7 +171,8 @@ impl Parser {
             let value = if rest.is_empty() {
                 match self.lines.get(self.at) {
                     Some(next) if next.indent > indent || (next.indent == indent && (next.text == "-" || next.text.starts_with("- "))) => {
-                        self.block(next.indent)?
+                        let indent = next.indent;
+                        self.deeper(Self::block, indent)?
                     }
                     _ => Value::Null,
                 }
@@ -179,7 +193,7 @@ impl Parser {
 }
 
 pub fn parse(source: &str) -> Result<Value, String> {
-    let mut parser = Parser { lines: lines(source), at: 0 };
+    let mut parser = Parser { lines: lines(source), at: 0, depth: 0 };
     let value = parser.block(0)?;
     if let Some(line) = parser.lines.get(parser.at) {
         return Err(format!("line {}: unexpected content", line.number));
@@ -312,5 +326,12 @@ mod tests {
     fn bad_indentation_is_reported() {
         assert!(parse("a: 1\n   b: 2\n").is_err());
         assert!(parse("just text\n").is_err());
+    }
+
+    #[test]
+    fn too_many_levels_are_refused() {
+        let nested = |levels: usize| (0..levels).map(|depth| format!("{}a:\n", " ".repeat(depth))).collect::<String>();
+        assert!(parse(&nested(MAX_DEPTH)).is_ok());
+        assert_eq!(parse(&nested(1500)).unwrap_err(), "line 66: more than 64 levels");
     }
 }

@@ -15,9 +15,9 @@ use super::ffi::{
     gtk_native_get_surface, gtk_widget_get_native, gtk_widget_get_parent, gtk_widget_insert_before, gtk_widget_queue_allocate,
     gtk_widget_remove_controller, gtk_widget_set_visible, gtk_window_fullscreen, gtk_window_get_focus, gtk_window_present,
     gtk_window_set_title, gtk_window_unfullscreen, jsc_value_to_string, owned, take_error, webkit_back_forward_list_get_back_item,
-    webkit_back_forward_list_get_forward_item, webkit_cookie_manager_set_persistent_storage, webkit_find_controller_search_finish,
-    webkit_network_session_get_cookie_manager, webkit_network_session_get_website_data_manager, webkit_network_session_new,
-    webkit_network_session_new_ephemeral, webkit_web_view_call_async_javascript_function,
+    webkit_back_forward_list_get_current_item, webkit_back_forward_list_get_forward_item, webkit_cookie_manager_set_persistent_storage,
+    webkit_find_controller_search_finish, webkit_network_session_get_cookie_manager, webkit_network_session_get_website_data_manager,
+    webkit_network_session_new, webkit_network_session_new_ephemeral, webkit_web_view_call_async_javascript_function,
     webkit_web_view_call_async_javascript_function_finish, webkit_web_view_can_go_back, webkit_web_view_can_go_forward,
     webkit_web_view_evaluate_javascript, webkit_web_view_execute_editing_command, webkit_web_view_get_back_forward_list,
     webkit_web_view_get_session_state, webkit_web_view_get_title, webkit_web_view_get_uri, webkit_web_view_reload,
@@ -325,15 +325,10 @@ impl App {
         let (entry, loaded) = webview::build(Build { id, options: &options, session, container });
         self.webviews.insert(id, entry);
         if let Some(state) = &options.session
+            && !self.restore_session_state(id, state)
             && let Some(view) = self.view(id)
         {
-            let address = webview::content_address(&options.content);
-            restore_list(view, state);
-            if asked::shown_address(view) == address {
-                asked::go_to_shown(view);
-            } else {
-                load_address(view, &address);
-            }
+            load_address(view, &webview::content_address(&options.content));
         }
         self.refresh(options.parent);
         hosted_page_changed(options.parent);
@@ -567,7 +562,19 @@ impl App {
         let Some(view) = self.view(id) else {
             return false;
         };
-        restore_list(view, state) && asked::go_to_shown(view)
+        let bytes = unsafe { g_bytes_new(state.as_ptr().cast(), state.len()) };
+        let session = unsafe { webkit_web_view_session_state_new(bytes) };
+        unsafe { g_bytes_unref(bytes) };
+        if session.is_null() {
+            return false;
+        }
+        unsafe {
+            webkit_web_view_restore_session_state(view, session);
+            webkit_web_view_session_state_unref(session);
+            let item = webkit_back_forward_list_get_current_item(webkit_web_view_get_back_forward_list(view));
+            asked::go_to(view, item);
+        }
+        true
     }
 
     pub fn cookies(&mut self, store: Store, reply: Reply<Vec<Cookie>>) {
@@ -635,20 +642,6 @@ impl App {
     pub fn clipboard_get(&self) -> Option<String> {
         desktop::clipboard_get()
     }
-}
-
-fn restore_list(view: Ptr, state: &[u8]) -> bool {
-    let bytes = unsafe { g_bytes_new(state.as_ptr().cast(), state.len()) };
-    let session = unsafe { webkit_web_view_session_state_new(bytes) };
-    unsafe { g_bytes_unref(bytes) };
-    if session.is_null() {
-        return false;
-    }
-    unsafe {
-        webkit_web_view_restore_session_state(view, session);
-        webkit_web_view_session_state_unref(session);
-    }
-    true
 }
 
 #[cfg(test)]

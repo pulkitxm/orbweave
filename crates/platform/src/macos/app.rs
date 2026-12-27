@@ -299,7 +299,7 @@ impl App {
         if let Some(state) = &options.session
             && !session::restore(&entry.view, state)
         {
-            webview::load_content(&entry.view, &options.content);
+            webview::load_content(&entry, &options.content);
         }
         let needs_polling = !entry.chrome && !supports_audio_state(&entry.view);
         self.webviews.insert(id, entry);
@@ -473,7 +473,7 @@ impl App {
             return;
         };
         cleaned_moves(|moves| moves.forget(id));
-        if !load_address(&entry.view, url) {
+        if !load_address(entry, url) {
             runtime::emit(Event::LoadFailed { webview: id, url: url.to_string(), error: "invalid URL".to_string() });
         }
     }
@@ -486,6 +486,7 @@ impl App {
 
     pub fn stop(&mut self, id: WebViewId) {
         if let Some(entry) = self.webviews.get(&id) {
+            entry.navigation.forget_asked();
             unsafe { entry.view.stopLoading() };
         }
     }

@@ -141,18 +141,8 @@ pub(crate) fn go_to(view: Ptr, item: Ptr) {
     });
 }
 
-fn shown(view: Ptr) -> Ptr {
-    unsafe { webkit_back_forward_list_get_current_item(webkit_web_view_get_back_forward_list(view)) }
-}
-
-pub(crate) fn go_to_shown(view: Ptr) -> bool {
-    let item = shown(view);
-    go_to(view, item);
-    !item.is_null()
-}
-
 pub(crate) fn shown_address(view: Ptr) -> String {
-    let item = shown(view);
+    let item = unsafe { webkit_back_forward_list_get_current_item(webkit_web_view_get_back_forward_list(view)) };
     if item.is_null() { String::new() } else { borrowed(unsafe { webkit_back_forward_list_item_get_uri(item) }) }
 }
 

@@ -200,24 +200,24 @@ pub(crate) fn build(build: Build<'_>) -> (WebViewEntry, bool) {
         motion: Default::default(),
         slide_target: None,
     };
-    let loaded = options.session.is_some() || load_content(&entry.view, &options.content);
+    let loaded = options.session.is_some() || load_content(&entry, &options.content);
     (entry, loaded)
 }
 
-pub(crate) fn load_content(view: &WKWebView, content: &Content) -> bool {
+pub(crate) fn load_content(entry: &WebViewEntry, content: &Content) -> bool {
     let address = match content {
         Content::Url(url) => url.clone(),
         Content::Chrome { path } => chrome_url(path),
     };
-    load_address(view, &address)
+    load_address(entry, &address)
 }
 
-pub(crate) fn load_address(view: &WKWebView, address: &str) -> bool {
+pub(crate) fn load_address(entry: &WebViewEntry, address: &str) -> bool {
     let Some(url) = parse_url(address) else {
         return false;
     };
     let request = NSURLRequest::requestWithURL(&url);
-    unsafe { view.loadRequest(&request) };
+    entry.navigation.open(&entry.view, &request);
     true
 }
 

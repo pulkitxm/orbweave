@@ -19,7 +19,7 @@ mod scenario {
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
-    use objc2_app_kit::{NSAlertFirstButtonReturn, NSApplication, NSColor};
+    use objc2_app_kit::{NSAlertFirstButtonReturn, NSApplication, NSBitmapImageRep};
     use objc2_foundation::MainThreadMarker;
     use orbweave_platform::slices::browse::BrowseEvent;
     use orbweave_platform::{
@@ -752,7 +752,7 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
             later(app, SLOW_ANSWER / 2, move |app| {
                 check(loads(waiting) == 0, "the page has not arrived");
                 let color = waiting_color().unwrap_or_else(|| fail("nothing covers the waiting page"));
-                let near = color.iter().zip(DARK_COLOR).all(|(seen, wanted)| (seen * 255.0 - f64::from(wanted)).abs() < 12.0);
+                let near = color.iter().zip(DARK_COLOR).all(|(seen, wanted)| seen.abs_diff(wanted) < 12);
                 check(near, &format!("waiting color {color:?}"));
                 next(app);
             });
@@ -810,7 +810,7 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
         }
     }
 
-    fn waiting_color() -> Option<[f64; 3]> {
+    fn waiting_color() -> Option<[u8; 3]> {
         let Some(mtm) = MainThreadMarker::new() else { fail("not on the main thread") };
         let windows = NSApplication::sharedApplication(mtm).windows();
         let pages = windows.iter().filter_map(|window| window.contentView()).flat_map(|view| view.subviews());
@@ -818,12 +818,13 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
         let bounds = cover.bounds();
         let bitmap = cover.bitmapImageRepForCachingDisplayInRect(bounds)?;
         cover.cacheDisplayInRect_toBitmapImageRep(bounds, &bitmap);
-        let color = bitmap.colorAtX_y(20, 20)?;
-        let color: Option<Retained<NSColor>> = unsafe {
+        let standard: Option<Retained<NSBitmapImageRep>> = unsafe {
             let space: *mut AnyObject = msg_send![class!(NSColorSpace), sRGBColorSpace];
-            msg_send![&*color, colorUsingColorSpace: space]
+            msg_send![&*bitmap, bitmapImageRepByConvertingToColorSpace: space, renderingIntent: 0isize]
         };
-        color.map(|color| [color.redComponent(), color.greenComponent(), color.blueComponent()])
+        let mut pixel = [0usize; 5];
+        let _: () = unsafe { msg_send![&*standard?, getPixel: pixel.as_mut_ptr(), atX: 20isize, y: 20isize] };
+        Some([pixel[0], pixel[1], pixel[2]].map(|part| u8::try_from(part).unwrap_or(u8::MAX)))
     }
 
     fn serve_attachment() -> u16 {
