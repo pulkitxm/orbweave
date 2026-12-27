@@ -179,10 +179,7 @@ fn trying_again_on_a_failure_page_opens_the_site_once_it_is_back() {
         eventually("the site to be asked again and fail", || {
             page_text(&session, &tab).contains("The site refused the connection.").then_some(())
         });
-        let back = Router::new().get("/back", |_req: Request, ex: &mut Exchange<'_>| {
-            ex.close_after_response();
-            ex.respond(Response::new(200).header("Content-Type", "text/html").body(b"<title>back</title><p>here again</p>".to_vec()))
-        });
+        let back = Router::new().get("/back", served);
         let site = Server::bind(closed.to_string(), ServerConfig::default(), back).expect("the site starts");
         eventually("a button to try again", press);
         eventually("the site", || page_text(&session, &tab).contains("here again").then_some(()));
@@ -190,6 +187,51 @@ fn trying_again_on_a_failure_page_opens_the_site_once_it_is_back() {
         session.ok("tab.close", json!({ "tabs": [tab] }));
         drop(site);
     }
+}
+
+#[test]
+fn a_tab_whose_site_was_away_keeps_its_address_across_a_restart() {
+    let pages = Pages::start();
+    let mut session = Session::launch();
+    let away = std::net::TcpListener::bind("127.0.0.1:0").expect("a port").local_addr().expect("its address");
+    let (first, second) = (format!("http://{away}/first"), format!("http://{away}/second"));
+    session.fails("tab.open", json!({ "url": first, "background": false }));
+    let visited = session.open(&pages.url("/page/before"));
+    session.fails("navigate", json!({ "tab": visited, "url": second }));
+    let tab_at = |session: &Session, address: &str| {
+        let tabs = user_tabs(session);
+        let tab = tabs.iter().find(|tab| tab["url"] == address).unwrap_or_else(|| panic!("no tab at {address}: {tabs:?}"));
+        tab["tab"].as_str().expect("its id").to_owned()
+    };
+    for _ in 0..2 {
+        session.relaunch();
+        for address in [&first, &second] {
+            let tab = tab_at(&session, address);
+            session.ok("tab.show", json!({ "tab": tab }));
+            eventually("the tab to wake and fail", || {
+                let tabs = user_tabs(&session);
+                let shown = tabs.iter().find(|entry| entry["tab"] == tab.as_str()).expect("the tab stays");
+                assert_eq!(shown["url"], json!(address));
+                (shown["sleeping"] != true && shown["loading"] != true).then_some(())
+            });
+        }
+    }
+    let back = Router::new().get("/first", served).get("/second", served);
+    let _site = Server::bind(away.to_string(), ServerConfig::default(), back).expect("the site starts");
+    for address in [&first, &second] {
+        let tab = tab_at(&session, address);
+        session.ok("tab.show", json!({ "tab": tab }));
+        eventually("the site", || {
+            let _ = session.call("reload", json!({ "tab": tab }));
+            page_text(&session, &tab).contains("here again").then_some(())
+        });
+        assert_eq!(url_of(&session, &tab), **address);
+    }
+}
+
+fn served(_req: Request, ex: &mut Exchange<'_>) {
+    ex.close_after_response();
+    ex.respond(Response::new(200).header("Content-Type", "text/html").body(b"<title>back</title><p>here again</p>".to_vec()));
 }
 
 fn save_at_home(session: &Session) {
