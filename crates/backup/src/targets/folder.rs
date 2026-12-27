@@ -85,7 +85,7 @@ fn copy_atomically(from: &Path, to: &Path) -> Result<()> {
     let partial = to.with_file_name(format!(".{name}{PARTIAL}"));
     let copied = std::fs::copy(from, &partial)
         .and_then(|_| std::fs::OpenOptions::new().write(true).open(&partial)?.sync_all())
-        .and_then(|_| std::fs::rename(&partial, to));
+        .and_then(|_| orbweave_sys::fsx::replace(&partial, to));
     if let Err(e) = copied {
         let _ = std::fs::remove_file(&partial);
         return Err(e.into());

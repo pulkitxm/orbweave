@@ -2,6 +2,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use orbweave_sys::fsx::once_free;
+
 use super::preflight::Preflight;
 use super::{Ledger, apply_failed, exists, file_failed};
 use crate::disk;
@@ -9,34 +11,13 @@ use crate::manifest::Kind;
 use crate::state::{ErrorInfo, Store};
 
 pub const EXIT_WAIT: Duration = Duration::from_secs(120);
-const RETRIES: u32 = 20;
-const RETRY_DELAY: Duration = Duration::from_millis(100);
 
 pub fn failed_path(installed: &Path) -> PathBuf {
     installed.with_file_name("orbweave.failed.exe")
 }
 
-fn in_use(error: &io::Error) -> bool {
-    const SHARING_VIOLATION: i32 = 32;
-    const LOCK_VIOLATION: i32 = 33;
-    error.kind() == io::ErrorKind::PermissionDenied || matches!(error.raw_os_error(), Some(SHARING_VIOLATION | LOCK_VIOLATION))
-}
-
-fn retry<T>(mut step: impl FnMut() -> io::Result<T>) -> io::Result<T> {
-    let mut attempt = 0;
-    loop {
-        match step() {
-            Err(e) if in_use(&e) && attempt < RETRIES && cfg!(windows) => {
-                attempt += 1;
-                std::thread::sleep(RETRY_DELAY);
-            }
-            other => return other,
-        }
-    }
-}
-
 fn put_back(copy: &Path, installed: &Path) -> io::Result<()> {
-    retry(|| std::fs::rename(copy, installed)).or_else(|_| disk::copy(copy, installed))
+    once_free(|| std::fs::rename(copy, installed)).or_else(|_| disk::copy(copy, installed))
 }
 
 pub fn swap_exe(staging: &Path, installed: &Path, previous: &Path) -> Result<(), ErrorInfo> {
@@ -44,8 +25,8 @@ pub fn swap_exe(staging: &Path, installed: &Path, previous: &Path) -> Result<(),
     if !exists(staging) {
         return Err(apply_failed("could not move the new build into place", "the staged build is gone"));
     }
-    retry(|| std::fs::rename(installed, previous)).map_err(|e| file_failed("could not move the running build aside", &e))?;
-    if let Err(e) = retry(|| orbweave_sys::fsx::replace(staging, installed)) {
+    once_free(|| std::fs::rename(installed, previous)).map_err(|e| file_failed("could not move the running build aside", &e))?;
+    if let Err(e) = orbweave_sys::fsx::replace(staging, installed) {
         put_back(previous, installed).map_err(|e| file_failed("could not put the running build back", &e))?;
         return Err(file_failed("could not move the new build into place", &e));
     }
@@ -56,7 +37,7 @@ pub fn restore_exe(installed: &Path, previous: &Path) -> Result<(), ErrorInfo> {
     let failed = failed_path(installed);
     super::remove_path(&failed).map_err(|e| file_failed("could not clear the failed build slot", &e))?;
     if exists(installed) {
-        retry(|| std::fs::rename(installed, &failed)).map_err(|e| file_failed("could not move the failed build aside", &e))?;
+        once_free(|| std::fs::rename(installed, &failed)).map_err(|e| file_failed("could not move the failed build aside", &e))?;
     }
     if let Err(e) = put_back(previous, installed) {
         let _ = put_back(&failed, installed);

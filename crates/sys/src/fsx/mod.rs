@@ -117,6 +117,25 @@ pub fn replace(src: &Path, dst: &Path) -> io::Result<()> {
     std::fs::rename(src, dst)
 }
 
+pub fn once_free<T>(mut step: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    const SHARING_VIOLATION: i32 = 32;
+    const LOCK_VIOLATION: i32 = 33;
+    const RETRIES: u32 = 20;
+    let in_use = |error: &io::Error| {
+        error.kind() == io::ErrorKind::PermissionDenied || matches!(error.raw_os_error(), Some(SHARING_VIOLATION | LOCK_VIOLATION))
+    };
+    let mut attempt = 0;
+    loop {
+        match step() {
+            Err(error) if cfg!(windows) && in_use(&error) && attempt < RETRIES => {
+                attempt += 1;
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            done => return done,
+        }
+    }
+}
+
 #[cfg(windows)]
 pub fn replace(src: &Path, dst: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
@@ -128,10 +147,12 @@ pub fn replace(src: &Path, dst: &Path) -> io::Result<()> {
     const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
     let wide = |p: &Path| p.as_os_str().encode_wide().chain(std::iter::once(0)).collect::<Vec<u16>>();
     let (src, dst) = (wide(src), wide(dst));
-    if unsafe { MoveFileExW(src.as_ptr(), dst.as_ptr(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) } == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
+    once_free(|| {
+        if unsafe { MoveFileExW(src.as_ptr(), dst.as_ptr(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    })
 }
 
 #[cfg(target_vendor = "apple")]

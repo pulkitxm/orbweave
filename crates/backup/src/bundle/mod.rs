@@ -216,7 +216,7 @@ pub fn write_bundle(path: &Path, entries: &[PlannedEntry], options: &WriteOption
     }
     let partial = partial_path(path);
     let result = write_to(&partial, &manifest, entries, options);
-    match result.and_then(|()| Ok(std::fs::rename(&partial, path)?)) {
+    match result.and_then(|()| Ok(orbweave_sys::fsx::replace(&partial, path)?)) {
         Ok(()) => Ok(manifest),
         Err(e) => {
             let _ = std::fs::remove_file(&partial);
