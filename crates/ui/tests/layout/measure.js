@@ -17,8 +17,8 @@
 
   function styleOf(node) {
     return kept(styles, node, () => {
-      const { position, overflowX, overflowY, textOverflow } = getComputedStyle(node);
-      return { position, overflowX, overflowY, textOverflow };
+      const { display, position, overflowX, overflowY, textOverflow } = getComputedStyle(node);
+      return { display, position, overflowX, overflowY, textOverflow };
     });
   }
 

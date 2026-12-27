@@ -159,6 +159,8 @@ fn a_page_that_cannot_open_is_a_failed_load_and_says_why() {
     assert!(url_of(&session, &tab).ends_with("/page/after"));
 }
 
+const SPARE_CONNECTIONS_CLOSED: std::time::Duration = std::time::Duration::from_secs(2);
+
 #[test]
 fn trying_again_on_a_failure_page_opens_the_site_once_it_is_back() {
     let session = Session::launch();
@@ -182,6 +184,7 @@ fn trying_again_on_a_failure_page_opens_the_site_once_it_is_back() {
         assert_eq!(url_of(&session, &tab), address);
         session.ok("tab.close", json!({ "tabs": [tab] }));
         drop(site);
+        std::thread::sleep(SPARE_CONNECTIONS_CLOSED);
     }
 }
 

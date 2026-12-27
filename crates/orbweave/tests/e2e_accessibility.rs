@@ -3,6 +3,8 @@
 mod screen;
 mod support;
 
+use std::time::{Duration, Instant};
+
 use screen::bus::{Item, read};
 use screen::{ALT, CONTROL, EXPANDED, FOCUSABLE, Node, SHIFT, SHOWING, Screen, focus_in, on_page, role};
 use serde_json::json;
@@ -124,6 +126,11 @@ fn walk(places: &[(&str, serde_json::Value, usize)]) {
         let page = screen.wait("the page", || {
             screen.tree().into_iter().find(|node| node.role == "document web" && node.is(SHOWING) && node.bus != interface)
         });
+        let shown = Instant::now();
+        let controls = || screen.tree().iter().filter(|node| node.bus == page.bus && CONTROLS.contains(&node.role.as_str())).count();
+        while controls() < *least && shown.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
         let mut reader = screen.reader([&page.bus, &interface]);
         let mut stops: Vec<Node> = Vec::new();
         loop {
