@@ -1,11 +1,7 @@
-(function (send) {
+(function (send, clean) {
   "use strict";
   const ROLES = { a: "link", button: "button", select: "combobox", textarea: "textbox", h1: "heading", h2: "heading", h3: "heading", img: "img", summary: "button" };
   const INPUT_ROLES = { button: "button", submit: "button", reset: "button", checkbox: "checkbox", radio: "radio", range: "slider", search: "searchbox" };
-
-  function clean(text, max) {
-    return String(text || "").replace(/\s+/g, " ").trim().slice(0, max || 80);
-  }
 
   function roleOf(el) {
     const explicit = el.getAttribute("role");

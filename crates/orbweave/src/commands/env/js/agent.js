@@ -22,7 +22,7 @@
         attach();
         return;
       }
-      if (next.capture) capture = capture || next.capture(native);
+      if (next.capture) capture = capture || next.capture(native, clean);
       flags.inputs = !!next.inputs;
       flags.menu = !!next.menu;
       if (next.settings) control({ type: "configure", config: next.settings });
