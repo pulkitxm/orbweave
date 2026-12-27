@@ -118,16 +118,28 @@
     });
   });
 
-  test('deleting all history asks twice and forgets the first press when focus leaves', () => {
+  test('clearing browsing data opens the one dialog and clears nothing by itself', () => {
     open(null, (page) => {
-      const button = page.doc.body.all((n) => n.tagName === 'button' && n.textContent === 'Delete all history')[0];
-      button.fire('click');
-      eq([button.textContent, root.OrbSettingsPage.view.said.textContent], ['Delete all history now', 'Press again to delete all history']);
-      button.fire('blur');
-      eq([button.textContent, page.sent('history.clear').length], ['Delete all history', 0]);
-      button.fire('click');
-      button.fire('click');
-      eq(page.sent('history.clear').length, 1);
+      page.press('Clear browsing data\u2026');
+      eq([page.sent('data.clear.show').length, page.sent('data.clear').length, page.sent('history.clear').length], [1, 0, 0]);
+    });
+  });
+
+  test('kept permission answers are listed by site and Space, changed and reset', () => {
+    open(null, (page) => {
+      const spaces = (answers) => [{ id: 's1', name: 'Home', site_permissions: answers }, { id: 's2', name: 'Work', site_permissions: {} }];
+      const site = 'https://meet.test';
+      const label = 'Camera for ' + site + ' in Home';
+      page.state({ settings: defaults(), platform: 'linux', spaces: spaces({ [site]: { camera: true, microphone: false } }) });
+      const select = page.find(label);
+      eq([select.value, page.find('Microphone for ' + site + ' in Home').value], ['allow', 'block']);
+      select.value = 'block';
+      select.fire('change');
+      eq(page.sent('site.permissions.set'), [{ answer: 'block', site, permission: 'camera', space: 's1' }]);
+      page.click('Reset ' + label);
+      eq(page.sent('site.permissions.reset'), [{ site, permission: 'camera', space: 's1' }]);
+      page.state({ settings: defaults(), platform: 'linux', spaces: spaces({}) });
+      eq([page.find(label), page.doc.activeElement.getAttribute('aria-label')], [undefined, 'Site permissions']);
     });
   });
 

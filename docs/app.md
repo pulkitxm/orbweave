@@ -261,11 +261,11 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | Slice | Commands |
 |---|---|
 | browse | 92 |
-| data | 49 |
+| data | 52 |
 | surfaces | 30 |
 | page | 85 |
 | env | 45 |
-| total | 301 |
+| total | 304 |
 
 ### browse (92 commands)
 
@@ -364,7 +364,7 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `zoom.out` | Manage | `orbweave zoom out` | `zoom_out` | full | shortcuts |
 | `zoom.reset` | Manage | `orbweave zoom reset` | `zoom_reset` | full | shortcuts |
 
-### data (49 commands)
+### data (52 commands)
 
 | Registry id | Permission | CLI | MCP tool | Profile | Source |
 |---|---|---|---|---|---|
@@ -383,6 +383,7 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `backup.targets` | Read | `orbweave backup targets` | `backup_targets` | full | backups |
 | `backup.verify` | Read | `orbweave backup verify` | `backup_verify` | full | backups |
 | `data.clear` | Sensitive | `orbweave data clear` | `data_clear` | full | downloads-history |
+| `data.clear.show` | Manage | `orbweave data clear show` | `data_clear_show` | full | downloads-history |
 | `default.browser.remove` | Admin | `orbweave default browser remove` | `default_browser_remove` | full | install |
 | `default.browser.set` | Admin | `orbweave default browser set` | `default_browser_set` | full | install |
 | `default.browser.status` | Read | `orbweave default browser status` | `default_browser_status` | full | install |
@@ -400,7 +401,9 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `settings.set` | Sensitive | `orbweave settings set` | `settings_set` | full | tab-lifecycle |
 | `site.data.clear` | Sensitive | `orbweave site data clear` | `site_data_clear` | storage | tools L P2 |
 | `site.permissions` | Read | `orbweave site permissions` | `site_permissions` | full | privacy |
-| `site.permissions.reset` | Admin | `orbweave site permissions reset` | `site_permissions_reset` | full | privacy |
+| `site.permissions.list` | Read | `orbweave site permissions list` | `site_permissions_list` | full | privacy |
+| `site.permissions.reset` | Sensitive | `orbweave site permissions reset` | `site_permissions_reset` | full | privacy |
+| `site.permissions.set` | Sensitive | `orbweave site permissions set` | `site_permissions_set` | full | privacy |
 | `space.access` | Admin | `orbweave space access` | `space_access` | full | spaces |
 | `space.create` | Manage | `orbweave space create` | `space_create` | full | tools B P1 |
 | `space.delete` | Manage | `orbweave space delete` | `space_delete` | full | tools B P2 |

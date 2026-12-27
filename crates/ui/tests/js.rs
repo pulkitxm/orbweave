@@ -7,7 +7,7 @@ const JSC_CANDIDATES: [&str; 3] = [
     "/usr/bin/jsc",
 ];
 
-const LOGIC_MODULES: [&str; 15] = [
+const LOGIC_MODULES: [&str; 16] = [
     "bridge.js",
     "format.js",
     "theme.js",
@@ -17,6 +17,7 @@ const LOGIC_MODULES: [&str; 15] = [
     "palette.js",
     "gesture.js",
     "agents.js",
+    "privacy.js",
     "settings-fields.js",
     "settings-model.js",
     "start.js",

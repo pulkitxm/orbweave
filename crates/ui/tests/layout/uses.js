@@ -15,6 +15,7 @@
   const OPENERS = {
     'a menu': ['.menu', (ui) => pointer(ui, ui.find('.row-tab'), 'contextmenu')],
     'the command bar': ['.palette', (ui) => ui.core.deliver({ type: 'palette', mode: 'new_tab' })],
+    'the clear dialog': ['.dialog', (ui) => ui.core.deliver({ type: 'clear', whole: ['cookies', 'permissions'] })],
     'the find bar': ['.find-bar', (ui) => ui.core.deliver({ type: 'find', tab: ui.core.state.window.active_tab })],
     'downloads': ['.downloads', (ui) => ui.core.deliver({ type: 'downloads' })],
     'the sidebar': ['.sidebar', (ui) => ui.core.deliver({ type: 'focus', target: 'sidebar' })],
@@ -36,8 +37,8 @@
 
   const USES = {
     'one surface opens over another': async (problems) => {
-      for (const under of ['a menu', 'the command bar', 'a peek']) {
-        for (const over of ['the command bar', 'the find bar', 'downloads', 'the sidebar']) {
+      for (const under of ['a menu', 'the command bar', 'the clear dialog', 'a peek']) {
+        for (const over of ['the command bar', 'the clear dialog', 'the find bar', 'downloads', 'the sidebar']) {
           if (under === over) continue;
           const ui = await open('agents=1', 1000, 700);
           OPENERS[under][1](ui);
@@ -52,6 +53,72 @@
           ui.close();
         }
       }
+    },
+    'the clear dialog is used with the keyboard and tells the truth': async (problems) => {
+      const ui = await open('single', 1000, 700);
+      const opened = () => shown(ui.find('.dialog'));
+      const text = (selector) => ui.find(selector).textContent;
+      const show = async () => {
+        OPENERS['the clear dialog'][1](ui);
+        await ui.advance();
+      };
+      await show();
+      const stops = [];
+      for (let at = 0; at < 9; at += 1) {
+        stops.push(ui.view.document.activeElement);
+        key(ui, 'Tab');
+      }
+      same(problems, 'Tab stays in the dialog', stops.every((stop) => stop.closest('.dialog')), true);
+      same(problems, 'and comes back to the first control', stops[8] === stops[0], true);
+      key(ui, 'Escape');
+      await ui.advance();
+      same(problems, 'Escape closes it', opened(), false);
+      same(problems, 'and clears nothing', sent(ui, 'data.clear').length, 0);
+      await show();
+      same(problems, 'only history is chosen', ui.all('.check input:checked').length, 1);
+      same(problems, 'there is no warning for history', text('.dialog-note'), '');
+      ui.all('.check input')[1].click();
+      same(problems, 'cookies are said to go further back', text('.dialog-note').startsWith('Cookies cannot be limited in time'), true);
+      press(ui, ui.find('.dialog .danger'));
+      await ui.advance();
+      same(problems, 'the dialog closes when it is done', opened(), false);
+      const args = sent(ui, 'data.clear').map((entry) => JSON.stringify(entry.args));
+      same(problems, 'one request', args, '{"types":["history","cookies","storage"],"since":"1h","evenOlder":true,"space":"s_personal"}');
+      same(problems, 'the answer', text('.toast'), 'Cleared history and site data from the last hour, and all cookies in Personal');
+      ui.close();
+      const failing = await open('single&failing', 1000, 700);
+      OPENERS['the clear dialog'][1](failing);
+      await failing.advance();
+      press(failing, failing.find('.dialog .danger'));
+      await failing.advance();
+      same(problems, 'a failure keeps the dialog', shown(failing.find('.dialog')), true);
+      same(problems, 'and says what is left', failing.find('.dialog-error').textContent.includes('not cookies in Personal'), true);
+      failing.close();
+    },
+    'the site panel changes and resets one permission': async (problems) => {
+      const ui = await open('single', 1000, 700);
+      const item = (label) => ui.all('.menu-item').find((node) => node.querySelector('.menu-label').textContent.startsWith(label));
+      const pick = async (label) => {
+        press(ui, item(label));
+        await ui.advance();
+      };
+      press(ui, ui.find('.url-shields'));
+      same(problems, 'the camera asks', item('Camera').textContent, 'Camera: ask each time');
+      same(problems, 'there is nothing to reset', !!item('Reset permissions'), false);
+      await pick('Camera');
+      await pick('Allow every time');
+      const site = 'https://docs.example.com';
+      same(problems, 'the answer is sent', JSON.stringify(sent(ui, 'site.permissions.set').map((entry) => entry.args)), JSON.stringify([{ site, permission: 'camera', answer: 'allow', space: 's_personal' }]));
+      press(ui, ui.find('.url-shields'));
+      same(problems, 'the answer is shown', item('Camera').textContent, 'Camera: allow every time');
+      await pick('Reset permissions');
+      same(problems, 'the reset is sent', sent(ui, 'site.permissions.reset').length, 1);
+      press(ui, ui.find('.url-shields'));
+      await pick('Clear cookies');
+      same(problems, 'cookies wait for a second press', sent(ui, 'site.data.clear').length, 0);
+      await pick('Clear and sign out');
+      same(problems, 'and then go', JSON.stringify(sent(ui, 'site.data.clear')[0].args), JSON.stringify({ origin: 'docs.example.com', space: 's_personal', types: ['cookies', 'storage'] }));
+      ui.close();
     },
     'downloads open while the sidebar is hidden': async (problems) => {
       const ui = await open('hidden', 1000, 700);

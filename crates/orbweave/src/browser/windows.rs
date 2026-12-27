@@ -670,6 +670,7 @@ pub fn state_json(browser: &Browser) -> Value {
             let mut space = space.clone();
             space.pinned = visible_nodes(&space.pinned);
             space.today = visible_nodes(&space.today);
+            space.site_permissions = space.kept_answers();
             serde_json::to_value(space).unwrap_or(Value::Null)
         })
         .collect();

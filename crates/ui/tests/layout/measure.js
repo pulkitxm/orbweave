@@ -2,8 +2,8 @@
   'use strict';
 
   const CONTROLS = 'button, input, select, textarea, a, summary, [role="treeitem"], [role="option"]';
-  const OVERLAYS = '.menu, .palette, .peek-card, .downloads, .prompts.floating, .toast';
-  const LAYERS = '.menu, .palette, .peek-card, .downloads, .prompts.floating, .sidebar, .lane, .toasts, .quick-bar, .skip';
+  const OVERLAYS = '.menu, .palette, .dialog, .peek-card, .downloads, .prompts.floating, .toast';
+  const LAYERS = '.menu, .palette, .dialog, .peek-card, .downloads, .prompts.floating, .sidebar, .lane, .toasts, .quick-bar, .skip';
   const LEAST = { mouse: 24, touch: 44 };
   const SLACK = 1;
 

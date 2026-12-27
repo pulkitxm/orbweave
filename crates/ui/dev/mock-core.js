@@ -30,6 +30,7 @@
     { id: 'tab.copy.url', title: 'Copy link', summary: 'Copy the address of the current tab', shortcut: 'Cmd+Shift+C' },
     { id: 'settings.show', title: 'Settings', summary: 'Show the settings page', shortcut: 'Cmd+,' },
     { id: 'library.show', title: 'Show library', summary: 'History, downloads and archived tabs', shortcut: 'Cmd+Y' },
+    { id: 'data.clear.show', title: 'Clear browsing data', summary: 'Choose what to clear, how far back and in which Space', shortcut: 'Cmd+Shift+Backspace' },
     { id: 'find.in.page', title: 'Find in page', summary: 'Search the text of this page', shortcut: 'Cmd+F' },
     { id: 'tabs.sleep.others', title: 'Sleep other tabs', summary: 'Free memory from tabs you are not using' },
   ];
@@ -365,6 +366,27 @@
         state.prompts = state.prompts.filter((p) => p.id !== args.prompt);
         toast(args.allow ? 'Allowed' : 'Blocked');
         return {};
+      case 'data.clear.show':
+        setTimeout(() => deliver({ type: 'clear', whole: ['cookies', 'permissions'] }), 0);
+        return {};
+      case 'data.clear': {
+        if (params.has('failing')) throw new Error('everything else was cleared, but not cookies in Personal');
+        return { spaces: [args.space || s.id], types: args.types, older: args.evenOlder ? args.types.filter((type) => ['cookies', 'permissions'].includes(type)) : [], sites: [], visits: 12, permissions: 0 };
+      }
+      case 'site.permissions.set': {
+        const at = state.spaces.find((space) => space.id === args.space);
+        const kept = (at.site_permissions = at.site_permissions || {});
+        const answers = Object.assign({}, kept[args.site], { [args.permission]: args.answer === 'allow' });
+        if (args.answer === 'ask') delete answers[args.permission];
+        kept[args.site] = answers;
+        return {};
+      }
+      case 'site.permissions.reset': {
+        const kept = state.spaces.find((space) => space.id === args.space).site_permissions || {};
+        if (args.permission) delete (kept[args.site] || {})[args.permission];
+        else delete kept[args.site];
+        return {};
+      }
       case 'downloads.clear':
         state.downloads = state.downloads.filter((d) => d.state === 'in_progress');
         return {};

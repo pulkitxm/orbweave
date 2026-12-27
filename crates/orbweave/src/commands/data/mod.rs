@@ -1,5 +1,6 @@
 pub mod backup;
 pub mod choose;
+pub mod clear;
 pub mod default_browser;
 pub mod import;
 pub mod import_page;
@@ -71,7 +72,7 @@ pub fn groups() -> Vec<Group> {
         Group { name: "spaces", title: "Space lists", summary: "List the Spaces and their agent access" },
         Group { name: "settings", title: "Settings", summary: "Read, change and reset browser settings" },
         Group { name: "site", title: "Site data", summary: "Per-site permissions and website data in a Space" },
-        Group { name: "data", title: "Browsing data", summary: "Clear cookies, storage and cache of a Space" },
+        Group { name: "data", title: "Browsing data", summary: "Clear history, cookies, storage and cache of a Space" },
         Group { name: "import", title: "Import", summary: "Bring bookmarks and Spaces from other browsers" },
         Group { name: "backup", title: "Backups", summary: "Encrypted backups to folders, cloud drives and GitHub" },
         Group { name: "default", title: "Default browser", summary: "Open links and files from other apps in orbweave" },
@@ -85,6 +86,7 @@ pub fn commands() -> Vec<Command> {
     all.extend(settings::commands());
     all.extend(choose::commands());
     all.extend(site::commands());
+    all.extend(clear::commands());
     all.extend(import::commands());
     all.extend(import_page::commands());
     all.extend(backup::commands());

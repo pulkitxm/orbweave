@@ -243,11 +243,12 @@ fn a_remembered_answer_is_listed_and_can_be_taken_back() {
     let tab = session.open(&pages.url("/page/map"));
     let ask = || session.ok("evaluate", json!({ "tab": tab, "js": "navigator.geolocation.getCurrentPosition(() => {}, () => {}); 1" }));
     let answer = |remember: bool| session.call("permission.respond", json!({ "allow": false, "remember": remember })).ok();
-    let decision = || session.ok("site.permissions", json!({ "site": "127.0.0.1" }))["permissions"]["geolocation"].clone();
+    let site = pages.url("/page/map");
+    let decision = || session.ok("site.permissions", json!({ "site": site }))["permissions"]["geolocation"].clone();
     ask();
     eventually("the location prompt", || answer(true));
     assert_eq!(decision(), json!("block"));
-    assert_eq!(session.ok("site.permissions.reset", json!({ "site": "127.0.0.1" }))["removed"], json!(1));
+    assert_eq!(session.ok("site.permissions.reset", json!({ "site": site }))["removed"], json!(1));
     assert_eq!(decision(), json!("ask"));
     session.ok("navigate", json!({ "tab": tab, "url": pages.url("/page/map2"), "snapshot": false }));
     ask();

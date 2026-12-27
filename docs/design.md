@@ -374,7 +374,7 @@ Every clickable control has a hover fill, a stronger pressed fill and a focus ri
 - A setting that depends on another is inert until that one is on. A form to add an entry stays closed until asked for.
 - Library uses the same layout.
 - Changes apply immediately. No Save button. A change that cannot apply shows an inline error under its row.
-- Destructive actions sit at the end of their section in the Danger role and confirm with a specific verb (`Delete all history`). Every setting is also a registry command, so it is reachable from the command bar and agents.
+- Destructive actions sit at the end of their section in the Danger role and confirm with a specific verb (`Clear data`). The clear browsing data dialog says in one sentence what goes and what stays, and what cannot be limited in time, before the button is pressed. Every setting is also a registry command, so it is reachable from the command bar and agents.
 
 ### Site header, docs layout and home page
 

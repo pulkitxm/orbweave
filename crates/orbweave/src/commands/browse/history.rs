@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::thread::JoinHandle;
 
 use orbweave_core::history::{History, Hit, Query};
+use orbweave_platform::App;
 use orbweave_registry::{Field, Permission, Shape};
 use serde_json::{Value, json};
 
@@ -249,24 +250,33 @@ fn run_clear(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     };
     let urls = strings(&args, "url");
     let spaces = (!spaces.is_empty()).then_some(spaces);
-    crate::commands::env::bounce::before_history_clears(ctx.browser, spaces.as_deref());
-    let history = ctx.browser.browse.history.get_mut();
+    match forget_visits(ctx.browser, ctx.app, spaces, since, &urls) {
+        Ok(removed) => responder.ok(json!({ "removed": removed })),
+        Err(error) => responder.fail(error),
+    }
+}
+
+pub fn forget_visits(
+    browser: &mut Browser,
+    app: &mut App,
+    spaces: Option<Vec<String>>,
+    since: Option<i64>,
+    urls: &[String],
+) -> Result<usize, CommandError> {
+    crate::commands::env::bounce::before_history_clears(browser, spaces.as_deref());
+    let history = browser.browse.history.get_mut();
     let result = if urls.is_empty() {
         history.clear(spaces.as_deref(), since, None)
     } else {
         urls.iter().try_fold(0, |total, url| history.clear(spaces.as_deref(), since, Some(url)).map(|removed| total + removed))
     };
-    crate::commands::env::bounce::settle(ctx.browser, ctx.app);
-    match result {
-        Ok(removed) => {
-            for space in spaces.unwrap_or_else(|| ctx.browser.state.spaces.iter().map(|space| space.id.clone()).collect()) {
-                super::translate::clear(ctx.browser, &space);
-            }
-            ctx.browser.windows.mark_dirty();
-            responder.ok(json!({ "removed": removed }));
-        }
-        Err(error) => responder.fail(CommandError::new(ErrorCode::NotActionable, format!("cannot rewrite history: {error}"))),
+    crate::commands::env::bounce::settle(browser, app);
+    let removed = result.map_err(|error| CommandError::new(ErrorCode::NotActionable, format!("cannot rewrite history: {error}")))?;
+    for space in spaces.unwrap_or_else(|| browser.state.spaces.iter().map(|space| space.id.clone()).collect()) {
+        super::translate::clear(browser, &space);
     }
+    browser.windows.mark_dirty();
+    Ok(removed)
 }
 
 #[cfg(test)]

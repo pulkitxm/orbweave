@@ -1297,6 +1297,146 @@ button.download-text:hover .title {
   }
 }
 
+.dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: min(27rem, 100vw - 32px);
+  height: fit-content;
+  max-height: calc(100vh - 32px);
+  margin: auto;
+  padding: var(--space-5);
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-lg);
+  transition: opacity var(--dur-modal) var(--ease-out), transform var(--dur-modal) var(--ease-out);
+}
+
+@starting-style {
+  .dialog {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+.dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
+  margin: calc(-1 * var(--space-1));
+  padding: var(--space-1);
+  overflow-y: auto;
+}
+
+.dialog-body > * {
+  flex: none;
+  margin: 0;
+}
+
+.dialog h2 {
+  font-size: var(--type-lg);
+  line-height: var(--type-lg-lh);
+  font-weight: 600;
+}
+
+.dialog-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 3fr);
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.dialog-field select {
+  width: 100%;
+}
+
+.checks {
+  display: grid;
+}
+
+.check {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--line-h);
+  border-radius: var(--radius-sm);
+}
+
+.check input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+}
+
+.check-box {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--icon);
+  height: var(--icon);
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-control);
+  color: transparent;
+}
+
+.check-box .icon {
+  width: 100%;
+  height: 100%;
+  stroke-width: 2.5;
+}
+
+.check input:checked + .check-box {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.check input:focus-visible + .check-box {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.check-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dialog-text,
+.dialog-note,
+.dialog-error {
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.dialog-note {
+  color: var(--warn-text);
+}
+
+.dialog-error {
+  color: var(--danger-text);
+}
+
+.dialog-note:empty,
+.dialog-error:empty {
+  display: none;
+}
+
+.dialog-actions {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
 .palette-head {
   display: flex;
   align-items: center;
@@ -1415,7 +1555,7 @@ button.download-text:hover .title {
   position: fixed;
   z-index: 40;
   min-width: 180px;
-  max-width: 300px;
+  max-width: min(max(300px, 18.75rem), 100vw - 8px);
   max-height: calc(100vh - 8px);
   overflow-y: auto;
   padding: var(--space-1);
@@ -1557,6 +1697,7 @@ button.download-text:hover .title {
 [data-motion="reduce"] .downloads,
 [data-motion="reduce"] .menu,
 [data-motion="reduce"] .peek-card,
+[data-motion="reduce"] .dialog,
 [data-motion="reduce"] .toast {
   transition: opacity var(--dur-fade) ease;
 }
@@ -1566,6 +1707,7 @@ button.download-text:hover .title {
   [data-motion="reduce"] .downloads,
   [data-motion="reduce"] .menu,
   [data-motion="reduce"] .peek-card,
+  [data-motion="reduce"] .dialog,
   [data-motion="reduce"] .toast {
     transform: none;
   }
@@ -1640,5 +1782,9 @@ button.download-text:hover .title {
   }
   .swatch {
     forced-color-adjust: none;
+  }
+  .check input:checked + .check-box {
+    background: Highlight;
+    color: HighlightText;
   }
 }

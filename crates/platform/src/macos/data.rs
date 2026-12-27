@@ -4,7 +4,7 @@ use std::time::Duration;
 use block2::RcBlock;
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
-use objc2_foundation::{NSArray, NSSet, NSString};
+use objc2_foundation::{NSArray, NSDate, NSSet, NSString};
 use objc2_web_kit::{
     WKWebsiteDataRecord, WKWebsiteDataStore, WKWebsiteDataTypeCookies, WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeFetchCache,
     WKWebsiteDataTypeFileSystem, WKWebsiteDataTypeIndexedDBDatabases, WKWebsiteDataTypeLocalStorage, WKWebsiteDataTypeMemoryCache,
@@ -104,5 +104,18 @@ impl super::App {
             let block = RcBlock::new(move || pending.settle(Ok(names.clone())));
             unsafe { remover.removeDataOfTypes_forDataRecords_completionHandler(&types, &array, &block) };
         });
+    }
+
+    pub fn clear_recent_site_data(&mut self, store: Store, kinds: Vec<SiteData>, since_ms: i64, reply: Reply<()>) {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return fail_later(reply, "site data is cleared on the main thread");
+        };
+        if kinds.is_empty() {
+            return fail_later(reply, "no kinds of site data were chosen");
+        }
+        let pending = Pending::new(mtm, reply, DATA_TIMEOUT);
+        let since = NSDate::dateWithTimeIntervalSince1970(since_ms as f64 / 1000.0);
+        let block = RcBlock::new(move || pending.settle(Ok(())));
+        unsafe { self.data_store(store).removeDataOfTypes_modifiedSince_completionHandler(&type_set(&kinds), &since, &block) };
     }
 }

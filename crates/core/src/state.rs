@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 
 use crate::ids::{new_id, now_ms};
-use crate::space_policy::site_key;
 use serde::{Deserialize, Serialize};
 
 fn is_false(value: &bool) -> bool {
@@ -227,37 +226,10 @@ impl Space {
         }
     }
 
-    pub fn site_permission(&self, origin: &str, kind: &str) -> Option<bool> {
-        self.site_permissions.get(origin).and_then(|kinds| kinds.get(kind)).copied()
-    }
-
-    pub fn remember_permission(&mut self, origin: &str, kind: &str, allow: bool) {
-        self.site_permissions.entry(origin.to_owned()).or_default().insert(kind.to_owned(), allow);
-    }
-
     fn tab_after(&self, tab_id: &str) -> Option<String> {
         let ordered: Vec<&str> = self.tabs().iter().filter(|t| t.is_user_tab()).map(|t| t.id.as_str()).collect();
         let position = ordered.iter().position(|id| *id == tab_id).unwrap_or(0);
         ordered.iter().skip(position + 1).chain(ordered.iter().take(position).rev()).find(|id| **id != tab_id).map(|id| (*id).to_owned())
-    }
-
-    pub fn permissions_of(&self, site: &str) -> BTreeMap<String, bool> {
-        let mut found = BTreeMap::new();
-        for (origin, kinds) in &self.site_permissions {
-            if site_key(origin) == site_key(site) {
-                for (kind, allow) in kinds {
-                    found.entry(kind.clone()).and_modify(|all: &mut bool| *all &= allow).or_insert(*allow);
-                }
-            }
-        }
-        found
-    }
-
-    pub fn forget_permissions(&mut self, site: Option<&str>) -> usize {
-        let count = |kinds: &BTreeMap<String, BTreeMap<String, bool>>| kinds.values().map(BTreeMap::len).sum::<usize>();
-        let before = count(&self.site_permissions);
-        self.site_permissions.retain(|origin, _| site.is_some_and(|site| site_key(origin) != site_key(site)));
-        before - count(&self.site_permissions)
     }
 
     pub fn split_of(&self, tab: &str) -> Option<&Split> {
@@ -1201,22 +1173,6 @@ mod tests {
         assert_eq!(restored.site_permission("https://meet.test", "camera"), Some(true));
         assert_eq!(restored.site_permission("https://meet.test", "microphone"), Some(false));
         assert_eq!(restored.site_permission("https://other.test", "camera"), None);
-    }
-
-    #[test]
-    fn site_permissions_are_listed_and_forgotten_by_host() {
-        let mut s = State::default();
-        let id = s.spaces[0].id.clone();
-        let space = s.space_mut(&id).unwrap();
-        space.remember_permission("https://meet.test", "camera", true);
-        space.remember_permission("http://meet.test:8080", "camera", false);
-        space.remember_permission("https://meet.test", "geolocation", true);
-        space.remember_permission("https://other.test", "camera", true);
-        assert_eq!(space.permissions_of("Meet.test"), BTreeMap::from([("camera".into(), false), ("geolocation".into(), true)]));
-        assert_eq!(space.forget_permissions(Some("https://meet.test/room")), 3);
-        assert!(space.permissions_of("meet.test").is_empty());
-        assert_eq!(space.forget_permissions(None), 1);
-        assert_eq!(space.site_permission("https://other.test", "camera"), None);
     }
 
     #[test]

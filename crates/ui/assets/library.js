@@ -17,7 +17,7 @@
     reading: { command: 'reading.list', search: 'Search reading list', title: 'Nothing saved yet', text: 'Pages you add to the reading list show up here.', key: (entry) => entry.item, row: readingRow },
     archive: { command: 'archive.search', search: 'Search archived tabs', title: 'No archived tabs', text: 'Tabs you close from Today, and idle ones, are kept here.', key: (entry) => entry.entry, row: archiveRow },
   };
-  const CLEAR = { history: 'Delete all history', downloads: 'Clear list' };
+  const CLEAR = { history: 'Clear browsing data\u2026', downloads: 'Clear list' };
   const DEBOUNCE = 120;
   const PAGE = 500;
   const BLOCK = 25;
@@ -178,7 +178,6 @@
       schedule();
     });
     view.clear = h('button', { class: 'btn danger', type: 'button', onclick: clearAll });
-    view.clear.addEventListener('blur', disarm);
     view.list = h('div', { role: 'region', 'aria-labelledby': 'title' });
     view.status = h('div', { class: 'status', role: 'status', 'aria-live': 'polite' });
     view.said = h('div', { class: 'visually-hidden', role: 'status', 'aria-live': 'polite' });
@@ -220,14 +219,9 @@
     }
     view.clear.hidden = !CLEAR[id];
     view.clear.classList.toggle('danger', id === 'history');
-    disarm();
+    view.clear.textContent = CLEAR[id] || '';
     setStatus('');
     load();
-  }
-
-  function disarm() {
-    view.clear.dataset.confirm = 'false';
-    view.clear.textContent = CLEAR[view.pane] || '';
   }
 
   function schedule() {
@@ -546,16 +540,8 @@
       run('downloads.clear', {}).then(() => setStatus('Download list cleared')).catch(() => {});
       return;
     }
-    if (view.clear.dataset.confirm !== 'true') {
-      view.clear.dataset.confirm = 'true';
-      view.clear.textContent = 'Delete all history now';
-      say('Press again to delete all history');
-      return;
-    }
-    disarm();
-    run('history.clear', {})
-      .then((value) => setStatus('History deleted: ' + ((value && value.removed) || 0) + ' visits'))
-      .then(load)
+    run('data.clear.show', {})
+      .then(() => root.addEventListener('focus', load, { once: true }))
       .catch(() => {});
   }
 

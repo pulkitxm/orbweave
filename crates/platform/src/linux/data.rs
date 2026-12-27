@@ -175,11 +175,37 @@ impl super::App {
             }
         });
     }
+
+    pub fn clear_recent_site_data(&mut self, store: Store, kinds: Vec<SiteData>, since_ms: i64, reply: Reply<()>) {
+        if kinds.is_empty() || !kinds.iter().all(|kind| kind.limited_in_time()) {
+            return fail_later(reply, "WebKitGTK cannot limit this data to a span of time");
+        }
+        let pending =
+            Pending::new(Box::new(move |app, cleared: Result<Vec<String>, String>| reply(app, cleared.map(|_| ()))), DATA_TIMEOUT);
+        clear_span(self.website_data(store), type_mask(&kinds), span_until(since_ms, orbweave_sys::now_ms()), pending);
+    }
+}
+
+fn span_until(since_ms: i64, now_ms: i64) -> i64 {
+    now_ms.saturating_sub(since_ms).max(1).saturating_mul(1000)
+}
+
+fn clear_span(manager: Ptr, types: c_uint, span: i64, pending: Pending<Vec<String>>) {
+    let data = Box::into_raw(Box::new(Removal { pending, names: Vec::new() })).cast();
+    unsafe { webkit_website_data_manager_clear(manager, types, span, std::ptr::null_mut(), Some(on_cleared), data) };
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_span_is_in_microseconds_and_never_the_zero_that_means_everything() {
+        assert_eq!(span_until(1_000, 4_000), 3_000_000);
+        assert_eq!(span_until(4_000, 4_000), 1_000);
+        assert_eq!(span_until(5_000, 4_000), 1_000);
+        assert!(span_until(i64::MIN, i64::MAX) > 0);
+    }
 
     #[test]
     fn kinds_cover_separate_engine_data_types() {

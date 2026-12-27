@@ -348,6 +348,29 @@ fn site_permissions_and_site_data_are_cleared_per_space() {
 }
 
 #[test]
+fn an_agent_reads_kept_answers_and_asks_before_it_changes_one() {
+    let app = App::launch();
+    let site = "https://meet.example.com";
+    let args = |answer| ["site", "permissions", "set", site, "--permission", "camera", "--answer", answer];
+    let set = app.human_json(&args("allow"));
+    assert_eq!((&set["site"], &set["answer"]), (&json!(site), &json!("allow")), "{set}");
+
+    let listed = app.agent_json(&["site", "permissions", "list"]);
+    assert_eq!(listed["answers"][0]["permission"], json!("camera"), "{listed}");
+    let elsewhere = app.agent_json(&["site", "permissions", "https://meet.example.com:8443"]);
+    assert_eq!(elsewhere["permissions"]["camera"], json!("ask"), "{elsewhere}");
+
+    for refused in [app.agent(&args("block")), app.agent(&["site", "permissions", "reset", site])] {
+        assert!(refused.stderr.starts_with("approval_required"), "{}", refused.stderr);
+    }
+    assert_eq!(app.agent_json(&["site", "permissions", site])["permissions"]["camera"], json!("allow"));
+    let insecure = app.human(&["site", "permissions", "set", "http://meet.example.com", "--permission", "camera", "--answer", "allow"]);
+    assert!(!insecure.0, "{}", insecure.1);
+
+    assert!(app.agent(&["data", "clear", "show"]).stderr.starts_with("denied_by_policy"));
+}
+
+#[test]
 fn imports_read_exported_bookmarks_into_a_new_space() {
     let app = App::launch();
     let file = app.dir().join("Bookmarks");

@@ -5,6 +5,7 @@
   const Model = root.OrbSettingsModel;
   const Format = root.OrbFormat;
   const Icons = root.OrbIcons;
+  const Privacy = root.OrbPrivacy;
   const bridge = root.orbweave;
 
   const REVEAL_MS = 30000;
@@ -340,30 +341,11 @@
     return h('section', { class: 'section', id: 'section-' + id, 'aria-labelledby': 'heading-' + id }, [h('h2', { id: 'heading-' + id, tabindex: '-1', text: title })].concat(children));
   }
 
-  function historyDanger() {
-    const error = h('span', { class: 'error', 'aria-live': 'polite' });
-    const arm = (confirm) => {
-      button.dataset.confirm = String(confirm);
-      setText(button, confirm ? 'Delete all history now' : 'Delete all history');
-    };
-    const button = h('button', {
-      class: 'btn danger',
-      type: 'button',
-      text: 'Delete all history',
-      onblur: () => arm(false),
-      onclick: () => {
-        if (button.dataset.confirm !== 'true') {
-          arm(true);
-          return say('Press again to delete all history');
-        }
-        arm(false);
-        run('history.clear', {}, error)
-          .then((value) => Format.tell(error, 'History deleted: ' + ((value && value.removed) || 0) + ' visits'))
-          .catch(() => {});
-      },
-    });
-    return h('div', { class: 'field', 'data-words': 'clear browsing data clear history delete browsing history erase' }, [
-      h('div', { class: 'field-text' }, [h('div', { class: 'field-label', text: 'Browsing history' }), h('div', { class: 'field-hint', text: 'Removes every visit in every Space. Cookies and logins stay.' }), error]),
+  function clearDataRow() {
+    const error = message('error');
+    const button = h('button', { class: 'btn danger', type: 'button', text: 'Clear browsing data\u2026', onclick: () => run('data.clear.show', {}, error).catch(() => {}) });
+    return h('div', { class: 'field', 'data-words': 'clear history delete browsing history erase cookies cache sign out' }, [
+      h('div', { class: 'field-text' }, [h('div', { class: 'field-label', text: 'Browsing data' }), h('div', { class: 'field-hint', text: 'Choose what to clear, how far back and in which Space.' }), error]),
       h('div', { class: 'field-control' }, [button]),
     ]);
   }
@@ -1274,7 +1256,7 @@
   function groups(s) {
     const rows = new Map(s.id === 'general' ? [['Other browsers', [defaultRow(), browserRow()]]] : []);
     for (const spec of s.fields.filter((field) => field.type !== 'panel')) rows.set(spec.group, (rows.get(spec.group) || []).concat(fieldRow(spec)));
-    if (s.id === 'privacy') rows.get('History and site data').push(historyDanger());
+    if (s.id === 'privacy') rows.get('History and site data').push(clearDataRow());
     if (s.id === 'backups') rows.get('Destination and sync').push(codeRow(), syncRow());
     if (s.id === 'appearance') rows.get('Look').push(textSizeRow());
     if (s.id === 'privacy') rows.get('Sites').push(permissionsRow());
@@ -1302,7 +1284,33 @@
   }
 
   function permissionsRow() {
-    return noteRow('Site permissions', 'A site has to ask before it uses your camera, microphone, location or notifications. Your answer counts once.', 'notifications camera and microphone location access site settings allow block push pop-ups', null);
+    view.permissionError = message('error');
+    view.permissions = h('div', { class: 'list-items', tabindex: '-1', role: 'group', 'aria-label': 'Site permissions' });
+    const hint = 'A site has to ask before it uses your camera, microphone, location or notifications. Answers you keep are listed here, one per site and Space. Private Spaces keep none.';
+    const text = h('div', { class: 'field-text' }, [h('div', { class: 'field-label', text: 'Site permissions' }), h('div', { class: 'field-hint', text: hint }), view.permissionError]);
+    return h('div', { class: 'field-group', 'data-words': 'notifications camera and microphone location access site settings allow block push pop-ups' }, [h('div', { class: 'field' }, [text]), view.permissions]);
+  }
+
+  function renderPermissions() {
+    const answers = Privacy.keptAnswers(view.spaces);
+    const key = JSON.stringify(answers);
+    if (view.permissions.dataset.key === key) return;
+    view.permissions.dataset.key = key;
+    place(view.permissions, answers.map(permissionRow));
+  }
+
+  function permissionRow({ site, space, spaceName, kind, answer }) {
+    const name = Privacy.permissionName(kind);
+    const subject = name + ' for ' + site + ' in ' + spaceName;
+    const target = { site, permission: kind, space };
+    const select = h('select', { 'aria-label': subject }, Privacy.ANSWERS.filter((one) => one.value !== 'ask').map((one) => h('option', { value: one.value, text: one.label })));
+    select.value = answer;
+    select.addEventListener('change', () => run('site.permissions.set', Object.assign({ answer: select.value }, target), view.permissionError).catch(() => (select.value = answer)));
+    const reset = h('button', { class: 'btn', type: 'button', text: 'Reset', 'aria-label': 'Reset ' + subject, onclick: () => run('site.permissions.reset', target, view.permissionError).catch(() => {}) });
+    return h('div', { class: 'field' }, [
+      h('div', { class: 'field-text' }, [h('div', { class: 'field-label', text: name }), h('div', { class: 'field-hint', dir: 'auto', text: site + ' in ' + spaceName })]),
+      h('div', { class: 'field-control' }, [select, reset]),
+    ]);
   }
 
   function open(id) {
@@ -1388,6 +1396,7 @@
     renderResets();
     renderEngines();
     renderBoosts();
+    renderPermissions();
     renderPasswords();
     renderAutofill();
     renderUpdates();

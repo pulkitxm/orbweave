@@ -66,7 +66,25 @@ $ orbweave downloads keep d4 --discard</code></pre>
 <p>The reading list has moved to <a href="/docs/reader/#reading-list">Reader view and reading list</a>.</p>
 
 <h2>Clearing browsing data</h2>
-<p>To remove history by hand, use the buttons on the history page: one per page, and <strong>Delete all history</strong>. The rest is done from a terminal:</p>
+<p>Press <kbd>Cmd+Shift+Delete</kbd> (<kbd>Ctrl+Shift+Delete</kbd> on Windows and Linux), or choose <strong>Clear browsing data</strong> on the history page, in Settings under Privacy and security, or in the command bar. You choose:</p>
+<ul>
+<li><strong>Time:</strong> from the last hour to all time.</li>
+<li><strong>Space:</strong> the current one, another one or every Space.</li>
+<li><strong>What:</strong> history, cookies and site data, cache, and site permissions. Only history is chosen at first.</li>
+</ul>
+<p>The dialog says what you lose, for example that you are signed out. Saved passwords, favorites, downloads and tabs stay. Nothing is cleared until you press <strong>Clear data</strong>.</p>
+<p>Some data has no time the system can go by. The dialog tells you before you press the button, because then older data goes too:</p>
+<table>
+<thead><tr><th>Data</th><th>macOS</th><th>Windows</th><th>Linux</th></tr></thead>
+<tbody>
+<tr><td>History, storage, cache</td><td class="yes">By time</td><td class="yes">By time</td><td class="yes">By time</td></tr>
+<tr><td>Cookies</td><td class="yes">By time</td><td class="yes">By time</td><td class="no">All of them</td></tr>
+<tr><td>Site permissions</td><td class="no">All of them</td><td class="no">All of them</td><td class="no">All of them</td></tr>
+</tbody>
+</table>
+<p>For storage the system looks at whole sites, not single entries: when a site saved something in the chosen time, all it stored goes.</p>
+<p>To remove one page from the history, use the button beside it on the history page. To clear the cookies and storage of the open site, click the shield in the address pill and choose <strong>Clear cookies</strong>.</p>
+<p>The same from a terminal:</p>
 <pre data-lang="sh" data-title="Terminal"><code># history: the last hour in Work, one page, or everything
 $ orbweave history clear --space work --since 1h
 $ orbweave history clear --url https://example.com/
@@ -75,10 +93,14 @@ $ orbweave history clear
 # cookies and storage of a whole Space
 $ orbweave data clear --space research --types cookies,storage
 
+# the last day of history and cache in every Space
+$ orbweave data clear --every-space --types history,cache --since 1d
+
 # everything one site stored in the current Space
 $ orbweave site data clear example.com</code></pre>
-<p>The types are <code>cookies</code>, <code>storage</code>, <code>cache</code> and <code>permissions</code>. Leave them out to clear all four. Clearing cookies signs you out. It cannot be undone, so make a <a href="/docs/backups/">backup</a> first if you are not sure.</p>
-<p>The <code>permissions</code> type removes the answers you stored with <code>--remember</code>, see <a href="/docs/site-permissions/#stored-decisions-and-reset">Site permissions</a>. On Windows, WebView2 cannot list every site with data; the <a href="/docs/status/">status page</a> has the details.</p>
+<p>The types are <code>history</code>, <code>cookies</code>, <code>storage</code>, <code>cache</code> and <code>permissions</code>. Leave them out to clear all but history. Clearing cookies signs you out. It cannot be undone, so make a <a href="/docs/backups/">backup</a> first if you are not sure.</p>
+<p>With <code>--since</code>, a type that cannot be limited in time is refused and nothing is cleared. Add <code>--even-older</code> to clear all of it.</p>
+<p>The <code>permissions</code> type removes the answers you kept, see <a href="/docs/site-permissions/#stored-decisions-and-reset">Site permissions</a>. On Windows, WebView2 cannot list every site with data; the <a href="/docs/status/">status page</a> has the details.</p>
 
 <h2>CLI and MCP equivalents</h2>
 <table>
@@ -94,7 +116,7 @@ $ orbweave site data clear example.com</code></pre>
 <tr><td>Clear one site's data</td><td><code>orbweave site data clear example.com</code></td><td><code>site_data_clear</code></td></tr>
 </tbody>
 </table>
-<p>When an agent clears history or site data in one of your Spaces, or keeps a held file, you are asked first.</p>
+<p>When an agent clears history or site data in one of your Spaces, or keeps a held file, you are asked first. An agent can never clear every Space at once or open the dialog.</p>
 
 <h2>Related</h2>
 <div class="cards">

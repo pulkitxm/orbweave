@@ -27,7 +27,7 @@
     'block ads on one site': ['privacy.shields_off'],
     'ad blocker': ['privacy.block_trackers'],
     'clear cookies': ['privacy.forget_on_close'],
-    'clear browsing data': ['Browsing history'],
+    'clear browsing data': ['Browsing data'],
     'cookie banners': ['privacy.block_cookie_notices'],
     'saved passwords': ['page.vault'],
     'import passwords from chrome': ['Import passwords'],

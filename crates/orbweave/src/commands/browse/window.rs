@@ -230,7 +230,7 @@ fn sidebar_toggle() -> Command {
     })
 }
 
-fn focus_chrome(ctx: &mut Ctx<'_>, message: Value) -> Option<WindowId> {
+pub fn focus_chrome(ctx: &mut Ctx<'_>, message: Value) -> Option<WindowId> {
     let window = main_window(ctx.browser, ctx.caller).unwrap_or_else(|| ensure_window(ctx.browser, ctx.app));
     let chrome: Option<WebViewId> = ctx.browser.windows.by_id(window).map(|entry| entry.chrome);
     if let Some(chrome) = chrome {

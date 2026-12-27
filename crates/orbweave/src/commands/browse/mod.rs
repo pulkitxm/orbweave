@@ -17,6 +17,7 @@ pub mod prompts;
 pub mod reader;
 pub mod reading;
 pub mod shortcuts;
+pub mod site_ask;
 pub mod split;
 pub mod tabs;
 pub mod tasks;
@@ -185,8 +186,8 @@ pub fn loaded(browser: &mut Browser, app: &mut App, tab: &str) {
     }
 }
 
-pub fn on_permission(browser: &mut Browser, _app: &mut App, webview: WebViewId, origin: &str, kind: &str, reply: Box<dyn FnOnce(bool)>) {
-    prompts::permission(browser, webview, origin, kind, reply);
+pub fn on_permission(browser: &mut Browser, app: &mut App, webview: WebViewId, origin: &str, kind: &str, reply: Box<dyn FnOnce(bool)>) {
+    site_ask::permission(browser, app, webview, origin, kind, reply);
 }
 
 pub fn on_dialog(
