@@ -610,12 +610,17 @@ mod pages {
     fn a_page_that_dies_behind_a_certificate_page_opens_again_on_the_way_back() {
         let pages = Pages::start();
         let mut desk = Desk::started();
+        let later = desk.open(&pages.url("later"));
+        let dies_later = page_process(&mut desk, &later);
         let tab = desk.open(&pages.url("before"));
         let page = page_process(&mut desk, &tab);
+        assert_ne!(page, dies_later, "each page has its own process");
         let site = SelfSigned::start();
         desk.call("navigate", json!({ "tab": tab, "url": site.url() })).expect_err("a bad certificate");
         end(page);
         desk.eventually("the process to end", |_| (!runs(page)).then_some(()));
+        end(dies_later);
+        desk.eventually("the browser to notice a page that died later", |desk| heading(desk, person(), &later).err());
         desk.ok("history.nav", json!({ "tab": tab, "action": "back" }));
         let title = desk.eventually("the page before", |desk| heading(desk, person(), &tab).ok());
         assert_eq!(title["value"], json!("before"));

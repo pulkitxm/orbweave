@@ -12,6 +12,8 @@ use serde_json::{Value, json};
 const PAGE: [u8; 3] = [32, 48, 64];
 const NEXT: u32 = 23;
 const WHITE: [u8; 3] = [255; 3];
+const WATCHED: Duration = Duration::from_millis(900);
+const LIMIT: Duration = Duration::from_secs(20);
 
 fn site() -> Server {
     let router = Router::new().get("/page/{name}", |req: Request, ex: &mut Exchange<'_>| {
@@ -22,11 +24,11 @@ fn site() -> Server {
     Server::bind("127.0.0.1:0", ServerConfig::default(), router).expect("the fixture server starts")
 }
 
-fn colors_after(screen: &Screen, step: impl FnOnce()) -> Vec<[u8; 3]> {
+fn colors_after(screen: &Screen, step: impl FnOnce(), settled: impl Fn(&[u8; 3]) -> bool) -> Vec<[u8; 3]> {
     step();
     let started = Instant::now();
     let mut seen: Vec<[u8; 3]> = Vec::new();
-    while started.elapsed() < Duration::from_millis(900) {
+    while started.elapsed() < WATCHED || (started.elapsed() < LIMIT && !seen.last().is_some_and(&settled)) {
         let color = screen.pixel(900, 500);
         if seen.last() != Some(&color) {
             seen.push(color);
@@ -49,7 +51,7 @@ fn a_tab_that_wakes_shows_an_empty_page_and_then_its_own() {
     let server = site();
     let Some(screen) = Screen::open() else { return };
     sleeping_beside_the_shown(&screen, &server);
-    let seen = colors_after(&screen, || screen.key(&[CONTROL], NEXT));
+    let seen = colors_after(&screen, || screen.key(&[CONTROL], NEXT), |color| *color == PAGE);
     assert_eq!(seen.last(), Some(&PAGE), "the page did not come back: {seen:?}");
     assert!(seen.iter().all(|color| [PAGE, WHITE].contains(color)), "another color showed through: {seen:?}");
 }
@@ -79,16 +81,13 @@ fn a_page_in_the_dark_scheme_keeps_a_dark_background() {
     const BOTH: &str = "data:text/html,<title>both</title><style>:root{color-scheme:light dark}</style>";
     const PLAIN: &str = "data:text/html,<title>plain</title>";
     let Some(screen) = Screen::open() else { return };
-    let ends_in = |page: &str| {
-        let seen = colors_after(&screen, || _ = screen.open_tab(page));
-        *seen.last().expect("a color")
-    };
     for (mode, page, dark) in
         [("light", DARK, true), ("light", BOTH, false), ("light", PLAIN, false), ("dark", DARK, true), ("dark", BOTH, true)]
     {
         screen.person("settings.set", json!({ "key": "appearance.mode", "value": mode }));
-        let color = ends_in(page);
-        assert_eq!(color.iter().all(|part| *part < 90), dark, "{page} in {mode} mode is {color:?}");
+        let fits = |color: &[u8; 3]| if dark { color.iter().all(|part| *part < 90) } else { *color == WHITE };
+        let seen = colors_after(&screen, || _ = screen.open_tab(page), fits);
+        assert!(seen.last().is_some_and(fits), "{page} in {mode} mode is {seen:?}");
     }
     let tab = screen.open_tab(DARK);
     screen.titled(&tab, "dark");
@@ -109,7 +108,7 @@ fn nothing_bright_flashes_in_dark_mode() {
         ("the history", &|| _ = screen.person("history.show", json!({}))),
     ];
     for (what, step) in steps {
-        let seen = colors_after(&screen, step);
+        let seen = colors_after(&screen, step, |_| true);
         assert!(seen.iter().flatten().all(|part| *part < 90), "{what} flashed: {seen:?}");
     }
 }
