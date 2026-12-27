@@ -125,7 +125,7 @@ fn an_address_opened_right_after_a_failure_is_waited_for() {
     let pages = Pages::start();
     let session = Session::launch();
     let tab = session.open(&pages.url("/page/start"));
-    let closed = std::net::TcpListener::bind("127.0.0.1:0").expect("a port").local_addr().expect("its address");
+    let closed = support::closed_address();
     for round in 0..8 {
         let bad = if round % 2 == 0 { "http://127.0.0.1:1/".to_owned() } else { format!("http://{closed}/") };
         session.fails("navigate", json!({ "tab": tab, "url": bad, "snapshot": false }));
@@ -149,7 +149,7 @@ fn a_page_that_cannot_open_is_a_failed_load_and_says_why() {
     eventually("the reason to show in the page", || {
         (shows("This page did not open") && shows("The port in this address is blocked")).then_some(())
     });
-    let closed = std::net::TcpListener::bind("127.0.0.1:0").expect("a port").local_addr().expect("its address");
+    let closed = support::closed_address();
     let error = session.fails("navigate", json!({ "tab": tab, "url": format!("http://{closed}/gone") }));
     assert!(error["message"].as_str().is_some_and(|message| message.contains(REFUSED)), "{error}");
     eventually("the failed address and the reason to show", || (shows(&closed.to_string()) && shows(REFUSED)).then_some(()));
@@ -162,7 +162,7 @@ fn a_page_that_cannot_open_is_a_failed_load_and_says_why() {
 #[test]
 fn trying_again_on_a_failure_page_opens_the_site_once_it_is_back() {
     let session = Session::launch();
-    let closed = std::net::TcpListener::bind("127.0.0.1:0").expect("a port").local_addr().expect("its address");
+    let closed = support::closed_address();
     for address in [format!("http://{closed}/back?a=1&b=2"), format!("http://{closed}/back#part")] {
         session.fails("tab.open", json!({ "url": address }));
         let tab =
@@ -189,7 +189,7 @@ fn trying_again_on_a_failure_page_opens_the_site_once_it_is_back() {
 fn a_tab_whose_site_was_away_keeps_its_address_across_a_restart() {
     let pages = Pages::start();
     let mut session = Session::launch();
-    let away = std::net::TcpListener::bind("127.0.0.1:0").expect("a port").local_addr().expect("its address");
+    let away = support::closed_address();
     let (first, second) = (format!("http://{away}/first"), format!("http://{away}/second"));
     session.fails("tab.open", json!({ "url": first, "background": false }));
     let visited = session.open(&pages.url("/page/before"));

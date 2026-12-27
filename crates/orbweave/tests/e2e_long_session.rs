@@ -156,7 +156,7 @@ fn a_long_session_stays_quick_and_comes_back() {
     screen.titled(&sign_in, "welcome");
     keyboard_on_page(&screen, "signing in");
 
-    let closed = std::net::TcpListener::bind("127.0.0.1:0").expect("a port").local_addr().expect("its address");
+    let closed = support::closed_address();
     let address = format!("http://{closed}/");
     pulse.during("a page that fails", || screen.refused("tab.open", json!({ "url": address, "background": false })));
     pulse.during("another try", || screen.key(&[CONTROL], RELOAD));

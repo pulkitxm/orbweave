@@ -52,7 +52,7 @@ fn the_http_server_follows_the_agent_settings() {
     assert!(std::net::TcpStream::connect(first.trim_start_matches("http://")).is_err(), "{first} still answers");
     set(&session, "agents.enabled", json!(true));
     let again = url().expect("the HTTP server runs again");
-    let port = std::net::TcpListener::bind("127.0.0.1:0").and_then(|listener| listener.local_addr()).expect("a free port").port();
+    let port = support::closed_address().port();
     set(&session, "agents.port", json!(port));
     assert_ne!(url(), Some(again));
     assert_eq!(url(), Some(format!("http://127.0.0.1:{port}")));

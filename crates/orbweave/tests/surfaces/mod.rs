@@ -281,7 +281,7 @@ pub fn conforms(id: &str, value: &Value) {
 }
 
 pub fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0").expect("bind").local_addr().expect("addr").port()
+    support::closed_address().port()
 }
 
 pub struct Pages {

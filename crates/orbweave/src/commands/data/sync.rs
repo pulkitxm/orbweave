@@ -487,12 +487,12 @@ fn stored_keys() -> Result<Vec<String>, String> {
 
 fn gather(round: &Round, now: i64) -> Result<Gathered, Trouble> {
     let scratch = backup::scratch_dir("sync");
-    let gathered = gather_in(round, &scratch, now);
+    let gathered = gather_in(round, &scratch, now, stored_keys);
     let _ = std::fs::remove_dir_all(&scratch);
     gathered
 }
 
-fn gather_in(round: &Round, scratch: &Path, now: i64) -> Result<Gathered, Trouble> {
+fn gather_in(round: &Round, scratch: &Path, now: i64, stored_keys: fn() -> Result<Vec<String>, String>) -> Result<Gathered, Trouble> {
     let destination = backup::destination_for(&round.target)?;
     let files = destination.read_shared(scratch).map_err(|error| backup::backup_failure(&error))?;
     let own_file = files.iter().any(|(id, file)| *id == round.device.id && file.as_ref().is_ok_and(|path| is_as_sent(path, round)));
@@ -971,6 +971,10 @@ mod tests {
         }
     }
 
+    fn no_keys() -> Result<Vec<String>, String> {
+        Ok(Vec::new())
+    }
+
     fn entry(value: Value) -> Entry {
         Entry { stamp: Stamp { wall: NOW, count: 0, device: "machine-b".into() }, value: Some(value) }
     }
@@ -1033,7 +1037,7 @@ mod tests {
         let bytes = std::fs::read(&short).unwrap();
         std::fs::write(&short, &bytes[..bytes.len() / 2]).unwrap();
         std::fs::write(dir.join("machine-noise.json"), b"{\"settings\":{}}").unwrap();
-        let gathered = gather_in(&round(&root, "machine-self"), &root.join("scratch"), NOW).ok().unwrap();
+        let gathered = gather_in(&round(&root, "machine-self"), &root.join("scratch"), NOW, no_keys).ok().unwrap();
         assert!(!gathered.own_file && gathered.key.is_none());
         let problem = |id: &str| {
             let peer = gathered.peers.iter().find(|peer| peer.seen.id == id).unwrap();
@@ -1056,7 +1060,7 @@ mod tests {
         let bytes = document("machine-b", Entries::new()).encode().unwrap();
         shared_file::write(&root.join("sync/machine-b.json"), bytes, Some("right".into())).unwrap();
         let wrong = Round { sealed: true, password: Some("wrong".into()), ..round(&root, "machine-a") };
-        let trouble = gather_in(&wrong, &root.join("scratch"), NOW).err().unwrap();
+        let trouble = gather_in(&wrong, &root.join("scratch"), NOW, no_keys).err().unwrap();
         assert!(trouble.needs_code);
         assert_eq!(plain(&trouble.failure), WRONG_CODE);
         let locked = read_peer("machine-b", Ok(root.join("sync/machine-b.json")), &["other".into()], &wrong, NOW);
@@ -1141,7 +1145,7 @@ mod tests {
                 ..round(&self.root, &self.id)
             };
             let scratch = self.root.join(format!("scratch-{:x}", orbweave_sys::random_u64()));
-            let gathered = gather_in(&round, &scratch, now).map_err(|trouble| plain(&trouble.failure))?;
+            let gathered = gather_in(&round, &scratch, now, no_keys).map_err(|trouble| plain(&trouble.failure))?;
             let (seen, shared): (Vec<Seen>, Vec<Option<Shared>>) = gathered.peers.into_iter().map(|peer| (peer.seen, peer.shared)).unzip();
             let shared: Vec<Shared> = shared.into_iter().flatten().collect();
             remember_devices(&mut self.saved, seen, &self.id);

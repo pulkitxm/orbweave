@@ -33,6 +33,12 @@ static FREE_SEATS: Mutex<usize> = Mutex::new(SEATS);
 static SEAT_LEFT: Condvar = Condvar::new();
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
+pub fn closed_address() -> std::net::SocketAddr {
+    std::iter::repeat_with(|| 20_000 + (orbweave_sys::random_u64() % 10_000) as u16)
+        .find_map(|port| std::net::TcpListener::bind(("127.0.0.1", port)).ok()?.local_addr().ok())
+        .expect("a port nothing uses")
+}
+
 pub struct OwnTime {
     browser: u32,
     started: Instant,
@@ -193,6 +199,7 @@ pub fn command(data_dir: &Path) -> Command {
         .env("ORBWEAVE_DATA_DIR", data_dir)
         .env("ORBWEAVE_HIDDEN", "1")
         .env("ORBWEAVE_FILTER_DOWNLOADS", "off")
+        .env("ORBWEAVE_KEYCHAIN_SERVICE", "orbweave.backup.e2e-never-created")
         .env("ORBWEAVE_WATCH_PID", std::process::id().to_string());
     if cfg!(target_os = "linux") {
         command.envs(DRAWN_WITHOUT_OPENGL);
