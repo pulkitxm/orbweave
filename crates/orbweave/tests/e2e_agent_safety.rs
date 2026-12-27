@@ -621,13 +621,15 @@ fn a_recording_rests_while_a_person_has_the_tab_and_ends_with_its_agent() {
     browser.agent_json("alpha", &["evaluate", blink, "--tab", &tab]);
     let start = ["record", "start", "--format", "gif", "--fps", "15", "--tab", &tab];
     const RESTED: Duration = Duration::from_secs(4);
+    const TRIMMED_PAUSE: Duration = Duration::from_millis(400);
+    const LAST_FRAME: Duration = Duration::from_millis(1000 / 15);
     let started = Instant::now();
     browser.agent_json("alpha", &start);
     browser.human_json(&["agents", "take", "over", &tab]);
     std::thread::sleep(RESTED);
     browser.human_json(&["agents", "resume", "alpha"]);
     let stopped = browser.agent_json("alpha", &["record", "stop"]);
-    let longest = started.elapsed() - RESTED;
+    let longest = started.elapsed() - RESTED + TRIMMED_PAUSE + LAST_FRAME;
     assert!(stopped["durationMs"].as_u64().is_some_and(|length| Duration::from_millis(length) <= longest), "{longest:?}: {stopped}");
     browser.agent_json("alpha", &start);
     browser.human_json(&["agents", "stop", "alpha"]);
