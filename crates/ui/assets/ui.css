@@ -1101,6 +1101,26 @@ button.download-text:hover .title {
   background: var(--bg);
 }
 
+.page-start {
+  position: absolute;
+  inset: var(--lane-h) 0 var(--foot-h);
+  display: grid;
+  place-items: center;
+  padding-inline: var(--space-4);
+  container-type: size;
+}
+
+@container (max-height: 5rem) {
+  .page-start .btn {
+    display: none;
+  }
+}
+
+.page-start .btn {
+  flex-wrap: wrap;
+  color: var(--text-secondary);
+}
+
 .pane {
   position: absolute;
   border-radius: var(--page-radius);

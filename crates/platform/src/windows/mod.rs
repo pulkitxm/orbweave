@@ -12,6 +12,7 @@ mod download;
 mod env;
 mod environment;
 mod events;
+mod failure_page;
 mod input;
 mod memory_pressure;
 mod menu;

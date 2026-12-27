@@ -230,7 +230,10 @@ fn completed(id: WebViewId, webview: &ICoreWebView2, args: &ICoreWebView2Navigat
     runtime::schedule(move |app| {
         let quiet = app.navigation_settled(id, None) || canceled || aborted_response || sign_in_pending;
         if !quiet {
-            app.emit_load_failed(id, url, error);
+            app.emit_load_failed(id, url.clone(), error.clone());
+            if requested.is_some() {
+                app.show_failure(id, url, status.0, error);
+            }
         }
     });
     Ok(())

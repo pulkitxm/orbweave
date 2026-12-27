@@ -49,6 +49,33 @@ impl Failure {
         }
     }
 
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub(crate) fn from_webview2(status: i32, name: &str, url: &str) -> Self {
+        const CLIENT_CERTIFICATE: i32 = 3;
+        const TIMEOUT: i32 = 7;
+        const ABORTED: i32 = 9;
+        const RESET: i32 = 10;
+        const DISCONNECTED: i32 = 11;
+        const NAME_NOT_RESOLVED: i32 = 13;
+        match (name, status) {
+            ("ERR_INTERNET_DISCONNECTED", _) => Self::Offline,
+            ("ERR_NAME_NOT_RESOLVED", _) => Self::NameNotFound,
+            ("ERR_CONNECTION_REFUSED", _) => Self::Refused,
+            ("ERR_TIMED_OUT" | "ERR_CONNECTION_TIMED_OUT", _) => Self::TimedOut,
+            ("ERR_UNSAFE_PORT", _) => Self::BlockedPort,
+            ("ERR_CONNECTION_RESET" | "ERR_CONNECTION_CLOSED" | "ERR_CONNECTION_ABORTED" | "ERR_EMPTY_RESPONSE", _) => Self::Dropped,
+            (name, _) if name.starts_with("ERR_SSL_") || name.starts_with("ERR_CERT_") => Self::NotSecure,
+            _ if url.starts_with("file:") => Self::NoFile,
+            ("", DISCONNECTED) => Self::Offline,
+            ("", NAME_NOT_RESOLVED) => Self::NameNotFound,
+            ("", TIMEOUT) => Self::TimedOut,
+            ("", ABORTED | RESET) => Self::Dropped,
+            ("", CLIENT_CERTIFICATE) => Self::NotSecure,
+            _ => Self::Other,
+        }
+    }
+
+    #[cfg_attr(target_os = "windows", allow(dead_code))]
     pub(crate) fn of_refused_address(url: &str) -> Self {
         let host = authority(url).rsplit_once(']').map_or(authority(url), |(_, port)| port);
         if host.contains(':') { Self::BlockedPort } else { Self::Other }
@@ -116,6 +143,43 @@ pub(crate) fn failure_html(url: &str, failure: Failure, detail: &str) -> String 
          <button type=\"button\" id=\"retry\" aria-describedby=\"happened advice\" data-address=\"{target}\">Try again</button>\
          <p class=\"detail\">{detail}</p></main><script>{SCRIPT}</script></html>"
     )
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub(crate) const ENGINE_PAGE_NAME: &str =
+    "return location.protocol === 'chrome-error:' ? /\\bERR_[A-Z0-9_]+/.exec(document.documentElement.innerText)?.[0] ?? '' : null;";
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub(crate) fn engine_page_name(answer: Result<String, String>) -> Option<String> {
+    answer.ok().filter(|name| name.is_empty() || name.starts_with("ERR_"))
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub(crate) fn engine_page_html(url: &str, status: i32, error: &str, name: &str) -> String {
+    let detail = if name.is_empty() { error.to_owned() } else { format!("{error} ({name})") };
+    failure_html(url, Failure::from_webview2(status, name, url), &detail)
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub(crate) fn replace_engine_page(html: &str) -> String {
+    let html = serde_json::json!(html);
+    format!(
+        "if (location.protocol !== 'chrome-error:') return false;
+document.open();
+document.write({html});
+document.close();
+return new Promise((tried) => {{
+  document.getElementById('retry').addEventListener('click', (event) => {{
+    event.stopImmediatePropagation();
+    tried(true);
+  }}, {{ capture: true, once: true }});
+}});"
+    )
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub(crate) fn asked_to_try_again(answer: &Result<String, String>) -> bool {
+    answer.as_deref() == Ok("true")
 }
 
 #[cfg(test)]
@@ -207,6 +271,70 @@ mod tests {
         }
         assert_eq!(Failure::from_foundation("WebKitErrorDomain", 103), BlockedPort);
         assert_eq!(Failure::from_foundation("WebKitErrorDomain", -1009), Other);
+    }
+
+    #[test]
+    fn webview2_errors_are_told_apart_by_the_name_of_the_engine() {
+        let names = [
+            ("ERR_INTERNET_DISCONNECTED", Offline),
+            ("ERR_NAME_NOT_RESOLVED", NameNotFound),
+            ("ERR_CONNECTION_REFUSED", Refused),
+            ("ERR_CONNECTION_TIMED_OUT", TimedOut),
+            ("ERR_TIMED_OUT", TimedOut),
+            ("ERR_UNSAFE_PORT", BlockedPort),
+            ("ERR_SSL_PROTOCOL_ERROR", NotSecure),
+            ("ERR_CONNECTION_RESET", Dropped),
+            ("ERR_EMPTY_RESPONSE", Dropped),
+            ("ERR_TOO_MANY_REDIRECTS", Other),
+        ];
+        for (name, failure) in names {
+            for status in [0, 9, 12, 13] {
+                assert_eq!(Failure::from_webview2(status, name, "http://shop.test/"), failure, "{name} {status}");
+            }
+        }
+        assert_eq!(Failure::from_webview2(0, "ERR_FILE_NOT_FOUND", "file:///C:/missing.html"), NoFile);
+        assert_eq!(Failure::from_webview2(0, "", "file:///C:/missing.html"), NoFile);
+    }
+
+    #[test]
+    fn webview2_errors_without_a_name_are_told_apart_by_their_status() {
+        let statuses = [
+            (3, NotSecure),
+            (6, Other),
+            (7, TimedOut),
+            (9, Dropped),
+            (10, Dropped),
+            (11, Offline),
+            (12, Other),
+            (13, NameNotFound),
+            (16, Other),
+        ];
+        for (status, failure) in statuses {
+            assert_eq!(Failure::from_webview2(status, "", "https://shop.test/"), failure, "{status}");
+        }
+    }
+
+    #[test]
+    fn only_an_error_page_of_the_engine_is_replaced() {
+        assert_eq!(engine_page_name(Ok("ERR_CONNECTION_REFUSED".into())).as_deref(), Some("ERR_CONNECTION_REFUSED"));
+        assert_eq!(engine_page_name(Ok(String::new())).as_deref(), Some(""));
+        assert_eq!(engine_page_name(Ok("null".into())), None);
+        assert_eq!(engine_page_name(Err("gone".into())), None);
+        let script = replace_engine_page("<p title=\"a\">\n</p>");
+        assert!(script.starts_with("if (location.protocol !== 'chrome-error:') return false;"), "{script}");
+        assert!(script.contains(r#"document.write("<p title=\"a\">\n</p>");"#), "{script}");
+        assert!(asked_to_try_again(&Ok("true".into())));
+        assert!(!asked_to_try_again(&Ok("false".into())) && !asked_to_try_again(&Err("navigated".into())));
+    }
+
+    #[test]
+    fn the_replaced_page_says_the_same_words_and_names_the_error() {
+        let page = engine_page_html("http://127.0.0.1:9/", 12, "the site cannot be reached, no connection", "ERR_CONNECTION_REFUSED");
+        assert_eq!(
+            page,
+            failure_html("http://127.0.0.1:9/", Refused, "the site cannot be reached, no connection (ERR_CONNECTION_REFUSED)")
+        );
+        assert_eq!(engine_page_html("http://a.test/", 7, "timeout", ""), failure_html("http://a.test/", TimedOut, "timeout"));
     }
 
     #[test]

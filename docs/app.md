@@ -157,6 +157,8 @@ The MCP core profile lists 20 tools; `full` lists every command; packs add group
 
 When a tab, favorite or page comes first, Search or Go to is the next row, so Down and Return searches.
 
+An empty field lists the recent tabs of the active Space only, so Return never leaves the Space. A Space without tabs lists nothing.
+
 ## Slices and file ownership
 
 The work is split into five slices. A slice edits only the files it owns. Shared files are changed only by the app owner; a slice that needs a change there asks for it.

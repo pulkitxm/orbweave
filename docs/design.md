@@ -298,7 +298,7 @@ Every clickable control has a hover fill, a stronger pressed fill and a focus ri
 - **Spaces switcher.** A row of Space icons at the sidebar foot, 28px targets, the current Space on a selected fill with `aria-current="true"`. Each icon has the Space name as its accessible name and tooltip. Spaces are also reachable from the command bar and by shortcut. Space shortcuts never take `Cmd/Ctrl+1` to `9`, which keep their tab meaning. Swiping between Spaces tracks the pointer 1:1. When the Spaces do not fit beside the foot buttons they move to one line of their own above them, never to a second one. When that line is full it scrolls sideways, with a finger, the wheel or the arrow keys. The current Space holds on to the edge it would leave, so it is always in view, and Show all Spaces at the end of the line opens a menu with every icon and name. A Space without an icon shows the first letters of its first two words. Icons and letters are always whole characters.
 - The address and the foot stay in place. Everything between them scrolls. Tabs fade out over 12px above New tab instead of ending in a cut line.
 - **Two edges.** Every first icon (sidebar button, address, tab, New tab, agent, downloads) shares one center line, and so does every last icon. `--lead`, `--edge` and `--edge-sm` place them. Counts and text buttons end where those icons end.
-- An empty Space says so once. New tab below it is the way to start, and Clear is hidden while there is nothing to clear.
+- An empty Space says so once. New tab below it is the way to start, the page area names the shortcut in one line that is a button too, and Clear is hidden while there is nothing to clear.
 
 ### Tab rows and folders
 
@@ -339,7 +339,7 @@ Every clickable control has a hover fill, a stronger pressed fill and a focus ri
 
 - Bottom center of the page area, `max-width: 360px`, `--surface-raised`, `--radius-lg`, `--shadow-lg`. One line of status and at most one action.
 - `role="status"` for success and info, `role="alert"` for errors. Text wraps and never truncates.
-- A download that ends says so in one toast, unless the downloads list is open or an agent asked for the file.
+- A download that ends says so in one toast, unless the downloads list is open or an agent asked for the file. Its action is Open, its context menu adds Show in folder, and Focus sidebar goes to Open first. It leaves after 10 s, because the downloads list keeps both actions.
 - Toasts without an action leave after 4 s, paused on hover and focus. Toasts with an action (Undo) stay until dismissed or replaced by the next action. The same undo is always available from the command bar and its shortcut. Stacked notices order error, warning, success, info.
 
 ### Permission and agent approval prompts

@@ -780,6 +780,53 @@ fn a_space_without_tabs_keeps_the_keyboard_in_the_address_field() {
 }
 
 #[test]
+fn return_on_an_empty_command_bar_stays_in_a_new_space() {
+    let pages = Pages::start();
+    let Some(screen) = Screen::open() else { return };
+    screen.open_tab(&pages.url("other"));
+    screen.open_tab(&pages.url("field"));
+    let space = screen.person("space.create", json!({ "name": "Garden", "switch": true }))["space"].clone();
+    let current = || {
+        let listed = screen.person("spaces.list", json!({}));
+        let active = listed["spaces"].as_array().into_iter().flatten().find(|space| space["active"] == true);
+        active.map(|space| space["space"].clone()).unwrap_or_default()
+    };
+    let (x, y) = screen.middle(&screen.see("push button", "Press Ctrl+T to open a tab"));
+    screen.click(x, y);
+    screen.wait("the command bar", || screen.focused().filter(|node| node.role == "combo box"));
+    screen.key(&[], RETURN);
+    std::thread::sleep(QUIET);
+    assert_eq!(current(), space, "Return on the empty field left the Space");
+    let address = pages.url("plain");
+    screen.write(&address);
+    screen.key(&[], RETURN);
+    screen.wait("the page in the new Space", || {
+        let listed = screen.person("tabs.list", json!({ "scope": "all" }));
+        listed["tabs"].as_array().into_iter().flatten().any(|tab| tab["url"] == address && tab["space"] == space).then_some(())
+    });
+    assert!(!screen.tree().iter().any(|node| node.name == "Press Ctrl+T to open a tab"), "the line stays over a page");
+}
+
+#[test]
+fn the_message_of_a_download_is_reached_from_the_page_with_the_keyboard() {
+    let pages = Pages::start();
+    let Some(screen) = Screen::open() else { return };
+    let tab = screen.open_tab(&pages.url("field"));
+    screen.click(800, 400);
+    screen.person("navigate", json!({ "tab": tab, "url": pages.url("files/report.txt") }));
+    screen.see("push button", "Open report.txt");
+    screen.lands(&[CONTROL, SHIFT], SIDEBAR, "push button", "Open report.txt");
+    screen.key(&[SHIFT], MENU);
+    screen.wait("the menu", || screen.focused().filter(|node| node.role == "menu item" && node.name == "Open"));
+    screen.see("menu item", "Show in folder");
+    screen.key(&[], ESCAPE);
+    screen.wait("the button again", || screen.focused().filter(|node| node.at("push button", "Open report.txt")));
+    screen.key(&[], ESCAPE);
+    screen.wait("the keyboard on the page", || on_page(&screen.tree()).then_some(()));
+    assert!(!screen.tree().iter().any(|node| node.at("push button", "Open report.txt")), "the message stays after Escape");
+}
+
+#[test]
 fn an_empty_space_opened_from_a_split_shows_neither_pane() {
     let pages = Pages::start();
     let Some(screen) = Screen::open() else { return };

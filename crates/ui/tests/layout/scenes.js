@@ -53,6 +53,12 @@
     palette: async (ui) => ui.chrome.openPalette('o', 'new_tab'),
     noresults: async (ui) => ui.chrome.openPalette(LONG_WORD, 'move'),
     toast: async (ui) => ui.core.deliver({ type: 'toast', text: LONG_WORD + ' ' + 'could not be saved because the disk is full. '.repeat(4), error: true }),
+    downloaded: async (ui) => {
+      const file = { download: 'd_new', name: LONG_WORD + '.zip', state: 'in_progress', received: 1, total: 2 };
+      await ui.change((state) => state.downloads.unshift(file));
+      await ui.change((state) => (state.downloads[0] = Object.assign({}, file, { state: 'done' })));
+    },
+    empty: async (ui) => ui.change((state) => Object.assign(state.spaces.find((space) => space.id === state.active_space), { pinned: [], today: [], active_tab: null })),
     peek: async (ui) => ui.change((state) => Object.assign(state.window, { peek: state.window.active_tab, peek_mode: 'panel' })),
     pip: async (ui) => ui.change((state) => Object.assign(state.window, { peek: state.window.active_tab, peek_mode: 'pip' })),
     split: async (ui) => {

@@ -19,7 +19,7 @@ mod env_plan;
 #[cfg(any(target_os = "windows", test))]
 #[path = "windows/env_sites.rs"]
 mod env_sites;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 mod failure;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod files;

@@ -152,6 +152,7 @@
       const item = {
         kind: 'tab',
         id: 'tab:' + node.id,
+        space: space.id,
         title,
         url,
         waits: !!url && !host,
@@ -334,7 +335,7 @@
     if (mode === 'move') {
       items = spaceItems(state, terms, mode, tab);
     } else if (!terms.length) {
-      items = tabItems(state, terms, tab).sort((a, b) => b.recent - a.recent).slice(0, RECENT);
+      items = tabItems(state, terms, tab).filter((item) => item.space === state.active_space).sort((a, b) => b.recent - a.recent).slice(0, RECENT);
     } else {
       const open = tabItems(state, terms, tab).concat(typedTab || []);
       items = goItems(state, query, mode, tab)

@@ -36,7 +36,7 @@
     };
     core.onMessage((message) => {
       if (message.type !== 'layout') return;
-      place(page, message.content, true);
+      place(page, message.content, !!core.active().active_tab);
       place(peek, message.peek, !!message.peek);
     });
   }
@@ -69,6 +69,17 @@
       core.pushState();
     });
     if (p.has('toast')) later(() => core.deliver({ type: 'toast', text: p.get('toast') || 'Link copied' }));
+    if (p.has('empty')) {
+      Object.assign(core.active(), { pinned: [], today: [], active_tab: null });
+      core.state.favorites = [];
+    }
+    if (p.has('downloaded')) later(() => {
+      const file = { download: 'd_new', name: p.get('downloaded') || 'report.pdf', state: 'in_progress', received: 1, total: 2 };
+      core.state.downloads.unshift(file);
+      core.pushState();
+      Object.assign(file, { state: 'done', received: 2 });
+      core.pushState();
+    });
     if (p.has('menu')) {
       later(() => {
         const row = doc.querySelectorAll('.row-tab')[3] || doc.querySelector('.row-tab');

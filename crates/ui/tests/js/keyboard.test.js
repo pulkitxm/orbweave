@@ -112,8 +112,8 @@
     const after = (change, tab) => Object.assign({}, before, { tabs: { t_agent: { id: 't_agent', owner: 'a_1' } }, downloads: [Object.assign({}, before.downloads[0], change, tab ? { tab } : {})] });
     const told = (next, from) => A.finishedDownloads(from || before, next);
     eq(told(after({ received: 9 })), []);
-    eq(told(after({ state: 'done' })), [{ failed: false, text: 'a.pdf downloaded' }]);
-    eq(told(after({ state: 'failed', error: 'no space' })), [{ failed: true, text: 'a.pdf did not download: no space' }]);
+    eq(told(after({ state: 'done' })), [{ download: 'd1', name: 'a.pdf', failed: false, text: 'a.pdf downloaded' }]);
+    eq(told(after({ state: 'failed', error: 'no space' })), [{ download: 'd1', name: 'a.pdf', failed: true, text: 'a.pdf did not download: no space' }]);
     eq(told(after({ state: 'done' }), after({ state: 'done' })), []);
     eq(told(after({ state: 'done' }, 't_agent')), []);
     eq(A.finishedDownloads(null, after({ state: 'done' })), []);

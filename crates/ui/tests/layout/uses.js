@@ -394,13 +394,102 @@
       await ui.change((state) => (state.downloads = [file].concat(state.downloads || [])));
       same(problems, 'a download that runs says nothing', !!ui.find('.toast'), false);
       await ui.change((state) => (state.downloads = [Object.assign({}, file, { state: 'done', path: '/tmp/report.pdf' })].concat(state.downloads.slice(1))));
-      same(problems, 'the message', (ui.find('.toast') || {}).textContent, 'report.pdf downloaded');
+      same(problems, 'the message', (ui.find('.toast > span') || {}).textContent, 'report.pdf downloaded');
+      same(problems, 'its one button', ui.all('.toast button').map((node) => node.textContent + ', ' + node.getAttribute('aria-label')), 'Open, Open report.pdf');
       OPENERS.downloads[1](ui);
       await ui.advance();
       same(problems, 'the first download has the keyboard', !!ui.view.document.activeElement.closest('.download'), true);
       same(problems, 'its button opens the file', ui.view.document.activeElement.getAttribute('aria-label'), 'Open report.pdf, 2 B');
       ui.view.document.activeElement.click();
       same(problems, 'the file that opens', sent(ui, 'download.open').map((message) => message.args), [{ download: 'd_new' }]);
+      ui.close();
+    },
+    'the message of a download opens the file': async (problems) => {
+      const told = async (query) => {
+        const ui = await open(query, 1000, 700);
+        const file = { download: 'd_new', name: 'report.pdf', state: 'in_progress', received: 1, total: 2 };
+        await ui.change((state) => state.downloads.unshift(file));
+        await ui.change((state) => (state.downloads[0] = Object.assign({}, file, { state: 'done' })));
+        return ui;
+      };
+      const asked = (ui, command) => sent(ui, command).map((message) => message.args.download);
+      const at = (ui) => ui.view.document.activeElement;
+      const last = (ui) => ui.core.log.filter((entry) => entry.type === 'focus').pop().target;
+
+      const clicked = await told('agents=1');
+      press(clicked, clicked.find('.toast button'));
+      await clicked.advance();
+      same(problems, 'a click opens the file', asked(clicked, 'download.open'), 'd_new');
+      same(problems, 'and the message leaves', !!clicked.find('.toast'), false);
+      same(problems, 'and the page has the keyboard', last(clicked), 'page');
+      clicked.close();
+
+      for (const query of ['agents=1', 'agents=1&hidden']) {
+        const keys = await told(query);
+        OPENERS['the sidebar'][1](keys);
+        await keys.advance();
+        same(problems, query + ', Focus sidebar goes to the button first', at(keys).getAttribute('aria-label'), 'Open report.pdf');
+        await keys.advance(30000);
+        same(problems, query + ', the message waits while the button has the keyboard', !!keys.find('.toast'), true);
+        OPENERS['the sidebar'][1](keys);
+        await keys.advance();
+        same(problems, query + ', and then to the sidebar', !!at(keys).closest('.sidebar'), true);
+        keys.close();
+      }
+
+      const menu = await told('agents=1');
+      menu.find('.toast button').focus();
+      key(menu, 'F10', { shiftKey: true });
+      await menu.advance();
+      await menu.advance(30000);
+      same(problems, 'the message waits under its menu', !!menu.find('.toast'), true);
+      same(problems, 'its menu', menu.all('.menu .menu-label').map((node) => node.textContent), 'Open,Show in folder');
+      menu.all('.menu-item')[1].click();
+      await menu.advance();
+      same(problems, 'the folder that is shown', asked(menu, 'download.reveal'), 'd_new');
+      same(problems, 'the message leaves after that', !!menu.find('.toast'), false);
+      menu.close();
+
+      const escaped = await told('agents=1');
+      escaped.find('.toast button').focus();
+      key(escaped, 'Escape');
+      await escaped.advance();
+      same(problems, 'Escape puts the message away', [!!escaped.find('.toast'), last(escaped)], [false, 'page']);
+      escaped.close();
+
+      const left = await told('agents=1');
+      await left.advance(9000);
+      same(problems, 'the message stays long enough to use', !!left.find('.toast'), true);
+      await left.advance(2000);
+      same(problems, 'and leaves by itself', !!left.find('.toast'), false);
+      left.close();
+    },
+    'a Space without tabs says how to open one': async (problems) => {
+      const keys = { linux: 'Ctrl+T', windows: 'Ctrl+T', macos: '\u2318T' };
+      for (const platform of Object.keys(keys)) {
+        const ui = await open('platform=' + platform, 1000, 700);
+        const line = () => ui.find('.page-start');
+        same(problems, platform + ', with a tab', shown(line()), false);
+        await ui.change((state) => Object.assign(state.spaces.find((s) => s.id === state.active_space), { pinned: [], today: [], active_tab: null }));
+        same(problems, platform + ', the line', Array.from(line().querySelector('button').children, (node) => node.textContent).join(' '), 'Press ' + keys[platform] + ' to open a tab');
+        press(ui, line().querySelector('button'));
+        await ui.advance();
+        same(problems, platform + ', a click opens the command bar', ui.view.document.activeElement.className, 'palette-field');
+        key(ui, 'Enter');
+        await ui.advance();
+        same(problems, platform + ', Return on the empty field goes nowhere', ['tab.show', 'space.switch', 'tab.open'].flatMap((command) => sent(ui, command)).length, 0);
+        key(ui, 'Escape');
+        await ui.advance();
+        line().querySelector('button').focus();
+        ui.view.document.activeElement.click();
+        await ui.advance();
+        same(problems, platform + ', so does the keyboard', shown(ui.find('.palette')), true);
+        ui.close();
+      }
+      const ui = await open('platform=linux', 1000, 700);
+      ui.core.deliver({ type: 'commands', commands: [] });
+      await ui.change((state) => Object.assign(state.spaces.find((s) => s.id === state.active_space), { pinned: [], today: [], active_tab: null }));
+      same(problems, 'without a shortcut', ui.find('.page-start').textContent, 'Open a tab');
       ui.close();
     },
     'a right click on the interface': async (problems) => {

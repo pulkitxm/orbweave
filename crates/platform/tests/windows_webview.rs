@@ -54,6 +54,10 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
 
     const SERVED_PAGE: &str = "<!doctype html><html><head><title>Served</title></head><body>served page</body></html>";
 
+    const FAILURE_PAGE: &str = "return [document.querySelector(\"h1\")?.textContent, document.getElementById(\"happened\")?.textContent, document.activeElement?.id].join(\" \");";
+
+    const FAILURE_WORDS: &str = "This page did not open The site refused the connection. retry";
+
     const CLIPBOARD_TEXT: &str = "orbweave clipboard check \u{e9}";
 
     #[derive(Default)]
@@ -76,6 +80,7 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
         probe: Option<WebViewId>,
         probe_failures: Vec<String>,
         closed_url: String,
+        closed_port: u16,
         crash_expected: bool,
         upload: Option<PathBuf>,
         choosers: Vec<bool>,
@@ -659,10 +664,55 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
                 .and_then(|listener| listener.local_addr())
                 .map(|address| address.port())
                 .unwrap_or_else(|error| fail(&format!("closed port: {error}")));
-            let url = format!("http://127.0.0.1:{closed}/");
-            with_state(|state| state.closed_url = url.clone());
+            let url = format!("http://127.0.0.1:{closed}/page");
+            with_state(|state| {
+                state.closed_url = url.clone();
+                state.closed_port = closed;
+            });
             app.load_url(probe, &url);
             wait_until(app, "load failure", |_| STATE.with_borrow(|state| !state.probe_failures.is_empty()));
+        });
+        step("a failed load shows the page of the browser", |app| {
+            eventually(app, id(|state| state.probe), FAILURE_PAGE, FAILURE_WORDS, "failure page");
+        });
+        step("the failed address stays and back is open", |app| {
+            let probe = id(|state| state.probe);
+            let url = STATE.with_borrow(|state| state.closed_url.clone());
+            check(app.url(probe).as_deref() == Some(url.as_str()), &format!("failed address {:?}", app.url(probe)));
+            check(app.can_go_back(probe) && !app.can_go_forward(probe), "back is open and forward is not");
+            let before = loads(probe);
+            app.go_back(probe);
+            wait_until(app, "the page before the failed one", move |app| loads(probe) > before && app.can_go_forward(probe));
+        });
+        step("forward returns to the failed address", |app| {
+            let probe = id(|state| state.probe);
+            let before = STATE.with_borrow(|state| state.probe_failures.len());
+            app.go_forward(probe);
+            wait_until(app, "second load failure", move |_| STATE.with_borrow(|state| state.probe_failures.len() > before));
+        });
+        step("the failure page is back", |app| {
+            eventually(app, id(|state| state.probe), FAILURE_PAGE, FAILURE_WORDS, "failure page after forward");
+        });
+        step("try again loads the wanted address", |app| {
+            let probe = id(|state| state.probe);
+            let before = loads(probe);
+            serve_pages(STATE.with_borrow(|state| state.closed_port));
+            app.eval(
+                probe,
+                World::Page,
+                "document.getElementById(\"retry\").click(); return \"clicked\";",
+                Box::new(move |app, _| {
+                    wait_until(app, "the page after trying again", move |app| {
+                        let url = STATE.with_borrow(|state| state.closed_url.clone());
+                        loads(probe) > before && app.url(probe) == Some(url) && app.title(probe).as_deref() == Some("Served")
+                    });
+                }),
+            );
+        });
+        step("trying again adds nothing to the history", |app| {
+            let probe = id(|state| state.probe);
+            check(app.can_go_back(probe) && !app.can_go_forward(probe), "the page took the place of the failure");
+            next(app);
         });
         step("views and windows can close while a view still opens", |app| close_while_opening(app, EARLY_CLOSES.to_vec()));
         step("probe view goes away", |app| {
@@ -896,8 +946,8 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
         if killed.is_empty() { Err(format!("no browser process found: {}", String::from_utf8_lossy(&output.stderr))) } else { Ok(()) }
     }
 
-    fn serve_attachment() -> u16 {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap_or_else(|error| fail(&format!("bind: {error}")));
+    fn serve_pages(port: u16) -> u16 {
+        let listener = TcpListener::bind(("127.0.0.1", port)).unwrap_or_else(|error| fail(&format!("bind: {error}")));
         let port = listener.local_addr().map(|address| address.port()).unwrap_or_else(|error| fail(&format!("port: {error}")));
         std::thread::spawn(move || {
             for stream in listener.incoming() {
@@ -975,7 +1025,7 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
             eprintln!("FAIL: watchdog expired");
             std::process::exit(2);
         });
-        let port = serve_attachment();
+        let port = serve_pages(0);
         with_state(|state| state.server_port = port);
         set_chrome_resolver(Box::new(|path| match path {
             "index.html" => Some(("text/html".to_string(), CHROME_HTML.as_bytes().to_vec())),

@@ -17,6 +17,7 @@
   const FOOT_LANE = 56;
   const TOAST_ROOM = 16;
   const TOAST_MS = 4000;
+  const FILE_TOAST_MS = 10000;
   const READ_MS = 60;
   const DRAG_SLOP = 4;
   const DRAG_HOLD = 300;
@@ -439,7 +440,9 @@
       iconButton('close', 'Close window', () => fire('window.close'), { command: 'window.close' }),
     ]);
     el.quickBar.addEventListener('pointerdown', dragWindow);
-    el.page = h('main', { class: 'page-area', 'aria-label': 'Page' }, [el.lane, el.panes, el.toastBox]);
+    el.start = h('button', { class: 'btn quiet', type: 'button', onclick: () => openPalette('', 'new_tab') });
+    el.startBox = h('div', { class: 'page-start', hidden: true }, [el.start]);
+    el.page = h('main', { class: 'page-area', 'aria-label': 'Page' }, [el.lane, el.panes, el.startBox, el.toastBox]);
     el.backdrop = h('div', { class: 'backdrop', hidden: true });
     el.peek = h('div', { class: 'peek-card', role: 'dialog', tabindex: '-1', 'aria-label': 'Peek', hidden: true });
     el.paletteField = h('input', {
@@ -548,9 +551,18 @@
     renderAgentBar();
     renderPeek();
     renderQuick();
+    renderStart();
     if (ui.palette.open) refreshPalette();
     relayout();
     dropHidden();
+  }
+
+  function renderStart() {
+    setHidden(el.startBox, ui.kind === 'quick' || !!activeId());
+    const keys = chord(shortcutFor('palette.open'));
+    if (el.startBox.hidden || el.start.dataset.keys === keys) return;
+    el.start.dataset.keys = keys;
+    fill(el.start, keys ? [h('span', { text: 'Press' }), h('kbd', { text: keys }), h('span', { text: 'to open a tab' })] : [h('span', { text: 'Open a tab' })]);
   }
 
   const applyMotion = Theme.watchMotion(doc, () => appearance().motion);
@@ -1359,7 +1371,7 @@
 
   function contextKey(event) {
     if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
-    const node = doc.activeElement && doc.activeElement.closest('.row, .favorite, .space-btn');
+    const node = doc.activeElement && doc.activeElement.closest('.row, .favorite, .space-btn, .toast');
     if (!node || doc.activeElement.closest('input')) return;
     event.preventDefault();
     const rect = node.getBoundingClientRect();
@@ -2014,13 +2026,33 @@
     else el.paletteField.blur();
   }
 
-  function toast(text, error) {
+  function toast(text, error, file) {
     if (!text) return;
-    const entry = { id: Math.random().toString(36).slice(2), text: String(text), error: !!error };
+    const entry = { id: Math.random().toString(36).slice(2), text: String(text), error: !!error, file: file || null };
+    const held = holdsToast();
     ui.toasts = [entry];
     renderToasts();
     relayout();
-    entry.timer = root.setTimeout(() => dismissToast(entry.id), Math.max(TOAST_MS, entry.text.length * READ_MS));
+    entry.timer = root.setTimeout(() => dismissToast(entry.id), Math.max(file ? FILE_TOAST_MS : TOAST_MS, entry.text.length * READ_MS));
+    if (held) rest();
+  }
+
+  function holdsToast() {
+    return el.toastBox.contains(origin());
+  }
+
+  function useFile(t, command) {
+    fire(command, { download: t.file.download });
+    dismissToast(t.id);
+    rest();
+  }
+
+  function fileMenu(event, t) {
+    event.preventDefault();
+    openMenu(event.clientX, event.clientY, [
+      { label: 'Open', icon: 'file', run: () => useFile(t, 'download.open') },
+      { label: 'Show in folder', icon: 'folderopen', run: () => useFile(t, 'download.reveal') },
+    ], origin(), t.file.name);
   }
 
   function dismissToast(id) {
@@ -2044,9 +2076,18 @@
   }
 
   function toastNode(t) {
-    const node = h('div', { class: 'toast' + (t.error ? ' error' : '') }, [t.error ? Icons.icon(doc, 'warning') : null, h('span', { dir: 'auto', text: t.text })]);
-    node.addEventListener('pointerenter', () => root.clearTimeout(t.timer));
-    node.addEventListener('pointerleave', () => (t.timer = root.setTimeout(() => dismissToast(t.id), TOAST_MS)));
+    const open = t.file && h('button', { class: 'btn small', type: 'button', text: 'Open', 'aria-label': 'Open ' + t.file.name, onclick: () => useFile(t, 'download.open') });
+    const node = h('div', { class: 'toast' + (t.error ? ' error' : '') }, [t.error ? Icons.icon(doc, 'warning') : null, h('span', { dir: 'auto', text: t.text }), open]);
+    const stay = () => root.clearTimeout(t.timer);
+    const leave = () => {
+      stay();
+      if (!node.contains(ui.menu ? ui.menu.opener : origin()) && !node.matches(':hover')) t.timer = root.setTimeout(() => dismissToast(t.id), TOAST_MS);
+    };
+    node.addEventListener('pointerenter', stay);
+    node.addEventListener('pointerleave', leave);
+    node.addEventListener('focusin', stay);
+    node.addEventListener('focusout', () => root.setTimeout(leave));
+    if (t.file) node.addEventListener('contextmenu', (event) => fileMenu(event, t));
     return node;
   }
 
@@ -2369,7 +2410,7 @@
     if (ui.kind === 'quick') return undefined;
     closeOverlays();
     if (peekHolds()) return afterPeek(focusSidebar);
-    const asked = !ui.revealed && !el.floating.contains(doc.activeElement) && el.floating.querySelector('[data-focus], .prompt');
+    const asked = (!ui.revealed && !el.floating.contains(doc.activeElement) && el.floating.querySelector('[data-focus], .prompt')) || (!el.sidebar.contains(origin()) && !holdsToast() && el.toastBox.querySelector('button'));
     if (canFocus(asked)) {
       asked.focus();
       return ui.away ? takeFocus() : undefined;
@@ -2417,6 +2458,10 @@
     if (event.key !== 'Escape' || event.defaultPrevented) return;
     event.preventDefault();
     if (ui.downloadsOpen) return toggleDownloads(false);
+    if (holdsToast()) {
+      dismissToast(ui.toasts[0].id);
+      return rest();
+    }
     if (ui.find.open && el.findBar.contains(doc.activeElement)) return closeFind();
     if (peekInfo()) return fire('peek.close');
     if (ui.revealed) {
@@ -2533,7 +2578,7 @@
       const platform = ui.state && ui.state.platform;
       ui.state = message.state;
       if (ui.state.platform !== platform) refreshTips();
-      finished.forEach((download) => (ui.downloadsOpen ? say(download.text) : toast(download.text, download.failed)));
+      finished.forEach((download) => (ui.downloadsOpen ? say(download.text) : toast(download.text, download.failed, download.failed ? null : download)));
       if ((windowInfo().page || page) && windowInfo().page !== page) followPage();
       const after = !!appearance().sidebar_hidden;
       if (appearance().sidebar_width !== width && !el.app.classList.contains('resizing')) ui.localWidth = null;

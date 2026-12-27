@@ -39,6 +39,20 @@
     ok(!built.flat.some((i) => i.args.tab === 't_news'));
   });
 
+  test('an empty query never offers a tab of another Space', () => {
+    const state = F.state();
+    const elsewhere = { type: 'tab', id: 't_elsewhere', url: 'https://plans.test/', title: 'Plans', last_active_ms: 99 };
+    state.spaces.find((space) => space.id === 's_work').today.push(elsewhere);
+    const offers = (query, mode) => P.build({ state, query, mode, tab: null }).flat.some((item) => item.args.tab === 't_elsewhere');
+    for (const mode of ['new_tab', 'current']) for (const query of ['', '  ']) eq([mode, query, offers(query, mode)], [mode, query, false]);
+    ok(offers('plans', 'new_tab'));
+    state.active_space = 's_work';
+    eq(P.build({ state, query: '', tab: null }).flat[0].args, { tab: 't_elsewhere' });
+    state.spaces.push({ id: 's_new', name: 'New', pinned: [], today: [] });
+    state.active_space = 's_new';
+    eq(P.build({ state, query: '', tab: null }).flat, []);
+  });
+
   test('an empty new tab is not offered as a place to go back to', () => {
     const state = F.state();
     state.tabs.t_docs.url = 'orbweave://chrome/start.html';

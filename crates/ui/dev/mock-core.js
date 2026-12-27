@@ -24,6 +24,7 @@
   const listeners = [];
 
   const COMMANDS = [
+    { id: 'palette.open', title: 'New tab', summary: 'Open the command bar', shortcut: options.platform && options.platform !== 'macos' ? 'Ctrl+T' : 'Cmd+T' },
     { id: 'sidebar.toggle', title: 'Show or hide sidebar', summary: 'Hide or show the sidebar', shortcut: 'Cmd+S' },
     { id: 'tab.reopen', title: 'Reopen closed tab', summary: 'Bring back the last closed tab', shortcut: 'Cmd+Shift+T' },
     { id: 'tab.copy.url', title: 'Copy link', summary: 'Copy the address of the current tab', shortcut: 'Cmd+Shift+C' },
