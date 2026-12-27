@@ -1690,7 +1690,7 @@
     return undefined;
   }
 
-  function uncover(event) {
+  function uncoverFocus(event) {
     if (!ui.downloadsOpen || el.downloads.contains(event.target)) return;
     const cover = el.downloads.getBoundingClientRect();
     const node = event.target.getBoundingClientRect();
@@ -2718,7 +2718,7 @@
     root.addEventListener('pointermove', movePointer);
     root.addEventListener('pointerup', endPointer);
     root.addEventListener('pointercancel', cancelDrag);
-    el.sidebar.addEventListener('focusin', uncover);
+    el.sidebar.addEventListener('focusin', uncoverFocus);
     rove(el.favorites);
     rove(el.spaces);
     el.spaces.addEventListener('keydown', spaceKey);

@@ -59,6 +59,26 @@ fn logic_modules_pass_under_jsc() {
 }
 
 #[test]
+fn no_function_of_a_file_replaces_another() {
+    for entry in std::fs::read_dir(crate_dir().join("assets")).expect("assets exist") {
+        let path = entry.expect("dir entry").path();
+        if path.extension().is_none_or(|extension| extension != "js") {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).expect("a script");
+        let named = |line: &str| {
+            let line = line.strip_prefix("  ")?;
+            let rest = line.strip_prefix("async ").unwrap_or(line).strip_prefix("function ")?;
+            rest.split_once('(').map(|(name, _)| name.to_owned())
+        };
+        let mut names = std::collections::HashSet::new();
+        for name in source.lines().filter_map(named) {
+            assert!(names.insert(name.clone()), "{} has two functions called {name}", path.display());
+        }
+    }
+}
+
+#[test]
 fn every_logic_module_is_a_served_asset() {
     for module in LOGIC_MODULES {
         assert!(orbweave_ui::asset(module).is_some(), "{module} is not served");

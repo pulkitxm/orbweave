@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 const DELETE: u32 = 119;
 const ESCAPE: u32 = 9;
 const QUIET: Duration = Duration::from_millis(1200);
+const CLICKS_ARE_FOR_THE_PAGE: Duration = Duration::from_millis(500);
 const ASKS: &str = "<script>navigator.geolocation.getCurrentPosition(() => { document.title = 'allowed'; }, (error) => { document.title = error.code === 1 ? 'blocked' : 'allowed'; }, { timeout: 1500 });</script>";
 const KEEPS: &str =
     "<script>document.cookie = 'signed=synthetic; max-age=3600'; localStorage.setItem('signed', 'synthetic ' + Date.now());</script>";
@@ -312,6 +313,7 @@ fn a_person_allows_a_site_every_time_and_ends_it_in_the_site_panel() {
     for name in ["Block", "Allow"] {
         screen.see("push button", name);
     }
+    std::thread::sleep(CLICKS_ARE_FOR_THE_PAGE);
     press("push button", "Allow every time");
     screen.titled(&tab, "allowed");
     assert_eq!(answer(), "allow");

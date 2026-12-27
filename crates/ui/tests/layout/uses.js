@@ -65,12 +65,13 @@
       };
       await show();
       const stops = [];
-      for (let at = 0; at < 9; at += 1) {
+      const controls = ui.all('.dialog select, .dialog input, .dialog button').length;
+      for (let at = 0; at <= controls; at += 1) {
         stops.push(ui.view.document.activeElement);
         key(ui, 'Tab');
       }
       same(problems, 'Tab stays in the dialog', stops.every((stop) => stop.closest('.dialog')), true);
-      same(problems, 'and comes back to the first control', stops[8] === stops[0], true);
+      same(problems, 'and comes back to the first control', stops[controls] === stops[0] && new Set(stops).size === controls, true);
       key(ui, 'Escape');
       await ui.advance();
       same(problems, 'Escape closes it', opened(), false);
@@ -78,7 +79,7 @@
       await show();
       same(problems, 'only history is chosen', ui.all('.check input:checked').length, 1);
       same(problems, 'there is no warning for history', text('.dialog-note'), '');
-      ui.all('.check input')[1].click();
+      ui.all('.check').find((node) => node.textContent === 'Cookies and site data').querySelector('input').click();
       same(problems, 'cookies are said to go further back', text('.dialog-note').startsWith('Cookies and site data cannot be limited in time'), true);
       press(ui, ui.find('.dialog .danger'));
       await ui.advance();
