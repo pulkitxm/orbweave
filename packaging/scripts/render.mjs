@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -28,6 +28,16 @@ export const ASSETS = Object.freeze({
   SHA_WINDOWS_X64_MSI: "windows-x64.msi",
   SHA_WINDOWS_ARM64_MSI: "windows-arm64.msi",
 });
+
+export const RELEASE_FILES = Object.freeze([
+  ...Object.values(ASSETS),
+  "macos-universal",
+  "macos-universal.dmg",
+  "linux-x64",
+  "linux-arm64",
+  "windows-x64.exe",
+  "windows-arm64.exe",
+]);
 
 const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.]+)?$/;
 
@@ -103,21 +113,20 @@ export function variables({ version, sums, date }) {
     PRODUCT_CODE_X64: productCode(version, "x64"),
     PRODUCT_CODE_ARM64: productCode(version, "arm64"),
   };
-  const missing = [];
+  checkFiles(version, sums, Object.values(ASSETS));
   for (const [key, suffix] of Object.entries(ASSETS)) {
-    const name = `orbweave-${version}-${suffix}`;
-    const sha = sums.get(name);
-    if (sha === undefined) {
-      missing.push(name);
-      continue;
-    }
+    const sha = sums.get(`orbweave-${version}-${suffix}`);
     vars[key] = sha;
     vars[`${key}_UPPER`] = sha.toUpperCase();
   }
+  return vars;
+}
+
+function checkFiles(version, sums, suffixes) {
+  const missing = suffixes.map((suffix) => `orbweave-${version}-${suffix}`).filter((name) => !sums.has(name));
   if (missing.length > 0) {
     throw new Error(`SHA256SUMS has no entry for ${missing.join(", ")}`);
   }
-  return vars;
 }
 
 export function fill(template, vars) {
@@ -170,9 +179,20 @@ export function srcinfo(pkgbuild) {
   return lines.join("\n") + "\n";
 }
 
-export function releaseNotes(version) {
+export function changeNotes(version, packaging = PACKAGING) {
+  const path = join(packaging, "notes", `${checkVersion(version)}.md`);
+  const text = existsSync(path) ? readFileSync(path, "utf8").replaceAll("\r\n", "\n").trim() : "";
+  if (text === "") {
+    throw new Error(`packaging/notes/${version}.md is missing or empty; write what is new in ${version} before tagging it`);
+  }
+  return text;
+}
+
+export function releaseNotes(version, packaging = PACKAGING) {
   const tag = `v${version}`;
+  const written = existsSync(join(packaging, "notes", `${version}.md`));
   return [
+    ...(written ? [changeNotes(version, packaging), ""] : []),
     "## Install",
     "",
     "| Platform | Command |",
@@ -181,8 +201,6 @@ export function releaseNotes(version) {
     '| Windows | `powershell -c "irm https://orbweave.pulkit.page/install.ps1 \\| iex"` |',
     "| Homebrew | `brew install pulkitxm/tap/orbweave` |",
     "| Scoop | `scoop bucket add pulkitxm https://github.com/pulkitxm/scoop-bucket` then `scoop install orbweave` |",
-    "| npm | `npm i -g @pulkitxm/orbweave` |",
-    "| Python | `uvx orbweave` |",
     "| Cargo | `cargo binstall orbweave` or `cargo install orbweave --locked` |",
     "| Docker | `docker run --rm -it ghcr.io/pulkitxm/orbweave:" + version + " --version` |",
     "",
@@ -196,6 +214,7 @@ export function releaseNotes(version) {
 }
 
 export function render({ version, sums, date, out, packaging = PACKAGING }) {
+  checkFiles(version, sums, RELEASE_FILES);
   const vars = variables({ version, sums, date });
   const written = [];
   for (const [from, to] of TEMPLATES) {
@@ -208,7 +227,7 @@ export function render({ version, sums, date, out, packaging = PACKAGING }) {
   const pkgbuild = readFileSync(join(out, "aur/PKGBUILD"), "utf8");
   writeFileSync(join(out, "aur/.SRCINFO"), srcinfo(pkgbuild));
   written.push("aur/.SRCINFO");
-  writeFileSync(join(out, "notes.md"), releaseNotes(version));
+  writeFileSync(join(out, "notes.md"), releaseNotes(version, packaging));
   written.push("notes.md");
   return written;
 }
@@ -239,12 +258,16 @@ export function main(argv) {
     process.stdout.write(channelOf(argv[1] ?? "") + "\n");
     return;
   }
+  if (command === "changes") {
+    process.stdout.write(changeNotes(argv[1] ?? "") + "\n");
+    return;
+  }
   if (command === "notes") {
     process.stdout.write(releaseNotes(checkVersion(argv[1] ?? "")));
     return;
   }
   if (command !== "manifests") {
-    throw new Error("usage: render.mjs <manifests|product-code|channel|pypi-version|notes> ...");
+    throw new Error("usage: render.mjs <manifests|product-code|channel|pypi-version|changes|notes> ...");
   }
   const version = option(argv, "version");
   const sumsPath = option(argv, "sums");

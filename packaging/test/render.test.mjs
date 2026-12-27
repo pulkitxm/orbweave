@@ -1,16 +1,29 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, readdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { buildIco, pngSize } from "../scripts/ico.mjs";
-import { ASSETS, TEMPLATES, channelOf, fill, parseSums, productCode, pypiVersion, releaseNotes, render, srcinfo, variables } from "../scripts/render.mjs";
+import {
+  RELEASE_FILES,
+  TEMPLATES,
+  changeNotes,
+  channelOf,
+  fill,
+  parseSums,
+  productCode,
+  pypiVersion,
+  releaseNotes,
+  render,
+  srcinfo,
+  variables,
+} from "../scripts/render.mjs";
 
 const VERSION = "1.2.3";
 
 function fakeSums(version) {
-  return Object.values(ASSETS)
+  return RELEASE_FILES
     .map((suffix) => `${createHash("sha256").update(suffix).digest("hex")}  orbweave-${version}-${suffix}`)
     .join("\n");
 }
@@ -61,6 +74,21 @@ test("every asset needs a checksum", () => {
   const sums = parseSums(fakeSums(VERSION));
   sums.delete(`orbweave-${VERSION}-windows-arm64.msi`);
   assert.throws(() => variables({ version: VERSION, sums, date: "2026-12-24" }), /windows-arm64\.msi/);
+});
+
+test("a release without one of its files is not rendered", () => {
+  const out = mkdtempSync(join(tmpdir(), "orbweave-render-"));
+  for (const suffix of RELEASE_FILES) {
+    const sums = parseSums(fakeSums(VERSION));
+    sums.delete(`orbweave-${VERSION}-${suffix}`);
+    assert.throws(
+      () => render({ version: VERSION, sums, date: "2026-12-24", out }),
+      (error) => error.message.endsWith(`no entry for orbweave-${VERSION}-${suffix}`),
+      suffix,
+    );
+  }
+  assert.equal(RELEASE_FILES.length, 14);
+  assert.equal(new Set(RELEASE_FILES).size, RELEASE_FILES.length);
 });
 
 test("unknown placeholders fail instead of leaking", () => {
@@ -181,6 +209,26 @@ test("release notes list the install commands", () => {
   assert.match(notes, /install\.sh/);
   assert.match(notes, /Open Anyway/);
   assert.match(notes, /ghcr\.io\/pulkitxm\/orbweave:1\.2\.3/);
+  assert.ok(notes.startsWith("## Install\n"));
+});
+
+test("the change notes of a version open its release notes", () => {
+  const packaging = mkdtempSync(join(tmpdir(), "orbweave-notes-"));
+  assert.throws(() => changeNotes(VERSION, packaging), /packaging\/notes\/1\.2\.3\.md is missing or empty/);
+  mkdirSync(join(packaging, "notes"));
+  writeFileSync(join(packaging, "notes", `${VERSION}.md`), "\r\n");
+  assert.throws(() => releaseNotes(VERSION, packaging), /missing or empty/);
+  writeFileSync(join(packaging, "notes", `${VERSION}.md`), "## What's new\r\n\r\n- Faster.\r\n");
+  assert.ok(releaseNotes(VERSION, packaging).startsWith("## What's new\n\n- Faster.\n\n## Install\n"));
+});
+
+test("the written change notes are named after a version and say what is new", () => {
+  const notes = join(import.meta.dirname, "..", "notes");
+  for (const name of readdirSync(notes)) {
+    const version = name.replace(/\.md$/, "");
+    channelOf(version);
+    assert.match(changeNotes(version), /^## What's new\n\n- /, name);
+  }
 });
 
 test("the ICO writer embeds PNG frames", () => {

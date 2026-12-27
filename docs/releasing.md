@@ -16,7 +16,7 @@ The release waits for the tests and the macOS, Windows and Linux builds. The Doc
 
 ### When a job fails
 
-Rerun the failed jobs of the same workflow run. A release that is already published keeps its files: the `release` job downloads them again and hands them to the channels, so checksums stay the same. A release that was left as a draft gets its files again and is then published. Do not rerun every job once the update manifest is out: `update-manifest` refuses a version it has already published.
+Rerun the failed jobs of the same workflow run. A release that is already published keeps its files: the `release` job downloads them again and hands them to the channels, so checksums stay the same. A release that was left as a draft gets its files again and is then published. Do not rerun every job once the update manifest is out: `update-manifest` refuses a version it has already published. Never push a tag a second time after its release is out: the new run has a higher build number than the published files, and the `release` job stops because browsers would install that version again and again.
 
 ## Build numbers
 
@@ -73,7 +73,7 @@ Docker images push to `ghcr.io/pulkitxm/orbweave` with `GITHUB_TOKEN`. `packagin
 | Channel | How it updates |
 |---|---|
 | GitHub Releases | `release` job |
-| Update manifest | `update-manifest.yml` called with `mode: publish`, which signs `manifest/<channel>.json` on the `update-manifests` branch and redeploys the site |
+| Update manifest | `update-manifest.yml` called with `mode: publish`, which signs `manifest/<channel>.json` on the `update-manifests` branch; the site reads it from there |
 | Homebrew (`brew install pulkitxm/tap/orbweave`) | one cask for macOS (app plus the `orbweave` command) and Linux (the tarball's binary), committed to `pulkitxm/homebrew-tap` |
 | Scoop | `bucket/orbweave.json` in `pulkitxm/scoop-bucket`, with `checkver` and `autoupdate` |
 | winget (`Pulkitxm.Orbweave`) | MSI manifests submitted with `wingetcreate submit`; see below |
