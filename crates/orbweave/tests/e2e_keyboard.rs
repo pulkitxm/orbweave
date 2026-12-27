@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use orbweave_net::http::{Exchange, Request, Response, Router, Server, ServerConfig};
-use screen::{CONTROL, Node, SHIFT, Screen, on_page};
+use screen::{CONTROL, FOCUSED, Node, SHIFT, Screen, on_page};
 use secure::SelfSigned;
 use serde_json::json;
 
@@ -203,7 +203,7 @@ fn what_closes_gives_the_keyboard_back_to_the_page_that_had_it() {
         screen.click(x, 400);
         let mut typed = String::new();
         let mut type_on = || {
-            std::thread::sleep(QUIET);
+            screen.wait("the keyboard on the page", || on_page(&screen.tree()).then_some(()));
             screen.write("ab");
             typed.push_str("ab");
             screen.titled(tab, &format!("has {typed}"));
@@ -257,8 +257,15 @@ fn a_copied_link_is_told_and_the_history_opens_ready_to_search() {
     let Some(screen) = Screen::open() else { return };
     screen.open_tab(&pages.url("field"));
     screen.click(800, 400);
+    let notices = screen.wait("the place for notices", || {
+        screen.tree().into_iter().skip_while(|node| !node.at("landmark", "Page")).find(|node| node.role == "status bar")
+    });
     screen.key(&[CONTROL, SHIFT], COPY);
-    screen.wait("the notice about the link", || screen.tree().iter().any(|node| screen.text(node).contains("Link copied")).then_some(()));
+    screen.wait("the notice about the link", || {
+        let mut shown = Vec::new();
+        screen.walk(&notices.bus, &notices.path, 0, &mut shown);
+        shown.iter().any(|node| screen.text(node).contains("Link copied")).then_some(())
+    });
     screen.lands(&[CONTROL], HISTORY, "entry", "Search history");
 }
 
@@ -555,25 +562,24 @@ fn to_sidebar(screen: &Screen, title: &str) {
     screen.key(&[CONTROL, SHIFT], SIDEBAR);
     screen.wait("the keyboard in the list of tabs", || screen.focused().filter(|node| node.role == "tree item"));
     screen.key(&[], HOME);
-    screen.wait(&format!("the row {title}"), || {
-        let found = screen.focused().filter(|node| node.at("tree item", title));
-        if found.is_none() {
-            screen.key(&[], DOWN);
-        }
-        found
-    });
+    screen.wait("the keyboard on the first row", || screen.tree().iter().find(|node| node.role == "tree item")?.is(FOCUSED).then_some(()));
+    step_down_to(screen, &format!("the row {title}"), |node| node.at("tree item", title));
+}
+
+fn step_down_to(screen: &Screen, what: &str, wanted: impl Fn(&Node) -> bool) {
+    let first = screen.wait(what, || screen.focused());
+    let mut place = first.clone();
+    while !wanted(&place) {
+        screen.key(&[], DOWN);
+        place = screen.wait(what, || screen.focused().filter(|node| node.path != place.path));
+        assert_ne!(place.path, first.path, "{what} is not in the list");
+    }
 }
 
 fn choose(screen: &Screen, item: &str) {
     screen.key(&[SHIFT], MENU);
     screen.wait("the menu", || screen.focused().filter(|node| node.role == "menu item"));
-    screen.wait(&format!("the entry {item}"), || {
-        let found = screen.focused().filter(|node| node.name == item);
-        if found.is_none() {
-            screen.key(&[], DOWN);
-        }
-        found
-    });
+    step_down_to(screen, &format!("the entry {item}"), |node| node.name == item);
     screen.key(&[], RETURN);
 }
 

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use orbweave_net::http::{Exchange, Request, Response, Router, Server, ServerConfig};
 use screen::{CONTROL, Screen};
-use serde_json::json;
+use serde_json::{Value, json};
 
 const PAGE: [u8; 3] = [32, 48, 64];
 const NEXT: u32 = 23;
@@ -52,6 +52,25 @@ fn a_tab_that_wakes_shows_an_empty_page_and_then_its_own() {
     let seen = colors_after(&screen, || screen.key(&[CONTROL], NEXT));
     assert_eq!(seen.last(), Some(&PAGE), "the page did not come back: {seen:?}");
     assert!(seen.iter().all(|color| [PAGE, WHITE].contains(color)), "another color showed through: {seen:?}");
+}
+
+#[test]
+fn the_marks_of_a_search_leave_the_page_with_it() {
+    const WORDS: &str = "data:text/html,<title>words</title><body style=\"margin:0;color:transparent;font:200px monospace\">mm mm";
+    let Some(screen) = Screen::open() else { return };
+    let tab = screen.open_tab(WORDS);
+    screen.titled(&tab, "words");
+    let second = || screen.pixel(740, 150);
+    screen.wait("the plain page", || (second() == WHITE).then_some(()));
+    for ends in
+        [&|| screen.person("find.close", json!({ "tab": tab })), &|| screen.person("find.in.page", json!({ "tab": tab, "text": "x" }))]
+            as [&dyn Fn() -> Value; 2]
+    {
+        screen.person("find.in.page", json!({ "tab": tab, "text": "mm" }));
+        screen.wait("the second match to be marked", || (second() != WHITE).then_some(()));
+        ends();
+        screen.wait("the marks to leave", || (second() == WHITE).then_some(()));
+    }
 }
 
 #[test]

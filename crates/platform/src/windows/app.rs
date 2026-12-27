@@ -929,6 +929,15 @@ impl App {
         }
     }
 
+    pub fn end_find(&mut self, id: WebViewId) {
+        if let Some(entry) = self.webviews.get_mut(&id) {
+            entry.find_term = None;
+        }
+        if let Access::Live(live) = self.access(id) {
+            capture::end_find(&live.webview);
+        }
+    }
+
     pub fn session_state(&self, id: WebViewId) -> Option<Vec<u8>> {
         self.webviews.get(&id)?.history.as_ref().map(History::encode)
     }

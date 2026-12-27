@@ -2,9 +2,16 @@ use std::collections::VecDeque;
 
 use orbweave_core::PageSettings;
 use orbweave_platform::App;
+use orbweave_registry::Permission;
+use serde_json::Value;
 
+use super::common::{Live, Then};
+use super::engine;
+use super::vault_store::site_origin;
 use crate::browser::Browser;
-use crate::commands::data::jobs::background;
+use crate::commands::data::jobs;
+use crate::commands::surfaces::policy;
+use crate::error::{CommandError, ErrorCode, Failure};
 
 type Start = Box<dyn FnOnce(&mut Browser)>;
 
@@ -12,6 +19,17 @@ type Start = Box<dyn FnOnce(&mut Browser)>;
 pub struct Queue {
     busy: bool,
     waiting: VecDeque<Start>,
+    leaving: Vec<String>,
+}
+
+impl Queue {
+    pub fn busy(&self) -> bool {
+        self.busy
+    }
+
+    pub fn leaving(&self, id: &str) -> bool {
+        self.leaving.iter().any(|leaving| leaving == id)
+    }
 }
 
 pub fn read<T: Send + 'static>(
@@ -19,7 +37,59 @@ pub fn read<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
     finish: impl FnOnce(&mut Browser, &mut App, T) + 'static,
 ) {
-    background(browser, "vault", work, finish);
+    jobs::background(browser, "vault", work, finish);
+}
+
+pub fn read_for_page(
+    browser: &mut Browser,
+    live: &Live,
+    work: impl FnOnce() -> Result<String, CommandError> + Send + 'static,
+    kept: impl FnOnce(&Browser) -> Result<(), CommandError> + 'static,
+    done: Then<String>,
+) {
+    let (caller, tab) = (live.caller.clone(), live.tab.clone());
+    let site = site_origin(&browser.tab_url(&tab));
+    let wait = engine::hold(
+        browser,
+        &live.tab,
+        Box::new(move |browser, app, secret| {
+            let secret = secret.and_then(|secret| {
+                policy::still_allowed(browser, &caller, &tab, Permission::Sensitive)?;
+                kept(browser)?;
+                if site_origin(&browser.tab_url(&tab)) != site {
+                    return Err(CommandError::new(ErrorCode::NotActionable, "the page changed before the vault answered")
+                        .with_hint("snapshot")
+                        .into());
+                }
+                Ok(secret.as_str().unwrap_or_default().to_owned())
+            });
+            done(browser, app, secret);
+        }),
+    );
+    read(browser, work, move |browser, app, secret| {
+        engine::release(browser, app, wait, secret.map(Value::from).map_err(Failure::Command));
+    });
+}
+
+pub fn remove<T: Send + 'static>(
+    browser: &mut Browser,
+    id: String,
+    work: impl FnOnce(&mut PageSettings, &str) -> T + Send + 'static,
+    finish: impl FnOnce(&mut Browser, &mut App, T) + 'static,
+) {
+    browser.page.vault_queue.leaving.push(id.clone());
+    let gone = id.clone();
+    change(
+        browser,
+        move |settings| work(settings, &id),
+        move |browser, app, value| {
+            let leaving = &mut browser.page.vault_queue.leaving;
+            if let Some(at) = leaving.iter().position(|id| *id == gone) {
+                leaving.swap_remove(at);
+            }
+            finish(browser, app, value);
+        },
+    );
 }
 
 pub fn change<T: Send + 'static>(
@@ -29,7 +99,7 @@ pub fn change<T: Send + 'static>(
 ) {
     let start: Start = Box::new(move |browser| {
         let before = browser.settings.page.clone();
-        background(
+        let started = jobs::start(
             browser,
             "vault",
             move || {
@@ -47,8 +117,14 @@ pub fn change<T: Send + 'static>(
                     None => browser.page.vault_queue.busy = false,
                 }
                 finish(browser, app, value);
+                if browser.quitting && !browser.page.vault_queue.busy {
+                    browser.leave(app);
+                }
             },
         );
+        if !started {
+            browser.page.vault_queue.busy = false;
+        }
     });
     if std::mem::replace(&mut browser.page.vault_queue.busy, true) {
         browser.page.vault_queue.waiting.push_back(start);

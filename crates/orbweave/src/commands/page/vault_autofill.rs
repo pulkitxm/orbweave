@@ -4,7 +4,7 @@ use orbweave_platform::{App, UserScript, WebViewId, World};
 use serde_json::{Value, json};
 
 use super::form_autofill::{self, RULES};
-use super::vault::{remember_secret, secret_value, touch};
+use super::vault::{remember_secret, secret_value, still_saved, touch};
 use super::vault_store::{logins_for_page, site_origin};
 use super::{engine, person_page, vault_queue};
 use crate::browser::Browser;
@@ -167,7 +167,8 @@ pub fn on_record(browser: &mut Browser, app: &mut App, tab: &str, webview: WebVi
                 browser,
                 move || (values(&entry, &fields, &secret_value), entry, fields),
                 move |browser, app, (pairs, entry, fields)| match pairs {
-                    _ if !still_asking(browser, &tab, &origin) => {}
+                    _ if !still_asking(browser, &tab, &origin) || !browser.settings.page.autofill_passwords => {}
+                    _ if still_saved(browser, &entry).is_err() => {}
                     Ok(pairs) if pairs.is_empty() => {}
                     Ok(pairs) => fill(browser, app, &tab, &entry, &fields, &pairs, &fill_script(&origin, &document, &pairs)),
                     Err(error) => crate::commands::browse::window::toast(browser, app, &error.message),

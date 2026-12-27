@@ -320,11 +320,10 @@ fn vault_fields(
                 return vault_fields(browser, app, live, pending, index + 1, results, report, strict, submit, action, responder);
             };
             let reference_target = display_ref(field.get("ref").and_then(Value::as_str).unwrap_or_default());
-            let tab = live.tab.clone();
             vault::fill_secret(
                 browser,
                 app,
-                &tab,
+                &live.clone(),
                 &reference_target.clone(),
                 &reference,
                 Box::new(move |browser, app, filled| {

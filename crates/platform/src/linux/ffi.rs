@@ -463,6 +463,7 @@ api! {
     fn webkit_web_view_get_snapshot_finish(view: Ptr, result: Ptr, error: *mut *mut GError) -> Ptr;
     fn webkit_web_view_get_find_controller(view: Ptr) -> Ptr;
     fn webkit_find_controller_search(controller: Ptr, text: *const c_char, options: u32, max: c_uint);
+    fn webkit_find_controller_search_finish(controller: Ptr);
     fn webkit_find_controller_search_next(controller: Ptr);
     fn webkit_find_controller_search_previous(controller: Ptr);
     fn webkit_web_view_get_session_state(view: Ptr) -> Ptr;

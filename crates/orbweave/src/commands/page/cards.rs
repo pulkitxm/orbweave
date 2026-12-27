@@ -3,7 +3,7 @@ use orbweave_platform::App;
 use orbweave_registry::{CommandSpec, Effects, Example, Field, Permission, Shape};
 use serde_json::{Value, json};
 
-use super::common::{ACT, ACTION_TIMEOUT, Access, Then, action_params, display_ref, envelope_shape, text, with_live};
+use super::common::{ACT, ACTION_TIMEOUT, Access, Live, Then, action_params, display_ref, envelope_shape, text, with_live};
 use super::envelope::{Action, envelope_text, finish};
 use super::form_autofill::{Form, Job, card_value, job_body};
 use super::vault::{remember_secret, vault_spec};
@@ -25,6 +25,10 @@ pub fn commands() -> Vec<Command> {
 
 fn unusable(message: &str) -> CommandError {
     CommandError::new(ErrorCode::NotActionable, message)
+}
+
+pub fn still_kept(browser: &Browser, id: &str) -> bool {
+    browser.settings.page.card(id).is_some() && !browser.page.vault_queue.leaving(id)
 }
 
 fn missing(id: &str) -> CommandError {
@@ -266,11 +270,9 @@ fn remove() -> Command {
         )
     };
     Command::new(spec, |ctx, args, responder| {
-        vault_queue::change(
-            ctx.browser,
-            move |settings| remove_card(settings, text(&args, "id").unwrap_or_default()),
-            |_browser, _app, removed| responder.result(removed.map(|card| card_value_of(&card))),
-        );
+        vault_queue::remove(ctx.browser, text(&args, "id").unwrap_or_default().to_owned(), remove_card, |_browser, _app, removed| {
+            responder.result(removed.map(|card| card_value_of(&card)))
+        });
     })
     .with_text(|value| format!("removed {}", card_line(value)))
 }
@@ -326,12 +328,12 @@ fn frame_allowed(page: &str, top: &str, frame: Option<&str>) -> Result<String, C
     Ok(origin)
 }
 
-fn fill_part(browser: &mut Browser, app: &mut App, tab: &str, target: &str, card: CardEntry, kind: &'static str, done: Then<Value>) {
-    let tab = tab.to_owned();
+fn fill_part(browser: &mut Browser, app: &mut App, live: Live, target: &str, card: CardEntry, kind: &'static str, done: Then<Value>) {
+    let tab = live.tab.clone();
     engine::call(
         browser,
         app,
-        &tab.clone(),
+        &live.tab.clone(),
         "origin",
         json!({ "target": target }),
         Box::new(move |browser, app, found| {
@@ -345,14 +347,16 @@ fn fill_part(browser: &mut Browser, app: &mut App, tab: &str, target: &str, card
                 Err(error) => return done(browser, app, Err(Failure::Command(error))),
             };
             let field = get("ref").unwrap_or_default().to_owned();
-            let from = card.clone();
-            vault_queue::read(
+            let (from, id) = (card.clone(), card.id.clone());
+            vault_queue::read_for_page(
                 browser,
-                move || card_value(&from, kind, &card_number),
-                move |browser, app, value| match value {
-                    Ok(value) => put_part(browser, app, tab, field, origin, card, (kind, value.unwrap_or_default()), done),
-                    Err(error) => done(browser, app, Err(Failure::Command(error))),
-                },
+                &live,
+                move || card_value(&from, kind, &card_number).map(Option::unwrap_or_default),
+                move |browser| if still_kept(browser, &id) { Ok(()) } else { Err(missing(&id)) },
+                Box::new(move |browser, app, value| match value {
+                    Ok(value) => put_part(browser, app, tab, field, origin, card, (kind, value), done),
+                    Err(failure) => done(browser, app, Err(failure)),
+                }),
             );
         }),
     );
@@ -444,7 +448,7 @@ fn fill() -> Command {
             fill_part(
                 browser,
                 app,
-                &live.tab,
+                live,
                 &target,
                 card,
                 kind,

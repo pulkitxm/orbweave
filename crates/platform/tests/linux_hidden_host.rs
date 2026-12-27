@@ -417,7 +417,8 @@ mod scenario {
 
     fn page_prints(app: &mut App, then: impl FnOnce(&mut App) + 'static) {
         app.eval(page(), World::Page, "setTimeout(() => print()); return 1;", Box::new(|_, _| {}));
-        wait_then(app, "the page's print dialog", || gtk::windows(PRINT_DIALOG).len() == 1, then);
+        let open = || gtk::windows(PRINT_DIALOG).len() == 1;
+        wait_then(app, "the page's print dialog", open, |app| later(app, Duration::ZERO, then));
     }
 
     fn queue_visible_steps() {

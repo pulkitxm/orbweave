@@ -258,6 +258,9 @@ pub fn on_record(browser: &mut Browser, app: &mut App, tab: &str, webview: WebVi
             (ask, result)
         },
         move |browser, app, (ask, result)| {
+            let same_agent = agent_of_tab(browser, &tab).as_ref() == Some(&ask.agent);
+            let same_page = page_origin(browser, app, &tab, webview).as_ref() == Some(&ask.origin);
+            let result = if same_agent && same_page { result } else { result.and_then(|made| Err(withdraw(browser, &ask, &made))) };
             let refused = result.as_ref().err().map(|refusal| refusal.message);
             let state = if refused.is_some() { "refused" } else { "served" };
             browser.events.emit(
@@ -274,6 +277,15 @@ pub fn on_record(browser: &mut Browser, app: &mut App, tab: &str, webview: WebVi
             send_reply(browser, app, webview, &reply);
         },
     );
+}
+
+fn withdraw(browser: &mut Browser, ask: &Asked, made: &Value) -> Refusal {
+    let made = text(made, "id").filter(|_| ask.ceremony == Ceremony::Register);
+    let unused = browser.settings.page.passkeys.iter().find(|entry| Some(entry.credential.as_str()) == made).map(|entry| entry.id.clone());
+    if let Some(id) = unused {
+        vault_queue::remove(browser, id, remove, |_, _, _| {});
+    }
+    refusal("NotAllowedError", "the page is no longer the agent's")
 }
 
 fn send_reply(browser: &Browser, app: &mut App, webview: WebViewId, reply: &Value) {

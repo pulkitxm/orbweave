@@ -238,6 +238,10 @@ pub(crate) fn queue_find(id: WebViewId, pending: Pending<bool>, text: &str, back
     step
 }
 
+pub(crate) fn forget_find(id: WebViewId) {
+    RECORDS.with_borrow_mut(|records| records.get_mut(&id).and_then(|record| record.last_find.take()));
+}
+
 pub(crate) fn settle_find(id: WebViewId, found: bool) {
     let pending = RECORDS.with_borrow_mut(|records| records.get_mut(&id).and_then(|record| record.finds.pop_front()));
     if let Some(pending) = pending {

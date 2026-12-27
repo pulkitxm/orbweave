@@ -6,7 +6,7 @@ use orbweave_platform::{App, WebViewId, World};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::cards::{card_number, expiry_text, remember_number, touch_card};
+use super::cards::{card_number, expiry_text, remember_number, still_kept, touch_card};
 use super::vault_autofill::{FILL_TIMEOUT, field_ref, offer, still_asking};
 use super::{engine, vault_queue};
 use crate::browser::Browser;
@@ -70,6 +70,13 @@ impl Form {
         match self {
             Form::Address => settings.autofill_addresses,
             Form::Card => settings.autofill_cards,
+        }
+    }
+
+    fn still_saved(self, browser: &Browser, id: &str) -> bool {
+        match self {
+            Form::Address => browser.settings.page.profiles.contains_key(id),
+            Form::Card => still_kept(browser, id),
         }
     }
 
@@ -231,7 +238,8 @@ fn fill(browser: &mut Browser, tab: &str, form: Form, id: &str, fields: &[(Strin
         browser,
         move || values(&settings, form, &from, &wanted, &card_number),
         move |browser, app, fields| match fields {
-            _ if !still_asking(browser, &tab, &origin) => {}
+            _ if !still_asking(browser, &tab, &origin) || !form.enabled(&browser.settings.page) => {}
+            _ if !form.still_saved(browser, &id) => {}
             Ok(fields) if fields.is_empty() => {}
             Ok(fields) => put(browser, app, &tab, form, id, fields, &origin, &document),
             Err(error) => crate::commands::browse::window::toast(browser, app, &error.message),

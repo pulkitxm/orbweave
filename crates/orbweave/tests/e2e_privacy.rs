@@ -865,7 +865,8 @@ while True:
 
     pub fn arrives(session: &Session, tab: &str, url: &str) {
         eventually(url, || {
-            (eval(session, tab, "document.readyState + ' ' + location.href") == json!(format!("complete {url}"))).then_some(())
+            let shown = session.call("evaluate", json!({ "tab": tab, "js": "document.readyState + ' ' + location.href" })).ok()?;
+            (shown["value"] == json!(format!("complete {url}"))).then_some(())
         });
     }
 

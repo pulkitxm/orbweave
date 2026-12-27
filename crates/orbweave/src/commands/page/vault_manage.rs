@@ -94,13 +94,9 @@ fn remove() -> Command {
         )
     };
     Command::new(spec, |ctx, args, responder| {
-        vault_queue::change(
-            ctx.browser,
-            move |settings| remove_login(settings, text(&args, "id").unwrap_or_default()),
-            |_browser, _app, removed| {
-                responder.result(removed.map(|entry| json!({ "id": entry.id, "origin": entry.origin, "username": entry.username })));
-            },
-        );
+        vault_queue::remove(ctx.browser, text(&args, "id").unwrap_or_default().to_owned(), remove_login, |_browser, _app, removed| {
+            responder.result(removed.map(|entry| json!({ "id": entry.id, "origin": entry.origin, "username": entry.username })));
+        });
     })
     .with_text(|value| format!("removed {}", login_line(value)))
 }

@@ -553,7 +553,7 @@ pub fn observe(browser: &mut Browser, app: &mut App, event: &Event) {
                 live.progress = 0.0;
             }
         }
-        Event::NavigationCommitted { url, .. } | Event::UrlChanged { url, .. } if !stand_in => {
+        Event::NavigationCommitted { url, .. } | Event::UrlChanged { url, .. } if !stand_in && !url.is_empty() => {
             let committed = matches!(event, Event::NavigationCommitted { .. });
             if let Some(live) = browser.tabs.live_mut(&tab).filter(|live| committed || !live.loading) {
                 live.page_url = Some(url.clone());

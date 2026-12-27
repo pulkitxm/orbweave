@@ -595,6 +595,8 @@ impl App {
         }
     }
 
+    pub fn end_find(&mut self, _id: WebViewId) {}
+
     pub fn session_state(&self, id: WebViewId) -> Option<Vec<u8>> {
         session::save(&self.webviews.get(&id)?.view)
     }

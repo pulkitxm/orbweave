@@ -255,7 +255,8 @@ fn check(browser: &mut Browser, app: &mut App, tab: String, id: u64) {
                     browser,
                     move || (offer_kind(&settings, &login, stored_password), login),
                     move |browser, _app, (kind, login)| {
-                        if let Some(kind) = kind.filter(|_| watched(browser, &tab)) {
+                        let wanted = watched(browser, &tab) && !never_saves(&browser.settings.page, &login.origin);
+                        if let Some(kind) = kind.filter(|_| wanted) {
                             prompts::offer_login(browser, &tab, kind, login, HOLD);
                         }
                     },

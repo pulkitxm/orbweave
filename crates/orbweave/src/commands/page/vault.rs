@@ -110,6 +110,19 @@ pub fn touch(browser: &mut Browser, id: &str) {
     }
 }
 
+pub fn still_saved(browser: &Browser, entry: &VaultEntry) -> Result<(), CommandError> {
+    let saved = browser.settings.page.credential(&entry.id).is_some_and(|now| now.origin == entry.origin);
+    if saved && !browser.page.vault_queue.leaving(&entry.id) {
+        return Ok(());
+    }
+    Err(CommandError::not_found(format!("no vault entry {}", entry.id)).with_hint("vault_list"))
+}
+
+fn read_secret(browser: &mut Browser, live: &Live, entry: &VaultEntry, field: &str, done: Then<String>) {
+    let (from, wanted, field) = (entry.clone(), entry.clone(), field.to_owned());
+    vault_queue::read_for_page(browser, live, move || secret_value(&from, &field), move |browser| still_saved(browser, &wanted), done);
+}
+
 pub fn origins_allowed(entry: &VaultEntry, top: &str, frame: Option<&str>) -> Result<(), CommandError> {
     if !origin_allows(&entry.origin, top) {
         return Err(CommandError::denied(format!("{} belongs to {}, not {}", entry.id, entry.origin, top)).with_hint("vault_list --origin"));
@@ -125,7 +138,7 @@ pub fn origins_allowed(entry: &VaultEntry, top: &str, frame: Option<&str>) -> Re
     Ok(())
 }
 
-pub fn fill_secret(browser: &mut Browser, app: &mut App, tab: &str, target: &str, reference: &str, done: Then<Value>) {
+pub fn fill_secret(browser: &mut Browser, app: &mut App, live: &Live, target: &str, reference: &str, done: Then<Value>) {
     let Some(reference) = parse_reference(reference) else {
         return done(browser, app, Err(Failure::Usage(format!("{reference} is not a vault reference such as vault:acme/password"))));
     };
@@ -136,16 +149,16 @@ pub fn fill_secret(browser: &mut Browser, app: &mut App, tab: &str, target: &str
             Err(Failure::Command(CommandError::not_found(format!("no vault entry {}", reference.credential)).with_hint("vault_list"))),
         );
     };
-    fill_field(browser, app, tab, target, entry, reference.field, done);
+    fill_field(browser, app, live, target, entry, reference.field, done);
 }
 
-fn fill_field(browser: &mut Browser, app: &mut App, tab: &str, target: &str, entry: VaultEntry, field: String, done: Then<Value>) {
-    let tab = tab.to_owned();
+fn fill_field(browser: &mut Browser, app: &mut App, live: &Live, target: &str, entry: VaultEntry, field: String, done: Then<Value>) {
+    let live = live.clone();
     let target = target.to_owned();
     engine::call(
         browser,
         app,
-        &tab.clone(),
+        &live.tab.clone(),
         "origin",
         json!({ "target": target }),
         Box::new(move |browser, app, origin| {
@@ -159,15 +172,18 @@ fn fill_field(browser: &mut Browser, app: &mut App, tab: &str, target: &str, ent
                 return done(browser, app, Err(Failure::Command(error)));
             }
             let expect = json!({ "top": top, "origin": frame });
-            vault_queue::read(
+            let tab = live.tab.clone();
+            read_secret(
                 browser,
-                move || (secret_value(&entry, &field), entry, field),
-                move |browser, app, (value, entry, field)| match value {
+                &live,
+                &entry.clone(),
+                &field.clone(),
+                Box::new(move |browser, app, value| match value {
                     Ok(value) => {
                         put_field(browser, app, &tab, json!({ "target": target, "value": value, "expect": expect }), entry, field, done)
                     }
-                    Err(error) => done(browser, app, Err(Failure::Command(error))),
-                },
+                    Err(failure) => done(browser, app, Err(failure)),
+                }),
             );
         }),
     );
@@ -214,7 +230,7 @@ pub fn fill_reference(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         fill_secret(
             browser,
             app,
-            &live.tab,
+            &live,
             &target,
             &reference,
             Box::new(move |browser, app, result| finish(browser, app, action, result, responder)),
@@ -312,7 +328,7 @@ pub fn vault_fill() -> Command {
             fill_field(
                 browser,
                 app,
-                &live.tab,
+                &live,
                 &target,
                 entry,
                 field,
@@ -584,13 +600,19 @@ fn decide(browser: &mut Browser, app: &mut App, mut login: Login, probe: Value) 
             login.sent_otp = true;
             login.earlier = shown;
             let next = reference("next");
-            vault_queue::read(
+            let label = format!("[vault:{}/totp]", entry.id);
+            read_secret(
                 browser,
-                move || (secret_value(&entry, "totp"), format!("[vault:{}/totp]", entry.id)),
-                move |browser, app, (code, label)| match code {
+                &login.live.clone(),
+                &entry,
+                "totp",
+                Box::new(move |browser, app, code| match code {
                     Ok(code) => put_code(browser, app, login, (code, label), first, boxes, next),
-                    Err(error) => conclude(browser, app, login, "needs_2fa", Some(error.message)),
-                },
+                    Err(Failure::Command(error)) if error.code == ErrorCode::NeedsHuman => {
+                        conclude(browser, app, login, "needs_2fa", Some(error.message))
+                    }
+                    Err(failure) => login.responder.send(Err(failure)),
+                }),
             );
         }
         Seen::Password if !login.sent_password => {
@@ -602,13 +624,13 @@ fn decide(browser: &mut Browser, app: &mut App, mut login: Login, probe: Value) 
             login.sent_password = true;
             login.earlier = shown;
             let fill_password = move |browser: &mut Browser, app: &mut App, login: Login| {
-                let tab = login.live.tab.clone();
+                let live = login.live.clone();
                 let entry = login.entry.clone().expect("entry picked");
                 let target = password.clone();
                 fill_field(
                     browser,
                     app,
-                    &tab,
+                    &live,
                     &target,
                     entry,
                     "password".into(),
@@ -877,14 +899,16 @@ pub fn answer_challenge(browser: &mut Browser, app: &mut App, challenge: AuthCha
         move || (secret_value(&entry, "password"), entry),
         move |browser, app, (password, entry)| {
             let tab = browser.tabs.tab_of(challenge.webview).map(str::to_owned);
-            let (answer, state) = match (password, tab) {
-                (Ok(password), Some(tab)) => {
+            let still = entry_for_challenge(browser, &challenge).map(|now| now.id == entry.id);
+            let (answer, state) = match (still, password, tab) {
+                (Ok(true), Ok(password), Some(tab)) => {
                     remember_secret(browser, &tab, &password, format!("[vault:{}/password]", entry.id));
                     touch(browser, &entry.id);
                     (AuthAnswer::Credential { user: entry.username, password }, "answered")
                 }
-                (Err(_), Some(_)) => (AuthAnswer::Default, "needs_human"),
-                (_, None) => (AuthAnswer::Default, "unknown"),
+                (Ok(true), Err(_), Some(_)) => (AuthAnswer::Default, "needs_human"),
+                (Err(refused), _, _) => refused,
+                _ => (AuthAnswer::Default, "not_armed"),
             };
             settle_challenge(browser, app, &challenge, answer, state);
         },
@@ -909,7 +933,7 @@ fn entry_for_challenge(browser: &Browser, challenge: &AuthChallenge) -> Result<V
     let agent_tab = browser.state.find_tab(&tab).is_some_and(|(_, entry)| entry.background || entry.owner.is_some());
     let armed = browser.page.tabs.get(&tab).and_then(|state| state.http_credential.clone());
     let entry = armed.and_then(|id| browser.settings.page.vault.iter().find(|entry| entry.id == id).cloned());
-    let Some(entry) = entry.filter(|_| agent_tab) else {
+    let Some(entry) = entry.filter(|entry| agent_tab && still_saved(browser, entry).is_ok()) else {
         return Err(if agent_tab { (AuthAnswer::Default, "not_armed") } else { (ask_person(challenge), "asked") });
     };
     if !origin_allows(&entry.origin, &challenge.origin()) {
