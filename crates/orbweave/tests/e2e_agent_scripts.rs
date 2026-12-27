@@ -9,12 +9,12 @@ use surfaces::Instance;
 
 const HOME: &str = r##"<!doctype html><title>saving</title><h1>Account</h1><button id=load>Load</button><div id=slot></div><script>
 var plan = { name: "gold" };
-localStorage.setItem("token", "local-4711");
-sessionStorage.setItem("token", "session-4711");
-document.cookie = "seen=cookie-4711";
+localStorage.setItem("token", "local-plum");
+sessionStorage.setItem("token", "session-plum");
+document.cookie = "seen=cookie-plum";
 document.getElementById("load").onclick = async () => { document.getElementById("slot").innerHTML = await (await fetch("/part")).text(); };
 const opening = indexedDB.open("app", 1);
-opening.onupgradeneeded = () => opening.result.createObjectStore("items").put("idb-4711", "token");
+opening.onupgradeneeded = () => opening.result.createObjectStore("items").put("idb-plum", "token");
 opening.onsuccess = () => { opening.result.close(); document.title = "ready"; };
 </script>"##;
 
@@ -48,27 +48,27 @@ fn ways() -> Vec<(&'static str, String, &'static str)> {
     let framed = |set: &str| format!("{FRAME}return await framed((frame) => {{ {set} }});");
     let page_runs = |start: &str| format!("{PAGE_RUNS}return await told((code) => {{ {start} }});");
     vec![
-        ("local storage", "return localStorage.getItem('token');".into(), "local-4711"),
-        ("session storage", "return sessionStorage.getItem('token');".into(), "session-4711"),
-        ("the cookies through the page", page_runs("const script = document.createElement('script'); script.textContent = \"postMessage(document.cookie, '*')\"; document.body.append(script);"), "seen=cookie-4711"),
-        ("a database", format!("{IDB}return await read(indexedDB);"), "idb-4711"),
-        ("a frame of the same site", framed("frame.src = '/plain';"), "local-4711"),
-        ("a blank frame", "const frame = document.body.appendChild(document.createElement('iframe'));\nreturn frame.contentWindow.localStorage.getItem('token');".into(), "local-4711"),
-        ("a srcdoc frame", framed("frame.srcdoc = '<p>hi</p>';"), "local-4711"),
-        ("a blob frame", framed("frame.src = URL.createObjectURL(new Blob(['<p>hi</p>'], { type: 'text/html' }));"), "local-4711"),
+        ("local storage", "return localStorage.getItem('token');".into(), "local-plum"),
+        ("session storage", "return sessionStorage.getItem('token');".into(), "session-plum"),
+        ("the cookies through the page", page_runs("const script = document.createElement('script'); script.textContent = \"postMessage(document.cookie, '*')\"; document.body.append(script);"), "seen=cookie-plum"),
+        ("a database", format!("{IDB}return await read(indexedDB);"), "idb-plum"),
+        ("a frame of the same site", framed("frame.src = '/plain';"), "local-plum"),
+        ("a blank frame", "const frame = document.body.appendChild(document.createElement('iframe'));\nreturn frame.contentWindow.localStorage.getItem('token');".into(), "local-plum"),
+        ("a srcdoc frame", framed("frame.srcdoc = '<p>hi</p>';"), "local-plum"),
+        ("a blob frame", framed("frame.src = URL.createObjectURL(new Blob(['<p>hi</p>'], { type: 'text/html' }));"), "local-plum"),
         (
             "a worker",
             format!(
                 "const code = {} + 'read(indexedDB).then((found) => postMessage(found), (error) => postMessage(String(error)));';\nconst worker = new Worker(URL.createObjectURL(new Blob([code], {{ type: 'text/javascript' }})));\nreturn await new Promise((done) => {{ worker.onmessage = (event) => done(event.data); }});",
                 json!(IDB)
             ),
-            "idb-4711",
+            "idb-plum",
         ),
-        ("a request with the cookies", "return await (await fetch('/me')).text();".into(), "account-4711"),
-        ("a changed address", "history.pushState(null, '', '/elsewhere');\nreturn localStorage.getItem('token');".into(), "local-4711"),
-        ("a script element", page_runs("const script = document.createElement('script'); script.textContent = code; document.body.append(script);"), "local-4711"),
-        ("a handler in the page", page_runs("const image = document.createElement('img'); image.setAttribute('onerror', code); image.src = 'data:,'; document.body.append(image);"), "local-4711"),
-        ("a javascript link", page_runs("const link = document.createElement('a'); link.href = 'javascript:void ' + code; document.body.append(link); link.click();"), "local-4711"),
+        ("a request with the cookies", "return await (await fetch('/me')).text();".into(), "account-plum"),
+        ("a changed address", "history.pushState(null, '', '/elsewhere');\nreturn localStorage.getItem('token');".into(), "local-plum"),
+        ("a script element", page_runs("const script = document.createElement('script'); script.textContent = code; document.body.append(script);"), "local-plum"),
+        ("a handler in the page", page_runs("const image = document.createElement('img'); image.setAttribute('onerror', code); image.src = 'data:,'; document.body.append(image);"), "local-plum"),
+        ("a javascript link", page_runs("const link = document.createElement('a'); link.href = 'javascript:void ' + code; document.body.append(link); link.click();"), "local-plum"),
     ]
 }
 
@@ -83,15 +83,15 @@ fn html(body: &str) -> Response {
 impl Site {
     fn start() -> Site {
         let router = Router::new()
-            .get("/", |_req: Request, ex: &mut Exchange<'_>| ex.respond(html(HOME).header("Set-Cookie", "sid=4711; HttpOnly; Path=/")))
+            .get("/", |_req: Request, ex: &mut Exchange<'_>| ex.respond(html(HOME).header("Set-Cookie", "sid=plum; HttpOnly; Path=/")))
             .get("/plain", |_req: Request, ex: &mut Exchange<'_>| ex.respond(html("<title>plain</title><p>plain</p>")))
             .get("/part", |_req: Request, ex: &mut Exchange<'_>| ex.respond(html("<p>part</p>")))
             .get("/opener", |_req: Request, ex: &mut Exchange<'_>| {
-                ex.respond(html("<title>ready</title><button id=go onclick=\"localStorage.setItem('token', 'local-4711'); window.open('about:blank')\">Go</button>"))
+                ex.respond(html("<title>ready</title><button id=go onclick=\"localStorage.setItem('token', 'local-plum'); window.open('about:blank')\">Go</button>"))
             })
             .get("/me", |req: Request, ex: &mut Exchange<'_>| {
-                let signed_in = req.header("cookie").is_some_and(|cookies| cookies.contains("sid=4711"));
-                ex.respond(html(if signed_in { "account-4711" } else { "nobody" }))
+                let signed_in = req.header("cookie").is_some_and(|cookies| cookies.contains("sid=plum"));
+                ex.respond(html(if signed_in { "account-plum" } else { "nobody" }))
             });
         Site { server: Server::bind("127.0.0.1:0", ServerConfig::default(), router).expect("site") }
     }
@@ -130,7 +130,7 @@ fn asked(browser: &Instance, args: &[&str], site: &str) -> String {
     let run = browser.agent("alpha", args);
     assert!(run.stderr.starts_with("approval_required: run scripts on "), "{args:?}: {} {}", run.stdout, run.stderr);
     assert!(run.stderr.contains(&format!("run scripts on {site}, where")), "{args:?} names another site than {site}: {}", run.stderr);
-    assert!(!run.stdout.contains("4711") && !run.stderr.contains("4711"), "{args:?}: {} {}", run.stdout, run.stderr);
+    assert!(!run.stdout.contains("plum") && !run.stderr.contains("plum"), "{args:?}: {} {}", run.stdout, run.stderr);
     run.stderr.split("(approval ").nth(1).and_then(|rest| rest.split(')').next()).expect("an approval id").to_owned()
 }
 
@@ -250,7 +250,7 @@ fn the_other_commands_that_carry_a_script_ask_the_same_question() {
     let init = browser.agent("alpha", &["init", "script", "--js", js, "--tab", &tab]);
     assert!(init.stderr.starts_with("approval_required: add a script that runs on every site"), "{}", init.stderr);
     let gone = browser.agent("alpha", &["navigate", &format!("javascript:{js}"), "--tab", &tab]);
-    assert_ne!(listed(&browser, &tab)["title"], "local-4711", "{} {}", gone.stdout, gone.stderr);
+    assert_ne!(listed(&browser, &tab)["title"], "local-plum", "{} {}", gone.stdout, gone.stderr);
     browser.agent_json("alpha", &["navigate", &site.url("/"), "--tab", &tab]);
     titled(&browser, &tab, "ready");
     browser.agent_json("alpha", &["click", "css:#load", "--tab", &tab]);
@@ -260,7 +260,7 @@ fn the_other_commands_that_carry_a_script_ask_the_same_question() {
     answer(&browser, &asked(&browser, waits[0], &here), "allow_task");
     browser.agent_json("alpha", waits[4]);
     browser.agent_json("alpha", &["click", "css:#load", "--tab", &tab]);
-    titled(&browser, &tab, "local-4711");
+    titled(&browser, &tab, "local-plum");
     browser.agent_json("alpha", waits[1]);
     let watcher = browser.agent_json("alpha", &["watch", "create", "--js", "document.title.length", "--mode", "live", "--tab", &tab]);
     let id = watcher["watcher"].as_str().expect("watcher").to_owned();
@@ -317,7 +317,7 @@ fn what_an_agent_set_up_in_a_temporary_space_ends_when_the_tab_leaves_it() {
     let markup = json!({ "body": "<img src=data:, onerror=\"document.title = localStorage.getItem('token')\"><p>canned</p>" }).to_string();
     browser.agent_json("alpha", &["route", "/part", "--response", &markup, "--tab", &tab]);
     browser.agent_json("alpha", &["click", "css:#load", "--tab", &tab]);
-    titled(&browser, &tab, "local-4711");
+    titled(&browser, &tab, "local-plum");
     let js = "document.querySelector('h1').textContent = 'watched ' + Date.now()";
     browser.agent_json("alpha", &["watch", "create", "--js", js, "--mode", "live", "--tab", &tab]);
     browser.agent_json("alpha", &["wait", "for", "--text", "watched", "--tab", &tab]);
@@ -348,7 +348,7 @@ fn a_blank_window_holds_nothing_of_the_site_that_opened_it() {
     let call = ["evaluate", "localStorage.getItem('token')", "--tab", &blank];
     answer(&browser, &asked(&browser, &call, "a page without a site of its own"), "allow_once");
     let found = browser.agent_json("alpha", &call);
-    assert!(!found.to_string().contains("4711"), "{found}");
+    assert!(!found.to_string().contains("plum"), "{found}");
 }
 
 #[test]

@@ -41,7 +41,8 @@ impl Site {
         });
         let router = router
             .get("/signed", |_req: Request, ex: &mut Exchange<'_>| {
-                let page = "<!doctype html><title>signed</title><p>secret balance 4711</p><script>fetch('/api/me?token=tok-4711')</script>";
+                let page =
+                    "<!doctype html><title>signed</title><p>secret balance sesame</p><script>fetch('/api/me?token=tok-sesame')</script>";
                 ex.respond(Response::new(200).header("Content-Type", "text/html; charset=utf-8").body(page.as_bytes().to_vec()))
             })
             .get("/api/me", |_req: Request, ex: &mut Exchange<'_>| ex.respond(Response::json(200, &json!({ "name": "Ada" }))));
@@ -212,7 +213,7 @@ fn the_network_log_of_a_persons_tab_stays_with_the_person() {
     let id = everything["entries"][0]["id"].as_str().unwrap_or_default().to_owned();
     browser.agent_json("alpha", &["tab", "open", &site.url("/counter")]);
     let log = browser.agent("alpha", &["network", "log", "--all", "--json"]);
-    assert!(!log.stdout.contains("tok-4711"), "{}", log.stdout);
+    assert!(!log.stdout.contains("tok-sesame"), "{}", log.stdout);
     assert!(log.stdout.contains("/counter"), "{}", log.stdout);
     let one = browser.agent("alpha", &["network", "get", &id, "--body"]);
     assert!(one.stderr.starts_with("not_found: "), "{} {}", one.stdout, one.stderr);
@@ -220,7 +221,7 @@ fn the_network_log_of_a_persons_tab_stays_with_the_person() {
     assert!(!found.stdout.contains("/api/me"), "{}", found.stdout);
     let har = browser.agent_json("alpha", &["har", "export", "--all"]);
     let written = std::fs::read_to_string(har["path"].as_str().unwrap_or_default()).expect("har");
-    assert!(!written.contains("tok-4711"), "{written}");
+    assert!(!written.contains("tok-sesame"), "{written}");
 }
 
 #[test]
@@ -273,12 +274,12 @@ fn watchers_and_their_values_belong_to_the_one_who_made_them() {
     let id = made["watcher"].as_str().unwrap_or_default().to_owned();
     browser.eventually("the person's watcher to fire", || {
         let seen = browser.human_json(&["events", "read", "--types", "watcher_fired"]);
-        seen.to_string().contains("4711").then_some(())
+        seen.to_string().contains("sesame").then_some(())
     });
     let listed = browser.agent("alpha", &["watch", "list", "--json"]);
-    assert!(!listed.stdout.contains("4711"), "{}", listed.stdout);
+    assert!(!listed.stdout.contains("sesame"), "{}", listed.stdout);
     let events = browser.agent("alpha", &["events", "read", "--json"]);
-    assert!(!events.stdout.contains("4711"), "{}", events.stdout);
+    assert!(!events.stdout.contains("sesame"), "{}", events.stdout);
     let removed = browser.agent("alpha", &["watch", "delete", &id]);
     assert!(removed.stderr.starts_with("not_found: "), "{} {}", removed.stdout, removed.stderr);
 }
@@ -303,7 +304,7 @@ fn handoffs_only_take_the_agents_own_web_tabs() {
     let browser = Instance::launch();
     let mine = persons_tab(&browser, &site.url("/signed"), "signed");
     browser.agent_json("alpha", &["tab", "open", "about:blank"]);
-    let probe = browser.agent("alpha", &["handoff", "--tab", &mine, "--until", "text:4711", "--timeout", "3000"]);
+    let probe = browser.agent("alpha", &["handoff", "--tab", &mine, "--until", "text:sesame", "--timeout", "3000"]);
     assert!(probe.stderr.starts_with("denied_by_policy: "), "{} {}", probe.stdout, probe.stderr);
     let own = tab_of(&browser.agent_json("alpha", &["tab", "open", "orbweave://settings"]));
     let probe = browser.agent("alpha", &["handoff", "--tab", &own, "--until", "css:body", "--timeout", "2000"]);
@@ -666,7 +667,7 @@ fn a_script_of_an_agent_cannot_read_cookies() {
         ex.respond(
             Response::new(200)
                 .header("Content-Type", "text/html; charset=utf-8")
-                .header("Set-Cookie", "session=tok-7788; Path=/")
+                .header("Set-Cookie", "session=tok-sesame; Path=/")
                 .body(page.as_bytes().to_vec()),
         )
     });
@@ -684,7 +685,7 @@ fn a_script_of_an_agent_cannot_read_cookies() {
         "return document.implementation.createHTMLDocument('x').cookie || frames[0].document.cookie",
     ] {
         let read = browser.agent("alpha", &["evaluate", script, "--tab", &tab]);
-        assert!(!format!("{}{}", read.stdout, read.stderr).contains("7788"), "{script}: {} {}", read.stdout, read.stderr);
+        assert!(!format!("{}{}", read.stdout, read.stderr).contains("sesame"), "{script}: {} {}", read.stdout, read.stderr);
     }
 }
 
