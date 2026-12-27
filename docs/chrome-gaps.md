@@ -26,7 +26,7 @@ This list compares orbweave with the features people use in Chrome. Every gap is
 | Session restore | Built | `general.restore_session`, `tabs.lazy_restore` |
 | Right-click menu | Built | Drawn by orbweave from registry commands; `general.system_context_menu` brings back the system menu |
 | Themes | Built | Light and dark, Space colors and accents (`space.set`) |
-| New tab page | Built | `orbweave://start`: search, favorites, unread reading list and recently closed tabs of the Space; `general.new_tab_url` replaces it |
+| Home page | Built | `orbweave://start`: search, favorites, unread reading list and recently closed tabs of the Space; `general.new_tab_url` replaces it |
 
 ## Bookmarks, history and downloads
 

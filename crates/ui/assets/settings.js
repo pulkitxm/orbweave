@@ -8,9 +8,11 @@
   const bridge = root.orbweave;
 
   const REVEAL_MS = 30000;
+  const NAMED_SECTION = 30;
+  const CHANGED = 'changed';
   const EXPORT_WARNING = 'Anyone who opens this file can read every password. Delete it when you are done.';
 
-  const view = { sync: null, syncRow: null, settings: null, spaces: [], platform: null, update: null, updates: null, controls: new Map(), errors: new Map(), hints: new Map(), resets: new Map(), sections: new Map(), links: new Map(), at: Model.SECTIONS[0].id, picker: null, query: null, matches: null, said: null, unmatched: null, engines: null, boosts: null, shortcuts: null, shortcutList: null, shortcutRows: new Map(), history: null, passwords: null, addresses: null, cards: null };
+  const view = { sync: null, syncRow: null, settings: null, spaces: [], platform: null, update: null, updates: null, controls: new Map(), errors: new Map(), hints: new Map(), resets: new Map(), sections: new Map(), links: new Map(), at: Model.SECTIONS[0].id, picker: null, query: null, matches: null, said: null, unmatched: null, engines: null, boosts: null, shortcuts: null, shortcutList: null, shortcutRows: new Map(), changes: null, content: null, places: new Map(), seen: new Set(), zoom: null, history: null, passwords: null, addresses: null, cards: null };
 
   function fill(node, list) {
     node.replaceChildren(...list.filter((child) => child != null && child !== false));
@@ -139,7 +141,7 @@
       }
       case 'folder': {
         const folder = folderParts(spec);
-        return { node: h('span', { class: 'target' }, [folder.choose, folder.reveal]), set: folder.show, input: null, first: folder.choose, shown: folder.shown };
+        return { node: h('span', { class: 'target' }, [folder.reveal, folder.choose]), set: folder.show, input: null, first: folder.choose, shown: folder.shown };
       }
       case 'engine': {
         const select = h('select', aria);
@@ -186,7 +188,7 @@
           show(value.path);
           detail.value = typed() ? value[wanted().name] || '' : '';
         };
-        return { node: h('span', { class: 'target' }, [kind, detail, folder.choose, folder.reveal]), set, input: kind, shown: folder.shown };
+        return { node: h('span', { class: 'target stacked' }, [kind, h('span', { class: 'target' }, [detail, folder.reveal, folder.choose])]), set, input: kind, shown: folder.shown };
       }
       case 'time': {
         const label = h('span', { class: 'value' });
@@ -239,7 +241,8 @@
   function renderResets() {
     view.resets.forEach(({ spec, button }, key) => {
       const shown = Model.changed(spec, view.settings);
-      const { input, first } = view.controls.get(key);
+      const { input, first, row } = view.controls.get(key);
+      flag(row, 'data-changed', shown);
       if (!shown && doc.activeElement === button) (input || first).focus();
       button.hidden = !shown;
       button.setAttribute('title', 'Default: ' + Model.defaultText(spec, view.settings));
@@ -252,7 +255,8 @@
     const c = control(spec, id + '-hint ' + id + '-error');
     c.box = h('div', { class: 'field-control' }, ['default' in spec && resetButton(spec), c.node]);
     view.controls.set(spec.key, c);
-    return h('div', { class: 'field field-' + spec.type, id, 'data-key': spec.key }, [fieldText(spec, c.shown), c.box]);
+    c.row = h('div', { class: 'field field-' + spec.type, id, 'data-key': spec.key }, [fieldText(spec, c.shown), c.box]);
+    return c.row;
   }
 
   function columnInput(column) {
@@ -321,8 +325,9 @@
     const form = choose ? h('div', { class: 'list-form' }, [choose]) : h('form', { class: 'list-form', 'aria-label': spec.add + ', ' + spec.label, onsubmit }, names.map((name) => inputs[name]).concat([h('button', { class: 'btn', type: 'submit', text: spec.add, 'aria-label': spec.add + ', ' + spec.label })]));
     const box = h('div', {}, [list, form]);
     reset();
-    view.controls.set(spec.key, { set, input: null, box, first: choose || inputs[names[0]] });
-    return h('div', { class: 'field-group', id, 'data-key': spec.key, role: 'group', 'aria-labelledby': id + '-label', 'aria-describedby': id + '-hint' }, [h('div', { class: 'field' }, [text, h('div', { class: 'field-control' }, [resetButton(spec)])]), box]);
+    const row = h('div', { class: 'field-group', id, 'data-key': spec.key, role: 'group', 'aria-labelledby': id + '-label', 'aria-describedby': id + '-hint' }, [h('div', { class: 'field' }, [text, h('div', { class: 'field-control' }, [resetButton(spec)])]), box]);
+    view.controls.set(spec.key, { set, input: null, box, row, first: choose || inputs[names[0]] });
+    return row;
   }
 
   function panel(spec, titled) {
@@ -357,8 +362,8 @@
           .catch(() => {});
       },
     });
-    return h('div', { class: 'field' }, [
-      h('div', { class: 'field-text' }, [h('div', { class: 'field-label', text: 'Browsing history' }), h('div', { class: 'field-hint', text: 'Removes every visit in every Space.' }), error]),
+    return h('div', { class: 'field', 'data-words': 'clear browsing data clear history delete browsing history erase' }, [
+      h('div', { class: 'field-text' }, [h('div', { class: 'field-label', text: 'Browsing history' }), h('div', { class: 'field-hint', text: 'Removes every visit in every Space. Cookies and logins stay.' }), error]),
       h('div', { class: 'field-control' }, [button]),
     ]);
   }
@@ -368,7 +373,7 @@
     const label = h('div', { class: 'field-label', text: 'Default browser' });
     const hint = h('div', { class: 'field-hint', tabindex: '-1', 'aria-live': 'polite', text: 'Open links from other apps in orbweave.' });
     const button = h('button', { class: 'btn', type: 'button', text: 'Make default', onclick: () => run('default.browser.set', {}, error).then(refresh, () => {}) });
-    const row = h('div', { class: 'field', hidden: true }, [h('div', { class: 'field-text' }, [label, hint, error]), h('div', { class: 'field-control' }, [button])]);
+    const row = h('div', { class: 'field', hidden: true, 'data-words': 'set as default browser make default main browser' }, [h('div', { class: 'field-text' }, [label, hint, error]), h('div', { class: 'field-control' }, [button])]);
     const refresh = (answer) =>
       run('default.browser.status', {}).then((status) => {
         const note = Model.defaultNote(status, answer);
@@ -386,7 +391,7 @@
     const error = message('error');
     const button = h('button', { class: 'btn', type: 'button', text: 'Choose browser', onclick: () => run('import.show', {}, error).catch(() => {}) });
     const text = [h('div', { class: 'field-label', text: 'Import from another browser' }), h('div', { class: 'field-hint', text: 'Bring over bookmarks, and Spaces from Arc. You see what comes over before anything changes.' }), error];
-    return h('div', { class: 'field' }, [h('div', { class: 'field-text' }, text), h('div', { class: 'field-control' }, [button])]);
+    return h('div', { class: 'field', 'data-words': 'import bookmarks favorites chrome arc brave edge firefox safari switch move bookmarks bar' }, [h('div', { class: 'field-text' }, text), h('div', { class: 'field-control' }, [button])]);
   }
 
   function codeRow() {
@@ -486,10 +491,7 @@
             h('div', { class: 'field-hint mono', text: e.url }),
           ]),
           h('div', { class: 'field-control' }, [
-            e.keyword === current
-              ? h('span', { class: 'badge', text: 'Default' })
-              : h('button', { class: 'btn', type: 'button', text: 'Make default', 'aria-label': 'Make default: ' + e.name, onclick: () => run('engine.set', { keyword: e.keyword, default: true }).catch(() => {}) }),
-            e.keyword === current ? null : h('button', { class: 'btn danger', type: 'button', text: 'Remove', 'aria-label': 'Remove ' + e.name, onclick: () => run('engine.remove', { keyword: e.keyword }).catch(() => {}) }),
+            e.keyword === current ? h('span', { class: 'badge', text: 'Default' }) : h('button', { class: 'btn danger', type: 'button', text: 'Remove', 'aria-label': 'Remove ' + e.name, onclick: () => run('engine.remove', { keyword: e.keyword }).catch(() => {}) }),
           ]),
         ]),
       ),
@@ -576,9 +578,10 @@
         done.then(loadShortcuts).catch(() => {});
       });
       const changed = (s.shortcut || '') !== (s.default || '');
-      return h('div', { class: 'field' }, [
+      const reset = h('button', { class: 'btn small reset', type: 'button', text: 'Reset', title: 'Default: ' + (s.default || 'Not set'), hidden: !changed, 'aria-label': 'Reset ' + s.title, onclick: () => run('shortcuts.reset', { key: s.key }, error).then(loadShortcuts).catch(() => {}) });
+      return h('div', { class: 'field', 'data-changed': changed, 'data-words': Model.SHORTCUT_WORDS[s.key] }, [
         h('div', { class: 'field-text' }, [h('div', { class: 'field-label', text: s.title }), h('div', { class: 'field-hint mono', text: s.key }), error]),
-        h('div', { class: 'field-control' }, [input, changed ? h('button', { class: 'btn', type: 'button', text: 'Reset', 'aria-label': 'Reset ' + s.title, onclick: () => run('shortcuts.reset', { key: s.key }, error).then(loadShortcuts).catch(() => {}) }) : null]),
+        h('div', { class: 'field-control' }, [reset, input]),
       ]);
     };
     const rows = list.map((s) => {
@@ -590,6 +593,7 @@
     });
     rows.push(h('div', { class: 'field' }, [h('div', { class: 'field-text' }, [h('div', { class: 'field-label', text: 'Every shortcut' }), h('div', { class: 'field-hint', text: 'Puts back the keys orbweave ships with.' })]), h('div', { class: 'field-control' }, [h('button', { class: 'btn danger', type: 'button', text: 'Reset shortcuts', onclick: () => run('shortcuts.reset', { all: true }).then(loadShortcuts).catch(() => {}) })])]));
     place(view.shortcuts, rows);
+    renderZoom();
     sift();
   }
 
@@ -876,7 +880,7 @@
     }).node;
   }
 
-  function fileRow(key, label, hint, action, start, changed) {
+  function fileRow(key, label, hint, words, action, start, changed) {
     const note = message('note');
     const error = message('error');
     const shown = h('div', { class: 'field-hint', dir: 'auto', text: 'No file chosen' });
@@ -897,13 +901,13 @@
       if (file) start({ file, button, error, say });
       else choose.focus();
     });
-    const node = h('div', { class: 'field file' }, [h('div', { class: 'field-text' }, [h('div', { class: 'field-label', text: label }), h('div', { class: 'field-hint', text: hint }), shown, note, error]), h('div', { class: 'field-control' }, [choose, button])]);
+    const node = h('div', { class: 'field file', 'data-words': words },[h('div', { class: 'field-text' }, [h('div', { class: 'field-label', text: label }), h('div', { class: 'field-hint', text: hint }), shown, note, error]), h('div', { class: 'field-control' }, [choose, button])]);
     return { node, button };
   }
 
   function importRow() {
     const hint = 'Adds every login in a CSV file from another browser or password manager.';
-    return fileRow('passwords.import', 'Import passwords', hint, 'Import', ({ file, button, error, say }) => {
+    return fileRow('passwords.import', 'Import passwords', hint, 'import passwords from chrome brave arc safari 1password bitwarden csv', 'Import',({ file, button, error, say }) => {
       setBusy(button, true);
       run('vault.import', { path: file }, error)
         .then((counts) => say(Model.importNote(counts)))
@@ -913,7 +917,7 @@
   }
 
   function exportRow() {
-    const row = fileRow('passwords.export', 'Export passwords', 'Writes every saved login to a CSV file that is not encrypted.', 'Export', ({ file, button, error, say }) => {
+    const row = fileRow('passwords.export', 'Export passwords', 'Writes every saved login to a CSV file that is not encrypted.', 'download passwords csv', 'Export',({ file, button, error, say }) => {
       if (button.dataset.confirm !== 'true') {
         button.dataset.confirm = 'true';
         button.textContent = 'Export without encryption';
@@ -936,7 +940,7 @@
   function passwordParts() {
     const search = h('input', { type: 'search', class: 'login-search', placeholder: 'Search logins', 'aria-label': 'Search logins', spellcheck: 'false', hidden: true });
     search.addEventListener('input', renderPasswords);
-    view.passwords = Object.assign(listOf('Saved logins', []), { search });
+    view.passwords = Object.assign(listOf('Saved passwords', []), { search });
     return [search, view.passwords.node, loginForm(), h('h3', { text: 'Import and export' }), h('div', { class: 'card' }, [importRow(), exportRow()])];
   }
 
@@ -1014,15 +1018,17 @@
     const note = h('div', { class: 'field-hint', 'aria-live': 'polite' });
     const check = h('button', { class: 'btn', type: 'button', text: 'Check now', onclick: () => isBusy(check) || run('update.check', {}, result).catch(() => {}) });
     const relaunch = h('button', { class: 'btn', type: 'button', text: 'Relaunch to update', onclick: () => run('update.apply', {}, result).catch(() => {}) });
-    const row = (label, hint, control) =>
-      h('div', { class: 'field' }, [h('div', { class: 'field-text' }, [h('div', { class: 'field-label', text: label }), hint]), h('div', { class: 'field-control' }, control)]);
+    const row = (label, hint, control, words) =>
+      h('div', { class: 'field', 'data-words': words }, [h('div', { class: 'field-text' }, [h('div', { class: 'field-label', text: label }), hint]), h('div', { class: 'field-control' }, control)]);
     view.updates = { version, channel, warning, automatic, checked, result, note, check, relaunch };
     return section('updates', title, [
-      h('div', { class: 'card' }, [
-        row('Version', null, [version]),
-        row('Channel', warning, [channel]),
-        row('Automatic updates', null, [h('label', { class: 'switch' }, [automatic, h('span', { class: 'knob' })])]),
-        row('Last checked', h('div', {}, [note, result]), [h('span', { class: 'target' }, [checked, check, relaunch])]),
+      h('div', { class: 'group', role: 'group', 'aria-label': title }, [
+        h('div', { class: 'card' }, [
+          row('Version', null, [version], 'about orbweave build number'),
+          row('Last checked', h('div', {}, [note, result]), [h('span', { class: 'target' }, [checked, relaunch, check])], 'check for updates update now upgrade latest version'),
+          row('Automatic updates', h('div', { class: 'field-hint', text: 'Downloads new versions in the background and installs them when you quit.' }), [h('label', { class: 'switch' }, [automatic, h('span', { class: 'knob' })])], 'auto update'),
+          row('Channel', warning, [channel], 'beta nightly stable release'),
+        ]),
       ]),
     ]);
   }
@@ -1062,15 +1068,26 @@
   }
 
   function blocks(node) {
-    return Array.from(node.childNodes).flatMap((child) => (hasClass(child, 'panel') ? blocks(child) : child.tagName.toLowerCase() === 'h2' ? [] : [child]));
+    return Array.from(node.childNodes).filter((child) => hasClass(child, 'group') || hasClass(child, 'panel'));
   }
 
-  function otherWords(node) {
-    return (Model.field(node.getAttribute('data-key') || '') || {}).words;
+  function labelOf(node) {
+    if (hasClass(node, 'field-label')) return node.textContent;
+    for (const child of node.childNodes) {
+      const found = labelOf(child);
+      if (found) return found;
+    }
+    return '';
   }
 
-  function searchText(node) {
-    return [node.textContent, node.getAttribute('aria-label'), node.getAttribute('data-key'), otherWords(node)].filter(Boolean).join(' ');
+  function spaced(node) {
+    return node.childNodes.length ? Array.from(node.childNodes, spaced).join(' ') : node.textContent;
+  }
+
+  function rating(node, title, near, text) {
+    const key = node.getAttribute('data-key') || '';
+    const words = [(Model.field(key) || {}).words, node.getAttribute('data-words')].filter(Boolean).join(' ');
+    return Model.rate({ title, words, near, rest: text + ' ' + key }, view.query.value);
   }
 
   function flag(node, name, on) {
@@ -1083,61 +1100,171 @@
     flag(node, 'data-miss', missed);
   }
 
-  function siftBlock(block, terms, all) {
-    const found = units(block);
-    const title = hasClass(block, 'group') ? block.getAttribute('aria-label') : otherWords(block.parentNode);
-    const named = all || Model.hasWords(title, terms);
-    let shown = 0;
-    for (const unit of found.length ? found : [block]) {
-      const hit = named || Model.hasWords(searchText(unit), terms);
-      miss(unit, !hit);
-      if (hit && !block.hidden) shown += 1;
-    }
-    miss(block, !shown);
-    return shown;
+  function ratings() {
+    const found = [];
+    view.sections.forEach((node, id) => {
+      const place = view.links.get(id).textContent;
+      const named = Model.rate({ title: place }, view.query.value);
+      const whole = named.hits === Model.searchTerms(view.query.value).length;
+      for (const block of blocks(node)) {
+        const title = block.getAttribute('aria-label');
+        const inside = units(block);
+        const spec = Model.field(block.getAttribute('data-key') || '');
+        const listed = spec && inside.length ? rating(block, title, place, spec.hint) : null;
+        for (const unit of inside.length ? inside : [block]) {
+          if (unit.hidden) continue;
+          let rated = whole ? { hits: named.hits, score: NAMED_SECTION } : rating(unit, labelOf(unit) || title, place + ' ' + title, spaced(unit));
+          if (listed && listed.hits >= rated.hits) rated = { hits: listed.hits, score: Math.max(listed.score, rated.score) };
+          found.push({ unit, section: node, block, hits: rated.hits, score: rated.score });
+        }
+      }
+    });
+    return found;
   }
 
-  function sift() {
-    const terms = view.query.value.toLowerCase().split(/\s+/).filter(Boolean);
-    const titles = [];
-    let shown = 0;
-    flag(view.main, 'data-searching', terms.length > 0);
+  function differs(unit) {
+    return unit.getAttribute('data-changed') !== null;
+  }
+
+  function matching() {
+    const all = ratings();
+    if (view.query.value.trim().toLowerCase() === CHANGED) {
+      const name = (unit) => unit.getAttribute('data-key') || labelOf(unit);
+      all.filter(({ unit }) => differs(unit)).forEach(({ unit }) => view.seen.add(name(unit)));
+      return { hits: all.filter(({ unit }) => view.seen.has(name(unit))).map((hit) => Object.assign(hit, { score: 0 })), close: false };
+    }
+    const least = Model.leastHits(view.query.value, all);
+    const hits = all.filter((rated) => rated.hits >= least);
+    return { hits: hits.concat(needed(hits, all)), close: least < Model.searchTerms(view.query.value).length };
+  }
+
+  function needed(hits, all) {
+    const shown = new Set(hits.map(({ unit }) => unit));
+    return hits.flatMap((hit) => {
+      const { needs } = Model.field(hit.unit.getAttribute('data-key') || '') || {};
+      const other = needs && Model.get(view.settings, needs) === false && all.find(({ unit }) => unit.getAttribute('data-key') === needs);
+      if (!other || shown.has(other.unit)) return [];
+      shown.add(other.unit);
+      return [Object.assign({}, other, { score: hit.score })];
+    });
+  }
+
+  function arrange(scores) {
+    view.places.forEach((nodes, parent) => {
+      const score = (node) => scores.get(node) || 0;
+      const wanted = nodes.map((node, at) => ({ node, at })).sort((a, b) => score(b.node) - score(a.node) || a.at - b.at).map(({ node }) => node);
+      const now = Array.from(parent.childNodes).filter((node) => nodes.includes(node));
+      if (now.some((node, at) => node !== wanted[at])) wanted.forEach((node) => parent.appendChild(node));
+    });
+  }
+
+  function rememberPlaces() {
+    view.places.set(view.content, Array.from(view.sections.values()));
+    view.sections.forEach((node) => {
+      view.places.set(node, blocks(node));
+      for (const block of blocks(node).filter((child) => hasClass(child, 'group'))) {
+        const card = Array.from(block.childNodes).pop();
+        view.places.set(card, Array.from(card.childNodes));
+      }
+    });
+  }
+
+  function siftPanel(panel, shown) {
+    const rows = units(panel);
+    const whole = !rows.length || rows.every((row) => shown.has(row) || row.hidden);
+    for (const child of panel.childNodes) {
+      const inside = units(child);
+      if (child.tagName.toLowerCase() !== 'h3' || child !== panel.childNodes[0]) miss(child, inside.length ? !inside.some((row) => shown.has(row)) : !whole);
+    }
+  }
+
+  function sift(sorted) {
+    const searching = !!view.query.value.trim();
+    const { hits, close } = searching ? matching() : { hits: [], close: false };
+    const scores = new Map();
+    for (const { unit, block, section: node, score } of hits) for (const at of [unit, block, node]) scores.set(at, Math.max(score, scores.get(at) || 0));
+    flag(view.main, 'data-searching', searching);
     view.sections.forEach((node, id) => {
       const link = view.links.get(id);
-      const title = link.textContent;
-      const all = !terms.length || Model.hasWords(title, terms);
-      const count = blocks(node).reduce((sum, block) => sum + siftBlock(block, terms, all), 0);
-      miss(node, !count);
-      flag(link, 'data-none', !count);
-      flag(node, 'data-away', !terms.length && id !== view.at);
-      if (!terms.length && id === view.at) link.setAttribute('aria-current', 'page');
+      for (const block of blocks(node)) {
+        units(block).forEach((unit) => miss(unit, searching && !scores.has(unit)));
+        if (hasClass(block, 'panel')) siftPanel(block, searching ? scores : new Set(units(block)));
+        miss(block, searching && !scores.has(block));
+      }
+      miss(node, searching && !scores.has(node));
+      flag(link, 'data-none', searching && !scores.has(node));
+      flag(node, 'data-away', !searching && id !== view.at);
+      if (!searching && id === view.at) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');
-      if (count) titles.push(title);
-      shown += count;
     });
-    setText(view.found, terms.length ? Model.placeText(titles) : '');
-    if (!terms.length) view.found.remove();
+    if (sorted) arrange(scores);
+    const titles = Array.from(view.content.childNodes).filter((node) => scores.has(node)).map((node) => node.childNodes[0].textContent);
+    setText(view.found, searching ? Model.placeText(titles) : '');
+    if (!searching) view.found.remove();
     else if (!view.found.parentNode) view.picker.insertBefore(view.found, view.picker.firstChild);
-    view.picker.value = terms.length ? '' : view.at;
-    view.unmatched.hidden = shown > 0;
-    setText(view.unmatched.childNodes[0], 'No settings match "' + view.query.value.trim() + '"');
-    Format.tell(view.matches, terms.length ? Model.matchText(shown, titles) : '');
+    view.picker.value = searching ? '' : view.at;
+    view.unmatched.hidden = !searching || hits.length > 0;
+    const unchanged = view.query.value.trim().toLowerCase() === CHANGED;
+    setText(view.unmatched.childNodes[0], unchanged ? 'Every setting is at its default' : 'No settings match "' + view.query.value.trim() + '"');
+    view.unmatched.childNodes[1].hidden = unchanged;
+    Format.tell(view.matches, searching ? Model.matchText(hits.length, titles, close) : '');
+    renderChanges(searching);
+  }
+
+  function renderChanges(searching) {
+    const count = Array.from(view.sections.values()).flatMap(units).filter(differs).length;
+    view.changes.hidden = searching || !count;
+    setText(view.changes, Model.changesText(count));
+  }
+
+  function search(text) {
+    view.query.value = text;
+    view.seen.clear();
+    sift(true);
   }
 
   function clearSearch() {
-    view.query.value = '';
-    sift();
+    search('');
+  }
+
+  function reachable(node) {
+    for (let at = node; at && at.getAttribute; at = at.parentNode) {
+      if (at.hidden || ['data-miss', 'data-away', 'inert'].some((name) => at.getAttribute(name) !== null)) return false;
+    }
+    return true;
+  }
+
+  function goToResults() {
+    const results = (block) => (units(block).length ? units(block) : [block]);
+    const first = Array.from(view.content.childNodes).flatMap(blocks).flatMap(results).find(reachable);
+    if (!first) return;
+    const { input, first: button } = view.controls.get(first.getAttribute('data-key')) || {};
+    const stop = [input, button].concat(stops(first)).find((node) => node && reachable(node));
+    if (!stop) first.setAttribute('tabindex', '-1');
+    (stop || first).focus();
   }
 
   function searchField() {
     view.query = h('input', { type: 'search', class: 'settings-search', placeholder: 'Search settings', 'aria-label': 'Search settings', spellcheck: 'false', autocomplete: 'off' });
-    view.query.addEventListener('input', sift);
+    view.query.addEventListener('input', () => search(view.query.value));
     view.query.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') clearSearch();
+      if (!view.query.value.trim() || !['Enter', 'ArrowDown'].includes(event.key)) return;
+      event.preventDefault();
+      goToResults();
     });
     view.matches = h('div', { class: 'status', 'aria-live': 'polite' });
-    view.unmatched = h('div', { class: 'empty', hidden: true }, [h('b'), h('span', { text: 'Try another word, such as tabs or privacy.' })]);
-    return [view.query, view.matches];
+    view.changes = h('button', {
+      class: 'btn small changes',
+      type: 'button',
+      hidden: true,
+      onclick: () => {
+        view.query.focus();
+        search(CHANGED);
+      },
+    });
+    view.unmatched = h('div', { class: 'empty', hidden: true }, [h('b', { tabindex: '-1' }), h('span', { text: 'Try another word, such as tabs or privacy.' })]);
+    return [view.query, h('div', { class: 'search-state' }, [view.matches, view.changes])];
   }
 
   function group(title, rows) {
@@ -1149,13 +1276,33 @@
     for (const spec of s.fields.filter((field) => field.type !== 'panel')) rows.set(spec.group, (rows.get(spec.group) || []).concat(fieldRow(spec)));
     if (s.id === 'privacy') rows.get('History and site data').push(historyDanger());
     if (s.id === 'backups') rows.get('Destination and sync').push(codeRow(), syncRow());
+    if (s.id === 'appearance') rows.get('Look').push(textSizeRow());
+    if (s.id === 'privacy') rows.get('Sites').push(permissionsRow());
     return Array.from(rows, ([title, list]) => group(title, list));
   }
 
   function sectionNode(s) {
     if (s.id === 'updates') return updatesSection(s.title);
     const panels = s.fields.filter((spec) => spec.type === 'panel').map((spec) => panel(spec, s.fields.length > 1));
-    return section(s.id, s.title, groups(s).concat(panels));
+    return section(s.id, s.title, [s.hint && h('p', { class: 'section-hint', text: s.hint })].concat(groups(s), panels));
+  }
+
+  function noteRow(label, hint, words, control) {
+    return h('div', { class: 'field', 'data-words': words }, [h('div', { class: 'field-text' }, [h('div', { class: 'field-label', text: label }), h('div', { class: 'field-hint', text: hint })]), control]);
+  }
+
+  function textSizeRow() {
+    view.zoom = h('div', { class: 'field-control' });
+    return noteRow('Text size', 'Zoom in and out of a page. Each site keeps its own size.', 'page zoom font size bigger larger smaller text magnify', view.zoom);
+  }
+
+  function renderZoom() {
+    const keys = (view.shortcutList || []).filter((s) => ['zoom.in', 'zoom.out'].includes(s.key) && s.shortcut);
+    fill(view.zoom, keys.map((s) => h('kbd', { text: s.shortcut, 'aria-label': s.title + ': ' + s.shortcut })));
+  }
+
+  function permissionsRow() {
+    return noteRow('Site permissions', 'A site has to ask before it uses your camera, microphone, location or notifications. Your answer counts once.', 'notifications camera and microphone location access site settings allow block push pop-ups', null);
   }
 
   function open(id) {
@@ -1188,6 +1335,7 @@
     const nav = h('nav', { class: 'side-nav', 'aria-label': 'Settings sections' });
     const side = h('div', { class: 'side' }, [h('h1', { text: 'Settings' })].concat(searchField(), [view.picker, nav]));
     const content = h('div', { class: 'content' }, [view.unmatched]);
+    view.content = content;
     for (const s of Model.SECTIONS) {
       const link = sectionLink(s);
       const node = sectionNode(s);
@@ -1196,9 +1344,10 @@
       nav.appendChild(link);
       content.appendChild(node);
     }
+    rememberPlaces();
     view.main = h('main', { class: 'page', id: 'main', 'data-loading': true }, [h('div', { class: 'layout' }, [side, content])]);
     view.said = h('div', { class: 'visually-hidden', role: 'status', 'aria-live': 'polite' });
-    const skip = h('button', { class: 'btn skip', type: 'button', text: 'Skip to settings', onclick: () => doc.getElementById('heading-' + view.at).focus() });
+    const skip = h('button', { class: 'btn skip', type: 'button', text: 'Skip to settings', onclick: () => (Array.from(view.content.childNodes).find((node) => view.places.get(view.content).includes(node) && reachable(node)) || view.unmatched).childNodes[0].focus() });
     doc.body.appendChild(skip);
     doc.body.appendChild(view.main);
     doc.body.appendChild(view.said);
@@ -1265,7 +1414,7 @@
         view.main.removeAttribute('data-loading');
         jumpToHash();
         if (doc.activeElement === doc.body) view.query.focus({ preventScroll: true });
-        loadShortcuts().then(() => view.query.value || jumpToHash());
+        loadShortcuts().then(() => (view.query.value ? sift(true) : jumpToHash()));
       }
     });
     bridge.send({ type: 'ready' });

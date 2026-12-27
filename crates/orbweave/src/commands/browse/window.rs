@@ -13,8 +13,21 @@ use crate::command::{Command, Ctx, Responder};
 use crate::error::CommandError;
 
 pub const QUIT_DELAY: Duration = Duration::from_millis(150);
-pub const SETTINGS_SECTIONS: &[&str] =
-    &["general", "appearance", "tabs", "search", "privacy", "passwords", "autofill", "agents", "shortcuts", "boosts", "backups", "updates"];
+pub const SETTINGS_SECTIONS: &[&str] = &[
+    "general",
+    "appearance",
+    "tabs",
+    "search",
+    "shortcuts",
+    "boosts",
+    "shields",
+    "privacy",
+    "passwords",
+    "autofill",
+    "agents",
+    "backups",
+    "updates",
+];
 const PALETTE_MODES: &[&str] = &["new_tab", "current", "move"];
 
 pub fn post(browser: &Browser, app: &mut App, window: Option<WindowId>, message: &Value) {
@@ -99,7 +112,7 @@ fn window_new() -> Command {
 fn window_quick() -> Command {
     let spec = orbweave_registry::CommandSpec {
         positionals: &["url"],
-        params: vec![Field::optional("url", "Address to open; defaults to the new tab page", Shape::string())],
+        params: vec![Field::optional("url", "Address to open; defaults to the home page", Shape::string())],
         output: window_shape(),
         examples: &[
             ex!("Open a quick window", "{}", "window quick"),

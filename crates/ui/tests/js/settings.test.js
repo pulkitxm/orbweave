@@ -110,9 +110,9 @@
     const settings = (list) => Object.assign(defaults(), { search_engines: list });
     open(null, (page) => {
       page.state({ settings: settings(engines), platform: 'linux', spaces: [] });
-      page.find('Make default: Beta').focus();
+      page.find('Remove Beta').focus();
       page.state({ settings: settings(engines.concat({ keyword: 'c', name: 'Gamma', url: 'https://c.test/%s' })), platform: 'linux', spaces: [] });
-      eq(page.doc.activeElement.getAttribute('aria-label'), 'Make default: Beta');
+      eq(page.doc.activeElement.getAttribute('aria-label'), 'Remove Beta');
       page.state({ settings: settings(engines.slice(0, 1)), platform: 'linux', spaces: [] });
       eq(page.doc.activeElement.getAttribute('aria-label'), 'Search engines');
     });
@@ -237,7 +237,7 @@
       type(page, 'zoom');
       const rows = page.doc.getElementById('field-general-shortcuts').all((n) => n.className === 'field' && n.getAttribute('data-miss') === null);
       eq(rows.map((row) => row.all((n) => n.className === 'field-label')[0].textContent), ['Zoom in', 'Actual size']);
-      eq(root.OrbSettingsPage.view.matches.textContent, '2 matches in Shortcuts');
+      eq(root.OrbSettingsPage.view.matches.textContent, '3 matches in Shortcuts and Appearance');
     });
   });
 

@@ -367,6 +367,10 @@ Every clickable control has a hover fill, a stronger pressed fill and a focus ri
 ### Settings page
 
 - One section at a time. A side list with an icon per section and a search field leads; under 720px it becomes a select. Inside a section, related rows sit in one card under a short group label, with the label and one-line description at the start and the control at the end.
+- Search shows the best match first, across sections. A match in the label counts most, then the hidden search words, then the section, then the description. The search words hold the names other browsers use. When no setting has every word, the closest ones show and the count says so. Enter moves to the first result.
+- `crates/ui/tests/js/settings-search.test.js` holds 40 things people look for. Each finds its setting first or second. A renamed or new setting keeps that true.
+- A setting that is not at its default has an accent bar at the start of its row and a Reset button before its control. The room for Reset is always there, so nothing moves when it shows. Show changed settings, under the search, lists all of them.
+- One place for each setting. A thing that has no setting but that people look for, such as text size, gets a row that says how it works.
 - A setting that depends on another is inert until that one is on. A form to add an entry stays closed until asked for.
 - Library uses the same layout.
 - Changes apply immediately. No Save button. A change that cannot apply shows an inline error under its row.

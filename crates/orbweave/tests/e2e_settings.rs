@@ -268,10 +268,11 @@ fn a_changed_setting_is_put_back_from_the_page() {
         reply.map(|value| value["value"].clone()).unwrap_or_default()
     };
     let button = "document.querySelector('[aria-label=\"Reset Sleep after\"]')";
-    eventually("the way back", || (look(&format!("{button}?.checkVisibility()")) == json!(true)).then_some(()));
-    assert_eq!(look("document.querySelector('[aria-label=\"Reset Most awake tabs\"]').checkVisibility()"), json!(false));
+    let seen = "checkVisibility({ visibilityProperty: true })";
+    eventually("the way back", || (look(&format!("{button}?.{seen}")) == json!(true)).then_some(()));
+    assert_eq!(look(&format!("document.querySelector('[aria-label=\"Reset Maximum awake tabs\"]').{seen}")), json!(false));
     look(&format!("{button}.focus(); {button}.click(); return 1;"));
-    let after = format!("[{button}.checkVisibility(), document.activeElement.value, document.activeElement.ariaLabel]");
+    let after = format!("[{button}.{seen},document.activeElement.value, document.activeElement.ariaLabel]");
     eventually("the default to be back", || (look(&after) == json!([false, "15", "Sleep after"])).then_some(()));
     assert_eq!(session.ok("settings.get", json!({ "key": "tabs.sleep_after_minutes" }))["value"], json!(15));
 }

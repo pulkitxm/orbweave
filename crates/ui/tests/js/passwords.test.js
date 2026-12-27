@@ -126,7 +126,7 @@
       ok(page.doc.activeElement === focused);
       page.settings({ vault: [entry('c2', 'https://a.test', 'grace')] });
       eq([page.leaks(), page.timers.size], [false, 0]);
-      eq(page.doc.activeElement.attributes['aria-label'], 'Saved logins');
+      eq(page.doc.activeElement.attributes['aria-label'], 'Saved passwords');
     });
   });
 

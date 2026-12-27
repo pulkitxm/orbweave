@@ -43,6 +43,17 @@
 
   const EVERY_SPACE = '*';
 
+  const FILLER = new Set('a all an and are as at be before by can change disable do does each enable every for from go goes how i in instead into is it its me my new of off on one or our set so stop than that the then they this to turn up use want what when where which with you your'.split(' '));
+
+  const PLACES = [['title', 10], ['words', 7], ['near', 3], ['rest', 1]];
+
+  const SHORTCUT_WORDS = {
+    'space.create': 'incognito inprivate private browsing window secret',
+    'zoom.in': 'bigger larger text size',
+    'zoom.out': 'smaller text size',
+    'zoom.reset': 'normal text size',
+  };
+
   function get(object, key) {
     return key.split('.').reduce((value, part) => (value == null ? undefined : value[part]), object);
   }
@@ -180,9 +191,39 @@
     return listValue(spec, listRecords(spec, value).map((record) => (record[first] === id ? Object.assign({}, record, { [spec.switch]: on }) : record)));
   }
 
-  function hasWords(text, terms) {
-    const lower = String(text || '').toLowerCase();
-    return terms.every((term) => lower.includes(term));
+  function tokens(text) {
+    return String(text || '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  }
+
+  function searchTerms(query) {
+    const all = tokens(query);
+    const telling = all.filter((term) => !FILLER.has(term));
+    return telling.length ? telling : all;
+  }
+
+  function matchAt(words, term) {
+    const stem = term.length > 3 ? term.replace(/s$/, '') : term;
+    if (words.some((word) => word === term || word === stem)) return 1;
+    return words.some((word) => word.startsWith(stem)) ? 0.8 : 0;
+  }
+
+  function rate(entry, query) {
+    const terms = searchTerms(query);
+    const places = PLACES.map(([name, worth]) => ({ worth, words: tokens(entry[name]) }));
+    const best = terms.map((term) => Math.max(...places.map(({ worth, words }) => worth * matchAt(words, term))));
+    const phrase = tokens(query).join(' ');
+    const whole = places.find(({ words }) => (' ' + words.join(' ')).includes(' ' + phrase));
+    const exact = places[0].words.join(' ') === phrase;
+    return {
+      hits: best.filter((worth) => worth > 0).length,
+      score: best.reduce((sum, worth) => sum + worth, 0) / Math.max(1, terms.length) + (phrase && whole ? whole.worth : 0) + (phrase && exact ? places[0].worth : 0),
+    };
+  }
+
+  function leastHits(query, ratings) {
+    const terms = searchTerms(query).length;
+    const most = Math.max(0, ...ratings.map((rating) => rating.hits));
+    return Math.max(most, Math.ceil(terms / 2));
   }
 
   function same(a, b) {
@@ -223,8 +264,13 @@
     return titles.length > 3 ? titles.length + ' sections' : titles.length > 1 ? titles.slice(0, -1).join(', ') + ' and ' + titles[titles.length - 1] : titles[0];
   }
 
-  function matchText(count, titles) {
-    return count === 0 ? '0 matches' : count + (count === 1 ? ' match in ' : ' matches in ') + placeText(titles);
+  function matchText(count, titles, close) {
+    if (!count) return '0 matches';
+    return count + (close ? ' close' : '') + (count === 1 ? ' match in ' : ' matches in ') + placeText(titles);
+  }
+
+  function changesText(count) {
+    return 'Show ' + count + (count === 1 ? ' changed setting' : ' changed settings');
   }
 
   function command(key, value) {
@@ -411,10 +457,14 @@
     listAdd,
     listRemove,
     listSwitch,
-    hasWords,
+    SHORTCUT_WORDS,
+    searchTerms,
+    rate,
+    leastHits,
     changed,
     defaultText,
     matchText,
+    changesText,
     placeText,
     get,
     field,
