@@ -2,10 +2,9 @@ use std::ffi::{CStr, c_char, c_int};
 use std::path::{Path, PathBuf};
 
 use super::ffi::{
-    FALSE, GError, Ptr, borrowed, connect, cstring, g_bus_get_sync, g_dbus_connection_call, g_error_free, g_object_unref,
-    g_variant_new_string, g_variant_new_tuple, gbool, webkit_network_session_get_cookie_manager,
-    webkit_response_policy_decision_get_response, webkit_settings_set_user_agent, webkit_uri_response_get_content_length,
-    webkit_uri_response_get_http_headers,
+    FALSE, Ptr, borrowed, connect, cstring, g_dbus_connection_call, g_variant_new_string, g_variant_new_tuple, gbool,
+    webkit_network_session_get_cookie_manager, webkit_response_policy_decision_get_response, webkit_settings_set_user_agent,
+    webkit_uri_response_get_content_length, webkit_uri_response_get_http_headers,
 };
 use super::ffi_env::{
     g_variant_new_array, g_variant_new_int32, g_variant_new_uint32, soup_message_headers_foreach,
@@ -14,29 +13,23 @@ use super::ffi_env::{
 };
 use super::ffi_filters::webkit_response_policy_decision_is_main_frame_main_resource;
 use super::registry::id_from;
-use super::{cookies, download, filters, runtime, webview};
+use super::{cookies, download, filters, runtime, session_bus, webview};
 use crate::failure::escape_markup;
 use crate::slices::env::{CookieKey, DocumentResponse, EnvEvent, NativeEmulation};
 use crate::types::{Event, Reply, Store, UserScript, WebViewId};
 
 const DECISION_RESPONSE: c_int = 2;
-const SESSION_BUS: c_int = 2;
 const NOTIFY_TIMEOUT_MS: c_int = 3000;
 const SERVER_CHOOSES_EXPIRY: i32 = -1;
 const NOTIFICATIONS_NAME: &CStr = c"org.freedesktop.Notifications";
 const NOTIFICATIONS_PATH: &CStr = c"/org/freedesktop/Notifications";
 const DESKTOP_ID: &CStr = c"page.pulkit.orbweave";
 
-fn send_notification(title: &str, body: &str) -> bool {
-    let mut error: *mut GError = std::ptr::null_mut();
-    let null = std::ptr::null_mut();
-    let bus = unsafe { g_bus_get_sync(SESSION_BUS, null, &mut error) };
-    if !error.is_null() {
-        unsafe { g_error_free(error) };
-    }
+fn send_notification(bus: Ptr, title: &str, body: &str) {
     if bus.is_null() {
-        return false;
+        return eprintln!("orbweave-platform: a notification was not shown because there is no session bus");
     }
+    let null = std::ptr::null_mut();
     let (title, body) = (cstring(title), cstring(&escape_markup(body)));
     unsafe {
         let arguments: [Ptr; 8] = [
@@ -63,9 +56,7 @@ fn send_notification(title: &str, body: &str) -> bool {
             None,
             null,
         );
-        g_object_unref(bus);
     }
-    true
 }
 
 unsafe extern "C" fn on_header(name: *const c_char, value: *const c_char, data: Ptr) {
@@ -168,7 +159,12 @@ impl super::App {
     }
 
     pub fn env_notify(&mut self, title: &str, body: &str) -> bool {
-        !crate::hidden::is_hidden() && send_notification(title, body)
+        if crate::hidden::is_hidden() {
+            return false;
+        }
+        let (title, body) = (title.to_owned(), body.to_owned());
+        session_bus::with(move |bus| send_notification(bus, &title, &body));
+        true
     }
 
     pub fn env_delete_cookies(&mut self, store: Store, keys: Vec<CookieKey>, reply: Reply<usize>) {

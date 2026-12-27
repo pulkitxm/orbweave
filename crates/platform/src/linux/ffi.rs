@@ -220,7 +220,8 @@ api! {
     fn g_variant_get_string(value: Ptr, length: *mut usize) -> *const c_char;
     fn g_get_user_special_dir(directory: c_int) -> *const c_char;
     fn g_memory_input_stream_new_from_bytes(bytes: Ptr) -> Ptr;
-    fn g_bus_get_sync(bus: c_int, cancellable: Ptr, error: *mut *mut GError) -> Ptr;
+    fn g_bus_get(bus: c_int, cancellable: Ptr, callback: Option<AsyncReady>, data: Ptr);
+    fn g_bus_get_finish(result: Ptr, error: *mut *mut GError) -> Ptr;
     fn g_dbus_connection_call(
         connection: Ptr,
         name: *const c_char,
@@ -248,7 +249,15 @@ api! {
         data: Ptr,
         destroy: Ptr,
     ) -> c_uint;
-    fn g_app_info_launch_default_for_uri(uri: *const c_char, context: Ptr, error: *mut *mut GError) -> c_int;
+    fn g_app_info_launch_default_for_uri_async(
+        uri: *const c_char,
+        context: Ptr,
+        cancellable: Ptr,
+        callback: Option<AsyncReady>,
+        data: Ptr,
+    );
+    fn g_app_info_launch_default_for_uri_finish(result: Ptr, error: *mut *mut GError) -> c_int;
+    fn g_file_query_default_handler(file: Ptr, cancellable: Ptr, error: *mut *mut GError) -> Ptr;
     fn g_file_new_for_path(path: *const c_char) -> Ptr;
     fn g_file_get_uri(file: Ptr) -> *mut c_char;
 

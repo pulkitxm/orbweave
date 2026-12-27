@@ -18,13 +18,14 @@ pub enum ErrorCode {
     Timeout,
     EvalError,
     NotReady,
+    NotLoaded,
     Unsupported,
     Internal,
     Bridge,
     Other(String),
 }
 
-const NAMED: [(ErrorCode, &str); 17] = [
+const NAMED: [(ErrorCode, &str); 18] = [
     (ErrorCode::InvalidArgs, "invalid_args"),
     (ErrorCode::UnknownOp, "unknown_op"),
     (ErrorCode::NotFound, "not_found"),
@@ -39,6 +40,7 @@ const NAMED: [(ErrorCode, &str); 17] = [
     (ErrorCode::Timeout, "timeout"),
     (ErrorCode::EvalError, "eval_error"),
     (ErrorCode::NotReady, "not_ready"),
+    (ErrorCode::NotLoaded, "not_loaded"),
     (ErrorCode::Unsupported, "unsupported"),
     (ErrorCode::Internal, "internal"),
     (ErrorCode::Bridge, "bridge"),
@@ -65,6 +67,7 @@ impl ErrorCode {
                 | ErrorCode::Covered
                 | ErrorCode::Timeout
                 | ErrorCode::NotReady
+                | ErrorCode::NotLoaded
         )
     }
 }

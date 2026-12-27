@@ -140,7 +140,7 @@ bar.className = "bar";
 const exit = document.createElement("button");
 exit.className = "exit";
 exit.type = "button";
-exit.textContent = "Exit Reader";
+exit.textContent = "Close reader view";
 exit.addEventListener("click", close);
 bar.appendChild(exit);
 const column = document.createElement("div");

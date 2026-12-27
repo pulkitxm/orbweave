@@ -203,14 +203,14 @@
         return {
           kind: 'space',
           id: 'space:' + s.id,
-          title: move ? 'Move tab to ' + s.name : 'Switch to ' + s.name,
+          title: move ? 'Move tab to ' + s.name : 'Go to ' + s.name,
           subtitle: s.name,
           icon: 'tabs',
           command: move ? 'tab.move' : 'space.switch',
           args: move ? { tab, space: s.id } : { space: s.id },
         };
       })
-      .map((item) => Object.assign(item, terms.length ? best(item, terms) || { score: -1 } : { score: 0, matches: [] }))
+      .map((item) => Object.assign(item, terms.length ? best(item, terms) || { score: match('switch ' + item.title, terms) ? 0 : -1, matches: [] } : { score: 0, matches: [] }))
       .filter((item) => item.score >= 0 && (terms.length || mode === 'move'));
   }
 

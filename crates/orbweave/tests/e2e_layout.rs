@@ -1,4 +1,4 @@
-#![cfg(target_os = "linux")]
+#![cfg(not(target_os = "macos"))]
 
 mod support;
 
@@ -8,6 +8,14 @@ use orbweave_net::http::{Exchange, Request, Response, Router, Server, ServerConf
 use serde_json::Value;
 use support::Browser;
 
+struct Sample {
+    parts: usize,
+    opened: usize,
+}
+
+const WHOLE: Sample = Sample { parts: 1, opened: 1 };
+const SCENES: Sample = if cfg!(target_os = "linux") { Sample { parts: 4, opened: 4 } } else { Sample { parts: 13, opened: 1 } };
+const RANDOM: Sample = if cfg!(target_os = "linux") { Sample { parts: 4, opened: 4 } } else { Sample { parts: 4, opened: 1 } };
 const SHOWN: usize = 40;
 const LOOKS: usize = 120;
 const REPORT: &str = "return new Promise((done) => { const end = Date.now() + 5000; const look = () => { const report = document.getElementById('report'); if (report || Date.now() > end) done(report && report.textContent); else setTimeout(look, 100); }; look(); })";
@@ -32,7 +40,7 @@ fn report(browser: &Browser, tab: &str) -> Value {
     text.as_str().and_then(|text| serde_json::from_str(text).ok()).unwrap_or_default()
 }
 
-fn passes(page: &str, parts: usize) {
+fn passes(page: &str, Sample { parts, opened }: Sample) {
     let files =
         Router::new().get("/{*path}", |req: Request, ex: &mut Exchange<'_>| ex.respond(asset(req.param("path").unwrap_or_default())));
     let server = Server::bind("127.0.0.1:0", ServerConfig::default(), files).expect("the fixture server starts");
@@ -42,10 +50,11 @@ fn passes(page: &str, parts: usize) {
         let url = format!("http://{}/tests/layout/{page}.html?{part}/{parts}", server.local_addr());
         browser.json(&["tab", "open", &url, "--space", "layout"])["tab"].as_str().expect("a tab id").to_owned()
     };
-    let tabs: Vec<String> = (0..parts).map(open).collect();
+    let tabs: Vec<String> = (0..opened).map(open).collect();
     let mut found = 0;
     let mut problems = Vec::new();
     for tab in &tabs {
+        browser.json(&["tab", "show", tab]);
         let report = report(&browser, tab);
         assert!(report["ran"].as_u64().is_some_and(|ran| ran > 0), "{page} checked nothing: {report}");
         found += report["found"].as_u64().unwrap_or_default();
@@ -57,25 +66,25 @@ fn passes(page: &str, parts: usize) {
 
 #[test]
 fn every_surface_fits_at_every_size() {
-    passes("scenes", 4);
+    passes("scenes", SCENES);
 }
 
 #[test]
 fn every_page_fits_at_every_width_and_text_size() {
-    passes("pages", 1);
+    passes("pages", WHOLE);
 }
 
 #[test]
 fn nothing_moves_when_pages_load_and_counts_change() {
-    passes("steady", 1);
+    passes("steady", WHOLE);
 }
 
 #[test]
 fn surfaces_drags_and_renames_end_where_they_should() {
-    passes("uses", 1);
+    passes("uses", WHOLE);
 }
 
 #[test]
 fn random_use_keeps_the_interface_true_to_the_browser() {
-    passes("random", 4);
+    passes("random", RANDOM);
 }

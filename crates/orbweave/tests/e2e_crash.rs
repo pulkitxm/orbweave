@@ -1,11 +1,10 @@
-#[cfg(target_os = "linux")]
 mod secure;
 mod support;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use orbweave::client::Connection;
@@ -19,19 +18,33 @@ use support::TempDir;
 
 const WAIT: Duration = Duration::from_secs(60);
 const PAUSE: Duration = Duration::from_millis(50);
+const THE_SCROLL_POSITION_COMES_BACK: bool = cfg!(not(windows));
 
 static RUNS: Mutex<()> = Mutex::new(());
+
+#[derive(Default)]
+struct Hold {
+    on: Mutex<bool>,
+    let_go: Condvar,
+}
 
 struct Pages {
     server: Server,
     loads: Arc<Mutex<Vec<String>>>,
+    hold: Arc<Hold>,
 }
 
 impl Pages {
     fn start() -> Pages {
         let loads = Arc::new(Mutex::new(Vec::new()));
-        let seen = loads.clone();
-        let router = Router::new().get("/page/{name}", move |req: Request, ex: &mut Exchange<'_>| {
+        let hold: Arc<Hold> = Arc::default();
+        let (seen, asked, held) = (loads.clone(), loads.clone(), hold.clone());
+        let router = Router::new().get("/held", move |_req: Request, ex: &mut Exchange<'_>| {
+            asked.lock().expect("the loads").push("held".to_owned());
+            drop(held.let_go.wait_while(held.on.lock().expect("the hold"), |on| *on).expect("the hold"));
+            ex.respond(Response::new(200))
+        });
+        let router = router.get("/page/{name}", move |req: Request, ex: &mut Exchange<'_>| {
             let name = req.param("name").unwrap_or("page").to_owned();
             seen.lock().expect("the loads").push(name.clone());
             let body = format!(
@@ -40,10 +53,14 @@ impl Pages {
             ex.respond(Response::new(200).header("Content-Type", "text/html; charset=utf-8").body(body.into_bytes()))
         });
         let server = Server::bind("127.0.0.1:0", ServerConfig::default(), router).expect("the pages");
-        Pages { server, loads }
+        Pages { server, loads, hold }
     }
 
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    fn hold(&self, on: bool) {
+        *self.hold.on.lock().expect("the hold") = on;
+        self.hold.let_go.notify_all();
+    }
+
     fn loads(&self, name: &str) -> usize {
         self.loads.lock().expect("the loads").iter().filter(|load| *load == name).count()
     }
@@ -328,7 +345,6 @@ fn a_crash_brings_back_windows_spaces_splits_pins_and_closed_tabs() {
     assert!(!tab_ids(&before).contains(reopened["tab"].as_str().expect("a tab id")));
 }
 
-#[cfg(not(windows))]
 #[test]
 fn a_crash_keeps_the_back_history_and_the_scroll_position() {
     let pages = Pages::start();
@@ -343,7 +359,9 @@ fn a_crash_keeps_the_back_history_and_the_scroll_position() {
     desk.eventually("the tab history to be saved", |desk| desk.file("tab-history.json").exists().then_some(()));
     desk.crash();
     desk.ok("tab.show", json!({ "tab": tab }));
-    desk.eventually("the scroll position", |desk| scrolled(desk).then_some(()));
+    if THE_SCROLL_POSITION_COMES_BACK {
+        desk.eventually("the scroll position", |desk| scrolled(desk).then_some(()));
+    }
     let back = desk.ok("history.nav", json!({ "tab": tab, "action": "back" }));
     assert_eq!(back["url"], json!(pages.url("first")));
 }
@@ -423,32 +441,59 @@ fn starts_at_the_same_moment_share_one_browser() {
     assert!(!desk.tabs().is_empty());
 }
 
-#[cfg(target_os = "linux")]
 mod pages {
     use super::*;
     use crate::secure::SelfSigned;
-    use crate::support::display;
 
-    fn page_processes(desk: &Desk) -> BTreeSet<u32> {
-        display::page_processes(desk.child.as_ref().expect("a running browser").id())
-    }
+    const RELOADING_ENDS_A_HUNG_PROCESS: bool = cfg!(unix);
+    const RELOADING_A_CRASHED_PAGE_ASKS_THE_SITE: bool = cfg!(not(target_os = "macos"));
+    const HANG: &str = "setTimeout(() => { const wait = new XMLHttpRequest(); wait.open('GET', '/held', false); wait.send(); }, 0); 0";
 
-    fn signal(pid: u32, name: &str) {
-        let status = std::process::Command::new("/bin/kill").args([format!("-{name}"), pid.to_string()]).status();
-        assert!(status.expect("send a signal").success());
-    }
-
-    fn page_of(desk: &mut Desk, open: impl FnOnce(&Desk) -> String) -> (String, u32) {
-        let tab = open(desk);
-        let page = page_process(desk, &tab);
-        (tab, page)
+    fn process(desk: &mut Desk, tab: &str, name: &str) -> u32 {
+        desk.eventually("the process of the page", |desk| {
+            let found = desk.call("perf.metrics", json!({ "tab": tab })).ok()?;
+            found[name].as_u64().and_then(|process| u32::try_from(process).ok())
+        })
     }
 
     fn page_process(desk: &mut Desk, tab: &str) -> u32 {
-        desk.eventually("the process of the page", |desk| {
-            let found = desk.call("perf.metrics", json!({ "tab": tab })).ok()?;
-            found["process"].as_u64().and_then(|process| u32::try_from(process).ok())
-        })
+        process(desk, tab, "process")
+    }
+
+    fn tell(process: u32, program: &str, words: [&str; 2]) {
+        let status = std::process::Command::new(program).args(words).arg(process.to_string()).stdout(Stdio::null()).status();
+        assert!(status.expect("a process is told").success(), "{words:?}");
+    }
+
+    fn end(process: u32) {
+        let (program, words) = if cfg!(windows) { ("taskkill", ["/F", "/PID"]) } else { ("/bin/kill", ["-s", "KILL"]) };
+        tell(process, program, words);
+    }
+
+    fn runs(process: u32) -> bool {
+        let process = process.to_string();
+        if cfg!(windows) {
+            let listed = std::process::Command::new("tasklist").args(["/NH", "/FI", &format!("PID eq {process}")]).output();
+            return String::from_utf8_lossy(&listed.expect("the process list").stdout).split_whitespace().any(|word| word == process);
+        }
+        std::process::Command::new("/bin/kill").args(["-0", &process]).stderr(Stdio::null()).status().expect("ask for a process").success()
+    }
+
+    fn hang(desk: &mut Desk, pages: &Pages, tab: &str) {
+        if cfg!(unix) {
+            return tell(page_process(desk, tab), "/bin/kill", ["-s", "STOP"]);
+        }
+        let before = pages.loads("held");
+        pages.hold(true);
+        let _ = desk.call("evaluate", json!({ "tab": tab, "js": HANG, "world": "page" }));
+        desk.eventually("the page to hang", |_| (pages.loads("held") > before).then_some(()));
+    }
+
+    fn release(pages: &Pages, page: u32) {
+        pages.hold(false);
+        if cfg!(unix) && runs(page) {
+            tell(page, "/bin/kill", ["-s", "CONT"]);
+        }
     }
 
     fn open_as_helper(desk: &Desk, url: &str) -> String {
@@ -460,6 +505,10 @@ mod pages {
         desk.call_as(hello, "evaluate", json!({ "tab": tab, "js": "return document.querySelector('h1').textContent;" }))
     }
 
+    fn shows(desk: &mut Desk, hello: &Value, tab: &str, name: &str) {
+        desk.eventually(name, |desk| heading(desk, hello.clone(), tab).ok().filter(|found| found["value"] == name));
+    }
+
     #[test]
     fn a_crashed_page_says_so_stays_put_and_comes_back_with_its_history() {
         let pages = Pages::start();
@@ -468,7 +517,8 @@ mod pages {
         let tab = desk.open(&pages.url("first"));
         desk.ok("navigate", json!({ "tab": tab, "url": pages.url("second") }));
         let page = page_process(&mut desk, &tab);
-        signal(page, "KILL");
+        assert_ne!(page, page_process(&mut desk, &other), "a tab has a page process of its own");
+        end(page);
         let refused = desk.eventually("the crash to be known", |desk| heading(desk, person(), &tab).err());
         assert!(refused.contains("crashed") && refused.contains("history_nav reload"), "{refused}");
         assert!(heading(&desk, person(), &other).is_ok(), "the other tab works");
@@ -476,8 +526,8 @@ mod pages {
         assert_eq!(pages.loads("second"), 1, "nothing reloads by itself");
         let reloaded = desk.ok("history.nav", json!({ "tab": tab, "action": "reload" }));
         assert_eq!(reloaded["url"], json!(pages.url("second")));
-        assert_eq!(pages.loads("second"), 2);
-        assert!(heading(&desk, person(), &tab).is_ok());
+        shows(&mut desk, &person(), &tab, "second");
+        assert_eq!(pages.loads("second"), 1 + usize::from(RELOADING_A_CRASHED_PAGE_ASKS_THE_SITE));
         let back = desk.ok("history.nav", json!({ "tab": tab, "action": "back" }));
         assert_eq!(back["url"], json!(pages.url("first")));
     }
@@ -487,7 +537,8 @@ mod pages {
         let pages = Pages::start();
         let mut desk = Desk::started();
         desk.ok("settings.set", json!({ "key": "agents.confirm_sensitive", "value": false }));
-        let (tab, page) = page_of(&mut desk, |desk| open_as_helper(desk, &pages.url("work")));
+        let tab = open_as_helper(&desk, &pages.url("work"));
+        let page = page_process(&mut desk, &tab);
         let data = desk.data.path().to_path_buf();
         let waiting = {
             let tab = tab.clone();
@@ -499,46 +550,72 @@ mod pages {
             let tabs = desk.ok("tabs.list", json!({ "scope": "all" }));
             tabs.to_string().contains("busy").then_some(())
         });
-        signal(page, "KILL");
+        end(page);
         let error = waiting.join().expect("the call ends").expect_err("the page crashed");
         assert!(error.contains("crashed"), "{error}");
         let again = heading(&desk, helper(), &tab).expect_err("the page is still gone");
         assert!(again.contains("crashed"), "{again}");
         assert!(!desk.tabs().contains(&tab), "a helper's tab stays out of the person's windows");
         desk.call_as(helper(), "navigate", json!({ "tab": tab, "url": pages.url("next") })).expect("the helper moves on");
-        assert!(heading(&desk, helper(), &tab).is_ok());
+        shows(&mut desk, &helper(), &tab, "next");
     }
 
     #[test]
     fn a_hung_page_is_reported_and_returns_when_it_answers_again() {
         let pages = Pages::start();
         let mut desk = Desk::started();
-        let (tab, page) = page_of(&mut desk, |desk| desk.open(&pages.url("stuck")));
-        signal(page, "STOP");
+        let tab = desk.open(&pages.url("stuck"));
+        let page = page_process(&mut desk, &tab);
+        hang(&mut desk, &pages, &tab);
         for _ in 0..2 {
             let error = heading(&desk, person(), &tab).expect_err("the page hangs");
             assert!(error.contains("does not respond"), "{error}");
         }
-        signal(page, "CONT");
-        let title = desk.eventually("the page to answer", |desk| heading(desk, person(), &tab).ok());
-        assert_eq!(title["value"], json!("stuck"));
-        assert!(page_processes(&desk).contains(&page), "it is the same page, not a new one");
-        signal(page, "STOP");
+        release(&pages, page);
+        shows(&mut desk, &person(), &tab, "stuck");
+        assert_eq!((page_process(&mut desk, &tab), pages.loads("stuck")), (page, 1), "it is the same page, not a new one");
+        hang(&mut desk, &pages, &tab);
         heading(&desk, person(), &tab).expect_err("the page hangs again");
         desk.ok("history.nav", json!({ "tab": tab, "action": "reload" }));
-        assert!(heading(&desk, person(), &tab).is_ok());
-        assert!(!page_processes(&desk).contains(&page), "the hung process is gone");
+        shows(&mut desk, &person(), &tab, "stuck");
+        if RELOADING_ENDS_A_HUNG_PROCESS {
+            desk.eventually("the hung process to end", |_| (!runs(page)).then_some(()));
+        }
+        release(&pages, page);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_browser_that_was_asleep_does_not_blame_its_pages() {
+        let pages = Pages::start();
+        let mut desk = Desk::started();
+        let tab = desk.open(&pages.url("awake"));
+        let page = page_process(&mut desk, &tab);
+        let browser = desk.child.as_ref().expect("a running browser").id();
+        hang(&mut desk, &pages, &tab);
+        let title = std::thread::scope(|scope| {
+            let asked = scope.spawn(|| heading(&desk, person(), &tab));
+            std::thread::sleep(Duration::from_secs(4));
+            tell(browser, "/bin/kill", ["-s", "STOP"]);
+            std::thread::sleep(Duration::from_secs(8));
+            tell(browser, "/bin/kill", ["-s", "CONT"]);
+            std::thread::sleep(Duration::from_secs(1));
+            release(&pages, page);
+            asked.join().expect("the call ends")
+        });
+        assert_eq!(title.expect("the page answers")["value"], json!("awake"));
     }
 
     #[test]
     fn a_page_that_dies_behind_a_certificate_page_opens_again_on_the_way_back() {
         let pages = Pages::start();
         let mut desk = Desk::started();
-        let (tab, page) = page_of(&mut desk, |desk| desk.open(&pages.url("before")));
+        let tab = desk.open(&pages.url("before"));
+        let page = page_process(&mut desk, &tab);
         let site = SelfSigned::start();
         desk.call("navigate", json!({ "tab": tab, "url": site.url() })).expect_err("a bad certificate");
-        signal(page, "KILL");
-        std::thread::sleep(Duration::from_secs(1));
+        end(page);
+        desk.eventually("the process to end", |_| (!runs(page)).then_some(()));
         desk.ok("history.nav", json!({ "tab": tab, "action": "back" }));
         let title = desk.eventually("the page before", |desk| heading(desk, person(), &tab).ok());
         assert_eq!(title["value"], json!("before"));
@@ -549,10 +626,14 @@ mod pages {
         let pages = Pages::start();
         let mut desk = Desk::started();
         let tab = desk.open(&pages.url("kept"));
-        page_processes(&desk).into_iter().for_each(|pid| signal(pid, "KILL"));
+        let window = process(&mut desk, &tab, "window_process");
+        end(page_process(&mut desk, &tab));
+        end(window);
         desk.eventually("the crash to be known", |desk| heading(desk, person(), &tab).err());
-        desk.eventually("the window to load again", |desk| (page_processes(desk).len() == ["window", "tab"].len()).then_some(()));
+        desk.eventually("the window's process to end", |_| (!runs(window)).then_some(()));
         desk.ok("history.nav", json!({ "tab": tab, "action": "reload" }));
-        assert!(heading(&desk, person(), &tab).is_ok());
+        shows(&mut desk, &person(), &tab, "kept");
+        let again = process(&mut desk, &tab, "window_process");
+        assert_ne!(again, window, "the window has a new process");
     }
 }

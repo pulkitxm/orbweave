@@ -47,6 +47,9 @@ fn bind(
     }
 }
 
+const OPENS_A_PAGE: [&str; 7] =
+    ["space.create", "settings.show", "library.show", "history.show", "reading.show", "tab.reopen", "tab.view.source"];
+
 pub fn defaults() -> Vec<Binding> {
     let none = || json!({});
     let mut all = vec![
@@ -76,7 +79,7 @@ pub fn defaults() -> Vec<Binding> {
             "Edit",
             (Some("Cmd+L"), Some("Ctrl+L")),
         ),
-        bind("find.in.page", "find.in.page", none(), "Find", "find", "Edit", (Some("Cmd+F"), Some("Ctrl+F"))),
+        bind("find.in.page", "find.in.page", none(), "Find in page", "find", "Edit", (Some("Cmd+F"), Some("Ctrl+F"))),
         bind("find.next", "find.next", none(), "Find next", "find", "Edit", (Some("Cmd+G"), Some("Ctrl+G"))),
         bind("find.previous", "find.previous", none(), "Find previous", "find", "Edit", (Some("Cmd+Shift+G"), Some("Ctrl+Shift+G"))),
         bind("tab.copy.url", "tab.copy.url", none(), "Copy link", "tabs", "Edit", (Some("Cmd+Shift+C"), Some("Ctrl+Shift+C"))),
@@ -138,14 +141,14 @@ pub fn defaults() -> Vec<Binding> {
             (Some("Cmd+]"), Some("Alt+Right")),
         ),
         bind("history.show", "history.show", none(), "Show history", "navigation", "History", (Some("Cmd+Y"), Some("Ctrl+H"))),
-        bind("downloads.show", "downloads.show", none(), "Downloads", "navigation", "History", (Some("Cmd+Shift+J"), Some("Ctrl+J"))),
-        bind("library.show", "library.show", none(), "Library", "window", "History", (Some("Cmd+Shift+L"), Some("Ctrl+Shift+L"))),
+        bind("downloads.show", "downloads.show", none(), "Show downloads", "navigation", "History", (Some("Cmd+Shift+J"), Some("Ctrl+J"))),
+        bind("library.show", "library.show", none(), "Show library", "window", "History", (Some("Cmd+Shift+L"), Some("Ctrl+Shift+L"))),
         bind("reading.add", "reading.add", none(), "Add to reading list", "window", "History", (Some("Cmd+Shift+D"), Some("Ctrl+Shift+D"))),
-        bind("reading.show", "reading.show", none(), "Reading list", "window", "History", (None, None)),
+        bind("reading.show", "reading.show", none(), "Show reading list", "window", "History", (None, None)),
         bind("tab.pin", "tab.pin", none(), "Pin or unpin tab", "tabs", "Tabs", (Some("Cmd+D"), Some("Ctrl+D"))),
         bind("tab.duplicate", "tab.duplicate", none(), "Duplicate tab", "tabs", "Tabs", (None, None)),
         bind("mute", "mute", none(), "Mute or unmute tab", "tabs", "Tabs", (Some("Cmd+Shift+M"), Some("Ctrl+Shift+M"))),
-        bind("tab.reset", "tab.reset", none(), "Reset pinned tab", "navigation", "Tabs", (None, None)),
+        bind("tab.reset", "tab.reset", none(), "Go back to pinned page", "navigation", "Tabs", (None, None)),
         bind("tab.next", "tab.next", none(), "Next tab", "tabs", "Tabs", (Some("Cmd+Opt+Down"), Some("Ctrl+Tab"))),
         bind("tab.previous", "tab.previous", none(), "Previous tab", "tabs", "Tabs", (Some("Cmd+Opt+Up"), Some("Ctrl+Shift+Tab"))),
         bind(
@@ -514,13 +517,20 @@ pub fn run_binding(browser: &mut Browser, app: &mut App, binding: &Binding, call
     }
     let proxy = browser.proxy();
     let title = binding.title.clone();
-    let responder = Responder::new(move |outcome| {
-        if let Err(failure) = outcome {
+    let opens_page = OPENS_A_PAGE.contains(&command.as_str());
+    let responder = Responder::new(move |outcome| match outcome {
+        Err(failure) => {
             let line = failure.line();
             proxy.send(Box::new(move |app| {
                 crate::browser::with(app, move |browser, app| super::window::toast(browser, app, &format!("{title}: {line}")));
             }));
         }
+        Ok(_) if opens_page => proxy.send(Box::new(|app| {
+            crate::browser::with(app, |browser, app| {
+                super::window::post(browser, app, None, &json!({ "type": "focus", "target": "page" }))
+            });
+        })),
+        Ok(_) => {}
     });
     let opens_split = command == "split.create";
     dispatch(app, browser, caller.clone(), &command, args, responder);

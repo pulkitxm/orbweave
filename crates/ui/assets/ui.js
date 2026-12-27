@@ -32,7 +32,7 @@
   const KEY_NAMES = { Cmd: 'Meta', Ctrl: 'Control', Opt: 'Alt', Up: 'ArrowUp', Down: 'ArrowDown' };
   const FOLDER_COLORS = ['gray', 'red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'pink'];
   const BLOCKING = ['alert', 'confirm', 'prompt', 'beforeunload'];
-  const GOES_TO_PAGE = ['navigate', 'tab.open', 'tab.show', 'settings.show', 'library.show', 'audit.show', 'tasks.show'];
+  const GOES_TO_PAGE = ['navigate', 'tab.open', 'tab.show', 'settings.show', 'library.show', 'history.show', 'reading.show', 'audit.show', 'tasks.show', 'tab.reopen', 'tab.view.source', 'space.create'];
   const LOCAL_COMMANDS = [
     { id: 'folder.create', title: 'Create folder', summary: 'Keep related tabs together in the sidebar' },
     { id: 'space.set', title: 'Rename Space', summary: 'Give the current Space another name' },
@@ -102,6 +102,7 @@
     hovering: false,
     suppressClick: false,
     urlEditing: false,
+    resting: false,
     swipe: Gesture.createSwipe({ threshold: 90, idle: 220 }),
   };
 
@@ -197,10 +198,22 @@
     bridge.send({ type: 'focus', target: target || 'page' });
   }
 
+  function rest(target) {
+    if (activeId() || peekHolds() || ui.palette.open || !canFocus(el.urlInput)) return focusPage(target);
+    el.urlInput.focus();
+    ui.resting = true;
+    return takeFocus();
+  }
+
+  function isResting() {
+    return ui.resting && doc.activeElement === el.urlInput && !el.urlInput.value;
+  }
+
   function followPage() {
+    if (ui.menu) return;
     const left = ui.away && windowInfo().focused === false && canFocus(doc.activeElement);
     if (left) bridge.send({ type: 'focus', target: 'tab_unless_held' });
-    else if (!origin()) focusPage('tab');
+    else if (!origin() || isResting()) rest('tab');
   }
 
   function dropHidden() {
@@ -221,7 +234,7 @@
   function giveBack(opener) {
     const target = opener && [opener, peekHolds() && el.peek].find(canFocus);
     schedule();
-    if (!target) return focusPage();
+    if (!target) return rest();
     target.focus();
     if (ui.away) takeFocus();
     return undefined;
@@ -326,12 +339,12 @@
   function build() {
     Icons.install(doc);
     el.app = h('div', { id: 'app', 'data-kind': ui.kind, hidden: true });
-    el.back = iconButton('back', 'Go back', () => nav('back'), { command: 'history.nav', args: { action: 'back', wait: false } });
-    el.forward = iconButton('forward', 'Go forward', () => nav('forward'), { command: 'history.nav', args: { action: 'forward', wait: false } });
-    el.reload = iconButton('reload', 'Reload page', (event) => (activeTab() && activeTab().loading ? tabCommand('tab.stop') : nav(event.shiftKey ? 'hard_reload' : 'reload')));
+    el.back = iconButton('back', 'Back', () => nav('back'), { command: 'history.nav', args: { action: 'back', wait: false } });
+    el.forward = iconButton('forward', 'Forward', () => nav('forward'), { command: 'history.nav', args: { action: 'forward', wait: false } });
+    el.reload = iconButton('reload', 'Reload', (event) => (activeTab() && activeTab().loading ? tabCommand('tab.stop') : nav(event.shiftKey ? 'hard_reload' : 'reload')));
     el.top = h('div', { class: 'sidebar-top' }, [
       h('span', { class: 'traffic', 'aria-hidden': 'true' }),
-      iconButton('sidebar', 'Toggle sidebar', () => fire('sidebar.toggle'), { command: 'sidebar.toggle' }),
+      iconButton('sidebar', 'Show or hide sidebar', () => fire('sidebar.toggle'), { command: 'sidebar.toggle' }),
       h('span', { class: 'spacer' }),
       el.back,
       el.forward,
@@ -363,7 +376,7 @@
       el.downloadsButton,
       el.spaces,
       iconButton('plus', 'Create Space', () => createSpace()),
-      iconButton('gear', 'Open settings', () => go('settings.show'), { command: 'settings.show' }),
+      iconButton('gear', 'Settings', () => go('settings.show'), { command: 'settings.show' }),
     ]);
     el.downloads = h('div', { class: 'downloads float', role: 'dialog', 'aria-label': 'Downloads', hidden: true });
     el.resizer = h('div', {
@@ -388,9 +401,9 @@
     el.findBar = h('div', { class: 'find-bar float', role: 'search', hidden: true }, [
       el.findField,
       el.findCount,
-      iconButton('up', 'Previous match', () => findStep(true), { command: 'find.previous' }),
-      iconButton('down', 'Next match', () => findStep(false), { command: 'find.next' }),
-      iconButton('close', 'Close find bar', () => closeFind()),
+      iconButton('up', 'Find previous', () => findStep(true), { command: 'find.previous' }),
+      iconButton('down', 'Find next', () => findStep(false), { command: 'find.next' }),
+      iconButton('close', 'Close find', () => closeFind()),
     ]);
     el.lane = h('div', { class: 'lane' }, [el.agentBar, el.findBar]);
     el.panes = h('div', { class: 'panes', 'aria-hidden': 'true' });
@@ -536,9 +549,9 @@
     if (el.reload.dataset.loading !== String(loading)) {
       el.reload.dataset.loading = String(loading);
       el.reload.replaceChildren(Icons.icon(doc, loading ? 'stop' : 'reload'));
-      el.reload.setAttribute('aria-label', loading ? 'Stop loading' : 'Reload page');
+      el.reload.setAttribute('aria-label', loading ? 'Stop loading' : 'Reload');
       if (loading) setTip(el.reload, 'Stop loading', 'tab.stop');
-      else setTip(el.reload, 'Reload page', 'history.nav', { action: 'reload', wait: false });
+      else setTip(el.reload, 'Reload', 'history.nav', { action: 'reload', wait: false });
     }
     setDisabled(el.reload, !tab);
   }
@@ -667,6 +680,7 @@
   }
 
   function endUrlEdit() {
+    ui.resting = false;
     ui.urlEditing = false;
     ui.urlPressed = false;
     renderUrl();
@@ -812,6 +826,7 @@
       const lead = prompt.kind === 'save_password' ? 'Save your password for ' : 'Update your password for ';
       children.push(h('p', { class: 'prompt-title' }, [lead, h('b', { text: origin }), '?']));
       if (prompt.username) children.push(h('p', { id: id + '-text', class: 'prompt-text', dir: 'auto', text: prompt.username }));
+      if (prompt.message) children.push(h('p', { id: id + '-why', class: 'prompt-text', text: prompt.message }));
     } else {
       children.push(h('p', { class: 'prompt-title' }, [h('b', { text: origin }), prompt.kind === 'beforeunload' ? ' asks if you want to leave' : ' says']));
       if (prompt.message) children.push(h('p', { id: id + '-text', class: 'prompt-text', dir: 'auto', text: prompt.message }));
@@ -829,6 +844,7 @@
           ]
         : DIALOG_BUTTONS[prompt.kind] || DIALOG_BUTTONS.alert;
     const answer = (allow, remember) => {
+      if (prompt.saving) return;
       const args = { prompt: prompt.id, allow };
       if (remember) args.remember = true;
       if (field && allow) args.text = field.value;
@@ -839,10 +855,13 @@
     const actions = h(
       'div',
       { class: 'prompt-actions' },
-      buttons.map((b) => h('button', { class: 'btn small' + (b.primary && prompt.kind !== 'permission' ? ' primary' : ''), type: 'button', 'data-focus': b.primary && dialog ? '' : null, text: b.label, onclick: () => answer(b.allow, b.remember) })),
+      prompt.saving
+        ? [h('button', { class: 'btn small', type: 'button', 'aria-disabled': 'true', text: 'Saving\u2026' })]
+        : buttons.map((b) => h('button', { class: 'btn small' + (b.primary && prompt.kind !== 'permission' ? ' primary' : ''), type: 'button', 'data-focus': b.primary && dialog ? '' : null, text: b.label, onclick: () => answer(b.allow, b.remember) })),
     );
     children.push(actions);
-    const card = h('div', { class: 'prompt', role: 'alertdialog', 'aria-live': 'off', tabindex: '-1', 'aria-label': children[0].textContent, 'aria-describedby': prompt.message || prompt.username ? id + '-text' : null, 'data-kind': prompt.kind, 'data-id': prompt.id }, children);
+    const described = children.slice(1).map((child) => child.getAttribute('id')).filter(Boolean).join(' ');
+    const card = h('div', { class: 'prompt', role: 'alertdialog', 'aria-live': 'off', tabindex: '-1', 'aria-label': children[0].textContent, 'aria-describedby': described || null, 'data-kind': prompt.kind, 'data-id': prompt.id }, children);
     card.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -1005,7 +1024,7 @@
   }
 
   function renderDivider(node) {
-    node.replaceChildren(h('span', { class: 'section-label', role: 'heading', 'aria-level': '2', text: 'Today' }), h('button', { class: 'section-action', type: 'button', text: 'Clear', 'aria-label': 'Clear Today', title: 'Archive every tab in Today', onclick: () => fire('today.clear') }));
+    node.replaceChildren(h('span', { class: 'section-label', role: 'heading', 'aria-level': '2', text: 'Today' }), h('button', { class: 'section-action', type: 'button', text: 'Clear', 'aria-label': 'Clear Today', title: 'Clear Today', onclick: () => fire('today.clear') }));
   }
 
   function renderFolder(node, row) {
@@ -1176,10 +1195,10 @@
       { label: 'Open in peek', icon: 'expand', run: () => fire('peek', { tab: row.id }) },
       null,
       { label: 'Copy link', icon: 'link', shortcut: shortcutFor('tab.copy.url'), run: () => fire('tab.copy.url', { tab: row.id }) },
-      { label: 'Copy as Markdown', icon: 'link', shortcut: shortcutFor('tab.copy.markdown'), run: () => fire('tab.copy.markdown', { tab: row.id }) },
+      { label: 'Copy link as Markdown', icon: 'link', shortcut: shortcutFor('tab.copy.markdown'), run: () => fire('tab.copy.markdown', { tab: row.id }) },
       { label: row.muted ? 'Unmute tab' : 'Mute tab', icon: row.muted ? 'speaker' : 'muted', shortcut: shortcutFor('mute'), run: () => fire('mute', { tab: row.id, muted: !row.muted }) },
       { label: live.keep_awake ? 'Let tab sleep' : 'Keep tab awake', icon: 'moon', run: () => fire('tab.keep.awake', { tab: row.id, state: live.keep_awake ? 'off' : 'on' }) },
-      { label: 'Put tab to sleep', icon: 'moon', run: () => fire('tab.sleep', { tab: row.id }), disabled: live.state === 'asleep' },
+      { label: 'Sleep tab', icon: 'moon', run: () => fire('tab.sleep', { tab: row.id }), disabled: live.state === 'asleep' },
     ];
     if (live.owner) {
       const takeover = Agents.takeoverItem(ui.state, row.id, live.owner);
@@ -1229,7 +1248,7 @@
     if (row.kind === 'tab') openMenu(event.clientX, event.clientY, tabMenu(row), null, Format.displayTitle(row));
     else if (row.kind === 'folder') openMenu(event.clientX, event.clientY, folderMenu(row), null, row.name);
     else if (row.kind === 'header') openMenu(event.clientX, event.clientY, [{ label: 'Create folder', icon: 'folder', run: () => newFolder('pinned') }].concat(null, spaceMenu(space())));
-    else openMenu(event.clientX, event.clientY, [{ label: 'Archive every tab in Today', icon: 'archive', run: () => fire('today.clear') }, { label: 'Put other tabs to sleep', icon: 'moon', run: () => fire('tabs.sleep.others') }]);
+    else openMenu(event.clientX, event.clientY, [{ label: 'Clear Today', icon: 'archive', run: () => fire('today.clear') }, { label: 'Sleep other tabs', icon: 'moon', run: () => fire('tabs.sleep.others') }]);
   }
 
   function openMenu(x, y, items, opener, label) {
@@ -2263,6 +2282,13 @@
     fire('peek.close');
   }
 
+  function showPage() {
+    closeOverlays();
+    toggleDownloads(false, true);
+    if (peekHolds()) return afterPeek(showPage);
+    return focusPage('tab');
+  }
+
   function focusSidebar() {
     if (ui.kind === 'quick') return undefined;
     closeOverlays();
@@ -2316,7 +2342,7 @@
       ui.revealed = false;
       relayout();
     }
-    focusPage();
+    rest();
   }
 
   function wire() {
@@ -2362,12 +2388,13 @@
         event.preventDefault();
         submitUrl();
       } else if (event.key === 'Escape') {
-        event.preventDefault();
         const full = addressOf(activeTab());
         if (el.urlInput.value !== full) {
+          event.preventDefault();
           el.urlInput.value = full;
           el.urlInput.select();
-        } else {
+        } else if (activeId()) {
+          event.preventDefault();
           focusPage();
         }
       }
@@ -2424,7 +2451,7 @@
       ui.state = message.state;
       if (ui.state.platform !== platform) refreshTips();
       finished.forEach((download) => (ui.downloadsOpen ? say(download.text) : toast(download.text, download.failed)));
-      if (windowInfo().page && windowInfo().page !== page) followPage();
+      if ((windowInfo().page || page) && windowInfo().page !== page) followPage();
       const after = !!appearance().sidebar_hidden;
       if (appearance().sidebar_width !== width && !el.app.classList.contains('resizing')) ui.localWidth = null;
       if (before !== null && before !== after && ui.viewport.width < Layout.NARROW) ui.revealed = !ui.revealed;
@@ -2444,6 +2471,7 @@
     bridge.on('agents', (message) => focusAgents(!!message.quiet));
     bridge.on('focus', (message) => {
       if (message.target === 'sidebar') focusSidebar();
+      else if (message.target === 'page') showPage();
       else if (message.target === 'prompt' && ui.layout && ui.layout.mode === 'hidden') reveal();
     });
   }

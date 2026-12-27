@@ -7,8 +7,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::cards::{card_number, expiry_text, remember_number, touch_card};
-use super::engine;
-use super::vault_autofill::{FILL_TIMEOUT, answer_script, field_ref};
+use super::vault_autofill::{FILL_TIMEOUT, field_ref, offer, still_asking};
+use super::{engine, vault_queue};
 use crate::browser::Browser;
 use crate::error::CommandError;
 
@@ -216,37 +216,35 @@ pub fn on_record(browser: &mut Browser, app: &mut App, tab: &str, webview: WebVi
             let entries = offers(&browser.settings.page, form);
             if !entries.is_empty() {
                 let answer = json!({ "form": form.name(), "entries": entries });
-                app.eval(webview, World::Agent, &answer_script(&browser.env.channel, origin, &answer), Box::new(|_, _| {}));
+                offer(browser, app, webview, origin, record, &answer);
             }
         }
-        Some(Ask::Fill { id, fields, document }) => fill(browser, app, tab, form, &id, &fields, origin, &document),
+        Some(Ask::Fill { id, fields, document }) => fill(browser, tab, form, &id, &fields, origin, &document),
         None => {}
     }
 }
 
+fn fill(browser: &mut Browser, tab: &str, form: Form, id: &str, fields: &[(String, &'static str)], origin: &str, document: &str) {
+    let (settings, from, wanted) = (browser.settings.page.clone(), id.to_owned(), fields.to_vec());
+    let (tab, id, origin, document) = (tab.to_owned(), id.to_owned(), origin.to_owned(), document.to_owned());
+    vault_queue::read(
+        browser,
+        move || values(&settings, form, &from, &wanted, &card_number),
+        move |browser, app, fields| match fields {
+            _ if !still_asking(browser, &tab, &origin) => {}
+            Ok(fields) if fields.is_empty() => {}
+            Ok(fields) => put(browser, app, &tab, form, id, fields, &origin, &document),
+            Err(error) => crate::commands::browse::window::toast(browser, app, &error.message),
+        },
+    );
+}
+
 #[allow(clippy::too_many_arguments)]
-fn fill(
-    browser: &mut Browser,
-    app: &mut App,
-    tab: &str,
-    form: Form,
-    id: &str,
-    fields: &[(String, &'static str)],
-    origin: &str,
-    document: &str,
-) {
-    let fields = match values(&browser.settings.page, form, id, fields, &card_number) {
-        Ok(fields) => fields,
-        Err(error) => return crate::commands::browse::window::toast(browser, app, &error.message),
-    };
-    if fields.is_empty() {
-        return;
-    }
+fn put(browser: &mut Browser, app: &mut App, tab: &str, form: Form, id: String, fields: Values, origin: &str, document: &str) {
     if let Some((_, _, number)) = fields.iter().find(|(_, kind, _)| *kind == "cc-number") {
-        remember_number(browser, tab, id, number);
+        remember_number(browser, tab, &id, number);
     }
     let job = Job { origin, document: Some(document), private: false, timeout: FILL_TIMEOUT, fields };
-    let id = id.to_owned();
     engine::call_eval(
         browser,
         app,

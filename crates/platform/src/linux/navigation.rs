@@ -18,9 +18,9 @@ use super::ffi_filters::{
     webkit_web_view_is_loading,
 };
 use super::registry::{self, FailurePage, id_from};
-use super::runtime;
 use super::upgrade;
 use super::webview::{open_address, trim_document_referrer, warned};
+use super::{runtime, theme};
 use crate::certificates;
 use crate::chrome_url::is_chrome_url;
 use crate::failure::failure_html;
@@ -46,6 +46,7 @@ const PLUGIN_HANDLES_LOAD: c_int = 204;
 const IO_ERRORS: &str = "g-io-error-quark";
 const IO_CANCELLED: c_int = 19;
 const REPEAT_AFTER: Duration = Duration::from_millis(50);
+const FIRST_PAINT: Duration = Duration::from_millis(100);
 
 pub(crate) fn current_url(view: Ptr) -> String {
     borrowed(unsafe { webkit_web_view_get_uri(view) })
@@ -70,6 +71,13 @@ unsafe extern "C" fn on_load_changed(view: Ptr, event: c_int, data: Ptr) {
     let webview = id_from(data);
     let url = current_url(view);
     registry::set_printable(webview, event >= LOAD_COMMITTED);
+    if event >= LOAD_COMMITTED && url != "about:blank" && !registry::is_chrome(webview) {
+        dispatch::after(FIRST_PAINT, move || {
+            if let Some(view) = registry::stops_being_blank(webview) {
+                theme::color_shown(view);
+            }
+        });
+    }
     if loads_failure_page(webview, event) {
         if event == LOAD_FINISHED
             && let Some(address) = registry::take_held_address(webview)

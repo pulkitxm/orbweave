@@ -33,6 +33,7 @@ use super::window::{self, client_size};
 use crate::history::History;
 use crate::keyboard::Keyboard;
 use crate::script::chrome_receive;
+use crate::slices::browse::BrowseEvent;
 use crate::types::{
     Content, Cookie, Corners, Event, HostId, Image, Key, Menu, Modifiers, Parent, Rect, Reply, StandardItem, Store, WebViewId,
     WebViewOptions, WindowId, WindowOptions, World,
@@ -320,7 +321,17 @@ impl App {
         if let Some(entry) = self.webviews.get(&id)
             && let Parent::Window(window) = entry.parent
         {
-            self.keyboard.arrived(window, id, entry.chrome);
+            self.keyboard.arrived(window, id, entry.interface);
+        }
+    }
+
+    pub(crate) fn got_focus(&mut self, id: WebViewId) {
+        if !self.keyboard.is_current(id) {
+            return;
+        }
+        self.note_focus(id);
+        if self.webviews.get(&id).is_some_and(|entry| matches!(entry.parent, Parent::Window(_)) && !entry.interface) {
+            runtime::emit(Event::Browse(BrowseEvent::PageFocused(id)));
         }
     }
 
@@ -713,13 +724,16 @@ impl App {
         let Some(Parent::Window(window)) = self.webviews.get(&id).map(|entry| entry.parent) else {
             return;
         };
+        let held = self.keyboard.holds(id);
         self.note_focus(id);
         if !self.is_active(window) {
             return;
         }
         match self.access(id) {
             Access::Live(live) => {
-                let _ = unsafe { live.controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC) };
+                if unsafe { live.controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC) }.is_ok() && !held {
+                    self.keyboard.sent_to(id);
+                }
             }
             Access::Pending => self.queue(id, Box::new(move |app| app.focus_if_still_wanted(id))),
             Access::Gone(_) => {}

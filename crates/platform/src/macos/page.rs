@@ -13,10 +13,11 @@ use objc2_app_kit::{
 use objc2_foundation::{
     NSData, NSDictionary, NSError, NSMutableURLRequest, NSNumber, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSURL,
 };
-use objc2_web_kit::{WKUserScript, WKUserScriptInjectionTime};
+use objc2_web_kit::{WKUserScript, WKUserScriptInjectionTime, WKWebView};
 
 use super::dispatch::{self, Pending};
 use super::strings::{error_message, ns, parse_url};
+use super::test_network;
 use crate::slices::PageEvent;
 use crate::slices::page::{AuthAnswer, AuthChallenge, ImageFormat, PageUsage, PrintOptions, Rgba};
 use crate::types::{Event, Reply, UserScript, WebViewId};
@@ -32,6 +33,7 @@ unsafe extern "C" {
 }
 
 const AUTH_TIMEOUT: Duration = Duration::from_secs(60);
+const SERVER_TRUST: &str = "NSURLAuthenticationMethodServerTrust";
 const USE_CREDENTIAL: isize = 0;
 const DEFAULT_HANDLING: isize = 1;
 const CANCEL_CHALLENGE: isize = 2;
@@ -124,6 +126,9 @@ pub(crate) fn http_challenge(
     }
     let method = unsafe { send_text(space, sel!(authenticationMethod)) };
     let proxy = unsafe { send_flag(space, sel!(isProxy)) };
+    if method == SERVER_TRUST && test_network::trusts(&unsafe { send_text(space, sel!(host)) }) {
+        return handler.call((USE_CREDENTIAL, unsafe { test_network::credential(send_object(space, sel!(serverTrust))) }));
+    }
     let Some(method) = auth_method(&method).filter(|_| !proxy) else {
         return handler.call((DEFAULT_HANDLING, std::ptr::null_mut()));
     };
@@ -233,6 +238,11 @@ impl PrintDelegate {
         let this = Self::alloc().set_ivars(std::sync::Mutex::new(Some(MainOnly(done))));
         unsafe { msg_send![super(this), init] }
     }
+}
+
+pub(crate) fn page_process(view: &WKWebView) -> Option<i32> {
+    let process = view.respondsToSelector(sel!(_webProcessIdentifier)).then(|| unsafe { msg_send![view, _webProcessIdentifier] });
+    process.filter(|process| *process > 0)
 }
 
 impl super::App {
@@ -372,11 +382,7 @@ impl super::App {
 
     pub fn page_usage(&self, id: WebViewId) -> Option<PageUsage> {
         let view = self.web_view(id)?;
-        if !view.respondsToSelector(sel!(_webProcessIdentifier)) {
-            return None;
-        }
-        let pid: i32 = unsafe { msg_send![&*view, _webProcessIdentifier] };
-        super::usage::of_process(pid)
+        super::usage::of_process(page_process(&view)?)
     }
 
     pub fn show_inspector(&mut self, id: WebViewId, console: bool) -> Result<(), String> {

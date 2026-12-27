@@ -2,13 +2,14 @@ use std::cell::Cell;
 use std::ffi::{CStr, c_char, c_int};
 
 use super::ffi::{
-    FALSE, GError, GValue, Ptr, borrowed, connect, cstring, g_bus_get_sync, g_dbus_connection_call, g_dbus_connection_call_finish,
-    g_dbus_connection_signal_subscribe, g_error_free, g_object_class_find_property, g_object_get_property, g_object_set_property,
-    g_value_get_boolean, g_value_get_enum, g_value_get_string, g_value_init, g_value_set_boolean, g_value_set_enum, g_value_set_string,
-    g_value_unset, g_variant_get_child_value, g_variant_get_string, g_variant_get_uint32, g_variant_get_variant, g_variant_is_of_type,
-    g_variant_new_string, g_variant_new_tuple, g_variant_unref, gtk_settings_get_default, gtk_settings_reset_property,
+    FALSE, GError, GValue, GdkRgba, Ptr, borrowed, connect, cstring, g_dbus_connection_call, g_dbus_connection_call_finish,
+    g_dbus_connection_signal_subscribe, g_error_free, g_object_class_find_property, g_object_get_property, g_object_ref,
+    g_object_set_property, g_value_get_boolean, g_value_get_enum, g_value_get_string, g_value_init, g_value_set_boolean, g_value_set_enum,
+    g_value_set_string, g_value_unset, g_variant_get_child_value, g_variant_get_string, g_variant_get_uint32, g_variant_get_variant,
+    g_variant_is_of_type, g_variant_new_string, g_variant_new_tuple, g_variant_unref, gtk_settings_get_default,
+    gtk_settings_reset_property, webkit_web_view_set_background_color,
 };
-use super::runtime;
+use super::{layout, registry, runtime, session_bus};
 use crate::types::Event;
 
 const COLOR_SCHEME: &CStr = c"gtk-interface-color-scheme";
@@ -17,7 +18,6 @@ const THEME_NAME: &CStr = c"gtk-theme-name";
 const SCHEME_DARK: c_int = 2;
 const SCHEME_LIGHT: c_int = 3;
 
-const SESSION_BUS: c_int = 2;
 const PORTAL_TIMEOUT_MS: c_int = 3000;
 const PORTAL_NAME: &CStr = c"org.freedesktop.portal.Desktop";
 const PORTAL_PATH: &CStr = c"/org/freedesktop/portal/desktop";
@@ -26,6 +26,8 @@ const APPEARANCE: &str = "org.freedesktop.appearance";
 const COLOR_SCHEME_KEY: &str = "color-scheme";
 const PORTAL_DARK: u32 = 1;
 const PORTAL_LIGHT: u32 = 2;
+const BLANK_DARK: [u8; 3] = [17, 17, 19];
+const BLANK_LIGHT: [u8; 3] = [255; 3];
 
 thread_local! {
     static CHOSEN: Cell<Option<bool>> = const { Cell::new(None) };
@@ -154,18 +156,14 @@ unsafe extern "C" fn on_portal_changed(
     set_portal(take_uint(unsafe { g_variant_get_child_value(parameters, 2) }));
 }
 
-fn watch_portal() {
-    let mut error: *mut GError = std::ptr::null_mut();
-    let bus = unsafe { g_bus_get_sync(SESSION_BUS, std::ptr::null_mut(), &mut error) };
-    if !error.is_null() {
-        unsafe { g_error_free(error) };
-    }
+fn watch_portal(bus: Ptr) {
     if bus.is_null() {
         return;
     }
     let (namespace, key) = (cstring(APPEARANCE), cstring(COLOR_SCHEME_KEY));
     let null = std::ptr::null_mut();
     unsafe {
+        g_object_ref(bus);
         g_dbus_connection_signal_subscribe(
             bus,
             PORTAL_NAME.as_ptr(),
@@ -203,8 +201,24 @@ pub(crate) fn report() {
     }
     let dark = CHOSEN.get().unwrap_or_else(|| is_dark(settings));
     if DARK.replace(Some(dark)) != Some(dark) {
+        registry::blank_views().into_iter().for_each(|view| color_blank(view, dark));
         runtime::emit(Event::ThemeChanged { dark });
     }
+}
+
+fn color_blank(view: Ptr, dark: bool) {
+    let color = if dark { BLANK_DARK } else { BLANK_LIGHT };
+    layout::set_backdrop(view, color);
+    let [red, green, blue] = color.map(|part| f32::from(part) / 255.0);
+    unsafe { webkit_web_view_set_background_color(view, &GdkRgba { red, green, blue, alpha: 1.0 }) };
+}
+
+pub(crate) fn color_new(view: Ptr) {
+    color_blank(view, DARK.get() == Some(true));
+}
+
+pub(crate) fn color_shown(view: Ptr) {
+    color_blank(view, false);
 }
 
 fn write(settings: Ptr, name: &CStr, setting: Setting) {
@@ -268,7 +282,7 @@ unsafe extern "C" fn on_setting_changed(_settings: Ptr, _spec: Ptr, _data: Ptr) 
 }
 
 pub(crate) fn watch() {
-    watch_portal();
+    session_bus::with(watch_portal);
     let settings = unsafe { gtk_settings_get_default() };
     if settings.is_null() {
         return;

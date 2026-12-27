@@ -2,6 +2,14 @@ use super::KeychainError;
 use crate::dylib::Library;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::sync::OnceLock;
+use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+const PATIENCE: Duration = Duration::from_secs(120);
+const BUS_TIMEOUTS: [c_int; 3] = [4, 12, 20];
+const IO_CANCELLED: c_int = 19;
+const IO_TIMED_OUT: c_int = 24;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -60,6 +68,13 @@ struct Api {
     clear: ClearFn,
     free_password: unsafe extern "C" fn(*mut c_char),
     free_error: unsafe extern "C" fn(*mut GError),
+    error_matches: unsafe extern "C" fn(*const GError, u32, c_int) -> c_int,
+    bus_errors: unsafe extern "C" fn() -> u32,
+    io_errors: unsafe extern "C" fn() -> u32,
+    secret_errors: unsafe extern "C" fn() -> u32,
+    new_cancellable: unsafe extern "C" fn() -> *mut c_void,
+    cancel: unsafe extern "C" fn(*mut c_void),
+    release: unsafe extern "C" fn(*mut c_void),
     _library: Library,
 }
 
@@ -72,6 +87,13 @@ fn load() -> Result<Api, String> {
             clear: library.symbol(c"secret_password_clear_sync")?,
             free_password: library.symbol(c"secret_password_free")?,
             free_error: library.symbol(c"g_error_free")?,
+            error_matches: library.symbol(c"g_error_matches")?,
+            bus_errors: library.symbol(c"g_dbus_error_quark")?,
+            io_errors: library.symbol(c"g_io_error_quark")?,
+            secret_errors: library.symbol(c"secret_error_get_quark")?,
+            new_cancellable: library.symbol(c"g_cancellable_new")?,
+            cancel: library.symbol(c"g_cancellable_cancel")?,
+            release: library.symbol(c"g_object_unref")?,
             _library: library,
         })
     }
@@ -86,16 +108,54 @@ fn take_error(api: &Api, error: *mut GError) -> Option<KeychainError> {
     if error.is_null() {
         return None;
     }
-    let message = unsafe {
-        let text = if (*error).message.is_null() {
+    unsafe {
+        let is = |domain: u32, codes: &[c_int]| codes.iter().any(|code| (api.error_matches)(error, domain, *code) != 0);
+        let silent = is((api.bus_errors)(), &BUS_TIMEOUTS) || is((api.io_errors)(), &[IO_TIMED_OUT, IO_CANCELLED]);
+        let refused = (*error).domain == (api.secret_errors)();
+        let message = if (*error).message.is_null() {
             "unknown error".into()
         } else {
             CStr::from_ptr((*error).message).to_string_lossy().into_owned()
         };
         (api.free_error)(error);
-        text
-    };
-    Some(KeychainError::Unsupported(format!("Secret Service: {message}")))
+        Some(match (silent, refused) {
+            (true, _) => KeychainError::NoAnswer,
+            (_, true) => KeychainError::Os(message),
+            _ => KeychainError::Unsupported(format!("Secret Service: {message}")),
+        })
+    }
+}
+
+struct Deadline {
+    cancellable: *mut c_void,
+    api: &'static Api,
+    done: Option<Sender<()>>,
+    watcher: Option<JoinHandle<()>>,
+}
+
+impl Deadline {
+    fn start(api: &'static Api) -> Deadline {
+        let cancellable = unsafe { (api.new_cancellable)() };
+        let (done, ended) = channel();
+        let address = cancellable as usize;
+        let watch = move || {
+            if ended.recv_timeout(PATIENCE) == Err(RecvTimeoutError::Timeout) {
+                unsafe { (api.cancel)(address as *mut c_void) };
+            }
+        };
+        let watcher = std::thread::Builder::new().name("keyring-deadline".into()).spawn(watch).ok();
+        Deadline { cancellable, api, done: Some(done), watcher }
+    }
+}
+
+impl Drop for Deadline {
+    fn drop(&mut self) {
+        drop(self.done.take());
+        if let Some(watcher) = self.watcher.take() {
+            let _ = watcher.join();
+        }
+        unsafe { (self.api.release)(self.cancellable) };
+    }
 }
 
 fn c_string(value: &str) -> Result<CString, KeychainError> {
@@ -108,6 +168,7 @@ pub fn set(service: &str, account: &str, secret: &[u8]) -> Result<(), KeychainEr
     let account_c = c_string(account)?;
     let label = c_string(&format!("{service} ({account})"))?;
     let encoded = c_string(&crate::base64::encode(secret))?;
+    let deadline = Deadline::start(api);
     let mut error: *mut GError = std::ptr::null_mut();
     let stored = unsafe {
         (api.store)(
@@ -115,7 +176,7 @@ pub fn set(service: &str, account: &str, secret: &[u8]) -> Result<(), KeychainEr
             std::ptr::null(),
             label.as_ptr(),
             encoded.as_ptr(),
-            std::ptr::null_mut(),
+            deadline.cancellable,
             &mut error,
             c"service".as_ptr(),
             service_c.as_ptr(),
@@ -137,11 +198,12 @@ pub fn get(service: &str, account: &str) -> Result<Option<Vec<u8>>, KeychainErro
     let api = api()?;
     let service_c = c_string(service)?;
     let account_c = c_string(account)?;
+    let deadline = Deadline::start(api);
     let mut error: *mut GError = std::ptr::null_mut();
     let found = unsafe {
         (api.lookup)(
             &SCHEMA.0,
-            std::ptr::null_mut(),
+            deadline.cancellable,
             &mut error,
             c"service".as_ptr(),
             service_c.as_ptr(),
@@ -168,11 +230,12 @@ pub fn delete(service: &str, account: &str) -> Result<bool, KeychainError> {
     let api = api()?;
     let service_c = c_string(service)?;
     let account_c = c_string(account)?;
+    let deadline = Deadline::start(api);
     let mut error: *mut GError = std::ptr::null_mut();
     let removed = unsafe {
         (api.clear)(
             &SCHEMA.0,
-            std::ptr::null_mut(),
+            deadline.cancellable,
             &mut error,
             c"service".as_ptr(),
             service_c.as_ptr(),

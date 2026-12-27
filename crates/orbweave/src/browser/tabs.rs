@@ -438,6 +438,7 @@ impl Browser {
     }
 
     pub fn navigate_tab(&mut self, app: &mut App, tab: &str, url: &str) -> bool {
+        self.browse.openers.remove(tab);
         env::dangerous::dismiss(self, app, tab);
         let was_chrome = page::stopped::dismiss(self, app, tab) || self.built_in_page(tab).is_some();
         if let Some(entry) = self.state.find_tab_mut(tab) {
@@ -519,6 +520,8 @@ fn settle(browser: &mut Browser, app: &mut App, tab: &str, result: Result<String
 
 pub fn became_download(browser: &mut Browser, app: &mut App, tab: &str) {
     settle(browser, app, tab, Ok(browser.tab_url(tab)));
+    let tab = tab.to_owned();
+    browser.timers.after(std::time::Duration::ZERO, Box::new(move |browser, app| browse::downloads::left_empty(browser, app, &tab)));
     browser.changed();
 }
 

@@ -21,6 +21,7 @@ pub enum KeychainError {
     InvalidName(String),
     TooLarge(usize),
     Unsupported(String),
+    NoAnswer,
     Os(String),
 }
 
@@ -30,6 +31,7 @@ impl fmt::Display for KeychainError {
             KeychainError::InvalidName(m) => write!(f, "invalid keychain name: {m}"),
             KeychainError::TooLarge(n) => write!(f, "secret of {n} bytes is over the {MAX_SECRET_LEN} byte limit"),
             KeychainError::Unsupported(m) => write!(f, "no secret store available: {m}"),
+            KeychainError::NoAnswer => f.write_str("the secret store did not answer in time"),
             KeychainError::Os(m) => write!(f, "secret store failed: {m}"),
         }
     }

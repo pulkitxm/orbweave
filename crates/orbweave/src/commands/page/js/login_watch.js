@@ -130,7 +130,7 @@
     return found;
   }
 
-  Object.defineProperty(window, HOOK, { value: status, enumerable: false, configurable: false, writable: false });
+  Object.defineProperty(window, HOOK, { value: status, enumerable: false, configurable: true, writable: false });
 
   window.addEventListener("focusin", (event) => {
     const el = elementOf(event);

@@ -3,11 +3,11 @@ use std::ffi::{CStr, c_int};
 use std::path::Path;
 
 use super::capture::NOT_PRINTABLE;
-use super::desktop::file_uri;
+use super::desktop::{file_uri, has_app_for, launch};
 use super::ffi::{
-    FALSE, GError, Ptr, TRUE, connect, cstring, disconnect_data, g_app_info_launch_default_for_uri, g_object_ref, g_object_unref,
-    gtk_widget_get_first_child, gtk_widget_get_native, gtk_widget_get_next_sibling, gtk_window_destroy, gtk_window_present, take_error,
-    webkit_print_operation_new, webkit_print_operation_print, webkit_print_operation_set_print_settings,
+    FALSE, GError, Ptr, TRUE, connect, cstring, disconnect_data, g_object_ref, g_object_unref, gtk_widget_get_first_child,
+    gtk_widget_get_native, gtk_widget_get_next_sibling, gtk_window_destroy, gtk_window_present, webkit_print_operation_new,
+    webkit_print_operation_print, webkit_print_operation_set_print_settings,
 };
 use super::ffi_page::{
     g_list_model_get_item, g_list_model_get_n_items, g_type_name_from_instance, gtk_dialog_response, gtk_print_unix_dialog_get_page_setup,
@@ -179,16 +179,11 @@ impl super::App {
         if windows_stay_hidden() {
             return false;
         }
-        let Some(uri) = file_uri(path) else {
+        let Some(uri) = file_uri(path).filter(|_| has_app_for(path)) else {
             return false;
         };
-        let uri = cstring(&uri);
-        let mut error: *mut GError = std::ptr::null_mut();
-        let opened = unsafe { g_app_info_launch_default_for_uri(uri.as_ptr(), std::ptr::null_mut(), &mut error) } != FALSE;
-        if !error.is_null() {
-            eprintln!("orbweave-platform: {} was not opened: {}", path.display(), take_error(error));
-        }
-        opened
+        launch(&uri);
+        true
     }
 
     pub fn hard_reload(&mut self, id: WebViewId) {

@@ -10,6 +10,17 @@ use serde_json::{Value, json};
 const SETTINGS: [&str; 5] =
     ["privacy.block_third_party_cookies", "privacy.safe_browsing", "privacy.trim_referrer", "privacy.https_upgrade", "general.spell_check"];
 
+const THIRD_PARTY_COOKIES_ARE_A_CHOICE: bool = cfg!(not(target_os = "macos"));
+const AUTOPLAY_NEEDS_A_NEW_TAB: bool = cfg!(target_os = "macos");
+const ALLOWED_AUTOPLAY_NEEDS_A_RESTART: bool = cfg!(windows);
+const BLOCKED_AUTOPLAY_WITH_SHIELDS_DOWN: &str = if cfg!(target_os = "linux") {
+    "played,played"
+} else if cfg!(windows) {
+    "NotAllowedError,played"
+} else {
+    "NotAllowedError,NotAllowedError"
+};
+const CALLS: &str = if cfg!(target_os = "linux") { "undefined" } else { "function" };
 const CROSS_SITE: &str = if cfg!(target_os = "windows") { "; SameSite=None; Secure" } else { "" };
 
 #[derive(Debug, Clone)]
@@ -33,7 +44,6 @@ const AUTOPLAY_SCRIPT: &str = include_str!("../src/commands/env/js/autoplay.js")
 const SHIELDED_SCRIPT: &str = include_str!("../src/commands/env/js/shielded.js");
 const WEBRTC_SCRIPT: &str = include_str!("../src/commands/env/js/webrtc.js");
 const MEDIA: &str = "for (const kind of ['audible', 'muted']) { const media = document.createElement(kind === 'muted' ? 'video' : 'audio'); media.src = '/tone.wav'; media.muted = kind === 'muted'; document.body.append(media); media.play().then(() => 'played', (error) => error.name).then((result) => { document.documentElement.dataset[kind] = result; }); }";
-#[cfg(target_os = "linux")]
 const PLAYERS: &str = "Array.from(document.querySelectorAll('audio, video'), (media) => ['muted', 'paused', 'readyState', 'networkState', 'currentTime'].map((key) => key + ' ' + media[key]).concat(media.error ? media.error.message : 'no error').join(', ')).join('; ')";
 const FAKE_CALLS: &str = "window.RTCPeerConnection = class RTCPeerConnection { constructor(given) { this.given = given; } setConfiguration(given) { this.given = given; } getConfiguration() { return this.given; } }";
 
@@ -81,6 +91,11 @@ impl Recorder {
                         let script = format!("<script>if (location.search) location.href = '{other}/seen/script';</script>");
                         page(&[], &format!("{}{script}", lax_meta("unsafe-url")), "")
                     }
+                    "late" => {
+                        let script = "<script>addEventListener('load', () => document.body.insertAdjacentHTML('beforeend', \"<meta name='referrer' content='unsafe-url'>\"));</script>";
+                        page(&[], "", &format!("{}{script}", link("")))
+                    }
+                    "image" => page(&[], "", &format!("<img referrerpolicy=\"unsafe-url\" src=\"{other}/seen/image\">")),
                     "strict-header" => page(&[("Referrer-Policy", "no-referrer")], "", &link("")),
                     "strict-meta" => page(&[("Referrer-Policy", "unsafe-url")], &lax_meta("no-referrer"), &link("")),
                     _ => page(&[], "", &link("")),
@@ -214,19 +229,26 @@ fn lax_pages_send_only_their_origin_to_other_sites() {
     let click = |tab: &str, link: &str| eval(&session, tab, &format!("setTimeout(() => document.getElementById('{link}').click(), 50); 0"));
     let follow = |kind: &str, link: &str, seen: &str| {
         let opened = session.call("tab.open", json!({ "url": address(kind), "background": false }));
-        if kind != "script" {
+        if kind != "script" && kind != "image" {
             click(opened.expect("the tab")["tab"].as_str().expect("tab id"), link);
         }
         recorder.next(seen).referrer
     };
 
-    for kind in ["default", "meta", "header", "attribute", "script"] {
+    for kind in ["default", "meta", "header", "attribute", "script", "late"] {
         assert_eq!(follow(kind, "out", kind), origin, "{kind}");
+    }
+    if cfg!(target_os = "linux") {
+        assert_eq!(follow("image", "", "image"), origin, "an image");
+        visit(&session, &parked[0], &address("meta"));
+        click(&parked[0], "out");
+        eventually("the other site", || eval(&session, &parked[0], "location.pathname").as_str()?.starts_with("/seen/").then_some(()));
+        assert_eq!(eval(&session, &parked[0], "document.referrer"), json!(origin));
     }
     for kind in ["strict-header", "strict-meta"] {
         assert_eq!(follow(kind, "out", kind), "", "{kind} stays stricter");
     }
-    for kind in ["default", "meta", "header", "attribute"] {
+    for kind in ["default", "meta", "header", "attribute", "late"] {
         assert_eq!(follow(kind, "near", &format!("near-{kind}")), address(kind), "{kind} keeps the full address on its own site");
     }
 
@@ -245,7 +267,6 @@ fn lax_pages_send_only_their_origin_to_other_sites() {
     assert_eq!(recorder.next("meta").referrer, origin, "an open tab trims again at its next load");
 }
 
-#[cfg(not(target_os = "macos"))]
 #[test]
 fn third_party_cookies_follow_the_setting_in_open_tabs() {
     let recorder = Recorder::start();
@@ -261,7 +282,7 @@ fn third_party_cookies_follow_the_setting_in_open_tabs() {
 
     assert!(!stored("default"), "an embedded site stores nothing by default");
     set(&session, "privacy.block_third_party_cookies", false);
-    assert!(stored("allowed"), "it can once the setting is off");
+    assert_eq!(stored("allowed"), THIRD_PARTY_COOKIES_ARE_A_CHOICE, "it can once the setting is off, where the engine leaves a choice");
     set(&session, "privacy.block_third_party_cookies", true);
     assert!(!stored("blocked"), "it is blocked again without a restart");
 }
@@ -413,7 +434,6 @@ fn cookie_notices_are_blocked_only_while_their_switch_is_on() {
     assert_eq!(shown(), json!("true,block"));
 }
 
-#[cfg(target_os = "linux")]
 fn autoplayed(session: &Session, tab: &str, url: &str) -> Value {
     const TRIES: usize = 3;
     for _ in 0..TRIES {
@@ -431,34 +451,39 @@ fn autoplayed(session: &Session, tab: &str, url: &str) -> Value {
     panic!("no sound was played or refused at {url} in {TRIES} loads");
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn autoplay_follows_the_setting_and_shields_at_the_next_load() {
     let recorder = Recorder::start();
-    let session = Session::launch();
-    let tab = session.open(&recorder.url("/plain"));
-    let tried = || autoplayed(&session, &tab, &recorder.url("/media"));
-    assert_eq!(tried(), json!("NotAllowedError,played"), "sound waits for a click by default");
+    let mut session = Session::launch();
+    let mut tab = session.open(&recorder.url("/plain"));
+    let tried = |session: &Session, tab: &mut String| {
+        if AUTOPLAY_NEEDS_A_NEW_TAB {
+            *tab = session.open(&recorder.url("/plain"));
+        }
+        visit(session, tab, &recorder.url("/plain"));
+        autoplayed(session, tab, &recorder.url("/media"))
+    };
+    assert_eq!(tried(&session, &mut tab), json!("NotAllowedError,played"), "sound waits for a click by default");
     choose(&session, "privacy.autoplay", "block");
-    visit(&session, &tab, &recorder.url("/plain"));
-    assert_eq!(tried(), json!("NotAllowedError,NotAllowedError"));
+    assert_eq!(tried(&session, &mut tab), json!("NotAllowedError,NotAllowedError"));
     session.ok("shields.site", json!({ "tab": tab, "state": "down" }));
-    visit(&session, &tab, &recorder.url("/plain"));
-    assert_eq!(tried(), json!("played,played"), "Shields down allows autoplay on this site");
+    assert_eq!(tried(&session, &mut tab), json!(BLOCKED_AUTOPLAY_WITH_SHIELDS_DOWN), "Shields down on this site");
     session.ok("shields.site", json!({ "tab": tab, "state": "up" }));
     choose(&session, "privacy.autoplay", "allow");
-    visit(&session, &tab, &recorder.url("/plain"));
-    assert_eq!(tried(), json!("played,played"));
+    if ALLOWED_AUTOPLAY_NEEDS_A_RESTART {
+        session.relaunch();
+        tab = session.open(&recorder.url("/plain"));
+    }
+    assert_eq!(tried(&session, &mut tab), json!("played,played"));
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn the_guard_scripts_do_what_the_docs_say() {
     let recorder = Recorder::start();
     let session = Session::launch();
     choose(&session, "privacy.autoplay", "allow");
     let tab = session.open(&recorder.url("/plain"));
-    assert_eq!(eval_page(&session, &tab, "return typeof RTCPeerConnection"), json!("undefined"), "WebKitGTK pages have no WebRTC");
+    assert_eq!(eval_page(&session, &tab, "return typeof RTCPeerConnection"), json!(CALLS), "WebKitGTK pages have no WebRTC");
     assert_eq!(autoplayed(&session, &tab, &recorder.url("/media-script")), json!("NotAllowedError,NotAllowedError"));
 
     visit(&session, &tab, &recorder.url("/shielded"));
@@ -582,7 +607,7 @@ fn clean_links_are_copied_without_tracking_parameters() {
         let events = session.ok("events.read", json!({ "types": ["context_menu"] }));
         events["events"].as_array().and_then(|list| list.last()).map(|event| event["data"]["items"].clone())
     });
-    assert!(items.as_array().is_some_and(|items| items.contains(&json!("Copy Clean Link"))), "{items}");
+    assert!(items.as_array().is_some_and(|items| items.contains(&json!("Copy clean link"))), "{items}");
 }
 
 #[cfg(not(target_os = "macos"))]

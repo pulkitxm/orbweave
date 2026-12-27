@@ -33,6 +33,7 @@ mod registry;
 mod runtime;
 mod sandbox;
 mod scheme;
+mod session_bus;
 mod settle;
 mod test_network;
 mod theme;

@@ -247,7 +247,7 @@ fn save() -> Command {
             "tab.save",
             &["tab", "save"],
             "tab",
-            "Save page",
+            "Save page as PDF",
             "Save the page in a tab as a PDF file",
             "Use to keep a copy of a page such as a receipt or an article",
             Permission::Sensitive,

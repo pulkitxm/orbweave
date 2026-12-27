@@ -48,7 +48,7 @@ status: building
 
 <h2 id="autofill-for-people">Save and fill passwords</h2>
 <ul>
-<li><strong>Save.</strong> After a sign-in that worked, orbweave asks <em>Save your password for example.com?</em> Choose <strong>Save</strong>, <strong>Not now</strong> or <strong>Never for this site</strong>. If the password changed, it offers <strong>Update</strong>. The question closes by itself after two minutes, and <kbd>Esc</kbd> means not now.</li>
+<li><strong>Save.</strong> After a sign-in that worked, orbweave asks <em>Save your password for example.com?</em> Choose <strong>Save</strong>, <strong>Not now</strong> or <strong>Never for this site</strong>. If the password changed, it offers <strong>Update</strong>. The question closes by itself after two minutes, and <kbd>Esc</kbd> means not now. If the system keychain is missing or does not answer, the question stays open and says that the password was not saved and why, so you can try again. orbweave never writes it anywhere else.</li>
 <li><strong>Fill.</strong> Click into a sign-in form, or press the down arrow in it, and a list of your saved logins for that site opens. The last used one is first. Pick one to fill the user name and password. orbweave never submits the form, and nothing is filled until you pick.</li>
 </ul>
 <p>Every fill checks the page's address again just before it happens, so a lookalike domain such as <code>example.com.example.net</code> gets nothing. Logins are offered only in your own tabs and not inside embedded frames. A page that agents could reach before it was shown to you is left out until you open it in a new tab.</p>

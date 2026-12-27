@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use super::form_autofill::{self, RULES};
 use super::vault::{remember_secret, secret_value, touch};
 use super::vault_store::{logins_for_page, site_origin};
-use super::{engine, person_page};
+use super::{engine, person_page, vault_queue};
 use crate::browser::Browser;
 use crate::commands::env::AGENT_HANDLER;
 use crate::error::CommandError;
@@ -106,13 +106,19 @@ fn values(entry: &VaultEntry, fields: &Fields, secret: Secret) -> Result<Vec<(St
     Ok(pairs)
 }
 
-pub fn answer_script(channel: &str, origin: &str, answer: &Value) -> String {
+fn answer_script(channel: &str, origin: &str, answer: &Value) -> String {
     format!(
         "const offer = window[{}]; if (location.origin === {} && typeof offer === \"function\") offer({}); return true;",
         js_literal(&format!("{channel}:autofill")),
         js_literal(origin),
         js_literal(answer)
     )
+}
+
+pub fn offer(browser: &Browser, app: &mut App, webview: WebViewId, origin: &str, record: &Value, answer: &Value) {
+    let loaded = record.get("loaded").and_then(Value::as_bool) == Some(true);
+    let load = if loaded { String::new() } else { orbweave_engine::load_script(&browser.page.channel) };
+    app.eval(webview, World::Agent, &(load + &answer_script(&browser.env.channel, origin, answer)), Box::new(|_, _| {}));
 }
 
 fn fill_script(origin: &str, document: &str, pairs: &[(String, String)]) -> String {
@@ -124,6 +130,10 @@ fn fill_script(origin: &str, document: &str, pairs: &[(String, String)]) -> Stri
         js_literal(document),
         js_literal(pairs)
     )
+}
+
+pub fn still_asking(browser: &Browser, tab: &str, origin: &str) -> bool {
+    person_page(browser, tab) && site_origin(&browser.tab_url(tab)).as_deref() == Some(origin)
 }
 
 pub fn on_record(browser: &mut Browser, app: &mut App, tab: &str, webview: WebViewId, record: &Value) {
@@ -145,26 +155,29 @@ pub fn on_record(browser: &mut Browser, app: &mut App, tab: &str, webview: WebVi
             let logins = offers(&browser.settings.page, &page, code);
             if !logins.is_empty() {
                 let answer = json!({ "code": code, "logins": logins });
-                app.eval(webview, World::Agent, &answer_script(&browser.env.channel, &origin, &answer), Box::new(|_, _| {}));
+                offer(browser, app, webview, &origin, record, &answer);
             }
         }
         Ask::Fill { id, fields, document } => {
             let Some(entry) = login_for_page(&browser.settings.page, &page, &id).cloned() else {
                 return;
             };
-            fill(browser, app, tab, &entry, &fields, &origin, &document);
+            let tab = tab.to_owned();
+            vault_queue::read(
+                browser,
+                move || (values(&entry, &fields, &secret_value), entry, fields),
+                move |browser, app, (pairs, entry, fields)| match pairs {
+                    _ if !still_asking(browser, &tab, &origin) => {}
+                    Ok(pairs) if pairs.is_empty() => {}
+                    Ok(pairs) => fill(browser, app, &tab, &entry, &fields, &pairs, &fill_script(&origin, &document, &pairs)),
+                    Err(error) => crate::commands::browse::window::toast(browser, app, &error.message),
+                },
+            );
         }
     }
 }
 
-fn fill(browser: &mut Browser, app: &mut App, tab: &str, entry: &VaultEntry, fields: &Fields, origin: &str, document: &str) {
-    let pairs = match values(entry, fields, &secret_value) {
-        Ok(pairs) => pairs,
-        Err(error) => return crate::commands::browse::window::toast(browser, app, &error.message),
-    };
-    if pairs.is_empty() {
-        return;
-    }
+fn fill(browser: &mut Browser, app: &mut App, tab: &str, entry: &VaultEntry, fields: &Fields, pairs: &[(String, String)], script: &str) {
     match fields {
         Fields::Login { password: Some(target), .. } => {
             if let Some((_, password)) = pairs.iter().find(|(field, _)| field == target) {
@@ -177,7 +190,7 @@ fn fill(browser: &mut Browser, app: &mut App, tab: &str, entry: &VaultEntry, fie
             remember_secret(browser, tab, &code, format!("[vault:{}/totp]", entry.id));
         }
     }
-    let body = orbweave_engine::call_body(&Request::Eval(EvalArgs { body: fill_script(origin, document, &pairs), args: Value::Null }));
+    let body = orbweave_engine::call_body(&Request::Eval(EvalArgs { body: script.to_owned(), args: Value::Null }));
     let id = entry.id.clone();
     engine::call_eval(
         browser,

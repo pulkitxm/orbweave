@@ -256,6 +256,22 @@
     });
   });
 
+  test('the section list of a narrow window names what a search shows', () => {
+    open(null, (page) => {
+      const { picker, sections } = root.OrbSettingsPage.view;
+      const named = () => picker.all((n) => n.tagName.toLowerCase() === 'option').find((option) => option.getAttribute('value') === picker.value).textContent;
+      eq(named(), 'General');
+      type(page, 'include history');
+      eq(named(), 'Backups');
+      type(page, 'zzz');
+      eq(named(), 'No section');
+      globalThis.location.hash = '#general';
+      picker.value = 'general';
+      picker.fire('change');
+      eq([named(), page.find('Search settings').value, sections.get('general').getAttribute('data-away')], ['General', '', null]);
+    });
+  });
+
   test('one section shows at a time and search looks in all of them', () => {
     open(null, (page) => {
       const { sections, links, picker } = root.OrbSettingsPage.view;

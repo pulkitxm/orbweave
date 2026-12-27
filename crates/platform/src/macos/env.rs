@@ -4,6 +4,7 @@ mod draw;
 mod ffi;
 #[path = "env_rules.rs"]
 mod rules;
+pub(crate) use rules::{load_signal, send_signal};
 #[path = "env_video.rs"]
 mod video;
 
@@ -44,6 +45,7 @@ thread_local! {
 }
 
 pub(crate) fn webpage_preferences(webview: WebViewId, preferences: &WKWebpagePreferences) {
+    rules::let_signal_change_requests(preferences);
     if SCRIPTS_OFF.with_borrow(|off| off.contains(&webview)) {
         unsafe { preferences.setAllowsContentJavaScript(false) };
     }
@@ -117,6 +119,7 @@ impl super::App {
     pub fn env_protect(&mut self, webview: WebViewId) {
         if let Some(entry) = self.entry(webview) {
             super::webview::protect(&entry.view);
+            rules::send_signal(entry.controller.clone());
         }
     }
 

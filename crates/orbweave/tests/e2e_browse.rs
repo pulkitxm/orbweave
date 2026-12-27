@@ -9,6 +9,8 @@ use orbweave_core::{AgentAccess, ArchivedTab, Section, State, Tab};
 use serde_json::{Value, json};
 
 const OWN_FAILURE_PAGE: bool = cfg!(not(windows));
+const REDIRECT_LANDS_AT: &str = if cfg!(windows) { "/page/landed?id=1&utm_source=x" } else { "/page/landed?id=1" };
+const COMPILED_LISTS_ARE_FILES: bool = cfg!(not(windows));
 const REFUSED: &str = if cfg!(target_os = "macos") {
     "Could not connect to the server"
 } else if cfg!(windows) {
@@ -451,19 +453,28 @@ fn engines_boosts_and_shortcuts_round_trip() {
     assert_ne!(replies[2]["result"]["isError"], json!(true), "{}", replies[2]);
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 #[test]
 fn a_sleeping_tab_ends_its_page_process() {
     let pages = Pages::start();
     let session = Session::launch();
+    let process = |tab: &str| {
+        eventually("the process of the page", || session.call("perf.metrics", json!({ "tab": tab })).ok()?["process"].as_u64()).to_string()
+    };
+    let runs = |process: &str| {
+        let asked = std::process::Command::new("/bin/kill").args(["-0", process]).stderr(std::process::Stdio::null()).status();
+        asked.expect("ask for a process").success()
+    };
     let sleepy = session.open(&pages.url("/page/sleepy"));
-    session.open(&pages.url("/page/cover"));
-    let awake = session.page_processes();
+    let cover = session.open(&pages.url("/page/cover"));
+    let (asleep, awake) = (process(&sleepy), process(&cover));
+    assert_ne!(asleep, awake);
     assert_eq!(session.ok("tab.sleep", json!({ "tab": sleepy }))["state"], json!("asleep"));
-    eventually("the page process to end", || (session.page_processes() + 1 == awake).then_some(()));
+    eventually("the page process to end", || (!runs(&asleep)).then_some(()));
+    assert!(runs(&awake), "the tab in use keeps its process");
     session.ok("tab.wake", json!({ "tab": sleepy }));
     eventually("the woken tab to load", || url_of(&session, &sleepy).ends_with("/page/sleepy").then_some(()));
-    eventually("a new page process", || (session.page_processes() == awake).then_some(()));
+    assert_ne!(process(&sleepy), asleep, "a new page process");
 }
 
 #[test]
@@ -917,7 +928,19 @@ fn redirects_and_scripted_moves_lose_tracking_parameters() {
     arrives("/page/landed?id=1&utm_source=x");
 }
 
-#[cfg(target_os = "linux")]
+#[test]
+fn a_redirect_ends_at_a_clean_address_where_the_system_lets_it() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let tab = session.open(&pages.url("/page/start"));
+    session.ok("navigate", json!({ "tab": tab, "url": pages.url("/redirect") }));
+    let landed = pages.url(REDIRECT_LANDS_AT);
+    eventually(&landed, || {
+        let at = session.call("evaluate", json!({ "tab": tab, "js": "document.readyState + ' ' + location.href" })).ok()?;
+        (at["value"] == json!(format!("complete {landed}"))).then_some(())
+    });
+}
+
 #[test]
 fn a_page_that_insists_on_tracking_parameters_still_works() {
     let pages = Pages::start();
@@ -939,7 +962,6 @@ fn a_page_that_insists_on_tracking_parameters_still_works() {
     shows(&scripted);
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn compiled_filter_lists_are_cached_replaced_and_switched_off() {
     let pages = Pages::start();
@@ -960,7 +982,7 @@ fn compiled_filter_lists_are_cached_replaced_and_switched_off() {
     };
     ready(&session);
     let first = cached(&session);
-    assert_eq!(first.len(), 1, "{first:?}");
+    assert_eq!(first.len(), usize::from(COMPILED_LISTS_ARE_FILES), "{first:?}");
 
     session.relaunch();
     ready(&session);
@@ -970,7 +992,10 @@ fn compiled_filter_lists_are_cached_replaced_and_switched_off() {
     std::fs::write(session.data_file("filters/easylist.txt"), "/ad-asset.js\n||tracker.invalid^\n").expect("list");
     session.relaunch();
     ready(&session);
-    eventually("the old compiled list to go", || (cached(&session).len() == 1 && cached(&session) != first).then_some(()));
+    if COMPILED_LISTS_ARE_FILES {
+        let changed = || cached(&session).len() == 1 && cached(&session) != first;
+        eventually("the new compiled list in place of the old one", || changed().then_some(()));
+    }
     assert_eq!(loaded(&session), json!(false), "the new list blocks");
 
     session.ok("settings.set", json!({ "key": "privacy.block_trackers", "value": false }));
@@ -1015,7 +1040,7 @@ fn right_clicks_build_the_orbweave_menu_instead_of_following_links() {
     let items: Vec<&str> = menu["data"]["items"].as_array().map(|list| list.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
     assert_eq!(
         items,
-        ["Open Link in New Tab", "Copy Link Address", "Copy Clean Link", "Copy Link Text", "Add Link to Reading List", "Inspect"],
+        ["Open link in new tab", "Copy link", "Copy clean link", "Copy link text", "Add link to reading list", "Developer tools"],
         "{menu}"
     );
     assert_eq!(menu["data"]["shown"], json!(false), "hidden runs never draw a menu: {menu}");

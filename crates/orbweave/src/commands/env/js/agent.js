@@ -5,12 +5,22 @@
   const handlers = window.webkit && window.webkit.messageHandlers;
   const handler = handlers && handlers[String(config.handler || "agent")];
   if (!handler) return;
+  const hook = channel + ":agent";
+  if (typeof window[hook] === "function") {
+    window[hook]({ again: true });
+    return;
+  }
+  const bus = window.visualViewport;
   const top = window === window.top;
   const FORWARDED = { req: true, res: true, fail: true, body: true, ws: true, timing: true };
   const flags = { inputs: !!config.inputs, menu: !!config.menu };
-  Object.defineProperty(window, channel + ":agent", {
+  Object.defineProperty(window, hook, {
     value: (next) => {
       if (!next || typeof next !== "object") return;
+      if (next.again) {
+        attach();
+        return;
+      }
       flags.inputs = !!next.inputs;
       flags.menu = !!next.menu;
       if (next.settings) control({ type: "configure", config: next.settings });
@@ -32,13 +42,13 @@
 
   function control(message) {
     try {
-      document.dispatchEvent(new CustomEvent(channel + ":control", { detail: JSON.stringify(message) }));
+      bus.dispatchEvent(new CustomEvent(channel + ":control", { detail: JSON.stringify(message) }));
     } catch (error) {
       return;
     }
   }
 
-  document.addEventListener(
+  bus.addEventListener(
     channel,
     (event) => {
       let record;
@@ -55,7 +65,6 @@
       if (!FORWARDED[record.k]) return;
       native(record);
     },
-    true,
   );
   control({ type: "hello" });
 
@@ -187,61 +196,49 @@
     return { x: Math.round(rect.left), y: Math.round(rect.top), width: Math.round(rect.width), height: Math.round(rect.height) };
   }
 
-  document.addEventListener(
-    "click",
-    (event) => {
-      if (!flags.inputs) return;
-      const target = event.target && event.target.nodeType === 1 ? interactive(event.target) : null;
-      if (!target) return;
-      const tag = target.localName;
-      const type = (target.getAttribute("type") || "").toLowerCase();
-      if (tag === "select" || (tag === "input" && !/^(button|submit|reset|image|checkbox|radio)$/.test(type)) || tag === "textarea") return;
-      const where = point(event, target);
-      native({ k: "input", kind: tag === "input" && /^(checkbox|radio)$/.test(type) ? "check" : "click", checked: !!target.checked, x: where.x, y: where.y, rect: rectOf(target), locators: locators(target), label: nameOf(target), trusted: event.isTrusted, t: Date.now() });
-    },
-    true,
-  );
+  function onClick(event) {
+    if (!flags.inputs) return;
+    const target = event.target && event.target.nodeType === 1 ? interactive(event.target) : null;
+    if (!target) return;
+    const tag = target.localName;
+    const type = (target.getAttribute("type") || "").toLowerCase();
+    if (tag === "select" || (tag === "input" && !/^(button|submit|reset|image|checkbox|radio)$/.test(type)) || tag === "textarea") return;
+    const where = point(event, target);
+    native({ k: "input", kind: tag === "input" && /^(checkbox|radio)$/.test(type) ? "check" : "click", checked: !!target.checked, x: where.x, y: where.y, rect: rectOf(target), locators: locators(target), label: nameOf(target), trusted: event.isTrusted, t: Date.now() });
+  }
 
-  document.addEventListener(
-    "change",
-    (event) => {
-      if (!flags.inputs) return;
-      const el = event.target;
-      if (!el || el.nodeType !== 1) return;
-      const tag = el.localName;
-      const type = (el.getAttribute("type") || "").toLowerCase();
-      if (tag === "input" && /^(checkbox|radio|button|submit|reset|file)$/.test(type)) return;
-      if (tag !== "input" && tag !== "textarea" && tag !== "select") return;
-      const where = point(null, el);
-      if (tag === "select") {
-        const labels = Array.prototype.filter.call(el.options, (option) => option.selected).map((option) => clean(option.label || option.text));
-        native({ k: "input", kind: "select", labels, x: where.x, y: where.y, rect: rectOf(el), locators: locators(el), field: fieldName(el), t: Date.now() });
-        return;
-      }
-      native({ k: "input", kind: "fill", value: secret(el) ? null : String(el.value), secret: secret(el), x: where.x, y: where.y, rect: rectOf(el), locators: locators(el), field: fieldName(el), t: Date.now() });
-    },
-    true,
-  );
+  function onChange(event) {
+    if (!flags.inputs) return;
+    const el = event.target;
+    if (!el || el.nodeType !== 1) return;
+    const tag = el.localName;
+    const type = (el.getAttribute("type") || "").toLowerCase();
+    if (tag === "input" && /^(checkbox|radio|button|submit|reset|file)$/.test(type)) return;
+    if (tag !== "input" && tag !== "textarea" && tag !== "select") return;
+    const where = point(null, el);
+    if (tag === "select") {
+      const labels = Array.prototype.filter.call(el.options, (option) => option.selected).map((option) => clean(option.label || option.text));
+      native({ k: "input", kind: "select", labels, x: where.x, y: where.y, rect: rectOf(el), locators: locators(el), field: fieldName(el), t: Date.now() });
+      return;
+    }
+    native({ k: "input", kind: "fill", value: secret(el) ? null : String(el.value), secret: secret(el), x: where.x, y: where.y, rect: rectOf(el), locators: locators(el), field: fieldName(el), t: Date.now() });
+  }
 
-  document.addEventListener(
-    "keydown",
-    (event) => {
-      if (!flags.inputs || event.repeat) return;
-      const el = event.target && event.target.nodeType === 1 ? event.target : null;
-      const masked = el && secret(el);
-      const parts = [];
-      if (event.metaKey) parts.push("Meta");
-      if (event.ctrlKey) parts.push("Control");
-      if (event.altKey) parts.push("Alt");
-      if (event.shiftKey && String(event.key).length > 1) parts.push("Shift");
-      const key = masked && String(event.key).length === 1 ? "*" : String(event.key);
-      if (key === "Meta" || key === "Control" || key === "Alt" || key === "Shift") return;
-      parts.push(key);
-      const named = String(event.key).length > 1 || parts.length > 1;
-      native({ k: "input", kind: "key", key: parts.join("+"), named, inField: !!(el && /^(input|textarea)$/.test(el.localName)), locators: named && el ? locators(el) : [], t: Date.now() });
-    },
-    true,
-  );
+  function onKey(event) {
+    if (!flags.inputs || event.repeat) return;
+    const el = event.target && event.target.nodeType === 1 ? event.target : null;
+    const masked = el && secret(el);
+    const parts = [];
+    if (event.metaKey) parts.push("Meta");
+    if (event.ctrlKey) parts.push("Control");
+    if (event.altKey) parts.push("Alt");
+    if (event.shiftKey && String(event.key).length > 1) parts.push("Shift");
+    const key = masked && String(event.key).length === 1 ? "*" : String(event.key);
+    if (key === "Meta" || key === "Control" || key === "Alt" || key === "Shift") return;
+    parts.push(key);
+    const named = String(event.key).length > 1 || parts.length > 1;
+    native({ k: "input", kind: "key", key: parts.join("+"), named, inField: !!(el && /^(input|textarea)$/.test(el.localName)), locators: named && el ? locators(el) : [], t: Date.now() });
+  }
 
   function menuTarget(event) {
     const node = event.target && event.target.nodeType === 1 ? event.target : event.target && event.target.parentElement;
@@ -260,13 +257,17 @@
     };
   }
 
-  window.addEventListener(
-    "contextmenu",
-    (event) => {
-      if (!flags.menu || !(event.isTrusted || window.__orbweaveInput === true) || event.defaultPrevented || event.shiftKey) return;
-      event.preventDefault();
-      native(menuTarget(event));
-    },
-    false,
-  );
+  function onMenu(event) {
+    if (!flags.menu || !(event.isTrusted || window.__orbweaveInput === true) || event.defaultPrevented || event.shiftKey) return;
+    event.preventDefault();
+    native(menuTarget(event));
+  }
+
+  function attach() {
+    document.addEventListener("click", onClick, true);
+    document.addEventListener("change", onChange, true);
+    document.addEventListener("keydown", onKey, true);
+    window.addEventListener("contextmenu", onMenu, false);
+  }
+  attach();
 })

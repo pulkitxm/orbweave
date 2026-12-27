@@ -42,6 +42,7 @@ pub struct State {
     pub bindings: Vec<shortcuts::Binding>,
     pub context: context::Open,
     pub translations: translate::Translations,
+    pub openers: std::collections::HashMap<String, String>,
 }
 
 pub fn groups() -> Vec<Group> {
@@ -134,13 +135,14 @@ pub fn on_event(browser: &mut Browser, app: &mut App, event: &Event) {
         }
         Event::NavigationCommitted { webview, .. } => {
             if let Some(tab) = browser.tabs.tab_of(*webview).map(str::to_owned) {
+                browser.browse.openers.remove(&tab);
                 translate::forget(browser, &tab);
             }
         }
         Event::AudioChanged { webview, playing } => lifecycle::audio(browser, *webview, *playing),
         Event::NewWindowRequested { webview, url, user_gesture } => window::popup(browser, app, *webview, url, *user_gesture),
         Event::DownloadStarted { .. } | Event::DownloadProgress { .. } | Event::DownloadFinished { .. } => {
-            downloads::observe(browser, event);
+            downloads::observe(browser, app, event);
         }
         _ => {}
     }
@@ -149,6 +151,7 @@ pub fn on_event(browser: &mut Browser, app: &mut App, event: &Event) {
 pub fn on_platform(browser: &mut Browser, app: &mut App, event: BrowseEvent) {
     match event {
         BrowseEvent::MemoryPressure(pressure) => lifecycle::relieve(browser, app, pressure),
+        BrowseEvent::PageFocused(webview) => split::page_focused(browser, app, webview),
         BrowseEvent::SaveRequested(request) => downloads::choose_destination(browser, app, request),
         BrowseEvent::SaveChosen { id, path } => downloads::chosen(browser, id, path),
     }

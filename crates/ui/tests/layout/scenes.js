@@ -76,7 +76,7 @@
 
   async function clear(ui, saved) {
     const { chrome, core } = ui;
-    if (chrome.ui.find.open) press(ui, ui.find('.find-bar [aria-label="Close find bar"]'));
+    if (chrome.ui.find.open) press(ui, ui.find('.find-bar [aria-label="Close find"]'));
     if (chrome.ui.palette.open || chrome.ui.menu) pointer(ui, ui.find('.backdrop'), 'pointerdown');
     if (chrome.ui.downloadsOpen) pointer(ui, ui.find('.page-area'), 'pointerdown');
     if (ui.view.document.activeElement) ui.view.document.activeElement.blur();

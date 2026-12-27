@@ -43,7 +43,7 @@ LABEL org.opencontainers.image.title="orbweave" \
       org.opencontainers.image.version="${VERSION}" \
       io.modelcontextprotocol.server.name="io.github.pulkitxm/orbweave"
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 CMD ["/usr/local/bin/orbweave", "health", "--local"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 CMD ["/usr/local/bin/orbweave", "--no-launch", "doctor"]
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/orbweave"]
 CMD ["serve", "--headless"]
 

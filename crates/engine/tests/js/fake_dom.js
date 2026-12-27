@@ -511,6 +511,8 @@ const FakeDom = (() => {
     return { parse };
   })();
 
+  const visualViewport = new EventTarget();
+
   class Window extends EventTarget {
     constructor(doc, options) {
       super();
@@ -524,6 +526,7 @@ const FakeDom = (() => {
       this.screenY = 0;
       this.frameElement = null;
       this.location = { href: doc.URL };
+      this.visualViewport = visualViewport;
       Object.assign(this, { Event, CustomEvent, MouseEvent, PointerEvent, KeyboardEvent, InputEvent, WheelEvent, DragEvent });
     }
     getComputedStyle(el) {
@@ -812,6 +815,7 @@ const FakeDom = (() => {
   }
 
   function installRuntime() {
+    globalThis.visualViewport = visualViewport;
     if (typeof globalThis.URL !== "function") globalThis.URL = URLShim;
     if (typeof globalThis.console !== "object") globalThis.console = { log: print, info: print, warn: print, error: print, debug: print, trace: print, assert: () => undefined };
     if (typeof globalThis.clearTimeout !== "function") {

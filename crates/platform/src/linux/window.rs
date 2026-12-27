@@ -16,6 +16,7 @@ use super::identity;
 use super::layout::{self, pixels};
 use super::registry;
 use super::runtime;
+use crate::slices::BrowseEvent;
 use crate::types::{Event, Rect, WebViewId, WindowId, WindowOptions};
 
 const DEFAULT_SIZE: (f64, f64) = (1280.0, 800.0);
@@ -66,9 +67,10 @@ unsafe extern "C" fn on_active_changed(window: Ptr, _spec: Ptr, data: Ptr) {
 }
 
 unsafe extern "C" fn on_focus_moved(window: Ptr, _spec: Ptr, data: Ptr) {
-    let page = registry::id_for(unsafe { gtk_window_get_focus(window) }).filter(|view| !registry::is_chrome(*view));
+    let page = registry::id_for(unsafe { gtk_window_get_focus(window) }).filter(|view| !registry::is_interface(*view));
     if let Some(page) = page {
         PAGES.with_borrow_mut(|pages| pages.insert(window_id(data), page));
+        runtime::emit(Event::Browse(BrowseEvent::PageFocused(page)));
     }
 }
 

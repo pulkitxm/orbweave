@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use super::common::{Access, pick_tab, text, with_live};
 use super::vault_prompt::page_origin;
+use super::vault_queue;
 use super::vault_store::{delete_secret, store_secret, stored_secret};
 use crate::browser::Browser;
 use crate::command::{Ctx, Responder};
@@ -240,23 +241,58 @@ pub fn scripts(browser: &Browser, tab: &str) -> Vec<UserScript> {
 
 pub fn on_record(browser: &mut Browser, app: &mut App, tab: &str, webview: WebViewId, record: &Value) {
     let mut reply = json!({ "page": record.get("page"), "id": record.get("id") });
-    match answer(browser, app, tab, webview, record.get("request").unwrap_or(&Value::Null)) {
-        None => reply["pass"] = json!(true),
-        Some(Ok(value)) => reply["value"] = value,
-        Some(Err(refusal)) => {
-            reply["error"] = json!(refusal.name);
-            reply["message"] = json!(refusal.message);
-        }
-    }
+    let request = record.get("request").cloned().unwrap_or_default();
+    let Some(ask) = accept(browser, app, tab, webview, &request) else {
+        reply["pass"] = json!(true);
+        return send_reply(browser, app, webview, &reply);
+    };
+    let tab = tab.to_owned();
+    vault_queue::change(
+        browser,
+        move |settings| {
+            let vault = Vault { read: &|id| stored_secret(id, FIELD), write: &|id, value| store_secret(id, FIELD, value) };
+            let result = match ask.ceremony {
+                Ceremony::Register => register(settings, &vault, &ask.rp, &ask.origin, &request),
+                Ceremony::Use => assert(settings, &vault, &ask.rp, &ask.origin, &request),
+            };
+            (ask, result)
+        },
+        move |browser, app, (ask, result)| {
+            let refused = result.as_ref().err().map(|refusal| refusal.message);
+            let state = if refused.is_some() { "refused" } else { "served" };
+            browser.events.emit(
+                "passkey",
+                json!({ "tab": tab, "agent": ask.agent, "rp": ask.rp, "action": ask.ceremony.as_str(), "state": state, "reason": refused }),
+            );
+            match result {
+                Ok(value) => reply["value"] = value,
+                Err(refusal) => {
+                    reply["error"] = json!(refusal.name);
+                    reply["message"] = json!(refusal.message);
+                }
+            }
+            send_reply(browser, app, webview, &reply);
+        },
+    );
+}
+
+fn send_reply(browser: &Browser, app: &mut App, webview: WebViewId, reply: &Value) {
     let script = format!(
         "const answer = window[{}]; if (typeof answer === \"function\") answer({}); return true;",
         js_literal(&hook_name(&browser.env.channel)),
-        js_literal(&reply)
+        js_literal(reply)
     );
     app.eval(webview, World::Agent, &script, Box::new(|_, _| {}));
 }
 
-fn answer(browser: &mut Browser, app: &mut App, tab: &str, webview: WebViewId, request: &Value) -> Option<Result<Value, Refusal>> {
+struct Asked {
+    ceremony: Ceremony,
+    agent: String,
+    origin: String,
+    rp: String,
+}
+
+fn accept(browser: &mut Browser, app: &mut App, tab: &str, webview: WebViewId, request: &Value) -> Option<Asked> {
     let ceremony = text(request, "ceremony").and_then(Ceremony::parse)?;
     let origin = page_origin(browser, app, tab, webview)?;
     let host = page_host(&origin).ok()?;
@@ -267,19 +303,7 @@ fn answer(browser: &mut Browser, app: &mut App, tab: &str, webview: WebViewId, r
         return None;
     }
     disarm(browser, app, tab);
-    let vault = Vault { read: &|id| stored_secret(id, FIELD), write: &|id, value| store_secret(id, FIELD, value) };
-    let settings = &mut browser.settings.page;
-    let result = match ceremony {
-        Ceremony::Register => register(settings, &vault, &rp, &origin, request),
-        Ceremony::Use => assert(settings, &vault, &rp, &origin, request),
-    };
-    browser.changed();
-    let refused = result.as_ref().err().map(|refusal| refusal.message);
-    let state = if refused.is_some() { "refused" } else { "served" };
-    browser
-        .events
-        .emit("passkey", json!({ "tab": tab, "agent": agent, "rp": rp, "action": ceremony.as_str(), "state": state, "reason": refused }));
-    Some(result)
+    Some(Asked { ceremony, agent, origin, rp })
 }
 
 fn client_data(ceremony: Ceremony, challenge: &[u8], origin: &str) -> Vec<u8> {

@@ -120,7 +120,8 @@
     const target = targetOf(field);
     if (!target) return;
     pending = { field, target };
-    send(target.form ? { ask: "list", form: target.form } : { ask: "list", code: !!target.code });
+    const loaded = typeof __orbweave !== "undefined";
+    send(target.form ? { ask: "list", loaded, form: target.form } : { ask: "list", loaded, code: !!target.code });
   }
 
   function close() {
@@ -373,7 +374,7 @@
       if (choices.length) show(field, wanted, choices);
     },
     enumerable: false,
-    configurable: false,
+    configurable: true,
     writable: false,
   });
 })

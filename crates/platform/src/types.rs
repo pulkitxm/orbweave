@@ -57,6 +57,12 @@ pub enum Content {
     Chrome { path: String },
 }
 
+impl Content {
+    pub(crate) fn is_interface(&self) -> bool {
+        matches!(self, Content::Chrome { path } if path.starts_with("index.html"))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct WebViewOptions {
     pub parent: Parent,

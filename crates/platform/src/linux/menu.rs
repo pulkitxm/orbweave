@@ -255,10 +255,10 @@ fn standard_choice(item: StandardItem) -> Option<(&'static str, Choice)> {
         StandardItem::Cut => ("Cut", Choice::Edit("Cut")),
         StandardItem::Copy => ("Copy", Choice::Edit("Copy")),
         StandardItem::Paste => ("Paste", Choice::Edit("Paste")),
-        StandardItem::PasteAndMatchStyle => ("Paste as Plain Text", Choice::Edit("PasteAsPlainText")),
-        StandardItem::SelectAll => ("Select All", Choice::Edit("SelectAll")),
+        StandardItem::PasteAndMatchStyle => ("Paste as plain text", Choice::Edit("PasteAsPlainText")),
+        StandardItem::SelectAll => ("Select all", Choice::Edit("SelectAll")),
         StandardItem::Minimize => ("Minimize", Choice::Standard(STANDARD_MINIMIZE)),
-        StandardItem::Fullscreen => ("Fullscreen", Choice::Standard(STANDARD_FULLSCREEN)),
+        StandardItem::Fullscreen => ("Full screen", Choice::Standard(STANDARD_FULLSCREEN)),
         StandardItem::Quit => ("Quit", Choice::Standard(STANDARD_QUIT)),
         StandardItem::Zoom | StandardItem::Hide | StandardItem::HideOthers | StandardItem::ShowAll => return None,
     })

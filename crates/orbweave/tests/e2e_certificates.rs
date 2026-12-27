@@ -1,5 +1,3 @@
-#![cfg(target_os = "linux")]
-
 mod browse;
 mod secure;
 mod support;
@@ -8,10 +6,15 @@ use browse::{Pages, Session, eventually, user_tabs};
 use secure::SelfSigned;
 use serde_json::{Value, json};
 
-const NOW: (&str, &str) = ("20200101000000Z", "20990101000000Z");
-const PAST: (&str, &str) = ("20200101000000Z", "20200201000000Z");
+const NOW: (&str, &str) = ("200101000000Z", "20990101000000Z");
+const PAST: (&str, &str) = ("200101000000Z", "200201000000Z");
 const FUTURE: (&str, &str) = ("20900101000000Z", "20990101000000Z");
 const UNTRUSTED: &str = "The certificate does not come from anyone this computer trusts.";
+const OTHER_SITE: &str = "The certificate is for another site, not for this address.";
+const EXPIRED: &str = "The certificate of this site has expired";
+const NOT_YET_VALID: &str = "so the clock of this computer is probably wrong";
+const FAULTS_ARE_TOLD_APART: bool = cfg!(not(windows));
+const OWN_FAILURE_PAGE: bool = cfg!(not(windows));
 
 fn listed(session: &Session, tab: &str) -> Value {
     user_tabs(session).into_iter().find(|listed| listed["tab"] == json!(tab)).expect("the tab")
@@ -37,13 +40,10 @@ fn a_page_says_what_is_wrong_with_a_certificate_and_offers_no_way_past_it() {
     let session = Session::launch();
     let before = pages.url("/page/before");
     let tab = session.open(&before);
-    let faults = [
-        ("127.0.0.1", NOW, UNTRUSTED),
-        ("192.0.2.1", NOW, "The certificate is for another site, not for this address."),
-        ("127.0.0.1", PAST, "The certificate of this site has expired"),
-        ("127.0.0.1", FUTURE, "so the clock of this computer is probably wrong"),
-    ];
+    let faults =
+        [("127.0.0.1", NOW, UNTRUSTED), ("192.0.2.1", NOW, OTHER_SITE), ("127.0.0.1", PAST, EXPIRED), ("127.0.0.1", FUTURE, NOT_YET_VALID)];
     for (host, valid, said) in faults {
+        let said = if FAULTS_ARE_TOLD_APART { said } else { UNTRUSTED };
         let server = SelfSigned::start_with(host, valid);
         let error = session.fails("navigate", json!({ "tab": tab, "url": server.url() }));
         assert_eq!(error["code"], "navigation_failed", "{error}");
@@ -75,7 +75,11 @@ fn trying_again_asks_the_site_again() {
     explained();
     drop(server);
     press(&session, &tab, "retry");
-    eventually("the site to be gone", || text(&session, &tab).contains("Reload to try again").then_some(()));
+    eventually("the site to be gone", || {
+        let shown = text(&session, &tab);
+        let gone = if OWN_FAILURE_PAGE { shown.contains("Reload to try again") } else { !shown.contains(UNTRUSTED) };
+        gone.then_some(())
+    });
     assert_eq!(listed(&session, &tab)["url"], address);
 }
 

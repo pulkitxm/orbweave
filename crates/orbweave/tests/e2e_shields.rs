@@ -1,11 +1,11 @@
-#![cfg(any(target_os = "linux", target_os = "macos"))]
-
 mod browse;
 mod support;
 
 use browse::{Session, eventually};
 use orbweave_net::http::{Exchange, Request, Response, Router, Server, ServerConfig};
 use serde_json::{Value, json};
+
+const LINK_AFTER_A_LISTED_PARAMETER: &str = if cfg!(target_os = "linux") { "?id=1&preference=2" } else { "?id=1&ref=home&preference=2" };
 
 struct Site {
     server: Server,
@@ -306,8 +306,6 @@ fn a_replaced_script_counts_as_loaded_and_listed_parameters_leave_links() {
     let tab = session.open(&site.url("/page"));
     settles(&session, &tab, "both scripts", "log.join()", &json!("needed loaded,blocked failed"));
     assert_eq!(eval(&session, &tab, "window.ran === undefined"), json!(true));
-    if cfg!(target_os = "linux") {
-        eval(&session, &tab, "document.getElementById('link').click()");
-        settles(&session, &tab, "the cleaned link", "location.search", &json!("?id=1&preference=2"));
-    }
+    eval(&session, &tab, "document.getElementById('link').click()");
+    settles(&session, &tab, "the opened link", "location.search", &json!(LINK_AFTER_A_LISTED_PARAMETER));
 }

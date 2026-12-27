@@ -254,7 +254,7 @@
       ui.core.deliver({ type: 'commands', commands: [nav('back', 'Alt+Left'), nav('reload', 'Ctrl+R'), { id: 'palette.open', title: 'New tab', shortcut: 'Ctrl+T' }, { id: 'sidebar.toggle', title: 'Show or hide sidebar', shortcut: 'Ctrl+S' }] });
       await ui.change((state) => (state.platform = 'linux'));
       const tips = ui.all('.sidebar button').map((node) => node.title);
-      for (const tip of ['Go back (Alt+Left)', 'Reload page (Ctrl+R)', 'New tab (Ctrl+T)']) same(problems, 'a button says ' + tip, tips.includes(tip), true);
+      for (const tip of ['Back (Alt+Left)', 'Reload (Ctrl+R)', 'New tab (Ctrl+T)']) same(problems, 'a button says ' + tip, tips.includes(tip), true);
       same(problems, 'the sidebar button names its shortcut', tips.some((tip) => tip.endsWith('(Ctrl+S)')), true);
       ui.close();
     },

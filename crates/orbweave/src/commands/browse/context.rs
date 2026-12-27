@@ -76,24 +76,24 @@ pub fn entries(target: &Target, back: bool, forward: bool, search: Option<&Searc
         out.extend(items);
     };
     if let Some(link) = &target.link {
-        group(vec![action(LINK_IN_TAB, "Open Link in New Tab", "tab.open", json!({ "url": link }))], &mut out);
-        let mut copies = vec![action("context.link.copy", "Copy Link Address", "clipboard.copy", json!({ "text": link }))];
-        copies.push(action("context.link.clean", "Copy Clean Link", "clipboard.copy", json!({ "text": super::tabs::clean_link(link) })));
+        group(vec![action(LINK_IN_TAB, "Open link in new tab", "tab.open", json!({ "url": link }))], &mut out);
+        let mut copies = vec![action("context.link.copy", "Copy link", "clipboard.copy", json!({ "text": link }))];
+        copies.push(action("context.link.clean", "Copy clean link", "clipboard.copy", json!({ "text": super::tabs::clean_link(link) })));
         if let Some(text) = target.link_text.as_ref().filter(|text| *text != link) {
-            copies.push(action("context.link.text", "Copy Link Text", "clipboard.copy", json!({ "text": text })));
+            copies.push(action("context.link.text", "Copy link text", "clipboard.copy", json!({ "text": text })));
         }
         group(copies, &mut out);
         let title = target.link_text.as_deref().unwrap_or_default();
         group(
-            vec![action("context.link.reading", "Add Link to Reading List", "reading.add", json!({ "url": link, "title": title }))],
+            vec![action("context.link.reading", "Add link to reading list", "reading.add", json!({ "url": link, "title": title }))],
             &mut out,
         );
     }
     if let Some(image) = &target.image {
         group(
             vec![
-                action("context.image.tab", "Open Image in New Tab", "tab.open", json!({ "url": image, "background": false })),
-                action("context.image.copy", "Copy Image Address", "clipboard.copy", json!({ "text": image })),
+                action("context.image.tab", "Open image in new tab", "tab.open", json!({ "url": image, "background": false })),
+                action("context.image.copy", "Copy image link", "clipboard.copy", json!({ "text": image })),
             ],
             &mut out,
         );
@@ -140,22 +140,22 @@ pub fn entries(target: &Target, back: bool, forward: bool, search: Option<&Searc
         );
         group(
             vec![
-                action("context.save", "Save As PDF...", "tab.save", json!({})),
-                action("context.print", "Print...", "tab.print", json!({})),
-                action("context.copy.url", "Copy Page Address", "tab.copy.url", json!({})),
-                action("context.copy.clean", "Copy Clean Link", "tab.copy.clean", json!({})),
-                action("context.reader", "Reader View", "tab.reader", json!({})),
-                action("context.reading", "Add to Reading List", "reading.add", json!({})),
+                action("context.save", "Save page as PDF", "tab.save", json!({})),
+                action("context.print", "Print", "tab.print", json!({})),
+                action("context.copy.url", "Copy link", "tab.copy.url", json!({})),
+                action("context.copy.clean", "Copy clean link", "tab.copy.clean", json!({})),
+                action("context.reader", "Reader view", "tab.reader", json!({})),
+                action("context.reading", "Add to reading list", "reading.add", json!({})),
             ],
             &mut out,
         );
         if let Some(translated) = target.translation {
-            let title = if translated { "Show Original Page" } else { "Translate Page" };
+            let title = if translated { "Show original page" } else { "Translate page" };
             group(vec![action("context.translate", title, "tab.translate", json!({}))], &mut out);
         }
-        group(vec![action("context.source", "View Page Source", "tab.view.source", json!({ "open": true }))], &mut out);
+        group(vec![action("context.source", "View source", "tab.view.source", json!({ "open": true }))], &mut out);
     }
-    group(vec![action("context.inspect", "Inspect", "devtools.open", json!({}))], &mut out);
+    group(vec![action("context.inspect", "Developer tools", "devtools.open", json!({}))], &mut out);
     out
 }
 
@@ -277,8 +277,8 @@ mod tests {
             })
         };
         assert_eq!(title(None), None);
-        assert_eq!(title(Some(false)), Some(("Translate Page".to_owned(), "tab.translate".to_owned())));
-        assert_eq!(title(Some(true)), Some(("Show Original Page".to_owned(), "tab.translate".to_owned())));
+        assert_eq!(title(Some(false)), Some(("Translate page".to_owned(), "tab.translate".to_owned())));
+        assert_eq!(title(Some(true)), Some(("Show original page".to_owned(), "tab.translate".to_owned())));
     }
 
     #[test]

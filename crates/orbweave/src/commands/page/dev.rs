@@ -1,12 +1,12 @@
 use orbweave_engine::{EvalArgs, Request};
-use orbweave_platform::{App, UserScript, World};
+use orbweave_platform::{App, World};
 use orbweave_registry::{CommandSpec, Effects, Example, Field, Permission, Shape, Surfaces};
 use serde_json::{Value, json};
 
 use super::common::{Access, display_ref, pick_tab, read_params, spec, text, whole, with_live, with_woke};
 use super::reading::engine_read;
 use super::scripts::Script;
-use super::{InitScript, engine, script_applies, scripts, secrecy};
+use super::{InitScript, engine, init_scripts, script_applies, scripts, secrecy};
 use crate::browser::Browser;
 use crate::command::{Command, Responder};
 use crate::error::{CommandError, Failure};
@@ -207,7 +207,7 @@ pub fn devtools_open() -> Command {
         ..dev_spec(
             "devtools.open",
             &["devtools", "open"],
-            "Open devtools",
+            "Developer tools",
             "Open the native web inspector on a tab for a person",
             "Use to hand a debugging session to the user",
         )
@@ -228,7 +228,7 @@ pub fn devtools_console() -> Command {
         ..dev_spec(
             "devtools.console",
             &["devtools", "console"],
-            "Open console",
+            "Console",
             "Open the web inspector's console on a tab",
             "Use to show a person the page console",
         )
@@ -301,8 +301,8 @@ pub fn init_script() -> Command {
             .filter(|tab| script_applies(&script, ctx.browser, tab))
             .filter_map(|tab| ctx.browser.tabs.webview(&tab))
             .collect();
-        let user_script = UserScript { source: script.source.clone(), world, all_frames: false };
-        let applied = targets.iter().filter(|webview| ctx.app.add_user_script(**webview, &user_script)).count();
+        let user_scripts = init_scripts(&ctx.browser.page.channel, &script);
+        let applied = targets.iter().filter(|webview| user_scripts.iter().all(|script| ctx.app.add_user_script(**webview, script))).count();
         ctx.browser.page.scripts.push(script);
         responder.ok(json!({ "id": id, "applied": applied }));
     })
@@ -404,7 +404,7 @@ pub fn a11y_audit() -> Command {
         with_live(ctx, &args, Access::Read, responder, move |browser, app, live, responder| {
             let call = orbweave_engine::op_body("a11y", &engine_args);
             let body = match browser.built_in_page(&live.tab) {
-                Some(_) => orbweave_engine::agent_script(&browser.page.channel) + &call,
+                Some(_) => orbweave_engine::start_script() + &orbweave_engine::load_script(&browser.page.channel) + &call,
                 None => call,
             };
             let tab = live.tab.clone();

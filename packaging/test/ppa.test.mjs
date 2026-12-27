@@ -46,6 +46,7 @@ test("the changelog date is RFC 2822 and the copyright carries the MIT text", ()
   const files = render("1.2.3", "noble", DATE);
   assert.ok(files.changelog.includes("  Fri, 02 Jan 2026 03:04:05 +0000\n"));
   assert.match(files.copyright, /^ Permission is hereby granted/m);
+  assert.match(files.copyright, /^License: CC0-1\.0\n \S/m);
   assert.equal(files["source/format"], "3.0 (quilt)\n");
 });
 

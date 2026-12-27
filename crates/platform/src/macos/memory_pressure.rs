@@ -1,5 +1,9 @@
 use std::ffi::c_void;
 
+use objc2::runtime::NSObjectProtocol;
+use objc2::{msg_send, sel};
+
+use super::page::page_process;
 use super::runtime;
 use crate::slices::browse::{BrowseEvent, MemoryPressure};
 use crate::types::{Event, WebViewId};
@@ -13,6 +17,7 @@ type DispatchFunction = extern "C" fn(*mut c_void);
 
 const PRESSURE_WARN: usize = 0x02;
 const PRESSURE_CRITICAL: usize = 0x04;
+const SIGKILL: i32 = 9;
 
 unsafe extern "C" {
     static _dispatch_main_q: DispatchObject;
@@ -22,6 +27,7 @@ unsafe extern "C" {
     fn dispatch_source_set_event_handler_f(source: *mut c_void, handler: DispatchFunction);
     fn dispatch_set_context(object: *mut c_void, context: *mut c_void);
     fn dispatch_resume(object: *mut c_void);
+    fn kill(process: i32, signal: i32) -> i32;
 }
 
 fn pressure(level: usize) -> MemoryPressure {
@@ -47,7 +53,20 @@ impl super::App {
         }
     }
 
-    pub fn end_page_process(&mut self, _id: WebViewId) {}
+    pub fn end_page_process(&mut self, id: WebViewId) {
+        let Some(view) = self.web_view(id).filter(|view| view.respondsToSelector(sel!(_killWebContentProcessAndResetState))) else {
+            return;
+        };
+        let Some(process) = page_process(&view) else {
+            return;
+        };
+        if !self.other_views(id).any(|other| page_process(other) == Some(process)) {
+            unsafe {
+                let _: () = msg_send![&*view, _killWebContentProcessAndResetState];
+                kill(process, SIGKILL);
+            }
+        }
+    }
 }
 
 #[cfg(test)]

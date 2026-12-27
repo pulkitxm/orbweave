@@ -614,7 +614,7 @@ if (location.search === "?seed") {
                         ("Cut", true),
                         ("Copy", true),
                         ("Paste", true),
-                        ("Select All", true),
+                        ("Select all", true),
                         ("More", true),
                     ];
                     for (title, enabled) in expected {
@@ -658,7 +658,7 @@ if (location.search === "?seed") {
                 "field focused",
             );
         });
-        step("select all from the menu", |app| pick(app, "Select All"));
+        step("select all from the menu", |app| pick(app, "Select all"));
         step("the whole field is selected", |app| {
             let js = "const field = document.getElementById(\"field\"); return [field.selectionStart, field.selectionEnd];";
             eventually(app, page(), js, "[0,10]", "field selection");

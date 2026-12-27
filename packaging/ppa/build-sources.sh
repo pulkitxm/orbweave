@@ -25,8 +25,9 @@ orig="orbweave_$version.orig.tar.xz"
 git -C "$root" archive --format=tar --prefix="orbweave-$version/" --output="$work/source.tar" HEAD
 tar -x -C "$work" -f "$work/source.tar"
 rm "$work/source.tar"
-rm -rf "$source_dir/site/pages" "$source_dir/site/worker" "$source_dir/docs" "$source_dir/packages"
+rm -rf "$source_dir/site/assets" "$source_dir/site/pages" "$source_dir/site/worker" "$source_dir/docs" "$source_dir/packages" "$source_dir/bench"
 (cd "$source_dir" && cargo vendor --locked --versioned-dirs vendor > /dev/null)
+find "$source_dir/vendor" -type f -name '*.dll' -delete
 node -e '
 const { readFileSync, readdirSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");

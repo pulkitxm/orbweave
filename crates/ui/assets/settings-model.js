@@ -218,9 +218,13 @@
     }
   }
 
+  function placeText(titles) {
+    if (!titles.length) return 'No section';
+    return titles.length > 3 ? titles.length + ' sections' : titles.length > 1 ? titles.slice(0, -1).join(', ') + ' and ' + titles[titles.length - 1] : titles[0];
+  }
+
   function matchText(count, titles) {
-    const place = titles.length > 3 ? titles.length + ' sections' : titles.length > 1 ? titles.slice(0, -1).join(', ') + ' and ' + titles[titles.length - 1] : titles[0];
-    return count === 0 ? '0 matches' : count + (count === 1 ? ' match in ' : ' matches in ') + place;
+    return count === 0 ? '0 matches' : count + (count === 1 ? ' match in ' : ' matches in ') + placeText(titles);
   }
 
   function command(key, value) {
@@ -411,6 +415,7 @@
     changed,
     defaultText,
     matchText,
+    placeText,
     get,
     field,
     coerce,

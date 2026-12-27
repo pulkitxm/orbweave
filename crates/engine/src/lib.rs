@@ -11,4 +11,7 @@ pub use request::{
     WaitArgs,
 };
 pub use response::{mark_of, parse_reply, parse_value};
-pub use script::{AGENT_JS, PAGE_SHIM_JS, agent_script, call_body, js_literal, op_body, page_shim_script, resume_script};
+pub use script::{
+    AGENT_JS, PAGE_SHIM_JS, call_body, enter_script, js_literal, load_script, lost_script, op_body, page_shim_script, resume_script,
+    start_script,
+};

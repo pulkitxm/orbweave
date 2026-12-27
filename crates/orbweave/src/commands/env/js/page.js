@@ -3,13 +3,14 @@
   const channel = String((config && config.channel) || "");
   if (!channel) return;
   const win = window;
-  const doc = document;
+  const bus = win.visualViewport;
   const apply = Reflect.apply;
   const dispatch = EventTarget.prototype.dispatchEvent;
   const listen = EventTarget.prototype.addEventListener;
   const NativeCustomEvent = CustomEvent;
   const detailOf = Object.getOwnPropertyDescriptor(CustomEvent.prototype, "detail").get;
   const later = queueMicrotask;
+  const refuse = Event.prototype.preventDefault;
   const NativeURL = URL;
   const NativeResponse = win.Response;
   const NativeHeaders = win.Headers;
@@ -18,7 +19,7 @@
   const stringify = JSON.stringify;
   const parse = JSON.parse;
   const define = Object.defineProperty;
-  const clock = () => Date.now();
+  const clock = Date.now;
   const token = Math.random().toString(36).slice(2) + clock().toString(36);
   const top = win === win.top;
   const state = { bodies: false, maxBody: 65536, types: null, routes: [], latency: 0, offline: false, emulation: null };
@@ -27,19 +28,29 @@
   let sequence = 0;
   const MAX_SHAPE_BYTES = 524288;
 
+  const again = { __proto__: null, cancelable: true, detail: stringify(config.settings || null) };
+  if (!apply(dispatch, bus, [new NativeCustomEvent(channel + ":again", again)])) return;
+  apply(listen, bus, [
+    channel + ":again",
+    (event) => {
+      const settings = parse(apply(detailOf, event, []));
+      apply(refuse, event, []);
+      apply(later, win, [() => configure(settings)]);
+    },
+  ]);
+
   function send(detail) {
     try {
-      apply(dispatch, doc, [new NativeCustomEvent(channel, { detail })]);
+      apply(dispatch, bus, [new NativeCustomEvent(channel, { __proto__: null, detail })]);
     } catch (error) {
       return;
     }
   }
 
   function post(record) {
-    record.doc = token;
     let detail;
     try {
-      detail = stringify(record);
+      detail = stringify({ __proto__: null, ...record, doc: token });
     } catch (error) {
       return;
     }
@@ -47,7 +58,7 @@
     else if (queue.length < 1000) queue.push(detail);
   }
 
-  apply(listen, doc, [
+  apply(listen, bus, [
     channel + ":control",
     (event) => {
       let message;
@@ -68,7 +79,7 @@
 
   function absolute(raw) {
     try {
-      return new NativeURL(String(raw), doc.baseURI).href;
+      return new NativeURL(String(raw), win.document.baseURI).href;
     } catch (error) {
       return String(raw);
     }
@@ -568,7 +579,7 @@
     state.offline = !!next.offline;
     state.emulation = next.emulation && typeof next.emulation === "object" ? next.emulation : null;
     if (state.emulation || state.offline) installEmulation();
-    if (wasOffline !== state.offline && doc.readyState !== "loading") {
+    if (wasOffline !== state.offline && win.document.readyState !== "loading") {
       try {
         apply(dispatch, win, [new Event(state.offline ? "offline" : "online")]);
       } catch (error) {

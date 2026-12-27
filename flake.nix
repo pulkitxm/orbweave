@@ -32,6 +32,7 @@
               ./packaging/linux
               ./packaging/icons
               ./packaging/macos
+              ./packaging/scripts/share-linux.sh
               ./site/static/favicon.svg
               ./LICENSE
             ];
@@ -43,9 +44,21 @@
           ];
           doCheck = false;
           nativeBuildInputs = lib.optionals stdenv.hostPlatform.isLinux [
+            pkgs.autoPatchelfHook
             pkgs.pkg-config
             pkgs.wrapGAppsHook4
           ];
+          runtimeDependencies = lib.optionals stdenv.hostPlatform.isLinux (
+            map lib.getLib [
+              pkgs.gtk4
+              pkgs.libgcrypt
+              pkgs.libsecret
+              pkgs.libsoup_3
+              pkgs.openssl
+              pkgs.webkitgtk_6_0
+              pkgs.zlib
+            ]
+          );
           buildInputs = lib.optionals stdenv.hostPlatform.isLinux [
             pkgs.glib
             pkgs.glib-networking
@@ -67,13 +80,7 @@
               ''
             else
               ''
-                install -Dm644 packaging/linux/page.pulkit.orbweave.desktop $out/share/applications/page.pulkit.orbweave.desktop
-                sed -e "s/@VERSION@/${workspace.version}/g" -e "s/@DATE@/1970-01-01/g" packaging/linux/page.pulkit.orbweave.metainfo.xml > metainfo.xml
-                install -Dm644 metainfo.xml $out/share/metainfo/page.pulkit.orbweave.metainfo.xml
-                for size in 16 32 48 64 128 256 512; do
-                  install -Dm644 packaging/icons/$size.png $out/share/icons/hicolor/''${size}x''${size}/apps/page.pulkit.orbweave.png
-                done
-                install -Dm644 site/static/favicon.svg $out/share/icons/hicolor/scalable/apps/page.pulkit.orbweave.svg
+                sh packaging/scripts/share-linux.sh ${workspace.version} 1970-01-01 $out/bin/orbweave $out/share
               '';
           meta = {
             description = "Agent-first browser with Spaces";

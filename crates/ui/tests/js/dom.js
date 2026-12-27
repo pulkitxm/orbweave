@@ -89,6 +89,21 @@
       this.parentNode = null;
     }
 
+    get firstChild() {
+      return this.childNodes[0] || null;
+    }
+
+    remove() {
+      this.detach();
+    }
+
+    insertBefore(child, next) {
+      child.detach();
+      child.parentNode = this;
+      this.childNodes.splice(next ? this.childNodes.indexOf(next) : this.childNodes.length, 0, child);
+      return child;
+    }
+
     appendChild(child) {
       child.detach();
       child.parentNode = this;

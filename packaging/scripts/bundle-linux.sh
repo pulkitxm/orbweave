@@ -18,15 +18,13 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$out"
 dir="$work/$name"
-mkdir -p "$dir/bin" "$dir/share/applications" "$dir/share/metainfo" "$dir/share/icons/hicolor/scalable/apps"
+mkdir -p "$dir/bin"
 install -m 755 "$binary" "$dir/bin/orbweave"
-install -m 644 "$root/packaging/linux/page.pulkit.orbweave.desktop" "$dir/share/applications/"
-sed -e "s/@VERSION@/$version/g" -e "s/@DATE@/$(date -u +%Y-%m-%d)/g" "$root/packaging/linux/page.pulkit.orbweave.metainfo.xml" > "$dir/share/metainfo/page.pulkit.orbweave.metainfo.xml"
-for size in 16 32 48 64 128 256 512; do
-  mkdir -p "$dir/share/icons/hicolor/${size}x${size}/apps"
-  install -m 644 "$root/packaging/icons/$size.png" "$dir/share/icons/hicolor/${size}x${size}/apps/page.pulkit.orbweave.png"
-done
-install -m 644 "$root/site/static/favicon.svg" "$dir/share/icons/hicolor/scalable/apps/page.pulkit.orbweave.svg"
+sh "$root/packaging/scripts/share-linux.sh" "$version" "$(date -u +%Y-%m-%d)" "$dir/bin/orbweave" "$dir/share"
 install -m 644 "$root/LICENSE" "$root/README.md" "$dir/"
-tar -C "$work" -czf "$out/$name.tar.gz" "$name"
+set --
+if tar --version 2> /dev/null | grep -q "GNU tar"; then
+  set -- --sort=name --owner=0 --group=0 --numeric-owner
+fi
+tar -C "$work" "$@" -czf "$out/$name.tar.gz" "$name"
 install -m 755 "$binary" "$out/$name"

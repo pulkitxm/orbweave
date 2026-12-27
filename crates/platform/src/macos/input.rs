@@ -1,3 +1,5 @@
+use std::cell::Cell;
+
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, msg_send};
 use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSWindow};
@@ -10,6 +12,10 @@ use super::strings::ns;
 use super::window::primary_screen_height;
 use crate::keymap::{char_key, key_stroke};
 use crate::types::{Key, Modifiers};
+
+thread_local! {
+    static BORROWS: Cell<bool> = const { Cell::new(false) };
+}
 
 struct Target {
     window: Retained<NSWindow>,
@@ -91,12 +97,18 @@ pub(crate) fn click(view: &WKWebView, x: f64, y: f64, button: u8, count: u8) {
     }
 }
 
+pub(crate) fn borrows_keyboard() -> bool {
+    BORROWS.get()
+}
+
 fn focus(view: &WKWebView) -> Option<Retained<NSWindow>> {
     let window = view.window()?;
     let focused =
         window.firstResponder().is_some_and(|responder| Retained::as_ptr(&responder).cast::<()>() == std::ptr::from_ref(view).cast::<()>());
     if !focused {
+        BORROWS.set(true);
         window.makeFirstResponder(Some(view));
+        BORROWS.set(false);
     }
     Some(window)
 }

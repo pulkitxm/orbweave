@@ -577,7 +577,7 @@
       const changed = (s.shortcut || '') !== (s.default || '');
       return h('div', { class: 'field' }, [
         h('div', { class: 'field-text' }, [h('div', { class: 'field-label', text: s.title }), h('div', { class: 'field-hint mono', text: s.key }), error]),
-        h('div', { class: 'field-control' }, [input, changed ? h('button', { class: 'btn', type: 'button', text: 'Restore', 'aria-label': 'Restore ' + s.title, onclick: () => run('shortcuts.reset', { key: s.key }, error).then(loadShortcuts).catch(() => {}) }) : null]),
+        h('div', { class: 'field-control' }, [input, changed ? h('button', { class: 'btn', type: 'button', text: 'Reset', 'aria-label': 'Reset ' + s.title, onclick: () => run('shortcuts.reset', { key: s.key }, error).then(loadShortcuts).catch(() => {}) }) : null]),
       ]);
     };
     const rows = list.map((s) => {
@@ -587,7 +587,7 @@
       view.shortcutRows.set(s.key, row);
       return row.node;
     });
-    rows.push(h('div', { class: 'field' }, [h('div', { class: 'field-text' }, [h('div', { class: 'field-label', text: 'Every shortcut' }), h('div', { class: 'field-hint', text: 'Puts back the keys orbweave ships with.' })]), h('div', { class: 'field-control' }, [h('button', { class: 'btn danger', type: 'button', text: 'Restore all shortcuts', onclick: () => run('shortcuts.reset', { all: true }).then(loadShortcuts).catch(() => {}) })])]));
+    rows.push(h('div', { class: 'field' }, [h('div', { class: 'field-text' }, [h('div', { class: 'field-label', text: 'Every shortcut' }), h('div', { class: 'field-hint', text: 'Puts back the keys orbweave ships with.' })]), h('div', { class: 'field-control' }, [h('button', { class: 'btn danger', type: 'button', text: 'Reset shortcuts', onclick: () => run('shortcuts.reset', { all: true }).then(loadShortcuts).catch(() => {}) })])]));
     place(view.shortcuts, rows);
     sift();
   }
@@ -1113,7 +1113,10 @@
       if (count) titles.push(title);
       shown += count;
     });
-    view.picker.value = view.at;
+    setText(view.found, terms.length ? Model.placeText(titles) : '');
+    if (!terms.length) view.found.remove();
+    else if (!view.found.parentNode) view.picker.insertBefore(view.found, view.picker.firstChild);
+    view.picker.value = terms.length ? '' : view.at;
     view.unmatched.hidden = shown > 0;
     setText(view.unmatched.childNodes[0], 'No settings match "' + view.query.value.trim() + '"');
     Format.tell(view.matches, terms.length ? Model.matchText(shown, titles) : '');
@@ -1167,8 +1170,13 @@
   }
 
   function sectionPicker() {
+    view.found = h('option', { value: '', disabled: true });
     const picker = h('select', { class: 'section-picker', 'aria-label': 'Settings section' }, Model.SECTIONS.map((s) => h('option', { value: s.id, text: s.title })));
-    picker.addEventListener('change', () => (root.location.hash = '#' + picker.value));
+    picker.addEventListener('change', () => {
+      const place = '#' + picker.value;
+      if (root.location.hash === place) jumpToHash();
+      else root.location.hash = place;
+    });
     return picker;
   }
 

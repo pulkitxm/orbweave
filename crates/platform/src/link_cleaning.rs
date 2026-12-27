@@ -178,12 +178,12 @@ pub(crate) struct CleanedMoves {
     views: HashMap<WebViewId, HashSet<String>>,
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(windows, allow(dead_code))]
 pub(crate) fn cleaned_moves<R>(act: impl FnOnce(&mut CleanedMoves) -> R) -> R {
     CLEANED_MOVES.with_borrow_mut(act)
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(windows, allow(dead_code))]
 impl CleanedMoves {
     pub(crate) fn clean(&self, id: WebViewId, url: &str, page: &str) -> Option<String> {
         let document = |address: &str| address.split('#').next().unwrap_or_default().to_owned();

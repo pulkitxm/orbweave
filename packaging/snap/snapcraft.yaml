@@ -34,6 +34,10 @@ apps:
       - camera
       - password-manager-service
 
+layout:
+  /usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR/webkitgtk-6.0:
+    bind: $SNAP/usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR/webkitgtk-6.0
+
 parts:
   orbweave:
     plugin: dump
@@ -41,6 +45,9 @@ parts:
       - on amd64: https://github.com/pulkitxm/orbweave/releases/download/v@VERSION@/orbweave-@VERSION@-linux-x64.tar.gz
       - on arm64: https://github.com/pulkitxm/orbweave/releases/download/v@VERSION@/orbweave-@VERSION@-linux-arm64.tar.gz
     source-type: tar
+    stage-packages:
+      - libjavascriptcoregtk-6.0-1
+      - libwebkitgtk-6.0-4
     override-build: |
       craftctl default
       sed -i 's|^Icon=.*|Icon=${SNAP}/share/icons/hicolor/512x512/apps/page.pulkit.orbweave.png|' \
@@ -49,3 +56,8 @@ parts:
       - bin/orbweave
       - share
       - LICENSE
+      - usr/lib/*/libjavascriptcoregtk-6.0.so*
+      - usr/lib/*/libwebkitgtk-6.0.so*
+      - usr/lib/*/webkitgtk-6.0
+      - usr/share/doc/libjavascriptcoregtk-6.0-1/copyright
+      - usr/share/doc/libwebkitgtk-6.0-4/copyright
