@@ -1,6 +1,7 @@
 use std::cell::Cell;
 use std::ffi::{CStr, c_char, c_int};
 
+use super::app::{call_function, function_answer};
 use super::ffi::{
     FALSE, GError, GValue, GdkRgba, Ptr, borrowed, connect, cstring, g_dbus_connection_call, g_dbus_connection_call_finish,
     g_dbus_connection_signal_subscribe, g_error_free, g_object_class_find_property, g_object_get_property, g_object_ref,
@@ -9,8 +10,8 @@ use super::ffi::{
     g_variant_is_of_type, g_variant_new_string, g_variant_new_tuple, g_variant_unref, gtk_settings_get_default,
     gtk_settings_reset_property, webkit_web_view_set_background_color,
 };
-use super::{layout, registry, runtime, session_bus, upgrade};
-use crate::types::Event;
+use super::{layout, registry, runtime, session_bus};
+use crate::types::{Event, World};
 
 const COLOR_SCHEME: &CStr = c"gtk-interface-color-scheme";
 const PREFER_DARK: &CStr = c"gtk-application-prefer-dark-theme";
@@ -28,13 +29,30 @@ const PORTAL_DARK: u32 = 1;
 const PORTAL_LIGHT: u32 = 2;
 const BLANK_DARK: [u8; 3] = [17, 17, 19];
 const BLANK_LIGHT: [u8; 3] = [255; 3];
-const PAGE_IS_DARK: &str = r#"(() => {
-  const root = document.documentElement;
-  const own = root ? getComputedStyle(root).colorScheme : "normal";
-  const meta = document.querySelector('meta[name="color-scheme" i]');
-  const schemes = (own === "normal" && meta ? meta.content : own).toLowerCase().split(/\s+/);
-  return schemes.includes("dark") && (!schemes.includes("light") || matchMedia("(prefers-color-scheme: dark)").matches);
-})()"#;
+const BEHIND_PAGE_IS_DARK: &str = r#"
+const root = document.documentElement;
+const paints = (element) => {
+  const { backgroundColor, backgroundImage } = getComputedStyle(element);
+  return backgroundColor !== "rgba(0, 0, 0, 0)" || backgroundImage !== "none";
+};
+const filled = () => document.readyState !== "loading" || (document.body && document.body.childNodes.length > 0);
+await new Promise((decided) => {
+  let frames = 0;
+  const covered = () => [root, document.body].some((element) => element && paints(element));
+  const settled = () => (covered() ? frames >= 30 : frames >= 2 || document.readyState === "complete");
+  const look = () => (settled() ? decided() : requestAnimationFrame(drawn));
+  const drawn = () => {
+    frames += filled() ? 1 : 0;
+    look();
+  };
+  addEventListener("load", () => settled() && decided(), { once: true });
+  look();
+});
+const own = root ? getComputedStyle(root).colorScheme : "normal";
+const meta = document.querySelector('meta[name="color-scheme" i]');
+const schemes = (own === "normal" && meta ? meta.content : own).toLowerCase().split(/\s+/);
+return schemes.includes("dark") && (!schemes.includes("light") || matchMedia("(prefers-color-scheme: dark)").matches);
+"#;
 
 thread_local! {
     static CHOSEN: Cell<Option<bool>> = const { Cell::new(None) };
@@ -225,11 +243,11 @@ pub(crate) fn color_new(view: Ptr) {
 }
 
 pub(crate) fn color_shown(view: Ptr) {
-    upgrade::run(view, PAGE_IS_DARK, Some(on_page_scheme), std::ptr::null_mut());
+    call_function(view, World::Agent, BEHIND_PAGE_IS_DARK, on_page_scheme, std::ptr::null_mut());
 }
 
 unsafe extern "C" fn on_page_scheme(view: Ptr, result: Ptr, _data: Ptr) {
-    if upgrade::answer(view, result) != "true" && registry::id_for(view).is_some_and(registry::stops_being_tinted) {
+    if function_answer(view, result).as_deref() == Ok("false") && registry::id_for(view).is_some_and(registry::stops_being_tinted) {
         color_blank(view, false);
     }
 }
