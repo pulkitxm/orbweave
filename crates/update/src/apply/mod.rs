@@ -15,6 +15,7 @@ pub mod linux;
 #[cfg(target_os = "macos")]
 pub mod macos;
 pub mod preflight;
+pub mod watch;
 pub mod windows;
 
 pub const MAX_UNHEALTHY_LAUNCHES: u32 = 2;
@@ -77,8 +78,12 @@ impl Ledger {
         self.beside("history.json")
     }
 
-    pub fn relaunch_path(&self) -> PathBuf {
-        self.beside("relaunch")
+    pub fn starting_path(&self) -> PathBuf {
+        self.beside("starting")
+    }
+
+    pub fn quit_path(&self) -> PathBuf {
+        self.beside("quit")
     }
 
     pub fn lock_path(&self) -> PathBuf {
@@ -110,22 +115,6 @@ pub fn judge_start(transaction: Option<Transaction>, running_build: u64) -> Star
     }
     transaction.launches = transaction.launches.saturating_add(1);
     if transaction.unhealthy_launches() > MAX_UNHEALTHY_LAUNCHES { Start::RollBack(transaction) } else { Start::Count(transaction) }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Exit {
-    Done,
-    Restart(Transaction),
-    RollBack(Transaction),
-}
-
-pub fn judge_exit(transaction: Option<Transaction>, running_build: u64, running_elsewhere: bool) -> Exit {
-    match transaction {
-        Some(open) if !open.healthy && open.to_build == running_build && open.launches > 0 && !running_elsewhere => {
-            if open.unhealthy_launches() >= MAX_UNHEALTHY_LAUNCHES { Exit::RollBack(open) } else { Exit::Restart(open) }
-        }
-        _ => Exit::Done,
-    }
 }
 
 fn file_name(path: &Path) -> String {
@@ -351,10 +340,28 @@ pub fn failed_builds(ledger: &Ledger, running_build: u64) -> Vec<u64> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EarlyGuard {
     Continue,
-    Watch,
+    Watch(Transaction),
     Installing,
-    RolledBack { to_version: String, to_build: u64, blocked: u64 },
-    RollbackFailed(ErrorInfo),
+}
+
+pub fn unproven(ledger: &Ledger, build: u64) -> Option<Transaction> {
+    read_transaction(ledger).filter(|transaction| !transaction.healthy && transaction.to_build == build)
+}
+
+pub fn note_start(ledger: &Ledger) {
+    if exists(&ledger.starting_path()) {
+        let _ = std::fs::write(ledger.starting_path(), std::process::id().to_string());
+    }
+}
+
+pub fn note_window(ledger: &Ledger) {
+    let _ = remove_path(&ledger.starting_path());
+}
+
+pub fn note_quit(ledger: &Ledger, build: u64) {
+    if unproven(ledger, build).is_some() {
+        let _ = std::fs::write(ledger.quit_path(), b"");
+    }
 }
 
 pub fn early_guard(ledger: &Ledger, running_build: u64) -> EarlyGuard {
@@ -362,10 +369,7 @@ pub fn early_guard(ledger: &Ledger, running_build: u64) -> EarlyGuard {
     let wait = if seen.layout == Kind::Msi { Duration::ZERO } else { LOCK_WAIT };
     let _lock = match ledger.lock(wait) {
         Ok(lock) => lock,
-        Err(LockError::Held) if seen.layout == Kind::Msi => {
-            let _ = std::fs::write(ledger.relaunch_path(), b"");
-            return EarlyGuard::Installing;
-        }
+        Err(LockError::Held) if seen.layout == Kind::Msi => return EarlyGuard::Installing,
         Err(_) => return EarlyGuard::Continue,
     };
     match judge_start(read_transaction(ledger).map(Transaction::without_ended), running_build) {
@@ -378,48 +382,55 @@ pub fn early_guard(ledger: &Ledger, running_build: u64) -> EarlyGuard {
             let _ = finish_transaction(ledger, transaction, false);
             EarlyGuard::Continue
         }
-        Start::Count(mut transaction) => {
-            transaction.running.insert(orbweave_sys::paths::data_dir(), std::process::id());
-            bundle::settle(&transaction);
-            if write_transaction(ledger, &transaction).is_ok() { EarlyGuard::Watch } else { EarlyGuard::Continue }
-        }
-        Start::RollBack(transaction) => roll_back(ledger, transaction),
+        Start::Count(transaction) | Start::RollBack(transaction) => EarlyGuard::Watch(transaction),
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AfterExit {
-    Done,
-    Restart(Transaction),
+pub enum Counted {
+    Nothing,
+    Start(Transaction),
     RolledBack(Transaction),
+    Failed(ErrorInfo),
 }
 
-pub fn after_exit(ledger: &Ledger, running_build: u64, running_elsewhere: bool) -> AfterExit {
-    let Ok(_lock) = ledger.lock(LOCK_WAIT) else { return AfterExit::Done };
-    match judge_exit(read_transaction(ledger).map(Transaction::without_ended), running_build, running_elsewhere) {
-        Exit::Done => AfterExit::Done,
-        Exit::Restart(transaction) => AfterExit::Restart(transaction),
-        Exit::RollBack(transaction) => match roll_back(ledger, transaction.clone()) {
-            EarlyGuard::RolledBack { .. } => AfterExit::RolledBack(transaction),
-            _ => AfterExit::Done,
+pub fn count_start(ledger: &Ledger) -> Counted {
+    let _lock = match ledger.lock(LOCK_WAIT) {
+        Ok(lock) => lock,
+        Err(e) => return Counted::Failed(apply_failed("could not count the start", e)),
+    };
+    let Some(open) = read_transaction(ledger).map(Transaction::without_ended) else { return Counted::Nothing };
+    let build = open.to_build;
+    match judge_start(Some(open), build) {
+        Start::Count(mut transaction) => {
+            transaction.running.insert(orbweave_sys::paths::data_dir(), std::process::id());
+            bundle::settle(&transaction);
+            let _ = write_transaction(ledger, &transaction);
+            Counted::Start(transaction)
+        }
+        Start::RollBack(transaction) => match roll_back(ledger, transaction.clone()) {
+            Ok(()) => Counted::RolledBack(transaction),
+            Err(error) => Counted::Failed(error),
         },
+        _ => Counted::Nothing,
     }
 }
 
-pub fn roll_back(ledger: &Ledger, mut transaction: Transaction) -> EarlyGuard {
+pub fn give_up(ledger: &Ledger, transaction: &Transaction) -> Result<bool, ErrorInfo> {
+    let _lock = ledger.lock(LOCK_WAIT).map_err(|e| apply_failed("could not go back", e))?;
+    match unproven(ledger, transaction.to_build) {
+        Some(open) => roll_back(ledger, open).map(|()| true),
+        None => Ok(false),
+    }
+}
+
+pub fn roll_back(ledger: &Ledger, mut transaction: Transaction) -> Result<(), ErrorInfo> {
     transaction.healthy = false;
     transaction.launches = transaction.launches.max(1);
     let _ = write_transaction(ledger, &transaction);
-    if let Err(e) = restore(transaction.layout, &transaction.installed_path, &transaction.previous_path) {
-        return EarlyGuard::RollbackFailed(e);
-    }
-    let outcome = EarlyGuard::RolledBack {
-        to_version: transaction.from_version.clone(),
-        to_build: transaction.from_build,
-        blocked: transaction.to_build,
-    };
+    restore(transaction.layout, &transaction.installed_path, &transaction.previous_path)?;
     let _ = finish_transaction(ledger, transaction, false);
-    outcome
+    Ok(())
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -444,16 +455,25 @@ impl Relaunch {
 }
 
 pub fn relaunch(installed: &Path, kind: Kind, how: &Relaunch) -> Result<(), ErrorInfo> {
-    let args = how.words();
     #[cfg(target_os = "macos")]
     if kind == Kind::AppZip {
-        return macos::relaunch(installed, &args);
+        return macos::relaunch(installed, &how.words());
     }
-    let _ = kind;
-    let mut command = orbweave_sys::process::command(installed);
-    command.args(args);
-    detach(&mut command);
-    command.spawn().map(|_| ()).map_err(|e| file_failed("could not relaunch", &e))
+    start(installed, kind, how, false).map(|_| ())
+}
+
+pub fn start(installed: &Path, kind: Kind, how: &Relaunch, attached: bool) -> Result<std::process::Child, ErrorInfo> {
+    let program = preflight::program(kind, installed).unwrap_or_else(|| installed.to_path_buf());
+    let mut command = orbweave_sys::process::command(program);
+    #[cfg(target_os = "macos")]
+    if kind == Kind::AppZip && !attached {
+        command = macos::open_and_wait(installed);
+    }
+    command.args(how.words());
+    if !attached {
+        detach(&mut command);
+    }
+    command.spawn().map_err(|e| file_failed("could not relaunch", &e))
 }
 
 #[cfg(unix)]
@@ -557,6 +577,7 @@ mod tests {
             ready_since: Timestamp(0),
             sha256: orbweave_sys::hash::hex(&orbweave_sys::sha256(b"verified build")),
             signer: None,
+            at_start: false,
         };
         assert_eq!(reverify(&staged), Ok(()));
         std::fs::write(&path, b"replaced build").unwrap();
@@ -695,6 +716,7 @@ mod tests {
             ready_since: Timestamp(0),
             sha256: String::new(),
             signer: None,
+            at_start: false,
         };
         assert_eq!(reverify(&staged), Ok(()));
         std::fs::write(staging.join("Contents").join("MacOS").join("orbweave"), b"#!/bin/sh\n").unwrap();

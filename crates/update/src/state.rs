@@ -201,6 +201,8 @@ pub struct Staged {
     pub sha256: String,
     #[serde(default)]
     pub signer: Option<String>,
+    #[serde(default)]
+    pub at_start: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -555,6 +557,7 @@ mod tests {
             ready_since: Timestamp(5),
             sha256: String::new(),
             signer: None,
+            at_start: false,
         }
     }
 

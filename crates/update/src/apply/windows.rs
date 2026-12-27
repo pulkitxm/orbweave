@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::preflight::Preflight;
-use super::{EarlyGuard, Ledger, apply_failed, exists, file_failed};
+use super::{Ledger, apply_failed, exists, file_failed};
 use crate::disk;
 use crate::manifest::Kind;
 use crate::state::{ErrorInfo, Store};
@@ -76,7 +76,6 @@ pub struct Finish {
     pub msi: PathBuf,
     pub sha256: String,
     pub installed: PathBuf,
-    pub relaunch: bool,
     pub args: Vec<String>,
 }
 
@@ -87,9 +86,6 @@ impl Finish {
         words.extend(["--msi".into(), self.msi.to_string_lossy().into_owned()]);
         words.extend(["--sha256".into(), self.sha256.clone()]);
         words.extend(["--installed".into(), self.installed.to_string_lossy().into_owned()]);
-        if self.relaunch {
-            words.push("--relaunch".into());
-        }
         words.push("--".into());
         words.extend(self.args.iter().cloned());
         words
@@ -101,7 +97,7 @@ impl Finish {
     }
 
     fn parse_flags(words: &[String]) -> Result<Finish, String> {
-        let (mut wait_pid, mut msi, mut sha256, mut installed, mut relaunch) = (None, None, None, None, false);
+        let (mut wait_pid, mut msi, mut sha256, mut installed) = (None, None, None, None);
         let mut words = words.iter();
         while let Some(word) = words.next() {
             let mut value = || words.next().cloned().ok_or_else(|| format!("{word} expects a value"));
@@ -110,14 +106,13 @@ impl Finish {
                 "--msi" => msi = Some(PathBuf::from(value()?)),
                 "--sha256" => sha256 = Some(value()?),
                 "--installed" => installed = Some(PathBuf::from(value()?)),
-                "--relaunch" => relaunch = true,
                 "--" => break,
                 other => return Err(format!("unknown update finish flag {other}")),
             }
         }
         match (wait_pid, msi, sha256, installed) {
             (Some(wait_pid), Some(msi), Some(sha256), Some(installed)) => {
-                Ok(Finish { wait_pid, msi, sha256, installed, relaunch, args: words.cloned().collect() })
+                Ok(Finish { wait_pid, msi, sha256, installed, args: words.cloned().collect() })
             }
             _ => Err("update finish expects --wait-pid, --msi, --sha256 and --installed".into()),
         }
@@ -192,14 +187,8 @@ pub fn msi_result(code: Option<i32>) -> MsiResult {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Finished {
-    pub start: bool,
-    pub rolled_back: bool,
-}
-
 pub fn start_after_failure(finish: &Finish) -> bool {
-    finish.relaunch && exists(&finish.installed) && !orbweave_sys::process::alive(finish.wait_pid)
+    exists(&finish.installed) && !orbweave_sys::process::alive(finish.wait_pid)
 }
 
 pub fn finish_msi(
@@ -207,10 +196,9 @@ pub fn finish_msi(
     wait: Duration,
     install: &dyn Fn(&Path) -> io::Result<Option<i32>>,
     starts: Preflight,
-) -> Result<Finished, ErrorInfo> {
+) -> Result<bool, ErrorInfo> {
     let ledger = Ledger::new(&finish.installed);
     let _lock = ledger.lock(super::LOCK_WAIT).map_err(|e| apply_failed("msi", e))?;
-    let _ = super::remove_path(&ledger.relaunch_path());
     let transaction = super::read_transaction(&ledger).ok_or_else(|| apply_failed("msi", "no update was started"))?;
     if !wait_for_exit(finish.wait_pid, wait) {
         super::drop_transaction(&ledger, &transaction);
@@ -225,7 +213,7 @@ pub fn finish_msi(
     match result {
         MsiResult::Installed => {
             if starts(Kind::Exe, &finish.installed, &finish.args).is_err_and(|e| e.code == "wont_start") {
-                rolled_back = matches!(super::roll_back(&ledger, transaction), EarlyGuard::RolledBack { .. });
+                rolled_back = super::roll_back(&ledger, transaction).is_ok();
             }
         }
         MsiResult::TryLater => super::drop_transaction(&ledger, &transaction),
@@ -234,7 +222,5 @@ pub fn finish_msi(
         }
     }
     let _ = super::remove_path(&finish.msi);
-    let asked = exists(&ledger.relaunch_path());
-    let _ = super::remove_path(&ledger.relaunch_path());
-    Ok(Finished { start: finish.relaunch || asked, rolled_back })
+    Ok(rolled_back)
 }

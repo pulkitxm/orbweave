@@ -38,6 +38,12 @@ pub fn stage_bundle(zip: &Path, staging: &Path, signer: Option<&str>) -> Result<
     super::bundle::sync_tree(staging).map_err(|e| super::file_failed("could not save the new bundle to disk", &e))
 }
 
+pub fn open_and_wait(bundle: &Path) -> Command {
+    let mut command = Command::new("/usr/bin/open");
+    command.args(["-n", "-W"]).arg(bundle).arg("--args");
+    command
+}
+
 pub fn relaunch(bundle: &Path, args: &[String]) -> Result<(), ErrorInfo> {
     let status = Command::new("/usr/bin/open")
         .arg("-n")

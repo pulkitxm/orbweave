@@ -280,7 +280,7 @@ uninstall_macos() {
     if [ -L "$bin_dir/orbweave" ] && [ "$(readlink "$bin_dir/orbweave")" = "$exe" ]; then
       remove_link "$exe"
       rm -rf "$dir/Orbweave.app"
-      for left in new previous transaction.json history.json lock; do
+      for left in new previous transaction.json history.json lock starting quit; do
         rm -rf "$dir/.Orbweave.app.$left"
       done
     fi
@@ -294,7 +294,8 @@ uninstall_linux() {
     removed=1
     for file in orbweave install.json apparmor-profile \
       .orbweave.new .orbweave.previous .orbweave.copying \
-      .orbweave.transaction.json .orbweave.history.json .orbweave.lock; do
+      .orbweave.transaction.json .orbweave.history.json .orbweave.lock \
+      .orbweave.starting .orbweave.quit; do
       rm -f "$home/bin/$file"
     done
     for file in \

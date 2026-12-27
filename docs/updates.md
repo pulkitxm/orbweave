@@ -6,7 +6,7 @@ This is the binding design for automatic updates. It extends `docs/architecture.
 
 Goals:
 
-- The browser finds out by itself whether a newer build exists, downloads it in the background, and applies it on the next relaunch or quit, like Chrome.
+- The browser finds out by itself whether a newer build exists, downloads it in the background, and applies it on "relaunch to update" or at the next start.
 - People and agents can check, download and apply at any time through one set of registry commands (UI, CLI, MCP).
 - Every update is authenticated by an offline-signed manifest verified with OS crypto, then by size, SHA-256 and the OS code signature.
 - Exactly one updater owns each install. Package-managed installs check only and show the package manager command.
@@ -295,7 +295,8 @@ One copy of the browser can serve several data dirs (`--instance`, `ORBWEAVE_DAT
 | `.<name>.lock` | OS lock held while staging, swapping, installing an MSI, counting a launch or rolling back; the others wait up to 10 s |
 | `.<name>.transaction.json` | the update that is being proved (section 8.4) |
 | `.<name>.history.json` | the last 10 finished updates; a build that failed here is blocked for every data dir |
-| `.<name>.relaunch` | present when somebody opened the browser during an MSI install |
+| `.<name>.starting` | made by the old build before it starts the new one, holds the process id of the new one, removed when a window of the new one shows (section 8.5) |
+| `.<name>.quit` | made by the new build when the person quits before it has proved itself |
 
 ## 6. Privacy
 
@@ -364,7 +365,7 @@ Check-only installs follow section 5 for checks; `update.download` and `update.a
    - Windows: `WinVerifyTrust` with `WINTRUST_ACTION_GENERIC_VERIFY_V2`, `WTD_UI_NONE`, `WTD_REVOKE_WHOLECHAIN`, `WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT`, then the leaf subject CN (`WTHelperProvDataFromStateData`, `WTHelperGetProvSignerFromChain`, `CertGetNameStringW`) equals both the running exe's signer and `signer`. A running exe without a signature accepts only an artifact without `signer`.
    - Linux: no OS code signature; the signed manifest plus SHA-256 is the chain.
    - On macOS and Windows, when the running code's own signature cannot be read (an OS error, as opposed to "unsigned"), the check fails closed with `code_signature`; it never falls back to treating the running code as unsigned.
-5. Run the staged build twice, 20 s limit each: with `--version`, and with `--update-watch <launch words>` and a few bytes on its stdin, which it answers with success. The second run shows that the build can watch its own first start (section 8.5) and still accepts the words this browser was started with, so every later build has to keep `--update-watch`. A build that cannot be run or exits with an error is `wont_start`: it is removed and added to `blocked_builds`, and the running copy is never touched. An MSI cannot be tried here; the helper does it after the install.
+5. Run the staged build twice, 20 s limit each: with `--version`, and with `--update-try <launch words>`, which it answers with success. The second run shows that the build still accepts the words this browser was started with, so every later build has to keep `--update-try`, and also `--update-watched`, which the old build uses to start it (section 8.5). A build that cannot be run or exits with an error is `wont_start`: it is removed and added to `blocked_builds`, and the running copy is never touched. An MSI cannot be tried here; the helper does it after the install.
 6. Write `staged` to `state.json`, including the artifact `sha256` and `signer`. State becomes `ready`, `ready_since = now`. If the staging slot of an older `ready` build was cleared by a failed attempt, that `ready` build is dropped.
 
 Any failure here is an `error` with the matching code; staging is removed; the next background check retries. A `ready` build that is still on disk stays `ready`.
@@ -381,30 +382,42 @@ Everything below runs under the lock beside the install. If another browser alre
    - `app_zip`: every file of the bundle was flushed when it was staged; `renamex_np(staging, installed, RENAME_SWAP)`, then rename the staging path (now the old bundle) to `<dir>/.Orbweave.app.previous`. The running process keeps its mapped files. If the process dies between the two, the next start finishes the rename.
    - `exe`: `MoveFileExW(installed, <dir>\orbweave.previous.exe, 0)`, then `MoveFileExW(staging, installed, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`. Never `MOVEFILE_DELAY_UNTIL_REBOOT`. Each move is retried for 2 s while another program (a virus scanner) holds the file, and if the second move fails the first is undone. Windows cannot replace a running exe in one step, so a power cut exactly between the two moves leaves no `orbweave.exe`; `orbweave.previous.exe` beside it is the complete old build.
    - `bin`: `link(installed, <dir>/.orbweave.previous)`, `fsync`, `chmod 0755` on staging, `rename(staging, installed)`, `fsync` the directory.
-   - `msi`: copy the installed exe to `<install dir>\orbweave.previous.exe` and to `<data_dir>\update\helper\orbweave.exe`, then spawn the helper detached as `orbweave update finish --wait-pid <pid> --msi <staged.msi> --sha256 <hex> --installed <exe> [--relaunch] -- <launch words>`. This is an internal call, not a command. The helper takes the lock, waits up to 120 s for the pid to exit, checks the hash again, runs `%SystemRoot%\System32\msiexec.exe /i <msi> /qn /norestart` by full path (never a search-path lookup) and then:
+   - `msi`: copy the installed exe to `<install dir>\orbweave.previous.exe` and to `<data_dir>\update\helper\orbweave.exe`, then spawn the helper detached as `orbweave update finish --wait-pid <pid> --msi <staged.msi> --sha256 <hex> --installed <exe> -- <launch words>`. This is an internal call, not a command. The helper takes the lock, waits up to 120 s for the pid to exit, checks the hash again, runs `%SystemRoot%\System32\msiexec.exe /i <msi> /qn /norestart` by full path (never a search-path lookup) and then:
      - `0` or `3010`: installed. The new exe is run as in section 8.3, step 5; if that fails the previous exe is put back and the build is blocked.
      - `1618` (another install is running), a changed file, or no exit code: nothing is blocked, a later check tries again.
      - any other code: the build is blocked.
-     - In every case, if the installed exe is gone the previous exe is put back, and the browser is started again when it was asked for, also when the helper itself fails. Opening the browser during the install prints a line and exits; the helper opens it when it is done.
-3. Relaunch (unless applying on quit): macOS `/usr/bin/open -n <bundle> --args --after-update <pid>` (LaunchServices, so the app stays its own TCC-responsible process); Windows `CreateProcessW` with `DETACHED_PROCESS`; Linux spawn with `setsid`. The new process waits up to 30 s for `<pid>` to exit or let go of `instance.lock`. It gets the launch words of the old one, without addresses, so the session restore brings back windows and tabs.
-4. Exit.
+     - In every case, if the installed exe is gone the previous exe is put back, and the browser is started again, also when the helper itself fails. Opening the browser during the install prints a line and exits; the helper opens it when it is done.
+3. Start the previous copy as the watcher of section 8.5, detached. For an MSI the helper is the watcher. It gets the launch words of the running browser, without addresses, so the session restore brings back windows and tabs.
+4. Exit. The watcher waits up to 120 s for this process to end and then starts the new build.
 
-Apply on quit: when automatic updates are on and a build is `ready`, a normal quit performs steps 0, 1, 2 and 4 without relaunching, and waits at most 5 s for it. Applying never relaunches while an agent task is running.
+At the next start: a quit never installs anything. When a build is `ready` and automatic updates are on, or it was asked for with `--no-relaunch`, the old build performs steps 0 to 4 early in `main`, before a window opens, and the new build opens with all the words of this launch, addresses included. So there is always an old build that watches the new one. If the update cannot be installed, the old build prints the reason and opens as usual. The launching process stays until the browser can be reached, so a command that started it finds it. With `--headless` it stays as long as the browser, for a service manager that watches it. An MSI installs this way only when a person opens the browser: a program that waits for an agent's or a headless launch would hold the exe that the MSI has to replace.
 
-A `required` update (running build below `minimum_supported_build`) is not forced: it skips the rollout bucket and turns the pill red, and is applied by the pill or on the next quit like any other.
+A `required` update (running build below `minimum_supported_build`) is not forced: it skips the rollout bucket and turns the pill red, and is applied by the pill or at the next start like any other.
 
 ### 8.5 Health and rollback
 
-Two guards make sure that a new build which does not work is replaced by the old one without anybody doing anything.
+The old build watches the first start of the new one, so a new build that does not work is replaced without anybody doing anything, even when it crashes in its first line.
 
+- **The watcher** is the previous copy, run as `--update-watch <installed> <pid> <attached|detached> <launch words>`. It is a plain process of the person, not a service, and it ends as soon as the new build is healthy, the person quits, or it has put the old build back. It counts the launch in the transaction, makes `.<name>.starting`, starts the new build with `--update-watched <launch words>`, and looks every 100 ms. On macOS the new build is started with `/usr/bin/open -n -W` (LaunchServices, so the app stays its own TCC-responsible process), on Windows and Linux directly.
+
+  | What the watcher sees | What it does |
+  |---|---|
+  | the transaction is gone | the new build is healthy, done |
+  | the process ended and `.<name>.quit` is there | the person quit, done; the next start proves the build again |
+  | the process ended otherwise, first time | starts it once more, without the addresses if a window had shown |
+  | the process ended otherwise, second time | rolls back and opens the old build |
+  | 60 s and no window (`.<name>.starting` is still there) | stops it, rolls back and opens the old build |
+
+  A launch without a window (`--hidden`, `--agents-only`, `--headless`) counts as shown when the browser runs. If `.<name>.starting` cannot be written, for example on a full disk, there is no time limit.
 - **At start.** Early in `main`, before platform init, the binary reads the transaction and compares its own build number:
-  - It is `to_build`: count the launch (`launches + 1`, flushed). At the third launch that never became healthy, roll back.
+  - It is `to_build` and was started by the watcher: write its process id to `.<name>.starting` and go on.
+  - It is `to_build` and somebody else started it: hand the launch to the watcher and wait as in section 8.4. At the third launch that never became healthy, the watcher rolls back at once.
   - It is `from_build` and `launches` is 0: the swap never happened (the process was killed before it). Drop the transaction; the staged build stays `ready`.
   - It is `from_build` and `launches` is above 0: a rollback moved the files and was killed before it was written down. Block `to_build`.
-- **While it runs.** The new build starts a second process of itself, `orbweave --update-watch <launch words>`, and holds the other end of its stdin. When the pipe closes and the build was not healthy yet, the browser died: after the first death the watcher starts the build once more, after the second it rolls back and starts the old build. The watcher exits when the build is healthy, or when the person quits.
 - A launch counts only when it can prove something: not for headed launches without a display, a browser tied to another process (`ORBWEAVE_WATCH_PID`), or a second launch that only hands its address to the running browser.
 - **Healthy** means 30 s passed and a window's chrome sent `ready`, or the person quit after that `ready`. Then the transaction moves to the history. A build whose window never gets ready does not become healthy.
 - **Rolling back**, in this order, so that being killed at any point is repaired by the next start: write the transaction with `launches` of at least 1; reverse the swap (`app_zip`: `renamex_np` swap with `.Orbweave.app.previous`; `exe` and `msi`: rename the installed exe to `orbweave.failed.exe`, since Windows lets a running image be renamed but never replaced, then rename the previous one back; `bin`: rename previous over installed); record the failure in the history, which blocks `to_build` in every data dir; relaunch with `--update-rolled-back`. The restored build shows its windows and tabs, a toast, and an `error` with code `rolled_back`.
+- An update replaces only the program. On Linux the menu entry, icons, manual page and shell completions stay those of the last run of the install script. That is safe: the menu entry starts the program by its path with arguments every build keeps (`%U` and `--new-window`), and the completions ask the installed program (`orbweave __complete`), so they always know its commands. Only the manual page can lag behind; `orbweave help` never does, and running the install script again refreshes all of them. Later builds have to keep `__complete`, `--new-window` and the icon name.
 - After an MSI rollback Windows still lists the newer version as installed until the next update.
 - `update.rollback` does the same on request while the previous copy exists, and the message says it was asked for (`asked`). Previous copies are deleted at the start of the next apply.
 - Downgrade protection: the client never stages a build at or below the running build, except through rollback. Rollback never removes entries from `blocked_builds`; a higher build fixes things.
@@ -477,7 +490,8 @@ Depends on `orbweave-sys`, `orbweave-registry`, `serde`, `serde_json`. No platfo
 | `state.rs` | `State` enum, transitions, persisted `state.json`, lock file |
 | `source.rs` | `Probe` trait and `detect` of section 7 |
 | `download.rs` | resumable download and verification steps 1 and 2 |
-| `apply/mod.rs`, `apply/macos.rs`, `apply/windows.rs`, `apply/linux.rs` | staging, code signature step, swap, relaunch, `Ledger` (the files beside the install), `judge_start`, `judge_exit`, rollback |
+| `apply/mod.rs`, `apply/macos.rs`, `apply/windows.rs`, `apply/linux.rs` | staging, code signature step, swap, relaunch, `Ledger` (the files beside the install), `early_guard`, rollback |
+| `apply/watch.rs` | the watcher of section 8.5: `judge` and `goes_back` decide, `watch` runs them against the `Browser` trait, `Program` is the real browser |
 | `apply/bundle.rs` | the bundle swap, its repair and its flush; plain functions that also run in the Linux tests |
 | `disk.rs` | the writes of the updater; in debug builds `leave_room` makes them fail after a number of bytes, for the tests of a full disk |
 | `apply/preflight.rs` | the two runs of a staged build before it is trusted |
@@ -502,7 +516,7 @@ Same style as today: raw `#[link]` blocks and Linux `dlopen` through `dylib.rs`.
 ### 11.3 Tests (client)
 
 - `sys`: the section 3.4 vector verifies and every single-bit flip fails, on all three OSes in CI; malformed keys error; `Sha256` streaming equals one-shot. `orbweave-net` has no TLS, so `https` cannot be tested against a loopback server; it gets CI-only tests against `https://orbweave.pulkit.page/`, gated by `ORBWEAVE_NET_TESTS=1`, for 200, 304 with `If-None-Match`, a resumed range download, and refusing an `http://` URL.
-- `update`: fixtures in `crates/update/tests/vectors/` (envelopes signed by a test key whose public key is committed, private key discarded; a Node script `make.mjs` beside them regenerates them). Cases: valid, tampered payload, unknown key only, one bad and one good signature, bad base64, oversize, non-canonical but validly signed (accepted by the client), every field rule. `policy` table tests for each step of 5.1, including that a rejected manifest never updates stored values. `schedule` bounds for jitter, backoff and Retry-After caps. `state` transitions. `source` with a fake `Probe` for each row of section 7. Apply swaps on temp directories (Linux and Windows CI; macOS with an ad-hoc signed temp bundle). Early-guard and watcher decisions as pure functions of the transaction. `tests/interrupted.rs` stops every layout's swap and rollback at each step and starts the browser again; `tests/download.rs` cuts, damages and fills up downloads; `crates/orbweave/tests/e2e_update.rs` crashes a real new build and expects the old one back (Linux). `parity::check` over `commands.rs`.
+- `update`: fixtures in `crates/update/tests/vectors/` (envelopes signed by a test key whose public key is committed, private key discarded; a Node script `make.mjs` beside them regenerates them). Cases: valid, tampered payload, unknown key only, one bad and one good signature, bad base64, oversize, non-canonical but validly signed (accepted by the client), every field rule. `policy` table tests for each step of 5.1, including that a rejected manifest never updates stored values. `schedule` bounds for jitter, backoff and Retry-After caps. `state` transitions. `source` with a fake `Probe` for each row of section 7. Apply swaps on temp directories (Linux and Windows CI; macOS with an ad-hoc signed temp bundle). Early-guard and watcher decisions as pure functions of the transaction. `tests/interrupted.rs` stops every layout's swap and rollback at each step and starts the browser again; `tests/download.rs` cuts, damages and fills up downloads; `crates/orbweave/tests/e2e_update.rs` lets a real old build install new ones that exit with an error, are killed, hang without a window, crash after their window, or start well (Linux, in a real window). `parity::check` over `commands.rs`.
 
 ### 11.4 Cloudflare side (under `site/`)
 

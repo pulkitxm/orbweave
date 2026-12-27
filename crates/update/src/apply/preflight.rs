@@ -1,4 +1,4 @@
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
@@ -7,8 +7,7 @@ use crate::manifest::Kind;
 use crate::state::ErrorInfo;
 
 pub const PREFLIGHT_LIMIT: Duration = Duration::from_secs(20);
-pub const WATCH_FLAG: &str = "--update-watch";
-const LAST_WORDS: &[u8] = b"preflight";
+pub const TRY_FLAG: &str = "--update-try";
 const POLL: Duration = Duration::from_millis(10);
 const BUSY_RETRIES: u32 = 50;
 
@@ -25,12 +24,12 @@ pub fn program(kind: Kind, build: &Path) -> Option<PathBuf> {
 pub fn starts(kind: Kind, build: &Path, launch_words: &[String]) -> Result<(), ErrorInfo> {
     let Some(program) = program(kind, build) else { return Ok(()) };
     runs(&program, "--version", &[], PREFLIGHT_LIMIT)?;
-    runs(&program, WATCH_FLAG, launch_words, PREFLIGHT_LIMIT)
+    runs(&program, TRY_FLAG, launch_words, PREFLIGHT_LIMIT)
 }
 
 fn spawn(program: &Path, flag: &str, words: &[String]) -> io::Result<Child> {
     let mut command = orbweave_sys::process::command(program);
-    command.arg(flag).args(words).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+    command.arg(flag).args(words).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -66,9 +65,6 @@ fn wait(child: &mut Child, limit: Duration) -> io::Result<Option<ExitStatus>> {
 
 pub fn runs(program: &Path, flag: &str, words: &[String], limit: Duration) -> Result<(), ErrorInfo> {
     let mut child = spawn(program, flag, words).map_err(|e| ErrorInfo::new("wont_start", format!("could not run the new build: {e}")))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(LAST_WORDS);
-    }
     match wait(&mut child, limit) {
         Ok(Some(status)) if status.success() => Ok(()),
         Ok(Some(status)) => Err(ErrorInfo::new("wont_start", format!("the new build answered {flag} with {status}"))),
@@ -91,7 +87,7 @@ mod tests {
 
     #[test]
     fn only_a_build_that_answers_is_accepted() {
-        let good = script("good", "case \"$1\" in --version | --update-watch) ;; *) exit 2 ;; esac");
+        let good = script("good", "case \"$1\" in --version | --update-try) ;; *) exit 2 ;; esac");
         let bad = script("bad", "echo missing library >&2; exit 127");
         let slow = script("slow", "exec sleep 30");
         assert_eq!(starts(Kind::Bin, &good, &[]), Ok(()));
@@ -106,14 +102,13 @@ mod tests {
     }
 
     #[test]
-    fn a_build_that_cannot_watch_itself_or_refuses_the_launch_words_is_not_accepted() {
-        let build =
-            script("words", "case \"$*\" in --version) ;; '--update-watch --hidden') [ \"$(cat)\" = preflight ] ;; *) exit 2 ;; esac");
+    fn a_build_that_refuses_the_launch_words_is_not_accepted() {
+        let build = script("words", "case \"$*\" in --version) ;; '--update-try --hidden') ;; *) exit 2 ;; esac");
         assert_eq!(starts(Kind::Bin, &build, &["--hidden".into()]), Ok(()));
         for words in [vec![], vec!["--gone".to_string()]] {
             let error = starts(Kind::Bin, &build, &words).unwrap_err();
             assert_eq!(error.code, "wont_start");
-            assert!(error.detail.is_some_and(|detail| detail.contains(WATCH_FLAG)));
+            assert!(error.detail.is_some_and(|detail| detail.contains(TRY_FLAG)));
         }
         std::fs::remove_file(build).unwrap();
     }

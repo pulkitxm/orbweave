@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use common::temp_dir;
-use orbweave_update::apply::windows::{self, Finish, Finished, MsiResult};
-use orbweave_update::apply::{self, AfterExit, EarlyGuard, Exit, Ledger, Relaunch, Start, Transaction};
+use orbweave_update::apply::watch::{self, Browser, Outcome, WINDOW_LIMIT};
+use orbweave_update::apply::windows::{self, Finish, MsiResult};
+use orbweave_update::apply::{self, Counted, EarlyGuard, Ledger, Relaunch, Start, Transaction};
 use orbweave_update::disk;
 use orbweave_update::manifest::Kind;
 use orbweave_update::state::{ErrorInfo, Store};
@@ -14,6 +15,14 @@ use orbweave_update::time::Timestamp;
 
 const OLD: u64 = 41;
 const NEW: u64 = 42;
+
+#[derive(Debug, PartialEq)]
+enum Launched {
+    Plain,
+    Watched,
+    RolledBack,
+    Stuck(ErrorInfo),
+}
 
 struct Install {
     dir: PathBuf,
@@ -76,8 +85,18 @@ impl Install {
         apply::swap(self.kind, &t.staging_path, &t.installed_path, &t.previous_path).unwrap();
     }
 
-    fn launch(&self) -> EarlyGuard {
-        apply::early_guard(&self.ledger, self.on_disk().expect("there is always a build to start"))
+    fn launch(&self) -> Launched {
+        let build = self.on_disk().expect("there is always a build to start");
+        match apply::early_guard(&self.ledger, build) {
+            EarlyGuard::Watch(_) => match apply::count_start(&self.ledger) {
+                Counted::Start(_) => Launched::Watched,
+                Counted::RolledBack(_) => Launched::RolledBack,
+                Counted::Failed(error) => Launched::Stuck(error),
+                Counted::Nothing => Launched::Plain,
+            },
+            EarlyGuard::Installing => panic!("nothing is being installed"),
+            EarlyGuard::Continue => Launched::Plain,
+        }
     }
 
     fn crash_until_settled(&self) {
@@ -111,7 +130,7 @@ fn killed_before_the_swap_the_old_build_starts_and_forgets_the_attempt() {
             if copy_kept && kind == Kind::Bin {
                 std::fs::hard_link(&install.ledger.installed, &install.transaction.previous_path).unwrap();
             }
-            assert_eq!(install.launch(), EarlyGuard::Continue);
+            assert_eq!(install.launch(), Launched::Plain);
             assert_eq!(install.on_disk(), Some(OLD));
             assert_eq!(apply::read_transaction(&install.ledger), None);
             assert!(!install.transaction.previous_path.exists());
@@ -128,11 +147,11 @@ fn killed_after_the_swap_the_new_build_starts_watched_and_can_still_go_back() {
         install.write();
         install.swap();
         assert_eq!(install.on_disk(), Some(NEW));
-        assert_eq!(install.launch(), EarlyGuard::Watch);
+        assert_eq!(install.launch(), Launched::Watched);
         install.crash_until_settled();
         assert_eq!(install.on_disk(), Some(OLD));
         assert_eq!(apply::failed_builds(&install.ledger, OLD), [NEW]);
-        assert_eq!(install.launch(), EarlyGuard::Continue);
+        assert_eq!(install.launch(), Launched::Plain);
     }
 }
 
@@ -143,7 +162,7 @@ fn killed_between_the_two_steps_of_a_bundle_swap_the_old_bundle_is_found() {
     install.write();
     orbweave_sys::fsx::swap(&install.transaction.staging_path, &install.ledger.installed).unwrap();
     assert!(!install.transaction.previous_path.exists());
-    assert_eq!(install.launch(), EarlyGuard::Watch);
+    assert_eq!(install.launch(), Launched::Watched);
     assert_eq!(install.build_at(&install.transaction.previous_path), Some(OLD));
     install.crash_until_settled();
     assert_eq!(install.on_disk(), Some(OLD));
@@ -159,7 +178,7 @@ fn killed_after_the_rollback_moved_the_files_the_build_stays_blocked() {
         install.write();
         apply::restore(kind, &install.ledger.installed, &install.transaction.previous_path).unwrap();
         assert_eq!(apply::failed_builds(&install.ledger, OLD), [NEW]);
-        assert_eq!(install.launch(), EarlyGuard::Continue);
+        assert_eq!(install.launch(), Launched::Plain);
         assert_eq!(apply::read_transaction(&install.ledger), None);
         assert_eq!(apply::failed_builds(&install.ledger, OLD), [NEW]);
     }
@@ -177,20 +196,169 @@ fn a_failed_swap_keeps_the_running_build() {
     }
 }
 
-#[test]
-fn a_new_build_that_dies_is_started_once_more_and_then_replaced_by_the_old_one() {
-    for &kind in SWAPPED {
-        let install = Install::new(kind);
-        install.write();
-        install.swap();
-        assert_eq!(install.launch(), EarlyGuard::Watch);
-        assert!(matches!(apply::after_exit(&install.ledger, NEW, false), AfterExit::Restart(_)));
-        assert_eq!(install.launch(), EarlyGuard::Watch);
-        assert!(matches!(apply::after_exit(&install.ledger, NEW, false), AfterExit::RolledBack(_)));
-        assert_eq!(install.on_disk(), Some(OLD));
-        assert_eq!(apply::after_exit(&install.ledger, NEW, false), AfterExit::Done);
-        assert_eq!(apply::failed_builds(&install.ledger, OLD), [NEW]);
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum New {
+    CannotBeRun,
+    ExitsAtOnce,
+    Hangs,
+    CrashesAfterItsWindow,
+    StartsWell,
+    StartsSlowly,
+    IsQuitEarly,
+    LosesTheDisk,
+}
+
+struct Fake<'a> {
+    install: &'a Install,
+    acts: Vec<New>,
+    words: Vec<Vec<String>>,
+    age: Duration,
+    stopped: bool,
+}
+
+impl Fake<'_> {
+    fn now(&self) -> New {
+        self.acts[(self.words.len() - 1).min(self.acts.len() - 1)]
     }
+}
+
+impl Browser for Fake<'_> {
+    fn start(&mut self, transaction: &Transaction, words: &[String]) -> Result<(), ErrorInfo> {
+        assert_eq!((transaction.to_build, self.install.on_disk()), (NEW, Some(NEW)));
+        assert_eq!(self.install.build_at(&transaction.previous_path), Some(OLD));
+        self.words.push(words.to_vec());
+        self.age = Duration::ZERO;
+        if self.now() == New::CannotBeRun { Err(ErrorInfo::new("apply_failed", "not a program")) } else { Ok(()) }
+    }
+
+    fn alive(&mut self) -> bool {
+        let seconds = self.age.as_secs();
+        let ledger = &self.install.ledger;
+        match self.now() {
+            New::CannotBeRun | New::ExitsAtOnce => false,
+            New::Hangs => !self.stopped,
+            New::CrashesAfterItsWindow => {
+                apply::note_window(ledger);
+                seconds < 4
+            }
+            New::StartsWell | New::StartsSlowly => {
+                let first_window = if self.now() == New::StartsWell { 1 } else { WINDOW_LIMIT.as_secs() - 1 };
+                if seconds >= first_window {
+                    apply::note_window(ledger);
+                }
+                if seconds >= first_window + 30 {
+                    apply::mark_healthy(ledger, NEW).unwrap();
+                }
+                true
+            }
+            New::IsQuitEarly => {
+                apply::note_quit(ledger, NEW);
+                false
+            }
+            New::LosesTheDisk => {
+                apply::note_window(ledger);
+                std::fs::remove_file(&self.install.transaction.previous_path)
+                    .or_else(|_| std::fs::remove_dir_all(&self.install.transaction.previous_path))
+                    .unwrap();
+                false
+            }
+        }
+    }
+
+    fn stop(&mut self, _pid: Option<u32>) {
+        self.stopped = true;
+    }
+
+    fn pause(&mut self, time: Duration) {
+        self.age += time;
+    }
+}
+
+fn first_start(install: &Install, acts: &[New]) -> (Outcome, Vec<String>, bool) {
+    let mut fake = Fake { install, acts: acts.to_vec(), words: Vec::new(), age: Duration::ZERO, stopped: false };
+    let outcome = watch::watch(&install.ledger, &["--hidden".into(), "https://example.com".into()], &["--hidden".into()], &mut fake);
+    assert!(!install.ledger.starting_path().exists() && !install.ledger.quit_path().exists());
+    (outcome, fake.words.iter().map(|words| words.join(" ")).collect(), fake.stopped)
+}
+
+#[test]
+fn a_new_build_that_never_works_gives_way_to_the_old_one_on_every_system() {
+    let whole = "--hidden https://example.com";
+    let cases: [(&[New], &[&str], bool); 5] = [
+        (&[New::ExitsAtOnce], &[whole, whole], false),
+        (&[New::CannotBeRun], &[whole, whole], false),
+        (&[New::Hangs], &[whole], true),
+        (&[New::CrashesAfterItsWindow], &[whole, "--hidden"], false),
+        (&[New::ExitsAtOnce, New::Hangs], &[whole, whole], true),
+    ];
+    for &kind in SWAPPED {
+        for (acts, started, stopped) in &cases {
+            let install = Install::new(kind);
+            install.write();
+            install.swap();
+            let (outcome, words, was_stopped) = first_start(&install, acts);
+            assert!(matches!(&outcome, Outcome::RolledBack(t) if t.to_build == NEW), "{kind:?} {acts:?} {outcome:?}");
+            assert_eq!(words, *started, "{kind:?} {acts:?}");
+            assert_eq!(was_stopped, *stopped, "{kind:?} {acts:?}");
+            assert_eq!(install.on_disk(), Some(OLD));
+            assert_eq!(apply::failed_builds(&install.ledger, OLD), [NEW]);
+            assert_eq!(install.launch(), Launched::Plain);
+        }
+    }
+}
+
+#[test]
+fn a_new_build_that_works_is_kept_and_the_old_one_stops_watching() {
+    for &kind in SWAPPED {
+        for (acts, starts) in [(&[New::StartsWell][..], 1), (&[New::StartsSlowly], 1), (&[New::ExitsAtOnce, New::StartsWell], 2)] {
+            let install = Install::new(kind);
+            install.write();
+            install.swap();
+            let (outcome, words, stopped) = first_start(&install, acts);
+            assert_eq!((outcome, words.len(), stopped), (Outcome::Settled, starts, false), "{kind:?} {acts:?}");
+            assert_eq!(install.on_disk(), Some(NEW));
+            assert_eq!(apply::read_transaction(&install.ledger), None);
+            assert!(apply::failed_builds(&install.ledger, NEW).is_empty());
+            assert_eq!(install.launch(), Launched::Plain);
+        }
+    }
+}
+
+#[test]
+fn a_person_who_quits_early_is_not_given_the_browser_back_and_the_next_start_is_watched_again() {
+    let install = Install::new(Kind::Bin);
+    install.write();
+    install.swap();
+    let (outcome, words, _) = first_start(&install, &[New::IsQuitEarly]);
+    assert_eq!((outcome, words.len()), (Outcome::Settled, 1));
+    assert_eq!(install.on_disk(), Some(NEW));
+    assert!(matches!(apply::early_guard(&install.ledger, NEW), EarlyGuard::Watch(_)));
+}
+
+#[test]
+fn a_build_without_a_way_back_is_started_instead_of_nothing() {
+    let install = Install::new(Kind::Exe);
+    install.write();
+    install.swap();
+    let (outcome, _, _) = first_start(&install, &[New::ExitsAtOnce, New::LosesTheDisk]);
+    assert!(matches!(outcome, Outcome::Unwatched(Some(error)) if error.code == "apply_failed"));
+    assert_eq!(install.on_disk(), Some(NEW));
+    std::fs::remove_file(install.ledger.transaction_path()).unwrap();
+    assert_eq!(first_start(&install, &[New::StartsWell]).0, Outcome::Unwatched(None));
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_full_disk_does_not_hide_a_build_that_crashes() {
+    let install = Install::new(Kind::Exe);
+    install.write();
+    install.swap();
+    disk::leave_room(Some(0));
+    let (outcome, words, _) = first_start(&install, &[New::ExitsAtOnce]);
+    disk::leave_room(None);
+    assert!(matches!(outcome, Outcome::RolledBack(_)));
+    assert_eq!(words.len(), 2);
+    assert_eq!(install.on_disk(), Some(OLD));
 }
 
 #[test]
@@ -200,10 +368,9 @@ fn other_running_browsers_do_not_count_as_failed_starts() {
     let started = Transaction { launches: 2, running, ..install.transaction.clone() };
     apply::write_transaction(&install.ledger, &started).unwrap();
     install.swap();
-    assert_eq!(install.launch(), EarlyGuard::Watch);
-    assert!(matches!(apply::after_exit(&install.ledger, NEW, false), AfterExit::Restart(_)));
-    assert_eq!(install.launch(), EarlyGuard::Watch);
-    assert!(matches!(apply::after_exit(&install.ledger, NEW, false), AfterExit::RolledBack(_)));
+    let (outcome, words, _) = first_start(&install, &[New::ExitsAtOnce]);
+    assert!(matches!(outcome, Outcome::RolledBack(_)));
+    assert_eq!(words.len(), 2);
 }
 
 #[test]
@@ -215,7 +382,6 @@ fn a_healthy_build_is_left_alone_and_keeps_its_way_back() {
     assert!(!apply::mark_healthy(&install.ledger, OLD).unwrap());
     assert!(apply::mark_healthy(&install.ledger, NEW).unwrap());
     assert!(!apply::mark_healthy(&install.ledger, NEW).unwrap());
-    assert_eq!(apply::after_exit(&install.ledger, NEW, false), AfterExit::Done);
     assert!(install.transaction.previous_path.exists());
     assert!(apply::failed_builds(&install.ledger, NEW).is_empty());
 }
@@ -228,8 +394,7 @@ fn a_missing_previous_copy_leaves_the_new_build_running_without_a_loop() {
     std::fs::remove_file(&install.transaction.previous_path).unwrap();
     install.launch();
     install.launch();
-    assert!(matches!(install.launch(), EarlyGuard::RollbackFailed(e) if e.code == "apply_failed"));
-    assert_eq!(apply::after_exit(&install.ledger, NEW, false), AfterExit::Done);
+    assert!(matches!(install.launch(), Launched::Stuck(e) if e.code == "apply_failed"));
     assert_eq!(install.on_disk(), Some(NEW));
 }
 
@@ -245,9 +410,6 @@ fn starts_are_judged_by_the_build_that_runs() {
     assert!(matches!(apply::judge_start(after(0), OLD), Start::NeverSwapped(_)));
     assert!(matches!(apply::judge_start(after(1), OLD), Start::AlreadyRolledBack(_)));
     assert!(matches!(apply::judge_start(after(1), 60), Start::NeverSwapped(_)));
-    assert_eq!(apply::judge_exit(after(1), NEW, true), Exit::Done);
-    assert_eq!(apply::judge_exit(after(1), OLD, false), Exit::Done);
-    assert_eq!(apply::judge_exit(None, NEW, false), Exit::Done);
 }
 
 #[test]
@@ -281,7 +443,6 @@ fn msi() -> (Install, Finish) {
         sha256: orbweave_sys::hash::hex(&orbweave_sys::hash::sha256_file(&msi).unwrap()),
         msi,
         installed: install.ledger.installed.clone(),
-        relaunch: true,
         args: vec!["--instance".into(), "work".into()],
     };
     (install, finish)
@@ -299,7 +460,7 @@ fn never_starts(_: Kind, _: &Path, _: &[String]) -> Result<(), ErrorInfo> {
 fn the_helper_command_line_survives_the_trip() {
     let (_install, finish) = msi();
     assert_eq!(Finish::parse(&finish.words()), Some(Ok(finish.clone())));
-    let quiet = Finish { relaunch: false, args: Vec::new(), ..finish };
+    let quiet = Finish { args: Vec::new(), ..finish };
     assert_eq!(Finish::parse(&quiet.words()), Some(Ok(quiet.clone())));
     let words = |text: &str| text.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
     assert_eq!(Finish::parse(&words("update status")), None);
@@ -334,8 +495,8 @@ fn an_msi_that_installs_is_started_and_watched() {
     let installed = install.ledger.installed.clone();
     let run = move |_: &Path| std::fs::write(&installed, NEW.to_string()).map(|()| Some(0));
     let done = windows::finish_msi(&finish, Duration::ZERO, &run, starts).unwrap();
-    assert_eq!(done, Finished { start: true, rolled_back: false });
-    assert_eq!(install.launch(), EarlyGuard::Watch);
+    assert!(!done);
+    assert_eq!(install.launch(), Launched::Watched);
     install.crash_until_settled();
     assert_eq!(install.on_disk(), Some(OLD));
 }
@@ -354,10 +515,10 @@ fn an_msi_that_fails_always_ends_with_a_browser_that_starts() {
                 Ok(code)
             };
             let done = windows::finish_msi(&finish, Duration::ZERO, &run, starts).unwrap();
-            assert!(done.start && !done.rolled_back);
+            assert!(!done);
             assert_eq!(install.on_disk(), Some(OLD));
             assert_eq!(apply::failed_builds(&install.ledger, OLD), blocked);
-            assert_eq!(install.launch(), EarlyGuard::Continue);
+            assert_eq!(install.launch(), Launched::Plain);
         }
     }
 }
@@ -368,7 +529,7 @@ fn an_msi_whose_build_cannot_run_is_replaced_by_the_old_one() {
     let installed = install.ledger.installed.clone();
     let run = move |_: &Path| std::fs::write(&installed, NEW.to_string()).map(|()| Some(0));
     let done = windows::finish_msi(&finish, Duration::ZERO, &run, never_starts).unwrap();
-    assert_eq!(done, Finished { start: true, rolled_back: true });
+    assert!(done);
     assert_eq!(install.on_disk(), Some(OLD));
     assert_eq!(apply::failed_builds(&install.ledger, OLD), [NEW]);
 }
@@ -378,7 +539,7 @@ fn an_msi_changed_after_it_was_verified_is_never_run() {
     let (install, finish) = msi();
     std::fs::write(&finish.msi, b"changed").unwrap();
     let run = |_: &Path| -> io::Result<Option<i32>> { panic!("an unverified installer ran") };
-    assert!(windows::finish_msi(&finish, Duration::ZERO, &run, starts).unwrap().start);
+    assert!(!windows::finish_msi(&finish, Duration::ZERO, &run, starts).unwrap());
     assert_eq!(install.on_disk(), Some(OLD));
 }
 
@@ -400,22 +561,19 @@ fn a_helper_that_cannot_work_still_brings_the_browser_back() {
     let run = |_: &Path| -> io::Result<Option<i32>> { panic!("installed without a started update") };
     assert!(windows::finish_msi(&finish, Duration::ZERO, &run, starts).is_err());
     assert!(windows::start_after_failure(&finish));
-    assert!(!windows::start_after_failure(&Finish { relaunch: false, ..finish }));
     assert_eq!(install.on_disk(), Some(OLD));
 }
 
 #[test]
-fn opening_the_browser_during_an_msi_install_opens_it_when_the_install_is_done() {
+fn opening_the_browser_during_an_msi_install_leaves_it_to_the_installer() {
     let (install, finish) = msi();
-    let finish = Finish { relaunch: false, ..finish };
     let ledger = install.ledger.clone();
     let run = move |_: &Path| {
         assert_eq!(apply::early_guard(&ledger, OLD), EarlyGuard::Installing);
         std::fs::write(&ledger.installed, NEW.to_string()).map(|()| Some(3010))
     };
     let done = windows::finish_msi(&finish, Duration::ZERO, &run, starts).unwrap();
-    assert!(done.start);
-    assert!(!install.ledger.relaunch_path().exists());
+    assert!(!done);
 }
 
 #[test]

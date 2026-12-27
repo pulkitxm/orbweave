@@ -94,8 +94,40 @@ test("files of another run never get a manifest", { skip: platform() !== "linux"
   assert.match(other.stdout, /::error::the files of v0\.1\.4 are build 104 and this run is build 105/);
 });
 
-test("no Linux program is released that cannot open a page", () => {
-  assert.match(step("linux", "open a page with the built program"), /opens-a-page\.sh "\$PWD\/target\/release\/orbweave"/);
+test("no program is released that cannot open a page", () => {
+  const programs = {
+    linux: "$PWD/target/release/orbweave",
+    macos: "$PWD/dist/Orbweave.app/Contents/MacOS/orbweave",
+    windows: "$PWD/target/${{ matrix.triple }}/release/orbweave.exe",
+    "windows-arm64-smoke": "$PWD/dist/orbweave-$VERSION-windows-arm64.exe",
+  };
+  for (const [name, program] of Object.entries(programs)) {
+    assert.ok(needs("release").includes(name), name);
+    const text = step(name, "open a page with the built program");
+    assert.ok(text.includes(`opens-a-page.sh" "${program}"\n`) || text.includes(`opens-a-page.sh "${program}"\n`), name);
+    assert.equal(text.includes("tr -d '\\r' < packaging/test/opens-a-page.sh"), name.startsWith("windows"), name);
+    assert.ok(!jobs.get(name).includes("continue-on-error"), name);
+  }
+});
+
+function intelHalf(arch) {
+  const dir = mkdtempSync(join(tmpdir(), "orbweave-intel-"));
+  writeFileSync(join(dir, "arch"), `#!/bin/sh\n${arch}\n`, { mode: 0o755 });
+  return spawnSync("bash", ["-eo", "pipefail", "-c", step("macos", "run the Intel half of the program")], {
+    cwd: dir,
+    env: { PATH: `${dir}:${process.env.PATH}` },
+    encoding: "utf8",
+  });
+}
+
+test("the Intel half of the Mac program has to start where the runner can run it", { skip: platform() === "win32" }, () => {
+  const works = intelHalf('[ "$1" = -x86_64 ] || exit 9; [ "$2" = /usr/bin/true ] || echo "ran $2 $3"');
+  assert.equal(works.status, 0, works.stderr);
+  assert.equal(works.stdout, "ran dist/Orbweave.app/Contents/MacOS/orbweave --version\n");
+  assert.equal(intelHalf('[ "$2" = /usr/bin/true ]').status, 1);
+  const without = intelHalf("exit 1");
+  assert.equal(without.status, 0, without.stderr);
+  assert.match(without.stdout, /^::warning::this runner cannot run Intel programs/);
 });
 
 test("only the Homebrew channel waits for Homebrew", () => {

@@ -18,7 +18,10 @@ pub fn sync_tree(path: &Path) -> io::Result<()> {
 
 pub fn swap_bundle(staging: &Path, installed: &Path, previous: &Path) -> Result<(), ErrorInfo> {
     orbweave_sys::fsx::swap(staging, installed).map_err(|e| file_failed("could not swap the app bundle", &e))?;
-    let _ = std::fs::rename(staging, previous);
+    if let Err(e) = std::fs::rename(staging, previous) {
+        let _ = orbweave_sys::fsx::swap(staging, installed);
+        return Err(file_failed("could not keep the previous build", &e));
+    }
     if let Some(dir) = installed.parent() {
         let _ = orbweave_sys::fsx::sync_dir(dir);
     }

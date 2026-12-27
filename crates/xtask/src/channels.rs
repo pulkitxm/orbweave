@@ -5,6 +5,7 @@ use std::process::Command;
 
 const JOBS_ENV: &str = "RELEASE_JOBS";
 const IMAGE: &str = "pulkitxm/orbweave";
+const KEYS_FILE: &str = "crates/update/src/keys.rs";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
@@ -32,8 +33,9 @@ const fn place(name: &'static str, job: &'static str, reach: Reach, always: bool
     Place { name, job, reach, always, look }
 }
 
-pub const PLACES: [Place; 13] = [
+pub const PLACES: [Place; 14] = [
     place("Update manifest", "update-manifest", Reach::All, true, update_manifest),
+    place("Second signing key", "update-manifest", Reach::All, false, signed_by_both),
     place("Update service", "update-manifest", Reach::All, false, update_service),
     place("Docker", "docker-manifest", Reach::All, true, docker),
     place("crates.io", "crates", Reach::Prereleases, false, crates),
@@ -118,7 +120,7 @@ pub fn run(root: &Path, version: &str) -> Vec<String> {
     report.problems
 }
 
-struct Answer {
+pub struct Answer {
     status: u16,
     body: String,
 }
@@ -167,17 +169,23 @@ fn same(version: &str, seen: Option<&str>) -> Verdict {
     }
 }
 
-fn update_manifest(root: &Path, version: &str) -> Verdict {
-    let channel = channel_of(version);
+fn published_manifest(root: &Path, channel: &str) -> Result<Vec<u8>, Verdict> {
     let git = |args: &[&str]| Command::new("git").args(args).current_dir(root).output();
     match git(&["fetch", "--quiet", "--no-tags", "--depth=1", "origin", "update-manifests"]) {
         Ok(out) if out.status.success() => {}
-        Ok(out) => return Verdict::Unknown(String::from_utf8_lossy(&out.stderr).trim().to_owned()),
-        Err(e) => return Verdict::Unknown(format!("git: {e}")),
+        Ok(out) => return Err(Verdict::Unknown(String::from_utf8_lossy(&out.stderr).trim().to_owned())),
+        Err(e) => return Err(Verdict::Unknown(format!("git: {e}"))),
     }
     match git(&["show", &format!("FETCH_HEAD:manifest/{channel}.json")]) {
-        Ok(out) if out.status.success() => same(version, manifest_version(&out.stdout).as_deref()),
-        _ => Verdict::Missing(format!("there is no {channel} manifest")),
+        Ok(out) if out.status.success() => Ok(out.stdout),
+        _ => Err(Verdict::Missing(format!("there is no {channel} manifest"))),
+    }
+}
+
+fn update_manifest(root: &Path, version: &str) -> Verdict {
+    match published_manifest(root, channel_of(version)) {
+        Ok(envelope) => same(version, manifest_version(&envelope).as_deref()),
+        Err(verdict) => verdict,
     }
 }
 
@@ -192,13 +200,84 @@ pub fn manifest_version(envelope: &[u8]) -> Option<String> {
     serde_json::from_slice::<Value>(&payload).ok()?.get("version")?.as_str().map(str::to_owned)
 }
 
+pub fn unsigned_keys(envelope: &[u8], keys: &str) -> Vec<String> {
+    let envelope: Value = serde_json::from_slice(envelope).unwrap_or(Value::Null);
+    let signed: Vec<&str> = envelope
+        .get("signatures")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|signature| signature.get("key_id").and_then(Value::as_str))
+        .collect();
+    let ids = keys.lines().filter_map(|line| line.trim().strip_prefix('"')?.strip_suffix("\","));
+    ids.filter(|id| !signed.contains(id)).map(str::to_owned).collect()
+}
+
+fn signed_by_both(root: &Path, version: &str) -> Verdict {
+    let envelope = match published_manifest(root, channel_of(version)) {
+        Ok(envelope) => envelope,
+        Err(verdict) => return verdict,
+    };
+    let keys = match std::fs::read_to_string(root.join(KEYS_FILE)) {
+        Ok(keys) => keys,
+        Err(e) => return Verdict::Unknown(format!("{KEYS_FILE}: {e}")),
+    };
+    second_key_verdict(&unsigned_keys(&envelope, &keys))
+}
+
+pub fn second_key_verdict(missing: &[String]) -> Verdict {
+    if missing.is_empty() {
+        return Verdict::Live;
+    }
+    Verdict::Missing(format!(
+        "the update manifest is not signed with the key {}; set UPDATE_SIGNING_KEY and UPDATE_SIGNING_KEY_NEXT in the environment update-signing",
+        missing.join(" and ")
+    ))
+}
+
+pub fn docker_tags(version: &str) -> Vec<(String, Vec<String>)> {
+    let channel = channel_of(version);
+    ["latest", "full", "vnc"]
+        .iter()
+        .map(|variant| {
+            let suffix = if *variant == "latest" { String::new() } else { format!("-{variant}") };
+            let mut moving = vec![format!("{channel}{suffix}")];
+            if channel == "stable" {
+                moving.push((*variant).to_owned());
+            }
+            (format!("{version}{suffix}"), moving)
+        })
+        .collect()
+}
+
+pub fn docker_verdict(version: &str, fetch: &dyn Fn(&str) -> Result<Answer, String>) -> Verdict {
+    let mut missing = Vec::new();
+    for (fixed, moving) in docker_tags(version) {
+        let mut wanted = None;
+        for tag in std::iter::once(&fixed).chain(&moving) {
+            let answer = match fetch(tag) {
+                Ok(answer) => answer,
+                Err(why) => return Verdict::Unknown(why),
+            };
+            match answer.status {
+                200 if tag == &fixed => wanted = Some(answer.body),
+                200 if wanted.as_ref().is_none_or(|wanted| *wanted == answer.body) => {}
+                200 => missing.push(format!("the tag {tag} is another image than {fixed}")),
+                404 => missing.push(format!("there is no tag {tag}")),
+                status => return Verdict::Unknown(format!("it answered {status} for the tag {tag}")),
+            }
+        }
+    }
+    if missing.is_empty() { Verdict::Live } else { Verdict::Missing(missing.join(", ")) }
+}
+
 fn docker(_root: &Path, version: &str) -> Verdict {
     let token = match get(&format!("https://ghcr.io/token?scope=repository:{IMAGE}:pull"), &[]) {
         Ok(answer) => answer.json().get("token").and_then(Value::as_str).unwrap_or_default().to_owned(),
         Err(why) => return Verdict::Unknown(why),
     };
     let headers = [&format!("Authorization: Bearer {token}"), "Accept: application/vnd.oci.image.index.v1+json"];
-    look(&format!("https://ghcr.io/v2/{IMAGE}/manifests/{version}"), &headers, |_| Verdict::Live)
+    docker_verdict(version, &|tag| get(&format!("https://ghcr.io/v2/{IMAGE}/manifests/{tag}"), &headers))
 }
 
 fn crates(_root: &Path, version: &str) -> Verdict {
@@ -270,7 +349,23 @@ pub fn snap_verdict(info: &Value, version: &str) -> Verdict {
 }
 
 fn npm(_root: &Path, version: &str) -> Verdict {
-    look(&format!("https://registry.npmjs.org/@pulkitxm%2forbweave/{version}"), &[], |_| Verdict::Live)
+    look("https://registry.npmjs.org/@pulkitxm%2forbweave", &["Accept: application/vnd.npm.install-v1+json"], |answer| {
+        npm_verdict(&answer.json(), version)
+    })
+}
+
+pub fn npm_verdict(package: &Value, version: &str) -> Verdict {
+    let tag = match channel_of(version) {
+        "stable" => "latest",
+        channel => channel,
+    };
+    if package.get("versions").and_then(|versions| versions.get(version)).is_none() {
+        return Verdict::Missing("nothing is published there".into());
+    }
+    match package.get("dist-tags").and_then(|tags| tags.get(tag)).and_then(Value::as_str) {
+        Some(seen) if seen == version => Verdict::Live,
+        seen => Verdict::Missing(format!("the version is there, but the tag {tag} has {}", seen.unwrap_or("nothing"))),
+    }
 }
 
 fn pypi(_root: &Path, version: &str) -> Verdict {
@@ -346,8 +441,14 @@ mod tests {
     fn prereleases_go_to_fewer_channels() {
         let names = |version: &str| PLACES.iter().filter(|p| carries(p.reach, version)).map(|p| p.name).collect::<Vec<_>>();
         assert_eq!(names("0.1.4").len(), PLACES.len());
-        assert_eq!(names("0.1.4-beta.1"), ["Update manifest", "Update service", "Docker", "crates.io", "Snap", "npm", "PyPI"]);
-        assert_eq!(names("0.1.4-nightly.20270101"), ["Update manifest", "Update service", "Docker", "Snap", "npm", "PyPI"]);
+        assert_eq!(
+            names("0.1.4-beta.1"),
+            ["Update manifest", "Second signing key", "Update service", "Docker", "crates.io", "Snap", "npm", "PyPI"]
+        );
+        assert_eq!(
+            names("0.1.4-nightly.20270101"),
+            ["Update manifest", "Second signing key", "Update service", "Docker", "Snap", "npm", "PyPI"]
+        );
     }
 
     #[test]
@@ -378,6 +479,61 @@ mod tests {
         assert!(
             matches!(snap_verdict(&both, "0.1.4-nightly.20270101"), Verdict::Missing(why) if why.contains("edge on amd64 has nothing"))
         );
+    }
+
+    #[test]
+    fn a_docker_tag_that_did_not_move_is_named() {
+        let answer = |tag: &str, old: &[&str], gone: &[&str]| {
+            let image = if tag.ends_with("vnc") {
+                "vnc"
+            } else if tag.ends_with("full") {
+                "full"
+            } else {
+                "latest"
+            };
+            let body = if old.contains(&tag) { "the image before".to_owned() } else { image.to_owned() };
+            Ok(Answer { status: if gone.contains(&tag) { 404 } else { 200 }, body })
+        };
+        assert_eq!(docker_verdict("0.1.4", &|tag| answer(tag, &[], &[])), Verdict::Live);
+        assert_eq!(
+            docker_verdict("0.1.4", &|tag| answer(tag, &["latest"], &["full"])),
+            Verdict::Missing("the tag latest is another image than 0.1.4, there is no tag full".into())
+        );
+        assert_eq!(docker_verdict("0.1.4", &|tag| answer(tag, &[], &["0.1.4-vnc"])), Verdict::Missing("there is no tag 0.1.4-vnc".into()));
+        assert_eq!(docker_verdict("0.1.4-nightly.20270101", &|tag| answer(tag, &["latest", "full", "vnc"], &[])), Verdict::Live);
+        let busy = |_: &str| Ok(Answer { status: 429, body: String::new() });
+        assert_eq!(docker_verdict("0.1.4", &busy), Verdict::Unknown("it answered 429 for the tag 0.1.4".into()));
+        assert!(matches!(docker_verdict("0.1.4", &|_| Err("no route".into())), Verdict::Unknown(_)));
+    }
+
+    #[test]
+    fn npm_needs_the_version_and_its_tag() {
+        let package =
+            |tag: &str, seen: &str| json!({ "dist-tags": { tag: seen }, "versions": { "0.1.3": {}, "0.1.4": {}, "0.1.5-beta.1": {} } });
+        assert_eq!(npm_verdict(&package("latest", "0.1.4"), "0.1.4"), Verdict::Live);
+        assert_eq!(
+            npm_verdict(&package("latest", "0.1.3"), "0.1.4"),
+            Verdict::Missing("the version is there, but the tag latest has 0.1.3".into())
+        );
+        assert_eq!(npm_verdict(&package("beta", "0.1.5-beta.1"), "0.1.5-beta.1"), Verdict::Live);
+        assert_eq!(npm_verdict(&package("latest", "0.1.4"), "0.1.6"), Verdict::Missing("nothing is published there".into()));
+    }
+
+    #[test]
+    fn a_manifest_without_the_second_signature_is_a_clear_warning() {
+        let keys = std::fs::read_to_string(crate::workspace_root().join(KEYS_FILE)).expect("the embedded keys");
+        let signed = |ids: &[&str]| {
+            let signatures: Vec<Value> = ids.iter().map(|id| json!({ "key_id": id })).collect();
+            json!({ "signatures": signatures }).to_string().into_bytes()
+        };
+        assert_eq!(unsigned_keys(&signed(&["2026a", "2027a"]), &keys), Vec::<String>::new());
+        assert_eq!(unsigned_keys(&signed(&["2026a"]), &keys), ["2027a"]);
+        assert_eq!(unsigned_keys(b"{}", &keys), ["2026a", "2027a"]);
+        assert_eq!(second_key_verdict(&[]), Verdict::Live);
+        let verdict = second_key_verdict(&unsigned_keys(&signed(&["2026a"]), &keys));
+        let report = report("0.1.4", &[(named("Second signing key"), verdict)], None);
+        assert!(report.problems.is_empty());
+        assert!(report.warnings[0].contains("not signed with the key 2027a; set UPDATE_SIGNING_KEY"), "{}", report.warnings[0]);
     }
 
     #[test]

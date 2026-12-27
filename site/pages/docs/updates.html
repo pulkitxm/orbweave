@@ -2,7 +2,7 @@ title: Updates, channels and rollback
 description: How orbweave updates itself: stable, beta and nightly channels, checking, downloading and applying, signature checks, rollback, and package manager installs.
 status: building
 ---
-<p>orbweave checks for a new version by itself, downloads it in the background and installs it when you relaunch or quit. If a package manager installed orbweave, it only tells you that an update exists and which command to run.</p>
+<p>orbweave checks for a new version by itself, downloads it in the background and installs it when you relaunch, or the next time you open it. If a package manager installed orbweave, it only tells you that an update exists and which command to run.</p>
 
 <div class="callout"><p>The web engine is not part of these updates. WebKit and WebView2 update with your operating system.</p></div>
 
@@ -28,7 +28,7 @@ status: building
 <li>When an update is downloaded, the sidebar shows <strong>Update ready, relaunch</strong>. It turns amber after 2 days and red after 7.</li>
 <li>Click it. orbweave closes, installs the update and opens again with your tabs.</li>
 </ol>
-<p>If you quit instead, the update is installed while orbweave closes and the new version opens next time. With automatic updates off, quitting installs nothing. An urgent security update says <strong>Critical update, relaunch</strong>. A version that is too old shows <strong>Update required, relaunch</strong>.</p>
+<p>If you quit instead, the update is installed the next time you open orbweave. With automatic updates off, it is installed only when you click. An urgent security update says <strong>Critical update, relaunch</strong>. A version that is too old shows <strong>Update required, relaunch</strong>.</p>
 <p>To check now, open <strong>Settings</strong>, <strong>Updates</strong> and press <strong>Check now</strong>. The section also shows your version, the channel, the switch for automatic updates and the time of the last check.</p>
 
 <h2>Channels</h2>
@@ -55,7 +55,7 @@ $ orbweave update settings set --no-automatic</code></pre>
 <tr><td><code>orbweave update status</code></td><td><code>update_status</code></td><td>Shows the version, the channel and any available update or error.</td><td>Read</td><td class="yes">Allowed</td></tr>
 <tr><td><code>orbweave update check</code></td><td><code>update_check</code></td><td>Asks the update server now.</td><td>Read</td><td class="yes">Allowed</td></tr>
 <tr><td><code>orbweave update download</code></td><td><code>update_download</code></td><td>Downloads and verifies the update. <code>--wait</code> returns when it is done.</td><td>Manage</td><td class="yes">Allowed</td></tr>
-<tr><td><code>orbweave update apply</code></td><td><code>update_apply</code></td><td>Installs the update and relaunches. <code>--no-relaunch</code> only quits.</td><td>Admin</td><td class="no">Refused</td></tr>
+<tr><td><code>orbweave update apply</code></td><td><code>update_apply</code></td><td>Installs the update and relaunches. <code>--no-relaunch</code> quits and installs at the next start.</td><td>Admin</td><td class="no">Refused</td></tr>
 <tr><td><code>orbweave update rollback</code></td><td><code>update_rollback</code></td><td>Goes back to the previous version.</td><td>Admin</td><td class="no">Refused</td></tr>
 <tr><td><code>orbweave update settings get</code></td><td><code>update_settings_get</code></td><td>Shows the channel and the automatic switch.</td><td>Manage</td><td class="yes">Allowed</td></tr>
 <tr><td><code>orbweave update settings set</code></td><td><code>update_settings_set</code></td><td>Changes them with <code>--channel</code>, <code>--automatic</code> or <code>--no-automatic</code>.</td><td>Manage</td><td class="yes">Allowed</td></tr>
@@ -89,7 +89,7 @@ denied_by_policy: this command is for the user only; try ask_human</code></pre>
 <p>If a step fails, nothing is installed and the error is shown in Settings and in <code>orbweave update status</code>.</p>
 
 <h2>Rollback</h2>
-<p>orbweave keeps the previous version after an update. If the new one crashes twice right after an update, the previous version comes back by itself with your windows and tabs, tells you so, and does not install the bad build again. To go back yourself:</p>
+<p>orbweave keeps the previous version after an update. If the new one crashes twice right after an update, or shows no window within a minute, the previous version comes back by itself with your windows and tabs, tells you so, and does not install the bad build again. To go back yourself:</p>
 <pre data-lang="sh" data-title="Terminal"><code>$ orbweave update rollback</code></pre>
 <p>Agents that follow <a href="/docs/agents/http-api/">events</a> get <code>update.changed</code> and <code>update.rolled_back</code>.</p>
 

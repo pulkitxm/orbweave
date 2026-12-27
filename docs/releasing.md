@@ -12,11 +12,15 @@ Nightlies need no tag. `release.yml` runs every day at 02:40 UTC on `main`. When
 
 The same workflow runs on pull requests that touch packaging and on `workflow_dispatch`. Those runs build, bundle, install and test every artifact but publish nothing.
 
-The release waits for the tests and the macOS, Windows and Linux builds. The Docker, snap and PPA builds are separate: when one of them fails, only that channel goes without the version.
+The release waits for the tests and the macOS, Windows and Linux builds, and each of these builds has to open a page first. The Docker, snap and PPA builds are separate: when one of them fails, only that channel goes without the version.
 
 ### When a job fails
 
 Rerun the failed jobs of the same workflow run. A release that is already published keeps its files: the `release` job downloads them again and hands them to the channels, so checksums stay the same. A release that was left as a draft gets its files again and is then published. Do not rerun every job once the update manifest is out: `update-manifest` refuses a version it has already published. Never push a tag a second time after its release is out: the new run has a higher build number than the published files, and the `release` job stops because browsers would install that version again and again.
+
+### What the last job looks at
+
+`cargo xtask channels` asks every channel for the new version. For Docker it also compares `latest`, `full` and `vnc` (or the tags of the channel) with the images of this version, and for npm it reads the dist tag. It warns when the update manifest is not signed with every key in `crates/update/src/keys.rs`, which happens when `UPDATE_SIGNING_KEY_NEXT` is not set. A missing second signature stops nothing, but it has to be there before the first key can be replaced.
 
 ## Build numbers
 
@@ -130,7 +134,9 @@ On Linux arm64 use `linux-arm64.tar.gz`; on Windows use `windows-x64.zip` or `wi
 | npm and PyPI wrappers | `packages/npm/test/`, `packages/pypi/tests/` |
 | Installing the real built assets with install.sh or install.ps1 | `packaging/test/release-assets.test.mjs`, run by each build job |
 | The MSI installs per user, adds PATH and the Start menu entry, and uninstalls cleanly; the arm64 MSI on a Windows arm64 runner | `windows` and `windows-arm64-smoke` jobs |
-| The app bundle's Info.plist, signature and dmg | `macos` job |
+| The built program opens a page and runs its script, before anything is published | `linux`, `macos`, `windows` (x64) and `windows-arm64-smoke` jobs (`packaging/test/opens-a-page.sh`) |
+| The app bundle's Info.plist, signature and dmg; the Intel half answers `--version`, or a warning says that the runner cannot run it | `macos` job |
+| The tags `latest`, `full` and `vnc`, the npm dist tag and the second signature | `channels` job (`crates/xtask/src/channels.rs`) |
 | The Docker image runs as an unprivileged user with Xvfb | `docker` job |
 | Docker calls the running container healthy, and it opens, reads and captures a page | `container` job of `ci.yml` (`packaging/test/container-e2e.sh`) |
 | `makepkg --printsrcinfo` matches the rendered `.SRCINFO` and the sources verify | `aur` job |

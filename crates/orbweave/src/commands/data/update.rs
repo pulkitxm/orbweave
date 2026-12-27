@@ -1,21 +1,22 @@
 use std::collections::BTreeSet;
-use std::io::{Read, Write};
-use std::process::{ChildStdin, Command as Process, ExitCode, Stdio};
+use std::process::{Child, ExitCode};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use orbweave_net::endpoint::RunDir;
 use orbweave_platform::{App, Proxy};
-use orbweave_update::apply::preflight::{self, WATCH_FLAG};
+use orbweave_update::apply::preflight::{self, TRY_FLAG};
+use orbweave_update::apply::watch::{self as first_start, Outcome, Program, WATCH_FLAG, WATCHED_FLAG, Watch};
 use orbweave_update::apply::windows::{self, Finish};
-use orbweave_update::apply::{self, AfterExit, EarlyGuard, Ledger, Relaunch};
+use orbweave_update::apply::{self, EarlyGuard, Ledger, Relaunch};
 use orbweave_update::commands::{self as update_commands, APPLY, CHECK, DOWNLOAD, EVENT, ROLLBACK, SETTINGS_GET, SETTINGS_SET, STATUS};
 use orbweave_update::download::SystemTransport;
+use orbweave_update::manifest::Kind;
 use orbweave_update::schedule::OsRandom;
 use orbweave_update::service::{Config, Core, Host, Status, SystemClock, SystemNetwork, Updater};
 use orbweave_update::source::{self, SystemProbe};
-use orbweave_update::state::{ERROR_CODES, Store};
+use orbweave_update::state::{ERROR_CODES, ErrorInfo, Store};
 use orbweave_update::time::Timestamp;
 use orbweave_update::{Running, base_url, keys};
 use serde_json::{Value, json};
@@ -31,16 +32,16 @@ pub const HEALTHY_AFTER: Duration = Duration::from_secs(30);
 pub const QUIT_AFTER_APPLY: Duration = Duration::from_millis(400);
 pub const AFTER_UPDATE_FLAG: &str = "--after-update";
 pub const ROLLED_BACK_FLAG: &str = "--update-rolled-back";
-const WAIT_FOR_PREVIOUS: Duration = Duration::from_secs(30);
-const QUIT_WAIT: Duration = Duration::from_secs(5);
-const LOCK_SETTLES: Duration = Duration::from_secs(2);
+const WAIT_FOR_PREVIOUS: Duration = Duration::from_secs(120);
+const STAY_AT_MOST: Duration = Duration::from_secs(150);
 const LOOK_AGAIN: Duration = Duration::from_secs(1);
 
 static ROLLED_BACK: AtomicBool = AtomicBool::new(false);
+static WATCHED: AtomicBool = AtomicBool::new(false);
+static SHOWED_A_WINDOW: AtomicBool = AtomicBool::new(false);
 static LAUNCH_WORDS: OnceLock<Vec<String>> = OnceLock::new();
 static PREVIOUS: OnceLock<u32> = OnceLock::new();
 static LEDGER: OnceLock<Option<Ledger>> = OnceLock::new();
-static WATCHER: Mutex<Option<ChildStdin>> = Mutex::new(None);
 
 #[derive(Default)]
 pub struct Wiring {
@@ -80,6 +81,9 @@ pub fn others_busy(busy: &BTreeSet<String>, caller: Option<&str>) -> bool {
 }
 
 pub fn take_launch_flags(args: Vec<String>) -> Vec<String> {
+    if args.first().is_some_and(|word| word == WATCH_FLAG) {
+        return args;
+    }
     let mut kept = Vec::with_capacity(args.len());
     let mut words = args.into_iter();
     while let Some(word) = words.next() {
@@ -90,10 +94,11 @@ pub fn take_launch_flags(args: Vec<String>) -> Vec<String> {
                 }
             }
             ROLLED_BACK_FLAG => ROLLED_BACK.store(true, Ordering::Relaxed),
+            WATCHED_FLAG => WATCHED.store(true, Ordering::Relaxed),
             _ => kept.push(word),
         }
     }
-    let _ = LAUNCH_WORDS.set(words_to_repeat(&kept));
+    let _ = LAUNCH_WORDS.set(kept.clone());
     kept
 }
 
@@ -114,82 +119,186 @@ fn running_build() -> u64 {
 }
 
 pub fn helper(args: &[String]) -> Option<ExitCode> {
-    if args.first().is_some_and(|word| word == WATCH_FLAG) {
-        return Some(watch(&args[1..]));
+    if args.first().is_some_and(|word| word == TRY_FLAG) {
+        return Some(answer(opens_the_browser(&args[1..])));
     }
-    Finish::parse(args).map(|finish| match finish.and_then(finish_msi) {
+    if let Some(watch) = Watch::parse(args) {
+        return Some(watch.map_or_else(|message| answer(Err(message)), |watch| watch_first_start(&watch)));
+    }
+    Finish::parse(args).map(|finish| answer(finish.and_then(finish_msi)))
+}
+
+fn answer(result: Result<(), String>) -> ExitCode {
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("orbweave: {message}");
             ExitCode::from(1)
         }
-    })
+    }
+}
+
+fn opens_the_browser(words: &[String]) -> Result<(), String> {
+    match role::parse(words, &ProcessEnvironment).and_then(role::prepare)? {
+        Role::Browser(_) => Ok(()),
+        _ => Err("these words do not open the browser".into()),
+    }
 }
 
 fn finish_msi(finish: Finish) -> Result<(), String> {
     let done = windows::finish_msi(&finish, windows::EXIT_WAIT, &windows::run_msiexec, preflight::starts);
-    let (start, rolled_back) = done.as_ref().map_or_else(|_| (windows::start_after_failure(&finish), false), |d| (d.start, d.rolled_back));
-    if start {
-        let how = Relaunch { after_pid: None, rolled_back, args: finish.args };
-        apply::relaunch(&finish.installed, orbweave_update::manifest::Kind::Msi, &how).map_err(|e| e.to_string())?;
+    let watch = Watch { installed: finish.installed.clone(), after_pid: None, attached: false, words: finish.args.clone() };
+    match done {
+        Ok(false) => {
+            let _ = watch_first_start(&watch);
+            Ok(())
+        }
+        Ok(true) => start_unwatched(&watch, Kind::Msi, true).map(|_| ()),
+        Err(error) => {
+            if windows::start_after_failure(&finish) {
+                start_unwatched(&watch, Kind::Msi, false)?;
+            }
+            Err(error.to_string())
+        }
     }
-    done.map(|_| ()).map_err(|e| e.to_string())
 }
 
-fn watch(args: &[String]) -> ExitCode {
-    let Some(ledger) = ledger() else { return ExitCode::from(1) };
-    match role::parse(args, &ProcessEnvironment).and_then(role::prepare) {
-        Ok(Role::Browser(_)) => {}
-        Ok(_) => {
-            eprintln!("orbweave: these words do not open the browser");
-            return ExitCode::from(2);
-        }
-        Err(message) => {
-            eprintln!("orbweave: {message}");
-            return ExitCode::from(2);
-        }
+fn start_unwatched(watch: &Watch, kind: Kind, rolled_back: bool) -> Result<Option<Child>, String> {
+    let how = Relaunch { after_pid: None, rolled_back, args: watch.words.clone() };
+    if watch.attached {
+        return apply::start(&watch.installed, kind, &how, true).map(Some).map_err(|e| e.to_string());
     }
-    let mut last_words = Vec::new();
-    let _ = std::io::stdin().read_to_end(&mut last_words);
-    if !last_words.is_empty() {
-        return ExitCode::SUCCESS;
-    }
-    let (transaction, rolled_back) = match apply::after_exit(ledger, running_build(), running_elsewhere()) {
-        AfterExit::Done => return ExitCode::SUCCESS,
-        AfterExit::Restart(transaction) => (transaction, false),
-        AfterExit::RolledBack(transaction) => (transaction, true),
+    apply::relaunch(&watch.installed, kind, &how).map(|()| None).map_err(|e| e.to_string())
+}
+
+fn watch_first_start(watch: &Watch) -> ExitCode {
+    let ledger = Ledger::new(&watch.installed);
+    let kind = apply::read_transaction(&ledger).map_or_else(|| kind_of(&watch.installed), |transaction| transaction.layout);
+    let mut program = Program { installed: watch.installed.clone(), attached: watch.attached, in_use: &in_use, child: None };
+    let outcome = match opens_the_browser(&watch.words) {
+        Ok(()) => {
+            wait_for(watch.after_pid);
+            first_start::watch(&ledger, &watch.words, &words_to_repeat(&watch.words), &mut program)
+        }
+        Err(message) => Outcome::Unwatched(Some(ErrorInfo::new("apply_failed", message))),
     };
-    let how = Relaunch { after_pid: None, rolled_back, args: args.to_vec() };
-    match apply::relaunch(&transaction.installed_path, transaction.layout, &how) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(_) => ExitCode::from(1),
+    let started = match outcome {
+        Outcome::Settled => Ok(program.child.take().filter(|_| watch.attached)),
+        Outcome::RolledBack(transaction) => {
+            eprintln!("orbweave: the update did not start cleanly; rolled back to {}", transaction.from_version);
+            start_unwatched(watch, kind, true)
+        }
+        Outcome::Unwatched(error) => {
+            if let Some(error) = error {
+                eprintln!("orbweave: cannot watch the first start of the new version: {error}");
+            }
+            start_as_watched(watch, kind)
+        }
+    };
+    match started {
+        Ok(browser) => follow(browser),
+        Err(message) => answer(Err(message)),
     }
 }
 
-fn running_elsewhere() -> bool {
+fn start_as_watched(watch: &Watch, kind: Kind) -> Result<Option<Child>, String> {
+    let mut words = vec![WATCHED_FLAG.to_owned()];
+    words.extend(watch.words.iter().cloned());
+    start_unwatched(&Watch { words, ..watch.clone() }, kind, false)
+}
+
+fn kind_of(installed: &std::path::Path) -> Kind {
+    if installed.extension().is_some_and(|extension| extension == "app") { Kind::AppZip } else { Kind::Bin }
+}
+
+fn follow(child: Option<Child>) -> ExitCode {
+    let ended = child.and_then(|mut child| child.wait().ok());
+    ended.map_or(ExitCode::SUCCESS, |status| {
+        status.code().and_then(|code| u8::try_from(code).ok()).map_or(ExitCode::from(1), ExitCode::from)
+    })
+}
+
+fn in_use() -> bool {
+    RunDir::default_location().lock_is_held().unwrap_or(false)
+}
+
+fn wait_for(pid: Option<u32>) {
+    let Some(pid) = pid else { return };
     let started = std::time::Instant::now();
-    while RunDir::default_location().lock_is_held().unwrap_or(false) {
-        if started.elapsed() > LOCK_SETTLES {
-            return true;
+    while orbweave_sys::process::alive(pid) && in_use() && started.elapsed() < WAIT_FOR_PREVIOUS {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn stay_until_it_runs(mut watcher: Child, attached: bool) -> ExitCode {
+    if attached {
+        return follow(Some(watcher));
+    }
+    let started = std::time::Instant::now();
+    while matches!(watcher.try_wait(), Ok(None)) && started.elapsed() < STAY_AT_MOST {
+        if matches!(RunDir::default_location().live_endpoint(), Ok(Some(_))) {
+            break;
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    false
+    ExitCode::SUCCESS
 }
 
-fn start_watcher() {
-    let Ok(exe) = orbweave_sys::paths::current_exe() else { return };
-    let mut command = Process::new(exe);
-    command.arg(WATCH_FLAG).args(launch_words());
-    apply::detach(&mut command);
-    command.stdin(Stdio::piped());
-    match command.spawn() {
-        Ok(mut child) => {
-            if let Ok(mut watcher) = WATCHER.lock() {
-                *watcher = child.stdin.take();
+pub fn installs_at_start(waiting: Option<Kind>, options: &LaunchOptions) -> bool {
+    match waiting {
+        Some(Kind::Msi) => !options.agents_only && options.headless.is_none(),
+        Some(_) => true,
+        None => false,
+    }
+}
+
+fn install_the_waiting_update(options: &LaunchOptions, attached: bool) -> Option<ExitCode> {
+    let waiting = Store::in_data_dir().load().staged.map(|staged| staged.kind);
+    if !installs_at_start(waiting, options) {
+        return None;
+    }
+    let mut core = core(launch_words());
+    match core.apply_at_start(attached) {
+        Ok(None) => None,
+        Ok(Some(_)) => Some(core.watcher.take().map_or(ExitCode::SUCCESS, |watcher| stay_until_it_runs(watcher, attached))),
+        Err(error) => {
+            eprintln!("orbweave: the update that was waiting is not installed: {error}");
+            None
+        }
+    }
+}
+
+fn has_display() -> bool {
+    !cfg!(target_os = "linux") || ["DISPLAY", "WAYLAND_DISPLAY"].iter().any(|key| std::env::var_os(key).is_some_and(|v| !v.is_empty()))
+}
+
+pub fn early_guard(options: &LaunchOptions) -> Option<ExitCode> {
+    wait_for(PREVIOUS.get().copied());
+    let ledger = ledger()?;
+    if WATCHED.load(Ordering::Relaxed) {
+        apply::note_start(ledger);
+        return None;
+    }
+    if !proves_a_build(options, has_display()) || in_use() {
+        return None;
+    }
+    let attached = options.headless.is_some();
+    match apply::early_guard(ledger, running_build()) {
+        EarlyGuard::Continue => install_the_waiting_update(options, attached),
+        EarlyGuard::Installing => {
+            eprintln!("orbweave: an update is being installed; orbweave opens when it is done");
+            Some(ExitCode::SUCCESS)
+        }
+        EarlyGuard::Watch(transaction) => {
+            let watch = Watch { installed: ledger.installed.clone(), after_pid: None, attached, words: launch_words() };
+            match first_start::hand_over(&transaction, &watch) {
+                Ok(watcher) => Some(stay_until_it_runs(watcher, attached)),
+                Err(error) => {
+                    eprintln!("orbweave: cannot watch the first start of the new version: {error}");
+                    None
+                }
             }
         }
-        Err(error) => eprintln!("orbweave: cannot watch the first start of the new version: {error}"),
     }
 }
 
@@ -197,53 +306,7 @@ pub fn proves_a_build(options: &LaunchOptions, display: bool) -> bool {
     options.watch_pid.is_none() && (display || options.headless.is_some())
 }
 
-fn has_display() -> bool {
-    !cfg!(target_os = "linux") || ["DISPLAY", "WAYLAND_DISPLAY"].iter().any(|key| std::env::var_os(key).is_some_and(|v| !v.is_empty()))
-}
-
-fn wait_for_previous() {
-    let Some(pid) = PREVIOUS.get().copied() else { return };
-    let dir = RunDir::default_location();
-    let started = std::time::Instant::now();
-    while orbweave_sys::process::alive(pid) && dir.lock_is_held().unwrap_or(false) && started.elapsed() < WAIT_FOR_PREVIOUS {
-        std::thread::sleep(Duration::from_millis(50));
-    }
-}
-
-pub fn early_guard(options: &LaunchOptions) -> Option<ExitCode> {
-    wait_for_previous();
-    let ledger = ledger()?;
-    let transaction = apply::read_transaction(ledger)?;
-    if !proves_a_build(options, has_display()) || RunDir::default_location().lock_is_held().unwrap_or(false) {
-        return None;
-    }
-    match apply::early_guard(ledger, running_build()) {
-        EarlyGuard::Continue => None,
-        EarlyGuard::Watch => {
-            start_watcher();
-            None
-        }
-        EarlyGuard::Installing => {
-            eprintln!("orbweave: an update is being installed; orbweave opens when it is done");
-            Some(ExitCode::SUCCESS)
-        }
-        EarlyGuard::RolledBack { to_version, .. } => {
-            eprintln!("orbweave: the update did not start cleanly; rolled back to {to_version}");
-            let how = Relaunch { after_pid: Some(orbweave_sys::process::current_pid()), rolled_back: true, args: launch_words() };
-            if let Err(error) = apply::relaunch(&transaction.installed_path, transaction.layout, &how) {
-                eprintln!("orbweave: {error}");
-                return Some(ExitCode::from(1));
-            }
-            Some(ExitCode::SUCCESS)
-        }
-        EarlyGuard::RollbackFailed(error) => {
-            eprintln!("orbweave: rolling back a failed update did not work: {error}");
-            None
-        }
-    }
-}
-
-fn core() -> Core {
+fn core(relaunch_args: Vec<String>) -> Core {
     let config = Config {
         store: Store::in_data_dir(),
         base_url: base_url(),
@@ -252,7 +315,8 @@ fn core() -> Core {
         install: source::detect(&SystemProbe { build_source: option_env!("ORBWEAVE_INSTALL_SOURCE").map(str::to_owned) }),
         os_version: orbweave_sys::process::os_version(),
         starts: preflight::starts,
-        relaunch_args: launch_words(),
+        hand_over: |transaction, watch| first_start::hand_over(transaction, watch).map(Some),
+        relaunch_args,
     };
     let mut core = Core::new(config, Arc::new(SystemTransport), Box::new(SystemClock), Box::new(OsRandom), Box::new(SystemNetwork));
     if ROLLED_BACK.load(Ordering::Relaxed) {
@@ -264,11 +328,12 @@ fn core() -> Core {
 pub fn on_start(browser: &mut Browser, _app: &mut App) {
     let busy = browser.data.update.busy.clone();
     let host = Arc::new(BrowserHost { proxy: Mutex::new(browser.proxy()), busy });
-    browser.data.update.updater = Some(Arc::new(Updater::start(core(), host)));
+    browser.data.update.updater = Some(Arc::new(Updater::start(core(words_to_repeat(&launch_words())), host)));
     if ROLLED_BACK.load(Ordering::Relaxed) {
         browser.events.emit("update.rolled_back", json!({}));
         tell_rolled_back(browser);
     }
+    tell_when_a_window_shows(browser);
     confirm_after(browser, HEALTHY_AFTER);
 }
 
@@ -289,7 +354,30 @@ fn tell_rolled_back(browser: &mut Browser) {
 }
 
 fn shows_its_windows(browser: &Browser) -> bool {
-    browser.windows.list.is_empty() || browser.windows.list.iter().any(|window| window.ready)
+    if browser.windows.list.iter().any(|window| window.ready) {
+        SHOWED_A_WINDOW.store(true, Ordering::Relaxed);
+        return true;
+    }
+    browser.windows.list.is_empty() && (SHOWED_A_WINDOW.load(Ordering::Relaxed) || needs_no_window(&browser.options))
+}
+
+pub fn needs_no_window(options: &LaunchOptions) -> bool {
+    options.hidden || options.agents_only || options.headless.is_some()
+}
+
+fn tell_when_a_window_shows(browser: &mut Browser) {
+    browser.timers.after(
+        LOOK_AGAIN,
+        Box::new(|browser, _app| {
+            if shows_its_windows(browser) {
+                if let Some(ledger) = ledger() {
+                    apply::note_window(ledger);
+                }
+            } else {
+                tell_when_a_window_shows(browser);
+            }
+        }),
+    );
 }
 
 fn confirm_after(browser: &mut Browser, delay: Duration) {
@@ -306,17 +394,8 @@ fn confirm_after(browser: &mut Browser, delay: Duration) {
 }
 
 fn confirm() {
-    let Some(ledger) = ledger() else { return };
-    if apply::mark_healthy(ledger, running_build()).is_ok()
-        && let Ok(mut watcher) = WATCHER.lock()
-    {
-        watcher.take();
-    }
-}
-
-fn dismiss_watcher() {
-    if let Some(mut watcher) = WATCHER.lock().ok().and_then(|mut watcher| watcher.take()) {
-        let _ = watcher.write_all(b"quit");
+    if let Some(ledger) = ledger() {
+        let _ = apply::mark_healthy(ledger, running_build());
     }
 }
 
@@ -324,10 +403,8 @@ pub fn on_quit(browser: &Browser) {
     if shows_its_windows(browser) {
         confirm();
     }
-    dismiss_watcher();
-    let ready = browser.data.update.status.as_ref().is_some_and(|status| field(status, "state") == "ready");
-    if let Some(updater) = browser.data.update.updater.as_ref().filter(|_| ready) {
-        updater.quit(QUIT_WAIT);
+    if let Some(ledger) = ledger() {
+        apply::note_quit(ledger, running_build());
     }
 }
 
@@ -519,6 +596,33 @@ mod tests {
         assert!(!proves_a_build(&plain, false));
         assert!(proves_a_build(&LaunchOptions { headless: Some("auto".into()), ..plain.clone() }, false));
         assert!(!proves_a_build(&LaunchOptions { watch_pid: Some(1), ..plain }, true));
+    }
+
+    #[test]
+    fn a_waiting_update_is_installed_by_the_old_version_when_it_starts() {
+        let person = LaunchOptions::default();
+        let agent = LaunchOptions { agents_only: true, ..person.clone() };
+        let server = LaunchOptions { headless: Some("auto".into()), ..agent.clone() };
+        assert!(!installs_at_start(None, &person));
+        for kind in [Kind::Bin, Kind::Exe, Kind::AppZip] {
+            assert!([&person, &agent, &server].iter().all(|options| installs_at_start(Some(kind), options)), "{kind:?}");
+        }
+        assert!(installs_at_start(Some(Kind::Msi), &person));
+        assert!(!installs_at_start(Some(Kind::Msi), &agent) && !installs_at_start(Some(Kind::Msi), &server));
+    }
+
+    #[test]
+    fn only_a_launch_without_a_window_is_fine_without_one() {
+        let person = LaunchOptions::default();
+        assert!(!needs_no_window(&person));
+        assert!(needs_no_window(&LaunchOptions { hidden: true, ..person.clone() }));
+        assert!(needs_no_window(&LaunchOptions { agents_only: true, ..person }));
+    }
+
+    #[test]
+    fn the_words_of_a_watcher_keep_every_flag() {
+        let watch = Watch { installed: "/a/orbweave".into(), after_pid: Some(7), attached: false, words: vec![WATCHED_FLAG.to_owned()] };
+        assert_eq!(take_launch_flags(watch.args()), watch.args());
     }
 
     #[test]

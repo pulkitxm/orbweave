@@ -7,12 +7,12 @@ use std::sync::{Arc, Mutex};
 use common::{FakeNetwork, FakeTransport, FixedRandom, Served, SharedClock, artifact_bytes, temp_dir, test_keys, vector};
 use orbweave_update::Running;
 use orbweave_update::apply::preflight::Preflight;
-use orbweave_update::apply::{self, EarlyGuard, Ledger};
+use orbweave_update::apply::{self, Counted, EarlyGuard, Ledger};
 #[cfg(debug_assertions)]
 use orbweave_update::disk::leave_room;
 use orbweave_update::manifest::{Channel, Kind, Target};
 use orbweave_update::policy::CheckKind;
-use orbweave_update::service::{Call, Config, Core, Host, Status, Updater};
+use orbweave_update::service::{Call, Config, Core, HandOver, Host, Status, Updater};
 use orbweave_update::source::Install;
 use orbweave_update::state::{BlockedReason, ErrorInfo, Phase, Store};
 use orbweave_update::time::Timestamp;
@@ -26,6 +26,7 @@ struct World {
     transport: Arc<FakeTransport>,
     clock: Arc<Mutex<i64>>,
     starts: Preflight,
+    hand_over: HandOver,
 }
 
 impl World {
@@ -40,6 +41,7 @@ impl World {
             transport: Arc::new(FakeTransport::default()),
             clock: Arc::new(Mutex::new(Timestamp::parse("2026-12-24T12:00:00Z").unwrap().ms())),
             starts: |_, _, _| Ok(()),
+            hand_over: |_, _| Ok(None),
         };
         world.manifest(Channel::Stable, "valid.json", "\"s1\"");
         world.transport.serve(ARTIFACT, Served::ok(artifact_bytes(42, "linux-x64", "bin")));
@@ -88,6 +90,7 @@ impl World {
             install,
             os_version: None,
             starts: self.starts,
+            hand_over: self.hand_over,
             relaunch_args: Vec::new(),
         };
         Core::new(
@@ -148,8 +151,8 @@ fn check_download_stage_apply_and_roll_back() {
     let staged = core.persisted.staged.clone().unwrap();
     assert_eq!(staged.path, world.installed.with_file_name(".orbweave.new"));
 
-    let applied = core.apply(false, false, false).unwrap();
-    assert!(applied.applying && !applied.relaunched);
+    let applied = core.apply(false, false, true).unwrap();
+    assert!(applied.applying && applied.relaunched);
     assert_eq!(applied.to_version, "0.4.2");
     assert_eq!(read(&world.installed), artifact_bytes(42, "linux-x64", "bin"));
     assert_eq!(read(&world.installed.with_file_name(".orbweave.previous")), b"build 41");
@@ -308,7 +311,7 @@ fn unsupported_os_and_missing_artifacts() {
 fn busy_agents_block_apply_unless_forced() {
     let world = World::new("busy");
     let mut core = world.core();
-    assert_eq!(core.apply(false, false, false).unwrap_err().code, "apply_failed");
+    assert_eq!(core.apply(false, false, true).unwrap_err().code, "apply_failed");
     core.check(CheckKind::Manual);
     world.download(&mut core);
     assert_eq!(core.apply(false, true, false).unwrap_err().code, "busy");
@@ -459,7 +462,7 @@ fn a_staged_build_changed_after_verification_is_never_applied() {
     let previous = world.installed.with_file_name(".orbweave.previous");
     std::fs::write(&previous, b"rollback copy").unwrap();
     std::fs::write(world.installed.with_file_name(".orbweave.new"), b"swapped in later").unwrap();
-    let error = core.apply(false, false, false).unwrap_err();
+    let error = core.apply(false, false, true).unwrap_err();
     assert_eq!(error.code, "hash_mismatch");
     assert_eq!(read(&world.installed), b"build 41");
     assert_eq!(read(&previous), b"rollback copy");
@@ -522,7 +525,7 @@ fn a_build_that_stopped_working_since_the_download_is_not_swapped_in() {
     let world = World::new("stopped");
     let mut core = ready(&world);
     core.config.starts = refuses;
-    assert_eq!(core.apply(false, false, false).unwrap_err().code, "wont_start");
+    assert_eq!(core.apply(false, false, true).unwrap_err().code, "wont_start");
     assert_eq!(read(&world.installed), b"build 41");
     assert!(apply::read_transaction(&world.ledger()).is_none());
     assert_eq!(core.persisted.blocked_builds, vec![42]);
@@ -532,7 +535,7 @@ fn a_build_that_stopped_working_since_the_download_is_not_swapped_in() {
 fn a_new_build_that_cannot_be_started_is_undone_before_the_old_one_quits() {
     let world = World::new("undone");
     let mut core = ready(&world);
-    core.config.relaunch_args = vec!["\0".into()];
+    core.config.hand_over = |_, _| Err(ErrorInfo::new("apply_failed", "the old build does not start"));
     let error = core.apply(false, false, true).unwrap_err();
     assert_eq!(error.code, "apply_failed");
     assert_eq!(read(&world.installed), b"build 41");
@@ -542,16 +545,48 @@ fn a_new_build_that_cannot_be_started_is_undone_before_the_old_one_quits() {
 }
 
 #[test]
-fn quitting_installs_a_ready_build_only_when_updates_are_automatic() {
-    let world = World::new("quit");
+fn a_ready_build_waits_for_the_next_start_of_the_old_one() {
+    let world = World::new("next-start");
     let mut core = ready(&world);
     core.set_settings(None, Some(false));
-    assert!(!core.apply_on_quit());
+    let mut next = world.core();
+    assert_eq!(next.apply_at_start(false).unwrap(), None);
     assert_eq!(read(&world.installed), b"build 41");
-    core.set_settings(None, Some(true));
-    assert!(core.apply_on_quit());
+    next.set_settings(None, Some(true));
+    let mut next = world.core();
+    assert!(next.apply_at_start(false).unwrap().unwrap().relaunched);
     assert_eq!(read(&world.installed), artifact_bytes(42, "linux-x64", "bin"));
-    assert!(!core.apply_on_quit());
+    assert_eq!(next.apply_at_start(false).unwrap(), None);
+    assert!(matches!(apply::early_guard(&world.ledger(), 42), EarlyGuard::Watch(_)));
+}
+
+#[test]
+fn closing_without_a_relaunch_installs_nothing_until_the_next_start() {
+    let world = World::new("no-relaunch");
+    let mut core = ready(&world);
+    core.set_settings(None, Some(false));
+    let applied = core.apply(false, false, false).unwrap();
+    assert!(applied.applying && !applied.relaunched);
+    assert_eq!(read(&world.installed), b"build 41");
+    assert!(apply::read_transaction(&world.ledger()).is_none());
+    assert!(world.core().apply_at_start(false).unwrap().unwrap().relaunched);
+    assert_eq!(read(&world.installed), artifact_bytes(42, "linux-x64", "bin"));
+}
+
+#[test]
+fn the_old_build_is_handed_the_words_and_the_process_to_wait_for() {
+    let world = World::new("handed");
+    let mut core = ready(&world);
+    core.config.relaunch_args = vec!["--instance".into(), "work".into()];
+    core.config.hand_over = |transaction, watch| {
+        assert_eq!(read(&transaction.previous_path), b"build 41");
+        assert_eq!(watch.installed, transaction.installed_path);
+        assert_eq!(watch.after_pid, Some(std::process::id()));
+        assert_eq!(watch.words, ["--instance", "work"]);
+        assert!(!watch.attached);
+        Ok(None)
+    };
+    core.apply(false, false, true).unwrap();
 }
 
 #[cfg(debug_assertions)]
@@ -584,7 +619,7 @@ fn a_disk_that_fills_up_while_staging_keeps_the_browser_and_the_download() {
         assert!(path.exists());
     }
     assert_eq!(world.transport.count(), 2);
-    assert!(core.apply(false, false, false).unwrap().applying);
+    assert!(core.apply(false, false, true).unwrap().applying);
 }
 
 #[cfg(debug_assertions)]
@@ -595,7 +630,7 @@ fn a_disk_that_fills_up_during_the_swap_leaves_a_whole_browser_and_the_update_re
     let mut failures = 0;
     for room in (0..).step_by(3) {
         leave_room(Some(room));
-        let applied = core.apply(false, false, false);
+        let applied = core.apply(false, false, true);
         leave_room(None);
         let Err(error) = applied else { break };
         failures += 1;
@@ -606,7 +641,7 @@ fn a_disk_that_fills_up_during_the_swap_leaves_a_whole_browser_and_the_update_re
     assert!(failures > 100, "{failures}");
     assert_eq!(read(&world.installed), artifact_bytes(42, "linux-x64", "bin"));
     assert_eq!(read(&world.installed.with_file_name(".orbweave.previous")), b"build 41");
-    assert_eq!(apply::early_guard(&world.ledger(), 42), EarlyGuard::Watch);
+    assert!(matches!(apply::count_start(&world.ledger()), Counted::Start(_)));
 }
 
 #[cfg(debug_assertions)]
@@ -614,12 +649,12 @@ fn a_disk_that_fills_up_during_the_swap_leaves_a_whole_browser_and_the_update_re
 fn going_back_to_the_old_version_needs_no_free_space() {
     let world = World::new("full-rollback");
     let mut core = ready(&world);
-    core.apply(false, false, false).unwrap();
+    core.apply(false, false, true).unwrap();
     for _ in 0..2 {
-        assert_eq!(apply::early_guard(&world.ledger(), 42), EarlyGuard::Watch);
+        assert!(matches!(apply::count_start(&world.ledger()), Counted::Start(_)));
     }
     leave_room(Some(0));
-    assert!(matches!(apply::early_guard(&world.ledger(), 42), EarlyGuard::RolledBack { blocked: 42, .. }));
+    assert!(matches!(apply::count_start(&world.ledger()), Counted::RolledBack(failed) if failed.to_build == 42));
     assert_eq!(read(&world.installed), b"build 41");
     assert_eq!(apply::early_guard(&world.ledger(), 41), EarlyGuard::Continue);
     assert_eq!(apply::failed_builds(&world.ledger(), 41), [42]);
@@ -637,11 +672,11 @@ fn two_browsers_that_share_one_copy_keep_the_right_previous_build() {
     second.config.store = Store::new(world.dir.join("other"));
     second.persisted.staged = first.persisted.staged.clone();
     second.machine = orbweave_update::state::Machine::new(first.persisted.staged.clone());
-    assert!(first.apply(false, false, false).unwrap().applying);
-    assert!(second.apply(false, false, false).unwrap().applying);
+    assert!(first.apply(false, false, true).unwrap().applying);
+    assert!(second.apply(false, false, true).unwrap().applying);
     assert_eq!(read(&world.installed), artifact_bytes(42, "linux-x64", "bin"));
     assert_eq!(read(&world.installed.with_file_name(".orbweave.previous")), b"build 41");
-    assert_eq!(apply::early_guard(&world.ledger(), 42), EarlyGuard::Watch);
+    assert!(matches!(apply::count_start(&world.ledger()), Counted::Start(_)));
 }
 
 #[test]
@@ -653,7 +688,7 @@ fn an_update_waits_for_the_other_browser_that_is_changing_the_copy() {
         std::thread::sleep(std::time::Duration::from_millis(200));
         drop(held);
     });
-    assert!(core.apply(false, false, false).unwrap().applying);
+    assert!(core.apply(false, false, true).unwrap().applying);
     release.join().unwrap();
 }
 
@@ -662,11 +697,11 @@ fn a_build_that_failed_in_one_browser_is_not_offered_to_another() {
     let world = World::new("failed-elsewhere");
     let mut other = world.core();
     let mut core = ready(&world);
-    core.apply(false, false, false).unwrap();
+    core.apply(false, false, true).unwrap();
     for _ in 0..2 {
-        assert_eq!(apply::early_guard(&world.ledger(), 42), EarlyGuard::Watch);
+        assert!(matches!(apply::count_start(&world.ledger()), Counted::Start(_)));
     }
-    assert!(matches!(apply::early_guard(&world.ledger(), 42), EarlyGuard::RolledBack { blocked: 42, .. }));
+    assert!(matches!(apply::count_start(&world.ledger()), Counted::RolledBack(failed) if failed.to_build == 42));
     assert_eq!(read(&world.installed), b"build 41");
     assert_eq!(other.check(CheckKind::Manual).state, Phase::UpToDate);
     let mut restored = world.core();
@@ -723,13 +758,13 @@ fn a_folder_that_became_read_only_leaves_the_old_build_alone() {
     let folder = world.installed.parent().unwrap();
     std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o555)).unwrap();
     let writable_anyway = std::fs::write(folder.join("probe"), b"").is_ok();
-    let result = core.apply(false, false, false);
+    let result = core.apply(false, false, true);
     std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o755)).unwrap();
     if !writable_anyway {
         assert_eq!(result.unwrap_err().code, "apply_failed");
         assert_eq!(read(&world.installed), b"build 41");
         assert!(core.status().error.is_some());
-        core.apply(false, false, false).unwrap();
+        core.apply(false, false, true).unwrap();
     }
     assert_eq!(read(&world.installed), artifact_bytes(42, "linux-x64", "bin"));
 }

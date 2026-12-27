@@ -170,6 +170,17 @@ jobs:
           lipo -archs universal/orbweave
       - name: bundle
         run: sh packaging/scripts/bundle-macos.sh "$VERSION" "$ORBWEAVE_BUILD" universal/orbweave dist
+      - name: open a page with the built program
+        timeout-minutes: 5
+        run: |
+          sh packaging/test/opens-a-page.sh "$PWD/dist/Orbweave.app/Contents/MacOS/orbweave"
+      - name: run the Intel half of the program
+        run: |
+          if arch -x86_64 /usr/bin/true 2> /dev/null; then
+            arch -x86_64 dist/Orbweave.app/Contents/MacOS/orbweave --version
+          else
+            echo "::warning::this runner cannot run Intel programs, so the Intel half of the Mac program was not started"
+          fi
       - name: check the bundle
         run: |
           app=dist/Orbweave.app
@@ -243,6 +254,13 @@ jobs:
       - name: bundle
         shell: pwsh
         run: ./packaging/scripts/bundle-windows.ps1 -Version $env:VERSION -Channel $env:ORBWEAVE_CHANNEL -Arch ${{ matrix.arch }} -Binary target/${{ matrix.triple }}/release/orbweave.exe -OutDir dist
+      - name: open a page with the built program
+        if: matrix.arch == 'x64'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          tr -d '\r' < packaging/test/opens-a-page.sh > "$RUNNER_TEMP/opens-a-page.sh"
+          sh "$RUNNER_TEMP/opens-a-page.sh" "$PWD/target/${{ matrix.triple }}/release/orbweave.exe"
       - name: check the MSI
         if: matrix.arch == 'x64'
         shell: pwsh
@@ -293,6 +311,12 @@ jobs:
         with:
           name: assets-windows-arm64
           path: dist
+      - name: open a page with the built program
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          tr -d '\r' < packaging/test/opens-a-page.sh > "$RUNNER_TEMP/opens-a-page.sh"
+          sh "$RUNNER_TEMP/opens-a-page.sh" "$PWD/dist/orbweave-$VERSION-windows-arm64.exe"
       - name: install the MSI
         shell: pwsh
         run: |
