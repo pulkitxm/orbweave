@@ -12,7 +12,7 @@ use super::ffi::{
     webkit_web_view_get_estimated_load_progress, webkit_web_view_get_is_web_process_responsive, webkit_web_view_get_title,
     webkit_web_view_get_uri, webkit_web_view_is_playing_audio, webkit_web_view_load_alternate_html,
 };
-use super::ffi_env::webkit_uri_response_get_uri;
+use super::ffi_env::{g_network_monitor_get_default, g_network_monitor_get_network_available, webkit_uri_response_get_uri};
 use super::ffi_filters::{
     webkit_response_policy_decision_is_main_frame_main_resource, webkit_uri_request_get_http_method, webkit_uri_response_get_status_code,
     webkit_web_view_is_loading,
@@ -23,7 +23,7 @@ use super::webview::{open_address, trim_document_referrer, warned};
 use super::{runtime, theme};
 use crate::certificates;
 use crate::chrome_url::is_chrome_url;
-use crate::failure::failure_html;
+use crate::failure::{Failure, failure_html};
 use crate::files::is_attachment_disposition;
 use crate::https_upgrade::{answer_counts_as_failure, upgrades, webkit_failure_counts};
 use crate::slices::EnvEvent;
@@ -98,7 +98,7 @@ unsafe extern "C" fn on_load_changed(view: Ptr, event: c_int, data: Ptr) {
             let url = registry::loading(webview);
             let error = "WebKit refuses this address or its port";
             runtime::emit(Event::LoadFailed { webview, url: url.clone(), error: error.to_string() });
-            show_failure(view, webview, &url, error);
+            show_failure(view, webview, &url, Failure::of_refused_address(&url), error);
         }
         LOAD_COMMITTED => {
             upgrades(|upgrades| upgrades.arrived(webview));
@@ -139,13 +139,19 @@ fn plays_media(error: *const GError) -> bool {
     unsafe { (*error).code == PLUGIN_HANDLES_LOAD }
 }
 
-fn show_failure(view: Ptr, webview: WebViewId, url: &str, message: &str) {
+fn show_failure(view: Ptr, webview: WebViewId, url: &str, failure: Failure, detail: &str) {
     if registry::is_chrome(webview) {
         return;
     }
     registry::set_failure_page(webview, FailurePage::Asked);
-    let (html, address) = (cstring(&failure_html(url, message)), cstring(url));
-    unsafe { webkit_web_view_load_alternate_html(view, html.as_ptr(), address.as_ptr(), std::ptr::null()) };
+    let (html, address) = (cstring(&failure_html(url, failure, detail)), cstring(url));
+    let base = if url.starts_with("file:") { address.as_ptr() } else { std::ptr::null() };
+    unsafe { webkit_web_view_load_alternate_html(view, html.as_ptr(), address.as_ptr(), base) };
+}
+
+fn failure_of(error: *const GError) -> Failure {
+    let online = unsafe { g_network_monitor_get_network_available(g_network_monitor_get_default()) } != FALSE;
+    Failure::from_glib(&borrowed(unsafe { g_quark_to_string((*error).domain) }), unsafe { (*error).code }, online)
 }
 
 pub(crate) fn error_text(error: *const GError) -> String {
@@ -197,7 +203,7 @@ unsafe extern "C" fn on_load_failed(view: Ptr, _event: c_int, failing: *const c_
     registry::load_settled(webview);
     runtime::emit(Event::LoadFailed { webview, url: url.clone(), error: error_text(error) });
     if !error.is_null() && !plays_media(error) {
-        show_failure(view, webview, &url, &borrowed(unsafe { (*error).message }));
+        show_failure(view, webview, &url, failure_of(error), &error_text(error));
     }
     TRUE
 }
@@ -378,15 +384,6 @@ mod tests {
         assert!(!refused("http://127.0.0.1:8080/", "http://127.0.0.1:8080/"));
         assert!(!refused("about:blank", "about:blank"));
         assert!(!refused("", "about:blank"));
-    }
-
-    #[test]
-    fn the_page_of_a_failed_load_names_the_site_and_escapes_the_address() {
-        let html = failure_html("https://shop.test/a?b=<script>", "Refused & closed");
-        assert!(html.contains("<title>shop.test</title>"));
-        assert!(html.contains("&lt;script&gt;") && !html.contains("<script>"));
-        assert!(html.contains("Refused &amp; closed"));
-        assert!(failure_html("file:///missing", "x").contains("<title>file:///missing</title>"));
     }
 
     #[test]

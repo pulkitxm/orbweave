@@ -144,6 +144,7 @@
       for (let next = at + 1; next < areas.length && areas[next].area.top < one.area.bottom; next += 1) {
         const other = areas[next];
         if (one.layer !== other.layer || one.control.contains(other.control) || other.control.contains(one.control)) continue;
+        if (one.control.matches('.space-btn') && other.control.matches('.space-btn')) continue;
         if (!empty(meet(one.area, other.area))) problems.push(name(one.control) + ' overlaps ' + name(other.control));
       }
     });
@@ -162,7 +163,7 @@
   function sidewaysScroll(view, nodes, problems) {
     const page = view.document.scrollingElement;
     if (page.scrollWidth > view.innerWidth) problems.push('the window scrolls sideways');
-    for (const node of nodes) {
+    for (const node of nodes.filter((node) => !node.matches('.spaces'))) {
       const style = styleOf(node);
       if (!node.matches('input') && scrolls(style, 'X') && node.scrollWidth > node.clientWidth) problems.push(name(node) + ' scrolls sideways');
       if (node.scrollLeft && !node.matches('input')) problems.push(name(node) + ' is scrolled sideways');

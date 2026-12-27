@@ -77,7 +77,7 @@ fn trying_again_asks_the_site_again() {
     press(&session, &tab, "retry");
     eventually("the site to be gone", || {
         let shown = text(&session, &tab);
-        let gone = if OWN_FAILURE_PAGE { shown.contains("Reload to try again") } else { !shown.contains(UNTRUSTED) };
+        let gone = if OWN_FAILURE_PAGE { shown.contains("The site refused the connection.") } else { !shown.contains(UNTRUSTED) };
         gone.then_some(())
     });
     assert_eq!(listed(&session, &tab)["url"], address);

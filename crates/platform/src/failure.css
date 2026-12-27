@@ -1,0 +1,133 @@
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --text: #18181b;
+  --text-secondary: #52525b;
+  --accent: #4f46e5;
+  --accent-hover: #4338ca;
+  --accent-text: #ffffff;
+  --focus-ring: #4f46e5;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111113;
+    --text: #ededef;
+    --text-secondary: #a1a1aa;
+    --accent: #5b54e8;
+    --accent-hover: #655eeb;
+    --focus-ring: #818cf8;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --text-secondary: var(--text);
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 0.9375rem / 1.25rem system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+main {
+  max-width: 44rem;
+  margin: 0 auto;
+  padding: 16vh 16px 64px;
+}
+
+svg {
+  display: block;
+  width: 48px;
+  height: 48px;
+  margin-bottom: 16px;
+  padding: 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--text-secondary) 12%, transparent);
+  fill: none;
+  stroke: var(--text-secondary);
+  stroke-width: 1.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+h1 {
+  margin: 0 0 16px;
+  font-size: 1.375rem;
+  line-height: 1.75rem;
+  font-weight: 600;
+  text-wrap: balance;
+}
+
+p {
+  margin: 0 0 16px;
+  overflow-wrap: anywhere;
+}
+
+.address {
+  font-weight: 600;
+}
+
+.detail {
+  margin: 24px 0 0;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+
+button {
+  max-width: 100%;
+  min-height: max(32px, 1.5rem);
+  margin-top: 8px;
+  padding: 2px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--accent-text);
+  font: 600 0.8125rem / 1.125rem system-ui, sans-serif;
+  transition: transform 150ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
+}
+
+button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+button:active {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  button:hover {
+    background: var(--accent-hover);
+  }
+}
+
+@media (pointer: coarse) {
+  button {
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button {
+    transition: none;
+  }
+  button:active {
+    transform: none;
+  }
+}
+
+@media (forced-colors: active) {
+  button {
+    border: 1px solid ButtonBorder;
+  }
+}

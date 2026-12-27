@@ -177,6 +177,20 @@ fn text_on_plain_surfaces_is_readable() {
 }
 
 #[test]
+fn the_page_of_a_failed_load_has_the_colors_of_the_built_in_pages() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../platform/src/failure.css");
+    let css = std::fs::read_to_string(path).expect("the style of the failure page");
+    for (dark, start) in [(false, ":root {"), (true, "@media (prefers-color-scheme: dark) {")] {
+        let shared = look(dark);
+        let own = tokens(body_after(&css, start));
+        assert!(own.len() > 4, "{start}");
+        for (name, value) in own {
+            assert_eq!(Some(&value), shared.get(&name), "{name} in {start}");
+        }
+    }
+}
+
+#[test]
 fn only_transform_and_opacity_move() {
     for name in SHEETS {
         let css = sheet(name);

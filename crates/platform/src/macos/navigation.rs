@@ -20,7 +20,7 @@ use super::runtime;
 use super::strings::{error_message, ns, url_string};
 use crate::certificates::{self, FailedChecks};
 use crate::chrome_url::is_chrome_url;
-use crate::failure::failure_html;
+use crate::failure::{Failure, failure_html};
 use crate::files::is_attachment_disposition;
 use crate::link_cleaning::cleaned_moves;
 use crate::slices::EnvEvent;
@@ -126,7 +126,8 @@ define_class!(
             let asked = self.ivars().started.borrow().clone();
             if url == BLANK && asked.starts_with("http") {
                 runtime::emit(Event::LoadFailed { webview: self.ivars().webview, url: asked.clone(), error: NOT_ALLOWED.to_owned() });
-                self.show_failure(web_view, asked, NOT_ALLOWED);
+                let failure = Failure::of_refused_address(&asked);
+                self.show_failure(web_view, asked, failure, NOT_ALLOWED);
                 return;
             }
             runtime::emit(Event::NavigationCommitted { webview: self.ivars().webview, url });
@@ -151,7 +152,8 @@ define_class!(
                 return;
             }
             if let Some(url) = self.report_failure(error) {
-                self.show_failure(web_view, url, &error.localizedDescription().to_string());
+                let failure = Failure::from_foundation(&error.domain().to_string(), error.code());
+                self.show_failure(web_view, url, failure, &error_message(error));
             }
         }
 
@@ -317,11 +319,11 @@ impl NavigationDelegate {
         self.ivars().failure.borrow().as_ref().is_some_and(|failure| failure.url == url)
     }
 
-    fn show_failure(&self, web_view: &WKWebView, url: String, reason: &str) {
+    fn show_failure(&self, web_view: &WKWebView, url: String, failure: Failure, detail: &str) {
         let Some(address) = NSURL::URLWithString(&ns(&url)).filter(|_| !self.ivars().chrome) else {
             return;
         };
-        let html = ns(&failure_html(&url, reason));
+        let html = ns(&failure_html(&url, failure, detail));
         self.ivars().failure.replace(Some(FailurePage { url: url_string(Some(address.clone())), navigation: None }));
         let navigation = unsafe { web_view.loadSimulatedRequest_responseHTMLString(&NSURLRequest::requestWithURL(&address), &html) };
         if let Some(failure) = self.ivars().failure.borrow_mut().as_mut() {

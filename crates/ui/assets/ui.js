@@ -89,6 +89,8 @@
     toasts: [],
     find: { open: false, tab: null, timer: 0, teller: 0, told: '', opener: null },
     downloadsOpen: false,
+    downloadsUncover: false,
+    undocked: false,
     menu: null,
     dismissed: new Set(),
     palette: { open: false, mode: 'new_tab', query: '', model: { groups: [], flat: [] }, selected: 0, history: [], seq: Palette.createSequencer(), timer: 0, counter: 0, shown: '', opener: null },
@@ -247,7 +249,14 @@
 
   function go(command, args) {
     fire(command, args);
+    uncover();
     focusPage();
+  }
+
+  function uncover() {
+    if (!ui.layout || ui.layout.mode !== 'overlay') return;
+    ui.revealed = false;
+    relayout();
   }
 
   function run(command, args) {
@@ -383,9 +392,11 @@
     el.agents = h('div', { class: 'agents', role: 'group', 'aria-label': 'Agents' });
     el.downloadsButton = iconButton('download', 'Show downloads', () => toggleDownloads(), { command: 'downloads.show', props: { 'aria-expanded': 'false' } });
     el.spaces = h('div', { class: 'spaces', role: 'toolbar', 'aria-label': 'Spaces' });
+    el.allSpaces = iconButton('more', 'Show all Spaces', () => listSpaces(), { props: { class: 'icon-btn all-spaces', 'aria-haspopup': 'menu', hidden: true } });
     el.foot = h('div', { class: 'sidebar-foot' }, [
       el.downloadsButton,
       el.spaces,
+      el.allSpaces,
       iconButton('plus', 'Create Space', () => createSpace()),
       iconButton('gear', 'Settings', () => go('settings.show'), { command: 'settings.show' }),
     ]);
@@ -598,7 +609,7 @@
     const url = (tab && tab.url) || '';
     const security = Format.security(url, !!tab && tab.failed);
     const insecure = security === 'insecure';
-    const icon = { insecure: 'warning', secure: 'lock', none: builtInIcon(url) || 'globe' }[security];
+    const icon = { insecure: 'warning', secure: 'lock', none: builtInIcon(url) || (url ? 'globe' : 'search') }[security];
     setHidden(el.url, appearance().show_url_bar === false);
     if (el.urlIcon.dataset.icon !== icon) {
       el.urlIcon.dataset.icon = icon;
@@ -703,17 +714,19 @@
     if (!target) return;
     if (tab) fire('navigate', { url: target.url, tab });
     else fire('tab.open', { url: target.url, background: false });
+    uncover();
     focusPage();
   }
 
   function renderPrompts() {
     const all = (ui.state && ui.state.prompts) || [];
     const fromAgents = all.filter((p) => Agents.fromAgent(p) && !ui.dismissed.has(p.id));
-    const place = Layout.placePrompts(all.filter((p) => !Agents.fromAgent(p)), windowInfo(), ui.kind === 'quick', activeId());
+    const place = Layout.placePrompts(all.filter((p) => !Agents.fromAgent(p)), windowInfo(), ui.kind === 'quick' || ui.undocked, activeId());
+    const floating = (ui.undocked ? fromAgents : []).concat(place.floating);
     ui.floatingOver = place.over;
-    renderCards(ui.sidebarCards, fromAgents.concat(place.sidebar));
-    renderCards(ui.floatingCards, place.floating);
-    setHidden(el.floating, !place.over);
+    renderCards(ui.sidebarCards, ui.undocked ? [] : fromAgents.concat(place.sidebar));
+    renderCards(ui.floatingCards, floating);
+    setHidden(el.floating, !floating.length);
   }
 
   function renderCards(cards, prompts) {
@@ -1168,7 +1181,7 @@
     ui.editing = null;
     const name = input.value.trim();
     const named = ui.state.spaces.find((s) => s.id === id);
-    if (named && name && name !== named.name) {
+    if (named && !refusesName(id, name) && name && name !== named.name) {
       named.name = name;
       fire('space.set', { space: id, name });
     }
@@ -1178,9 +1191,17 @@
       fire('folder.rename', { folder: id, name });
     }
     renderTree();
+    renderSpaces();
+  }
+
+  function refusesName(id, name) {
+    const other = ui.state.spaces.find((s) => s.id !== id && s.name.toLowerCase() === name.toLowerCase());
+    if (other) toast('There is already a Space named ' + other.name, true);
+    return !!other;
   }
 
   function endSpaceName(input, keep) {
+    if (keep && refusesName(ui.editing, input.value.trim())) return input.select();
     const created = ui.created === ui.editing;
     ui.created = null;
     if (keep) commitRename(input);
@@ -1270,7 +1291,7 @@
         if (nodes.length && nodes[nodes.length - 1].className !== 'menu-sep') nodes.push(h('div', { class: 'menu-sep', role: 'separator' }));
         continue;
       }
-      const lead = item.swatch ? h('span', { class: 'swatch', 'data-color': item.swatch, 'aria-hidden': 'true' }) : item.icon ? Icons.icon(doc, item.icon) : h('span', { class: 'menu-gap' });
+      const lead = item.swatch ? h('span', { class: 'swatch', 'data-color': item.swatch, 'aria-hidden': 'true' }) : item.icon ? Icons.icon(doc, item.icon) : h('span', { class: 'menu-gap', 'aria-hidden': 'true', text: item.glyph || '' });
       const node = h(
         'button',
         {
@@ -1485,13 +1506,39 @@
   }
 
   function crowdSpaces(width) {
-    const count = el.spaces.childElementCount;
-    const crowded = String(count * ui.size.spaceStep > width - ui.size.footTaken);
-    if (el.foot.dataset.crowded === crowded && el.spaces.dataset.shown === el.spaces.dataset.key) return;
-    el.foot.dataset.crowded = crowded;
-    el.spaces.dataset.shown = el.spaces.dataset.key;
-    const current = el.spaces.querySelector('[aria-current]');
-    if (current) current.scrollIntoView({ block: 'nearest' });
+    const row = el.spaces.childElementCount * ui.size.spaceStep;
+    const more = String(row > width - ui.size.rowTaken);
+    const shown = [more, el.spaces.dataset.key].join();
+    setData(el.foot, 'crowded', String(row > width - ui.size.footTaken));
+    if (el.spaces.dataset.shown === shown) return;
+    el.spaces.dataset.shown = shown;
+    setData(el.foot, 'more', more);
+    setHidden(el.allSpaces, more !== 'true');
+    const at = Array.from(el.spaces.children).findIndex((button) => button.hasAttribute('aria-current')) * ui.size.spaceStep;
+    const room = el.spaces.clientWidth - ui.size.spaceStep;
+    if (at < el.spaces.scrollLeft || at > el.spaces.scrollLeft + room) el.spaces.scrollLeft = at - room / 2;
+  }
+
+  function scrollSpaces(event) {
+    if (el.foot.dataset.more !== 'true') return;
+    event.stopPropagation();
+    if (Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+    event.preventDefault();
+    el.spaces.scrollLeft += event.deltaY;
+  }
+
+  function followSpaceKey() {
+    const at = Array.from(el.spaces.children).indexOf(doc.activeElement) * ui.size.spaceStep;
+    const last = el.spaces.clientWidth - 2 * ui.size.spaceStep;
+    if (at >= 0) el.spaces.scrollLeft = Math.min(Math.max(el.spaces.scrollLeft, at - last), at - ui.size.spaceStep);
+  }
+
+  function listSpaces() {
+    const at = el.allSpaces.getBoundingClientRect();
+    const items = ui.state.spaces.map((s) => ({ label: s.name, glyph: spaceGlyph(s), radio: true, checked: s.id === ui.state.active_space, run: () => fire('space.switch', { space: s.id }) }));
+    openMenu(at.left, at.top, items, el.allSpaces, 'Spaces');
+    const current = el.menu.querySelector('[aria-checked="true"]');
+    if (current) current.focus();
   }
 
   function renderSpaces() {
@@ -1524,7 +1571,10 @@
       if (peekHolds()) return afterPeek(() => toggleDownloads(true));
     }
     if (open === ui.downloadsOpen) return open ? focusDownloads(origin()) : undefined;
-    if (open) reveal();
+    if (open) {
+      ui.downloadsUncover = !!ui.layout && ui.layout.mode === 'hidden';
+      reveal();
+    } else if (ui.downloadsUncover && !quiet) uncover();
     const held = el.downloads.contains(doc.activeElement);
     const from = origin();
     ui.downloadsOpen = open;
@@ -1539,7 +1589,7 @@
 
   function focusDownloads(opener) {
     if (!el.downloads.contains(opener)) ui.downloadsOpener = opener;
-    (el.downloads.querySelector('.download-actions button') || el.downloads.querySelector('button')).focus();
+    (el.downloads.querySelector('.download button') || el.downloads.querySelector('button')).focus();
     if (ui.away) takeFocus();
   }
 
@@ -1590,12 +1640,14 @@
   function downloadRow(d) {
     const button = (icon, label, action, command) => iconButton(icon, label, () => fire(command, { download: d.download }), { props: { class: 'icon-btn small', 'data-id': d.download + ':' + action } });
     const actions = [];
-    if (d.state === 'done') actions.push(button('expand', 'Open ' + d.name, 'open', 'download.open'), button('folderopen', 'Show ' + d.name + ' in folder', 'reveal', 'download.reveal'));
+    const done = d.state === 'done';
+    const opens = { type: 'button', 'aria-label': 'Open ' + d.name + ', ' + Format.downloadCaption(d, Date.now()), 'data-id': d.download + ':open', onclick: () => fire('download.open', { download: d.download }) };
+    if (done) actions.push(button('folderopen', 'Show ' + d.name + ' in folder', 'reveal', 'download.reveal'));
     if (d.state === 'failed') actions.push(button('reload', 'Retry ' + d.name, 'retry', 'download.retry'));
     return h('div', { class: 'download', 'data-state': d.state }, [
       h('span', { class: 'download-icon', icon: d.state === 'failed' ? 'warning' : 'file', 'aria-hidden': 'true' }),
-      h('span', { class: 'download-text' }, [
-        h('span', { class: 'title', title: d.name, dir: 'auto', text: Format.middle(d.name, 34) }),
+      h(done ? 'button' : 'span', Object.assign({ class: 'download-text' }, done ? opens : {}), [
+        h('span', { class: 'title', title: done ? 'Open ' + d.name : d.name, dir: 'auto', text: Format.middle(d.name, 34) }),
         d.state === 'in_progress' ? h('progress', { max: '1', 'aria-label': 'Downloading ' + d.name }) : null,
         h('span', { class: 'caption tabular' }),
       ]),
@@ -1901,6 +1953,8 @@
     const node = h('div', props, [
       lead,
       h('span', { class: 'result-text' }, [title, item.subtitle ? ' ' : null, item.subtitle ? h('span', { class: 'subtitle', dir: 'auto', text: item.subtitle }) : null]),
+      item.mark ? ' ' : null,
+      item.mark ? h('span', { class: 'mark', text: item.mark }) : null,
       item.shortcut ? h('kbd', { 'aria-hidden': 'true', text: chord(item.shortcut) }) : null,
     ]);
     node.addEventListener('pointerdown', (event) => event.preventDefault());
@@ -1954,6 +2008,7 @@
     if (item.command === 'space.create' && !item.args.ephemeral) return createSpace();
     if (item.command === 'palette.open') return openPalette('', (item.args && item.args.mode) || 'new_tab', opener);
     fire(item.command, item.command === 'tab.close' ? { tab: activeId() } : item.args);
+    if (GOES_TO_PAGE.includes(item.command)) uncover();
     if (!STAYS_HERE.includes(item.command)) giveBack(GOES_TO_PAGE.includes(item.command) ? null : opener);
     else if (canFocus(opener)) opener.focus();
     else el.paletteField.blur();
@@ -2001,6 +2056,7 @@
       return parseFloat(root.getComputedStyle(el.ruler).width);
     };
     const target = token('--target');
+    const rowTaken = 2 * (token('--space-2') + token('--space-px2')) + 1;
     ui.scale = Math.max(1, parseFloat(root.getComputedStyle(doc.documentElement).fontSize) / 16 || 1);
     ui.size = {
       lane: token('--lane-row'),
@@ -2008,7 +2064,8 @@
       pipBar: token('--pip-bar-h'),
       sidebar: token('--sidebar-min'),
       spaceStep: target + token('--space-px2'),
-      footTaken: 2 * (token('--space-2') + token('--space-px2')) + 3 * (target + token('--space-1')) + 1,
+      rowTaken,
+      footTaken: rowTaken + 3 * (target + token('--space-1')),
     };
   }
 
@@ -2031,7 +2088,12 @@
     const framed = !quick && appearance().page_frame !== false;
     const look = quick ? Object.assign({}, appearance(), { sidebar_hidden: true }) : appearance();
     const measure = (lane, foot) => Layout.compute({ width: ui.viewport.width, height: ui.viewport.height, appearance: look, revealed: ui.revealed && !quick, sidebarWidth: ui.localWidth, least: ui.size.sidebar, framed, lane, foot });
-    const room = measure(0, 0).content;
+    const { content: room, mode } = measure(0, 0);
+    const undocked = !quick && mode !== 'docked';
+    if (ui.undocked !== undocked) {
+      ui.undocked = undocked;
+      renderPrompts();
+    }
     const rows = ui.find.open && !el.agentBar.hidden && room.width < LANE_FITS * ui.scale ? 2 : 1;
     const bar = (quick ? ui.size.bar : 0) + (ui.find.open || !el.agentBar.hidden ? ui.size.lane * rows : 0);
     setStyle(el.page, '--content-x', room.x + 'px');
@@ -2039,7 +2101,11 @@
     setData(el.lane, 'rows', String(rows));
     const asks = !el.floating.hidden;
     const foot = toastRoom(room.height - bar);
-    const lane = bar + (quick && asks ? placeFloating({ x: 0, y: bar, width: ui.viewport.width, height: room.height - bar - foot }) : 0);
+    const info = peekInfo();
+    const inPeek = !!info && ui.floatingOver === info.tab.id;
+    const above = asks && !inPeek && (quick || undocked);
+    const edge = quick ? { x: 0, y: 0, width: ui.viewport.width } : room;
+    const lane = bar + (above ? placeFloating({ x: edge.x, y: edge.y + bar, width: edge.width, height: room.height - bar - foot }) : 0);
     const radius = framed && ui.state.platform !== 'windows' ? PAGE_RADIUS : 0;
     const layout = measure(lane, foot);
     const slide = Layout.slides(ui.layout, layout) ? slideMs() : 0;
@@ -2064,7 +2130,6 @@
     if (layout.mode === 'hidden') leaveSidebar();
     if (opens && !ui.hovering && doc.activeElement === doc.body && doc.hasFocus()) focusSidebar();
     renderPanes(c);
-    const info = peekInfo();
     let peek = null;
     if (info) {
       const frame = Layout.peekFrame(ui.viewport.width, ui.viewport.height, info.mode, info.mode === 'pip' ? ui.size.pipBar : ui.size.bar);
@@ -2073,15 +2138,15 @@
       setStyle(el.peek, '--peek-w', frame.card.width + 'px');
       setStyle(el.peek, '--peek-h', frame.card.height + 'px');
       peek = frame.web;
-      if (asks && ui.floatingOver === info.tab.id) {
+      if (asks && inPeek) {
         const card = placeFloating(peek);
         peek = Object.assign({}, peek, { y: peek.y + card, height: peek.height - card });
       }
     }
     const shown = windowInfo().shown || [];
-    const overPane = asks && !quick && shown.includes(ui.floatingOver);
-    setStyle(el.floating, '--page-radius', radius + 'px');
-    setData(el.floating, 'over', overPane ? 'pane' : 'window');
+    const overPane = asks && !quick && !above && shown.includes(ui.floatingOver);
+    setStyle(el.floating, '--page-radius', (above && bar ? 0 : radius) + 'px');
+    setData(el.floating, 'over', overPane ? 'pane' : above && undocked ? 'page' : 'window');
     const split = splitOf(activeId());
     if (overPane) placeFloating(Layout.panes(c, split ? split.layout : 'columns', shown.length)[shown.indexOf(ui.floatingOver)]);
     const overlay = ui.palette.open || !!(ui.menu && ui.menu.overlay) || overPane;
@@ -2304,6 +2369,11 @@
     if (ui.kind === 'quick') return undefined;
     closeOverlays();
     if (peekHolds()) return afterPeek(focusSidebar);
+    const asked = !ui.revealed && !el.floating.contains(doc.activeElement) && el.floating.querySelector('[data-focus], .prompt');
+    if (canFocus(asked)) {
+      asked.focus();
+      return ui.away ? takeFocus() : undefined;
+    }
     reveal();
     const key = Tree.tabStop(ui.rows, null);
     const prompt = el.prompts.querySelector('[data-focus], .prompt');
@@ -2383,11 +2453,13 @@
     root.addEventListener('pointercancel', cancelDrag);
     rove(el.favorites);
     rove(el.spaces);
+    el.spaces.addEventListener('keydown', followSpaceKey);
     doc.addEventListener('contextmenu', (event) => event.target.closest('input') || event.preventDefault());
     doc.addEventListener('pointermove', watchEdge);
     doc.documentElement.addEventListener('pointerleave', leaveEdge);
     el.sidebar.addEventListener('pointerleave', leaveHovered);
     el.sidebar.addEventListener('wheel', onWheel, { passive: true });
+    el.spaces.addEventListener('wheel', scrollSpaces);
     el.resizer.addEventListener('pointerdown', beginResize);
     el.resizer.addEventListener('keydown', resizeKey);
     root.addEventListener('pointerdown', pressUrl, true);
@@ -2483,7 +2555,6 @@
     bridge.on('focus', (message) => {
       if (message.target === 'sidebar') focusSidebar();
       else if (message.target === 'page') showPage();
-      else if (message.target === 'prompt' && ui.layout && ui.layout.mode === 'hidden') reveal();
     });
   }
 

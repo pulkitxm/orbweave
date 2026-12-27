@@ -137,6 +137,7 @@ pub fn on_event(browser: &mut Browser, app: &mut App, event: &Event) {
             if let Some(tab) = browser.tabs.tab_of(*webview).map(str::to_owned) {
                 browser.browse.openers.remove(&tab);
                 translate::forget(browser, &tab);
+                prompts::forget_page(browser, &tab);
             }
         }
         Event::AudioChanged { webview, playing } => lifecycle::audio(browser, *webview, *playing),
@@ -184,8 +185,8 @@ pub fn loaded(browser: &mut Browser, app: &mut App, tab: &str) {
     }
 }
 
-pub fn on_permission(browser: &mut Browser, app: &mut App, webview: WebViewId, origin: &str, kind: &str, reply: Box<dyn FnOnce(bool)>) {
-    prompts::permission(browser, app, webview, origin, kind, reply);
+pub fn on_permission(browser: &mut Browser, _app: &mut App, webview: WebViewId, origin: &str, kind: &str, reply: Box<dyn FnOnce(bool)>) {
+    prompts::permission(browser, webview, origin, kind, reply);
 }
 
 pub fn on_dialog(

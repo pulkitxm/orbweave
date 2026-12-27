@@ -80,7 +80,47 @@
     const state = F.state();
     const first = (query) => P.build({ state, query, tab: 't_news', history: [{ url: 'https://www.github.com/', title: 'GitHub' }] }).flat[0];
     eq(first('git').args.url, 'https://www.github.com/');
-    for (const query of ['g', 'hub', 'git help', 'sleep', 'roadmap', 'old docs']) eq([query, first(query).kind], [query, 'search']);
+    for (const query of ['g', 'gi', 'hub', 'git help', 'sleep', 'roadmap', 'old docs']) eq([query, first(query).kind], [query, 'search']);
+  });
+
+  function withTabs(tabs) {
+    const state = F.state();
+    state.tabs = {};
+    state.spaces[0].pinned = [];
+    state.spaces[0].today = tabs.map(([title, url, last_active_ms], i) => ({ type: 'tab', id: 't' + i, title, url, last_active_ms }));
+    return (query, extra) => P.build(Object.assign({ state, query, tab: 'here' }, extra)).flat;
+  }
+
+  test('the start of the title or address of an open tab offers that tab first and the search next', () => {
+    const list = withTabs([['Weather report', 'https://www.sky.example.com/today']]);
+    for (const query of ['wea', 'WEATHER', 'weather  rep', 'sky', 'www.sky', 'https://sky.exa', 'sky.example.com/today', 'https://www.sky.example.com/today/']) {
+      const found = list(query, { history: [{ url: 'https://www.sky.example.com/today', title: 'Weather report' }] });
+      eq([query, found[0].command, found[0].args, found[0].mark], [query, 'tab.show', { tab: 't0' }, 'Already open']);
+      ok(['search', 'go'].includes(found[1].kind), query + ' is followed by ' + found[1].kind);
+      eq(found.filter((item) => item.url === 'https://www.sky.example.com/today' && item.kind !== 'go').length, 1);
+    }
+    eq(list('wea', { mode: 'current' })[0].command, 'tab.show');
+  });
+
+  test('a short text, a match further in, a keyword search and the current tab leave the search first', () => {
+    const list = withTabs([['Weather report', 'https://sky.example.com/today'], ['cr serde json', 'https://notes.test/']]);
+    for (const query of ['w', 'we', 'report', 'today', 'example', 'weather tomorrow', 'cr serde', 'https', 'www', 'com']) {
+      eq([query, list(query)[0].kind], [query, 'search']);
+      ok(list(query).every((item) => !item.mark), query);
+    }
+    eq(list('weather', { tab: 't0' })[0].kind, 'search');
+  });
+
+  test('a whole address goes there unless exactly that page is open', () => {
+    const list = withTabs([['Weather report', 'https://sky.example.com/today']]);
+    for (const query of ['sky.example.com', 'sky.example.com/', 'sky.example.com/to', 'sky.example.com/today/hours', 'http://other.test/']) eq([query, list(query)[0].kind], [query, 'go']);
+  });
+
+  test('of several open tabs that match, the last one used is offered', () => {
+    const list = withTabs([['Weather one', 'https://one.test/', 3], ['Weather two', 'https://two.test/', 9], ['Weather three', 'https://three.test/', 5]]);
+    eq(list('weather')[0].title, 'Weather two');
+    eq(list('weather').filter((item) => item.kind === 'tab').length, 2);
+    eq(list('weather').filter((item) => item.mark).length, 1);
   });
 
   test('commands and settings are found by the words people use', () => {
@@ -100,6 +140,8 @@
     eq(found('private', 'command')[0].subtitle, '');
     ok(found('dark mode', 'setting').some((item) => item.key === 'appearance.mode'), 'dark mode finds the appearance');
     eq(found('zzz', 'command'), []);
+    eq(found('ory', 'command'), []);
+    eq(found('mode', 'setting').some((item) => item.key === 'appearance.mode'), true);
   });
 
   test('the current mode navigates the active tab instead of opening one', () => {

@@ -284,7 +284,7 @@ Every clickable control has a hover fill, a stronger pressed fill and a focus ri
 
 - Opens instantly from its registry shortcut in chrome, and from `/` or `Cmd/Ctrl+K` on the site, centered, `top: 16vh`, `width: min(640px, 100vw - 32px)`, `--radius-xl`, float material, `--shadow-lg`.
 - Field 48px at `--type-md`. The placeholder names the scope: Search or enter address; Search docs.
-- `role="combobox"` with a `listbox`, `aria-activedescendant`, Up, Down, Enter and Escape. Recent items show before typing. Results refine on every keystroke with no animation, grouped under short section labels, most relevant first.
+- `role="combobox"` with a `listbox`, `aria-activedescendant`, Up, Down, Enter and Escape. Recent items show before typing. Results refine on every keystroke with no animation, grouped under short section labels, most relevant first. An open tab that comes first says Already open at its end, and Search or Go to is always the next row.
 - Result rows 36px, `--radius-md` (concentric with the 8px inset), selected row uses `--control-hover`. Shortcuts trail. A clear button appears only when there is text. At most two trailing icons sit in the field.
 - No results: `No results for "query"` plus one action, Clear search. The docs index is a static JSON file prefetched on idle; the field is real and focusable before it arrives.
 - One surface is open at a time. Opening the command bar, find, downloads or the sidebar closes an open menu or command bar.
@@ -295,7 +295,7 @@ Every clickable control has a hover fill, a stronger pressed fill and a focus ri
 - Two levels at most: Space, then folders of tabs. Section labels `--type-sm`, weight 600, `--text-secondary`. No dividers between rows. The Space tint applies to the sidebar background only.
 - **Hidden sidebar.** A mouse that rests 150 ms on the window edge shows the sidebar over the page, and it hides when the mouse leaves. The page keeps the keyboard.
 - **A new Space is named where its name stands.** The heading turns into a text field, and Enter goes on to the command bar. The context menu of a Space icon renames and deletes it.
-- **Spaces switcher.** A row of Space icons at the sidebar foot, 28px targets, the current Space on a selected fill with `aria-current="true"`. Each icon has the Space name as its accessible name and tooltip. Spaces are also reachable from the command bar and by shortcut. Space shortcuts never take `Cmd/Ctrl+1` to `9`, which keep their tab meaning. Swiping between Spaces tracks the pointer 1:1. When the Spaces do not fit beside the foot buttons they move to rows of their own above them. A Space without an icon shows the first letters of its first two words. Icons and letters are always whole characters.
+- **Spaces switcher.** A row of Space icons at the sidebar foot, 28px targets, the current Space on a selected fill with `aria-current="true"`. Each icon has the Space name as its accessible name and tooltip. Spaces are also reachable from the command bar and by shortcut. Space shortcuts never take `Cmd/Ctrl+1` to `9`, which keep their tab meaning. Swiping between Spaces tracks the pointer 1:1. When the Spaces do not fit beside the foot buttons they move to one line of their own above them, never to a second one. When that line is full it scrolls sideways, with a finger, the wheel or the arrow keys. The current Space holds on to the edge it would leave, so it is always in view, and Show all Spaces at the end of the line opens a menu with every icon and name. A Space without an icon shows the first letters of its first two words. Icons and letters are always whole characters.
 - The address and the foot stay in place. Everything between them scrolls. Tabs fade out over 12px above New tab instead of ending in a cut line.
 - **Two edges.** Every first icon (sidebar button, address, tab, New tab, agent, downloads) shares one center line, and so does every last icon. `--lead`, `--edge` and `--edge-sm` place them. Counts and text buttons end where those icons end.
 - An empty Space says so once. New tab below it is the way to start, and Clear is hidden while there is nothing to clear.
@@ -348,6 +348,7 @@ Every clickable control has a hover fill, a stronger pressed fill and a focus ri
 - **Agent approval prompts** state who is asking, the exact action and the target in plain words: `Fill 3 fields on example.com and submit`. A disclosure shows the raw command in mono. Buttons: Allow once, Allow on this site, Deny. Deny holds initial focus. A prompt never approves on a timer; if the request expires it changes to an expired state with no buttons that act.
 - **Page dialogs** (alert, confirm, prompt, leaving a page) take the keyboard, because the page waits for them, and give it back once answered.
 - A prompt from a page that is not the active tab appears with its page: under the header of a peek or a quick window, where the page moves down to make room, or over the top of a split pane.
+- While the sidebar is hidden, as in a small window, every prompt stands above the page, which moves down to make room. The shortcut that moves the keyboard to the sidebar goes to the prompt first.
 - In the sidebar the answers are 32px tall and fill each line of the card. Over a page they keep their own width at the trailing edge. When an agent offers several answers, none of them is primary.
 - All use `--surface-raised`, `--radius-lg`, `--w-form` at most, and `role="alertdialog"` with a name and description.
 
@@ -474,7 +475,8 @@ Every data region (tab list, history, downloads, command bar results, search pal
 ### Errors
 
 - Next to the problem, replacing only the data region. Header, toolbar and sidebar stay.
-- A warning that takes the whole page (dangerous site, certificate, stopped page) starts with a 48px tinted icon tile above its title.
+- A warning that takes the whole page (dangerous site, certificate, stopped page, page that did not open) starts with a 48px tinted icon tile above its title.
+- A page that did not open shows the address, one sentence with the cause (no internet, no such name, refused, too slow, blocked port, no secure connection), what to try, and Try again, which has the focus. The words and the code of the engine come last, in one small line.
 - Say what happened, say how to fix it, never blame. Offer Retry that works in place.
 - Fields: `aria-invalid="true"`, `aria-describedby` to the message, `--danger` with an icon. A failed form submit moves focus to the summary.
 - A failed refresh keeps the content and shows a small inline notice with Retry. Success messages state what changed: `Bookmarks imported`, not `Successfully imported`.

@@ -146,6 +146,17 @@ The MCP core profile lists 20 tools; `full` lists every command; packs add group
 - `browser.changed()` marks the chrome and the store dirty. The save runs 800 ms later on a timer, and once more on quit. Background tabs and ephemeral Spaces are never written.
 - `browser.events.emit(kind, data)` appends to a ring of the last 1000 events with cursors `c1`, `c2`, ... and sends to subscribers. The `events.*` commands and the HTTP event stream read from it.
 
+### The command bar
+
+`crates/ui/assets/palette.js` builds the list from the text, the state and the history hits. Return takes the first row, so the first row follows one rule:
+
+1. **An open tab** comes first, marked Already open, when the text has three or more characters and the title or the address of the tab begins with it. Return goes to that tab, in whatever Space it is. Capitals, repeated spaces, `https://`, `http://` and `www.` make no difference. Of several such tabs the last one used wins. The current tab and empty new tabs are never offered.
+2. A text that is a whole address gives way only to a tab that shows exactly that page, so `example.com` still opens the front page while `example.com/today` is open.
+3. A favorite, then a page from the history, comes first when one word of three or more characters begins the name of its site.
+4. Everything else starts with Go to for an address and Search for the rest. That includes a shorter text, a word from the middle of a title and an engine keyword followed by words.
+
+When a tab, favorite or page comes first, Search or Go to is the next row, so Down and Return searches.
+
 ## Slices and file ownership
 
 The work is split into five slices. A slice edits only the files it owns. Shared files are changed only by the app owner; a slice that needs a change there asks for it.

@@ -41,6 +41,8 @@ macro_rules! api {
 
 api! {
     fn g_list_prepend(list: *mut GList, data: Ptr) -> *mut GList;
+    fn g_network_monitor_get_default() -> Ptr;
+    fn g_network_monitor_get_network_available(monitor: Ptr) -> c_int;
     fn g_variant_new_int32(value: i32) -> Ptr;
     fn g_variant_new_uint32(value: u32) -> Ptr;
     fn g_variant_new_array(kind: *const c_char, children: *const Ptr, count: usize) -> Ptr;

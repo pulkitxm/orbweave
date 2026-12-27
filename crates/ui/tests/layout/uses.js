@@ -60,6 +60,27 @@
       same(problems, 'downloads are shown', shown(ui.find('.downloads')) && ui.find('.downloads').getBoundingClientRect().left >= 0, true);
       ui.close();
     },
+    'the sidebar leaves the page it covers': async (problems) => {
+      const ui = await open('hidden', 640, 420);
+      const covers = () => ui.view.OrbChrome.ui.layout.mode === 'overlay';
+      OPENERS.downloads[1](ui);
+      await ui.advance();
+      same(problems, 'downloads bring the sidebar', covers(), true);
+      ui.view.document.activeElement.dispatchEvent(new ui.view.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await ui.advance();
+      same(problems, 'and take it away with Escape', covers(), false);
+      OPENERS['the sidebar'][1](ui);
+      await ui.advance();
+      OPENERS['the command bar'][1](ui);
+      await ui.advance();
+      const field = ui.find('.palette input');
+      field.value = 'example.com';
+      field.dispatchEvent(new ui.view.Event('input', { bubbles: true }));
+      field.dispatchEvent(new ui.view.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await ui.advance();
+      same(problems, 'a page that was asked for is in view', covers(), false);
+      ui.close();
+    },
     'focus on a tab in a hidden sidebar': async (problems) => {
       const ui = await open('hidden&right', 640, 420);
       ui.find('.row-tab').focus();
@@ -332,6 +353,12 @@
       const field = ui.find('.row-header .rename');
       same(problems, 'the name takes the keyboard', !!field && ui.view.document.activeElement === field, true);
       if (field) {
+        const other = ui.core.state.spaces.find((s) => s.id !== space).name;
+        field.value = other.toUpperCase();
+        key(ui, 'Enter');
+        await ui.advance();
+        same(problems, 'a name that is taken is refused', [(ui.find('.toast.error') || {}).textContent, sent(ui, 'space.set').length], ['There is already a Space named ' + other, 0]);
+        same(problems, 'and can be changed at once', ui.view.document.activeElement === field && field.isConnected, true);
         field.value = 'Garden';
         key(ui, 'Enter');
         await ui.advance();
@@ -370,7 +397,10 @@
       same(problems, 'the message', (ui.find('.toast') || {}).textContent, 'report.pdf downloaded');
       OPENERS.downloads[1](ui);
       await ui.advance();
-      same(problems, 'the first download has the keyboard', !!ui.view.document.activeElement.closest('.download-actions'), true);
+      same(problems, 'the first download has the keyboard', !!ui.view.document.activeElement.closest('.download'), true);
+      same(problems, 'its button opens the file', ui.view.document.activeElement.getAttribute('aria-label'), 'Open report.pdf, 2 B');
+      ui.view.document.activeElement.click();
+      same(problems, 'the file that opens', sent(ui, 'download.open').map((message) => message.args), [{ download: 'd_new' }]);
       ui.close();
     },
     'a right click on the interface': async (problems) => {
@@ -414,10 +444,77 @@
       }
       ui.close();
     },
+    'a question is seen while the sidebar is hidden': async (problems) => {
+      const ui = await open('prompts&hidden', 640, 420);
+      const box = ui.find('.prompts.floating');
+      const page = () => ui.view.OrbChrome.ui.sent.content;
+      same(problems, 'every question is over the page', [box.querySelectorAll('.prompt').length, ui.all('.sidebar .prompt').length], [ui.core.state.prompts.length, 0]);
+      ui.core.state.prompts = ui.core.state.prompts.filter((prompt) => prompt.kind === 'permission');
+      ui.core.pushState();
+      await ui.advance();
+      ui.view.document.activeElement.blur();
+      const start = page();
+      same(problems, 'the page starts below them', start.y >= Math.floor(box.getBoundingClientRect().bottom), true);
+      ui.core.deliver({ type: 'focus', target: 'sidebar' });
+      await ui.advance();
+      same(problems, 'the shortcut to the sidebar goes to the question first', box.contains(ui.view.document.activeElement), true);
+      ui.core.deliver({ type: 'focus', target: 'sidebar' });
+      await ui.advance();
+      same(problems, 'and then to the sidebar', !!ui.view.document.activeElement.closest('.sidebar'), true);
+      same(problems, 'the page stays where it is', page().y, start.y);
+      ui.core.state.prompts = [];
+      ui.core.pushState();
+      await ui.advance();
+      same(problems, 'the page takes the room back', page().y < start.y, true);
+      ui.close();
+    },
     'the pane in use shows its whole ring': async (problems) => {
       const ui = await open('split=2', 1000, 700);
       same(problems, 'the sidebar paints over it', ui.view.getComputedStyle(ui.find('.sidebar')).backgroundColor, 'rgba(0, 0, 0, 0)');
       ui.close();
+    },
+    'Spaces stay on one line however many there are': async (problems) => {
+      for (const count of [3, 8, 12, 30]) {
+        const ui = await open('spaces=' + count, 1000, 700);
+        const what = count + ' Spaces, ';
+        const row = ui.find('.spaces');
+        const whole = (node) => {
+          const [inner, outer] = [node.getBoundingClientRect(), row.getBoundingClientRect()];
+          return inner.left >= outer.left - 1 && inner.right <= outer.right + 1;
+        };
+        const current = () => ui.find('.space-btn[aria-current]');
+        const lines = () => new Set(ui.all('.space-btn').map((button) => Math.round(button.getBoundingClientRect().top))).size;
+        const fits = ui.all('.space-btn').every(whole);
+        same(problems, what + 'lines of icons', lines(), 1);
+        same(problems, what + 'the menu is offered', shown(ui.find('.all-spaces')), !fits);
+        for (const space of [count - 1, Math.floor(count / 2), 0]) {
+          act(ui, 'space.switch', { space: ui.core.state.spaces[space].id });
+          await ui.advance();
+          same(problems, what + 'Space ' + space + ' is current and in view', current().dataset.id === ui.core.state.spaces[space].id && whole(current()), true);
+        }
+        row.scrollLeft = 10000;
+        same(problems, what + 'the current one stays in view when scrolled away', whole(current()), true);
+        current().focus();
+        for (let step = 1; step < count; step += 1) {
+          key(ui, 'ArrowRight');
+          const at = ui.view.document.activeElement;
+          same(problems, what + 'the arrow reaches Space ' + step, at.dataset.id, ui.core.state.spaces[step].id);
+          same(problems, what + 'Space ' + step + ' is in view with the keyboard on it', whole(at), true);
+          same(problems, what + 'the current Space covers Space ' + step, at.getBoundingClientRect().left < current().getBoundingClientRect().right - 1, false);
+        }
+        if (!fits) {
+          press(ui, ui.find('.all-spaces'));
+          await ui.advance();
+          same(problems, what + 'the menu names every Space', ui.all('.menu-item').length, count);
+          same(problems, what + 'the menu starts on the current one', ui.view.document.activeElement.getAttribute('aria-checked'), 'true');
+          key(ui, 'End');
+          ui.view.document.activeElement.click();
+          await ui.advance();
+          same(problems, what + 'the menu goes to a Space', current().dataset.id, ui.core.state.spaces[count - 1].id);
+          same(problems, what + 'that Space is in view', whole(current()), true);
+        }
+        ui.close();
+      }
     },
     'an empty Space offers nothing twice': async (problems) => {
       const ui = await open('single', 1000, 700);

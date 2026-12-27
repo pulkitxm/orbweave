@@ -6,6 +6,7 @@ use std::time::Duration;
 use browse::{Pages, Session, downloaded, eventually, ids, user_tabs};
 use orbweave::catalogue::{Catalogue, Slice};
 use orbweave_core::{AgentAccess, ArchivedTab, Section, State, Tab};
+use orbweave_net::http::{Exchange, Request, Response, Router, Server, ServerConfig};
 use serde_json::{Value, json};
 
 const OWN_FAILURE_PAGE: bool = cfg!(not(windows));
@@ -145,14 +146,48 @@ fn a_page_that_cannot_open_is_a_failed_load_and_says_why() {
     let error = session.fails("navigate", json!({ "tab": tab, "url": refused }));
     assert_eq!(error["code"], "navigation_failed", "{error}");
     let shows = |text: &str| !OWN_FAILURE_PAGE || page_text(&session, &tab).contains(text);
-    eventually("the reason to show in the page", || shows("This page did not open").then_some(()));
+    eventually("the reason to show in the page", || {
+        (shows("This page did not open") && shows("The port in this address is blocked")).then_some(())
+    });
     let closed = std::net::TcpListener::bind("127.0.0.1:0").expect("a port").local_addr().expect("its address");
     let error = session.fails("navigate", json!({ "tab": tab, "url": format!("http://{closed}/gone") }));
     assert!(error["message"].as_str().is_some_and(|message| message.contains(REFUSED)), "{error}");
     eventually("the failed address and the reason to show", || (shows(&closed.to_string()) && shows(REFUSED)).then_some(()));
+    assert!(shows("The site refused the connection."));
     assert_eq!(url_of(&session, &tab), format!("http://{closed}/gone"));
     session.ok("navigate", json!({ "tab": tab, "url": pages.url("/page/after") }));
     assert!(url_of(&session, &tab).ends_with("/page/after"));
+}
+
+#[test]
+fn trying_again_on_a_failure_page_opens_the_site_once_it_is_back() {
+    if !OWN_FAILURE_PAGE {
+        return;
+    }
+    let session = Session::launch();
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").expect("a port").local_addr().expect("its address");
+    for address in [format!("http://{closed}/back?a=1&b=2"), format!("http://{closed}/back#part")] {
+        session.fails("tab.open", json!({ "url": address }));
+        let tab =
+            user_tabs(&session).iter().find(|tab| tab["url"] == address).expect("the tab")["tab"].as_str().expect("its id").to_owned();
+        let press = || {
+            let js = "const retry = document.getElementById('retry'); if (retry) retry.click(); return !!retry;";
+            session.call("evaluate", json!({ "tab": tab, "js": js, "world": "page" })).ok().filter(|pressed| pressed["value"] == true)
+        };
+        eventually("a button to try again", press);
+        eventually("the site to be asked again and fail", || {
+            page_text(&session, &tab).contains("The site refused the connection.").then_some(())
+        });
+        let back = Router::new().get("/back", |_req: Request, ex: &mut Exchange<'_>| {
+            ex.respond(Response::new(200).header("Content-Type", "text/html").body(b"<title>back</title><p>here again</p>".to_vec()))
+        });
+        let site = Server::bind(closed.to_string(), ServerConfig::default(), back).expect("the site starts");
+        eventually("a button to try again", press);
+        eventually("the site", || page_text(&session, &tab).contains("here again").then_some(()));
+        assert_eq!(url_of(&session, &tab), address);
+        session.ok("tab.close", json!({ "tabs": [tab] }));
+        drop(site);
+    }
 }
 
 fn save_at_home(session: &Session) {
@@ -217,6 +252,22 @@ fn a_remembered_answer_is_listed_and_can_be_taken_back() {
     session.ok("navigate", json!({ "tab": tab, "url": pages.url("/page/map2"), "snapshot": false }));
     ask();
     eventually("the site to ask again", || answer(false));
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_question_leaves_with_the_page_that_asked() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let tab = session.open(&pages.url("/page/map"));
+    session.ok("evaluate", json!({ "tab": tab, "js": "navigator.geolocation.getCurrentPosition(() => {}, () => {}); 1" }));
+    eventually("the location prompt", || {
+        let read = session.ok("events.read", json!({ "types": ["prompt_opened"] }));
+        read["events"].as_array().is_some_and(|events| !events.is_empty()).then_some(())
+    });
+    session.ok("navigate", json!({ "tab": tab, "url": pages.url("/page/other"), "snapshot": false }));
+    let error = session.fails("permission.respond", json!({ "allow": true }));
+    assert!(error["message"].as_str().is_some_and(|message| message.contains("prompt")), "{error}");
 }
 
 #[test]

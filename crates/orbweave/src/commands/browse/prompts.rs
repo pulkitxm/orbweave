@@ -2,12 +2,11 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use orbweave_platform::{App, DialogKind, Pick, WebViewId, WindowId};
+use orbweave_platform::{App, DialogKind, Pick, WebViewId};
 use orbweave_registry::{Field, Permission, Shape};
 use serde_json::{Value, json};
 
 use super::util::{flag, spec, text};
-use super::window::post;
 use crate::browser::Browser;
 use crate::browser::windows::WindowKind;
 use crate::command::{Command, Ctx, Responder};
@@ -107,18 +106,13 @@ fn push(browser: &mut Browser, prompt: Prompt) {
     browser.windows.mark_dirty();
 }
 
-pub fn permission(browser: &mut Browser, app: &mut App, webview: WebViewId, origin: &str, kind: &str, reply: Box<dyn FnOnce(bool)>) {
+pub fn permission(browser: &mut Browser, webview: WebViewId, origin: &str, kind: &str, reply: Box<dyn FnOnce(bool)>) {
     let Some(tab) = tab_of(browser, webview) else {
         return reply(false);
     };
     let remembered = browser.state.find_tab(&tab).and_then(|(space, _)| space.site_permission(origin, kind));
     if let Some(decision) = remembered {
         return reply(decision);
-    }
-    if browser.settings.appearance.sidebar_hidden
-        && let Place::Sidebar(window) = place_of(browser, &tab)
-    {
-        reveal_card(browser, app, window);
     }
     let id = browser.browse.prompts.next_id();
     push(
@@ -135,24 +129,11 @@ pub fn permission(browser: &mut Browser, app: &mut App, webview: WebViewId, orig
     );
 }
 
-enum Place {
-    Sidebar(WindowId),
-    OverPage,
-    Later,
-}
-
-fn place_of(browser: &Browser, tab: &str) -> Place {
-    match browser.windows.showing(tab) {
-        None => Place::Later,
-        Some(window) if window.kind == WindowKind::Main && window.active_tab.as_deref() == Some(tab) && window.peek.is_none() => {
-            Place::Sidebar(window.id)
-        }
-        Some(_) => Place::OverPage,
-    }
-}
-
-fn reveal_card(browser: &Browser, app: &mut App, window: WindowId) {
-    post(browser, app, Some(window), &json!({ "type": "focus", "target": "prompt" }));
+fn is_beside(browser: &Browser, tab: &str) -> bool {
+    browser
+        .windows
+        .showing(tab)
+        .is_some_and(|window| window.kind != WindowKind::Main || window.active_tab.as_deref() != Some(tab) || window.peek.is_some())
 }
 
 pub fn dialog(
@@ -167,10 +148,8 @@ pub fn dialog(
     let Some(tab) = tab_of(browser, webview) else {
         return reply(None);
     };
-    match place_of(browser, &tab) {
-        Place::OverPage if app.show_dialog_in_page(webview) => return,
-        Place::Sidebar(window) => reveal_card(browser, app, window),
-        Place::OverPage | Place::Later => {}
+    if is_beside(browser, &tab) && app.show_dialog_in_page(webview) {
+        return;
     }
     let origin = origin_of(&browser.tab_url(&tab));
     let id = browser.browse.prompts.next_id();
@@ -288,10 +267,20 @@ pub fn file_chooser(browser: &mut Browser, app: &mut App, webview: WebViewId, mu
 }
 
 pub fn forget_tab(browser: &mut Browser, tab: &str) {
-    let (gone, kept): (Vec<Prompt>, Vec<Prompt>) =
-        std::mem::take(&mut browser.browse.prompts.open).into_iter().partition(|prompt| prompt.tab == tab);
-    browser.browse.prompts.open = kept;
     browser.browse.prompts.logins.forget_tab(tab);
+    withdraw(browser, |prompt| prompt.tab == tab);
+}
+
+pub fn forget_page(browser: &mut Browser, tab: &str) {
+    withdraw(browser, |prompt| prompt.tab == tab && matches!(prompt.answer, Answer::Permission(_)));
+}
+
+fn withdraw(browser: &mut Browser, gone: impl Fn(&Prompt) -> bool) {
+    let (gone, kept): (Vec<Prompt>, Vec<Prompt>) = std::mem::take(&mut browser.browse.prompts.open).into_iter().partition(gone);
+    browser.browse.prompts.open = kept;
+    if !gone.is_empty() {
+        browser.windows.mark_dirty();
+    }
     for prompt in gone {
         settle(prompt, false, None);
     }

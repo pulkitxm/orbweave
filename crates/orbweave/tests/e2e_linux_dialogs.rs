@@ -25,6 +25,7 @@ const PAGE_COLOR: [u8; 3] = [0xcc, 0xee, 0xdd];
 const BUTTON_COLORS: [[u8; 3]; 2] = [[0x4f, 0x46, 0xe5], [0x5b, 0x54, 0xe8]];
 const BUTTON_PATCH: usize = 6;
 const SIDEBAR: (u16, u16) = (300, 700);
+const ABOVE_PAGE: (u16, u16) = (1000, 160);
 const SEATLESS_KEYBOARD: &str = "gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed";
 
 const ESCAPE: u8 = 9;
@@ -363,10 +364,10 @@ impl Shown {
         });
     }
 
-    fn button_row(&mut self) -> Option<usize> {
+    fn button_row(&mut self, area: (u16, u16)) -> Option<usize> {
         let corner = self.corner();
-        let picture = self.screen.picture(corner, SIDEBAR);
-        let width = usize::from(SIDEBAR.0);
+        let picture = self.screen.picture(corner, area);
+        let width = usize::from(area.0);
         let filled = |at: usize| {
             (0..BUTTON_PATCH).all(|row| {
                 let start = at + row * width;
@@ -380,12 +381,12 @@ impl Shown {
     fn wait_card(&mut self) {
         self.wait_prompt();
         let last = self.card;
-        self.card = eventually("the prompt in the sidebar", || self.button_row().filter(|row| Some(*row) != last).map(Some));
+        self.card = eventually("the prompt in the sidebar", || self.button_row(SIDEBAR).filter(|row| Some(*row) != last).map(Some));
     }
 
     #[track_caller]
     fn wait_no_card(&mut self) {
-        eventually("the prompt to leave the sidebar", || self.button_row().is_none().then_some(()));
+        eventually("the prompt to leave the sidebar", || self.button_row(SIDEBAR).is_none().then_some(()));
         self.card = None;
     }
 
@@ -498,7 +499,7 @@ fn page_dialogs_are_answered_from_the_keyboard() {
     shown.ok("sidebar.toggle", json!({ "hidden": true }));
     let tab = shown.open("confirm");
     shown.click_page(1);
-    shown.wait_card();
+    eventually("the prompt above the page", || shown.button_row(ABOVE_PAGE).map(|_| ()));
     shown.press(RETURN);
     shown.titled(&tab, "true");
     shown.finish();
