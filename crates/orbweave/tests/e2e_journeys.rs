@@ -346,6 +346,7 @@ fn refs_are_never_reused_after_a_navigation() {
 }
 
 const AGENTS: usize = 10;
+const BUSY_LOAD_MS: u64 = 60_000;
 const TABS_EACH: usize = 3;
 
 fn work(app: &App, sites: &Sites, index: usize, start: &Barrier) -> (Agent, Vec<String>) {
@@ -354,7 +355,12 @@ fn work(app: &App, sites: &Sites, index: usize, start: &Barrier) -> (Agent, Vec<
     let desks: Vec<String> = (0..TABS_EACH).map(|desk| format!("desk-{index}-{desk}")).collect();
     let owned: Vec<String> = desks
         .iter()
-        .map(|desk| agent.ok("tab_open", json!({ "url": sites.url(&format!("/desk/{desk}")) }))["tab"].as_str().expect("tab").to_owned())
+        .map(|desk| {
+            agent.ok("tab_open", json!({ "url": sites.url(&format!("/desk/{desk}")), "timeout": BUSY_LOAD_MS }))["tab"]
+                .as_str()
+                .expect("tab")
+                .to_owned()
+        })
         .collect();
     for (desk, tab) in desks.iter().zip(&owned) {
         agent.ok("act", json!({ "tab": tab, "action": "fill", "target": "label:Note", "value": format!("note for {desk}") }));

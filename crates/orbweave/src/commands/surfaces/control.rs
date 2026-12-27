@@ -379,7 +379,7 @@ fn show(ctx: &mut Ctx<'_>, _args: Value, responder: Responder) {
 pub fn agents_take_over() -> Command {
     let spec = CommandSpec {
         id: "agents.take.over",
-        title: "Take over an agent tab",
+        title: "Take over agent tab",
         summary: "Take over an agent's tab to use it yourself, or hand it back",
         when_to_use: "Use when you want to act in a tab an agent is working in; the agent waits with paused_by_user",
         group: "agents",

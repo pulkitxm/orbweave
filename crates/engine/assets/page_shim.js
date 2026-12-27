@@ -3,7 +3,7 @@
   const channel = String((config && config.channel) || "");
   if (!channel) return;
   const win = window;
-  const doc = document;
+  const bus = win.visualViewport;
   const dispatch = EventTarget.prototype.dispatchEvent;
   const listen = EventTarget.prototype.addEventListener;
   const NativeCustomEvent = CustomEvent;
@@ -12,17 +12,47 @@
   const parse = JSON.parse;
   const apply = Reflect.apply;
   const NativeURL = URL;
-  const clock = () => Date.now();
-  const MAX_QUEUE = 500;
+  const clock = Date.now;
+  const refuse = Event.prototype.preventDefault;
   const MAX_TEXT = 2000;
-  const queue = [];
+  const held = { __proto__: null, console: log(1000), sent: log(1000), dialog: log(100) };
   let connected = false;
   let sequence = 0;
   let policy = { mode: "native", prompt_text: null };
 
+  function log(limit) {
+    return { __proto__: null, limit, last: 0, items: { __proto__: null } };
+  }
+
+  function hold(record, detail) {
+    if (record.k === "res" || record.k === "fail") {
+      const sent = held.sent.items[record.id % held.sent.limit];
+      if (sent && sent.at === record.id) sent.end = detail;
+      return;
+    }
+    const kept = held[record.k === "req" ? "sent" : record.k];
+    kept.last += 1;
+    kept.items[kept.last % kept.limit] = { __proto__: null, at: kept.last, detail, end: null };
+  }
+
+  function lost(kind) {
+    const { limit, last } = held[kind];
+    return last > limit ? last - limit : 0;
+  }
+
+  function release(kind) {
+    const { items, limit, last } = held[kind];
+    for (let at = lost(kind) + 1; at <= last; at++) {
+      const { detail, end } = items[at % limit];
+      post(detail);
+      if (end) post(end);
+    }
+    held[kind] = null;
+  }
+
   function post(detail) {
     try {
-      apply(dispatch, doc, [new NativeCustomEvent(channel, { detail })]);
+      apply(dispatch, bus, [new NativeCustomEvent(channel, { __proto__: null, detail })]);
     } catch (error) {
       return;
     }
@@ -31,12 +61,12 @@
   function emit(record) {
     let detail;
     try {
-      detail = stringify(record);
+      detail = stringify({ __proto__: null, ...record });
     } catch (error) {
       return;
     }
     if (connected) post(detail);
-    else if (queue.length < MAX_QUEUE) queue.push(detail);
+    else hold(record, detail);
   }
 
   function onControl(event) {
@@ -48,9 +78,12 @@
     }
     if (!message || typeof message !== "object") return;
     if (message.type === "hello") {
+      if (connected) return;
       connected = true;
-      const pending = queue.splice(0);
-      for (const detail of pending) post(detail);
+      post(stringify({ __proto__: null, k: "dropped", console: lost("console"), network: lost("sent") }));
+      release("console");
+      release("sent");
+      release("dialog");
     } else if (message.type === "dialogs" && message.policy && typeof message.policy === "object") {
       const mode = message.policy.mode;
       if (mode === "native" || mode === "accept" || mode === "dismiss") {
@@ -59,11 +92,19 @@
     }
   }
 
-  apply(listen, doc, [channel + ":control", onControl, true]);
+  if (!apply(dispatch, bus, [new NativeCustomEvent(channel + ":again", { __proto__: null, cancelable: true })])) return;
+  apply(listen, bus, [channel + ":control", onControl]);
+  apply(listen, bus, [
+    channel + ":again",
+    (event) => {
+      apply(refuse, event, []);
+      watch();
+    },
+  ]);
 
   function absolute(raw) {
     try {
-      return new NativeURL(String(raw), doc.baseURI).href.slice(0, MAX_TEXT);
+      return new NativeURL(String(raw), win.document.baseURI).href.slice(0, MAX_TEXT);
     } catch (error) {
       return String(raw).slice(0, MAX_TEXT);
     }
@@ -156,22 +197,29 @@
     }
   }
 
-  apply(listen, win, [
-    "error",
-    (event) => {
-      if (!event || event.target !== win) return;
-      const stack = event.error && typeof event.error.stack === "string" ? event.error.stack.slice(0, MAX_TEXT) : null;
-      emit({ k: "console", level: "pageerror", text: String(event.message || "error").slice(0, MAX_TEXT), source: event.filename || null, line: event.lineno || null, stack, t: clock() });
-    },
-    true,
-  ]);
+  function onError(event) {
+    if (!event || event.target !== win) return;
+    const stack = event.error && typeof event.error.stack === "string" ? event.error.stack.slice(0, MAX_TEXT) : null;
+    emit({ k: "console", level: "pageerror", text: String(event.message || "error").slice(0, MAX_TEXT), source: event.filename ? String(event.filename).slice(0, MAX_TEXT) : null, line: event.lineno || null, stack, t: clock() });
+  }
 
-  apply(listen, win, [
-    "unhandledrejection",
-    (event) => {
-      emit({ k: "console", level: "pageerror", text: "Unhandled rejection: " + describe(event && event.reason, 0, []), t: clock() });
-    },
-  ]);
+  function onRejection(event) {
+    emit({ k: "console", level: "pageerror", text: "Unhandled rejection: " + describe(event && event.reason, 0, []), t: clock() });
+  }
+
+  function onLeave(event) {
+    if (policy.mode !== "accept") return;
+    event.stopImmediatePropagation();
+    emit({ k: "dialog", kind: "beforeunload", message: "", mode: policy.mode, result: true, t: clock() });
+  }
+
+  function watch() {
+    apply(listen, win, ["error", onError, true]);
+    apply(listen, win, ["unhandledrejection", onRejection]);
+    apply(listen, win, ["beforeunload", onLeave, true]);
+  }
+  watch();
+  new MutationObserver(watch).observe(win.document, { __proto__: null, childList: true });
 
   const originalFetch = win.fetch;
   if (typeof originalFetch === "function") {
@@ -222,7 +270,7 @@
       const xhr = this;
       let failure = null;
       emit({ k: "req", id, type: "xhr", method: meta.method, url: meta.url, t: clock() });
-      for (const kind of ["error", "abort", "timeout"]) apply(listen, xhr, [kind, () => (failure = kind), { once: true }]);
+      for (const kind of ["error", "abort", "timeout"]) apply(listen, xhr, [kind, () => (failure = kind), { __proto__: null, once: true }]);
       apply(listen, xhr, [
         "loadend",
         () => {
@@ -241,7 +289,7 @@
           }
           emit({ k: "res", id, status: xhr.status, size, t: clock() });
         },
-        { once: true },
+        { __proto__: null, once: true },
       ]);
       return apply(xhrSend, this, arguments);
     };
@@ -296,24 +344,12 @@
       const mode = policy.mode;
       if (mode === "native") {
         const answer = apply(originalPrompt, this, arguments);
-        emit({ k: "dialog", kind: "prompt", message: dialogText(message), default: fallback == null ? null : String(fallback), mode, result: answer, t: clock() });
+        emit({ k: "dialog", kind: "prompt", message: dialogText(message), default: fallback == null ? null : dialogText(fallback), mode, result: answer !== null, t: clock() });
         return answer;
       }
       const answer = mode === "accept" ? (policy.prompt_text != null ? policy.prompt_text : fallback == null ? "" : String(fallback)) : null;
-      emit({ k: "dialog", kind: "prompt", message: dialogText(message), default: fallback == null ? null : String(fallback), mode, result: answer, t: clock() });
+      emit({ k: "dialog", kind: "prompt", message: dialogText(message), default: fallback == null ? null : dialogText(fallback), mode, result: answer, t: clock() });
       return answer;
     };
   }
-
-  apply(listen, win, [
-    "beforeunload",
-    (event) => {
-      if (policy.mode !== "accept") return;
-      event.stopImmediatePropagation();
-      emit({ k: "dialog", kind: "beforeunload", message: "", mode: policy.mode, result: true, t: clock() });
-    },
-    true,
-  ]);
-
-  post(stringify({ k: "hello", t: clock() }));
 })

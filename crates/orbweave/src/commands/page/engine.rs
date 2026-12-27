@@ -1,13 +1,14 @@
 use std::time::{Duration, Instant};
 
 use orbweave_engine::{EngineError, ErrorCode as EngineCode};
-use orbweave_platform::{App, World};
+use orbweave_platform::{App, WebViewId, World};
 use serde_json::{Value, json};
 
 use super::common::{Then, deadline, remaining};
 use super::secrecy::SHORTEST_KEPT;
 use crate::browser::Browser;
 use crate::commands::env::dangerous::{built_in_refusal, refusal, script_refusal};
+use crate::commands::env::util::eval;
 use crate::error::{CommandError, ErrorCode, Failure};
 
 const READY_WAIT: u64 = 10_000;
@@ -17,6 +18,7 @@ const HALT_JS: &str = "if (typeof __orbweave !== \"undefined\") __orbweave.halt(
 
 pub struct PendingCall {
     pub tab: String,
+    pub agent: bool,
     pub done: Then<Value>,
 }
 
@@ -39,7 +41,7 @@ pub fn failure(error: EngineError) -> Failure {
         }
         EngineCode::NoOption => command(ErrorCode::NotFound, "one of the options listed, or snapshot"),
         EngineCode::Timeout => command(ErrorCode::Timeout, "wait_for a page condition, or raise timeout"),
-        EngineCode::NotReady => command(ErrorCode::Timeout, "wait_for load"),
+        EngineCode::NotReady | EngineCode::NotLoaded => command(ErrorCode::Timeout, "wait_for load"),
         EngineCode::Unsupported => command(ErrorCode::UnsupportedOnPlatform, "capabilities"),
         EngineCode::InvalidArgs | EngineCode::EvalError => Failure::Usage(message),
         EngineCode::Other(code) => match code.as_str() {
@@ -115,14 +117,56 @@ pub fn call_on(browser: &mut Browser, app: &mut App, tab: &str, site: Option<&st
         return done(browser, app, Err(Failure::Command(error)));
     }
     let body = super::scripts::guard(site) + &orbweave_engine::op_body(op, &args);
-    run_body(browser, app, tab, World::Agent, body, deadline(READY_WAIT), done);
+    call_eval(browser, app, tab, World::Agent, body, done);
 }
 
 pub fn call_eval(browser: &mut Browser, app: &mut App, tab: &str, world: World, body: String, done: Then<Value>) {
-    run_body(browser, app, tab, world, body, deadline(READY_WAIT), done);
+    let loads = world == World::Agent && !browser.page.tab(tab).loaded;
+    run_body(browser, app, tab, Script { world, body, loads }, deadline(READY_WAIT), done);
 }
 
-fn run_body(browser: &mut Browser, app: &mut App, tab: &str, world: World, body: String, until: Instant, done: Then<Value>) {
+fn mark_loaded(browser: &mut Browser, tab: &str, navigations: u64) {
+    if let Some(state) = browser.page.tabs.get_mut(tab).filter(|state| state.navigations == navigations) {
+        state.loaded = true;
+    }
+}
+
+pub fn load_ahead(browser: &mut Browser, app: &mut App, tab: &str, webview: WebViewId) {
+    let source = orbweave_engine::load_script(&browser.page.channel) + "return typeof __orbweave !== \"undefined\";";
+    let tab = tab.to_owned();
+    let navigations = browser.page.tab(&tab).navigations;
+    eval(
+        app,
+        webview,
+        World::Agent,
+        &source,
+        Box::new(move |browser, _, reply| {
+            if reply.is_ok_and(|loaded| loaded == true) {
+                mark_loaded(browser, &tab, navigations);
+            }
+        }),
+    );
+}
+
+struct Script {
+    world: World,
+    body: String,
+    loads: bool,
+}
+
+impl Script {
+    fn source(&self, browser: &mut Browser, tab: &str, id: u64) -> String {
+        if self.world != World::Agent {
+            return self.body.clone();
+        }
+        let mark = browser.page.tab(tab).mark;
+        let load = if self.loads { orbweave_engine::load_script(&browser.page.channel) } else { String::new() };
+        let resume = if mark == (0, 0) { String::new() } else { orbweave_engine::resume_script(mark) };
+        [orbweave_engine::enter_script(id), load, resume, self.body.clone()].concat()
+    }
+}
+
+fn run_body(browser: &mut Browser, app: &mut App, tab: &str, script: Script, until: Instant, done: Then<Value>) {
     let halted = browser.page.halted.get(tab).filter(|(since, _)| since.elapsed() < HALT_LASTS).map(|(_, error)| error.clone());
     if let Some(error) = halted.or_else(|| super::dialog_blocks(browser, tab)).or_else(|| script_refusal(browser, tab)) {
         return done(browser, app, Err(Failure::Command(error)));
@@ -131,26 +175,37 @@ fn run_body(browser: &mut Browser, app: &mut App, tab: &str, world: World, body:
         return done(browser, app, Err(Failure::Command(CommandError::not_found(format!("{tab} has no live page")).with_hint("tab_open"))));
     };
     let id = hold(browser, tab, done);
+    if let Some(call) = browser.page.calls.get_mut(&id) {
+        call.agent = script.world == World::Agent;
+    }
+    if script.world == World::Agent {
+        browser.page.tab(tab).called = true;
+    }
     let tab = tab.to_owned();
-    let retry_body = body.clone();
-    let mark = browser.page.tab(&tab).mark;
-    let body = if world == World::Agent && mark != (0, 0) { orbweave_engine::resume_script(mark) + &body } else { body };
+    let source = script.source(browser, &tab, id);
+    let navigations = browser.page.tab(&tab).navigations;
     app.eval(
         webview,
-        world,
-        &body,
+        script.world,
+        &source,
         Box::new(move |app, reply| {
             crate::browser::with(app, move |browser, app| {
                 let Some(pending) = browser.page.calls.remove(&id) else {
                     return;
                 };
-                let (mark, parsed) = read_reply(world, reply);
+                let (mark, parsed) = read_reply(script.world, reply);
+                if mark.is_some() {
+                    mark_loaded(browser, &tab, navigations);
+                }
                 if let Some((refs, snapshots)) = mark
                     && let Some(state) = browser.page.tabs.get_mut(&tab)
                 {
                     state.mark = (state.mark.0.max(refs), state.mark.1.max(snapshots));
                 }
                 match parsed {
+                    Err(error) if error.code == EngineCode::NotLoaded && remaining(until) > 0 => {
+                        run_body(browser, app, &tab, Script { loads: true, ..script }, until, pending.done);
+                    }
                     Err(error) if retryable(&error) && remaining(until) > 0 && browser.tabs.webview(&tab).is_some() => {
                         let done = pending.done;
                         browser.timers.after(
@@ -159,7 +214,7 @@ fn run_body(browser: &mut Browser, app: &mut App, tab: &str, world: World, body:
                                 let replaced = browser.tabs.webview(&tab) != Some(webview);
                                 match refusal(browser, &tab).filter(|_| replaced) {
                                     Some(refusal) => done(browser, app, Err(Failure::Command(refusal))),
-                                    None => run_body(browser, app, &tab, world, retry_body, until, done),
+                                    None => run_body(browser, app, &tab, Script { loads: false, ..script }, until, done),
                                 }
                             }),
                         );
@@ -208,7 +263,7 @@ fn retryable(error: &EngineError) -> bool {
 pub fn hold(browser: &mut Browser, tab: &str, done: Then<Value>) -> u64 {
     browser.page.next_call += 1;
     let id = browser.page.next_call;
-    browser.page.calls.insert(id, PendingCall { tab: tab.to_owned(), done });
+    browser.page.calls.insert(id, PendingCall { tab: tab.to_owned(), agent: false, done });
     super::stopped::watch(browser, tab);
     id
 }
@@ -217,6 +272,25 @@ pub fn release(browser: &mut Browser, app: &mut App, id: u64, result: Result<Val
     if let Some(call) = browser.page.calls.remove(&id) {
         (call.done)(browser, app, result);
     }
+}
+
+pub fn drop_lost_calls(browser: &mut Browser, app: &mut App, tab: &str, webview: WebViewId) {
+    let ids: Vec<u64> = browser.page.calls.iter().filter(|(_, call)| call.agent && call.tab == tab).map(|(id, _)| *id).collect();
+    if ids.is_empty() {
+        return;
+    }
+    eval(
+        app,
+        webview,
+        World::Agent,
+        &orbweave_engine::lost_script(&ids),
+        Box::new(|browser, app, reply| {
+            let lost: Vec<u64> = reply.ok().and_then(|lost| serde_json::from_value(lost).ok()).unwrap_or_default();
+            for id in lost {
+                release(browser, app, id, Err(Failure::Internal("the page went away during the call".into())));
+            }
+        }),
+    );
 }
 
 pub fn fail_calls(browser: &mut Browser, app: &mut App, tab: &str, error: &CommandError) {

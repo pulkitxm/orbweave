@@ -74,7 +74,7 @@ impl<T> MainOnly<T> {
     }
 }
 
-fn on_main<T: Send + 'static>(job: impl FnOnce(Result<T, String>) + 'static) -> Answer<T> {
+pub(crate) fn on_main<T: Send + 'static>(job: impl FnOnce(Result<T, String>) + 'static) -> Answer<T> {
     let job = MainOnly(ManuallyDrop::new(job));
     Box::new(move |result| Proxy::new().send(Box::new(move |_| job.open()(result))))
 }

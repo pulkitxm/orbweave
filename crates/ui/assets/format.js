@@ -66,11 +66,11 @@
   function timeLeft(received, total, elapsedMs) {
     if (!total || !received || !elapsedMs || received >= total) return '';
     const seconds = ((total - received) * elapsedMs) / received / 1000;
-    if (seconds < 60) return 'Less than a minute left';
+    if (seconds < 60) return 'Under 1 min left';
     const minutes = Math.round(seconds / 60);
-    if (minutes < 60) return minutes === 1 ? 'About 1 minute left' : 'About ' + minutes + ' minutes left';
+    if (minutes < 60) return minutes + ' min left';
     const hours = Math.round(minutes / 60);
-    return hours === 1 ? 'About 1 hour left' : 'About ' + hours + ' hours left';
+    return hours === 1 ? '1 hour left' : hours + ' hours left';
   }
 
   function count(n) {
@@ -117,8 +117,10 @@
     if (download.state === 'done') return bytes(download.total || download.received);
     const got = bytes(download.received || 0);
     const left = timeLeft(download.received, download.total, typeof download.started_ms === 'number' && now ? now - download.started_ms : 0);
-    const sizes = download.total ? got + ' of ' + bytes(download.total) : got;
-    return left ? sizes + ', ' + left : sizes;
+    const whole = bytes(download.total || 0);
+    const unit = whole.slice(whole.indexOf(' '));
+    const sizes = download.total ? (got.endsWith(unit) ? got.slice(0, -unit.length) : got) + ' of ' + whole : got;
+    return left ? left + ', ' + sizes : sizes;
   }
 
   function looksLikeUrl(text) {

@@ -1,10 +1,11 @@
-use orbweave_core::{AgentAccess, Folder, Node, Space, new_id};
+use orbweave_core::{AgentAccess, Folder, Node, Section, Space, new_id};
 use orbweave_platform::App;
 use orbweave_registry::{Effects, Example, Field, Permission, Shape};
 use serde_json::{Value, json};
 
 use super::{Spec, field, flag, invalid, text};
 use crate::browser::Browser;
+use crate::browser::tabs::OpenTab;
 use crate::browser::windows;
 use crate::command::{Caller, Command, Ctx, Responder};
 use crate::commands::surfaces::policy;
@@ -395,6 +396,13 @@ fn create(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     }
     ctx.browser.events.emit("space.created", json!({ "space": id, "ephemeral": ephemeral }));
     if flag(&args, "switch") == Some(true) {
+        if ephemeral && !ctx.caller.is_agent() {
+            let url = windows::initial_url(ctx.browser);
+            let request = OpenTab { url, space: Some(id.clone()), background: false, owner: None, section: Some(Section::Today) };
+            if let Err(error) = ctx.browser.open_tab_hidden(ctx.app, request) {
+                return responder.fail(error);
+            }
+        }
         switch_to(ctx.browser, ctx.app, &id);
     }
     ctx.browser.changed();
@@ -511,11 +519,10 @@ pub fn switch_to(browser: &mut Browser, app: &mut App, id: &str) {
     match shown {
         Some(tab) => windows::show_tab(browser, app, &tab),
         None => {
-            if let Some(window) = browser.windows.list.first_mut()
-                && let Some(previous) = window.active_tab.take()
-                && let Some(webview) = browser.tabs.webview(&previous)
-            {
-                app.set_visible(webview, false);
+            if let Some(window) = browser.windows.list.first_mut() {
+                window.active_tab = None;
+                let window = window.id;
+                windows::present(browser, app, window);
             }
         }
     }

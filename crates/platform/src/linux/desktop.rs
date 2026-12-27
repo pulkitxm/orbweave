@@ -4,29 +4,55 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
-use super::dispatch;
 use super::ffi::{
-    FALSE, GError, GValue, Ptr, borrowed, cstring, g_app_info_launch_default_for_uri, g_bus_get_sync, g_dbus_connection_call,
-    g_dbus_connection_call_finish, g_error_free, g_file_get_uri, g_file_new_for_path, g_main_context_iteration, g_object_unref,
-    g_value_get_string, g_value_init, g_value_unset, g_variant_builder_add_value, g_variant_builder_end, g_variant_builder_new,
-    g_variant_builder_unref, g_variant_new_string, g_variant_new_tuple, g_variant_type_free, g_variant_type_new, g_variant_unref,
-    gdk_clipboard_get_content, gdk_clipboard_is_local, gdk_clipboard_read_text_async, gdk_clipboard_read_text_finish,
-    gdk_clipboard_set_text, gdk_content_provider_get_value, gdk_display_get_clipboard, gdk_display_get_default, owned,
+    FALSE, GError, GValue, Ptr, borrowed, cstring, g_app_info_launch_default_for_uri_async, g_app_info_launch_default_for_uri_finish,
+    g_dbus_connection_call, g_dbus_connection_call_finish, g_error_free, g_file_get_uri, g_file_new_for_path, g_file_query_default_handler,
+    g_main_context_iteration, g_object_unref, g_value_get_string, g_value_init, g_value_unset, g_variant_builder_add_value,
+    g_variant_builder_end, g_variant_builder_new, g_variant_builder_unref, g_variant_new_string, g_variant_new_tuple, g_variant_type_free,
+    g_variant_type_new, g_variant_unref, gdk_clipboard_get_content, gdk_clipboard_is_local, gdk_clipboard_read_text_async,
+    gdk_clipboard_read_text_finish, gdk_clipboard_set_text, gdk_content_provider_get_value, gdk_display_get_clipboard,
+    gdk_display_get_default, owned, take_error,
 };
+use super::{dispatch, session_bus};
 
-const SESSION_BUS: c_int = 2;
 const TYPE_STRING: usize = 16 << 2;
 const CALL_TIMEOUT_MS: c_int = 5000;
 const CLIPBOARD_WAIT: Duration = Duration::from_secs(2);
 
-fn launch(uri: &str) -> bool {
-    let uri = cstring(uri);
+unsafe extern "C" fn on_launched(_source: Ptr, result: Ptr, _data: Ptr) {
     let mut error: *mut GError = std::ptr::null_mut();
-    let launched = unsafe { g_app_info_launch_default_for_uri(uri.as_ptr(), std::ptr::null_mut(), &mut error) } != FALSE;
-    if !error.is_null() {
-        unsafe { g_error_free(error) };
+    if unsafe { g_app_info_launch_default_for_uri_finish(result, &mut error) } == FALSE {
+        eprintln!("orbweave-platform: no app opened the address: {}", take_error(error));
     }
-    launched
+}
+
+pub(crate) fn launch(uri: &str) {
+    let uri = cstring(uri);
+    let null = std::ptr::null_mut();
+    unsafe { g_app_info_launch_default_for_uri_async(uri.as_ptr(), null, null, Some(on_launched), null) };
+}
+
+fn portals_open_files() -> bool {
+    Path::new("/.flatpak-info").exists() || std::env::var_os("SNAP").is_some()
+}
+
+pub(crate) fn has_app_for(path: &Path) -> bool {
+    if !path.exists() || portals_open_files() {
+        return path.exists();
+    }
+    let path = cstring(&path.to_string_lossy());
+    let mut error: *mut GError = std::ptr::null_mut();
+    unsafe {
+        let file = g_file_new_for_path(path.as_ptr());
+        let app = g_file_query_default_handler(file, std::ptr::null_mut(), &mut error);
+        g_object_unref(file);
+        if app.is_null() {
+            take_error(error);
+            return false;
+        }
+        g_object_unref(app);
+    }
+    true
 }
 
 pub(crate) fn open_external(url: &str) {
@@ -58,7 +84,6 @@ unsafe extern "C" fn on_revealed(source: Ptr, result: Ptr, data: Ptr) {
             launch(folder);
         }
     }
-    unsafe { g_object_unref(source) };
 }
 
 fn show_items_parameters(uri: &str) -> Ptr {
@@ -81,12 +106,11 @@ pub(crate) fn reveal_path(path: &Path) {
         return;
     };
     let fallback = path.parent().and_then(file_uri);
-    let mut error: *mut GError = std::ptr::null_mut();
-    let bus = unsafe { g_bus_get_sync(SESSION_BUS, std::ptr::null_mut(), &mut error) };
+    session_bus::with(move |bus| show_in_folder(bus, &uri, fallback));
+}
+
+fn show_in_folder(bus: Ptr, uri: &str, fallback: Option<String>) {
     if bus.is_null() {
-        if !error.is_null() {
-            unsafe { g_error_free(error) };
-        }
         if let Some(folder) = fallback {
             launch(&folder);
         }
@@ -106,7 +130,7 @@ pub(crate) fn reveal_path(path: &Path) {
             object.as_ptr(),
             interface.as_ptr(),
             method.as_ptr(),
-            show_items_parameters(&uri),
+            show_items_parameters(uri),
             std::ptr::null_mut(),
             0,
             CALL_TIMEOUT_MS,

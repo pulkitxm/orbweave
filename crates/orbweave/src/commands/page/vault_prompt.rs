@@ -5,6 +5,7 @@ use orbweave_core::PageSettings;
 use orbweave_platform::{App, UserScript, WebViewId, World};
 use serde_json::{Value, json};
 
+use super::vault_queue;
 use super::vault_store::{Login, existing_login, never_saves, save_login, site_origin, stored_secret};
 use crate::browser::Browser;
 use crate::commands::browse::prompts;
@@ -199,11 +200,6 @@ pub fn on_record(browser: &mut Browser, app: &mut App, tab: &str, webview: WebVi
     let Some(id) = browser.browse.prompts.logins.record(&browser.settings.page, tab, &origin, visit, record, Instant::now()) else {
         return;
     };
-    let held = browser.browse.prompts.logins.held.get(tab);
-    if held.is_none_or(|candidate| offer_kind(&browser.settings.page, &candidate.login, stored_password).is_none()) {
-        browser.browse.prompts.logins.take(tab, id);
-        return;
-    }
     let holder = tab.to_owned();
     browser.timers.after(
         HOLD,
@@ -253,26 +249,36 @@ fn check(browser: &mut Browser, app: &mut App, tab: String, id: u64) {
             if verdict == Verdict::Offer
                 && watched(browser, &tab)
                 && let Some(login) = login
-                && let Some(kind) = offer_kind(&browser.settings.page, &login, stored_password)
             {
-                prompts::offer_login(browser, &tab, kind, login, HOLD);
+                let settings = browser.settings.page.clone();
+                vault_queue::read(
+                    browser,
+                    move || (offer_kind(&settings, &login, stored_password), login),
+                    move |browser, _app, (kind, login)| {
+                        let wanted = watched(browser, &tab) && !never_saves(&browser.settings.page, &login.origin);
+                        if let Some(kind) = kind.filter(|_| wanted) {
+                            prompts::offer_login(browser, &tab, kind, login, HOLD);
+                        }
+                    },
+                );
             }
         }),
     );
 }
 
-pub fn answer(browser: &mut Browser, app: &mut App, login: &Login, allow: bool, never: bool) -> Result<(), CommandError> {
-    if allow {
-        save_login(&mut browser.settings.page, login)?;
-        browser.changed();
-    } else if never && !never_saves(&browser.settings.page, &login.origin) {
-        browser.settings.page.never_save.push(login.origin.clone());
-        browser.changed();
-        for tab in browser.tabs.live_ids() {
-            push_config(browser, app, &tab);
-        }
+pub fn save(browser: &mut Browser, login: Login, done: impl FnOnce(&mut Browser, &mut App, Result<(), CommandError>) + 'static) {
+    vault_queue::change(browser, move |settings| save_login(settings, &login).map(|_| ()), done);
+}
+
+pub fn never_save(browser: &mut Browser, app: &mut App, origin: &str) {
+    if never_saves(&browser.settings.page, origin) {
+        return;
     }
-    Ok(())
+    browser.settings.page.never_save.push(origin.to_owned());
+    browser.changed();
+    for tab in browser.tabs.live_ids() {
+        push_config(browser, app, &tab);
+    }
 }
 
 #[cfg(test)]

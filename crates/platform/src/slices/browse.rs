@@ -71,6 +71,7 @@ pub enum MemoryPressure {
 #[derive(Debug)]
 pub enum BrowseEvent {
     MemoryPressure(MemoryPressure),
+    PageFocused(WebViewId),
     SaveRequested(SaveRequest),
     SaveChosen { id: u32, path: PathBuf },
 }

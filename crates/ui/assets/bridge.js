@@ -8,10 +8,10 @@
   let state = null;
 
   function channel() {
+    if (typeof root.orbweaveHost === 'function') return (text) => root.orbweaveHost(text);
     const handlers = root.webkit && root.webkit.messageHandlers;
     if (handlers && handlers.chrome) return (text) => handlers.chrome.postMessage(text);
     if (root.chrome && root.chrome.webview) return (text) => root.chrome.webview.postMessage(text);
-    if (typeof root.orbweaveHost === 'function') return (text) => root.orbweaveHost(text);
     return null;
   }
 

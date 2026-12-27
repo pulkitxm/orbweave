@@ -175,10 +175,10 @@ fn run_find(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
             crate::browser::with(app, move |browser, app| {
                 browser.browse.find.insert(&caller, &tab, Search { text: text.clone(), current, total });
                 browser.windows.mark_dirty();
-                if total > 0
-                    && let Some(webview) = browser.tabs.webview(&tab)
-                {
-                    app.find(webview, &text, false, Box::new(|_, _| {}));
+                match browser.tabs.webview(&tab) {
+                    Some(webview) if total > 0 => app.find(webview, &text, false, Box::new(|_, _| {})),
+                    Some(webview) => app.end_find(webview),
+                    None => {}
                 }
                 responder.ok(json!({ "tab": tab, "text": text, "matches": total, "current": current, "snippets": found }));
             });
@@ -275,6 +275,7 @@ fn find_close() -> Command {
         };
         let closed = ctx.browser.browse.find.remove(ctx.caller, &tab).is_some();
         if let Some(webview) = ctx.browser.tabs.webview(&tab) {
+            ctx.app.end_find(webview);
             ctx.app.eval(webview, World::Agent, CLEAR_MATCH, Box::new(|_, _| {}));
         }
         ctx.browser.windows.mark_dirty();

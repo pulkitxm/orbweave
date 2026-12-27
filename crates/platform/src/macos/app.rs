@@ -28,7 +28,9 @@ use super::strings::{error_message, ns, object_to_json, parse_url, url_string};
 use super::views::FlippedView;
 use super::webview::{self, Build, WebViewEntry, Worlds, load_address, set_occlusion_detection, view_rect};
 use super::window::{self, HostParts, WindowParts, content_size};
+use crate::link_cleaning::cleaned_moves;
 use crate::script::{AGENT_WORLD, chrome_receive, eval_body};
+use crate::slices::browse::BrowseEvent;
 use crate::types::{
     Content, Cookie, Corners, Event, HostId, Image, Key, Menu, Modifiers, Parent, Rect, Reply, Store, WebViewId, WebViewOptions, WindowId,
     WindowOptions, World,
@@ -99,6 +101,10 @@ impl App {
         self.webviews.get(&id).map(|entry| entry.view.clone())
     }
 
+    pub(crate) fn other_views(&self, id: WebViewId) -> impl Iterator<Item = &objc2_web_kit::WKWebView> {
+        self.webviews.iter().filter(move |(other, _)| **other != id).map(|(_, entry)| &*entry.view)
+    }
+
     pub(crate) fn ns_window(&self, id: WindowId) -> Option<Retained<objc2_app_kit::NSWindow>> {
         self.windows.get(&id).map(|parts| parts.window.clone())
     }
@@ -120,12 +126,16 @@ impl App {
         let mtm = self.mtm;
         self.stores
             .entry(store)
-            .or_insert_with(|| match store {
-                Store::Persistent(bytes) => match NSUUID::from_string(&ns(&uuid_string(bytes))) {
-                    Some(identifier) => unsafe { WKWebsiteDataStore::dataStoreForIdentifier(&identifier, mtm) },
-                    None => unsafe { WKWebsiteDataStore::nonPersistentDataStore(mtm) },
-                },
-                Store::Ephemeral(_) => unsafe { WKWebsiteDataStore::nonPersistentDataStore(mtm) },
+            .or_insert_with(|| {
+                let made = match store {
+                    Store::Persistent(bytes) => match NSUUID::from_string(&ns(&uuid_string(bytes))) {
+                        Some(identifier) => unsafe { WKWebsiteDataStore::dataStoreForIdentifier(&identifier, mtm) },
+                        None => unsafe { WKWebsiteDataStore::nonPersistentDataStore(mtm) },
+                    },
+                    Store::Ephemeral(_) => unsafe { WKWebsiteDataStore::nonPersistentDataStore(mtm) },
+                };
+                super::test_network::apply(&made);
+                made
             })
             .clone()
     }
@@ -295,6 +305,7 @@ impl App {
 
     pub fn destroy_webview(&mut self, id: WebViewId) {
         self.last_pages.retain(|_, page| *page != id);
+        cleaned_moves(|moves| moves.forget(id));
         if let Some(entry) = self.webviews.remove(&id) {
             entry.navigation.failure_page_ends();
             entry.teardown();
@@ -443,10 +454,11 @@ impl App {
         let Some(parts) = self.windows.get(&window) else {
             return;
         };
-        let inside = |entry: &WebViewEntry| entry.parent == Parent::Window(window) && !entry.chrome;
+        let inside = |entry: &WebViewEntry| entry.parent == Parent::Window(window) && !entry.interface;
         let page = self.webviews.iter().find(|(_, entry)| inside(entry) && holds_keyboard(&parts.window, &entry.view));
-        if let Some((page, _)) = page {
-            self.last_pages.insert(window, *page);
+        if let Some(page) = page.map(|(page, _)| *page) {
+            self.last_pages.insert(window, page);
+            runtime::emit(Event::Browse(BrowseEvent::PageFocused(page)));
         }
     }
 
@@ -454,6 +466,7 @@ impl App {
         let Some(entry) = self.webviews.get(&id) else {
             return;
         };
+        cleaned_moves(|moves| moves.forget(id));
         if !load_address(&entry.view, url) {
             runtime::emit(Event::LoadFailed { webview: id, url: url.to_string(), error: "invalid URL".to_string() });
         }
@@ -581,6 +594,8 @@ impl App {
             None => dispatch::fail_later(reply, "unknown web view"),
         }
     }
+
+    pub fn end_find(&mut self, _id: WebViewId) {}
 
     pub fn session_state(&self, id: WebViewId) -> Option<Vec<u8>> {
         session::save(&self.webviews.get(&id)?.view)

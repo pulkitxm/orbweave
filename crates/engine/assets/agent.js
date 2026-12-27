@@ -4,12 +4,6 @@
   if (host.__orbweave && typeof host.__orbweave.run === "function") return host.__orbweave;
   const channel = String((config && config.channel) || "");
 
-  const refuseCookies = () => {
-    throw new Error("scripts in the agent world cannot use cookies; use cookies_get");
-  };
-  if (typeof Document === "function") Object.defineProperty(Document.prototype, "cookie", { get: refuseCookies, set: refuseCookies, enumerable: true, configurable: false });
-  if ("cookieStore" in host) Object.defineProperty(host, "cookieStore", { get: refuseCookies, enumerable: true, configurable: false });
-
   const ELEMENT_NODE = 1;
   const TEXT_NODE = 3;
   const DOCUMENT_NODE = 9;
@@ -2419,18 +2413,19 @@
     let observer = null;
     let policy = { mode: "native", prompt_text: null };
     function control(message) {
-      if (!channel || typeof document === "undefined") return;
+      if (!channel || !host.visualViewport) return;
       try {
-        document.dispatchEvent(new CustomEvent(channel + ":control", { detail: JSON.stringify(message) }));
+        visualViewport.dispatchEvent(new CustomEvent(channel + ":control", { detail: JSON.stringify(message) }));
       } catch (error) {
         return;
       }
     }
     function receive(record) {
       if (!record || typeof record !== "object") return;
-      if (record.k === "hello") {
-        control({ type: "hello" });
-        if (policy.mode !== "native") control({ type: "dialogs", policy });
+      if (record.k === "dropped") {
+        droppedConsole += record.console;
+        consoleSequence += record.console;
+        droppedNetwork += record.network;
         return;
       }
       if (record.k === "console") {
@@ -2442,7 +2437,7 @@
         return;
       }
       if (record.k === "req") {
-        lastActivity = clock.now();
+        active(record.t);
         requests.set(record.id, { id: record.id, type: record.type, method: record.method, url: record.url, status: null, start: record.t, end: null, duration_ms: null, size: null, error: null });
         if (requests.size > LOG_LIMIT) {
           requests.delete(requests.keys().next().value);
@@ -2451,7 +2446,7 @@
         return;
       }
       if (record.k === "res" || record.k === "fail") {
-        lastActivity = clock.now();
+        active(record.t);
         const entry = requests.get(record.id);
         if (!entry) return;
         entry.end = record.t;
@@ -2467,6 +2462,9 @@
         if (dialogs.length > 100) dialogs.shift();
       }
     }
+    function active(time) {
+      lastActivity = Math.max(lastActivity, clock.now() - Math.max(0, Date.now() - time));
+    }
     function onEvent(event) {
       let record;
       try {
@@ -2477,8 +2475,8 @@
       receive(record);
     }
     function install() {
-      if (!channel || typeof document === "undefined" || typeof document.addEventListener !== "function") return;
-      document.addEventListener(channel, onEvent, true);
+      if (!channel || !host.visualViewport) return;
+      visualViewport.addEventListener(channel, onEvent);
       control({ type: "hello" });
     }
     function inflight() {
@@ -2553,7 +2551,7 @@
 
   const waiting = (() => {
     const ROUTE_PATIENCE = 400;
-    let address = String(location.href);
+    let address = String(host.__orbweaveStart || location.href);
     function routeShown() {
       const words = () => (document.body ? document.body.textContent : "");
       const moved = String(location.href) !== address;

@@ -9,6 +9,8 @@ use crate::slices::browse::{BrowseEvent, MemoryPressure};
 use crate::types::{Event, WebViewId};
 
 const PRESSURE_FILE: &str = "/proc/pressure/memory";
+const MEMORY_FILE: &str = "/proc/meminfo";
+const PLENTY_SHARE: u64 = 4;
 const SOME_TASKS_STALL: &[u8] = b"some 200000 2000000\0";
 const ALL_TASKS_STALL: &[u8] = b"full 200000 2000000\0";
 const PRIORITY_DEFAULT: c_int = 0;
@@ -24,8 +26,18 @@ unsafe extern "C" fn on_stall(_fd: c_int, condition: c_uint, data: Ptr) -> c_int
     if condition & IO_ERROR != 0 {
         return FALSE;
     }
-    emit(if data.is_null() { MemoryPressure::Low } else { MemoryPressure::Critical });
+    if !std::fs::read_to_string(MEMORY_FILE).is_ok_and(|memory| plenty_available(&memory)) {
+        emit(if data.is_null() { MemoryPressure::Low } else { MemoryPressure::Critical });
+    }
     TRUE
+}
+
+fn plenty_available(memory: &str) -> bool {
+    let kilobytes = |name: &str| -> Option<u64> {
+        let line = memory.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix(':'))?;
+        line.trim().strip_suffix(" kB")?.parse().ok()
+    };
+    kilobytes("MemAvailable").zip(kilobytes("MemTotal")).is_some_and(|(available, total)| available > total / PLENTY_SHARE)
 }
 
 fn watch_stalls(trigger: &[u8], pressure: MemoryPressure) -> std::io::Result<()> {
@@ -65,6 +77,14 @@ impl super::App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stall_counts_only_when_little_memory_is_left() {
+        let memory = |available: u64| format!("MemTotal:       16000000 kB\nMemFree:          200000 kB\nMemAvailable:   {available} kB\n");
+        assert!(plenty_available(&memory(10_000_000)));
+        assert!(!plenty_available(&memory(4_000_000)) && !plenty_available(&memory(100)));
+        assert!(!plenty_available("MemTotal: 16000000 kB\n") && !plenty_available(""));
+    }
 
     #[test]
     fn only_the_last_warning_level_is_critical() {

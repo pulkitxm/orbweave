@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::Duration;
 
 use orbweave_core::{PageSettings, VaultEntry, origin_allows, origin_host};
 use orbweave_sys::keychain::{self, KeychainError};
@@ -13,6 +14,7 @@ pub const STORED_FIELDS: &[&str] = &["password", "totp", "card_number", "card_cv
 
 struct TestVault {
     path: PathBuf,
+    delay: Duration,
     secrets: BTreeMap<String, String>,
 }
 
@@ -32,27 +34,45 @@ fn test_vault() -> Option<&'static Mutex<TestVault>> {
             }
             let path = PathBuf::from(std::env::var_os("ORBWEAVE_TEST_VAULT")?);
             let secrets = std::fs::read(&path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
-            Some(Mutex::new(TestVault { path, secrets }))
+            let delay = std::env::var("ORBWEAVE_TEST_VAULT_DELAY_MS").ok().and_then(|text| text.parse().ok()).unwrap_or(0);
+            Some(Mutex::new(TestVault { path, delay: Duration::from_millis(delay), secrets }))
         })
         .as_ref()
 }
 
+fn open_test_vault() -> Option<MutexGuard<'static, TestVault>> {
+    let vault = test_vault()?.lock().unwrap_or_else(PoisonError::into_inner);
+    std::thread::sleep(vault.delay);
+    Some(vault)
+}
+
 fn refused(error: KeychainError) -> CommandError {
-    CommandError::new(ErrorCode::NeedsHuman, format!("the keychain refused: {error}")).with_hint("ask the user to unlock the keychain")
+    let (reason, hint) = match error {
+        KeychainError::Unsupported(_) if cfg!(target_os = "linux") => (
+            "this system has no keyring service running, such as GNOME Keyring or KWallet".to_owned(),
+            "ask the user to install or start a keyring service",
+        ),
+        KeychainError::NoAnswer => ("the keyring did not answer in time".to_owned(), "ask the user to unlock the keyring and try again"),
+        error => (format!("the keychain refused: {error}"), "ask the user to unlock the keychain"),
+    };
+    CommandError::new(ErrorCode::NeedsHuman, reason).with_hint(hint)
+}
+
+pub fn not_saved(what: &'static str) -> impl Fn(CommandError) -> CommandError {
+    move |error| CommandError::new(error.code, format!("the {what} was not saved: {}", error.message)).with_hint(error.hint)
 }
 
 pub fn stored_secret(id: &str, field: &str) -> Result<Option<String>, CommandError> {
     let account = format!("{id}:{field}");
-    if let Some(vault) = test_vault() {
-        return Ok(vault.lock().unwrap_or_else(PoisonError::into_inner).secrets.get(&account).cloned());
+    if let Some(vault) = open_test_vault() {
+        return Ok(vault.secrets.get(&account).cloned());
     }
     keychain::get(SERVICE, &account).map(|bytes| bytes.map(|bytes| String::from_utf8_lossy(&bytes).into_owned())).map_err(refused)
 }
 
 pub fn store_secret(id: &str, field: &str, value: &str) -> Result<(), CommandError> {
     let account = format!("{id}:{field}");
-    if let Some(vault) = test_vault() {
-        let mut vault = vault.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(mut vault) = open_test_vault() {
         vault.secrets.insert(account, value.to_owned());
         return vault.write();
     }
@@ -61,8 +81,7 @@ pub fn store_secret(id: &str, field: &str, value: &str) -> Result<(), CommandErr
 
 pub fn delete_secret(id: &str, field: &str) -> Result<(), CommandError> {
     let account = format!("{id}:{field}");
-    if let Some(vault) = test_vault() {
-        let mut vault = vault.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(mut vault) = open_test_vault() {
         vault.secrets.remove(&account);
         return vault.write();
     }
@@ -134,13 +153,14 @@ pub fn save_login(settings: &mut PageSettings, login: &Login) -> Result<(VaultEn
     }
     let known = existing_login(settings, &origin, &login.username).map(|entry| entry.id.clone());
     let id = known.clone().unwrap_or_else(|| fresh_id(settings));
-    let same_password = known.is_some() && stored_secret(&id, "password")?.as_deref() == Some(login.password.as_str());
+    let not_saved = not_saved("password");
+    let same_password = known.is_some() && stored_secret(&id, "password").map_err(&not_saved)?.as_deref() == Some(login.password.as_str());
     let same_totp = match &login.totp {
-        Some(totp) => known.is_some() && stored_secret(&id, "totp")?.as_deref() == Some(totp.as_str()),
+        Some(totp) => known.is_some() && stored_secret(&id, "totp").map_err(&not_saved)?.as_deref() == Some(totp.as_str()),
         None => true,
     };
     if !same_password {
-        store_secret(&id, "password", &login.password)?;
+        store_secret(&id, "password", &login.password).map_err(&not_saved)?;
     }
     if let Some(totp) = login.totp.as_ref().filter(|_| !same_totp)
         && let Err(error) = store_secret(&id, "totp", totp)
@@ -148,7 +168,7 @@ pub fn save_login(settings: &mut PageSettings, login: &Login) -> Result<(VaultEn
         if known.is_none() {
             let _ = delete_secret(&id, "password");
         }
-        return Err(error);
+        return Err(not_saved(error));
     }
     let saved = match known {
         None => {

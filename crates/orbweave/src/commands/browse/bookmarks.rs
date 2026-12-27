@@ -58,7 +58,7 @@ fn favorite_add() -> Command {
             "favorite.add",
             &["favorite", "add"],
             "bookmarks",
-            "Add favorite",
+            "Add to favorites",
             "Keep a site in the favorites row at the top of the sidebar, shared by every Space",
             "Use for the few sites the user opens all the time",
             Permission::Manage,

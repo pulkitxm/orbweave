@@ -380,6 +380,13 @@ impl Page {
         Self { lower: url.to_ascii_lowercase(), host, url, domains }
     }
 
+    #[cfg(any(windows, test))]
+    pub(crate) fn framing(&self, frame: &str) -> Self {
+        let mut domains = Page::new(frame).domains;
+        domains.extend(&self.domains);
+        Self { url: self.url.clone(), lower: self.lower.clone(), host: self.host.clone(), domains }
+    }
+
     pub(crate) fn host(&self) -> Option<&str> {
         (!self.host.is_empty()).then_some(self.host.as_str())
     }
@@ -979,11 +986,13 @@ pub(crate) fn style_script(name: &str, host: Option<&str>, css: &str) -> String 
     format!(
         r#"((config) => {{
 if (config.host !== null && globalThis.top === globalThis && location.hostname !== config.host) return;
-const known = globalThis.orbweaveSheets ??= new Map();
-if (known.get(config.name) === config.css) return;
-known.set(config.name, config.css);
-const sheet = new CSSStyleSheet();
+const sheets = globalThis.orbweaveSheets ??= new Map();
+const known = sheets.get(config.name);
+if (known ? known.css === config.css : !config.css) return;
+const sheet = known ? known.sheet : new CSSStyleSheet();
+sheets.set(config.name, {{ css: config.css, sheet }});
 sheet.replaceSync(config.css);
+if (known) return;
 const attach = () => {{
   if (!document.adoptedStyleSheets.includes(sheet)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
 }};
@@ -1165,6 +1174,10 @@ mod tests {
         let except = list(&[block(json!({ "url-filter": "/a\\.js", "unless-domain": ["*news.test"] }))]);
         assert!(!blocked(&except, "https://cdn.test/a.js", Kinds::SCRIPT, "https://m.news.test/"));
         assert!(blocked(&except, "https://cdn.test/a.js", Kinds::SCRIPT, "https://other.test/"));
+        let framed = Page::new("https://shop.test/").framing("https://news.test/frame");
+        let in_frame = |list: &RuleList| list.decide(&Request::new("https://cdn.test/a.js", Kinds::SCRIPT, &framed)).block;
+        let outer = list(&[block(json!({ "url-filter": "/a\\.js", "if-domain": ["*shop.test"] }))]);
+        assert!(in_frame(&only) && in_frame(&outer), "a rule for the frame or for its page counts in the frame");
         let common = list(&[block(json!({ "url-filter": "^https://", "if-domain": ["*news.test"] }))]);
         assert!(blocked(&common, "https://cdn.test/", Kinds::SCRIPT, "https://news.test/"));
         assert!(!blocked(&common, "https://cdn.test/", Kinds::SCRIPT, "https://other.test/"));

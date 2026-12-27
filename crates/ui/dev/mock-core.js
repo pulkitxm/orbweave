@@ -24,10 +24,10 @@
   const listeners = [];
 
   const COMMANDS = [
-    { id: 'sidebar.toggle', title: 'Toggle sidebar', summary: 'Hide or show the sidebar', shortcut: 'Cmd+S' },
+    { id: 'sidebar.toggle', title: 'Show or hide sidebar', summary: 'Hide or show the sidebar', shortcut: 'Cmd+S' },
     { id: 'tab.reopen', title: 'Reopen closed tab', summary: 'Bring back the last closed tab', shortcut: 'Cmd+Shift+T' },
-    { id: 'tab.copy.url', title: 'Copy URL', summary: 'Copy the address of the current tab', shortcut: 'Cmd+Shift+C' },
-    { id: 'settings.show', title: 'Open settings', summary: 'Show the settings page', shortcut: 'Cmd+,' },
+    { id: 'tab.copy.url', title: 'Copy link', summary: 'Copy the address of the current tab', shortcut: 'Cmd+Shift+C' },
+    { id: 'settings.show', title: 'Settings', summary: 'Show the settings page', shortcut: 'Cmd+,' },
     { id: 'library.show', title: 'Show library', summary: 'History, downloads and archived tabs', shortcut: 'Cmd+Y' },
     { id: 'find.in.page', title: 'Find in page', summary: 'Search the text of this page', shortcut: 'Cmd+F' },
     { id: 'tabs.sleep.others', title: 'Sleep other tabs', summary: 'Free memory from tabs you are not using' },

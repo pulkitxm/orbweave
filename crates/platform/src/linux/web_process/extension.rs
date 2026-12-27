@@ -11,6 +11,7 @@ const IDENTIFY: &CStr = c"orbweave.identify";
 const PRIVACY: &CStr = c"orbweave.privacy";
 const SEND_PRIVACY_SIGNAL: u32 = 1;
 const SEPARATE_CACHES: u32 = 2;
+const TRIM_REFERRER: u32 = 4;
 const LONG_AGO: &CStr = c"Thu, 01 Jan 1970 00:00:00 GMT";
 const PIDFD_OPEN: c_long = 434;
 const TRUE: c_int = 1;
@@ -22,10 +23,14 @@ unsafe extern "C" {
     fn abort() -> !;
     fn getpid() -> c_int;
     fn syscall(number: c_long, ...) -> c_long;
+    fn strcspn(text: *const c_char, stops: *const c_char) -> usize;
+    fn strstr(text: *const c_char, part: *const c_char) -> *const c_char;
     fn strcmp(left: *const c_char, right: *const c_char) -> c_int;
+    fn g_ascii_strncasecmp(left: *const c_char, right: *const c_char, count: usize) -> c_int;
     fn g_free(memory: Ptr);
     fn g_object_unref(object: Ptr);
     fn g_signal_connect_data(instance: Ptr, signal: *const c_char, handler: Ptr, data: Ptr, destroy: Ptr, flags: c_int) -> c_ulong;
+    fn g_strdup_printf(format: *const c_char, ...) -> *mut c_char;
     fn g_str_has_prefix(text: *const c_char, prefix: *const c_char) -> c_int;
     fn g_unix_fd_list_new_from_array(fds: *const c_int, count: c_int) -> Ptr;
     fn g_uri_split_network(
@@ -107,6 +112,35 @@ unsafe fn keep_out_of_shared_cache(page: Ptr, request: Ptr, headers: Ptr) {
     }
 }
 
+unsafe fn origin_length(address: *const c_char) -> usize {
+    unsafe {
+        let start = strstr(address, c"://".as_ptr());
+        if start.is_null() {
+            return 0;
+        }
+        let start = start.offset_from(address) as usize + 3;
+        start + strcspn(address.add(start), c"/?#".as_ptr())
+    }
+}
+
+unsafe fn trim_referrer(request: Ptr, headers: Ptr) {
+    unsafe {
+        let referrer = soup_message_headers_get_one(headers, c"Referer".as_ptr());
+        let destination = webkit_uri_request_get_uri(request);
+        if referrer.is_null() || destination.is_null() {
+            return;
+        }
+        let length = origin_length(referrer);
+        let same = length == origin_length(destination) && g_ascii_strncasecmp(referrer, destination, length) == 0;
+        if length == 0 || same || strcmp(referrer.add(length), c"/".as_ptr()) == 0 {
+            return;
+        }
+        let trimmed = g_strdup_printf(c"%.*s/".as_ptr(), length as c_int, referrer);
+        soup_message_headers_replace(headers, c"Referer".as_ptr(), trimmed);
+        g_free(trimmed.cast());
+    }
+}
+
 unsafe extern "C" fn on_request(page: Ptr, request: Ptr, _redirected: Ptr, _data: Ptr) -> c_int {
     let protections = PROTECTIONS.load(Ordering::Relaxed);
     unsafe {
@@ -116,6 +150,9 @@ unsafe extern "C" fn on_request(page: Ptr, request: Ptr, _redirected: Ptr, _data
         }
         if protections & SEND_PRIVACY_SIGNAL != 0 {
             soup_message_headers_replace(headers, c"Sec-GPC".as_ptr(), c"1".as_ptr());
+        }
+        if protections & TRIM_REFERRER != 0 {
+            trim_referrer(request, headers);
         }
         if protections & SEPARATE_CACHES != 0 {
             keep_out_of_shared_cache(page, request, headers);

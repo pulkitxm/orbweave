@@ -51,6 +51,21 @@
     eq(press(node, 'Update'), [['permission.respond', { prompt: 'p7', allow: true }]]);
   });
 
+  test('a login being saved says so and takes no second answer', () => {
+    const node = promptCard({ id: 'p7', tab: 't1', kind: 'save_password', origin: 'https://example.com', message: '', username: 'ada', saving: true });
+    eq(tagged(node, 'button').map((b) => [b.textContent, b.attributes['aria-disabled']]), [['Saving\u2026', 'true']]);
+    eq(answers(() => tagged(node, 'button')[0].fire('click')), []);
+    eq(answers(() => node.fire('keydown', { key: 'Escape' })), []);
+  });
+
+  test('a login that was not saved says why and can be tried again', () => {
+    const why = 'The password was not saved: the keyring did not answer in time';
+    const node = promptCard({ id: 'p7', tab: 't1', kind: 'save_password', origin: 'https://example.com', message: why, username: 'ada', saving: false });
+    eq(tagged(node, 'p').map((p) => p.textContent), ['Save your password for example.com?', 'ada', why]);
+    eq(node.attributes['aria-describedby'], 'prompt-p7-text prompt-p7-why');
+    eq(press(node, 'Save'), [['permission.respond', { prompt: 'p7', allow: true }]]);
+  });
+
   test('a password card never asks for focus and Escape only skips it', () => {
     const node = card('save_password', 'ada');
     ok(tagged(node, 'button').every((b) => !('data-focus' in b.attributes) && !('autofocus' in b.attributes)));

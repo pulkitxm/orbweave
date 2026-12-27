@@ -158,6 +158,7 @@ pub fn forget(browser: &mut Browser, tab: &str) {
     lifecycle.last_audible.remove(tab);
     lifecycle.slept.remove(tab);
     lifecycle.sessions.remove(tab);
+    browser.browse.openers.remove(tab);
 }
 
 pub fn audio(browser: &mut Browser, webview: WebViewId, playing: bool) {

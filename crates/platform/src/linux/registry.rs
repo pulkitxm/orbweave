@@ -21,6 +21,7 @@ type Script = Box<dyn FnOnce(&mut App)>;
 struct Record {
     widget: usize,
     chrome: bool,
+    interface: bool,
     hosted: bool,
     load_failed: bool,
     loading: String,
@@ -30,6 +31,8 @@ struct Record {
     sent_to: Option<String>,
     repeats: (String, u32),
     printable: bool,
+    blank: bool,
+    tinted: bool,
     finds: VecDeque<Pending<bool>>,
     last_find: Option<(String, bool)>,
 }
@@ -47,10 +50,11 @@ pub(crate) fn id_from(data: Ptr) -> WebViewId {
     WebViewId(u32::try_from(data as usize).unwrap_or(0))
 }
 
-pub(crate) fn register(widget: Ptr, id: WebViewId, chrome: bool, hosted: bool) {
+pub(crate) fn register(widget: Ptr, id: WebViewId, chrome: bool, interface: bool, hosted: bool) {
     let record = Record {
         widget: widget as usize,
         chrome,
+        interface,
         hosted,
         load_failed: false,
         loading: String::new(),
@@ -60,6 +64,8 @@ pub(crate) fn register(widget: Ptr, id: WebViewId, chrome: bool, hosted: bool) {
         sent_to: None,
         repeats: Default::default(),
         printable: false,
+        blank: !interface && !hosted,
+        tinted: !interface && !hosted,
         finds: VecDeque::new(),
         last_find: None,
     };
@@ -86,8 +92,28 @@ pub(crate) fn id_for(widget: Ptr) -> Option<WebViewId> {
     WIDGETS.with_borrow(|widgets| widgets.get(&(widget as usize)).copied())
 }
 
+pub(crate) fn blank_views() -> Vec<Ptr> {
+    RECORDS.with_borrow(|records| records.values().filter(|record| record.blank).map(|record| record.widget as Ptr).collect())
+}
+
+pub(crate) fn tinted_page(id: WebViewId) -> Option<Ptr> {
+    RECORDS.with_borrow_mut(|records| {
+        let record = records.get_mut(&id)?;
+        record.blank = false;
+        record.tinted.then_some(record.widget as Ptr)
+    })
+}
+
+pub(crate) fn stops_being_tinted(id: WebViewId) -> bool {
+    RECORDS.with_borrow_mut(|records| records.get_mut(&id).is_some_and(|record| std::mem::take(&mut record.tinted)))
+}
+
 pub(crate) fn is_chrome(id: WebViewId) -> bool {
     RECORDS.with_borrow(|records| records.get(&id).is_some_and(|record| record.chrome))
+}
+
+pub(crate) fn is_interface(id: WebViewId) -> bool {
+    RECORDS.with_borrow(|records| records.get(&id).is_some_and(|record| record.interface))
 }
 
 pub(crate) fn is_hosted(id: WebViewId) -> bool {
@@ -220,6 +246,10 @@ pub(crate) fn queue_find(id: WebViewId, pending: Pending<bool>, text: &str, back
     step
 }
 
+pub(crate) fn forget_find(id: WebViewId) {
+    RECORDS.with_borrow_mut(|records| records.get_mut(&id).and_then(|record| record.last_find.take()));
+}
+
 pub(crate) fn settle_find(id: WebViewId, found: bool) {
     let pending = RECORDS.with_borrow_mut(|records| records.get_mut(&id).and_then(|record| record.finds.pop_front()));
     if let Some(pending) = pending {
@@ -265,7 +295,7 @@ mod tests {
     #[test]
     fn a_dropped_load_is_repeated_a_few_times_unless_it_sent_data() {
         let id = WebViewId(4711);
-        register(std::ptr::without_provenance_mut(4711), id, false, false);
+        register(std::ptr::without_provenance_mut(4711), id, false, false, false);
         let address = "https://shop.test/";
         assert_eq!([(); 8].map(|()| may_repeat(id, address)), [true, true, true, true, true, true, false, false]);
         assert!(may_repeat(id, "https://other.test/"));

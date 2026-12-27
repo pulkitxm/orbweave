@@ -393,7 +393,7 @@ pub fn page_scripts(settings: &Settings, space: &str) -> Vec<UserScript> {
         });
         scripts.push(UserScript { source: super::js::installer(LINKS, &config), world: World::Agent, all_frames: true });
     }
-    if cfg!(any(target_os = "linux", target_os = "windows")) && settings.privacy.trim_referrer {
+    if cfg!(target_os = "windows") && settings.privacy.trim_referrer {
         let config = json!({ "lax": orbweave_platform::LAX_POLICIES, "policy": orbweave_platform::TRIMMED_POLICY });
         scripts.push(UserScript { source: super::js::installer(REFERRER, &config), world: World::Agent, all_frames: true });
     }

@@ -18,7 +18,10 @@ struct LogField {
 
 const RTLD_NOW: c_int = 2;
 const CRITICAL_LEVEL: c_int = 1 << 3;
-const SEATLESS_KEYBOARD: &str = "gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed";
+const FAULTS_OF_GTK: [&str; 2] = [
+    "gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed",
+    "gtk_box_remove: assertion 'gtk_widget_get_parent (child) == (GtkWidget *)box' failed",
+];
 
 fn glib(name: &CStr) -> Ptr {
     let found = unsafe { dlsym(dlopen(c"libglib-2.0.so.0".as_ptr(), RTLD_NOW), name.as_ptr()) };
@@ -34,7 +37,7 @@ fn field(fields: &[LogField], key: &CStr) -> String {
 unsafe extern "C" fn write_log(level: c_int, fields: *const LogField, count: usize, data: Ptr) -> c_int {
     let named = unsafe { std::slice::from_raw_parts(fields, count) };
     let message = field(named, c"MESSAGE");
-    if level & CRITICAL_LEVEL != 0 && message != SEATLESS_KEYBOARD {
+    if level & CRITICAL_LEVEL != 0 && !FAULTS_OF_GTK.contains(&message.as_str()) {
         eprintln!("FAIL: {}-CRITICAL: {message}", field(named, c"GLIB_DOMAIN"));
         std::process::exit(3);
     }

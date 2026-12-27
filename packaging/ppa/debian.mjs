@@ -38,7 +38,7 @@ export function control(series) {
 Section: web
 Priority: optional
 Maintainer: ${MAINTAINER}
-Build-Depends: debhelper-compat (= 13), cargo-${rust}, rustc-${rust}, pkg-config, libglib2.0-dev, libgtk-4-dev, libwebkitgtk-6.0-dev
+Build-Depends: debhelper-compat (= 13), dh-apparmor, cargo-${rust}, rustc-${rust}, pkgconf, libglib2.0-dev, libgtk-4-dev, libwebkitgtk-6.0-dev
 Standards-Version: 4.7.0
 Homepage: https://orbweave.pulkit.page
 Vcs-Browser: https://github.com/pulkitxm/orbweave
@@ -47,7 +47,7 @@ Rules-Requires-Root: no
 
 Package: orbweave
 Architecture: amd64 arm64
-Depends: \${shlibs:Depends}, \${misc:Depends}, libgtk-4-1, libwebkitgtk-6.0-4, glib-networking, libsoup-3.0-0, libsecret-1-0, libgcrypt20, zlib1g, libglib2.0-0t64 | libglib2.0-0, libssl3t64 | libssl3
+Depends: \${shlibs:Depends}, \${misc:Depends}, libgtk-4-1, libwebkitgtk-6.0-4, glib-networking, libsoup-3.0-0, libsecret-1-0, libgcrypt20, zlib1g, libglib2.0-0t64 | libglib2.0-0
 Recommends: gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-libav, libpoppler-glib8t64 | libpoppler-glib8, xvfb
 Provides: www-browser
 Description: agent-first browser with Spaces
@@ -87,14 +87,10 @@ override_dh_auto_test:
 
 override_dh_auto_install:
 \tinstall -D -m 0755 $(BINARY) $(PACKAGE)/usr/bin/orbweave
-\tinstall -D -m 0644 packaging/linux/page.pulkit.orbweave.desktop $(PACKAGE)/usr/share/applications/page.pulkit.orbweave.desktop
-\tinstall -d $(PACKAGE)/usr/share/metainfo
-\tsed -e "s/@VERSION@/$(DEB_VERSION_UPSTREAM)/g" -e "s/@DATE@/$$(date -u -d @$(SOURCE_DATE_EPOCH) +%Y-%m-%d)/g" \\
-\t\tpackaging/linux/page.pulkit.orbweave.metainfo.xml > $(PACKAGE)/usr/share/metainfo/page.pulkit.orbweave.metainfo.xml
-\tfor size in 16 32 48 64 128 256 512; do \\
-\t\tinstall -D -m 0644 packaging/icons/$$size.png $(PACKAGE)/usr/share/icons/hicolor/$\${size}x$\${size}/apps/page.pulkit.orbweave.png; \\
-\tdone
-\tinstall -D -m 0644 site/static/favicon.svg $(PACKAGE)/usr/share/icons/hicolor/scalable/apps/page.pulkit.orbweave.svg
+\tsh packaging/scripts/share-linux.sh $(DEB_VERSION_UPSTREAM) "$$(date -u -d @$(SOURCE_DATE_EPOCH) +%Y-%m-%d)" $(BINARY) $(PACKAGE)/usr/share
+\tmv $(PACKAGE)/usr/share/zsh/site-functions $(PACKAGE)/usr/share/zsh/vendor-completions
+\tinstall -D -m 0644 packaging/linux/orbweave.apparmor $(PACKAGE)/etc/apparmor.d/orbweave
+\tdh_apparmor --package=orbweave --profile-name=orbweave
 
 override_dh_auto_clean:
 \trm -rf target debian/home debian/cargo-home
@@ -121,13 +117,31 @@ Files: *
 Copyright: 2026 Pulkit
 License: MIT
 
+Files: packaging/linux/page.pulkit.orbweave.metainfo.xml
+Copyright: 2026 Pulkit
+License: CC0-1.0
+
 Files: vendor/*
 Copyright: The authors of each vendored crate
 License: various
  Each vendored crate carries its own license in its directory and Cargo.toml.
 
+License: CC0-1.0
+ On Debian systems, the full text of the Creative Commons Zero 1.0 license
+ is in /usr/share/common-licenses/CC0-1.0.
+
 License: MIT
 ${paragraph(license)}
+`;
+}
+
+export function overrides() {
+  return "orbweave: uses-dpkg-database-directly [usr/bin/orbweave]\n";
+}
+
+export function sourceOverrides() {
+  return `source-is-missing [crates/ui/assets/settings-fields.js]
+source-is-missing [crates/orbweave/src/commands/browse/js/translate.js]
 `;
 }
 
@@ -165,9 +179,11 @@ export function render(version, series, date = new Date()) {
     rules: rules(series),
     changelog: changelog(version, series, date),
     copyright: copyright(readFileSync(join(ROOT, "LICENSE"), "utf8")),
+    "orbweave.lintian-overrides": overrides(),
     "orbweave.postinst": postinst(),
     "orbweave.prerm": prerm(),
     "source/format": "3.0 (quilt)\n",
+    "source/lintian-overrides": sourceOverrides(),
   };
 }
 

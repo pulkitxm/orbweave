@@ -231,13 +231,13 @@ Overlays (command bar, peek, find bar, permission prompts, agent approvals) are 
 
 ## Agent engine (`orbweave-engine`)
 
-`agent.js` is injected at document start into every frame, in the agent world. It defines one entry point:
+`agent.js` is loaded into the agent world of a page by the first call that needs it, and right after a navigation when an agent called the page before. At document start every frame gets only `agent_start.js`, which keeps cookies from scripts in that world. The runtime defines one entry point:
 
 ```js
 await __orbweave.run({ op: "snapshot", args: { interactive: true } })
 ```
 
-which resolves to a JSON-serialisable result or throws `{ code, message }`. Rust calls it with `App::eval(.., World::Agent, ..)` using a body like `return JSON.stringify(await __orbweave.run(JSON.parse(req)))`. A small page-world shim captures console, network (fetch and XHR wrappers) and dialogs, and reports to the agent world through DOM events with a per-launch random name.
+which resolves to a JSON-serialisable result or throws `{ code, message }`. Rust calls it with `App::eval(.., World::Agent, ..)` using a body like `return JSON.stringify(await __orbweave.run(JSON.parse(req)))`. A small page-world shim captures console, network (fetch and XHR wrappers) and dialogs, and reports to the agent world through DOM events with a per-launch random name. It holds what happened before the runtime came, up to a fixed number of records, and hands it over once.
 
 Operations (all take a JSON `args` object):
 

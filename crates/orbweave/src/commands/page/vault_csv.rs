@@ -10,8 +10,9 @@ use serde_json::{Value, json};
 
 use super::common::{flag, text};
 use super::vault::vault_spec;
+use super::vault_queue;
 use super::vault_store::{Login, Saved, existing_login, person_only, save_login, site_origin, stored_secret};
-use crate::command::{Command, Ctx};
+use crate::command::Command;
 use crate::commands::browse::navigation::expand_home;
 use crate::error::{CommandError, ErrorCode};
 
@@ -232,16 +233,12 @@ fn compare_login(settings: &PageSettings, login: &Login) -> Result<Saved, Comman
     Ok(if same_password && same_totp { Saved::Unchanged } else { Saved::Updated })
 }
 
-fn import_file(ctx: &mut Ctx<'_>, args: &Value) -> Result<Value, CommandError> {
-    person_only(ctx.caller, "import passwords")?;
+fn import_file(settings: &mut PageSettings, args: &Value) -> Result<Value, CommandError> {
     let parsed = parse_logins(&read_file(&given_path(args)?)?)?;
-    let settings = &mut ctx.browser.settings.page;
     let counts = if flag(args, "dryRun", false) {
         save_all(&parsed, |login| compare_login(settings, login))
     } else {
-        let counts = save_all(&parsed, |login| save_login(settings, login).map(|(_, saved)| saved));
-        ctx.browser.changed();
-        counts
+        save_all(&parsed, |login| save_login(settings, login).map(|(_, saved)| saved))
     }?;
     Ok(json!({ "added": counts.added, "updated": counts.updated, "unchanged": counts.unchanged, "skipped": counts.skipped }))
 }
@@ -287,10 +284,8 @@ fn write_new_file(path: &Path, content: impl FnOnce() -> Result<String, CommandE
     })
 }
 
-fn export_file(ctx: &Ctx<'_>, args: &Value) -> Result<Value, CommandError> {
-    person_only(ctx.caller, "export passwords")?;
+fn export_file(vault: &[VaultEntry], args: &Value) -> Result<Value, CommandError> {
     let path = given_path(args)?;
-    let vault = &ctx.browser.settings.page.vault;
     write_new_file(&path, || export_text(vault, stored_secret))?;
     Ok(json!({ "path": path.display().to_string(), "logins": vault.len() }))
 }
@@ -323,7 +318,13 @@ fn import() -> Command {
             "Only for people moving from another browser or password manager",
         )
     };
-    Command::new(spec, |ctx, args, responder| responder.result(import_file(ctx, &args))).with_text(|value| {
+    Command::new(spec, |ctx, args, responder| {
+        if let Err(error) = person_only(ctx.caller, "import passwords") {
+            return responder.fail(error);
+        }
+        vault_queue::change(ctx.browser, move |settings| import_file(settings, &args), |_browser, _app, counts| responder.result(counts));
+    })
+    .with_text(|value| {
         let count = |key: &str| value.get(key).and_then(Value::as_u64).unwrap_or_default();
         Counts { added: count("added"), updated: count("updated"), unchanged: count("unchanged"), skipped: count("skipped") }.line()
     })
@@ -352,7 +353,14 @@ fn export() -> Command {
             "Only for people moving their logins to another machine or password manager",
         )
     };
-    Command::new(spec, |ctx, args, responder| responder.result(export_file(ctx, &args))).with_text(|value| {
+    Command::new(spec, |ctx, args, responder| {
+        if let Err(error) = person_only(ctx.caller, "export passwords") {
+            return responder.fail(error);
+        }
+        let vault = ctx.browser.settings.page.vault.clone();
+        vault_queue::read(ctx.browser, move || export_file(&vault, &args), |_browser, _app, written| responder.result(written));
+    })
+    .with_text(|value| {
         let logins = value.get("logins").and_then(Value::as_u64).unwrap_or_default();
         format!("{logins} logins written to {}", value.get("path").and_then(Value::as_str).unwrap_or_default())
     })

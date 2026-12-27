@@ -12,6 +12,7 @@ struct Place {
 #[derive(Default)]
 pub(crate) struct Keyboard {
     windows: HashMap<WindowId, Place>,
+    sent_to: Option<WebViewId>,
 }
 
 impl Keyboard {
@@ -22,6 +23,14 @@ impl Keyboard {
         if !chrome {
             place.page = Some(webview);
         }
+    }
+
+    pub(crate) fn sent_to(&mut self, webview: WebViewId) {
+        self.sent_to = Some(webview);
+    }
+
+    pub(crate) fn is_current(&mut self, webview: WebViewId) -> bool {
+        self.sent_to.take().is_none_or(|wanted| wanted == webview)
     }
 
     pub(crate) fn left(&mut self, window: WindowId, webview: WebViewId, window_is_active: bool) {
@@ -43,6 +52,7 @@ impl Keyboard {
     }
 
     pub(crate) fn forget(&mut self, webview: WebViewId) {
+        self.sent_to.take_if(|wanted| *wanted == webview);
         for place in self.windows.values_mut() {
             for held in [&mut place.last, &mut place.holder, &mut place.page] {
                 held.take_if(|held| *held == webview);
@@ -86,6 +96,19 @@ mod tests {
         keyboard.arrived(WINDOW, CHROME, true);
         keyboard.left(WINDOW, PAGE, true);
         assert!(keyboard.holds(CHROME));
+    }
+
+    #[test]
+    fn a_late_word_about_an_older_move_is_not_a_choice_of_the_person() {
+        let mut keyboard = at_the_page();
+        assert!(keyboard.is_current(OTHER), "a click");
+        keyboard.sent_to(PAGE);
+        keyboard.sent_to(OTHER);
+        assert!(!keyboard.is_current(PAGE));
+        assert!(keyboard.is_current(OTHER));
+        keyboard.sent_to(OTHER);
+        keyboard.forget(OTHER);
+        assert!(keyboard.is_current(PAGE));
     }
 
     #[test]

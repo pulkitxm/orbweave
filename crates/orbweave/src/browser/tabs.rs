@@ -78,6 +78,23 @@ pub struct LiveTab {
 }
 
 impl LiveTab {
+    fn new(webview: WebViewId, parent: Parent) -> LiveTab {
+        LiveTab {
+            webview,
+            parent,
+            loading: true,
+            arriving: true,
+            failed: false,
+            progress: 0.0,
+            audible: false,
+            can_go_back: false,
+            can_go_forward: false,
+            page_url: None,
+            waiters: Vec::new(),
+            loads: Loads::default(),
+        }
+    }
+
     pub fn begin_load(&mut self) {
         self.loading = true;
         self.arriving = true;
@@ -89,6 +106,13 @@ impl LiveTab {
         self.loading = false;
         self.arriving = false;
         self.loads.ended();
+    }
+
+    fn shows(&mut self, url: &str, committed: bool) {
+        if !url.is_empty() && (committed || !self.loading) {
+            self.page_url = Some(url.to_owned());
+        }
+        self.arriving &= !committed;
     }
 
     pub fn has_waiters(&self) -> bool {
@@ -310,23 +334,7 @@ impl Browser {
         }
         crate::bench::mark_with("tab_created", || serde_json::json!({ "tab": tab }));
         browse::lifecycle::woke(self, tab);
-        self.tabs.attach(
-            tab,
-            LiveTab {
-                webview,
-                parent,
-                loading: true,
-                arriving: true,
-                failed: false,
-                progress: 0.0,
-                audible: false,
-                can_go_back: false,
-                can_go_forward: false,
-                page_url: None,
-                waiters: Vec::new(),
-                loads: Loads::default(),
-            },
-        );
+        self.tabs.attach(tab, LiveTab::new(webview, parent));
         env::on_webview(self, app, tab, webview);
         Some(webview)
     }
@@ -438,6 +446,7 @@ impl Browser {
     }
 
     pub fn navigate_tab(&mut self, app: &mut App, tab: &str, url: &str) -> bool {
+        self.browse.openers.remove(tab);
         env::dangerous::dismiss(self, app, tab);
         let was_chrome = page::stopped::dismiss(self, app, tab) || self.built_in_page(tab).is_some();
         if let Some(entry) = self.state.find_tab_mut(tab) {
@@ -519,6 +528,8 @@ fn settle(browser: &mut Browser, app: &mut App, tab: &str, result: Result<String
 
 pub fn became_download(browser: &mut Browser, app: &mut App, tab: &str) {
     settle(browser, app, tab, Ok(browser.tab_url(tab)));
+    let tab = tab.to_owned();
+    browser.timers.after(std::time::Duration::ZERO, Box::new(move |browser, app| browse::downloads::left_empty(browser, app, &tab)));
     browser.changed();
 }
 
@@ -550,11 +561,10 @@ pub fn observe(browser: &mut Browser, app: &mut App, event: &Event) {
                 live.progress = 0.0;
             }
         }
-        Event::NavigationCommitted { url, .. } | Event::UrlChanged { url, .. } if !stand_in => {
+        Event::NavigationCommitted { url, .. } | Event::UrlChanged { url, .. } if !stand_in && !url.is_empty() => {
             let committed = matches!(event, Event::NavigationCommitted { .. });
-            if let Some(live) = browser.tabs.live_mut(&tab).filter(|live| committed || !live.loading) {
-                live.page_url = Some(url.clone());
-                live.arriving &= !committed;
+            if let Some(live) = browser.tabs.live_mut(&tab) {
+                live.shows(url, committed);
             }
             if let Some(entry) = browser.state.find_tab_mut(&tab) {
                 entry.url = url.clone();
@@ -653,6 +663,17 @@ mod tests {
         let second = loads.finished();
         loads.started();
         assert_ne!(loads.finished(), second, "the page moved on by itself");
+    }
+
+    #[test]
+    fn an_address_that_goes_away_late_leaves_no_page_behind() {
+        let mut live = LiveTab::new(WebViewId(1), Parent::Window(orbweave_platform::WindowId(1)));
+        live.end_load();
+        live.shows("", false);
+        assert_eq!(live.page_url, None, "the load became a download before anything was shown");
+        live.shows("https://example.com/", true);
+        live.shows("", false);
+        assert_eq!(live.page_url.as_deref(), Some("https://example.com/"));
     }
 
     #[test]

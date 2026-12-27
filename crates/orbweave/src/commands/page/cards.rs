@@ -3,12 +3,12 @@ use orbweave_platform::App;
 use orbweave_registry::{CommandSpec, Effects, Example, Field, Permission, Shape};
 use serde_json::{Value, json};
 
-use super::common::{ACT, ACTION_TIMEOUT, Access, Then, action_params, display_ref, envelope_shape, text, with_live};
+use super::common::{ACT, ACTION_TIMEOUT, Access, Live, Then, action_params, display_ref, envelope_shape, text, with_live};
 use super::envelope::{Action, envelope_text, finish};
 use super::form_autofill::{Form, Job, card_value, job_body};
 use super::vault::{remember_secret, vault_spec};
-use super::vault_store::{Saved, delete_secret, person_only, site_origin, store_secret, stored_secret};
-use super::{engine, secrecy};
+use super::vault_store::{Saved, delete_secret, not_saved, person_only, site_origin, store_secret, stored_secret};
+use super::{engine, secrecy, vault_queue};
 use crate::browser::Browser;
 use crate::command::Command;
 use crate::error::{CommandError, ErrorCode, Failure};
@@ -25,6 +25,10 @@ pub fn commands() -> Vec<Command> {
 
 fn unusable(message: &str) -> CommandError {
     CommandError::new(ErrorCode::NotActionable, message)
+}
+
+pub fn still_kept(browser: &Browser, id: &str) -> bool {
+    browser.settings.page.card(id).is_some() && !browser.page.vault_queue.leaving(id)
 }
 
 fn missing(id: &str) -> CommandError {
@@ -118,7 +122,7 @@ fn save_card(settings: &mut PageSettings, given: &Given) -> Result<(CardEntry, S
     }
     let known = match (given.id, &number) {
         (Some(id), _) => Some(settings.card(id).ok_or_else(|| missing(id))?.id.clone()),
-        (None, Some(number)) => known_card(settings, number)?,
+        (None, Some(number)) => known_card(settings, number).map_err(not_saved("card number"))?,
         (None, None) => return Err(unusable("a card needs a number")),
     };
     let before = known.as_deref().and_then(|id| settings.card(id)).cloned();
@@ -135,9 +139,9 @@ fn save_card(settings: &mut PageSettings, given: &Given) -> Result<(CardEntry, S
     }
     let mut stored = false;
     if let Some(number) = &number {
-        stored = before.is_none() || stored_secret(&card.id, NUMBER)?.as_deref() != Some(number);
+        stored = before.is_none() || stored_secret(&card.id, NUMBER).map_err(not_saved("card number"))?.as_deref() != Some(number);
         if stored {
-            store_secret(&card.id, NUMBER, number)?;
+            store_secret(&card.id, NUMBER, number).map_err(not_saved("card number"))?;
         }
         card.last4 = number[number.len() - 4..].to_owned();
     }
@@ -231,17 +235,20 @@ fn save() -> Command {
         )
     };
     Command::new(spec, |ctx, args, responder| {
-        let given =
-            Given { id: text(&args, "id"), number: text(&args, "cardNumber"), name: text(&args, "name"), expiry: text(&args, "expiry") };
-        match save_card(&mut ctx.browser.settings.page, &given) {
-            Ok((card, saved)) => {
-                ctx.browser.changed();
-                let mut value = card_value_of(&card);
-                value["status"] = json!(saved.as_str());
-                responder.ok(value);
-            }
-            Err(error) => responder.fail(error),
-        }
+        vault_queue::change(
+            ctx.browser,
+            move |settings| {
+                let given = |key: &str| text(&args, key);
+                save_card(settings, &Given { id: given("id"), number: given("cardNumber"), name: given("name"), expiry: given("expiry") })
+            },
+            |_browser, _app, saved| {
+                responder.result(saved.map(|(card, saved)| {
+                    let mut value = card_value_of(&card);
+                    value["status"] = json!(saved.as_str());
+                    value
+                }));
+            },
+        );
     })
     .with_text(|value| format!("{} {}", value.get("status").and_then(Value::as_str).unwrap_or_default(), card_line(value)))
 }
@@ -262,12 +269,10 @@ fn remove() -> Command {
             "Use when the user no longer wants a card kept",
         )
     };
-    Command::new(spec, |ctx, args, responder| match remove_card(&mut ctx.browser.settings.page, text(&args, "id").unwrap_or_default()) {
-        Ok(card) => {
-            ctx.browser.changed();
-            responder.ok(card_value_of(&card));
-        }
-        Err(error) => responder.fail(error),
+    Command::new(spec, |ctx, args, responder| {
+        vault_queue::remove(ctx.browser, text(&args, "id").unwrap_or_default().to_owned(), remove_card, |_browser, _app, removed| {
+            responder.result(removed.map(|card| card_value_of(&card)))
+        });
     })
     .with_text(|value| format!("removed {}", card_line(value)))
 }
@@ -292,14 +297,15 @@ fn reveal() -> Command {
         if let Err(error) = person_only(ctx.caller, "see a saved card number") {
             return responder.fail(error);
         }
-        let id = text(&args, "id").unwrap_or_default();
-        if ctx.browser.settings.page.card(id).is_none() {
-            return responder.fail(missing(id));
+        let id = text(&args, "id").unwrap_or_default().to_owned();
+        if ctx.browser.settings.page.card(&id).is_none() {
+            return responder.fail(missing(&id));
         }
-        match card_number(id) {
-            Ok(number) => responder.ok(json!({ "number": number })),
-            Err(error) => responder.fail(error),
-        }
+        vault_queue::read(
+            ctx.browser,
+            move || card_number(&id),
+            |_browser, _app, number| responder.result(number.map(|number| json!({ "number": number }))),
+        );
     })
     .with_text(|value| value.get("number").and_then(Value::as_str).unwrap_or_default().to_owned())
 }
@@ -322,12 +328,12 @@ fn frame_allowed(page: &str, top: &str, frame: Option<&str>) -> Result<String, C
     Ok(origin)
 }
 
-fn fill_part(browser: &mut Browser, app: &mut App, tab: &str, target: &str, card: CardEntry, kind: &'static str, done: Then<Value>) {
-    let tab = tab.to_owned();
+fn fill_part(browser: &mut Browser, app: &mut App, live: Live, target: &str, card: CardEntry, kind: &'static str, done: Then<Value>) {
+    let tab = live.tab.clone();
     engine::call(
         browser,
         app,
-        &tab.clone(),
+        &live.tab.clone(),
         "origin",
         json!({ "target": target }),
         Box::new(move |browser, app, found| {
@@ -340,43 +346,61 @@ fn fill_part(browser: &mut Browser, app: &mut App, tab: &str, target: &str, card
                 Ok(origin) => origin,
                 Err(error) => return done(browser, app, Err(Failure::Command(error))),
             };
-            let value = match card_value(&card, kind, &card_number) {
-                Ok(value) => value.unwrap_or_default(),
-                Err(error) => return done(browser, app, Err(Failure::Command(error))),
-            };
-            if kind == "cc-number" {
-                if let Err(error) = secrecy::hold_secret(browser, &tab) {
-                    return done(browser, app, Err(Failure::Command(error)));
-                }
-                remember_number(browser, &tab, &card.id, &value);
-            }
             let field = get("ref").unwrap_or_default().to_owned();
-            let job = Job {
-                origin: &origin,
-                document: None,
-                private: kind == "cc-number",
-                timeout: ACTION_TIMEOUT,
-                fields: vec![(field.clone(), kind, value)],
-            };
-            engine::call_eval(
+            let (from, id) = (card.clone(), card.id.clone());
+            vault_queue::read_for_page(
                 browser,
-                app,
-                &tab,
-                orbweave_platform::World::Agent,
-                job_body(&job),
-                Box::new(move |browser, app, result| {
-                    let result = match result {
-                        Ok(_) => {
-                            touch_card(browser, &card.id);
-                            Ok(json!({ "ref": display_ref(&field), "card": card.id, "field": kind, "filled": true }))
-                        }
-                        Err(_) => {
-                            Err(Failure::Command(unusable("the card could not be filled into that field").with_hint("form_describe")))
-                        }
-                    };
-                    done(browser, app, result);
+                &live,
+                move || card_value(&from, kind, &card_number).map(Option::unwrap_or_default),
+                move |browser| if still_kept(browser, &id) { Ok(()) } else { Err(missing(&id)) },
+                Box::new(move |browser, app, value| match value {
+                    Ok(value) => put_part(browser, app, tab, field, origin, card, (kind, value), done),
+                    Err(failure) => done(browser, app, Err(failure)),
                 }),
             );
+        }),
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn put_part(
+    browser: &mut Browser,
+    app: &mut App,
+    tab: String,
+    field: String,
+    origin: String,
+    card: CardEntry,
+    (kind, value): (&'static str, String),
+    done: Then<Value>,
+) {
+    if kind == "cc-number" {
+        if let Err(error) = secrecy::hold_secret(browser, &tab) {
+            return done(browser, app, Err(Failure::Command(error)));
+        }
+        remember_number(browser, &tab, &card.id, &value);
+    }
+    let job = Job {
+        origin: &origin,
+        document: None,
+        private: kind == "cc-number",
+        timeout: ACTION_TIMEOUT,
+        fields: vec![(field.clone(), kind, value)],
+    };
+    engine::call_eval(
+        browser,
+        app,
+        &tab,
+        orbweave_platform::World::Agent,
+        job_body(&job),
+        Box::new(move |browser, app, result| {
+            let result = match result {
+                Ok(_) => {
+                    touch_card(browser, &card.id);
+                    Ok(json!({ "ref": display_ref(&field), "card": card.id, "field": kind, "filled": true }))
+                }
+                Err(_) => Err(Failure::Command(unusable("the card could not be filled into that field").with_hint("form_describe"))),
+            };
+            done(browser, app, result);
         }),
     );
 }
@@ -424,7 +448,7 @@ fn fill() -> Command {
             fill_part(
                 browser,
                 app,
-                &live.tab,
+                live,
                 &target,
                 card,
                 kind,

@@ -275,6 +275,7 @@ ul.list {
 @container (max-width: 32rem) {
   .item {
     flex-wrap: wrap;
+    row-gap: 0;
   }
   .item > .item-main {
     flex-basis: min(12rem, 70%);

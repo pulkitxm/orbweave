@@ -147,6 +147,12 @@ fn find_session(webview: &ICoreWebView2) -> Option<(ICoreWebView2Find, ICoreWebV
     Some((find, environment.cast::<ICoreWebView2Environment15>().ok()?))
 }
 
+pub(crate) fn end_find(webview: &ICoreWebView2) {
+    if let Some((find, _)) = find_session(webview) {
+        let _ = unsafe { find.Stop() };
+    }
+}
+
 pub(crate) fn find(webview: &ICoreWebView2, text: &str, backwards: bool, continuing: bool, pending: Pending<bool>) {
     let Some((find, environment)) = find_session(webview) else {
         window_find(webview, text, backwards, pending);

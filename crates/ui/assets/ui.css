@@ -16,6 +16,9 @@ textarea {
   --space-color: #7c6cf2;
   --space-mark: var(--space-mark-light, var(--space-color));
   --tint: color-mix(in oklab, var(--space-color) var(--space-tint), var(--surface));
+  --lead: calc(var(--space-2) + (var(--icon) - var(--target)) / 2);
+  --edge: max(0px, var(--space-4) - var(--target) / 2);
+  --edge-sm: max(0px, var(--space-4) - var(--target-sm) / 2);
   --folder-gray: #71717a;
   --folder-red: #dc2626;
   --folder-orange: #d84e00;
@@ -93,6 +96,7 @@ textarea {
   display: flex;
   align-items: center;
   height: var(--control-h-lg);
+  margin-inline: var(--lead) var(--edge);
   flex: none;
 }
 
@@ -111,14 +115,18 @@ textarea {
   display: block;
 }
 
+#app[data-platform="macos"] .sidebar-top {
+  margin-inline-start: 0;
+}
+
 .url-pill {
   position: relative;
   display: flex;
   align-items: center;
-  gap: var(--space-px6);
+  gap: var(--space-2);
   height: var(--control-h);
   flex: none;
-  padding-inline: var(--space-px10) var(--space-px6);
+  padding-inline: var(--space-2) var(--edge-sm);
   border-radius: var(--radius-md);
   background: var(--control);
   overflow: hidden;
@@ -140,7 +148,7 @@ textarea {
 .url-shields {
   width: var(--target-sm);
   height: var(--target-sm);
-  margin: -1px;
+  border-radius: var(--radius-sm);
   color: var(--focus-ring);
 }
 
@@ -296,9 +304,15 @@ textarea {
 }
 
 .prompt-actions .btn {
-  flex: 0 1 auto;
-  min-height: var(--control-h-sm);
+  flex: 1 1 auto;
+  min-height: var(--control-h);
+  border-radius: var(--radius-md);
   overflow-wrap: anywhere;
+}
+
+.prompts.floating .prompt-actions .btn,
+.prompt-actions .prompt-text + .btn {
+  flex: 0 1 auto;
 }
 
 .prompt-actions .prompt-field {
@@ -364,11 +378,15 @@ textarea {
 }
 
 .favicon {
-  width: 16px;
-  height: 16px;
+  width: var(--icon);
+  height: var(--icon);
   flex: none;
   border-radius: var(--radius-xs);
   object-fit: contain;
+}
+
+.icon.favicon {
+  color: var(--text-secondary);
 }
 
 .favicon.letter {
@@ -387,7 +405,8 @@ textarea {
   overflow-y: auto;
   overflow-x: hidden;
   margin-inline: calc(-1 * var(--space-1));
-  padding-inline: var(--space-1);
+  padding: 0 var(--space-1) var(--space-3);
+  scroll-padding-bottom: var(--space-3);
 }
 
 .tree-part {
@@ -403,9 +422,13 @@ textarea {
   height: var(--control-h);
   flex: none;
   padding-inline-start: calc(var(--space-2) + min(var(--depth, 0), 5) * var(--space-4));
-  padding-inline-end: var(--space-1);
+  padding-inline-end: var(--edge-sm);
   border-radius: var(--radius-md);
   color: var(--text);
+}
+
+:is(.row, .agent-row) > :is(.state, .icon-btn) + :is(.state, .icon-btn) {
+  margin-inline-start: calc(-1 * var(--space-2));
 }
 
 .row-tab,
@@ -426,6 +449,10 @@ textarea {
   height: var(--line-h);
   margin-top: var(--space-2);
   padding-inline: var(--space-2) 0;
+}
+
+.row-header {
+  padding-inline-end: var(--edge-sm);
 }
 
 .row-header:first-child {
@@ -496,7 +523,7 @@ textarea {
 .row .count {
   font-size: var(--type-xs);
   color: var(--text-quiet);
-  padding-inline-end: var(--space-2);
+  padding-inline-end: calc(var(--space-2) - var(--edge-sm));
 }
 
 .chevron {
@@ -528,7 +555,7 @@ textarea {
 .swatch {
   width: 12px;
   height: 12px;
-  margin: 2px;
+  margin: calc((var(--icon) - 12px) / 2);
   border-radius: var(--radius-full);
   background: var(--folder-gray);
 }
@@ -575,7 +602,22 @@ textarea {
   padding: var(--space-6) var(--space-2);
 }
 
+.tree[data-state="empty"] .section-action {
+  visibility: hidden;
+}
+
+.new-tab::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: calc(100% + var(--space-2));
+  height: var(--space-3);
+  background: linear-gradient(to top, var(--tint), transparent);
+  pointer-events: none;
+}
+
 .new-tab {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -601,7 +643,7 @@ textarea {
   align-items: center;
   gap: var(--space-2);
   height: max(var(--target-sm), calc(var(--type-base-lh) + var(--type-sm-lh) + var(--space-1)));
-  padding-inline: var(--space-2) var(--space-1);
+  padding-inline: var(--space-2) var(--edge-sm);
   border-radius: var(--radius-md);
 }
 
@@ -700,6 +742,7 @@ textarea {
   align-items: center;
   gap: var(--space-1);
   min-height: var(--control-h-lg);
+  margin-inline: var(--lead) var(--edge);
   flex: none;
 }
 
@@ -807,7 +850,7 @@ textarea {
   align-items: center;
   gap: var(--space-2);
   min-height: 48px;
-  padding: var(--space-1) var(--space-2);
+  padding: var(--space-1) var(--edge-sm) var(--space-1) var(--space-2);
   border-radius: calc(var(--radius-lg) - var(--space-1));
 }
 
@@ -892,6 +935,10 @@ textarea {
   border-inline: 0;
 }
 
+#app[data-sidebar="docked"]:has(.pane) .sidebar {
+  background: transparent;
+}
+
 .page-area:has(.pane) {
   overflow: visible;
 }
@@ -973,10 +1020,11 @@ textarea {
   width: min(max(376px, 24rem), 100%);
   margin-inline-start: auto;
   height: var(--find-h);
-  padding-inline: var(--space-1);
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--border-subtle);
-  box-shadow: var(--shadow-sm);
+  background: transparent;
+}
+
+.find-field::-webkit-search-cancel-button {
+  display: none;
 }
 
 .find-bar .find-field {
@@ -1366,12 +1414,12 @@ textarea {
 }
 
 .menu-gap {
-  width: 16px;
+  width: var(--icon);
 }
 
 .menu kbd {
-  border: 0;
   padding: 0;
+  background: none;
 }
 
 .menu-sep {
@@ -1417,9 +1465,6 @@ textarea {
   .row [data-action="close"],
   .row [data-action="reset"] {
     display: inline-grid;
-  }
-  :is(.row, .agent-row) .icon-btn + .icon-btn {
-    margin-inline-start: calc(-1 * var(--space-2));
   }
   .find-bar .find-field {
     min-width: min(4rem, 25%);

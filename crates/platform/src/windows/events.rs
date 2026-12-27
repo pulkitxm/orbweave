@@ -205,8 +205,10 @@ fn completed(id: WebViewId, webview: &ICoreWebView2, args: &ICoreWebView2Navigat
         if current.is_empty() && !url.is_empty() {
             runtime::emit(Event::UrlChanged { webview: id, url: url.clone() });
         }
-        runtime::emit(Event::LoadFinished { webview: id, url: url.clone() });
         runtime::schedule(move |app| {
+            if !app.replays_history(id) {
+                runtime::emit(Event::LoadFinished { webview: id, url: url.clone() });
+            }
             app.navigation_settled(id, Some(url));
         });
         return Ok(());
@@ -565,7 +567,7 @@ fn attach_controller(id: WebViewId, controller: &ICoreWebView2Controller, token:
         )?;
         controller.add_GotFocus(
             &FocusChangedEventHandler::create(Box::new(move |_, _| {
-                runtime::schedule(move |app| app.note_focus(id));
+                runtime::schedule(move |app| app.got_focus(id));
                 Ok(())
             })),
             token,

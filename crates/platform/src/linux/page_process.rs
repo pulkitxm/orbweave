@@ -23,6 +23,7 @@ const IDENTIFY: &CStr = c"orbweave.identify";
 const PRIVACY: &CStr = c"orbweave.privacy";
 const SEND_PRIVACY_SIGNAL: u32 = 1;
 const SEPARATE_CACHES: u32 = 2;
+const TRIM_REFERRER: u32 = 4;
 const LOAD_COMMITTED: c_int = 2;
 const SC_CLK_TCK: c_int = 2;
 const USER_TICKS: usize = 11;
@@ -71,8 +72,10 @@ pub(crate) fn install(context: Ptr) {
 }
 
 fn request_protections(protections: Protections) -> u32 {
-    let signal = if protections.global_privacy_control { SEND_PRIVACY_SIGNAL } else { 0 };
-    signal | if protections.separate_caches { SEPARATE_CACHES } else { 0 }
+    let wanted = |protection: bool, flag: u32| if protection { flag } else { 0 };
+    wanted(protections.global_privacy_control, SEND_PRIVACY_SIGNAL)
+        | wanted(protections.separate_caches, SEPARATE_CACHES)
+        | wanted(protections.trim_referrer, TRIM_REFERRER)
 }
 
 unsafe extern "C" fn on_process_starts(context: Ptr, _data: Ptr) {

@@ -1,13 +1,13 @@
 (function (config) {
   "use strict";
-  const names = new Set(config.names);
   const web = /^https?:$/;
   const tracking = (pair) => {
     const name = pair.split("=")[0].toLowerCase();
-    return names.has(name) || config.prefixes.some((prefix) => name.startsWith(prefix));
+    return config.names.includes(name) || config.prefixes.some((prefix) => name.startsWith(prefix));
   };
 
-  const listed = (config.rules || []).map((rule) => {
+  let listed = null;
+  const compiled = () => (config.rules || []).map((rule) => {
     const parts = /^\/(.+)\/([a-z]*)$/.exec(rule.name);
     const pattern = parts && new RegExp(parts[1], parts[2].replace(/[gy]/g, ""));
     const site = (host) => host.split(".").slice(-2).join(".");
@@ -45,6 +45,7 @@
     if (link.href.split("#")[0] === location.href.split("#")[0]) return;
     const url = direct(new URL(link.href));
     const pairs = url.search.slice(1).split("&");
+    listed = listed || compiled();
     const rules = listed.filter((rule) => rule.covers(url));
     const kept = pairs.filter((pair) => !tracking(pair) && !rules.some((rule) => rule.names(pair)));
     if (kept.length !== pairs.length) url.search = kept.join("&");

@@ -150,6 +150,8 @@ impl App {
         reply(self, Err(UNSUPPORTED.to_string()));
     }
 
+    pub fn end_find(&mut self, _id: WebViewId) {}
+
     pub fn session_state(&self, _id: WebViewId) -> Option<Vec<u8>> {
         None
     }

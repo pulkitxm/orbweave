@@ -12,6 +12,12 @@ Nightlies need no tag. `release.yml` runs every day at 02:40 UTC on `main`. When
 
 The same workflow runs on pull requests that touch packaging and on `workflow_dispatch`. Those runs build, bundle, install and test every artifact but publish nothing.
 
+The release waits for the tests and the macOS, Windows and Linux builds. The Docker, snap and PPA builds are separate: when one of them fails, only that channel goes without the version.
+
+### When a job fails
+
+Rerun the failed jobs of the same workflow run. A release that is already published keeps its files: the `release` job downloads them again and hands them to the channels, so checksums stay the same. A release that was left as a draft gets its files again and is then published. Do not rerun every job once the update manifest is out: `update-manifest` refuses a version it has already published.
+
 ## Build numbers
 
 `ORBWEAVE_BUILD` is `github.run_number` of `release.yml`, `ORBWEAVE_CHANNEL` comes from the tag and `ORBWEAVE_BUILD_TIME` is the job start in Unix seconds. The update client reads all three with `option_env!`; the build number also becomes `CFBundleVersion` and the manifest `build`.
@@ -29,11 +35,13 @@ Every asset is `orbweave-<version>-<target><suffix>`, the naming `site/worker/to
 | `orbweave-<v>-windows-{x64,arm64}.msi` | per-user MSI into `%LOCALAPPDATA%\Programs\Orbweave` | updater (`msi`), winget |
 | `orbweave-<v>-windows-{x64,arm64}.zip` | `orbweave.exe`, `LICENSE.txt`, `README.md` | Scoop, Chocolatey, binstall, mise |
 | `orbweave-<v>-windows-{x64,arm64}.exe` | the bare exe | updater (`exe`), install.ps1, npm, PyPI |
-| `orbweave-<v>-linux-{x64,arm64}.tar.gz` | `bin/orbweave`, desktop file, AppStream metainfo, hicolor icons | install.sh, Homebrew on Linux, AUR, snap, binstall, mise |
+| `orbweave-<v>-linux-{x64,arm64}.tar.gz` | `bin/orbweave`, and under `share/` the desktop file, AppStream metainfo, hicolor icons, man page and shell completions | install.sh, Homebrew on Linux, AUR, snap, binstall, mise |
 | `orbweave-<v>-linux-{x64,arm64}` | the bare ELF | updater (`bin`), Docker, npm, PyPI |
 | `orbweave-<v>-channels.tar.gz` | rendered cask, Scoop, winget, Chocolatey, AUR and snap files | manual submission |
 | `orbweave.rb`, `orbweave.json` | the cask and the Scoop manifest | tap and bucket |
 | `SHA256SUMS` | SHA-256 of every file above | every installer |
+
+`packaging/scripts/share-linux.sh` writes the `share/` folder of the tarball. The man page is `packaging/linux/orbweave.1`; the bash, zsh and fish completions come from the built binary (`orbweave completions <shell>`).
 
 Each asset also gets a GitHub build provenance attestation (`gh attestation verify <file> --repo pulkitxm/orbweave`).
 
@@ -71,11 +79,11 @@ Docker images push to `ghcr.io/pulkitxm/orbweave` with `GITHUB_TOKEN`. `packagin
 | winget (`Pulkitxm.Orbweave`) | MSI manifests submitted with `wingetcreate submit`; see below |
 | Chocolatey | portable zip with a shim and a Start menu shortcut, pushed to the community repository |
 | AUR (`orbweave-bin`) | `PKGBUILD` and `.SRCINFO` pushed to `aur.archlinux.org/orbweave-bin.git` |
-| Snap | strict confinement on `core24` with the `gnome` extension, built per architecture from the Linux tarballs by the `snap` job and uploaded by `snap-publish` (`stable`, `beta`, or `edge` for nightlies) |
+| Snap | strict confinement on `core24` with the `gnome` extension and its own copy of WebKitGTK 6.0, which the `gnome` runtime lacks, built per architecture from the Linux tarballs by the `snap` job and uploaded by `snap-publish` (`stable`, `beta`, or `edge` for nightlies) |
 | npm (`@pulkitxm/orbweave`) | dependency-free wrapper that downloads the release binary on first run; `latest`, `beta` and `nightly` dist tags |
 | PyPI (`orbweave`) | dependency-free wrapper for `uvx orbweave` and `pipx install orbweave` |
 | crates.io | `cargo publish --workspace` publishes every library crate in dependency order, then `orbweave`; `[package.metadata.binstall]` points `cargo binstall` at the release archives |
-| Ubuntu PPA (`ppa:pulkitxm/orbweave`) | stable only: `packaging/ppa/build-sources.sh` vendors the crates into one orig tarball and writes a source package per series (noble, resolute, stonking, tenacious, each with `cargo-1.97`); Launchpad builds amd64 and arm64 offline. The deb installs `/usr/bin/orbweave`, the desktop file, metainfo and icons, registers the `x-www-browser` and `gnome-www-browser` alternatives and is built with `ORBWEAVE_INSTALL_SOURCE=apt` |
+| Ubuntu PPA (`ppa:pulkitxm/orbweave`) | stable only: `packaging/ppa/build-sources.sh` vendors the crates into one orig tarball and writes a source package per series (noble, resolute, stonking, tenacious, each with `cargo-1.97`); Launchpad builds amd64 and arm64 offline. The deb installs `/usr/bin/orbweave`, the desktop file, metainfo and icons, registers the `x-www-browser` and `gnome-www-browser` alternatives, installs an AppArmor profile that lets the page sandbox run on Ubuntu 24.04 and is built with `ORBWEAVE_INSTALL_SOURCE=apt` |
 | Docker | `packaging/docker/Dockerfile`, built natively per architecture from the Linux binaries and merged into one manifest |
 | Nix | `flake.nix` builds from source: `nix profile install github:pulkitxm/orbweave` |
 | mise, ubi | read GitHub Releases directly, see below |
@@ -124,11 +132,14 @@ On Linux arm64 use `linux-arm64.tar.gz`; on Windows use `windows-x64.zip` or `wi
 | The MSI installs per user, adds PATH and the Start menu entry, and uninstalls cleanly; the arm64 MSI on a Windows arm64 runner | `windows` and `windows-arm64-smoke` jobs |
 | The app bundle's Info.plist, signature and dmg | `macos` job |
 | The Docker image runs as an unprivileged user with Xvfb | `docker` job |
+| Docker calls the running container healthy, and it opens, reads and captures a page | `container` job of `ci.yml` (`packaging/test/container-e2e.sh`) |
 | `makepkg --printsrcinfo` matches the rendered `.SRCINFO` and the sources verify | `aur` job |
 | `nix flake check` and `nix build` | `nix.yml` |
-| The snap builds from the Linux tarball on x64 and arm64, installs with strict confinement, runs and lists its desktop file | `snap` job |
+| The snap builds from the Linux tarball on x64 and arm64, installs with strict confinement, opens a page, runs its script and lists its desktop file | `snap` job |
 | A nightly version keeps `Cargo.lock` valid, and `set-version.mjs` edits only version fields | `packaging/test/set-version.test.mjs` and the `test` job |
-| The PPA sources build for every series, and the noble package builds offline from them, installs, runs and removes cleanly | `ppa` job (`packaging/ppa/test-package.sh`) |
+| The PPA sources build for every series, and the noble package builds offline from them, installs, opens a page, removes and purges cleanly | `ppa` job (`packaging/ppa/test-package.sh`) |
+| A clean Ubuntu, Debian, Fedora or Arch container installs, upgrades and removes the browser with `install.sh`, by hand | `packaging/test/clean-install.sh` |
+| Release uploads can be repeated and no channel holds up another | `packaging/test/release-workflow.test.mjs` |
 | The Homebrew cask installs the built app (macOS) and tarball (Linux x64) from a local tap, links `orbweave`, and only the macOS cask is marked `auto_updates` | `packaging/test/brew-cask.test.mjs`, run by the `macos` and `linux` jobs |
 | The `latest`, `full` and `vnc` images: user, fonts, command, health check, the VNC password requirement and web viewer, and the size ceiling | `docker` job |
 

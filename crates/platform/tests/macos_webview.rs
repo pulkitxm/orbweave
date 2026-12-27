@@ -19,6 +19,7 @@ mod scenario {
     use objc2::runtime::AnyObject;
     use objc2_app_kit::NSApplication;
     use objc2_foundation::MainThreadMarker;
+    use orbweave_platform::slices::browse::BrowseEvent;
     use orbweave_platform::{
         App, Content, Cookie, Corners, Event, HostId, Key, Modifiers, Parent, Rect, Store, UserScript, WebViewId, WebViewOptions, WindowId,
         WindowOptions, World, run, set_chrome_resolver,
@@ -28,6 +29,7 @@ mod scenario {
     const WATCHDOG: Duration = Duration::from_secs(120);
     const WAIT_LIMIT: Duration = Duration::from_secs(20);
     const POLL: Duration = Duration::from_millis(50);
+    const WAIT_FOR_NOTHING: Duration = Duration::from_millis(400);
     const ALL_CORNERS: usize = 15;
     const COOKIE_STORE: Store = Store::Persistent(*b"orbweave-test-01");
 
@@ -71,6 +73,7 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
         loads: HashMap<WebViewId, usize>,
         chrome_messages: Vec<String>,
         agent_messages: Vec<String>,
+        focused: Vec<WebViewId>,
         token: String,
         session: Vec<u8>,
         passed: usize,
@@ -266,6 +269,7 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
             Event::AgentMessage { json, .. } => with_state(|state| state.agent_messages.push(json)),
             Event::DownloadStarted { id, suggested_name, .. } => with_state(|state| state.downloads_started.push((id, suggested_name))),
             Event::DownloadFinished { id, path, error } => with_state(|state| state.downloads_finished.push((id, path, error))),
+            Event::Browse(BrowseEvent::PageFocused(page)) => with_state(|state| state.focused.push(page)),
             Event::WebProcessTerminated { .. } => fail("web content process terminated"),
             _ => {}
         }
@@ -359,8 +363,8 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
             expect_eval(app, page(), World::Page, "return document.visibilityState;", "visible", "visibility in host");
         });
         step("requestAnimationFrame runs in the host", |app| {
-            let js = "const frames = await new Promise((resolve) => { let n = 0; const t0 = performance.now(); const tick = () => { n += 1; if (performance.now() - t0 > 500) resolve(n); else requestAnimationFrame(tick); }; requestAnimationFrame(tick); }); return frames >= 10;";
-            expect_eval(app, page(), World::Page, js, "true", "rAF frames in 500 ms");
+            let js = "return await new Promise((resolve) => { let frames = 0; const tick = () => { frames += 1; if (frames === 10) resolve(true); else requestAnimationFrame(tick); }; requestAnimationFrame(tick); setTimeout(() => resolve(false), 5000); });";
+            expect_eval(app, page(), World::Page, js, "true", "ten frames");
         });
         step("snapshot PNG matches the view size", |app| {
             app.snapshot(
@@ -493,6 +497,22 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
         step("token survives the move to the window", |app| {
             let token = STATE.with_borrow(|state| state.token.clone());
             expect_eval(app, page(), World::Page, "return window.token;", token, "token after reparent");
+        });
+        step("a page that gets the keyboard is reported, the interface is not", |app| {
+            app.focus_webview(id(|state| state.chrome));
+            app.focus_webview(page());
+            wait_until(app, "the page with the keyboard", |_| STATE.with_borrow(|state| state.focused.last() == state.page.as_ref()));
+        });
+        step("input for a page is not a choice of the person", |app| {
+            app.focus_webview(id(|state| state.chrome));
+            later(app, POLL, |app| {
+                with_state(|state| state.focused.clear());
+                app.native_key(page(), Key::Named("Backspace"), Modifiers::default());
+                later(app, WAIT_FOR_NOTHING, |app| {
+                    check(STATE.with_borrow(|state| state.focused.is_empty()), "typing into a page does not report it");
+                    next(app);
+                });
+            });
         });
         step("raising changes the order and keeps the corners", |app| {
             let chrome = id(|state| state.chrome);

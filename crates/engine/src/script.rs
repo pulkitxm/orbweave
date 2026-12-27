@@ -6,7 +6,9 @@ use crate::request::Request;
 pub const AGENT_JS: &str = include_str!("../assets/agent.js");
 pub const PAGE_SHIM_JS: &str = include_str!("../assets/page_shim.js");
 
-const NOT_READY: &str = r#"{"ok":false,"error":{"code":"not_ready","message":"the agent runtime is not installed in this frame yet"}}"#;
+const START: &str = include_str!("../assets/agent_start.js");
+const NOT_READY: &str = r#"{"ok":false,"error":{"code":"not_ready","message":"the page has not started yet"}}"#;
+const NOT_LOADED: &str = r#"{"ok":false,"error":{"code":"not_loaded","message":"the agent runtime is not in this page yet"}}"#;
 
 pub fn js_literal<T: Serialize + ?Sized>(value: &T) -> String {
     serde_json::to_string(value).unwrap_or_else(|_| "null".into()).replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029")
@@ -22,8 +24,12 @@ fn installer(source: &str, channel: &str) -> String {
     script
 }
 
-pub fn agent_script(channel: &str) -> String {
-    installer(AGENT_JS, channel)
+pub fn start_script() -> String {
+    START.to_owned()
+}
+
+pub fn load_script(channel: &str) -> String {
+    format!("if (typeof __orbweave === \"undefined\" && typeof __orbweaveStart !== \"undefined\") {{\n{}}}\n", installer(AGENT_JS, channel))
 }
 
 pub fn page_shim_script(channel: &str) -> String {
@@ -48,6 +54,14 @@ pub fn op_body(op: &str, args: &Value) -> String {
     wrap(&js_literal(&json!({ "op": op, "args": args })), None)
 }
 
+pub fn enter_script(call: u64) -> String {
+    format!("(globalThis.__orbweaveCalls ??= new Set()).add({call});\n")
+}
+
+pub fn lost_script(calls: &[u64]) -> String {
+    format!("return {}.filter((call) => !globalThis.__orbweaveCalls?.has(call));", js_literal(calls))
+}
+
 pub fn resume_script(mark: (u64, u64)) -> String {
     format!(
         "if (typeof __orbweave !== \"undefined\" && typeof __orbweave.resume === \"function\") __orbweave.resume({}, {});\n",
@@ -57,8 +71,10 @@ pub fn resume_script(mark: (u64, u64)) -> String {
 
 fn wrap(payload: &str, compiled: Option<&str>) -> String {
     let mut body = String::new();
-    body.push_str("if (typeof __orbweave === \"undefined\" || typeof __orbweave.run !== \"function\") return ");
+    body.push_str("if (typeof __orbweave === \"undefined\") return typeof __orbweaveStart === \"undefined\" ? ");
     body.push_str(&js_literal(NOT_READY));
+    body.push_str(" : ");
+    body.push_str(&js_literal(NOT_LOADED));
     body.push_str(";\n");
     if let Some(source) = compiled {
         body.push_str("const __orbweaveCompiled = async function (args, resolve) {\n");
@@ -93,8 +109,13 @@ mod tests {
 
     #[test]
     fn installers_pass_the_channel_as_config() {
-        let agent = agent_script("ow-1234");
-        assert!(agent.ends_with("})({\"channel\":\"ow-1234\"});\n"), "{}", &agent[agent.len() - 60..]);
+        let agent = load_script("ow-1234");
+        assert!(
+            agent.starts_with(
+                "if (typeof __orbweave === \"undefined\" && typeof __orbweaveStart !== \"undefined\") {\n(function (config) {"
+            )
+        );
+        assert!(agent.ends_with("})({\"channel\":\"ow-1234\"});\n}\n"), "{}", &agent[agent.len() - 60..]);
         let shim = page_shim_script("a\"b\u{2028}");
         assert!(shim.ends_with("})({\"channel\":\"a\\\"b\\u2028\"});\n"));
     }
@@ -107,7 +128,7 @@ mod tests {
         assert!(body.contains("ok: false, error: { code, message }"));
         assert!(body.contains("mark: __orbweave.mark()"));
         assert!(body.starts_with("if (typeof __orbweave === \"undefined\""));
-        assert!(body.contains("not_ready"));
+        assert!(body.contains("not_ready") && body.contains("not_loaded"));
         assert!(!body.contains("__orbweaveCompiled"));
     }
 

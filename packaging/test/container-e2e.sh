@@ -29,7 +29,7 @@ HTML
 python3 -m http.server "$port" --bind 127.0.0.1 --directory "$work/site" > "$work/fixture.log" 2>&1 &
 fixture=$!
 
-docker run -d --name "$name" --network host --shm-size=512m -e ORBWEAVE_DATA_DIR=/data/e2e "$image" serve --headless > /dev/null
+docker run -d --name "$name" --health-interval 2s --network host --shm-size=512m -e ORBWEAVE_DATA_DIR=/data/e2e "$image" serve --headless > /dev/null
 
 endpoint=""
 for _ in $(seq 1 90); do
@@ -50,6 +50,15 @@ echo "container-e2e: browser is serving HTTP at $base"
 ready="$(curl -fsS "$base/readyz")"
 echo "container-e2e: readyz $ready"
 [ "$(printf '%s' "$ready" | jq -r .ready)" = true ]
+
+health=""
+for _ in $(seq 1 30); do
+  health="$(docker inspect --format '{{.State.Health.Status}}' "$name")"
+  [ "$health" = healthy ] && break
+  sleep 1
+done
+echo "container-e2e: docker calls the container $health"
+[ "$health" = healthy ]
 
 call() {
   curl -fsS -X POST -H "Authorization: Bearer $token" -H "Content-Type: application/json" -H "X-Orbweave-Agent: container-e2e" \

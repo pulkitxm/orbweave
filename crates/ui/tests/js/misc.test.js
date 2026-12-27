@@ -118,8 +118,9 @@
     eq(Fm.bytes(-1), '');
     eq(Fm.fraction(5, 10), 0.5);
     eq(Fm.fraction(5, 0), null);
-    eq(Fm.downloadCaption({ state: 'in_progress', received: 1024, total: 2048 }), '1.00 KB of 2.00 KB');
-    eq(Fm.downloadCaption({ state: 'in_progress', received: 50, total: 100, started_ms: 0 }, 120000), '50 B of 100 B, About 2 minutes left');
+    eq(Fm.downloadCaption({ state: 'in_progress', received: 1024, total: 2048 }), '1.00 of 2.00 KB');
+    eq(Fm.downloadCaption({ state: 'in_progress', received: 512, total: 2048 }), '512 B of 2.00 KB');
+    eq(Fm.downloadCaption({ state: 'in_progress', received: 50, total: 100, started_ms: 0 }, 120000), '2 min left, 50 of 100 B');
     eq(Fm.downloadCaption({ state: 'failed', error: 'Disk full' }), 'Disk full');
     eq(Fm.downloadCaption({ state: 'done', total: 2048 }), '2.00 KB');
     eq(Fm.initials('research agent'), 'RA');
@@ -141,7 +142,7 @@
     eq(Fm.ago(0, 30 * 1000), 'Just now');
     eq(Fm.ago(0, 3 * 3600 * 1000), '3 hours ago');
     eq(Fm.ago(0, 30 * 3600 * 1000), 'Yesterday');
-    eq(Fm.timeLeft(10, 100, 1000), 'Less than a minute left');
+    eq(Fm.timeLeft(10, 100, 1000), 'Under 1 min left');
     eq(Fm.timeLeft(100, 100, 1000), '');
   });
 

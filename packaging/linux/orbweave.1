@@ -1,0 +1,214 @@
+.TH ORBWEAVE 1 "" "orbweave" "User Commands"
+.SH NAME
+orbweave \- agent-first web browser with Spaces
+.SH SYNOPSIS
+.B orbweave
+.RB [ \-\-new\-window ]
+.RI [ url " | " file " ...]"
+.br
+.B orbweave
+.RI [ "global flags" ]
+.I command
+.RI [ arguments ]
+.RI [ flags ]
+.br
+.B orbweave serve
+.RB [ \-\-agents\-only ]
+.RB [ \-\-headless [ =\fImode\fR ]]
+.RB [ \-\-listen
+.IR address ]
+.br
+.B orbweave mcp
+.RB [ \-\-profile
+.BR core | full ]
+.RB [ \-\-packs
+.IR a , b ]
+.SH DESCRIPTION
+.B orbweave
+is a small browser built on WebKitGTK, the web engine of the system.
+It keeps work in Spaces with their own cookies, pinned tabs and theme.
+Every action of the browser is also a command, a tool for agents over MCP and part of a skill.
+.PP
+Without a command it opens the browser window.
+With addresses or files it opens them as tabs, in the browser that already runs if there is one.
+Any other first word is a command: it is sent to the running browser, which is started when needed, and the result is printed.
+.SH COMMANDS
+The most used commands are listed here.
+.B orbweave \-\-help
+lists all of them, and
+.B orbweave
+.I command
+.B \-\-help
+shows the arguments, defaults and examples of one.
+.TP
+.BI open " url"
+Open an address in a new tab.
+.TP
+.B tabs list
+List the open tabs with their ids, owners and addresses.
+.TP
+.BR "tab close " [ \fItab\fR ]
+Close a tab.
+.TP
+.BI read " url"
+Print the text of a page.
+.TP
+.B snapshot
+Print the outline of the current page with a reference for each element.
+.TP
+.BI find " query"
+Find elements on the page.
+.TP
+.BI click " target"
+Click an element.
+.TP
+.BI fill " target value"
+Set the value of a field.
+.TP
+.BI press " keys"
+Press a key or a key combination.
+.TP
+.BI "screenshot \-\-output " file
+Save a picture of the page.
+.TP
+.B spaces list
+List the Spaces.
+.TP
+.BR "history search " [ \fIquery\fR ]
+Find pages visited before.
+.TP
+.BR term " [" \fIurl\fR ]
+Browse inside the terminal.
+.TP
+.B default browser set
+Make orbweave the default browser.
+.TP
+.B backup run
+Write an encrypted backup now.
+.TP
+.B skills install
+Set up the coding agents on this computer to use orbweave.
+.TP
+.B doctor
+Check the engine, the connection and the setup.
+.TP
+.B app quit
+Save everything and quit the browser.
+.TP
+.BR "completions bash" | zsh | fish | powershell
+Print the completion script of a shell.
+.SH OPTIONS
+.B \-\-json
+and
+.B \-\-no\-launch
+work anywhere on the command line.
+The other flags go before the command.
+.TP
+.B \-\-json
+Print the result as one JSON value.
+.TP
+.B \-\-no\-launch
+Do not start the browser when it is not running; exit with status 3.
+.TP
+.BI \-\-agent " name"
+Name of the calling agent, shown in the sidebar and in the audit log.
+.TP
+.BI \-\-instance " name"
+Use a named instance with its own data folder.
+.TP
+.BI \-\-data\-dir " path"
+Use this absolute data folder.
+.TP
+.BI \-\-remote " url"
+Talk to an orbweave on another computer over HTTP.
+.TP
+.BI \-\-token\-file " path"
+File with the token for
+.BR \-\-remote .
+.TP
+.B \-\-new\-window
+Open the addresses in a new window.
+.TP
+.BR \-V ", " \-\-version
+Print the version.
+.TP
+.BR \-h ", " \-\-help
+Print help.
+.SH EXIT STATUS
+.TP
+.B 0
+Success.
+.TP
+.B 1
+The command failed.
+.TP
+.B 2
+Unknown command or flag, or an invalid value.
+.TP
+.B 3
+The browser is not running and
+.B \-\-no\-launch
+was given.
+.TP
+.B 4
+The action is not allowed.
+.TP
+.B 5
+Timeout.
+.TP
+.B 130
+Interrupted.
+.SH ENVIRONMENT
+.TP
+.B ORBWEAVE_DATA_DIR
+Data folder, the same as
+.BR \-\-data\-dir .
+.TP
+.B ORBWEAVE_AGENT
+Agent name, the same as
+.BR \-\-agent .
+.TP
+.B ORBWEAVE_URL
+Address of a remote orbweave, the same as
+.BR \-\-remote .
+.TP
+.B ORBWEAVE_TOKEN_FILE
+Token file, the same as
+.BR \-\-token\-file .
+.TP
+.B XDG_DATA_HOME
+Parent of the data folder, by default
+.IR ~/.local/share .
+.SH FILES
+.TP
+.I ~/.local/share/orbweave/
+Spaces, tabs, history, settings, site data and backups.
+Removing the program leaves this folder in place.
+.TP
+.I ~/.local/share/orbweave/run/endpoint.json
+Where the running browser can be reached.
+.TP
+.I ~/.local/share/orbweave/run/token
+The secret for the HTTP interface, readable by its owner only.
+.TP
+.I ~/.cache/orbweave/
+Caches, which are safe to delete while the browser is closed.
+.SH EXAMPLES
+.nf
+orbweave https://example.com
+orbweave open https://example.com
+orbweave snapshot
+orbweave click \(aqrole:button "Save"\(aq
+orbweave tabs list \-\-json
+.fi
+.SH SEE ALSO
+.BR xdg\-open (1),
+.BR xdg\-settings (1)
+.PP
+Documentation:
+.UR https://orbweave.pulkit.page/docs/
+.UE
+.PP
+Problems:
+.UR https://github.com/pulkitxm/orbweave/issues
+.UE

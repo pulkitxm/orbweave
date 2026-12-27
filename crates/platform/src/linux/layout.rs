@@ -27,20 +27,31 @@ const SQUARE: Rounding = (Corners::All, 0);
 struct Styles {
     provider: Ptr,
     used: BTreeSet<Rounding>,
+    backdrops: BTreeSet<[u8; 3]>,
 }
 
 impl Styles {
     fn install() -> Self {
         let provider = unsafe { gtk_css_provider_new() };
         unsafe { gtk_style_context_add_provider_for_display(gdk_display_get_default(), provider, STYLE_PRIORITY_APPLICATION) };
-        Self { provider, used: BTreeSet::new() }
+        Self { provider, used: BTreeSet::new(), backdrops: BTreeSet::new() }
     }
 
     fn include(&mut self, rounding: Rounding) {
         if self.used.insert(rounding) {
-            let css = cstring(&corner_css(&self.used));
-            unsafe { gtk_css_provider_load_from_data(self.provider, css.as_ptr(), -1) };
+            self.apply();
         }
+    }
+
+    fn include_backdrop(&mut self, color: [u8; 3]) {
+        if self.backdrops.insert(color) {
+            self.apply();
+        }
+    }
+
+    fn apply(&self) {
+        let css = cstring(&(corner_css(&self.used) + &backdrop_css(&self.backdrops)));
+        unsafe { gtk_css_provider_load_from_data(self.provider, css.as_ptr(), -1) };
     }
 }
 
@@ -49,6 +60,7 @@ thread_local! {
     static FILLED: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
     static WATCHED: RefCell<Watched> = RefCell::new(HashMap::new());
     static ROUNDED: RefCell<HashMap<usize, Rounding>> = RefCell::new(HashMap::new());
+    static BACKDROPS: RefCell<HashMap<usize, [u8; 3]>> = RefCell::new(HashMap::new());
     static STYLES: RefCell<Styles> = RefCell::new(Styles::install());
 }
 
@@ -83,6 +95,7 @@ pub(crate) fn forget(widget: Ptr) {
     FRAMES.with_borrow_mut(|frames| frames.remove(&key(widget)));
     FILLED.with_borrow_mut(|filled| filled.remove(&key(widget)));
     ROUNDED.with_borrow_mut(|rounded| rounded.remove(&key(widget)));
+    BACKDROPS.with_borrow_mut(|backdrops| backdrops.remove(&key(widget)));
 }
 
 fn corner_class((corners, radius): Rounding) -> String {
@@ -98,6 +111,32 @@ fn corner_css(used: &BTreeSet<Rounding>) -> String {
         format!(".{} {{ border-radius: {top}px {top}px {bottom}px {bottom}px; }}\n", corner_class(*rounding), bottom = rounding.1)
     };
     used.iter().map(rule).collect()
+}
+
+fn backdrop_class([red, green, blue]: [u8; 3]) -> String {
+    format!("orbweave-backdrop-{red}-{green}-{blue}")
+}
+
+fn backdrop_css(used: &BTreeSet<[u8; 3]>) -> String {
+    let rule = |color: &[u8; 3]| {
+        let [red, green, blue] = color;
+        format!(".{} {{ background-color: rgb({red}, {green}, {blue}); }}\n", backdrop_class(*color))
+    };
+    used.iter().map(rule).collect()
+}
+
+pub(crate) fn set_backdrop(widget: Ptr, next: [u8; 3]) {
+    let previous = BACKDROPS.with_borrow_mut(|backdrops| backdrops.insert(key(widget), next));
+    if previous == Some(next) {
+        return;
+    }
+    STYLES.with_borrow_mut(|styles| styles.include_backdrop(next));
+    unsafe {
+        if let Some(previous) = previous {
+            gtk_widget_remove_css_class(widget, cstring(&backdrop_class(previous)).as_ptr());
+        }
+        gtk_widget_add_css_class(widget, cstring(&backdrop_class(next)).as_ptr());
+    }
 }
 
 fn round(widget: Ptr, previous: Rounding, next: Rounding) {

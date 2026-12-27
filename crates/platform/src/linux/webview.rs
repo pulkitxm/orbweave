@@ -30,6 +30,7 @@ use super::page;
 use super::page_process;
 use super::registry;
 use super::runtime;
+use super::theme;
 use super::ui;
 use super::upgrade;
 use crate::chrome_url::chrome_url;
@@ -230,9 +231,13 @@ pub(crate) fn build(build: Build<'_>) -> (WebViewEntry, bool) {
         let clear = GdkRgba { red: 0.0, green: 0.0, blue: 0.0, alpha: 0.0 };
         unsafe { webkit_web_view_set_background_color(view, &clear) };
     }
-    let interface = matches!(&options.content, Content::Chrome { path } if path.starts_with("index.html"));
+    let interface = options.content.is_interface();
     accessible::name(view, if interface { c"orbweave" } else { c"Page" });
-    registry::register(view, build.id, chrome, matches!(options.parent, Parent::Host(_)));
+    let hosted = matches!(options.parent, Parent::Host(_));
+    if !options.transparent && !hosted {
+        theme::color_new(view);
+    }
+    registry::register(view, build.id, chrome, interface, hosted);
     dangerous_sites::opened(build.id, options.store);
     env::connect_view(view, data);
     navigation::connect_view(view, data);

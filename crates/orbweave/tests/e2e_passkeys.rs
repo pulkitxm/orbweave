@@ -103,6 +103,7 @@ fn openssl_accepts(public: &[u8; 65], message: &[u8], signature: &[u8]) -> bool 
 
 struct Fixture {
     server: Server,
+    accounts: Arc<Mutex<Accounts>>,
 }
 
 impl Fixture {
@@ -134,9 +135,13 @@ impl Fixture {
                 answer(ex, result(outcome))
             });
         let server = Server::bind("127.0.0.1:0", ServerConfig::default(), router).expect("the passkey fixture starts");
-        let fixture = Fixture { server };
-        accounts.lock().expect("accounts").origin = fixture.origin("localhost");
+        let fixture = Fixture { server, accounts };
+        fixture.accounts.lock().expect("accounts").origin = fixture.origin("localhost");
         fixture
+    }
+
+    fn asked(&self) -> bool {
+        !self.accounts.lock().expect("accounts").challenge.is_empty()
     }
 
     fn origin(&self, host: &str) -> String {
@@ -245,6 +250,23 @@ fn an_agent_registers_signs_in_and_a_person_removes_the_passkey() {
     assert!(passkeys(&app).is_empty());
     assert_eq!(vault_file(&app), json!({}));
     assert!(!arm(&app, "use", "localhost", &tab).ok());
+}
+
+#[test]
+fn a_tab_that_a_person_takes_over_gets_no_passkey_from_a_late_vault() {
+    let site = Fixture::start();
+    let app = App::launch_late(page::default_settings(), json!({}), Duration::from_secs(3));
+    let tab = app.open(&site.url());
+    armed(&app, "register", &tab);
+    app.text(&["click", "css:#register", "--tab", &tab]);
+    let shown =
+        || person(&app, "evaluate", json!({ "tab": tab, "js": "document.getElementById('out').textContent" }))["ok"]["value"].clone();
+    eventually("the page to ask for a passkey", || site.asked().then_some(()));
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(person(&app, "agents.take.over", json!({ "tab": tab }))["ok"]["taken_over"], json!(true));
+    let ended = eventually("the ceremony to end", || Some(shown()).filter(|text| *text != json!("working")));
+    assert_eq!(ended, json!("failed NotAllowedError"));
+    eventually("the unused passkey to go", || (passkeys(&app).is_empty() && vault_file(&app) == json!({})).then_some(()));
 }
 
 #[test]

@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::util::{spec, text};
-use crate::browser::Browser;
+use crate::browser::tabs::{became_download, page_url};
+use crate::browser::{Browser, windows};
 use crate::command::{Caller, Command, Ctx, Surface};
 use crate::error::{CommandError, ErrorCode};
 
@@ -40,6 +41,7 @@ pub struct Download {
 #[derive(Debug, Default)]
 pub struct Downloads {
     pub list: Vec<Download>,
+    holders: Vec<(u32, WebViewId)>,
 }
 
 impl Downloads {
@@ -163,7 +165,18 @@ pub fn choose_destination(browser: &mut Browser, app: &mut App, request: SaveReq
     let Some(window) = tab_of(browser, webview).and_then(|tab| asking_window(browser, &tab)) else {
         return reply(Destination::Usual);
     };
-    ask(app, window, &suggested, Box::new(move |_app, answer| reply(destination(answer))));
+    let answered = move |app: &mut App, answer| {
+        let place = destination(answer);
+        if place == Destination::Cancelled {
+            crate::browser::with(app, move |browser, app| {
+                if let Some(tab) = tab_of(browser, webview).filter(|tab| browser.tabs.live(tab).is_some_and(|live| live.arriving)) {
+                    became_download(browser, app, &tab);
+                }
+            });
+        }
+        reply(place);
+    };
+    ask(app, window, &suggested, Box::new(answered));
 }
 
 fn destination(answer: Result<Option<PathBuf>, String>) -> Destination {
@@ -195,7 +208,7 @@ fn tab_of(browser: &Browser, webview: WebViewId) -> Option<String> {
     browser.tabs.tab_of(webview).map(str::to_owned)
 }
 
-pub fn observe(browser: &mut Browser, event: &Event) {
+pub fn observe(browser: &mut Browser, app: &mut App, event: &Event) {
     let now = orbweave_sys::now_ms();
     match event {
         Event::DownloadStarted { webview, id, url, suggested_name } => {
@@ -232,6 +245,11 @@ pub fn observe(browser: &mut Browser, event: &Event) {
             }
         }
         Event::DownloadFinished { id, path, error } => {
+            let holders = &mut browser.browse.downloads.holders;
+            if let Some(at) = holders.iter().position(|(platform, _)| platform == id) {
+                let (_, webview) = holders.swap_remove(at);
+                app.destroy_webview(webview);
+            }
             if let Some(download) = browser.browse.downloads.by_platform(*id) {
                 download.finished_ms = Some(now);
                 download.error = error.clone();
@@ -254,6 +272,58 @@ pub fn observe(browser: &mut Browser, event: &Event) {
     browser.windows.mark_dirty();
     if !matches!(event, Event::DownloadProgress { .. }) {
         browser.persist.mark_dirty();
+    }
+}
+
+pub fn left_empty(browser: &mut Browser, app: &mut App, tab: &str) {
+    let Some((_, entry)) = browser.state.find_tab(tab).filter(|(_, entry)| entry.owner.is_none() && !entry.background) else {
+        return;
+    };
+    let transient = entry.transient;
+    let Some(live) = browser.tabs.live(tab).filter(|live| !live.arriving) else {
+        return;
+    };
+    if let Some(former) = live.page_url.clone() {
+        if let Some(entry) = browser.state.find_tab_mut(tab) {
+            entry.url = former;
+        }
+        return browser.changed();
+    }
+    let window = browser.windows.showing(tab).map(|window| (window.id, window.peek.as_deref() == Some(tab)));
+    let opener = browser.browse.openers.remove(tab);
+    if opener.is_none() && transient {
+        return;
+    }
+    keep_running(browser, app, tab, opener.as_deref());
+    let Some(opener) = opener else {
+        if !browser.navigate_tab(app, tab, &page_url("start")) && window.is_some() {
+            windows::show_tab(browser, app, tab);
+        }
+        return browser.changed();
+    };
+    if let Some((window, false)) = window
+        && browser.state.find_tab(&opener).is_some()
+        && browser.windows.showing(&opener).is_none()
+    {
+        windows::show_in(browser, app, window, &opener);
+    }
+    if browser.discard_tab(app, tab).is_ok() {
+        browser.events.emit("tab.closed", json!({ "tab": tab }));
+    }
+}
+
+fn keep_running(browser: &mut Browser, app: &mut App, tab: &str, heir: Option<&str>) {
+    let running = |download: &&mut Download| download.state == "in_progress" && download.tab.as_deref() == Some(tab);
+    let Some(download) = browser.browse.downloads.list.iter_mut().rev().find(running) else {
+        return;
+    };
+    let platform = download.platform;
+    if let Some(heir) = heir {
+        download.tab = Some(heir.to_owned());
+    }
+    browser.park_in_host(app, tab);
+    if let Some(live) = browser.tabs.detach(tab) {
+        browser.browse.downloads.holders.push((platform, live.webview));
     }
 }
 
@@ -320,7 +390,7 @@ fn clear() -> Command {
             "downloads.clear",
             &["downloads", "clear"],
             "library",
-            "Clear downloads",
+            "Clear download list",
             "Remove finished and failed downloads from the list; files stay on disk",
             "Use to tidy the downloads list",
             Permission::Manage,
@@ -497,7 +567,8 @@ mod tests {
 
     #[test]
     fn clearing_keeps_running_downloads() {
-        let mut downloads = Downloads { list: vec![sample(1, "done"), sample(2, "in_progress"), sample(3, "failed")] };
+        let mut downloads =
+            Downloads { list: vec![sample(1, "done"), sample(2, "in_progress"), sample(3, "failed")], ..Downloads::default() };
         assert_eq!(downloads.clear_finished(), vec!["d1".to_owned(), "d3".to_owned()]);
         assert_eq!(downloads.list.len(), 1);
         assert!(downloads.by_platform(2).is_some());
@@ -506,7 +577,7 @@ mod tests {
     #[test]
     fn the_list_comes_back_with_running_downloads_marked_as_stopped() {
         let private = Download { private: true, ..sample(3, "done") };
-        let before = Downloads { list: vec![sample(1, "done"), sample(2, "in_progress"), private] };
+        let before = Downloads { list: vec![sample(1, "done"), sample(2, "in_progress"), private], ..Downloads::default() };
         let mut after = Downloads::default();
         after.restore(serde_json::from_str(&serde_json::to_string(&before.saved()).unwrap()).unwrap());
         let states: Vec<_> = after.list.iter().map(|download| (download.id.as_str(), download.state.as_ref())).collect();

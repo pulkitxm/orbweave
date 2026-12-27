@@ -14,6 +14,7 @@ use super::ffi::{
 };
 use super::navigation::error_text;
 use super::private::private_dir;
+use super::record::on_main;
 use super::registry::{self, FindStep, id_from};
 use crate::types::{Image, Rect, Reply, WebViewId};
 use orbweave_sys::random::random_token;
@@ -155,16 +156,20 @@ unsafe extern "C" fn on_print_failed(_operation: Ptr, error: *mut GError, data: 
 
 unsafe extern "C" fn on_print_finished(operation: Ptr, data: Ptr) {
     let job = unsafe { Box::from_raw(data.cast::<PrintJob>()) };
-    let outcome = match job.error {
-        Some(error) => Err(error),
-        None => std::fs::read(&job.path).map_err(|error| format!("PDF export produced no file: {error}")),
-    };
-    let _ = std::fs::remove_file(&job.path);
     unsafe {
         g_object_unref(job.settings);
         g_object_unref(operation);
     }
-    job.pending.settle(outcome);
+    let PrintJob { pending, path, error, .. } = *job;
+    let answer = on_main(move |result| pending.settle(result));
+    std::thread::spawn(move || {
+        let outcome = match error {
+            Some(error) => Err(error),
+            None => std::fs::read(&path).map_err(|error| format!("PDF export produced no file: {error}")),
+        };
+        let _ = std::fs::remove_file(&path);
+        answer(outcome);
+    });
 }
 
 pub(crate) const NOT_PRINTABLE: &str = "the page has not loaded; wait for it or reload it";

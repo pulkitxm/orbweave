@@ -21,6 +21,8 @@ pub struct Pages {
     server: Server,
     pub inflight: Arc<AtomicUsize>,
     pub peak: Arc<AtomicUsize>,
+    pub challenged: Arc<AtomicUsize>,
+    pub signed: Arc<AtomicUsize>,
 }
 
 fn html(title: &str, body: &str) -> Response {
@@ -107,7 +109,9 @@ impl Pages {
     pub fn start() -> Pages {
         let inflight = Arc::new(AtomicUsize::new(0));
         let peak = Arc::new(AtomicUsize::new(0));
-        let (busy, top) = (Arc::clone(&inflight), Arc::clone(&peak));
+        let challenged = Arc::new(AtomicUsize::new(0));
+        let signed = Arc::new(AtomicUsize::new(0));
+        let (busy, top, asked, carried) = (Arc::clone(&inflight), Arc::clone(&peak), Arc::clone(&challenged), Arc::clone(&signed));
         let router = Router::new()
             .get("/login", |_req: Request, ex: &mut Exchange<'_>| ex.respond(html("Sign in", &LOGIN_FORM.replace("{error}", ""))))
             .get("/session", |req: Request, ex: &mut Exchange<'_>| {
@@ -126,11 +130,13 @@ impl Pages {
                     ex.respond(html("Verify", &OTP_FORM.replace("{error}", "<p role=\"alert\">That code is not valid</p>")))
                 }
             })
-            .get("/staff", |req: Request, ex: &mut Exchange<'_>| {
+            .get("/staff", move |req: Request, ex: &mut Exchange<'_>| {
                 let expected = format!("Basic {}", orbweave_sys::base64::encode(format!("{EMAIL}:{PASSWORD}").as_bytes()));
+                carried.fetch_add(usize::from(req.header("authorization").is_some()), Ordering::SeqCst);
                 if req.header("authorization") == Some(expected.as_str()) {
                     ex.respond(html("Staff", "<h1>Staff area</h1>"))
                 } else {
+                    asked.fetch_add(1, Ordering::SeqCst);
                     let page = "<!doctype html><title>Locked</title><h1>Locked out</h1>";
                     ex.respond(
                         Response::new(401)
@@ -176,7 +182,7 @@ impl Pages {
             Ok(server) => server,
             Err(error) => panic!("the page fixture server did not start: {error}"),
         };
-        Pages { server, inflight, peak }
+        Pages { server, inflight, peak, challenged, signed }
     }
 
     pub fn url(&self, path: &str) -> String {
@@ -205,7 +211,11 @@ impl App {
     }
 
     pub fn launch_alone() -> App {
-        App::launch_seated(Seat::take_all(), default_settings(), None, None)
+        App::launch_seated(Seat::take_all(), default_settings(), None, None, Duration::ZERO)
+    }
+
+    pub fn launch_late(settings: Value, vault: Value, late: Duration) -> App {
+        App::launch_seated(Seat::take(), settings, Some(vault), None, late)
     }
 
     pub fn launch_with(settings: Value, vault: Option<Value>) -> App {
@@ -213,10 +223,10 @@ impl App {
     }
 
     pub fn launch_full(settings: Value, vault: Option<Value>, state: Option<Value>) -> App {
-        App::launch_seated(Seat::take(), settings, vault, state)
+        App::launch_seated(Seat::take(), settings, vault, state, Duration::ZERO)
     }
 
-    fn launch_seated(seat: Seat, settings: Value, vault: Option<Value>, state: Option<Value>) -> App {
+    fn launch_seated(seat: Seat, settings: Value, vault: Option<Value>, state: Option<Value>, late: Duration) -> App {
         let data = TempDir::new("page");
         let files = TempDir::new("page-files");
         std::fs::write(data.path().join("settings.json"), settings.to_string()).expect("write settings");
@@ -228,10 +238,19 @@ impl App {
         if let Some(vault) = vault {
             let path = files.path().join("vault.json");
             std::fs::write(&path, vault.to_string()).expect("write vault seed");
-            launcher.env("ORBWEAVE_TEST_VAULT", &path);
+            launcher.env("ORBWEAVE_TEST_VAULT", &path).env("ORBWEAVE_TEST_VAULT_DELAY_MS", late.as_millis().to_string());
         }
         let child = start(&mut launcher, data.path());
         App { child: Some(child), data, files, _seat: seat }
+    }
+
+    pub fn ends(&mut self) {
+        let child = self.child.as_mut().expect("the browser was started");
+        let started = Instant::now();
+        while child.try_wait().expect("the state of the browser").is_none() {
+            assert!(started.elapsed() < Duration::from_secs(60), "the browser did not quit");
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     pub fn file(&self, name: &str) -> PathBuf {

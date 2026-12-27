@@ -44,6 +44,7 @@
   --control-h: max(32px, 1.5rem);
   --control-h-lg: max(40px, 2rem);
   --line-h: max(28px, 1.5rem);
+  --icon: clamp(16px, 1rem, 20px);
   --target: 28px;
   --target-sm: 24px;
   --find-h: max(36px, 1.875rem);
@@ -205,7 +206,7 @@ body {
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
-  outline-offset: 0;
+  outline-offset: -1px;
   border-color: var(--focus-ring);
 }
 
@@ -230,8 +231,8 @@ button {
 }
 
 .icon {
-  width: 16px;
-  height: 16px;
+  width: var(--icon);
+  height: var(--icon);
   flex: none;
   fill: none;
   stroke: currentColor;
@@ -323,11 +324,12 @@ button {
 }
 
 kbd {
-  font: var(--type-xs) / var(--type-xs-lh) var(--font-mono);
-  color: var(--text-tertiary);
+  display: inline-block;
+  font: var(--type-xs) / var(--type-xs-lh) var(--font-sans);
+  color: var(--text-secondary);
   border-radius: var(--radius-xs);
-  border-bottom: 1px solid var(--border-control);
-  padding: 0 var(--space-1);
+  background: var(--control);
+  padding: var(--space-px2) var(--space-px6);
 }
 
 input[type="text"],
@@ -362,7 +364,7 @@ textarea {
   position: absolute;
   inset: 0;
   border-radius: var(--radius-full);
-  background: var(--control-hover);
+  background: var(--control);
   border: 1px solid var(--border-control);
 }
 
@@ -374,8 +376,7 @@ textarea {
   width: 14px;
   height: 14px;
   border-radius: var(--radius-full);
-  background: #ffffff;
-  box-shadow: var(--shadow-sm);
+  background: var(--border-control);
   transition: transform var(--dur-fade) var(--ease-out);
 }
 
@@ -385,6 +386,7 @@ textarea {
 }
 
 .switch input:checked + .knob::after {
+  background: var(--accent-text);
   transform: translateX(16px);
 }
 
@@ -417,6 +419,10 @@ textarea {
 .empty b {
   font-size: var(--type-md);
   line-height: var(--type-md-lh);
+}
+
+.empty .btn {
+  margin-top: var(--space-2);
 }
 
 .empty span {

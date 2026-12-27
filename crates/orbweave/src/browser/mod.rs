@@ -49,7 +49,7 @@ pub struct Browser {
     pub surfaces: surfaces::State,
     pub page: page::State,
     pub env: env::State,
-    quitting: bool,
+    pub quitting: bool,
 }
 
 type Deferred = Box<dyn FnOnce(&mut Browser, &mut App)>;
@@ -203,6 +203,15 @@ impl Browser {
             return;
         }
         self.quitting = true;
+        if self.page.vault_queue.busy() {
+            browse::lifecycle::save_sessions(self, app);
+            persist::flush(self);
+            return browse::window::toast(self, app, "Saving your passwords and cards before orbweave closes");
+        }
+        self.leave(app);
+    }
+
+    pub fn leave(&mut self, app: &mut App) {
         surfaces::on_quit(self, app);
         browse::on_quit(self);
         browse::lifecycle::save_sessions(self, app);

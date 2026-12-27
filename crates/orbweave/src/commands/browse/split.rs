@@ -1,5 +1,5 @@
 use orbweave_core::{SPLIT_MAX, Section, SplitLayout};
-use orbweave_platform::{App, WindowId};
+use orbweave_platform::{App, WebViewId, WindowId};
 use orbweave_registry::{Field, Permission, Shape};
 use serde_json::{Value, json};
 
@@ -157,7 +157,7 @@ fn add() -> Command {
             "split.add",
             &["split", "add"],
             "split",
-            "Add pane",
+            "Add split pane",
             "Add a tab to a split as a new pane, up to four",
             "Use to bring one more page into a split",
             Permission::Manage,
@@ -244,7 +244,7 @@ fn remove() -> Command {
             "split.remove",
             &["split", "remove"],
             "split",
-            "Remove pane",
+            "Remove focused pane",
             "Take a tab out of a split; it stays in the sidebar",
             "Use to drop one page from a split",
             Permission::Manage,
@@ -379,6 +379,18 @@ fn focus_previous() -> Command {
     Command::new(spec, |ctx, _args, responder| focus(ctx, responder, -1)).with_text(split_text)
 }
 
+pub fn page_focused(browser: &mut Browser, app: &mut App, webview: WebViewId) {
+    let Some(tab) = browser.tabs.tab_of(webview).map(str::to_owned) else {
+        return;
+    };
+    let window = browser.windows.list.iter().find(|window| window.shown.contains(&tab) && window.active_tab.as_deref() != Some(&tab));
+    if let Some(window) = window.map(|window| window.id)
+        && split_id_of(browser, &tab).is_some()
+    {
+        windows::show_in(browser, app, window, &tab);
+    }
+}
+
 pub fn show_peek(browser: &mut Browser, app: &mut App, window: WindowId, tab: &str, pip: bool) {
     let previous = browser.windows.by_id(window).and_then(|entry| entry.peek.clone());
     if let Some(entry) = browser.windows.by_id_mut(window) {
@@ -438,7 +450,7 @@ fn peek() -> Command {
             "peek",
             &["peek"],
             "split",
-            "Peek",
+            "Open in peek",
             "Show a tab or a link in a floating card over the current page without adding it to the sidebar",
             "Use to let the user watch an agent tab live, or to preview a link; what an agent opens always sits in the corner, as pip",
             Permission::Manage,

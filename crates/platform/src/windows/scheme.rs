@@ -39,7 +39,8 @@ pub(crate) fn respond(
         Some((mime, body)) => (200, "OK", mime, body),
         None => (404, "Not Found", "text/plain".to_string(), b"not found".to_vec()),
     };
-    let headers = format!("Content-Type: {mime}\r\nCache-Control: no-store\r\nContent-Length: {}", body.len());
+    let headers =
+        format!("Content-Type: {mime}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Length: {}", body.len());
     let stream = unsafe { SHCreateMemStream(Some(&body)) };
     let response = unsafe { environment.CreateWebResourceResponse(stream.as_ref(), status, &hstring(reason), &hstring(&headers))? };
     unsafe { args.SetResponse(&response) }

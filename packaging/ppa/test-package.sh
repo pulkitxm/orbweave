@@ -22,10 +22,24 @@ orbweave --version
 test -s /usr/share/applications/page.pulkit.orbweave.desktop
 test -s /usr/share/metainfo/page.pulkit.orbweave.metainfo.xml
 test -s /usr/share/icons/hicolor/512x512/apps/page.pulkit.orbweave.png
-dpkg -L orbweave | grep -qx /usr/bin/orbweave
+dpkg -L orbweave > "$work/files"
+for file in \
+  bin/orbweave \
+  share/man/man1/orbweave.1.gz \
+  share/bash-completion/completions/orbweave \
+  share/zsh/vendor-completions/_orbweave \
+  share/fish/vendor_completions.d/orbweave.fish; do
+  grep -qx "/usr/$file" "$work/files"
+done
 update-alternatives --query x-www-browser | grep -q /usr/bin/orbweave
+sh "$(dirname "$0")/../test/opens-a-page.sh" orbweave
 sudo apt-get remove --yes orbweave
 if update-alternatives --query x-www-browser 2> /dev/null | grep -q /usr/bin/orbweave; then
   echo "removing the package left the x-www-browser alternative behind" >&2
+  exit 1
+fi
+sudo apt-get purge --yes orbweave
+if [ -e /etc/apparmor.d/orbweave ]; then
+  echo "purging the package left its AppArmor profile behind" >&2
   exit 1
 fi

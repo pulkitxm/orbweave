@@ -132,6 +132,85 @@ fn the_chrome_listens_to_every_message_the_browser_posts() {
     }
 }
 
+fn labels(script: &str) -> Vec<String> {
+    const BEFORE: [&str; 9] =
+        ["label: '", "text: '", "title: '", "'aria-label': '", "placeholder: '", "toast('", "say('", "'aria-label', '", "summary: '"];
+    let quoted = |rest: &str| rest.split('\'').next().unwrap_or_default().to_owned();
+    let mut found: Vec<String> = BEFORE.iter().flat_map(|before| script.split(before).skip(1).map(quoted)).collect();
+    found.extend(script.split("iconButton('").skip(1).filter_map(|rest| rest.split_once("', '")).map(|(_, rest)| quoted(rest)));
+    found
+}
+
+#[test]
+fn labels_are_in_sentence_case() {
+    const NAMES: [&str; 17] = [
+        "Space",
+        "Spaces",
+        "Boost",
+        "Boosts",
+        "Today",
+        "Markdown",
+        "Arc",
+        "Brave",
+        "Chrome",
+        "Edge",
+        "Firefox",
+        "Safari",
+        "GitHub",
+        "Settings",
+        "System",
+        "Import",
+        "Documents",
+    ];
+    let mut loud = Vec::new();
+    for path in orbweave_ui::paths().filter(|path| path.ends_with(".js")) {
+        let (_, body) = orbweave_ui::asset(path).expect("served");
+        for label in labels(std::str::from_utf8(body).expect("utf-8")) {
+            let label = label.replace("\\u2026", "").replace("Privacy & Security", "").replace("Full Disk Access", "");
+            let words: Vec<&str> = label.split(' ').collect();
+            let starts = |at: usize| at == 0 || words[at - 1].ends_with(['.', ':', '?']);
+            let out_of_place = words.iter().enumerate().any(|(at, word)| {
+                let plain = word.trim_matches(|c: char| !c.is_alphanumeric());
+                let capital = plain.starts_with(char::is_uppercase) && plain.chars().any(char::is_lowercase);
+                capital && !starts(at) && !NAMES.contains(&plain)
+            });
+            if out_of_place {
+                loud.push(format!("{path}: {label}"));
+            }
+        }
+    }
+    assert!(loud.is_empty(), "{loud:#?}");
+}
+
+#[test]
+fn one_thing_has_one_name() {
+    const OTHER_WORDS: [&str; 16] = [
+        "Toggle sidebar",
+        "Go forward",
+        "Reload page",
+        "Open settings",
+        "Next match",
+        "Previous match",
+        "Close find bar",
+        "Copy as Markdown",
+        "Put tab to sleep",
+        "Put other tabs to sleep",
+        "Archive every tab in Today",
+        "Restore all shortcuts",
+        "Switch to ",
+        "Clear downloads",
+        "Exit Reader",
+        "Reader View",
+    ];
+    let mut found = Vec::new();
+    for path in orbweave_ui::paths().filter(|path| path.ends_with(".js")) {
+        let (_, body) = orbweave_ui::asset(path).expect("served");
+        let script = std::str::from_utf8(body).expect("utf-8");
+        found.extend(OTHER_WORDS.iter().filter(|words| script.contains(&format!("'{words}"))).map(|words| format!("{path}: {words}")));
+    }
+    assert!(found.is_empty(), "{found:#?}");
+}
+
 #[test]
 fn assets_have_no_em_dash() {
     for path in orbweave_ui::paths() {

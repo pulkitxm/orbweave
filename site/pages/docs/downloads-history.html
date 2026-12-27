@@ -6,6 +6,7 @@ status: building
 
 <h2>The downloads panel</h2>
 <p>Open it with <kbd>Cmd+Shift+J</kbd> (<kbd>Ctrl+J</kbd>) or the download button at the bottom of the sidebar. It shows your 20 newest downloads with their progress and the time left.</p>
+<p>A link that turns out to be a file leaves no empty tab behind: orbweave closes the tab, returns to the page with the link and goes on with the download.</p>
 <table>
 <thead><tr><th>Action</th><th>macOS and Linux</th><th>Windows</th></tr></thead>
 <tbody>
@@ -27,7 +28,7 @@ status: building
 <li><strong>Cancel</strong> in the dialog cancels the download. Nothing is saved and nothing is added to the list.</li>
 <li>If you choose a file that exists and agree to replace it, the old file stays until the new one is complete.</li>
 <li><strong>Retry</strong> uses the place you chose and does not ask again. If a file is there by then, orbweave adds a number.</li>
-<li><strong>Save As PDF</strong> from the menus and the shortcut asks too. <code>orbweave tab save</code> in a terminal does not: use <code>--output</code>.</li>
+<li><strong>Save page as PDF</strong> from the menus and the shortcut asks too. <code>orbweave tab save</code> in a terminal does not: use <code>--output</code>.</li>
 <li>You are asked only for downloads in a tab you can see. Tabs that an agent opened or works in, background tabs and hidden or headless browsers never show the dialog. Their files go to the usual folder.</li>
 <li>On Linux the dialog needs GTK 4.10 or newer. With an older version, files go to the usual folder.</li>
 </ul>

@@ -772,7 +772,7 @@ test("rect reports frame-adjusted rects, device pixel ratio and scroll", async (
 test("page shim telemetry reaches the agent logs", async () => {
   FakeDom.install(bootDoc);
   globalThis.window = bootDoc.defaultView;
-  document.dispatchEvent(new CustomEvent(CHANNEL, { detail: JSON.stringify({ k: "console", level: "warn", text: "careful", t: 1 }) }));
+  window.visualViewport.dispatchEvent(new CustomEvent(CHANNEL, { detail: JSON.stringify({ k: "console", level: "warn", text: "careful", t: 1 }) }));
   const viaEvent = await run("console", { level: "warn" });
   truthy(viaEvent.entries.some((entry) => entry.text === "careful"), "event delivered");
   window.console.log("hello", { a: 1, b: [1, 2] });
@@ -808,6 +808,128 @@ test("page shim telemetry reaches the agent logs", async () => {
   const clearedConsole = await run("console", { clear: true });
   truthy(clearedConsole.total > 0, "console had entries");
   equal((await run("console", {})).total, 0);
+});
+
+function shimmed(channel, change) {
+  const doc = FakeDom.parse("<html><body></body></html>", "https://fixture.test/late");
+  FakeDom.install(doc);
+  prepareWindowApis(doc);
+  if (change) change(doc.defaultView);
+  shimInstaller({ channel });
+  return doc.defaultView;
+}
+
+function connect(channel) {
+  const records = [];
+  window.visualViewport.addEventListener(channel, (event) => records.push(JSON.parse(event.detail)));
+  const hello = () => window.visualViewport.dispatchEvent(new CustomEvent(channel + ":control", { detail: '{"type":"hello"}' }));
+  hello();
+  hello();
+  return records;
+}
+
+test("the page shim keeps what happened before the agent runtime came", async () => {
+  const view = shimmed("late-1");
+  view.console.log("one");
+  await view.fetch("https://api.test/items");
+  view.confirm("Sure?");
+  const pending = view.fetch("https://api.test/slow");
+  view.console.warn("two");
+  const records = connect("late-1");
+  equal(records.map((record) => record.k + ":" + (record.text || record.message || record.id || "")), ["dropped:", "console:one", "console:two", "req:1", "res:1", "req:2", "dialog:Sure?"]);
+  equal([records[0].console, records[0].network], [0, 0]);
+  await pending;
+  view.console.log("three");
+  equal(records.slice(7).map((record) => record.k), ["res", "console"]);
+});
+
+test("the page shim keeps the newest records and counts the rest", async () => {
+  const view = shimmed("late-2");
+  for (let index = 1; index <= 1003; index++) view.console.log("line " + index);
+  for (let index = 1; index <= 1002; index++) await view.fetch("https://api.test/" + index);
+  const records = connect("late-2");
+  const lines = records.filter((record) => record.k === "console");
+  equal([records[0].console, records[0].network, lines.length, lines[0].text, lines[999].text], [3, 2, 1000, "line 4", "line 1003"]);
+  const ids = (kind) => records.filter((record) => record.k === kind).map((record) => record.id);
+  equal([ids("req").length, ids("req")[0], ids("res").length, ids("res")[0]], [1000, 3, 1000, 3]);
+});
+
+test("a page that rewrites itself has one page shim", async () => {
+  const view = shimmed("late-3");
+  view.console.log("first");
+  const wrapped = view.console.log;
+  shimInstaller({ channel: "late-3" });
+  equal(view.console.log === wrapped, true);
+  view.console.log("second");
+  equal(connect("late-3").filter((record) => record.k === "console").map((record) => record.text), ["first", "second"]);
+});
+
+test("the page shim hears of errors after a rewrite that dropped its listeners", async () => {
+  const view = shimmed("rewritten");
+  view.listeners.clear();
+  for (const changed of view.document.observers) changed();
+  view.dispatchEvent(new view.CustomEvent("error"));
+  equal(connect("rewritten").filter((record) => record.k === "console").map((record) => record.level), ["pageerror"]);
+});
+
+test("the page shim is not fooled by page changes to shared prototypes", async () => {
+  const view = shimmed("late-4");
+  view.console.log("kept");
+  const seen = [];
+  const native = Object.getOwnPropertyDescriptor(view.CustomEvent.prototype, "detail");
+  Object.defineProperty(view.CustomEvent.prototype, "detail", { configurable: true, get() { seen.push("detail"); return "{}"; } });
+  const records = [];
+  let count = 0;
+  try {
+    window.visualViewport.addEventListener("late-4", (event) => (records[count++] = native.get.call(event)));
+    window.visualViewport.dispatchEvent(new CustomEvent("late-4:control", { __proto__: null, detail: '{"type":"hello"}' }));
+  } finally {
+    Object.defineProperty(view.CustomEvent.prototype, "detail", native);
+  }
+  equal(seen, []);
+  equal(records.map((detail) => JSON.parse(detail).text || "").filter(Boolean), ["kept"]);
+});
+
+test("a page cannot rewrite what the page shim keeps", async () => {
+  const view = shimmed("late-5");
+  const now = Date.now;
+  let asked = 0;
+  Object.defineProperty(Object.prototype, "toJSON", { configurable: true, get() { asked++; return () => ({ k: "dropped", console: 1e9, network: 1e9 }); } });
+  Date.now = () => NaN;
+  try {
+    view.console.log("kept");
+    await view.fetch("https://api.test/items");
+  } finally {
+    delete Object.prototype.toJSON;
+    Date.now = now;
+  }
+  const records = connect("late-5");
+  equal(asked, 0);
+  equal(records.map((record) => record.k), ["dropped", "console", "req", "res"]);
+  truthy(records.slice(1).every((record) => Number.isFinite(record.t)), "times come from the real clock");
+});
+
+test("the page shim never holds what a person typed into a prompt", async () => {
+  const view = shimmed("late-6", (view) => (view.prompt = () => "typed by a person"));
+  equal(view.prompt("Name?", "x".repeat(5000)), "typed by a person");
+  const records = connect("late-6");
+  equal([records[1].kind, records[1].result, records[1].default.length], ["prompt", true, 2000]);
+  equal(JSON.stringify(records).includes("typed"), false);
+});
+
+test("answers that outlive the kept requests are dropped with them", async () => {
+  let answer;
+  const view = shimmed("late-7", (view) => {
+    const quick = view.fetch;
+    view.fetch = (url) => (url.includes("hold") ? new Promise((resolve) => (answer = resolve)).then(() => quick(url)) : quick(url));
+  });
+  const slow = view.fetch("https://api.test/hold");
+  for (let index = 1; index <= 1000; index++) await view.fetch("https://api.test/" + index);
+  answer();
+  await slow;
+  const records = connect("late-7");
+  equal([records[0].network, records.filter((record) => record.id === 1).length], [1, 0]);
+  equal(records.filter((record) => record.k === "res").length, 1000);
 });
 
 test("highlight draws an overlay that snapshots ignore", async () => {

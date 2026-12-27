@@ -29,6 +29,7 @@ pub(crate) struct WebViewEntry {
     pub _ui: Retained<UiDelegate>,
     pub observer: Retained<WebViewObserver>,
     pub chrome: bool,
+    pub interface: bool,
     pub audible: bool,
     pub motion: std::rc::Rc<std::cell::Cell<u64>>,
     pub slide_target: Option<NSRect>,
@@ -129,6 +130,7 @@ pub(crate) fn build(build: Build<'_>) -> (WebViewEntry, bool) {
                 &ns(CHROME_HANDLER),
             );
             config.setURLSchemeHandler_forURLScheme(Some(ProtocolObject::from_ref(build.scheme)), &ns(CHROME_SCHEME));
+            super::env::load_signal(|| {});
         } else {
             let handler = AgentMessageHandler::new(mtm, build.id);
             controller.addScriptMessageHandlerWithReply_contentWorld_name(
@@ -136,6 +138,7 @@ pub(crate) fn build(build: Build<'_>) -> (WebViewEntry, bool) {
                 &build.worlds.agent,
                 &ns(AGENT_HANDLER),
             );
+            super::env::send_signal(controller.clone());
         }
         config.setUserContentController(&controller);
         config.setWebsiteDataStore(build.store);
@@ -188,6 +191,7 @@ pub(crate) fn build(build: Build<'_>) -> (WebViewEntry, bool) {
         _ui: ui,
         observer,
         chrome,
+        interface: options.content.is_interface(),
         audible: false,
         motion: Default::default(),
         slide_target: None,

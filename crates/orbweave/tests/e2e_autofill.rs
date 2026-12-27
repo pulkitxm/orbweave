@@ -12,6 +12,7 @@ use page::{App, EMAIL, PASSWORD, Pages, TOTP_SECRET};
 use serde_json::{Value, json};
 
 const SETTLE: Duration = Duration::from_millis(700);
+const FOCUS_NEEDS_A_WINDOW_IN_USE: bool = cfg!(windows);
 const EMAIL_FIELD: &str = "document.querySelector('input[name=email]')";
 const PASSWORD_FIELD: &str = "document.querySelector('input[name=password]')";
 const CODE_FIELD: &str = "document.querySelector('input[name=code]')";
@@ -208,4 +209,41 @@ fn a_page_cannot_open_the_list_or_choose_from_it() {
     std::thread::sleep(SETTLE);
     assert_eq!(eval(&app, &tab, "document.querySelectorAll('[popover]').length"), json!(0));
     assert_eq!(form_values(&app, &tab), json!(["", 0, "/login"]));
+}
+
+#[test]
+fn the_list_script_comes_with_the_first_field_a_person_uses_and_only_once() {
+    let pages = Pages::start();
+    let app = launch(&pages, true);
+    let tab = open(&app, &pages.url("/login"));
+    let hook = "window[Object.getOwnPropertyNames(window).find((name) => name.endsWith(':autofill'))]";
+    eval(
+        &app,
+        &tab,
+        &format!(
+            "const hook = {hook}; let handle = hook.handle; globalThis.loads = handle ? 1 : 0; \
+             Object.defineProperty(hook, 'handle', {{ get: () => handle, set: (next) => {{ handle = next; loads += 1; }} }}); return true;"
+        ),
+    );
+    eval(&app, &tab, &format!("{EMAIL_FIELD}.focus(); {EMAIL_FIELD}.click(); return true;"));
+    std::thread::sleep(SETTLE);
+    assert_eq!(eval(&app, &tab, "loads"), json!(0), "a page cannot ask for it");
+    let focus = |name: &str| {
+        if FOCUS_NEEDS_A_WINDOW_IN_USE {
+            person(&app, "click", json!({ "tab": tab, "target": format!("css:input[name={name}]"), "input": "native" }));
+        } else {
+            let js = format!(
+                "document.activeElement.blur(); {hook}.gesture = performance.now(); document.querySelector('input[name={name}]').focus(); return true;"
+            );
+            eval(&app, &tab, &js);
+        }
+    };
+    focus("email");
+    let lists = "document.querySelectorAll('[popover]').length";
+    eventually("the list to open", || (eval(&app, &tab, lists) == json!(1)).then_some(()));
+    for name in ["password", "email"] {
+        focus(name);
+    }
+    std::thread::sleep(SETTLE);
+    assert_eq!(eval(&app, &tab, "loads"), json!(1));
 }

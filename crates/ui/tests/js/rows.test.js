@@ -35,6 +35,12 @@
     return node.all((child) => child.tagName === 'button').map((button) => button.attributes['aria-label']);
   }
 
+  test('a built-in page has an icon of its own instead of a letter', () => {
+    const lead = (url) => rendered(tabRow({ url, favicon: null })).childNodes[0];
+    for (const [url, icon] of [['orbweave://settings', '#i-gear'], ['orbweave://chrome/start.html', '#i-search'], ['orbweave://library#archive', '#i-history']]) eq(lead(url).childNodes[0].attributes.href, icon);
+    eq(lead('https://example.com/').textContent, 'I');
+  });
+
   test('a tab row that did not change is not written again', () => {
     const node = rendered(tabRow());
     eq(writes(() => updateRow(node, tabRow())), 0);

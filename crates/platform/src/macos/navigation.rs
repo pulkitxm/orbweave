@@ -6,8 +6,8 @@ use objc2::runtime::{AnyObject, NSObjectProtocol};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::NSEventModifierFlags;
 use objc2_foundation::{
-    NSError, NSHTTPURLResponse, NSMutableCopying, NSMutableURLRequest, NSObject, NSString, NSURL, NSURLErrorCancelled, NSURLRequest,
-    ns_string,
+    NSArray, NSDate, NSDictionary, NSError, NSHTTPURLResponse, NSMutableCopying, NSMutableURLRequest, NSObject, NSString, NSURL,
+    NSURLErrorCancelled, NSURLRequest, ns_string,
 };
 use objc2_web_kit::{
     WKDownload, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
@@ -18,10 +18,11 @@ use super::app::App;
 use super::download;
 use super::runtime;
 use super::strings::{error_message, ns, url_string};
-use crate::certificates;
+use crate::certificates::{self, FailedChecks};
 use crate::chrome_url::is_chrome_url;
 use crate::failure::failure_html;
 use crate::files::is_attachment_disposition;
+use crate::link_cleaning::cleaned_moves;
 use crate::slices::EnvEvent;
 use crate::types::{Event, WebViewId};
 
@@ -34,6 +35,9 @@ const NOT_ALLOWED: &str = "The browser does not allow this address";
 unsafe extern "C" {
     fn SecTrustSetNetworkFetchAllowed(trust: &AnyObject, allowed: u8) -> i32;
     fn SecTrustEvaluateWithError(trust: &AnyObject, error: *mut *mut NSError) -> bool;
+    fn SecTrustCopyResult(trust: &AnyObject) -> *mut NSDictionary;
+    fn SecTrustCopyCertificateChain(trust: &AnyObject) -> *mut NSArray;
+    fn SecCertificateCopyNotValidBeforeDate(certificate: &AnyObject) -> *mut NSDate;
 }
 
 pub(crate) struct NavigationIvars {
@@ -76,7 +80,7 @@ define_class!(
             }
             let policy = self.action_policy(action);
             if policy == WKNavigationActionPolicy::Allow
-                && let Some(clean) = cleaned_request(action)
+                && let Some(clean) = cleaned_request(self.ivars().webview, &current_url(web_view), action)
             {
                 decision.call((WKNavigationActionPolicy::Cancel, NonNull::from(preferences)));
                 unsafe { web_view.loadRequest(&clean) };
@@ -199,9 +203,16 @@ fn is_attachment(response: &WKNavigationResponse) -> bool {
         .is_some_and(|disposition| is_attachment_disposition(&disposition.to_string()))
 }
 
-fn cleaned_request(action: &WKNavigationAction) -> Option<Retained<NSMutableURLRequest>> {
+fn is_redirect(action: &WKNavigationAction) -> bool {
+    action.respondsToSelector(sel!(_isRedirect)) && unsafe { msg_send![action, _isRedirect] }
+}
+
+fn cleaned_request(webview: WebViewId, page: &str, action: &WKNavigationAction) -> Option<Retained<NSMutableURLRequest>> {
     let main_frame = unsafe { action.targetFrame() }.is_some_and(|frame| unsafe { frame.isMainFrame() });
     let kind = unsafe { action.navigationType() };
+    if main_frame && !is_redirect(action) && (kind == WKNavigationType::BackForward || action_user_gesture(action)) {
+        cleaned_moves(|moves| moves.forget(webview));
+    }
     if !main_frame || kind == WKNavigationType::BackForward || kind == WKNavigationType::Reload {
         return None;
     }
@@ -210,7 +221,7 @@ fn cleaned_request(action: &WKNavigationAction) -> Option<Retained<NSMutableURLR
         return None;
     }
     let url = action_url(action);
-    let clean = if crate::link_cleaning() { crate::clean_url(&url) } else { None };
+    let clean = if crate::link_cleaning() { cleaned_moves(|moves| moves.clean(webview, &url, page)) } else { None };
     let referrer = request
         .valueForHTTPHeaderField(ns_string!("Referer"))
         .filter(|_| clean.is_some() || crate::protections().trim_referrer)
@@ -220,6 +231,7 @@ fn cleaned_request(action: &WKNavigationAction) -> Option<Retained<NSMutableURLR
     }
     let copy = request.mutableCopy();
     if let Some(clean) = clean {
+        cleaned_moves(|moves| moves.took(webview, &clean));
         copy.setURL(Some(&*NSURL::URLWithString(&NSString::from_str(&clean))?));
     }
     if let Some(referrer) = referrer {
@@ -228,15 +240,31 @@ fn cleaned_request(action: &WKNavigationAction) -> Option<Retained<NSMutableURLR
     Some(copy)
 }
 
-fn trust_error(error: &NSError) -> Option<isize> {
-    let trust = error.userInfo().objectForKey(ns_string!("NSURLErrorFailingURLPeerTrustErrorKey"))?;
-    let mut found: *mut NSError = std::ptr::null_mut();
-    let trusted = unsafe {
-        SecTrustSetNetworkFetchAllowed(&trust, 0);
-        SecTrustEvaluateWithError(&trust, &mut found)
+fn failed_checks(error: &NSError) -> FailedChecks {
+    let mut failed = FailedChecks::default();
+    let Some(trust) = error.userInfo().objectForKey(ns_string!("NSURLErrorFailingURLPeerTrustErrorKey")) else {
+        return failed;
     };
-    let found = unsafe { Retained::from_raw(found) };
-    found.filter(|_| !trusted).map(|found| found.code())
+    let (result, chain) = unsafe {
+        SecTrustSetNetworkFetchAllowed(&trust, 0);
+        SecTrustEvaluateWithError(&trust, std::ptr::null_mut());
+        (Retained::from_raw(SecTrustCopyResult(&trust)), Retained::from_raw(SecTrustCopyCertificateChain(&trust)))
+    };
+    let details = result.and_then(|result| result.objectForKey(ns_string!("TrustResultDetails")));
+    let details = details.and_then(|details| details.downcast::<NSArray>().ok());
+    let certificates = details.iter().flat_map(|details| details.iter()).filter_map(|found| found.downcast::<NSDictionary>().ok());
+    for name in certificates.flat_map(|found| found.allKeys()).filter_map(|name| name.downcast::<NSString>().ok()) {
+        match name.to_string().as_str() {
+            "StatusCodes" => {}
+            "TemporalValidity" => failed.dates = true,
+            "SSLHostname" => failed.name = true,
+            _ => failed.others = true,
+        }
+    }
+    let begins = chain.and_then(|chain| chain.firstObject());
+    let begins = begins.and_then(|certificate| unsafe { Retained::from_raw(SecCertificateCopyNotValidBeforeDate(&certificate)) });
+    failed.begins_later = begins.is_some_and(|begins| begins.timeIntervalSinceNow() > 0.0);
+    failed
 }
 
 fn current_url(web_view: &WKWebView) -> String {
@@ -327,8 +355,8 @@ impl NavigationDelegate {
         if cancelled || interrupted {
             return None;
         }
-        let certificate = domain.isEqualToString(ns_string!("NSURLErrorDomain")).then_some(code);
-        let fault = certificate.and_then(|code| certificates::from_foundation(code, trust_error(error)));
+        let loading = domain.isEqualToString(ns_string!("NSURLErrorDomain"));
+        let faults = if loading { certificates::from_foundation(code, failed_checks(error)) } else { Vec::new() };
         let failing = error
             .userInfo()
             .objectForKey(ns_string!("NSErrorFailingURLKey"))
@@ -336,8 +364,8 @@ impl NavigationDelegate {
             .map(|url| url_string(Some(url)));
         let webview = self.ivars().webview;
         let url = failing.unwrap_or_else(|| self.ivars().started.borrow().clone());
-        if let Some(fault) = fault {
-            runtime::emit(Event::Env(EnvEvent::BadCertificate { webview, url, faults: vec![fault] }));
+        if !faults.is_empty() {
+            runtime::emit(Event::Env(EnvEvent::BadCertificate { webview, url, faults }));
             return None;
         }
         runtime::emit(Event::LoadFailed { webview, url: url.clone(), error: error_message(error) });

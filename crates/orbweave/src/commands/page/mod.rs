@@ -24,6 +24,7 @@ pub mod vault_autofill;
 pub mod vault_csv;
 pub mod vault_manage;
 pub mod vault_prompt;
+pub mod vault_queue;
 pub mod vault_store;
 pub mod waits;
 
@@ -147,6 +148,8 @@ pub struct TabState {
     pub passkey: Option<passkeys::Arm>,
     pub stopped: Option<stopped::Stopped>,
     pub watched: bool,
+    pub called: bool,
+    pub loaded: bool,
 }
 
 pub struct InitScript {
@@ -170,6 +173,7 @@ pub struct State {
     pub scripts: Vec<InitScript>,
     pub next_script: u64,
     pub vault_requests: u64,
+    pub vault_queue: vault_queue::Queue,
 }
 
 impl Default for State {
@@ -186,6 +190,7 @@ impl Default for State {
             scripts: Vec::new(),
             next_script: 0,
             vault_requests: 0,
+            vault_queue: vault_queue::Queue::default(),
         }
     }
 }
@@ -254,15 +259,19 @@ pub fn script_applies(script: &InitScript, browser: &Browser, tab: &str) -> bool
 }
 
 pub fn user_scripts(browser: &Browser, tab: &str) -> Vec<UserScript> {
-    let channel = &browser.page.channel;
-    let mut scripts = vec![
-        UserScript { source: orbweave_engine::page_shim_script(channel), world: World::Page, all_frames: true },
-        UserScript { source: orbweave_engine::agent_script(channel), world: World::Agent, all_frames: true },
-    ];
-    for script in browser.page.scripts.iter().filter(|script| script_applies(script, browser, tab)) {
-        scripts.push(UserScript { source: script.source.clone(), world: script.world, all_frames: false });
-    }
-    scripts
+    early_scripts(&browser.page.channel, browser.page.scripts.iter().filter(|script| script_applies(script, browser, tab)))
+}
+
+fn early_scripts<'a>(channel: &str, added: impl Iterator<Item = &'a InitScript>) -> Vec<UserScript> {
+    let stub = UserScript { source: orbweave_engine::page_shim_script(channel), world: World::Page, all_frames: false };
+    let start = UserScript { source: orbweave_engine::start_script(), world: World::Agent, all_frames: true };
+    [stub, start].into_iter().chain(added.flat_map(|script| init_scripts(channel, script))).collect()
+}
+
+pub fn init_scripts(channel: &str, script: &InitScript) -> Vec<UserScript> {
+    let in_world = |source: String| UserScript { source, world: script.world, all_frames: false };
+    let runtime = (script.world == World::Agent).then(|| in_world(orbweave_engine::load_script(channel)));
+    runtime.into_iter().chain([in_world(script.source.clone())]).collect()
 }
 
 pub fn on_start(_browser: &mut Browser, _app: &mut App) {}
@@ -287,7 +296,13 @@ pub fn on_event(browser: &mut Browser, app: &mut App, event: &Event) {
                 state.navigations += 1;
                 state.scripted = false;
                 state.holds_secret = false;
+                state.loaded = false;
+                let called = std::mem::take(&mut state.called);
                 state.last_navigation = Some(json!({ "url": url, "state": "committed" }));
+                engine::drop_lost_calls(browser, app, &tab, *webview);
+                if called {
+                    engine::load_ahead(browser, app, &tab, *webview);
+                }
             }
         }
         Event::LoadFinished { webview, url } => {
@@ -359,17 +374,7 @@ pub fn inherit_secrets(browser: &mut Browser, from: &str, to: &str) {
 
 pub fn on_platform(browser: &mut Browser, app: &mut App, event: PageEvent) {
     match event {
-        PageEvent::HttpAuth(challenge) => {
-            let (answer, state) = vault::answer_challenge(browser, &challenge);
-            if !matches!(state, "not_armed" | "unknown" | "asked") {
-                let tab = browser.tabs.tab_of(challenge.webview).map(str::to_owned);
-                browser.events.emit(
-                    "http.auth",
-                    json!({ "tab": tab, "origin": challenge.origin(), "realm": challenge.realm, "method": challenge.method, "state": state }),
-                );
-            }
-            app.answer_http_auth(challenge.id, answer);
-        }
+        PageEvent::HttpAuth(challenge) => vault::answer_challenge(browser, app, challenge),
     }
 }
 
@@ -509,6 +514,17 @@ pub fn on_file_chooser(browser: &mut Browser, _app: &mut App, webview: WebViewId
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_isolated_init_scripts_bring_the_runtime_into_every_page() {
+        let script =
+            |world| InitScript { id: "is1".into(), source: "added()".into(), world, scope: "tab".into(), key: "t1".into(), agent: None };
+        let runtime = orbweave_engine::load_script("ow-1");
+        let sources = |world| early_scripts("ow-1", [script(world)].iter()).into_iter().map(|script| script.source).collect::<Vec<_>>();
+        assert!(early_scripts("ow-1", [].iter()).iter().all(|script| script.source.len() < runtime.len() / 10));
+        assert_eq!(sources(World::Page)[2..], ["added()"]);
+        assert_eq!(sources(World::Agent)[2..], [runtime, "added()".into()]);
+    }
 
     #[test]
     fn default_dialog_rules_follow_the_agent_tab_policy() {

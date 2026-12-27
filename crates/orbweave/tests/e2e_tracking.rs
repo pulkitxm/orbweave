@@ -1,5 +1,3 @@
-#![cfg(target_os = "linux")]
-
 mod browse;
 mod support;
 
@@ -10,7 +8,6 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
 
 use browse::{Session, eventually};
 use serde_json::{Value, json};
@@ -20,6 +17,17 @@ const SHOP: &str = "https://shop.test";
 const NEWS: &str = "https://news.test";
 const TRACKER: &str = "https://tracker.test";
 const HOSTS: &[&str] = &["shop.test", "news.test", "tracker.test", "www.shop.test", "metrics.shop.test", "login.test", "ads.tracker.test"];
+const PYTHON: &str = if cfg!(windows) { "python" } else { "python3" };
+const NAME_ACROSS_SITES: Outcome = if cfg!(windows) { Open } else { Blocked };
+const THE_CACHE_FOLLOWS_THE_SETTING: bool = cfg!(target_os = "linux");
+const WORKERS_IN_A_FRAME: Outcome = if cfg!(target_os = "linux") { Blocked } else { Open };
+const CACHE_BEHIND_A_SERVICE_WORKER: Outcome = if cfg!(target_os = "linux") { Open } else { Blocked };
+const EVERY_SPACE_ASKS_FOR_THE_ICON: bool = cfg!(target_os = "linux");
+const LINKS_OPENED_BY_A_SCRIPT: Outcome = if cfg!(windows) { Open } else { Blocked };
+const DEVICE_INTERFACES: Outcome = if cfg!(target_os = "linux") { Blocked } else { Open };
+const GRAPHICS_CARD: Outcome = if cfg!(windows) { Open } else { Blocked };
+const CLOCK_STEP: Outcome = if cfg!(windows) { Open } else { Reduced };
+const TEST_SCREEN: Option<&str> = if cfg!(target_os = "linux") { Some("1920,1080") } else { None };
 const TLS: &str = "
 import socket, ssl, sys, threading
 certificate, key, pages = sys.argv[1:4]
@@ -121,9 +129,16 @@ fn certificate(folder: &Path) {
     assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
 }
 
+fn trusted_key(folder: &Path) -> String {
+    let public = Command::new("openssl").args(["pkey", "-pubout", "-outform", "DER", "-in"]).arg(folder.join("key.pem")).output();
+    let public = public.expect("the openssl command reads the key").stdout;
+    assert!(!public.is_empty(), "the public key of the test certificate");
+    orbweave_sys::base64::encode(&orbweave_sys::sha256(&public))
+}
+
 fn start_tls(folder: &Path, pages: u16) -> Tls {
     certificate(folder);
-    let mut process = Command::new("python3")
+    let mut process = Command::new(PYTHON)
         .args(["-c", TLS])
         .arg(folder.join("certificate.pem"))
         .arg(folder.join("key.pem"))
@@ -326,8 +341,9 @@ impl Web {
 
     fn launch_with(&self, seed: impl FnOnce(&Path)) -> Session {
         let pem = self.certificates.path().join("certificate.pem");
+        let key = trusted_key(self.certificates.path());
         let trust: HashMap<&str, &Path> = HOSTS.iter().map(|host| (*host, pem.as_path())).collect();
-        let plan = json!({ "proxy": format!("http://127.0.0.1:{}", self.port), "trust": trust }).to_string();
+        let plan = json!({ "proxy": format!("http://127.0.0.1:{}", self.port), "trust": trust, "trusted_key": key }).to_string();
         Session::launch_with(&[("ORBWEAVE_TEST_NETWORK", &plan), ("ORBWEAVE_TEST_PASSED_SITES_MS", "2000")], seed)
     }
 
@@ -425,7 +441,7 @@ fn a_page_leaves_no_name_and_only_its_origin_behind() {
     verdict("referrer", Reduced, if (&sent, &framed) == (&origin, &origin) { Reduced } else { Open }, &(sent, framed));
     visit(&session, &tab, &format!("{NEWS}/page"));
     let name = eval(&session, &tab, "window.name");
-    verdict("window.name across sites", Blocked, if name == json!("") { Blocked } else { Open }, &name);
+    verdict("window.name across sites", NAME_ACROSS_SITES, if name == json!("") { Blocked } else { Open }, &name);
 }
 
 #[test]
@@ -470,7 +486,8 @@ fn a_cached_answer_does_not_follow_a_person() {
     let (first, second) = (hopped(&shop), hopped(&news));
     verdict("HTTP cache behind a redirect", Blocked, crosses(&first, &second), &(&first, &second));
     session.ok("settings.set", json!({ "key": "privacy.separate_caches", "value": false }));
-    assert_eq!(fetched(&session, &shop, &cached), fetched(&session, &news, &cached), "the setting covers the cache in open tabs too");
+    let shared = fetched(&session, &shop, &cached) == fetched(&session, &news, &cached);
+    assert_eq!(shared, THE_CACHE_FOLLOWS_THE_SETTING, "the setting covers the cache in open tabs, where the engine leaves a choice");
 }
 
 const IDENTITY: &str = "const sent = JSON.parse(await (await fetch('/headers')).text());
@@ -500,6 +517,17 @@ fn pages_frames_and_workers_describe_one_browser() {
     assert_eq!(eval(&session, &tab, IDENTITY)["sentSignal"], Value::Null, "open tabs stop sending the signal");
 }
 
+#[test]
+fn a_page_shown_at_the_start_carries_the_privacy_signal() {
+    let web = Web::start();
+    let mut session = web.launch();
+    for start in ["/first-start", "/second-start"] {
+        session.relaunch_at(&[&format!("{SHOP}{start}")]);
+        let asked = eventually("the page of the start", || web.seen(start).first().cloned());
+        assert_eq!(asked.headers.get("sec-gpc").map(String::as_str), Some("1"), "{start}: {asked:?}");
+    }
+}
+
 const DRAW: &str = "const draw = (canvas) => { canvas.width = 220; canvas.height = 40; const pen = canvas.getContext('2d'); pen.fillStyle = '#3366cc'; pen.fillRect(0, 0, 220, 40);
       pen.fillStyle = '#ffcc00'; pen.font = '18px sans-serif'; pen.fillText('Weaving orbs 0123', 4, 25); return pen; };
     const sum = (bytes) => bytes.reduce((total, byte) => (Math.imul(total, 31) + byte) >>> 0, 7);";
@@ -507,7 +535,7 @@ const DRAW: &str = "const draw = (canvas) => { canvas.width = 220; canvas.height
 const PRINT: &str = "const element = document.createElement('canvas'); const pen = draw(element); const whole = pen.getImageData(0, 0, 220, 40).data;
     const parts = new Uint8ClampedArray(whole.length);
     for (let x = 0; x < 220; x += 20) { const part = pen.getImageData(x, 0, 20, 40).data; for (let y = 0; y < 40; y += 1) parts.set(part.subarray(y * 80, y * 80 + 80), (y * 220 + x) * 4); }
-    const image = new Image(); image.src = element.toDataURL(); await image.decode();
+    const image = new Image(); await new Promise((done, failed) => { image.onload = done; image.onerror = failed; image.src = element.toDataURL(); });
     const again = document.createElement('canvas'); again.width = 220; again.height = 40; again.getContext('2d').drawImage(image, 0, 0);
     const offscreen = new OffscreenCanvas(9, 9);
     const readings = [whole, pen.getImageData(0, 0, 220, 40).data, parts, again.getContext('2d').getImageData(0, 0, 220, 40).data, draw(offscreen).getImageData(0, 0, 220, 40).data].map(sum);
@@ -554,7 +582,7 @@ fn workers_in_a_frame_of_another_site_are_refused() {
     let share = "try { new SharedWorker('/worker.js'); return 'started'; } catch (error) { return error.name; }";
     for (vector, run) in [("service worker in a frame", register), ("shared worker in a frame", share)] {
         let framed = in_frame(&session, &tab, &format!("{TRACKER}/frame"), run);
-        verdict(vector, Blocked, if framed == json!("SecurityError") { Blocked } else { Open }, &framed);
+        verdict(vector, WORKERS_IN_A_FRAME, if framed == json!("SecurityError") { Blocked } else { Open }, &framed);
         assert_eq!(in_frame(&session, &tab, "https://www.shop.test/frame", run), json!("started"), "{vector} of the same site");
         assert_eq!(eval(&session, &tab, run), json!("started"), "{vector} on the page itself");
     }
@@ -563,7 +591,7 @@ fn workers_in_a_frame_of_another_site_are_refused() {
     let first = eval(&session, &tab, ask);
     visit(&session, &tab, &format!("{NEWS}/page"));
     let second = eval(&session, &tab, ask);
-    verdict("HTTP cache through a site's own service worker", Open, crosses(&first, &second), &(&first, &second));
+    verdict("HTTP cache through a site's own service worker", CACHE_BEHIND_A_SERVICE_WORKER, crosses(&first, &second), &(&first, &second));
 }
 
 #[test]
@@ -599,7 +627,8 @@ fn a_site_meets_a_stranger_in_every_space() {
         spaces.as_array().and_then(|spaces| spaces.iter().find(|space| space["space"] != other)).expect("the first Space")["space"].clone();
     for (index, space) in [first, other].iter().enumerate() {
         session.ok("tab.open", json!({ "url": icon, "space": space, "background": false }));
-        eventually("the icon in each Space", || (web.seen("tracker.test/icon-7").len() > index).then_some(()));
+        let wanted = if EVERY_SPACE_ASKS_FOR_THE_ICON { index } else { 0 };
+        eventually("the icon in each Space", || (web.seen("tracker.test/icon-7").len() > wanted).then_some(()));
     }
     let icons = web.seen("tracker.test/icon-7");
     let marked = icons.iter().any(|seen| ["cookie", "if-none-match", "referer"].iter().any(|name| seen.headers.contains_key(*name)));
@@ -644,6 +673,7 @@ fn bounced(session: &Session, tab: &str, through: &str, to: &str) -> Value {
     })
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn a_site_only_passed_through_forgets_the_person_within_the_hour() {
     let web = Web::start();
@@ -654,17 +684,19 @@ fn a_site_only_passed_through_forgets_the_person_within_the_hour() {
     let soon = bounced(&session, &tab, "tracker.test", NEWS);
     verdict("bounce tracking before the hour is over", Open, crosses(&first, &soon), &(&first, &soon));
     let later = eventually("the bounce site to be cleared", || {
-        std::thread::sleep(Duration::from_millis(500));
+        std::thread::sleep(std::time::Duration::from_millis(500));
         Some(bounced(&session, &tab, "tracker.test", NEWS)).filter(|later| *later != first)
     });
     verdict("bounce tracking after it", Blocked, crosses(&first, &later), &(&first, &later));
     assert_eq!(bounced(&session, &tab, "login.test", NEWS), known, "a site the person opened keeps its sign-in");
 }
 
+#[cfg(target_os = "linux")]
 fn kept_sites(session: &Session) -> Value {
     std::fs::read(session.data_file("kept-sites.json")).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
 }
 
+#[cfg(target_os = "linux")]
 fn listed_as_kept(session: &Session) -> Value {
     eventually("the sites with kept data", || {
         let kept = kept_sites(session);
@@ -672,9 +704,10 @@ fn listed_as_kept(session: &Session) -> Value {
     })
 }
 
+#[cfg(target_os = "linux")]
 fn stays_signed_in(session: &Session, tab: &str, known: &Value) {
     assert_eq!(bounced(session, tab, "login.test", NEWS), *known, "the redirect finds the sign-in");
-    std::thread::sleep(Duration::from_secs(4));
+    std::thread::sleep(std::time::Duration::from_secs(4));
     assert_eq!(bounced(session, tab, "login.test", SHOP), *known, "the redirect did not cost the sign-in");
 }
 
@@ -697,6 +730,7 @@ fn cookies_last_across_a_restart_unless_they_end_with_the_session() {
     assert!(left.contains("lasting") && !left.contains("passing"), "{left}");
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn clearing_the_history_and_restarting_keeps_a_sign_in_by_redirect() {
     for range in [json!({}), json!({ "since": "1h" }), json!({ "url": ["https://login.test/page"] })] {
@@ -717,6 +751,7 @@ fn clearing_the_history_and_restarting_keeps_a_sign_in_by_redirect() {
     }
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn a_history_that_is_off_or_cleared_on_exit_keeps_a_sign_in_by_redirect() {
     for (key, during, after) in [("privacy.record_history", false, true), ("privacy.clear_history_on_exit", true, false)] {
@@ -734,6 +769,7 @@ fn a_history_that_is_off_or_cleared_on_exit_keeps_a_sign_in_by_redirect() {
     }
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn a_private_space_leaves_no_list_of_its_sites() {
     let web = Web::start();
@@ -745,7 +781,7 @@ fn a_private_space_leaves_no_list_of_its_sites() {
     session.ok("settings.set", json!({ "key": "privacy.record_history", "value": false }));
     visit(&session, &tab, "https://login.test/page");
     session.ok("history.clear", json!({}));
-    std::thread::sleep(Duration::from_secs(1));
+    std::thread::sleep(std::time::Duration::from_secs(1));
     let written = std::fs::read_to_string(session.data_file("kept-sites.json")).unwrap_or_default();
     assert!(!written.contains("login.test") && !written.contains(space.as_str().expect("a Space")), "{written}");
 }
@@ -762,7 +798,12 @@ fn decorated_links_and_cloaked_hosts_say_nothing_about_other_sites() {
         found.as_str().filter(|url| url.starts_with(NEWS)).map(str::to_owned)
     });
     let sent = web.seen("person7").iter().any(|seen| seen.url.starts_with(NEWS));
-    verdict("link decoration with known names", Blocked, if sent || arrived.contains("person7") { Open } else { Blocked }, &arrived);
+    verdict(
+        "link decoration with known names",
+        LINKS_OPENED_BY_A_SCRIPT,
+        if sent || arrived.contains("person7") { Open } else { Blocked },
+        &arrived,
+    );
     assert!(arrived.contains("item=1"), "{arrived}");
     let private = bounced(&session, &tab, "tracker.test", NEWS);
     verdict("link decoration with a private name", Open, if private.is_string() { Open } else { Blocked }, &private);
@@ -783,7 +824,7 @@ fn decorated_links_and_cloaked_hosts_say_nothing_about_other_sites() {
 fn a_page_learns_only_common_facts_about_the_machine() {
     const ABSENT: &str = "return ['getBattery', 'connection', 'deviceMemory', 'gpu', 'usb', 'bluetooth', 'hid', 'keyboard'].filter((name) => name in navigator).concat('queryLocalFonts' in window ? ['fonts'] : [])";
     const GLASS: &str =
-        "const gl = document.createElement('canvas').getContext('webgl'); const more = gl.getExtension('WEBGL_debug_renderer_info');
+        "const gl = document.createElement('canvas').getContext('webgl'); if (!gl) return 'no graphics'; const more = gl.getExtension('WEBGL_debug_renderer_info');
         return [gl.getParameter(gl.RENDERER), gl.getParameter(more.UNMASKED_RENDERER_WEBGL)].join()";
     const CLOCK: &str = "const seen = new Set(); while (seen.size < 5) seen.add(performance.now()); const all = [...seen]; return Math.min(...all.slice(1).map((time, index) => Math.round((time - all[index]) * 1000) / 1000))";
     const FONTS: &str = "const pen = document.createElement('canvas').getContext('2d'); const width = (font) => { pen.font = '40px ' + font; return pen.measureText('mmmwwwlli').width; };
@@ -793,17 +834,22 @@ fn a_page_learns_only_common_facts_about_the_machine() {
     let tab = page_at(&session, &format!("{SHOP}/page"));
     let read = |js: &str| eval(&session, &tab, js);
     let absent = read(ABSENT);
-    verdict("battery, network, memory and device interfaces", Blocked, if absent == json!([]) { Blocked } else { Open }, &absent);
+    verdict("battery, network, memory and device interfaces", DEVICE_INTERFACES, if absent == json!([]) { Blocked } else { Open }, &absent);
     let devices = read(
         "return navigator.mediaDevices ? (await navigator.mediaDevices.enumerateDevices()).filter((device) => device.label || device.deviceId).length : 0",
     );
     verdict("media devices before a permission", Blocked, if devices == json!(0) { Blocked } else { Open }, &devices);
     let glass = read(GLASS);
-    verdict("graphics card name", Blocked, if glass == json!("WebKit WebGL,Apple GPU") { Blocked } else { Open }, &glass);
+    verdict("graphics card name", GRAPHICS_CARD, if glass == json!("WebKit WebGL,Apple GPU") { Blocked } else { Open }, &glass);
     let clock = read(CLOCK);
-    verdict("clock", Reduced, if clock.as_f64().is_some_and(|step| step >= 1.0) { Reduced } else { Open }, &clock);
+    verdict("clock", CLOCK_STEP, if clock.as_f64().is_some_and(|step| step >= 1.0) { Reduced } else { Open }, &clock);
     let screen = read("return [screen.width, screen.height].join()");
-    verdict("screen size", Open, if screen == json!("1920,1080") { Open } else { Reduced }, &screen);
+    verdict(
+        "screen size",
+        Open,
+        if screen.as_str().is_some_and(|screen| TEST_SCREEN.is_none_or(|known| screen == known)) { Open } else { Reduced },
+        &screen,
+    );
     let zone = read("return Intl.DateTimeFormat().resolvedOptions().timeZone");
     verdict("time zone", Open, if zone.is_string() { Open } else { Reduced }, &zone);
     let fonts = read(FONTS);

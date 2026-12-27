@@ -109,7 +109,7 @@ fn window_quick() -> Command {
             "window.quick",
             &["window", "quick"],
             "window",
-            "Quick window",
+            "New quick window",
             "Open a small window for a quick look that leaves no tab behind when closed",
             "Use for a one-off lookup; move it into the sidebar with peek_expand if it turns out to matter",
             Permission::Manage,
@@ -199,7 +199,7 @@ fn sidebar_toggle() -> Command {
             "sidebar.toggle",
             &["sidebar", "toggle"],
             "window",
-            "Toggle sidebar",
+            "Show or hide sidebar",
             "Show or hide the sidebar",
             "Use to give the page the full width of the window",
             Permission::Manage,
@@ -390,7 +390,10 @@ pub fn popup(browser: &mut Browser, app: &mut App, opener: WebViewId, url: &str,
         pinned && browser.settings.general.auto_peek && super::zoom::site_key(url) != super::zoom::site_key(&browser.tab_url(&tab));
     if peek_from_pinned && let Some(window) = window {
         match browser.open_transient(app, url) {
-            Ok(peek) => super::split::show_peek(browser, app, window, &peek, false),
+            Ok(peek) => {
+                browser.browse.openers.insert(peek.clone(), tab);
+                super::split::show_peek(browser, app, window, &peek, false);
+            }
             Err(error) => eprintln!("orbweave: {}", error.line()),
         }
         return;
@@ -399,6 +402,7 @@ pub fn popup(browser: &mut Browser, app: &mut App, opener: WebViewId, url: &str,
     let opened = if transient { browser.open_transient(app, url) } else { browser.open_tab_hidden(app, request) };
     match opened {
         Ok(new_tab) => {
+            browser.browse.openers.insert(new_tab.clone(), tab.clone());
             if !transient && let Some(location) = browser.state.location(&tab) {
                 let index = browser.state.space(&location.space_id).and_then(|record| {
                     let list = match &location.folder {

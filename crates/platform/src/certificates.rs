@@ -33,26 +33,34 @@ pub(crate) fn from_glib(flags: u32) -> Vec<CertificateFault> {
 }
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) fn from_foundation(code: isize, trust: Option<isize>) -> Option<CertificateFault> {
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct FailedChecks {
+    pub(crate) dates: bool,
+    pub(crate) begins_later: bool,
+    pub(crate) name: bool,
+    pub(crate) others: bool,
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn from_foundation(code: isize, failed: FailedChecks) -> Vec<CertificateFault> {
     const BAD_DATE: isize = -1201;
     const UNTRUSTED: isize = -1202;
     const UNKNOWN_ROOT: isize = -1203;
     const NOT_YET_VALID: isize = -1204;
-    const HOST_MISMATCH: isize = -67602;
-    const EXPIRED: isize = -67818;
-    const NOT_VALID_YET: isize = -67819;
     let general = match code {
         BAD_DATE => CertificateFault::Expired,
         UNTRUSTED | UNKNOWN_ROOT => CertificateFault::NotTrusted,
         NOT_YET_VALID => CertificateFault::ClockWrong,
-        _ => return None,
+        _ => return Vec::new(),
     };
-    Some(match trust {
-        Some(HOST_MISMATCH) => CertificateFault::WrongName,
-        Some(EXPIRED) => CertificateFault::Expired,
-        Some(NOT_VALID_YET) => CertificateFault::ClockWrong,
-        _ => general,
-    })
+    let known = [
+        (failed.dates && failed.begins_later, CertificateFault::ClockWrong),
+        (failed.dates && !failed.begins_later, CertificateFault::Expired),
+        (failed.name, CertificateFault::WrongName),
+        (failed.others, CertificateFault::NotTrusted),
+    ];
+    let found: Vec<_> = known.into_iter().filter(|(failed, _)| *failed).map(|(_, fault)| fault).collect();
+    if found.is_empty() { vec![general] } else { found }
 }
 
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
@@ -88,17 +96,20 @@ mod tests {
     }
 
     #[test]
-    fn foundation_calls_a_wrong_name_untrusted_until_the_trust_is_asked() {
-        assert_eq!(from_foundation(-1202, None), Some(NotTrusted));
-        assert_eq!(from_foundation(-1202, Some(-67602)), Some(WrongName));
-        assert_eq!(from_foundation(-1202, Some(-67818)), Some(Expired));
-        assert_eq!(from_foundation(-1202, Some(-67843)), Some(NotTrusted));
-        assert_eq!(from_foundation(-1201, None), Some(Expired));
-        assert_eq!(from_foundation(-1201, Some(-67819)), Some(ClockWrong));
-        assert_eq!(from_foundation(-1203, None), Some(NotTrusted));
-        assert_eq!(from_foundation(-1204, None), Some(ClockWrong));
-        assert_eq!(from_foundation(-1200, None), None);
-        assert_eq!(from_foundation(-1004, Some(-67602)), None);
+    fn foundation_faults_come_from_every_check_that_failed() {
+        let none = FailedChecks::default();
+        let dates = FailedChecks { dates: true, others: true, ..none };
+        assert_eq!(from_foundation(-1202, none), [NotTrusted]);
+        assert_eq!(from_foundation(-1202, FailedChecks { name: true, ..none }), [WrongName]);
+        assert_eq!(from_foundation(-1202, FailedChecks { name: true, others: true, ..none }), [WrongName, NotTrusted]);
+        assert_eq!(from_foundation(-1202, dates), [Expired, NotTrusted]);
+        assert_eq!(from_foundation(-1202, FailedChecks { begins_later: true, ..dates }), [ClockWrong, NotTrusted]);
+        assert_eq!(from_foundation(-1202, FailedChecks { begins_later: true, others: true, ..none }), [NotTrusted]);
+        assert_eq!(from_foundation(-1201, none), [Expired]);
+        assert_eq!(from_foundation(-1203, none), [NotTrusted]);
+        assert_eq!(from_foundation(-1204, none), [ClockWrong]);
+        assert_eq!(from_foundation(-1200, dates), []);
+        assert_eq!(from_foundation(-1004, dates), []);
     }
 
     #[test]

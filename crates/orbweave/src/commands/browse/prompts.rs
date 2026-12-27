@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -13,6 +14,8 @@ use crate::command::{Command, Ctx, Responder};
 use crate::commands::page::vault_prompt::{self, Logins};
 use crate::commands::page::vault_store::Login;
 use crate::error::CommandError;
+
+const SHOW_SAVING: Duration = Duration::from_millis(200);
 
 pub enum Answer {
     Permission(Box<dyn FnOnce(bool)>),
@@ -32,6 +35,7 @@ pub struct Prompt {
 
 #[derive(Default)]
 pub struct Prompts {
+    saving: HashMap<String, bool>,
     pub open: Vec<Prompt>,
     pub logins: Logins,
     next: u64,
@@ -86,6 +90,7 @@ pub fn json(prompts: &Prompts) -> Vec<Value> {
                 "message": prompt.message,
                 "default": prompt.default,
                 "username": username,
+                "saving": prompts.saving.get(&prompt.id).copied().unwrap_or(false),
                 "label": if prompt.kind == "permission" { permission_label(&prompt.message) } else { String::new() },
             })
         })
@@ -185,7 +190,10 @@ pub fn dialog(
 }
 
 pub fn offer_login(browser: &mut Browser, tab: &str, kind: &str, login: Login, closes_after: Duration) {
-    browser.browse.prompts.open.retain(|prompt| prompt.tab != tab || !matches!(prompt.answer, Answer::Login(_)));
+    let prompts = &mut browser.browse.prompts;
+    prompts
+        .open
+        .retain(|prompt| prompt.tab != tab || !matches!(prompt.answer, Answer::Login(_)) || prompts.saving.contains_key(&prompt.id));
     let id = browser.browse.prompts.next_id();
     push(
         browser,
@@ -199,13 +207,69 @@ pub fn offer_login(browser: &mut Browser, tab: &str, kind: &str, login: Login, c
             answer: Answer::Login(login),
         },
     );
+    expire_login(browser, id, closes_after);
+}
+
+fn expire_login(browser: &mut Browser, id: String, after: Duration) {
     browser.timers.after(
-        closes_after,
+        after,
         Box::new(move |browser, _app| {
-            browser.browse.prompts.open.retain(|prompt| prompt.id != id);
+            let prompts = &mut browser.browse.prompts;
+            if prompts.saving.contains_key(&id) {
+                return expire_login(browser, id, after);
+            }
+            prompts.open.retain(|prompt| prompt.id != id);
             browser.windows.mark_dirty();
         }),
     );
+}
+
+fn save_login(browser: &mut Browser, id: String, login: Login, responder: Responder) {
+    let prompts = &mut browser.browse.prompts;
+    prompts.saving.insert(id.clone(), false);
+    prompts.open.iter_mut().filter(|prompt| prompt.id == id).for_each(|prompt| prompt.message.clear());
+    let shown = id.clone();
+    browser.timers.after(
+        SHOW_SAVING,
+        Box::new(move |browser, _app| {
+            if let Some(saving) = browser.browse.prompts.saving.get_mut(&shown) {
+                *saving = true;
+                browser.windows.mark_dirty();
+            }
+        }),
+    );
+    vault_prompt::save(browser, login, move |browser, app, saved| {
+        let prompts = &mut browser.browse.prompts;
+        prompts.saving.remove(&id);
+        let position = prompts.open.iter().position(|prompt| prompt.id == id);
+        browser.windows.mark_dirty();
+        match (saved, position) {
+            (Ok(()), position) => {
+                let kind =
+                    position.map_or_else(|| "save_password".to_owned(), |position| browser.browse.prompts.open.remove(position).kind);
+                answered(browser, id, &kind, true, responder);
+            }
+            (Err(error), position) => {
+                let reason = capitalized(&error.message);
+                match position {
+                    Some(position) => browser.browse.prompts.open[position].message = reason,
+                    None => super::window::toast(browser, app, &reason),
+                }
+                responder.fail(error);
+            }
+        }
+    });
+}
+
+fn capitalized(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
+}
+
+fn answered(browser: &mut Browser, id: String, kind: &str, allow: bool, responder: Responder) {
+    browser.events.emit("prompt_answered", json!({ "prompt": id, "allow": allow }));
+    browser.windows.mark_dirty();
+    responder.ok(json!({ "prompt": id, "kind": kind, "allow": allow }));
 }
 
 pub fn file_chooser(browser: &mut Browser, app: &mut App, webview: WebViewId, multiple: bool, reply: Box<dyn FnOnce(Vec<PathBuf>)>) {
@@ -299,20 +363,21 @@ fn respond() -> Command {
 fn run_respond(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     let prompts = &mut ctx.browser.browse.prompts;
     let position = match text(&args, "prompt") {
-        Some(id) => prompts.open.iter().position(|prompt| prompt.id == id),
-        None => (!prompts.open.is_empty()).then_some(0),
+        Some(id) => prompts.open.iter().position(|prompt| prompt.id == id && !prompts.saving.contains_key(id)),
+        None => prompts.open.iter().position(|prompt| !prompts.saving.contains_key(&prompt.id)),
     };
     let Some(position) = position else {
         return responder.fail(CommandError::not_found("no prompt is waiting").with_hint("tabs_list"));
     };
-    let prompt = prompts.open.remove(position);
     let allow = flag(&args, "allow").unwrap_or(false);
     let remember = flag(&args, "remember") == Some(true);
-    if let Answer::Login(login) = &prompt.answer
-        && let Err(error) = vault_prompt::answer(ctx.browser, ctx.app, login, allow, remember)
-    {
-        ctx.browser.browse.prompts.open.insert(position, prompt);
-        return responder.fail(error);
+    if let (Answer::Login(login), true) = (&prompts.open[position].answer, allow) {
+        let (id, login) = (prompts.open[position].id.clone(), login.clone());
+        return save_login(ctx.browser, id, login, responder);
+    }
+    let prompt = prompts.open.remove(position);
+    if let (Answer::Login(login), true) = (&prompt.answer, remember) {
+        vault_prompt::never_save(ctx.browser, ctx.app, &login.origin);
     }
     let (id, kind) = (prompt.id.clone(), prompt.kind.clone());
     if kind == "permission" && remember {
@@ -323,9 +388,7 @@ fn run_respond(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         }
     }
     settle(prompt, allow, text(&args, "text").map(str::to_owned));
-    ctx.browser.events.emit("prompt_answered", json!({ "prompt": id, "allow": allow }));
-    ctx.browser.windows.mark_dirty();
-    responder.ok(json!({ "prompt": id, "kind": kind, "allow": allow }));
+    answered(ctx.browser, id, &kind, allow, responder);
 }
 
 #[cfg(test)]

@@ -8,7 +8,9 @@ fn plan() -> Value {
 }
 
 pub(crate) fn arguments() -> String {
-    plan()["proxy"].as_str().map(|proxy| format!(" --proxy-server={proxy}")).unwrap_or_default()
+    let plan = plan();
+    let argument = |key: &str, switch: &str| plan[key].as_str().map(|value| format!(" --{switch}={value}")).unwrap_or_default();
+    argument("proxy", "proxy-server") + &argument("trusted_key", "ignore-certificate-errors-spki-list")
 }
 
 pub(crate) fn trusts(address: &str) -> bool {

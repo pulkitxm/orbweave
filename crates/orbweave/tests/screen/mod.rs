@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -154,17 +155,26 @@ impl Screen {
             eprintln!("skipped: the accessibility bus did not start: {}", String::from_utf8_lossy(&asked.stderr).trim());
             return None;
         };
-        let mut app = support::command(data.path());
-        app.envs(env.clone())
-            .envs(variables.iter().copied())
-            .env("HOME", data.path())
-            .env_remove("WAYLAND_DISPLAY")
-            .env_remove("ORBWEAVE_HIDDEN");
-        let app = Running(app.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::inherit()).spawn().expect("start the browser"));
+        let app = start(data.path(), &env, variables);
         let screen = Screen { _app: app, _bus: bus, _display: display, data, env, address };
-        screen.wait("the browser to answer", || screen.cli(&["tabs", "list"]).then_some(()));
-        screen.see("entry", "Address");
+        screen.ready();
         Some(screen)
+    }
+
+    fn ready(&self) {
+        self.wait("the browser to answer", || self.cli(&["tabs", "list"]).then_some(()));
+        self.see("entry", "Address");
+    }
+
+    pub fn quit_and_start_again(&mut self) {
+        self.person("app.quit", json!({}));
+        let started = Instant::now();
+        while self._app.0.try_wait().expect("the state of the browser").is_none() {
+            assert!(started.elapsed() < WAIT, "the browser did not quit");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        self._app = start(self.data.path(), &self.env, &[]);
+        self.ready();
     }
 
     pub fn cli(&self, args: &[&str]) -> bool {
@@ -292,13 +302,33 @@ impl Screen {
         self.wait(&format!("{role} {name:?}"), || self.tree().into_iter().find(|node| node.at(role, name)))
     }
 
+    pub fn says(&self, text: &str) -> bool {
+        self.tree().iter().filter(|node| node.role == "paragraph").any(|node| {
+            let said = self.call(&node.bus, &node.path, "org.a11y.atspi.Text.GetText", &["0", "-1"]);
+            said.is_some_and(|said| said.contains(text))
+        })
+    }
+
     pub fn hear(&self, text: &str) {
-        self.wait(&format!("{text:?} to be announced"), || {
-            self.tree().iter().filter(|node| node.role == "paragraph").find_map(|node| {
-                let said = self.call(&node.bus, &node.path, "org.a11y.atspi.Text.GetText", &["0", "-1"])?;
-                said.contains(text).then_some(())
-            })
-        });
+        self.wait(&format!("{text:?} to be announced"), || self.says(text).then_some(()));
+    }
+
+    pub fn data_dir(&self) -> &Path {
+        self.data.path()
+    }
+
+    pub fn session_bus(&self) -> &str {
+        self.env.iter().find(|(name, _)| *name == "DBUS_SESSION_BUS_ADDRESS").map(|(_, address)| address.as_str()).expect("a session bus")
+    }
+
+    pub fn owned_on_session_bus(&self, name: &str) -> bool {
+        let output = Command::new("gdbus")
+            .args(["call", "--session", "--dest", "org.freedesktop.DBus", "--object-path", "/"])
+            .args(["--method", "org.freedesktop.DBus.NameHasOwner", name])
+            .envs(self.env.clone())
+            .output()
+            .expect("run gdbus");
+        String::from_utf8_lossy(&output.stdout).contains("true")
     }
 
     pub fn focused(&self) -> Option<Node> {
@@ -344,6 +374,29 @@ impl Screen {
         self.call(REGISTRY, path, method, &[&x.to_string(), &y.to_string(), action]).expect("a mouse event");
     }
 
+    pub fn pixel(&self, x: i16, y: i16) -> [u8; 3] {
+        let number = self.env.iter().find(|(name, _)| *name == "DISPLAY").expect("a display").1.trim_start_matches(':');
+        let mut display = UnixStream::connect(format!("/tmp/.X11-unix/X{number}")).expect("the display");
+        let mut read = |request: &[u8], fixed: usize, length: fn(&[u8]) -> usize| {
+            display.write_all(request).expect("ask the display");
+            let mut reply = vec![0; fixed];
+            display.read_exact(&mut reply).expect("an answer of the display");
+            assert_eq!(reply[0], 1, "the display refused: {reply:?}");
+            let mut rest = vec![0; length(&reply) * 4];
+            display.read_exact(&mut rest).expect("the rest of the answer");
+            rest
+        };
+        let setup = read(&[b'l', 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0], 8, |reply| usize::from(u16::from_le_bytes([reply[6], reply[7]])));
+        let vendor = usize::from(u16::from_le_bytes([setup[16], setup[17]])).next_multiple_of(4);
+        let root = 32 + vendor + usize::from(setup[21]) * 8;
+        let mut request = vec![73, 2, 5, 0];
+        request.extend(&setup[root..root + 4]);
+        request.extend([x, y, 1, 1].iter().flat_map(|value| value.to_le_bytes()));
+        request.extend(u32::MAX.to_le_bytes());
+        let color = read(&request, 32, |reply| u32::from_le_bytes([reply[4], reply[5], reply[6], reply[7]]) as usize);
+        [color[2], color[1], color[0]]
+    }
+
     pub fn middle(&self, node: &Node) -> (u32, u32) {
         let extents = self.call(&node.bus, &node.path, "org.a11y.atspi.Component.GetExtents", &["0"]).expect("a place on the screen");
         let numbers: Vec<u32> = extents.split(|c: char| !c.is_ascii_digit()).filter_map(|part| part.parse().ok()).collect();
@@ -360,6 +413,16 @@ impl Screen {
         self.key(held, code);
         self.wait(&format!("the keyboard to reach {role} {name:?}"), || self.focused().filter(|node| node.at(role, name)));
     }
+}
+
+fn start(data: &Path, env: &[(&'static str, String)], variables: &[(&str, &str)]) -> Running {
+    let mut app = support::command(data);
+    app.envs(env.iter().map(|(name, value)| (*name, value.as_str())))
+        .envs(variables.iter().copied())
+        .env("HOME", data)
+        .env_remove("WAYLAND_DISPLAY")
+        .env_remove("ORBWEAVE_HIDDEN");
+    Running(app.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::inherit()).spawn().expect("start the browser"))
 }
 
 pub fn focus_in(tree: &[Node]) -> Option<Node> {

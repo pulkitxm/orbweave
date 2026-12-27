@@ -13,9 +13,9 @@ use objc2_foundation::{
     NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
 };
 
-use super::runtime;
 use super::strings::ns;
 use super::views::FlippedView;
+use super::{input, runtime};
 use crate::types::{Event, Rect, WindowId, WindowOptions};
 
 pub(crate) const HOST_ORIGIN: f64 = -30000.0;
@@ -46,7 +46,9 @@ define_class!(
             _context: *mut c_void,
         ) {
             let id = self.ivars().id;
-            runtime::schedule(move |app| app.keyboard_moved(id));
+            if !input::borrows_keyboard() {
+                runtime::schedule(move |app| app.keyboard_moved(id));
+            }
         }
     }
 

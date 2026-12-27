@@ -24,6 +24,7 @@ mod settle;
 mod sign_in;
 mod strings;
 mod surfaces;
+mod test_network;
 #[cfg(orbweave_translation)]
 mod translation;
 mod ui_delegate;

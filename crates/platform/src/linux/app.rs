@@ -9,17 +9,18 @@ use super::desktop;
 use super::dispatch::{self, Pending, Proxy};
 use super::download;
 use super::ffi::{
-    FALSE, GError, Ptr, borrowed, bytes_vec, cstring, g_bytes_new, g_bytes_unref, g_main_loop_quit, g_object_unref,
+    AsyncReady, FALSE, GError, Ptr, borrowed, bytes_vec, cstring, g_bytes_new, g_bytes_unref, g_main_loop_quit, g_object_unref,
     gdk_display_get_default, gdk_display_get_default_seat, gdk_seat_get_pointer, gdk_surface_get_device_position, gdk_toplevel_begin_move,
     gtk_native_get_surface, gtk_widget_get_native, gtk_widget_get_parent, gtk_widget_grab_focus, gtk_widget_insert_before,
     gtk_widget_queue_allocate, gtk_widget_remove_controller, gtk_widget_set_visible, gtk_window_fullscreen, gtk_window_get_focus,
     gtk_window_present, gtk_window_set_title, gtk_window_unfullscreen, jsc_value_to_string, owned, take_error,
-    webkit_back_forward_list_get_current_item, webkit_cookie_manager_set_persistent_storage, webkit_network_session_get_cookie_manager,
-    webkit_network_session_get_website_data_manager, webkit_network_session_new, webkit_network_session_new_ephemeral,
-    webkit_web_view_call_async_javascript_function, webkit_web_view_call_async_javascript_function_finish, webkit_web_view_can_go_back,
-    webkit_web_view_can_go_forward, webkit_web_view_evaluate_javascript, webkit_web_view_execute_editing_command,
-    webkit_web_view_get_back_forward_list, webkit_web_view_get_session_state, webkit_web_view_get_title, webkit_web_view_get_uri,
-    webkit_web_view_go_back, webkit_web_view_go_forward, webkit_web_view_go_to_back_forward_list_item, webkit_web_view_reload,
+    webkit_back_forward_list_get_current_item, webkit_cookie_manager_set_persistent_storage, webkit_find_controller_search_finish,
+    webkit_network_session_get_cookie_manager, webkit_network_session_get_website_data_manager, webkit_network_session_new,
+    webkit_network_session_new_ephemeral, webkit_web_view_call_async_javascript_function,
+    webkit_web_view_call_async_javascript_function_finish, webkit_web_view_can_go_back, webkit_web_view_can_go_forward,
+    webkit_web_view_evaluate_javascript, webkit_web_view_execute_editing_command, webkit_web_view_get_back_forward_list,
+    webkit_web_view_get_session_state, webkit_web_view_get_title, webkit_web_view_get_uri, webkit_web_view_go_back,
+    webkit_web_view_go_forward, webkit_web_view_go_to_back_forward_list_item, webkit_web_view_reload,
     webkit_web_view_restore_session_state, webkit_web_view_session_state_new, webkit_web_view_session_state_serialize,
     webkit_web_view_session_state_unref, webkit_web_view_set_is_muted, webkit_web_view_set_zoom_level, webkit_web_view_stop_loading,
 };
@@ -54,17 +55,39 @@ pub struct App {
     menus: Vec<Menu>,
 }
 
-unsafe extern "C" fn on_evaluated(source: Ptr, result: Ptr, data: Ptr) {
-    let pending = unsafe { Pending::<String>::from_raw(data) };
+pub(crate) fn call_function(view: Ptr, world: World, body: &str, done: AsyncReady, data: Ptr) {
+    let body = cstring(body);
+    let world = world_name(world);
+    let null = std::ptr::null_mut();
+    unsafe {
+        webkit_web_view_call_async_javascript_function(
+            view,
+            body.as_ptr(),
+            -1,
+            null,
+            world_ptr(&world),
+            std::ptr::null(),
+            null,
+            Some(done),
+            data,
+        );
+    }
+}
+
+pub(crate) fn function_answer(view: Ptr, result: Ptr) -> Result<String, String> {
     let mut error: *mut GError = std::ptr::null_mut();
-    let value = unsafe { webkit_web_view_call_async_javascript_function_finish(source, result, &mut error) };
+    let value = unsafe { webkit_web_view_call_async_javascript_function_finish(view, result, &mut error) };
     if value.is_null() {
-        pending.settle(Err(take_error(error)));
-        return;
+        return Err(take_error(error));
     }
     let text = owned(unsafe { jsc_value_to_string(value) }).unwrap_or_else(|| "null".to_string());
     unsafe { g_object_unref(value) };
-    pending.settle(Ok(text));
+    Ok(text)
+}
+
+unsafe extern "C" fn on_evaluated(source: Ptr, result: Ptr, data: Ptr) {
+    let pending = unsafe { Pending::<String>::from_raw(data) };
+    pending.settle(function_answer(source, result));
 }
 
 pub(crate) fn session_directories(store: [u8; 16]) -> (std::path::PathBuf, std::path::PathBuf) {
@@ -464,23 +487,7 @@ impl App {
             registry::hold_script(id, Box::new(move |app| app.eval(id, world, &js, reply)));
             return;
         }
-        let data = Pending::new(reply, EVAL_TIMEOUT).into_raw();
-        let body = cstring(&eval_body(js));
-        let world = world_name(world);
-        let null = std::ptr::null_mut();
-        unsafe {
-            webkit_web_view_call_async_javascript_function(
-                view,
-                body.as_ptr(),
-                -1,
-                null,
-                world_ptr(&world),
-                std::ptr::null(),
-                null,
-                Some(on_evaluated),
-                data,
-            );
-        }
+        call_function(view, world, &eval_body(js), on_evaluated, Pending::new(reply, EVAL_TIMEOUT).into_raw());
     }
 
     pub fn post_to_chrome(&mut self, id: WebViewId, json: &str) {
@@ -507,6 +514,13 @@ impl App {
         match self.webviews.get(&id) {
             Some(entry) => capture::find(id, entry.find, text, backwards, reply),
             None => dispatch::fail_later(reply, "unknown web view"),
+        }
+    }
+
+    pub fn end_find(&mut self, id: WebViewId) {
+        if let Some(entry) = self.webviews.get(&id) {
+            registry::forget_find(id);
+            unsafe { webkit_find_controller_search_finish(entry.find) };
         }
     }
 

@@ -197,6 +197,7 @@ jobs:
           name: assets-macos
           path: dist/orbweave-*
           if-no-files-found: error
+          overwrite: true
 
   windows:
     needs: meta
@@ -275,6 +276,7 @@ jobs:
           name: assets-windows-${{ matrix.arch }}
           path: dist/orbweave-*
           if-no-files-found: error
+          overwrite: true
 
   windows-arm64-smoke:
     needs: [meta, windows]
@@ -361,6 +363,7 @@ jobs:
           name: assets-linux-${{ matrix.arch }}
           path: dist/orbweave-*
           if-no-files-found: error
+          overwrite: true
 
   docker:
     needs: [meta, linux]
@@ -408,7 +411,7 @@ jobs:
           docker run --rm orbweave:latest --version
           docker run --rm --entrypoint sh orbweave:latest -c 'test "$(id -u)" = 10001 && command -v Xvfb && test -w /data && for font in DejaVuSans.ttf LiberationSans-Regular.ttf NotoColorEmoji.ttf; do test -n "$(find /usr/share/fonts -name "$font")" || exit 1; done'
           test "$(docker inspect --format '{{json .Config.Cmd}}' orbweave:latest)" = '["serve","--headless"]'
-          test "$(docker inspect --format '{{json .Config.Healthcheck.Test}}' orbweave:latest)" = '["CMD","/usr/local/bin/orbweave","health","--local"]'
+          test "$(docker inspect --format '{{json .Config.Healthcheck.Test}}' orbweave:latest)" = '["CMD","/usr/local/bin/orbweave","--no-launch","doctor"]'
           docker run --rm --entrypoint sh orbweave:full -c 'test -n "$(find /usr/share/fonts -name "NotoSansCJK-Regular.ttc")"'
           status=0
           docker run --rm orbweave:vnc --version || status=$?
@@ -456,6 +459,7 @@ jobs:
           name: digest-${{ matrix.arch }}
           path: digests
           if-no-files-found: error
+          overwrite: true
 
   ppa:
     needs: meta
@@ -481,9 +485,10 @@ jobs:
           name: ppa-sources
           path: ${{ runner.temp }}/ppa
           if-no-files-found: error
+          overwrite: true
 
   release:
-    needs: [meta, test, macos, windows, windows-arm64-smoke, linux, docker, ppa]
+    needs: [meta, test, macos, windows, windows-arm64-smoke, linux]
     if: ${{ !cancelled() && needs.meta.outputs.skip != 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: ubuntu-24.04
     permissions:
@@ -504,6 +509,20 @@ jobs:
           pattern: assets-*
           path: dist
           merge-multiple: true
+      - name: keep the files of a release that is already published
+        id: earlier
+        if: needs.meta.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2> /dev/null || echo none)
+          echo "draft=$draft" >> "$GITHUB_OUTPUT"
+          if [ "$draft" = false ]; then
+            echo "$TAG is already published, so the channels get its files" | tee -a "$GITHUB_STEP_SUMMARY"
+            rm -rf dist
+            gh release download "$TAG" --dir dist --pattern "orbweave-*"
+            rm "dist/orbweave-$VERSION-channels.tar.gz"
+          fi
       - name: checksums and channel files
         run: |
           (cd dist && sha256sum orbweave-* > SHA256SUMS)
@@ -529,16 +548,27 @@ jobs:
             channels
           if-no-files-found: error
           include-hidden-files: true
+          overwrite: true
       - uses: actions/attest-build-provenance@v2
-        if: needs.meta.outputs.publish == 'true'
+        if: needs.meta.outputs.publish == 'true' && steps.earlier.outputs.draft != 'false'
         with:
           subject-path: dist/*
       - name: create the GitHub release
-        if: needs.meta.outputs.publish == 'true'
+        if: needs.meta.outputs.publish == 'true' && steps.earlier.outputs.draft != 'false'
         env:
           GH_TOKEN: ${{ github.token }}
           NIGHTLY: ${{ needs.meta.outputs.nightly }}
+          DRAFT: ${{ steps.earlier.outputs.draft }}
         run: |
+          if [ "$DRAFT" = true ]; then
+            gh release upload "$TAG" --clobber dist/*
+            if [ "$CHANNEL" = stable ]; then
+              gh release edit "$TAG" --draft=false
+            else
+              gh release edit "$TAG" --draft=false --prerelease --latest=false
+            fi
+            exit 0
+          fi
           if [ "$NIGHTLY" = true ]; then
             set -- --target "$GITHUB_SHA" --title "orbweave $VERSION" --notes-file channels/notes.md --generate-notes
           else
@@ -761,7 +791,18 @@ jobs:
       - name: submit to winget-pkgs
         if: needs.meta.outputs.publish == 'true' && env.WINGET_GITHUB_TOKEN != ''
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.meta.outputs.version }}
         run: |
+          foreach ($state in "open", "merged") {
+            $count = gh api -X GET search/issues -f q="repo:microsoft/winget-pkgs is:pr is:$state in:title `"Pulkitxm.Orbweave version $env:VERSION`"" --jq .total_count
+            if ($LASTEXITCODE -ne 0) { throw "could not look for an earlier submission" }
+            if ([int]$count -gt 0) {
+              Write-Host "$env:VERSION is already submitted to winget-pkgs"
+              exit 0
+            }
+          }
           Invoke-WebRequest -Uri https://aka.ms/wingetcreate/latest -OutFile wingetcreate.exe
           ./wingetcreate.exe submit --token $env:WINGET_GITHUB_TOKEN --prtitle "New version: Pulkitxm.Orbweave version ${{ needs.meta.outputs.version }}" release/channels/winget
           if ($LASTEXITCODE -ne 0) { throw "wingetcreate submit failed" }
@@ -794,7 +835,14 @@ jobs:
       - name: push
         if: needs.meta.outputs.publish == 'true' && env.CHOCOLATEY_API_KEY != ''
         shell: pwsh
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
         run: |
+          $known = Invoke-WebRequest -SkipHttpErrorCheck -Uri "https://community.chocolatey.org/api/v2/Packages(Id='orbweave',Version='$env:VERSION')"
+          if ($known.StatusCode -eq 200) {
+            Write-Host "$env:VERSION is already on Chocolatey"
+            exit 0
+          }
           choco push (Get-Item choco/*.nupkg).FullName --source https://push.chocolatey.org/ --api-key $env:CHOCOLATEY_API_KEY
           if ($LASTEXITCODE -ne 0) { throw "choco push failed" }
 
@@ -876,13 +924,21 @@ jobs:
         env:
           SNAP_FILE: ${{ steps.snap.outputs.snap }}
         run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb
+          Xvfb :77 -screen 0 1280x800x24 -ac &
+          for attempt in $(seq 1 100); do [ -S /tmp/.X11-unix/X77 ] && break; sleep 0.1; done
           sudo snap install core24 gnome-46-2404 gtk-common-themes
           sudo snap install --dangerous "$SNAP_FILE"
           snap run orbweave --version | tee version.txt
           grep -F "$VERSION" version.txt
+          snap run --shell orbweave -c "ldd \"\$SNAP\"/usr/lib/*/libwebkitgtk-6.0.so.4 && ls /usr/lib/*/webkitgtk-6.0/WebKitWebProcess" | tee libraries.txt
+          grep -q '/WebKitWebProcess$' libraries.txt
+          if grep "not found" libraries.txt; then exit 1; fi
           snap info --verbose "$SNAP_FILE" | grep -E '^(name|version|confinement):'
           test -s /var/lib/snapd/desktop/applications/orbweave_orbweave.desktop
           snap connections orbweave
+          DISPLAY=:77 sh packaging/test/opens-a-page.sh snap run orbweave
           sudo snap remove orbweave
           mkdir -p snaps
           mv "$SNAP_FILE" snaps/
@@ -891,6 +947,7 @@ jobs:
           name: snap-${{ matrix.arch }}
           path: snaps/*.snap
           if-no-files-found: error
+          overwrite: true
 
   snap-publish:
     needs: [meta, release, snap]
@@ -918,9 +975,15 @@ jobs:
             beta) release=beta ;;
             *) release=edge ;;
           esac
+          failed=0
           for snap in snaps/*.snap; do
-            snapcraft upload --release="$release" "$snap"
+            if ! snapcraft upload --release="$release" "$snap" > upload.log 2>&1 && ! grep -q "already been uploaded" upload.log; then
+              echo "::error::could not upload ${snap##*/}"
+              failed=1
+            fi
+            cat upload.log
           done
+          exit "$failed"
 
   npm:
     needs: [meta, release]
@@ -945,6 +1008,10 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
+          if [ -n "$(npm view "@pulkitxm/orbweave@$VERSION" version 2> /dev/null)" ]; then
+            echo "$VERSION is already on npm" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           npm version "$VERSION" --no-git-tag-version --allow-same-version
           tag=latest
           if [ "$CHANNEL" != stable ]; then
@@ -977,7 +1044,7 @@ jobs:
       - name: publish
         if: needs.meta.outputs.publish == 'true' && env.PYPI_API_TOKEN != ''
         working-directory: packages/pypi
-        run: uv publish --token "$PYPI_API_TOKEN"
+        run: uv publish --check-url https://pypi.org/simple/ --token "$PYPI_API_TOKEN"
       - name: skipped
         if: needs.meta.outputs.publish != 'true' || env.PYPI_API_TOKEN == ''
         run: echo "PYPI_API_TOKEN is not set, PyPI publish skipped" | tee -a "$GITHUB_STEP_SUMMARY"

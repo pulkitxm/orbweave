@@ -41,6 +41,7 @@ struct Attached {
     generation: u64,
     address: String,
     frames: HashSet<String>,
+    framed: HashSet<String>,
     page: Option<Rc<Page>>,
     page_source: String,
     page_script: Option<String>,
@@ -146,13 +147,14 @@ fn update_page_style(webview: WebViewId, address: &str) {
     }
     let mut css = String::new();
     lists.iter().for_each(|list| list.page_css(&page, &mut css));
-    let script = (!css.is_empty()).then(|| style_script("page", host_of(address).as_deref(), &css));
     let changed = with_attached(webview, |entry| {
+        let script = (!css.is_empty() || entry.page_script.is_some())
+            .then(|| style_script("page", Some(&host_of(address).unwrap_or_default()), &css));
         let changed = entry.page_script != script;
         entry.page_script.clone_from(&script);
-        changed
+        changed.then_some(script)
     });
-    if changed == Some(true) {
+    if let Some(script) = changed.flatten() {
         scripting::replace(webview, Group::PageStyle, script.map(agent_script).into_iter().collect());
     }
 }
@@ -160,6 +162,7 @@ fn update_page_style(webview: WebViewId, address: &str) {
 pub(crate) fn navigation_starting(webview: WebViewId, address: &str) {
     with_attached(webview, |entry| {
         entry.frames.clear();
+        entry.framed.clear();
         entry.address = address.to_string();
     });
     update_page_style(webview, address);
@@ -197,6 +200,17 @@ fn current_page(id: WebViewId, webview: &ICoreWebView2) -> Rc<Page> {
     })
 }
 
+fn source_page(id: WebViewId, webview: &ICoreWebView2, referrer: Option<&str>) -> Rc<Page> {
+    let framed = referrer.filter(|referrer| {
+        host_of(referrer).is_some_and(|host| with_attached(id, |entry| entry.framed.contains(&host)).unwrap_or_default())
+    });
+    let page = current_page(id, webview);
+    match framed {
+        Some(frame) if host_of(frame).as_deref() != page.host() => Rc::new(page.framing(frame)),
+        _ => page,
+    }
+}
+
 fn requested(
     id: WebViewId,
     environment: &ICoreWebView2Environment,
@@ -218,7 +232,7 @@ fn requested(
         return Ok(());
     };
     let kinds = Kinds::of_context(context.0, frame);
-    let page = if kinds == Kinds::PAGE { Rc::new(Page::new(&url)) } else { current_page(id, webview) };
+    let page = if kinds == Kinds::PAGE { Rc::new(Page::new(&url)) } else { source_page(id, webview, referrer.as_deref()) };
     let foreign = from_worker(args) && referrer.as_deref().and_then(host_of).as_deref() != page.host();
     if !lists.is_empty() && !foreign {
         let verdict = decide(&lists, &Request::new(&url, kinds, &page));
@@ -282,8 +296,12 @@ pub(crate) fn attach(setup: &Setup, webview: &ICoreWebView2, token: &mut i64) ->
         )?;
         webview.add_FrameNavigationStarting(
             &NavigationStartingEventHandler::create(Box::new(move |_, args| {
-                if let Some(url) = args.and_then(|args| read(|value| args.Uri(value))).filter(|url| host_of(url).is_some()) {
-                    with_attached(id, |entry| entry.frames.insert(bare_address(&url).to_string()));
+                let url = args.and_then(|args| read(|value| args.Uri(value)));
+                if let Some((host, url)) = url.and_then(|url| Some((host_of(&url)?, url))) {
+                    with_attached(id, |entry| {
+                        entry.frames.insert(bare_address(&url).to_string());
+                        entry.framed.insert(host);
+                    });
                 }
                 Ok(())
             })),

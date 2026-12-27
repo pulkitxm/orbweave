@@ -276,7 +276,7 @@ pub struct Converter {
 
 impl Converter {
     pub fn new(texts: &[&str]) -> Self {
-        Self::matching(texts, cfg!(target_os = "linux"))
+        Self::matching(texts, cfg!(not(windows)))
     }
 
     fn matching(texts: &[&str], by_frame: bool) -> Self {

@@ -60,8 +60,8 @@ fn every_control_has_a_role_and_a_name() {
     screen.ask(&["favorite", "add", "https://example.com/"]);
     screen.ask(&["folder", "create", "Trips"]);
     for (role, name) in [
-        ("push button", "Go back"),
-        ("push button", "Toggle sidebar"),
+        ("push button", "Back"),
+        ("push button", "Show or hide sidebar"),
         ("entry", "Address"),
         ("push button", "Open example.com"),
         ("tree", "Pinned tabs"),
@@ -69,7 +69,7 @@ fn every_control_has_a_role_and_a_name() {
         ("tree", "Tabs from today"),
         ("push button", "Clear Today"),
         ("tool bar", "Spaces"),
-        ("push button", "Open settings"),
+        ("push button", "Settings"),
     ] {
         screen.see(role, name);
     }
@@ -146,5 +146,5 @@ fn the_keyboard_reaches_everything_and_comes_back() {
         stops.push(next);
     }
     let names: Vec<&str> = stops.iter().map(|node| node.name.as_str()).collect();
-    assert!(names.contains(&"New tab") && names.contains(&"Open settings"), "Tab skipped a control: {names:?}");
+    assert!(names.contains(&"New tab") && names.contains(&"Settings"), "Tab skipped a control: {names:?}");
 }
