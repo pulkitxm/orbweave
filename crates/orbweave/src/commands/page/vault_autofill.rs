@@ -8,9 +8,10 @@ use super::vault::{remember_secret, secret_value, still_saved, touch};
 use super::vault_store::{logins_for_page, site_origin};
 use super::{engine, person_page, vault_queue};
 use crate::browser::Browser;
-use crate::commands::env::AGENT_HANDLER;
+use crate::commands::env::{AGENT_HANDLER, js::installer};
 use crate::error::CommandError;
 
+const EARLY: &str = include_str!("js/autofill_early.js");
 const SCRIPT: &str = include_str!("js/autofill.js");
 pub const FILL_TIMEOUT: u64 = 1_500;
 
@@ -20,8 +21,11 @@ pub fn scripts(browser: &Browser, tab: &str) -> Vec<UserScript> {
     if !wanted || !person_page(browser, tab) {
         return Vec::new();
     }
-    let config = json!({ "channel": browser.env.channel, "handler": AGENT_HANDLER });
-    vec![UserScript { source: script(&config), world: World::Agent, all_frames: false }]
+    vec![UserScript { source: installer(EARLY, &config(browser)), world: World::Agent, all_frames: false }]
+}
+
+fn config(browser: &Browser) -> Value {
+    json!({ "channel": browser.env.channel, "handler": AGENT_HANDLER })
 }
 
 fn script(config: &Value) -> String {
@@ -138,6 +142,10 @@ pub fn still_asking(browser: &Browser, tab: &str, origin: &str) -> bool {
 
 pub fn on_record(browser: &mut Browser, app: &mut App, tab: &str, webview: WebViewId, record: &Value) {
     if !person_page(browser, tab) {
+        return;
+    }
+    if record.get("ask").and_then(Value::as_str) == Some("script") {
+        app.eval(webview, World::Agent, &script(&config(browser)), Box::new(|_, _| {}));
         return;
     }
     let page = browser.tab_url(tab);
@@ -329,6 +337,8 @@ mod tests {
     fn the_script_trusts_only_people() {
         assert!(SCRIPT.starts_with("(function (config, rules) {"));
         assert!(SCRIPT.trim_end().ends_with("})"));
+        assert!(EARLY.starts_with("(function (config) {") && EARLY.trim_end().ends_with("})") && EARLY.contains("isTrusted"));
+        assert!(!EARLY.contains("//") && !EARLY.contains("/*") && !EARLY.contains('\u{2014}'));
         assert!(!SCRIPT.contains("//") && !SCRIPT.contains("/*") && !SCRIPT.contains('\u{2014}'));
         assert!(SCRIPT.contains("mode: \"closed\""));
         assert!(SCRIPT.contains("isTrusted"));

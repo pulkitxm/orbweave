@@ -229,3 +229,21 @@ fn a_page_cannot_notice_the_runtime_coming() {
     std::thread::sleep(SETTLED);
     assert_eq!(app.eval(&tab, "return document.body.dataset.seen"), json!("|0"));
 }
+
+#[test]
+fn recording_twice_in_one_page_captures_each_click_once() {
+    let site = Site::start();
+    let app = App::launch();
+    let tab = open_settled(&app, &site, "/plain");
+    let click = "document.querySelector('button').click(); return true";
+    for name in ["first", "second"] {
+        app.json(&["macro", "record", "start", name, "--tab", &tab]);
+        std::thread::sleep(SETTLED);
+        app.eval(&tab, click);
+        std::thread::sleep(SETTLED);
+        let stopped = app.json(&["macro", "record", "stop"]);
+        let steps = stopped["yaml"].as_str().unwrap_or_default().to_owned();
+        assert_eq!(steps.matches("tool: click").count(), 1, "{steps}");
+        app.eval(&tab, click);
+    }
+}

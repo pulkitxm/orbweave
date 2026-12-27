@@ -209,3 +209,31 @@ fn a_page_cannot_open_the_list_or_choose_from_it() {
     assert_eq!(eval(&app, &tab, "document.querySelectorAll('[popover]').length"), json!(0));
     assert_eq!(form_values(&app, &tab), json!(["", 0, "/login"]));
 }
+
+#[test]
+fn the_list_script_comes_with_the_first_field_a_person_uses_and_only_once() {
+    let pages = Pages::start();
+    let app = launch(&pages, true);
+    let tab = open(&app, &pages.url("/login"));
+    let hook = "window[Object.getOwnPropertyNames(window).find((name) => name.endsWith(':autofill'))]";
+    eval(
+        &app,
+        &tab,
+        &format!(
+            "const hook = {hook}; let handle = hook.handle; globalThis.loads = handle ? 1 : 0; \
+             Object.defineProperty(hook, 'handle', {{ get: () => handle, set: (next) => {{ handle = next; loads += 1; }} }}); return true;"
+        ),
+    );
+    eval(&app, &tab, &format!("{EMAIL_FIELD}.focus(); {EMAIL_FIELD}.click(); return true;"));
+    std::thread::sleep(SETTLE);
+    assert_eq!(eval(&app, &tab, "loads"), json!(0), "a page cannot ask for it");
+    let focus = |field: &str| format!("document.activeElement.blur(); {hook}.gesture = performance.now(); {field}.focus(); return true;");
+    eval(&app, &tab, &focus(EMAIL_FIELD));
+    let lists = "document.querySelectorAll('[popover]').length";
+    eventually("the list to open", || (eval(&app, &tab, lists) == json!(1)).then_some(()));
+    for field in [PASSWORD_FIELD, EMAIL_FIELD] {
+        eval(&app, &tab, &focus(field));
+    }
+    std::thread::sleep(SETTLE);
+    assert_eq!(eval(&app, &tab, "loads"), json!(1));
+}

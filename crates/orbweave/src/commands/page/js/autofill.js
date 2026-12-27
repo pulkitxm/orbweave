@@ -1,10 +1,9 @@
 (function (config, rules) {
   "use strict";
-  const channel = String((config && config.channel) || "");
-  if (!channel || typeof document === "undefined" || window !== window.top) return;
-  const handlers = window.webkit && window.webkit.messageHandlers;
-  const handler = handlers && handlers[String(config.handler || "agent")];
-  if (!handler) return;
+  const early = window[config.channel + ":autofill"];
+  if (typeof early !== "function" || early.handle) return;
+  const handler = window.webkit.messageHandlers[config.handler];
+  const { changed, textual, focused } = early;
 
   const CHOICE_DELAY = 500;
   const GESTURE_LIFE = 1000;
@@ -30,9 +29,8 @@
 
   const TITLES = { code: "One-time code for ", login: "Saved logins for ", address: "Saved addresses for ", card: "Saved cards for " };
   const COUNTED = { address: ["address", "addresses"], card: ["card", "cards"] };
-  const changed = new WeakSet();
 
-  let gesture = -Infinity;
+  let gesture = early.gesture;
   let pending = null;
   let open = null;
 
@@ -89,10 +87,6 @@
     return { username, password };
   }
 
-  function textual(el) {
-    return !!el && el.nodeType === 1 && (el.localName === "input" || el.localName === "textarea");
-  }
-
   function unfilled(el) {
     return !changed.has(el) && rules.free(el);
   }
@@ -108,10 +102,6 @@
     if (!textual(field) || !usable(field)) return null;
     const fields = Array.from(field.getRootNode().querySelectorAll("input")).filter((el) => el.form === field.form && usable(el));
     return (field.localName === "input" && (codeTarget(field, fields) || loginTarget(field, fields))) || formTarget(field);
-  }
-
-  function focused(field) {
-    return field.isConnected && field.getRootNode().activeElement === field;
   }
 
   function ask(field) {
@@ -331,50 +321,35 @@
     }
   }
 
-  for (const type of ["pointerdown", "pointerup", "pointermove", "mousedown", "mouseup", "click", "dblclick", "auxclick", "contextmenu"]) {
-    window.addEventListener(type, onPointer, true);
+  function onClick(event) {
+    onPointer(event);
+    const field = event.composedPath()[0];
+    if (event.isTrusted && textual(field) && focused(field)) ask(field);
   }
-  window.addEventListener("keydown", onKey, true);
-  window.addEventListener("keyup", (event) => event.isTrusted && event.key === "Escape" && close(), true);
-  window.addEventListener(
-    "click",
-    (event) => {
-      const field = event.composedPath()[0];
-      if (event.isTrusted && textual(field) && focused(field)) ask(field);
-    },
-    true,
-  );
-  window.addEventListener(
-    "focusin",
-    (event) => {
+
+  const HANDLERS = {
+    click: onClick,
+    keydown: onKey,
+    keyup: (event) => event.isTrusted && event.key === "Escape" && close(),
+    focusin: (event) => {
       if (event.isTrusted && performance.now() - gesture < GESTURE_LIFE) ask(event.composedPath()[0]);
     },
-    true,
-  );
-  window.addEventListener("input", (event) => event.isTrusted && close(), true);
-  window.addEventListener(
-    "change",
-    (event) => {
-      const field = event.composedPath()[0];
-      if (event.isTrusted && field && field.localName === "select") changed.add(field);
-    },
-    true,
-  );
-  for (const type of ["focusout", "scroll", "resize", "pagehide"]) window.addEventListener(type, close, true);
-  window.addEventListener("beforetoggle", (event) => open && event.composedPath()[0] !== open.host && close(), true);
+    input: (event) => event.isTrusted && close(),
+    beforetoggle: (event) => open && event.composedPath()[0] !== open.host && close(),
+  };
+  for (const type of ["pointerdown", "pointerup", "pointermove", "mousedown", "mouseup", "dblclick", "auxclick", "contextmenu"]) HANDLERS[type] = onPointer;
+  for (const type of ["focusout", "scroll", "resize", "pagehide"]) HANDLERS[type] = close;
 
-  Object.defineProperty(window, channel + ":autofill", {
-    value: (answer) => {
-      const wanted = pending && pending.target;
-      if (!wanted || !answer || (answer.form || "") !== (wanted.form || "") || !Array.isArray(wanted.form ? answer.entries : answer.logins)) return;
-      if (!wanted.form && !answer.logins.length) return;
-      const { field } = pending;
-      pending = null;
-      const choices = !!answer.code === !!wanted.code && focused(field) ? choicesOf(wanted, answer) : [];
-      if (choices.length) show(field, wanted, choices);
-    },
-    enumerable: false,
-    configurable: true,
-    writable: false,
-  });
+  early.handle = (event) => HANDLERS[event.type](event);
+  early.answer = (answer) => {
+    const wanted = pending && pending.target;
+    if (!wanted || !answer || (answer.form || "") !== (wanted.form || "") || !Array.isArray(wanted.form ? answer.entries : answer.logins)) return;
+    if (!wanted.form && !answer.logins.length) return;
+    const { field } = pending;
+    pending = null;
+    const choices = !!answer.code === !!wanted.code && focused(field) ? choicesOf(wanted, answer) : [];
+    if (choices.length) show(field, wanted, choices);
+  };
+  if (early.field && focused(early.field)) ask(early.field);
+  early.field = null;
 })

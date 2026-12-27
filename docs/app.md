@@ -138,7 +138,7 @@ The MCP core profile lists 20 tools; `full` lists every command; packs add group
 - `lifecycle::relieve` handles `BrowseEvent::MemoryPressure`: low pressure sleeps a quarter of the tabs that may sleep, critical pressure all of them, longest hidden first.
 - A page that holds unsent input is not put to sleep by the timer or by memory pressure, and is not archived.
 - Each Space has its own data store (`Store::Persistent(store_key_bytes(key))`, or `Store::Ephemeral(n)` for ephemeral Spaces). Agent tabs share the Space's logins.
-- `page::user_scripts` supplies the scripts each tab webview gets (the agent runtime in the agent world).
+- `page::user_scripts` supplies the early scripts each tab webview gets (the page shim and a start script). The agent runtime comes with the first call, the autofill list with the first field a person uses, and input capture with a recording.
 - Built-in pages (`orbweave://settings`, `library`, `start`, `tasks` and `import`) call commands as the person, so agents cannot use page tools on them, not even in a tab of their own (`env/dangerous.rs`). Agents also cannot open `orbweave://import` (`surfaces/policy.rs`), because imports are for people only.
 
 ### Persistence and events

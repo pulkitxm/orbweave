@@ -4,6 +4,7 @@ use super::util::js_literal;
 
 pub const PAGE: &str = include_str!("js/page.js");
 pub const AGENT: &str = include_str!("js/agent.js");
+const CAPTURE: &str = include_str!("js/capture.js");
 pub const OPS: &str = include_str!("js/ops.js");
 
 pub fn installer(source: &str, config: &Value) -> String {
@@ -15,15 +16,21 @@ pub fn page_script(channel: &str, settings: &Value) -> String {
 }
 
 pub fn agent_script(channel: &str, handler: &str, inputs: bool, menu: bool) -> String {
-    installer(AGENT, &json!({ "channel": channel, "handler": handler, "inputs": inputs, "menu": menu }))
+    let script = installer(AGENT, &json!({ "channel": channel, "handler": handler, "menu": menu }));
+    if inputs { script + &format!("(() => {{ {} }})();\n", configure(channel, true, menu, &Value::Null)) } else { script }
+}
+
+fn configure(channel: &str, inputs: bool, menu: bool, settings: &Value) -> String {
+    format!(
+        "const apply = window[{}]; if (typeof apply === \"function\") apply({{ ...{}, capture: {} }});",
+        js_literal(&json!(format!("{channel}:agent"))),
+        js_literal(&json!({ "inputs": inputs, "menu": menu, "settings": settings })),
+        if inputs { CAPTURE.trim_end() } else { "null" }
+    )
 }
 
 pub fn live_script(channel: &str, inputs: bool, menu: bool, settings: &Value) -> String {
-    format!(
-        "const apply = window[{}]; if (typeof apply === \"function\") apply({}); return true;",
-        js_literal(&json!(format!("{channel}:agent"))),
-        js_literal(&json!({ "inputs": inputs, "menu": menu, "settings": settings }))
-    )
+    format!("{} return true;", configure(channel, inputs, menu, settings))
 }
 
 #[cfg(test)]
@@ -36,7 +43,7 @@ mod tests {
             assert!(source.starts_with("(function (config) {"));
             assert!(source.trim_end().ends_with("})"));
         }
-        for source in [PAGE, AGENT, OPS] {
+        for source in [PAGE, AGENT, CAPTURE, OPS] {
             assert!(!source.lines().any(|line| line.trim_start().starts_with("//")), "scripts carry no comments");
             assert!(!source.contains("/*"));
             assert!(!source.contains('\u{2014}'));
@@ -50,13 +57,17 @@ mod tests {
     fn the_agent_world_forwards_only_network_records_from_the_page() {
         assert!(AGENT.contains("if (!FORWARDED[record.k]) return;"));
         assert!(!AGENT.contains("input: true"));
-        assert!(agent_script("ow-env-1", "agent", false, true).contains("\"inputs\":false,\"menu\":true"));
+        let quiet = agent_script("ow-env-1", "agent", false, true);
+        assert!(quiet.contains("\"menu\":true") && !quiet.contains(CAPTURE.trim_end()));
+        assert!(agent_script("ow-env-1", "agent", true, true).contains(CAPTURE.trim_end()));
     }
 
     #[test]
     fn live_scripts_call_the_agent_world_hook() {
         let script = live_script("ow-env-1", true, false, &json!({ "bodies": true }));
         assert!(script.contains("window[\"ow-env-1:agent\"]"));
-        assert!(script.contains("apply({\"inputs\":true,\"menu\":false,\"settings\":{\"bodies\":true}})"));
+        assert!(script.contains("...{\"inputs\":true,\"menu\":false,\"settings\":{\"bodies\":true}}"));
+        assert!(script.contains(CAPTURE.trim_end()));
+        assert!(live_script("ow-env-1", false, false, &json!({})).contains("capture: null"));
     }
 }
