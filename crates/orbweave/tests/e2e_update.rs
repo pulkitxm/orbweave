@@ -17,6 +17,7 @@ use orbweave_update::time::Timestamp;
 use serde_json::Value;
 use support::TempDir;
 
+const PROVED: Duration = Duration::from_secs(5);
 const WAIT: Duration = Duration::from_secs(60);
 
 struct Updated {
@@ -299,7 +300,7 @@ fn a_headless_launch_stays_in_the_foreground_while_the_new_version_runs() {
     let mut child = updated.command().args(["serve", "--headless"]).spawn().expect("the new build starts");
     let browser = updated.running_after(None);
     assert_ne!(browser, child.id());
-    updated.window_is_ready();
+    std::thread::sleep(PROVED);
     assert!(child.try_wait().expect("the first process").is_none(), "the process the person started has ended");
     let quit = support::person(updated.command().args(["app", "quit"]));
     assert!(quit.ok(), "{} {}", quit.stdout, quit.stderr);

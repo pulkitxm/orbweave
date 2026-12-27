@@ -10,7 +10,6 @@ use orbweave_core::{AgentAccess, ArchivedTab, Section, State, Tab};
 use orbweave_net::http::{Exchange, Request, Response, Router, Server, ServerConfig};
 use serde_json::{Value, json};
 
-const OWN_FAILURE_PAGE: bool = cfg!(not(windows));
 const REDIRECT_LANDS_AT: &str = if cfg!(windows) { "/page/landed?id=1&utm_source=x" } else { "/page/landed?id=1" };
 const COMPILED_LISTS_ARE_FILES: bool = cfg!(not(windows));
 const REFUSED: &str = if cfg!(target_os = "macos") {
@@ -146,7 +145,7 @@ fn a_page_that_cannot_open_is_a_failed_load_and_says_why() {
     let tab = session.open(&pages.url("/page/before"));
     let error = session.fails("navigate", json!({ "tab": tab, "url": refused }));
     assert_eq!(error["code"], "navigation_failed", "{error}");
-    let shows = |text: &str| !OWN_FAILURE_PAGE || page_text(&session, &tab).contains(text);
+    let shows = |text: &str| page_text(&session, &tab).contains(text);
     eventually("the reason to show in the page", || {
         (shows("This page did not open") && shows("The port in this address is blocked")).then_some(())
     });
@@ -162,9 +161,6 @@ fn a_page_that_cannot_open_is_a_failed_load_and_says_why() {
 
 #[test]
 fn trying_again_on_a_failure_page_opens_the_site_once_it_is_back() {
-    if !OWN_FAILURE_PAGE {
-        return;
-    }
     let session = Session::launch();
     let closed = std::net::TcpListener::bind("127.0.0.1:0").expect("a port").local_addr().expect("its address");
     for address in [format!("http://{closed}/back?a=1&b=2"), format!("http://{closed}/back#part")] {
@@ -208,11 +204,13 @@ fn a_tab_whose_site_was_away_keeps_its_address_across_a_restart() {
         for address in [&first, &second] {
             let tab = tab_at(&session, address);
             session.ok("tab.show", json!({ "tab": tab }));
-            eventually("the tab to wake and fail", || {
+            eventually("the tab to wake and say what happened", || {
                 let tabs = user_tabs(&session);
                 let shown = tabs.iter().find(|entry| entry["tab"] == tab.as_str()).expect("the tab stays");
                 assert_eq!(shown["url"], json!(address));
-                (shown["sleeping"] != true && shown["loading"] != true).then_some(())
+                let said = session.call("evaluate", json!({ "tab": tab, "js": "document.body.innerText" })).ok()?;
+                let said = said["value"].as_str()?;
+                (said.contains(address.as_str()) && said.contains("The site refused the connection.")).then_some(())
             });
         }
     }
