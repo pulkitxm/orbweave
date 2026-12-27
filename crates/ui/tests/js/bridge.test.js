@@ -13,6 +13,15 @@
     ok(Number.isInteger(id) && id > 0);
   });
 
+  test('a host set by a test page wins over the channel of the engine', () => {
+    const sent = [];
+    globalThis.chrome = { webview: { postMessage: () => sent.push('engine') } };
+    globalThis.orbweaveHost = () => sent.push('page');
+    bridge.fire('tab.reload');
+    delete globalThis.chrome;
+    eq(sent, ['page']);
+  });
+
   test('invoke ids increase and fire sends empty args', () => {
     const sent = [];
     globalThis.orbweaveHost = (text) => sent.push(JSON.parse(text));

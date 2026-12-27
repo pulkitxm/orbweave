@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    CreateCoreWebView2EnvironmentWithOptions, GetAvailableCoreWebView2BrowserVersionString, ICoreWebView2CustomSchemeRegistration,
-    ICoreWebView2Environment, ICoreWebView2EnvironmentOptions,
+    COREWEBVIEW2_SCROLLBAR_STYLE_FLUENT_OVERLAY, CreateCoreWebView2EnvironmentWithOptions, GetAvailableCoreWebView2BrowserVersionString,
+    ICoreWebView2CustomSchemeRegistration, ICoreWebView2Environment, ICoreWebView2EnvironmentOptions,
 };
 use webview2_com::{
     CoreWebView2CustomSchemeRegistration, CoreWebView2EnvironmentOptions, CreateCoreWebView2EnvironmentCompletedHandler,
@@ -33,6 +33,7 @@ fn options() -> ICoreWebView2EnvironmentOptions {
         options.set_additional_browser_arguments(browser_arguments(BROWSER_ARGUMENTS, crate::protections()) + &test_network::arguments());
         options.set_exclusive_user_data_folder_access(false);
         options.set_enable_tracking_prevention(false);
+        options.set_scroll_bar_style(COREWEBVIEW2_SCROLLBAR_STYLE_FLUENT_OVERLAY);
         scheme.set_treat_as_secure(true);
         scheme.set_has_authority_component(true);
         options.set_scheme_registrations(vec![Some(ICoreWebView2CustomSchemeRegistration::from(scheme))]);
