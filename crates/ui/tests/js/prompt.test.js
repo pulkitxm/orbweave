@@ -88,7 +88,7 @@
 
   test('a site is allowed once, allowed every time or blocked, and Escape keeps nothing', () => {
     const node = promptCard({ id: 'p8', kind: 'permission', origin: 'https://example.com', message: 'camera', label: 'camera', asker: 'page', keeps: true });
-    eq(tagged(node, 'button').map((b) => b.textContent), ['Block', 'Allow every time', 'Allow']);
+    eq(tagged(node, 'button').map((b) => b.textContent), ['Block', 'Allow', 'Allow every time']);
     eq(press(node, 'Allow'), [['permission.respond', { prompt: 'p8', allow: true }]]);
     eq(press(node, 'Allow every time'), [['permission.respond', { prompt: 'p8', allow: true, remember: true }]]);
     eq(press(node, 'Block'), [['permission.respond', { prompt: 'p8', allow: false, remember: true }]]);
@@ -101,7 +101,7 @@
     let time = 1000;
     Date.now = () => time;
     const node = promptCard({ id: 'p8', kind: 'permission', origin: 'https://example.com', message: 'camera', label: 'camera', asker: 'page', keeps: true });
-    const click = () => answers(() => tagged(node, 'button')[1].fire('click', { detail: 1 }));
+    const click = () => answers(() => tagged(node, 'button')[2].fire('click', { detail: 1 }));
     eq(click(), []);
     time += 500;
     eq(click(), [['permission.respond', { prompt: 'p8', allow: true, remember: true }]]);

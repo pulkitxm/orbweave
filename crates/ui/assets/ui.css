@@ -371,6 +371,10 @@ textarea {
   min-height: calc(var(--control-h-lg) + var(--space-2));
 }
 
+.prompts:not(:empty) ~ .favorites {
+  flex-shrink: 99;
+}
+
 .favorite {
   display: grid;
   place-items: center;

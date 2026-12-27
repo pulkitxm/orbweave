@@ -939,7 +939,7 @@
 
   function permissionButtons(prompt) {
     if (!prompt.keeps) return [{ label: 'Block', allow: false }, { label: 'Allow ' + permissionName(prompt), allow: true }];
-    return [{ label: 'Block', allow: false, remember: true }, { label: 'Allow every time', allow: true, remember: true }, { label: 'Allow', allow: true }];
+    return [{ label: 'Block', allow: false, remember: true }, { label: 'Allow', allow: true }, { label: 'Allow every time', allow: true, remember: true }];
   }
 
   function promptCard(prompt) {
@@ -949,7 +949,7 @@
     let field = null;
     if (prompt.kind === 'permission') {
       children.push(permissionTitle(prompt, origin));
-      if (prompt.keeps) children.push(h('p', { id: id + '-text', class: 'prompt-text', text: 'Allow counts once. The other two answers are kept for this site in this Space.' }));
+      if (prompt.keeps) children.push(h('p', { id: id + '-text', class: 'prompt-text', text: 'Allow counts once. The other answers are kept.' }));
     } else if (prompt.kind === 'save_password' || prompt.kind === 'update_password') {
       const lead = prompt.kind === 'save_password' ? 'Save your password for ' : 'Update your password for ';
       children.push(h('p', { class: 'prompt-title' }, [lead, h('b', { text: origin }), '?']));
