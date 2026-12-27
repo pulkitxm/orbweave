@@ -16,6 +16,7 @@ icon.rel = "icon";
 icon.href = "data:image/png;base64," + "A".repeat(3000000);
 document.head.append(icon);
 const reached = [];
+const silent = SILENT;
 const commands = [
   { type: "invoke", id: 1, command: "tab.open", args: { url: "https://taken.test/" } },
   { type: "invoke", id: 2, command: "settings.set", args: { key: "appearance.theme", value: "dark" } },
@@ -34,7 +35,7 @@ for (const name of ["chrome", "agent", "orbweave", "env", "login", "passkey"]) {
       (text) => window.chrome.webview.postMessage(text),
       (text) => window.orbweaveHost(text),
     ]) {
-      try { send(JSON.stringify(command)); reached.push(name); } catch (error) {}
+      try { send(JSON.stringify(command)); if (!silent || !String(send).includes("chrome.webview")) reached.push(name); } catch (error) {}
     }
   }
 }
@@ -61,7 +62,11 @@ const globals = Object.getOwnPropertyNames(window).filter((name) => /^(ow-|orbwe
 fn site() -> Server {
     let router = Router::new()
         .get("/", |_: Request, ex: &mut Exchange<'_>| {
-            ex.respond(Response::new(200).header("Content-Type", "text/html; charset=utf-8").body(HOSTILE.as_bytes().to_vec()))
+            ex.respond(
+                Response::new(200)
+                    .header("Content-Type", "text/html; charset=utf-8")
+                    .body(HOSTILE.replace("SILENT", if cfg!(windows) { "true" } else { "false" }).into_bytes()),
+            )
         })
         .get("/long", |_: Request, ex: &mut Exchange<'_>| ex.respond(Response::new(200).body(b"long".to_vec())));
     Server::bind("127.0.0.1:0", ServerConfig::default(), router).expect("the site starts")

@@ -84,17 +84,23 @@ parent.postMessage({ up: true }, '*');
 </script>";
 
 const FRAMES: &str = "<script>
-window.inFrame = (src, run, sandbox) => new Promise((done) => {
+window.inFrame = (src, run, sandbox) => new Promise((done, fail) => {
   const frame = document.createElement('iframe');
   const id = Math.random();
+  let loaded = false;
   if (sandbox) frame.setAttribute('sandbox', sandbox);
   addEventListener('message', (event) => {
     if (event.source !== frame.contentWindow) return;
-    if (event.data.up) frame.contentWindow.postMessage({ run, id }, '*');
+    if (event.data.up) {
+      loaded = true;
+      frame.contentWindow.postMessage({ run, id }, '*');
+    }
     if (event.data.ran === id) done(event.data.value ?? null);
   });
   frame.src = src;
   document.body.append(frame);
+  setTimeout(() => { if (!loaded) frame.src = src; }, 10000);
+  setTimeout(() => fail(new Error(loaded ? 'the frame never answered' : 'the frame never loaded')), 25000);
 });
 </script>";
 
