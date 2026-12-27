@@ -194,10 +194,6 @@ impl Session {
     pub fn relaunch_at(&mut self, words: &[&str]) {
         self.ok("app.quit", json!({}));
         assert!(self.exited(Duration::from_secs(20)), "app.quit did not end the process");
-        self.start_again(words);
-    }
-
-    pub fn start_again(&mut self, words: &[&str]) {
         let mut command = support::command(self.data.path());
         let variables = self.variables.iter().map(|(name, value)| (name, value));
         let command = support::home(&mut command, self.home.path()).args(words).envs(variables);

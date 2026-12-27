@@ -4,8 +4,8 @@ mod browse;
 mod screen;
 mod support;
 
-use std::path::Path;
-use std::time::{Duration, SystemTime};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 
 use browse::{Session, eventually};
 use orbweave_net::http::{Exchange, Request, Response, Router, Server, ServerConfig};
@@ -15,11 +15,12 @@ use serde_json::{Value, json};
 const DELETE: u32 = 119;
 const ESCAPE: u32 = 9;
 const QUIET: Duration = Duration::from_millis(1200);
-const LONG_AGO: Duration = Duration::from_secs(3 * 3600);
 const ASKS: &str = "<script>navigator.geolocation.getCurrentPosition(() => { document.title = 'allowed'; }, (error) => { document.title = error.code === 1 ? 'blocked' : 'allowed'; }, { timeout: 1500 });</script>";
 const KEEPS: &str =
     "<script>document.cookie = 'signed=synthetic; max-age=3600'; localStorage.setItem('signed', 'synthetic ' + Date.now());</script>";
 const KEPT: &str = "[document.cookie.includes('signed=synthetic'), localStorage.getItem('signed') !== null].join()";
+
+static ANSWERS: AtomicU32 = AtomicU32::new(0);
 
 struct Site(Server);
 
@@ -35,8 +36,14 @@ impl Site {
                 "around" => format!("{}{ASKS}", frame("")),
                 _ => String::new(),
             };
-            let html = format!("<!doctype html><meta charset=\"utf-8\"><title>{name}</title><body>{body}</body>");
-            ex.respond(Response::new(200).header("Content-Type", "text/html; charset=utf-8").body(html.into_bytes()))
+            let (title, caching) = if name == "cached" {
+                (format!("answer {}", ANSWERS.fetch_add(1, Ordering::Relaxed)), "max-age=3600")
+            } else {
+                (name, "no-store")
+            };
+            let html = format!("<!doctype html><meta charset=\"utf-8\"><title>{title}</title><body>{body}</body>");
+            let response = Response::new(200).header("Content-Type", "text/html; charset=utf-8").header("Cache-Control", caching);
+            ex.respond(response.body(html.into_bytes()))
         });
         Site(Server::bind("127.0.0.1:0", ServerConfig::default(), router).expect("the fixture server starts"))
     }
@@ -200,43 +207,35 @@ fn sign_in(session: &Session, site: &Site, space: &str) {
     session.ok("tab.close", json!({ "tab": tab }));
 }
 
-fn make_old(folder: &Path) {
-    let then = SystemTime::now() - LONG_AGO;
-    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            make_old(&path);
-        } else if let Ok(file) = std::fs::File::options().write(true).open(&path) {
-            file.set_modified(then).expect("an old file");
-        }
-    }
+fn cached(session: &Session, site: &Site) -> String {
+    let tab = session.open(&site.url("cached"));
+    let shown = eventually("the cached page", || Some(title(session, &tab)).filter(|title| title.starts_with("answer")));
+    std::thread::sleep(QUIET);
+    session.ok("tab.close", json!({ "tab": tab }));
+    shown
 }
 
 #[test]
-fn a_time_span_leaves_older_data_alone_and_says_what_it_cannot_limit() {
+fn a_time_span_clears_what_it_names_and_refuses_what_it_cannot_limit() {
     let site = Site::start();
-    let mut session = Session::launch();
+    let session = Session::launch();
     let plain = site.url("plain");
     sign_in(&session, &site, "Personal");
-    session.ok("app.quit", json!({}));
-    assert!(session.exited(Duration::from_secs(20)), "the browser did not quit");
-    make_old(&session.data_file("."));
-    session.start_again(&[]);
+    let first = cached(&session, &site);
+    assert_eq!(cached(&session, &site), first, "the page was not cached");
 
-    let refused = session.fails("data.clear", json!({ "types": ["cookies"], "since": "1h" }));
-    assert_eq!(refused["code"], "unsupported_on_platform", "{refused}");
-    assert_eq!(signed(&session, &plain, "Personal"), "true,true", "a refusal cleared something");
+    for types in [json!(["cookies"]), json!(["history", "storage"]), json!(["permissions"])] {
+        let refused = session.fails("data.clear", json!({ "types": types, "since": "1h" }));
+        assert_eq!(refused["code"], "unsupported_on_platform", "{refused}");
+    }
+    let cleared = session.ok("data.clear", json!({ "types": ["cache"], "since": "1h" }));
+    assert_eq!((&cleared["types"], &cleared["older"]), (&json!(["cache"]), &json!([])), "{cleared}");
+    assert_ne!(cached(&session, &site), first, "the cache of the last hour stayed");
+    assert_eq!(signed(&session, &plain, "Personal"), "true,true", "something nobody chose was cleared");
 
-    let cleared = session.ok("data.clear", json!({ "types": ["storage", "cache"], "since": "1h" }));
-    assert_eq!((&cleared["types"], &cleared["older"]), (&json!(["storage", "cache"]), &json!([])), "{cleared}");
-    assert_eq!(signed(&session, &plain, "Personal"), "true,true", "data older than an hour went");
-
-    sign_in(&session, &site, "Personal");
-    session.ok("data.clear", json!({ "types": ["storage"], "since": "1h" }));
-    assert_eq!(signed(&session, &plain, "Personal"), "true,false", "data of the last hour stayed");
-
-    let whole = session.ok("data.clear", json!({ "types": ["history", "cookies"], "since": "1h", "evenOlder": true }));
-    assert_eq!(whole["older"], json!(["cookies"]), "{whole}");
+    session.open(&plain);
+    let whole = session.ok("data.clear", json!({ "types": ["history", "cookies", "storage"], "since": "1h", "evenOlder": true }));
+    assert_eq!(whole["older"], json!(["cookies", "storage"]), "{whole}");
     assert!(whole["visits"].as_u64().is_some_and(|visits| visits > 0), "{whole}");
     assert_eq!(signed(&session, &plain, "Personal"), "false,false");
 }

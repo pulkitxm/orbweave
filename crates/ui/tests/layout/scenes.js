@@ -53,7 +53,7 @@
     palette: async (ui) => ui.chrome.openPalette('o', 'new_tab'),
     noresults: async (ui) => ui.chrome.openPalette(LONG_WORD, 'move'),
     clear: async (ui) => {
-      ui.core.deliver({ type: 'clear', whole: ['cookies', 'permissions'] });
+      ui.core.deliver({ type: 'clear', whole: ['cookies', 'storage', 'permissions'] });
       await ui.advance();
       ui.all('.check input:not(:checked)').forEach((input) => input.click());
     },

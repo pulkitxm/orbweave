@@ -110,8 +110,8 @@ impl super::App {
         let Some(mtm) = MainThreadMarker::new() else {
             return fail_later(reply, "site data is cleared on the main thread");
         };
-        if kinds.is_empty() {
-            return fail_later(reply, "no kinds of site data were chosen");
+        if kinds.is_empty() || !kinds.iter().all(|kind| kind.limited_in_time()) {
+            return fail_later(reply, "WebKit cannot limit this data to a span of time");
         }
         let pending = Pending::new(mtm, reply, DATA_TIMEOUT);
         let since = NSDate::dateWithTimeIntervalSince1970(since_ms as f64 / 1000.0);

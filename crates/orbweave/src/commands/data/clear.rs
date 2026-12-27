@@ -95,7 +95,7 @@ fn data_clear() -> Command {
             ),
             Field::optional(
                 "evenOlder",
-                "With since: clear all of a kind that cannot be limited in time instead of refusing. Site permissions never can, cookies cannot on Linux",
+                "With since: clear all of a kind that cannot be limited in time instead of refusing. Site permissions never can, storage only on Windows, cookies not on Linux",
                 Shape::Bool,
             ),
         ],
@@ -384,7 +384,13 @@ mod tests {
 
     #[test]
     fn the_dialog_is_told_what_this_system_cannot_limit() {
-        let expected: &[&str] = if cfg!(target_os = "linux") { &["cookies", "permissions"] } else { &["permissions"] };
+        let expected: &[&str] = if cfg!(target_os = "linux") {
+            &["cookies", "storage", "permissions"]
+        } else if cfg!(target_os = "macos") {
+            &["storage", "permissions"]
+        } else {
+            &["permissions"]
+        };
         assert_eq!(not_limited_in_time(), expected);
     }
 

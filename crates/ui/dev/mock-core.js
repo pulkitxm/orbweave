@@ -367,11 +367,11 @@
         toast(args.allow ? 'Allowed' : 'Blocked');
         return {};
       case 'data.clear.show':
-        setTimeout(() => deliver({ type: 'clear', whole: ['cookies', 'permissions'] }), 0);
+        setTimeout(() => deliver({ type: 'clear', whole: ['cookies', 'storage', 'permissions'] }), 0);
         return {};
       case 'data.clear': {
         if (params.has('failing')) throw new Error('everything else was cleared, but not cookies in Personal');
-        return { spaces: [args.space || s.id], types: args.types, older: args.evenOlder ? args.types.filter((type) => ['cookies', 'permissions'].includes(type)) : [], sites: [], visits: 12, permissions: 0 };
+        return { spaces: [args.space || s.id], types: args.types, older: args.evenOlder ? args.types.filter((type) => ['cookies', 'storage', 'permissions'].includes(type)) : [], sites: [], visits: 12, permissions: 0 };
       }
       case 'site.permissions.set': {
         const at = state.spaces.find((space) => space.id === args.space);

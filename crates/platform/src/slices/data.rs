@@ -25,7 +25,11 @@ impl SiteData {
     }
 
     pub const fn limited_in_time(self) -> bool {
-        !(cfg!(target_os = "linux") && matches!(self, SiteData::Cookies))
+        match self {
+            SiteData::Cookies => cfg!(not(target_os = "linux")),
+            SiteData::Storage => cfg!(windows),
+            SiteData::Cache => true,
+        }
     }
 }
 

@@ -1308,6 +1308,7 @@ button.download-text:hover .title {
   height: fit-content;
   max-height: calc(100vh - 32px);
   margin: auto;
+  overflow-y: auto;
   padding: var(--space-5);
   border-radius: var(--radius-xl);
   border: 1px solid var(--border-subtle);
@@ -1326,12 +1327,13 @@ button.download-text:hover .title {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  min-height: 0;
+  min-height: 8rem;
   margin: calc(-1 * var(--space-1));
   padding: var(--space-1);
   overflow-y: auto;
 }
 
+.dialog > :not(.dialog-body),
 .dialog-body > * {
   flex: none;
   margin: 0;

@@ -2012,9 +2012,9 @@
         clearSelect('Space', places, choice.space, (value) => (choice.space = value)),
         h('div', { class: 'checks', role: 'group', 'aria-label': 'What to clear' }, Privacy.KINDS.map(clearCheck)),
         el.clearText,
-        el.clearNote,
-        el.clearError,
       ]),
+      el.clearNote,
+      el.clearError,
       h('div', { class: 'dialog-actions' }, [h('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: closeClear }), el.clearButton]),
     ]);
     renderClear();
@@ -2023,11 +2023,7 @@
   function renderClear() {
     const { choice, whole, busy } = ui.clear;
     setText(el.clearText, Privacy.consequence(choice, whole));
-    const warning = Privacy.warning(choice, whole);
-    if (el.clearNote.textContent !== warning) {
-      el.clearNote.textContent = warning;
-      if (warning) el.clearNote.scrollIntoView({ block: 'nearest' });
-    }
+    setText(el.clearNote, Privacy.warning(choice, whole));
     setText(el.clearButton, busy ? 'Clearing\u2026' : 'Clear data');
     setDisabled(el.clearButton, busy || !choice.kinds.length);
   }
@@ -2049,8 +2045,7 @@
         return toast(text);
       }
       renderClear();
-      setText(el.clearError, text);
-      return el.clearError.scrollIntoView({ block: 'nearest' });
+      return setText(el.clearError, text);
     };
     const { kinds, since } = choice;
     bridge.invoke('data.clear', Privacy.request(choice, whole)).then(

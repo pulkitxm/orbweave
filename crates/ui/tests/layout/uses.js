@@ -15,7 +15,7 @@
   const OPENERS = {
     'a menu': ['.menu', (ui) => pointer(ui, ui.find('.row-tab'), 'contextmenu')],
     'the command bar': ['.palette', (ui) => ui.core.deliver({ type: 'palette', mode: 'new_tab' })],
-    'the clear dialog': ['.dialog', (ui) => ui.core.deliver({ type: 'clear', whole: ['cookies', 'permissions'] })],
+    'the clear dialog': ['.dialog', (ui) => ui.core.deliver({ type: 'clear', whole: ['cookies', 'storage', 'permissions'] })],
     'the find bar': ['.find-bar', (ui) => ui.core.deliver({ type: 'find', tab: ui.core.state.window.active_tab })],
     'downloads': ['.downloads', (ui) => ui.core.deliver({ type: 'downloads' })],
     'the sidebar': ['.sidebar', (ui) => ui.core.deliver({ type: 'focus', target: 'sidebar' })],
@@ -78,13 +78,13 @@
       same(problems, 'only history is chosen', ui.all('.check input:checked').length, 1);
       same(problems, 'there is no warning for history', text('.dialog-note'), '');
       ui.all('.check input')[1].click();
-      same(problems, 'cookies are said to go further back', text('.dialog-note').startsWith('Cookies cannot be limited in time'), true);
+      same(problems, 'cookies are said to go further back', text('.dialog-note').startsWith('Cookies and site data cannot be limited in time'), true);
       press(ui, ui.find('.dialog .danger'));
       await ui.advance();
       same(problems, 'the dialog closes when it is done', opened(), false);
       const args = sent(ui, 'data.clear').map((entry) => JSON.stringify(entry.args));
       same(problems, 'one request', args, '{"types":["history","cookies","storage"],"since":"1h","evenOlder":true,"space":"s_personal"}');
-      same(problems, 'the answer', text('.toast'), 'Cleared history and site data from the last hour, and all cookies in Personal');
+      same(problems, 'the answer', text('.toast'), 'Cleared history from the last hour, and all cookies and site data in Personal');
       ui.close();
       const failing = await open('single&failing', 1000, 700);
       OPENERS['the clear dialog'][1](failing);

@@ -73,16 +73,16 @@ $ orbweave downloads keep d4 --discard</code></pre>
 <li><strong>What:</strong> history, cookies and site data, cache, and site permissions. Only history is chosen at first.</li>
 </ul>
 <p>The dialog says what you lose, for example that you are signed out. Saved passwords, favorites, downloads and tabs stay. Nothing is cleared until you press <strong>Clear data</strong>.</p>
-<p>Some data has no time the system can go by. The dialog tells you before you press the button, because then older data goes too:</p>
+<p>Some data has no time the system can go by reliably. The dialog tells you before you press the button, because then older data goes too:</p>
 <table>
 <thead><tr><th>Data</th><th>macOS</th><th>Windows</th><th>Linux</th></tr></thead>
 <tbody>
-<tr><td>History, storage, cache</td><td class="yes">By time</td><td class="yes">By time</td><td class="yes">By time</td></tr>
+<tr><td>History, cache</td><td class="yes">By time</td><td class="yes">By time</td><td class="yes">By time</td></tr>
 <tr><td>Cookies</td><td class="yes">By time</td><td class="yes">By time</td><td class="no">All of them</td></tr>
+<tr><td>Storage of sites</td><td class="no">All of it</td><td class="yes">By time</td><td class="no">All of it</td></tr>
 <tr><td>Site permissions</td><td class="no">All of them</td><td class="no">All of them</td><td class="no">All of them</td></tr>
 </tbody>
 </table>
-<p>For storage the system looks at whole sites, not single entries: when a site saved something in the chosen time, all it stored goes.</p>
 <p>To remove one page from the history, use the button beside it on the history page. To clear the cookies and storage of the open site, click the shield in the address pill and choose <strong>Clear cookies</strong>.</p>
 <p>The same from a terminal:</p>
 <pre data-lang="sh" data-title="Terminal"><code># history: the last hour in Work, one page, or everything

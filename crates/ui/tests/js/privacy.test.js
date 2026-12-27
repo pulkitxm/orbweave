@@ -1,8 +1,9 @@
 (function () {
   'use strict';
   const P = globalThis.OrbPrivacy;
-  const LINUX = ['cookies', 'permissions'];
-  const MAC = ['permissions'];
+  const LINUX = ['cookies', 'storage', 'permissions'];
+  const MAC = ['storage', 'permissions'];
+  const WINDOWS = ['permissions'];
   const choice = (since, ...kinds) => ({ since, kinds, space: 's1' });
 
   test('the dialog starts with the last hour of history in this Space and nothing else', () => {
@@ -19,11 +20,12 @@
   });
 
   test('what cannot be limited in time is said first and only then asked for', () => {
-    eq(P.warning(choice('1h', 'history', 'cookies'), LINUX), 'Cookies cannot be limited in time here, so older ones are cleared too.');
-    eq(P.warning(choice('1h', 'cookies', 'permissions'), LINUX), 'Cookies and site permissions cannot be limited in time here, so older ones are cleared too.');
-    eq(P.warning(choice('1h', 'history', 'cookies', 'cache'), MAC), '');
+    eq(P.warning(choice('1h', 'history', 'cookies'), LINUX), 'Cookies and site data cannot be limited in time here, so older ones are cleared too.');
+    eq(P.warning(choice('1h', 'cookies', 'permissions'), LINUX), 'Cookies, site data and site permissions cannot be limited in time here, so older ones are cleared too.');
+    eq(P.warning(choice('1h', 'cookies'), MAC), 'Site data cannot be limited in time here, so older ones are cleared too.');
+    eq(P.warning(choice('1h', 'history', 'cookies', 'cache'), WINDOWS), '');
     eq(P.warning(choice('', 'cookies', 'permissions'), LINUX), '');
-    for (const whole of [LINUX, MAC]) {
+    for (const whole of [LINUX, MAC, WINDOWS]) {
       for (const span of P.SPANS) {
         for (const kind of P.KINDS) {
           const one = choice(span.value, kind.id);
