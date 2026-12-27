@@ -7,7 +7,8 @@ pub const ORIGIN: &str = "https://orbweave.pulkit.page";
 pub const REPO: &str = "https://github.com/pulkitxm/orbweave";
 const TAGLINE: &str = "The tiny, agent-first browser with Spaces";
 const TITLE_RANGE: std::ops::RangeInclusive<usize> = 18..=60;
-const DESCRIPTION_RANGE: std::ops::RangeInclusive<usize> = 70..=165;
+const DESCRIPTION_RANGE: std::ops::RangeInclusive<usize> = 70..=160;
+const ANALYTICS: [&str; 2] = ["https://static.cloudflareinsights.com", "https://cloudflareinsights.com"];
 const SOCIAL_IMAGE: &str = "/og.png";
 const SOCIAL_IMAGE_SIZE: (u32, u32) = (1200, 630);
 const VAGUE_LINK_TEXTS: [&str; 10] =
@@ -924,7 +925,7 @@ pub fn theme_script_hash() -> String {
 }
 
 pub fn headers() -> String {
-    "/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n  X-Frame-Options: DENY\n  Cross-Origin-Opener-Policy: same-origin\n  Permissions-Policy: camera=(), microphone=(), geolocation=(), interest-cohort=()\n  Strict-Transport-Security: max-age=63072000; includeSubDomains; preload\n  Content-Security-Policy: default-src 'self'; script-src 'self' '{theme}' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://cloudflareinsights.com; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests\n\n/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n\n/*.png\n  Cache-Control: public, max-age=604800\n\n/*.svg\n  Cache-Control: public, max-age=604800\n\n/search.json\n  Cache-Control: public, max-age=300\n\n/*.txt\n  Content-Type: text/plain; charset=utf-8\n  Cache-Control: public, max-age=300\n".replace("{theme}", &theme_script_hash())
+    "/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n  X-Frame-Options: DENY\n  Cross-Origin-Opener-Policy: same-origin\n  Permissions-Policy: camera=(), microphone=(), geolocation=(), interest-cohort=()\n  Strict-Transport-Security: max-age=63072000; includeSubDomains; preload\n  Content-Security-Policy: default-src 'self'; script-src 'self' '{theme}' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://cloudflareinsights.com; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests\n\n/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n\n/*.png\n  Cache-Control: public, max-age=604800\n\n/*.svg\n  Cache-Control: public, max-age=604800\n\n/search.json\n  Cache-Control: public, max-age=300\n  X-Robots-Tag: noindex\n\n/llms-full.txt\n  X-Robots-Tag: noindex\n\n/*.txt\n  Content-Type: text/plain; charset=utf-8\n  Cache-Control: public, max-age=300\n".replace("{theme}", &theme_script_hash())
 }
 
 fn attribute_values<'a>(html: &'a str, needle: &'a str) -> impl Iterator<Item = &'a str> {
@@ -1103,6 +1104,44 @@ pub fn check_link_texts(rendered: &BTreeMap<String, String>) -> Vec<String> {
     problems
 }
 
+pub fn check_policy(headers: &str) -> Vec<String> {
+    let policy = headers.lines().find_map(|line| line.trim().strip_prefix("Content-Security-Policy: ")).unwrap_or_default();
+    if policy.is_empty() {
+        return vec!["_headers: no Content-Security-Policy".into()];
+    }
+    policy
+        .split([' ', ';'])
+        .filter(|source| !ANALYTICS.contains(source))
+        .filter(|source| source.contains('.') || source.contains('*') || source.ends_with("https:") || source.ends_with("http:"))
+        .map(|source| format!("_headers: the Content-Security-Policy allows `{source}`, which is another site"))
+        .collect()
+}
+
+pub fn check_secure_links(rendered: &BTreeMap<String, String>) -> Vec<String> {
+    let insecure =
+        |html: &str| tags(html, "a").filter_map(|(tag, _)| attribute(tag, "href")).filter(|href| href.starts_with("http://")).collect();
+    rendered
+        .iter()
+        .flat_map(|(url, html)| {
+            let links: Vec<String> = insecure(html);
+            links.into_iter().map(move |link| format!("{url}: link `{link}` is not https"))
+        })
+        .collect()
+}
+
+pub fn check_repeated_questions(site: &Site) -> Vec<String> {
+    let mut asked: HashMap<String, &str> = HashMap::new();
+    let mut problems = Vec::new();
+    for page in &site.pages {
+        for (question, _) in faq_entries(&page.source) {
+            if let Some(other) = asked.insert(question.clone(), &page.key) {
+                problems.push(format!("{}: the question `{question}` is also on {other}", page.key));
+            }
+        }
+    }
+    problems
+}
+
 pub fn check_table_headers(rendered: &BTreeMap<String, String>) -> Vec<String> {
     let unnamed = |html: &str| tags(html, "th").filter(|(_, inner)| strip_tags(inner).trim().is_empty()).count();
     rendered
@@ -1220,6 +1259,9 @@ pub fn build(root: &Path, out_dir: &Path) -> Vec<String> {
     problems.extend(check_metadata(&rendered));
     problems.extend(check_loading(&rendered));
     problems.extend(check_link_texts(&rendered));
+    problems.extend(check_secure_links(&rendered));
+    problems.extend(check_policy(&headers()));
+    problems.extend(check_repeated_questions(&site));
     problems.extend(check_table_headers(&rendered));
     problems.extend(check_structured_data(&rendered));
     problems.extend(check_reachable(&site));
@@ -1444,6 +1486,38 @@ mod tests {
             assert_eq!(broken("</main>", html, check_link_texts).len(), 1, "{html}");
         }
         assert!(broken("</main>", "<a href=\"/\" aria-label=\"Home page\"><svg></svg></a>", check_link_texts).is_empty());
+    }
+
+    #[test]
+    fn links_to_other_sites_use_https() {
+        assert_eq!(broken("</main>", "<a href=\"http://e.com/\">Example</a>", check_secure_links).len(), 1);
+        assert!(broken("</main>", "<a href=\"https://e.com/\">Example</a>", check_secure_links).is_empty());
+    }
+
+    #[test]
+    fn the_policy_allows_no_other_site_than_the_analytics() {
+        assert!(check_policy(&headers()).is_empty());
+        for source in ["https://e.com", "e.com", "*", "https:"] {
+            assert_eq!(check_policy(&headers().replace("script-src 'self'", &format!("script-src 'self' {source}"))).len(), 1, "{source}");
+        }
+        assert_eq!(check_policy("/*\n").len(), 1);
+    }
+
+    #[test]
+    fn hashed_files_are_kept_and_raw_text_stays_out_of_search() {
+        let all = headers();
+        assert!(all.contains("/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n"));
+        for path in ["/search.json", "/llms-full.txt"] {
+            let rules = all.split("\n\n").find(|block| block.starts_with(path)).unwrap();
+            assert!(rules.contains("X-Robots-Tag: noindex"), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_question_is_answered_on_one_page() {
+        let ask = |key: &str, question: &str| sample(key, &format!("<details><summary>{question}</summary><p>Yes.</p></details>"));
+        assert!(check_repeated_questions(&sample_site(vec![ask("faq", "Is it free?"), ask("compare", "Is it small?")])).is_empty());
+        assert_eq!(check_repeated_questions(&sample_site(vec![ask("faq", "Is it free?"), ask("compare", "Is it free?")])).len(), 1);
     }
 
     #[test]
