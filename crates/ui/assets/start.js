@@ -9,7 +9,7 @@
 
   const LIMIT = 8;
 
-  const view = { state: null, reading: [], readingKey: null, shownKey: null, seq: 0 };
+  const view = { state: null, reading: [], readingKey: null, shownKey: null, seq: 0, submitted: false };
 
   function holds(nodes, tab) {
     return (nodes || []).some((node) => (node.type === 'folder' ? holds(node.children, tab) : node.id === tab));
@@ -84,6 +84,13 @@
 
   function submit(event) {
     event.preventDefault();
+    view.submitted = true;
+    openTyped();
+  }
+
+  function openTyped() {
+    if (!view.submitted || !view.state) return;
+    view.submitted = false;
     if (!view.field.value.trim()) return;
     const found = target(view.state, view.field.value);
     if (found) go(found.url);
@@ -214,6 +221,7 @@
     build();
     bridge.on('state', (message) => {
       view.state = message.state;
+      openTyped();
       applyMotion();
       loadReading();
       render();

@@ -48,6 +48,39 @@
     ok(!Start.untouched(bare({}, { reading: [{ item: 'r1' }] })));
   });
 
+  test('an address sent before the page knows its tab opens in that tab', () => {
+    load('tests/js/dom.js');
+    const names = ['document', 'orbweave', 'OrbIcons', 'OrbTheme', 'OrbStartPage'];
+    const before = names.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
+    const calls = [];
+    let tell = null;
+    const doc = globalThis.FakeDom.createDocument();
+    const fakes = {
+      document: doc,
+      orbweave: { invoke: (command, args) => (calls.push({ command, args }), new Promise(() => {})), on: (type, handler) => (tell = handler), send() {} },
+      OrbIcons: { install() {}, icon: () => doc.createElement('svg') },
+      OrbTheme: { watchMotion: () => () => {} },
+      OrbStartPage: null,
+    };
+    try {
+      for (const name of names) Object.defineProperty(globalThis, name, { value: fakes[name], configurable: true, writable: true });
+      load('assets/start.js');
+      const found = (tag) => doc.body.all((node) => node.tagName === tag)[0];
+      const opened = () => calls.filter((call) => call.command !== 'reading.list').map((call) => [call.command, call.args.url, call.args.tab]);
+      found('input').value = 'https://typed.test/';
+      found('form').fire('submit');
+      eq(opened(), []);
+      tell({ state: state({ page_tab: 't1' }) });
+      tell({ state: state({ page_tab: 't1' }) });
+      eq(opened(), [['navigate', 'https://typed.test/', 't1']]);
+    } finally {
+      for (const [name, descriptor] of before) {
+        if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+        else delete globalThis[name];
+      }
+    }
+  });
+
   test('empty sections have no items', () => {
     eq(Start.favorites(state({ favorites: [] })), []);
     eq(Start.favorites(null), []);
