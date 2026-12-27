@@ -157,7 +157,7 @@
         title,
         url,
         waits: !!url && !host,
-        subtitle: [host, multi ? space.name : ''].filter(Boolean).join(' \u00b7 '),
+        subtitle: [url.startsWith('orbweave:') ? '' : host, multi ? space.name : ''].filter(Boolean).join(' \u00b7 '),
         favicon: live.favicon || node.favicon || null,
         icon: 'tabs',
         recent: node.last_active_ms || 0,

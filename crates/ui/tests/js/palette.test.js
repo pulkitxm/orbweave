@@ -125,6 +125,11 @@
     eq(list('weather', { tab: 't0' })[0].kind, 'search');
   });
 
+  test('a page of the browser itself is offered by its title, without its inner address', () => {
+    const settings = withTabs([['Settings', 'orbweave://chrome/settings.html#privacy']])('settings').find((item) => item.command === 'tab.show');
+    ok(!settings.subtitle.includes('settings.html'));
+  });
+
   test('a whole address goes there unless exactly that page is open', () => {
     const list = withTabs([['Weather report', 'https://sky.example.com/today']]);
     for (const query of ['sky.example.com', 'sky.example.com/', 'sky.example.com/to', 'sky.example.com/today/hours', 'http://other.test/']) eq([query, list(query)[0].kind], [query, 'go']);
