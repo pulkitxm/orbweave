@@ -38,7 +38,7 @@ export function control(series) {
 Section: web
 Priority: optional
 Maintainer: ${MAINTAINER}
-Build-Depends: debhelper-compat (= 13), cargo-${rust}, rustc-${rust}, pkgconf, libglib2.0-dev, libgtk-4-dev, libwebkitgtk-6.0-dev
+Build-Depends: debhelper-compat (= 13), dh-apparmor, cargo-${rust}, rustc-${rust}, pkgconf, libglib2.0-dev, libgtk-4-dev, libwebkitgtk-6.0-dev
 Standards-Version: 4.7.0
 Homepage: https://orbweave.pulkit.page
 Vcs-Browser: https://github.com/pulkitxm/orbweave
@@ -47,7 +47,7 @@ Rules-Requires-Root: no
 
 Package: orbweave
 Architecture: amd64 arm64
-Depends: \${shlibs:Depends}, \${misc:Depends}, libgtk-4-1, libwebkitgtk-6.0-4, glib-networking, libsoup-3.0-0, libsecret-1-0, libgcrypt20, zlib1g, libglib2.0-0t64 | libglib2.0-0, libssl3t64 | libssl3
+Depends: \${shlibs:Depends}, \${misc:Depends}, libgtk-4-1, libwebkitgtk-6.0-4, glib-networking, libsoup-3.0-0, libsecret-1-0, libgcrypt20, zlib1g, libglib2.0-0t64 | libglib2.0-0
 Recommends: gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-libav, libpoppler-glib8t64 | libpoppler-glib8, xvfb
 Provides: www-browser
 Description: agent-first browser with Spaces
@@ -89,6 +89,8 @@ override_dh_auto_install:
 \tinstall -D -m 0755 $(BINARY) $(PACKAGE)/usr/bin/orbweave
 \tsh packaging/scripts/share-linux.sh $(DEB_VERSION_UPSTREAM) "$$(date -u -d @$(SOURCE_DATE_EPOCH) +%Y-%m-%d)" $(BINARY) $(PACKAGE)/usr/share
 \tmv $(PACKAGE)/usr/share/zsh/site-functions $(PACKAGE)/usr/share/zsh/vendor-completions
+\tinstall -D -m 0644 packaging/linux/orbweave.apparmor $(PACKAGE)/etc/apparmor.d/orbweave
+\tdh_apparmor --package=orbweave --profile-name=orbweave
 
 override_dh_auto_clean:
 \trm -rf target debian/home debian/cargo-home

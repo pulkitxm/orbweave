@@ -1,0 +1,8 @@
+abi <abi/4.0>,
+include <tunables/global>
+
+profile orbweave /usr/bin/orbweave flags=(unconfined) {
+  userns,
+
+  include if exists <local/orbweave>
+}

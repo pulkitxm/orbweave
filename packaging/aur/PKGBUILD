@@ -5,7 +5,7 @@ pkgdesc='Agent-first browser with Spaces'
 arch=('x86_64' 'aarch64')
 url='https://orbweave.pulkit.page'
 license=('MIT')
-depends=('gtk4' 'webkitgtk-6.0' 'glib-networking' 'hicolor-icon-theme')
+depends=('gtk4' 'webkitgtk-6.0' 'glib2' 'glib-networking' 'hicolor-icon-theme' 'libgcrypt' 'libsecret' 'libsoup3')
 optdepends=('gst-plugins-good: audio and video playback'
             'gst-plugins-bad: audio and video playback'
             'gst-libav: H.264 video'

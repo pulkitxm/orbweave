@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -67,4 +67,13 @@ test("prereleases and unknown series are refused", () => {
   assert.throws(() => render("1.2.3-beta.1", "noble", DATE), /stable versions/);
   assert.throws(() => render("v1.2.3", "noble", DATE), /stable versions/);
   assert.throws(() => render("1.2.3", "jammy", DATE), /unknown series/);
+});
+
+test("the package lets the page sandbox run where the system blocks user namespaces", () => {
+  const { control, rules } = render("1.2.3", "noble", DATE);
+  assert.match(control, /^Build-Depends: .*dh-apparmor/m);
+  assert.match(rules, /^\tinstall .* packaging\/linux\/orbweave\.apparmor \$\(PACKAGE\)\/etc\/apparmor\.d\/orbweave$/m);
+  assert.match(rules, /^\tdh_apparmor --package=orbweave --profile-name=orbweave$/m);
+  const profile = readFileSync(join(import.meta.dirname, "..", "linux", "orbweave.apparmor"), "utf8");
+  assert.match(profile, /^profile orbweave \/usr\/bin\/orbweave flags=\(unconfined\) \{\n {2}userns,$/m);
 });

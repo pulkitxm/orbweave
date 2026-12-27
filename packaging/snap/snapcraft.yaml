@@ -10,6 +10,7 @@ license: MIT
 website: https://orbweave.pulkit.page
 source-code: https://github.com/pulkitxm/orbweave
 issues: https://github.com/pulkitxm/orbweave/issues
+contact: https://github.com/pulkitxm/orbweave/issues
 base: core24
 grade: stable
 confinement: strict

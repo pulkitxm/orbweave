@@ -26,7 +26,8 @@ Usage: install.sh [--version <version>] [--bin-dir <dir>] [--app-dir <dir>] [--u
   --version   install this version, for example 0.2.0 (default: latest)
   --bin-dir   where the orbweave command goes (default: ~/.local/bin, or /usr/local/bin as root)
   --app-dir   macOS only: where Orbweave.app goes (default: /Applications if writable, else ~/Applications)
-  --uninstall remove what this script installed; your browser data stays
+  --uninstall remove what this script installed; your browser data stays;
+              run 'orbweave skills uninstall' first if you set up coding agents
 
 The same settings can come from ORBWEAVE_VERSION, ORBWEAVE_BIN_DIR and ORBWEAVE_APP_DIR.
 EOF
@@ -180,6 +181,99 @@ remove_link() {
   fi
 }
 
+remove_backup_jobs() {
+  units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+  jobs=0
+  for service in "$units"/orbweave-backup-*.service; do
+    if [ -f "$service" ] && grep -qF "ExecStart=\"$exe\"" "$service"; then
+      timer="${service%.service}.timer"
+      systemctl --user disable --now "${timer##*/}" > /dev/null 2>&1 || true
+      rm -f "$service" "$timer" "$units/timers.target.wants/${timer##*/}"
+      jobs=1
+    fi
+  done
+  if [ "$jobs" -eq 1 ]; then
+    systemctl --user daemon-reload > /dev/null 2>&1 || true
+  fi
+  if crontab -l 2> /dev/null | grep -qF "$exe"; then
+    crontab -l > "$tmp/crontab"
+    ORBWEAVE_EXE=$exe awk '
+      held != "" { if (index($0, ENVIRON["ORBWEAVE_EXE"])) { held = ""; next } print held; held = "" }
+      /^# orbweave-backup:/ { held = $0; next }
+      { print }
+      END { if (held != "") print held }' "$tmp/crontab" > "$tmp/crontab.new"
+    if [ -s "$tmp/crontab.new" ]; then
+      crontab "$tmp/crontab.new" && jobs=1
+    else
+      crontab -r && jobs=1
+    fi
+  fi
+  if [ "$jobs" -eq 1 ]; then
+    say "Turned off the scheduled backups. The backups themselves stay."
+  fi
+}
+
+remove_default_browser() {
+  id=page.pulkit.orbweave.desktop
+  for dir in "$share" /usr/local/share /usr/share; do
+    [ ! -e "$dir/applications/$id" ] || return 0
+  done
+  for list in "${XDG_CONFIG_HOME:-$HOME/.config}"/*mimeapps.list; do
+    if [ -f "$list" ] && grep -qF "$id" "$list"; then
+      sed -e "/$id/{" -e "s/$id;\{0,1\}//g" -e '/=;*$/d' -e '}' "$list" > "$tmp/mimeapps.list"
+      if grep -q = "$tmp/mimeapps.list"; then
+        cat "$tmp/mimeapps.list" > "$list"
+      else
+        rm -f "$list"
+      fi
+    fi
+  done
+}
+
+apparmor_profile=/etc/apparmor.d/orbweave-install-script
+
+needs_apparmor_profile() {
+  [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2> /dev/null)" = 1 ] &&
+    [ ! -e /etc/apparmor.d/bwrap-userns-restrict ] && [ ! -e /.dockerenv ] && [ ! -e /run/.containerenv ]
+}
+
+print_apparmor_profile() {
+  printf 'abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile orbweave-install-script "%s" flags=(unconfined) {\n  userns,\n}\n' "$home/bin/orbweave"
+}
+
+allow_sandbox() {
+  needs_apparmor_profile || return 0
+  if [ "$root" -eq 1 ]; then
+    print_apparmor_profile > "$apparmor_profile"
+    if apparmor_parser -r "$apparmor_profile"; then
+      say "Allowed the page sandbox in $apparmor_profile"
+      return 0
+    fi
+    rm -f "$apparmor_profile"
+  elif [ -f "$apparmor_profile" ] && [ "$(cat "$apparmor_profile")" = "$(print_apparmor_profile)" ]; then
+    return 0
+  else
+    print_apparmor_profile > "$home/bin/apparmor-profile"
+  fi
+  say ""
+  say "This system blocks the sandbox that keeps web pages apart, so pages will not open yet."
+  if [ "$root" -eq 0 ]; then
+    say "Allow it for orbweave with:"
+    say "  sudo cp '$home/bin/apparmor-profile' $apparmor_profile && sudo apparmor_parser -r $apparmor_profile"
+  fi
+}
+
+remove_apparmor_profile() {
+  [ -f "$apparmor_profile" ] && [ "$(cat "$apparmor_profile")" = "$(print_apparmor_profile)" ] || return 0
+  if [ "$root" -eq 1 ]; then
+    apparmor_parser -R "$apparmor_profile" 2> /dev/null || true
+    rm -f "$apparmor_profile"
+  else
+    say "Remove the sandbox permission with:"
+    say "  sudo apparmor_parser -R $apparmor_profile; sudo rm $apparmor_profile"
+  fi
+}
+
 uninstall_macos() {
   for dir in ${app_dir:+"$app_dir"} /Applications "$HOME/Applications"; do
     exe="$dir/Orbweave.app/Contents/MacOS/orbweave"
@@ -195,7 +289,7 @@ uninstall_linux() {
   remove_link "$exe"
   if [ -f "$home/bin/install.json" ]; then
     removed=1
-    for file in orbweave install.json .orbweave.new .orbweave.previous; do
+    for file in orbweave install.json apparmor-profile .orbweave.new .orbweave.previous; do
       rm -f "$home/bin/$file"
     done
     for file in \
@@ -211,6 +305,9 @@ uninstall_linux() {
     for size in 16 32 48 64 128 256 512; do
       rm -f "$share/icons/hicolor/${size}x${size}/apps/page.pulkit.orbweave.png"
     done
+    remove_backup_jobs
+    remove_default_browser
+    remove_apparmor_profile
     refresh_desktop_caches
     if [ -f "$share/applications/mimeinfo.cache" ] && [ -z "$(find "$share/applications" -name '*.desktop' | head -n 1)" ]; then
       rm -f "$share/applications/mimeinfo.cache"
@@ -228,6 +325,7 @@ uninstall_linux() {
 }
 
 if [ "$uninstall" -eq 1 ]; then
+  tmp=$(mktemp -d 2> /dev/null || mktemp -d -t orbweave)
   removed=0
   if [ "$os" = Darwin ]; then
     uninstall_macos
@@ -376,6 +474,7 @@ if [ "$os" = Darwin ]; then
 else
   install_linux
   check_linux_libraries
+  allow_sandbox
 fi
 
 say "Linked $bin_dir/orbweave"
