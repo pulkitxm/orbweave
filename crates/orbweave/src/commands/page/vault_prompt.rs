@@ -29,6 +29,7 @@ struct Candidate {
     login: Login,
     address: String,
     navigations: u64,
+    sent_away: u64,
     settled: bool,
 }
 
@@ -64,11 +65,16 @@ impl PageStatus {
 struct Visit {
     address: String,
     navigations: u64,
+    sent_away: u64,
 }
 
 impl Visit {
     fn of(browser: &Browser, tab: &str) -> Visit {
-        Visit { address: browser.tab_url(tab), navigations: browser.page.tabs.get(tab).map_or(0, |state| state.navigations) }
+        Visit {
+            address: browser.tab_url(tab),
+            navigations: browser.page.tabs.get(tab).map_or(0, |state| state.navigations),
+            sent_away: browser.tabs.live(tab).map_or(0, |live| live.sent_away),
+        }
     }
 }
 
@@ -97,7 +103,8 @@ impl Logins {
         }
         self.next += 1;
         let login = Login { origin: origin.to_owned(), username, password: password.to_owned(), totp: None };
-        let candidate = Candidate { id: self.next, login, address: visit.address, navigations: visit.navigations, settled: false };
+        let Visit { address, navigations, sent_away } = visit;
+        let candidate = Candidate { id: self.next, login, address, navigations, sent_away, settled: false };
         self.held.insert(tab.to_owned(), candidate);
         Some(self.next)
     }
@@ -114,6 +121,9 @@ impl Logins {
         let Some(candidate) = self.held.get_mut(tab) else {
             return Verdict::Drop;
         };
+        if visit.sent_away != candidate.sent_away {
+            return Verdict::Drop;
+        }
         let moved = visit.navigations != candidate.navigations;
         if !status.ready || (status.field && !moved) {
             candidate.settled = false;
@@ -305,7 +315,7 @@ mod tests {
     }
 
     fn visit(path: &str, navigations: u64) -> Visit {
-        Visit { address: format!("{SITE}{path}"), navigations }
+        Visit { address: format!("{SITE}{path}"), navigations, sent_away: 0 }
     }
 
     fn entered(username: &str, password: &str) -> Value {
@@ -350,6 +360,14 @@ mod tests {
         assert_eq!(holding().judge("t1", &visit("/session", 2), REFUSED), Verdict::Drop);
         assert_eq!(holding().judge("t1", &visit("/login?failed", 2), SHOWN), Verdict::Drop);
         assert_eq!(holding().judge("t1", &visit("/session", 2), PageStatus { failed: true, ..GONE }), Verdict::Drop);
+    }
+
+    #[test]
+    fn a_sign_in_without_an_answer_is_dropped_when_the_tab_is_sent_elsewhere() {
+        let mut logins = holding();
+        let elsewhere = Visit { sent_away: 1, ..visit("/home", 2) };
+        assert_eq!(logins.judge("t1", &elsewhere, PageStatus::default()), Verdict::Drop);
+        assert_eq!(logins.judge("t1", &elsewhere, GONE), Verdict::Drop);
     }
 
     #[test]

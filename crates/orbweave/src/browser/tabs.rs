@@ -74,6 +74,7 @@ pub struct LiveTab {
     pub can_go_back: bool,
     pub can_go_forward: bool,
     pub page_url: Option<String>,
+    pub sent_away: u64,
     waiters: Vec<LoadWaiter>,
     loads: Loads,
 }
@@ -91,6 +92,7 @@ impl LiveTab {
             can_go_back: false,
             can_go_forward: false,
             page_url: None,
+            sent_away: 0,
             waiters: Vec::new(),
             loads: Loads::default(),
         }
@@ -100,6 +102,7 @@ impl LiveTab {
         self.loading = true;
         self.arriving = true;
         self.failed = false;
+        self.sent_away += 1;
         self.loads.requested();
     }
 
