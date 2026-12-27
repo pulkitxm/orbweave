@@ -205,7 +205,7 @@ pub(crate) fn begin(webview: &ICoreWebView2, store: Store, page: WebViewId, url:
         decided,
     };
     TRANSFERS.with_borrow_mut(|transfers| transfers.insert(key, transfer));
-    create_controller(&environment, view, store, move |result| {
+    create_controller(&environment, view, store, false, move |result| {
         runtime::schedule(move |_| {
             if let Err(error) = result.and_then(|controller| open(key, controller).map_err(|error| error_text(&error))) {
                 fail(key, &error);

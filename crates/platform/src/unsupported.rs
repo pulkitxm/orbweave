@@ -37,6 +37,11 @@ pub fn run(handler: impl FnMut(&mut App, Event) + 'static) -> ! {
 }
 
 impl App {
+    pub const SHOWS_WAITING_COLOR: bool = false;
+    pub const KEEPS_HISTORY_WHEN_LEFT_EARLY: bool = false;
+
+    pub fn set_waiting_color(&mut self, _id: WebViewId, _color: [u8; 3]) {}
+
     fn allocate(&mut self) -> u32 {
         self.next_id += 1;
         self.next_id

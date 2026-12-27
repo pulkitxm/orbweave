@@ -41,6 +41,10 @@ const EVAL_TIMEOUT: Duration = Duration::from_secs(30);
 const AUDIO_POLL_INTERVAL: Duration = Duration::from_secs(1);
 const PAGE_AUDIO_MUTED: usize = 1;
 const PAGE_UNMUTED: usize = 0;
+const LEAVE_MATCH: &str = r#"
+const active = document.activeElement;
+if (!(active && (active.isContentEditable || active.matches("input, textarea")))) getSelection()?.removeAllRanges();
+"#;
 
 pub struct App {
     mtm: MainThreadMarker,
@@ -76,6 +80,8 @@ fn holds_keyboard(window: &NSWindow, view: &NSView) -> bool {
 
 impl App {
     pub const LAYERS_CHROME: bool = true;
+    pub const SHOWS_WAITING_COLOR: bool = true;
+    pub const KEEPS_HISTORY_WHEN_LEFT_EARLY: bool = true;
 
     pub(crate) fn new(mtm: MainThreadMarker) -> Self {
         Self {
@@ -595,7 +601,9 @@ impl App {
         }
     }
 
-    pub fn end_find(&mut self, _id: WebViewId) {}
+    pub fn end_find(&mut self, id: WebViewId) {
+        self.eval(id, World::Agent, LEAVE_MATCH, Box::new(|_, _| {}));
+    }
 
     pub fn session_state(&self, id: WebViewId) -> Option<Vec<u8>> {
         session::save(&self.webviews.get(&id)?.view)

@@ -221,7 +221,7 @@ pub fn run(browser: &mut Browser, app: &mut App, id: u32) -> bool {
     if binding.key == LINK_IN_TAB
         && let (Some(webview), Some(url)) = (browser.browse.context.webview, binding.args.get("url").and_then(Value::as_str))
     {
-        super::window::popup(browser, app, webview, url, true);
+        super::window::popup(browser, app, webview, url, true, true);
         return true;
     }
     run_binding(browser, app, &binding, Caller::Human(Surface::Menu));

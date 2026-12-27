@@ -22,6 +22,30 @@ pub struct Lifecycle {
     slept: HashSet<String>,
     sessions: HashMap<String, (String, Vec<u8>)>,
     checking: HashSet<String>,
+    colors: HashMap<String, (String, [u8; 3])>,
+}
+
+const PAGE_COLOR: &str = include_str!("js/page_color.js");
+
+pub fn remember_color(browser: &mut Browser, app: &mut App, tab: &str) {
+    let Some(webview) = browser.tabs.webview(tab).filter(|_| App::SHOWS_WAITING_COLOR && !stands_in(browser, tab)) else {
+        return;
+    };
+    let (tab, url) = (tab.to_owned(), browser.tab_url(tab));
+    let seen = move |app: &mut App, color: Result<String, String>| {
+        crate::browser::with(app, move |browser, _app| {
+            let color = color.ok().and_then(|color| serde_json::from_str(&color).ok());
+            if let Some(color) = color.filter(|_| browser.tab_url(&tab) == url) {
+                browser.browse.lifecycle.colors.insert(tab, (url, color));
+            }
+        });
+    };
+    app.eval(webview, World::Agent, PAGE_COLOR, Box::new(seen));
+}
+
+pub fn color_of(browser: &Browser, tab: &str) -> Option<[u8; 3]> {
+    let (url, color) = browser.browse.lifecycle.colors.get(tab)?;
+    (*url == browser.tab_url(tab)).then_some(*color)
 }
 
 pub fn keep_session(browser: &mut Browser, app: &mut App, tab: &str) {
@@ -158,7 +182,9 @@ pub fn forget(browser: &mut Browser, tab: &str) {
     lifecycle.last_audible.remove(tab);
     lifecycle.slept.remove(tab);
     lifecycle.sessions.remove(tab);
+    lifecycle.colors.remove(tab);
     browser.browse.openers.remove(tab);
+    browser.browse.opened_from.remove(tab);
 }
 
 pub fn audio(browser: &mut Browser, webview: WebViewId, playing: bool) {

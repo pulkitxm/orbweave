@@ -36,6 +36,7 @@ const LOAD_FINISHED: c_int = 3;
 const DECISION_NAVIGATION: c_int = 0;
 const DECISION_RESPONSE: c_int = 2;
 const LINK_CLICKED: c_int = 0;
+const SHIFT_MASK: u32 = 1;
 const CONTROL_MASK: u32 = 1 << 2;
 const SUPER_MASK: u32 = 1 << 26;
 const META_MASK: u32 = 1 << 28;
@@ -249,8 +250,10 @@ fn navigation_policy(view: Ptr, webview: WebViewId, decision: Ptr) -> c_int {
     let link = unsafe { webkit_navigation_action_get_navigation_type(action) } == LINK_CLICKED;
     let modifiers = unsafe { webkit_navigation_action_get_modifiers(action) };
     let button = unsafe { webkit_navigation_action_get_mouse_button(action) };
-    if wants_new_tab(link, modifiers, button) || leaves_chrome(chrome, &url) {
-        runtime::emit(Event::NewWindowRequested { webview, url, user_gesture: true });
+    let new_tab = wants_new_tab(link, modifiers, button);
+    if new_tab || leaves_chrome(chrome, &url) {
+        let behind = new_tab && !chrome && modifiers & SHIFT_MASK == 0;
+        runtime::emit(Event::NewWindowRequested { webview, url, user_gesture: true, behind });
         unsafe { webkit_policy_decision_ignore(decision) };
         return TRUE;
     }
@@ -324,7 +327,7 @@ unsafe extern "C" fn on_challenge(_view: Ptr, _request: Ptr, data: Ptr) -> c_int
 unsafe extern "C" fn on_create(_view: Ptr, action: Ptr, data: Ptr) -> Ptr {
     if !action.is_null() {
         let user_gesture = unsafe { webkit_navigation_action_is_user_gesture(action) } != FALSE;
-        runtime::emit(Event::NewWindowRequested { webview: id_from(data), url: request_url(action), user_gesture });
+        runtime::emit(Event::NewWindowRequested { webview: id_from(data), url: request_url(action), user_gesture, behind: false });
     }
     std::ptr::null_mut()
 }

@@ -359,6 +359,7 @@ pub fn present(browser: &mut Browser, app: &mut App, window: WindowId) {
             && peek.as_deref() != Some(old.as_str())
             && let Some(webview) = browser.tabs.webview(old)
         {
+            browse::lifecycle::remember_color(browser, app, old);
             app.set_visible(webview, false);
             browse::lifecycle::hidden(browser, old);
         }

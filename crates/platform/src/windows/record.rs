@@ -9,6 +9,7 @@ use std::fs::File;
 use std::io::BufWriter;
 use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
@@ -21,6 +22,7 @@ use crate::gif::Gif;
 use crate::overlay_layout::{Bitmap, even};
 use crate::record_plan::{frame_params, frame_png, resolve};
 use crate::slices::env::{Overlay, RecorderOptions, RecordingSummary, VideoFormat};
+use crate::stall::{Stall, file_length, stalled};
 use crate::types::{Reply, WebViewId};
 use draw::{Artist, Com, Images};
 use video::Encoder;
@@ -28,6 +30,7 @@ use video::Encoder;
 const FRAME_TIMEOUT: Duration = Duration::from_secs(10);
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(60);
 const FINISH_TIMEOUT: Duration = Duration::from_secs(130);
+const PROGRESS_POLL: Duration = Duration::from_millis(250);
 const POSTER_QUALITY: f64 = 0.8;
 const NOT_RUNNING: &str = "the recording is not running";
 
@@ -61,6 +64,7 @@ enum Work {
 }
 
 struct Recorder {
+    path: PathBuf,
     work: Sender<Work>,
     shots: u64,
     busy: Option<u64>,
@@ -169,13 +173,14 @@ fn work_loop(options: &RecorderOptions, work: &Receiver<Work>) {
 fn start(options: RecorderOptions) -> Result<u32, String> {
     prepare_path(&options.path)?;
     let (work, inbox) = channel();
+    let path = options.path.clone();
     std::thread::Builder::new()
         .name("recorder".to_string())
         .spawn(move || work_loop(&options, &inbox))
         .map_err(|error| format!("the recorder could not start: {error}"))?;
     let id = NEXT.get() + 1;
     NEXT.set(id);
-    RECORDERS.with_borrow_mut(|recorders| recorders.insert(id, Recorder { work, shots: 0, busy: None, unseen: Vec::new() }));
+    RECORDERS.with_borrow_mut(|recorders| recorders.insert(id, Recorder { path, work, shots: 0, busy: None, unseen: Vec::new() }));
     Ok(id)
 }
 
@@ -232,13 +237,30 @@ fn finish(id: u32, poster: Option<PathBuf>, reply: Reply<RecordingSummary>) {
         return fail_later(reply, NOT_RUNNING);
     };
     let pending = Pending::new(reply, FINISH_TIMEOUT);
+    let answered = Rc::new(Cell::new(false));
     let answer = on_main({
-        let pending = pending.clone();
-        move |result| pending.settle(result)
+        let (pending, answered) = (pending.clone(), Rc::clone(&answered));
+        move |result| {
+            answered.set(true);
+            pending.settle(result);
+        }
     });
     if recorder.work.send(Work::Finish(poster, answer)).is_err() {
-        pending.settle(Err(NOT_RUNNING.to_string()));
+        return pending.settle(Err(NOT_RUNNING.to_string()));
     }
+    watch(recorder.path, answered, pending, Stall::new());
+}
+
+fn watch(path: PathBuf, answered: Rc<Cell<bool>>, pending: Pending<RecordingSummary>, mut stall: Stall<u64>) {
+    after(PROGRESS_POLL, move || {
+        if answered.get() {
+            return;
+        }
+        if stall.stopped(file_length(&path), PROGRESS_POLL) {
+            return pending.settle(Err(stalled(&path)));
+        }
+        watch(path, answered, pending, stall);
+    });
 }
 
 fn page_jpeg(page: &str, max_width: u32, quality: f64) -> Result<Vec<u8>, String> {

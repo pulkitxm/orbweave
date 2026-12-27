@@ -15,6 +15,7 @@ use super::navigation::{action_url, action_user_gesture};
 use super::runtime;
 use super::settle::Settle;
 use super::strings::ns;
+use crate::page_question;
 use crate::types::{DialogKind, Event, WebViewId};
 
 pub(crate) struct UiIvars {
@@ -43,6 +44,7 @@ define_class!(
                 webview: self.ivars().webview,
                 url: action_url(action),
                 user_gesture: action_user_gesture(action),
+                behind: false,
             });
             None
         }
@@ -196,12 +198,8 @@ impl UiDelegate {
     }
 
     fn dialog(&self, kind: DialogKind, message: &NSString, default: Option<String>, settle: Settle<Option<String>>) {
-        runtime::emit(Event::Dialog {
-            webview: self.ivars().webview,
-            kind,
-            message: message.to_string(),
-            default,
-            reply: Box::new(move |answer| settle.finish(answer)),
-        });
+        let (webview, message) = (self.ivars().webview, message.to_string());
+        let reply = page_question::ask(webview, kind, &message, default.as_deref(), Box::new(move |answer| settle.finish(answer)));
+        runtime::emit(Event::Dialog { webview, kind, message, default, reply });
     }
 }

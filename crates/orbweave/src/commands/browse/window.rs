@@ -10,6 +10,7 @@ use crate::browser::Browser;
 use crate::browser::tabs::{OpenTab, chrome_page, may_open, page_url};
 use crate::browser::windows::{self, WindowKind};
 use crate::command::{Command, Ctx, Responder};
+use crate::commands::page::common::{Wake, wake};
 use crate::error::CommandError;
 
 pub const QUIT_DELAY: Duration = Duration::from_millis(150);
@@ -383,7 +384,7 @@ pub fn show_page(ctx: &mut Ctx<'_>, responder: Responder, name: &str, fragment: 
     responder.ok(describe(ctx.browser, &tab));
 }
 
-pub fn popup(browser: &mut Browser, app: &mut App, opener: WebViewId, url: &str, user_gesture: bool) {
+pub fn popup(browser: &mut Browser, app: &mut App, opener: WebViewId, url: &str, user_gesture: bool, behind: bool) {
     let Some(tab) = browser.tabs.tab_of(opener).map(str::to_owned) else {
         return;
     };
@@ -399,8 +400,12 @@ pub fn popup(browser: &mut Browser, app: &mut App, opener: WebViewId, url: &str,
         return;
     }
     let window = browser.windows.showing(&tab).map(|entry| entry.id).or_else(|| browser.windows.main().map(|entry| entry.id));
-    let peek_from_pinned =
-        pinned && browser.settings.general.auto_peek && super::zoom::site_key(url) != super::zoom::site_key(&browser.tab_url(&tab));
+    let quick = window.and_then(|id| browser.windows.by_id(id)).is_some_and(|entry| entry.kind == WindowKind::Quick);
+    let behind = behind && !transient && !quick;
+    let peek_from_pinned = !behind
+        && pinned
+        && browser.settings.general.auto_peek
+        && super::zoom::site_key(url) != super::zoom::site_key(&browser.tab_url(&tab));
     if peek_from_pinned && let Some(window) = window {
         match browser.open_transient(app, url) {
             Ok(peek) => {
@@ -416,20 +421,24 @@ pub fn popup(browser: &mut Browser, app: &mut App, opener: WebViewId, url: &str,
     match opened {
         Ok(new_tab) => {
             browser.browse.openers.insert(new_tab.clone(), tab.clone());
+            browser.browse.opened_from.insert(new_tab.clone(), tab.clone());
             if !transient && let Some(location) = browser.state.location(&tab) {
                 let index = browser.state.space(&location.space_id).and_then(|record| {
                     let list = match &location.folder {
                         Some(folder) => &record.folder(folder)?.children,
                         None => record.section(location.section),
                     };
-                    list.iter().position(|node| node.id() == tab)
+                    let others: Vec<&str> = list.iter().map(|node| node.id()).filter(|id| *id != new_tab).collect();
+                    let at = others.iter().position(|id| *id == tab)?;
+                    Some(at + others[at + 1..].iter().take_while(|id| browser.browse.opened_from.get(**id) == Some(&tab)).count())
                 });
                 if location.section == Section::Today && location.folder.is_none() {
                     browser.state.move_node(&new_tab, &location.space_id, Section::Today, None, index.map(|i| i + 1));
                 }
             }
-            if let Some(window) = window {
-                let quick = browser.windows.by_id(window).is_some_and(|entry| entry.kind == WindowKind::Quick);
+            if behind {
+                wake(browser, app, &new_tab, Wake::ToLeave, Box::new(|_, _, _| {}));
+            } else if let Some(window) = window {
                 let target = if quick && !transient { browser.windows.main().map(|entry| entry.id).unwrap_or(window) } else { window };
                 windows::show_in(browser, app, target, &new_tab);
             }

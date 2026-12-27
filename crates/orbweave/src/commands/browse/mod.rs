@@ -44,6 +44,7 @@ pub struct State {
     pub context: context::Open,
     pub translations: translate::Translations,
     pub openers: std::collections::HashMap<String, String>,
+    pub opened_from: std::collections::HashMap<String, String>,
 }
 
 pub fn groups() -> Vec<Group> {
@@ -142,7 +143,9 @@ pub fn on_event(browser: &mut Browser, app: &mut App, event: &Event) {
             }
         }
         Event::AudioChanged { webview, playing } => lifecycle::audio(browser, *webview, *playing),
-        Event::NewWindowRequested { webview, url, user_gesture } => window::popup(browser, app, *webview, url, *user_gesture),
+        Event::NewWindowRequested { webview, url, user_gesture, behind } => {
+            window::popup(browser, app, *webview, url, *user_gesture, *behind)
+        }
         Event::DownloadStarted { .. } | Event::DownloadProgress { .. } | Event::DownloadFinished { .. } => {
             downloads::observe(browser, app, event);
         }
@@ -162,6 +165,7 @@ pub fn on_platform(browser: &mut Browser, app: &mut App, event: BrowseEvent) {
 pub fn loaded(browser: &mut Browser, app: &mut App, tab: &str) {
     history::record(browser, tab);
     zoom::apply_saved(browser, app, tab);
+    lifecycle::remember_color(browser, app, tab);
     if let Some(webview) = browser.tabs.webview(tab) {
         let id = tab.to_owned();
         app.eval(

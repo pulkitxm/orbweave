@@ -33,6 +33,7 @@ use super::cdp;
 use super::document_response;
 use super::download;
 use super::env;
+use super::link_press;
 use super::menu;
 use super::page_auth;
 use super::page_process;
@@ -50,6 +51,7 @@ use crate::dangerous_sites;
 use crate::devtools::{FileChooserRequest, binding_payload, file_chooser_request, file_input_params};
 use crate::formats::origin_of;
 use crate::https_upgrade::{upgrades, webview2_failure_counts};
+use crate::page_question;
 use crate::slices::EnvEvent;
 use crate::types::{DialogKind, Event, WebViewId};
 
@@ -120,7 +122,7 @@ fn starting(
     let url = read(|value| unsafe { args.Uri(value) }).unwrap_or_default();
     if chrome && !is_chrome_url(&url) && !url.starts_with("about:") {
         unsafe { args.SetCancel(true)? };
-        runtime::emit(Event::NewWindowRequested { webview: id, url, user_gesture: true });
+        runtime::emit(Event::NewWindowRequested { webview: id, url, user_gesture: true, behind: false });
         return Ok(());
     }
     if !chrome && is_chrome_url(&url) {
@@ -271,7 +273,8 @@ fn dialog(id: WebViewId, args: ICoreWebView2ScriptDialogOpeningEventArgs) -> win
         },
         fallback,
     );
-    runtime::emit(Event::Dialog { webview: id, kind, message, default, reply: Box::new(move |answer| settle.finish(answer)) });
+    let reply = page_question::ask(id, kind, &message, default.as_deref(), Box::new(move |answer| settle.finish(answer)));
+    runtime::emit(Event::Dialog { webview: id, kind, message, default, reply });
     Ok(())
 }
 
@@ -320,6 +323,11 @@ fn permission(id: WebViewId, args: ICoreWebView2PermissionRequestedEventArgs) ->
     Ok(())
 }
 
+fn page_arrived(id: WebViewId, webview: &ICoreWebView2) {
+    let url = source(webview);
+    runtime::schedule(move |app| app.page_arrived(id, &url));
+}
+
 fn attach_navigation(id: WebViewId, chrome: bool, webview: &ICoreWebView2, token: &mut i64) -> windows::core::Result<()> {
     unsafe {
         webview.add_NavigationStarting(
@@ -347,6 +355,7 @@ fn attach_navigation(id: WebViewId, chrome: bool, webview: &ICoreWebView2, token
                     if !chrome {
                         shields::navigation_committed(id, &sender);
                     }
+                    page_arrived(id, &sender);
                     runtime::emit(Event::NavigationCommitted { webview: id, url: source(&sender) });
                     progress(id, PROGRESS_COMMITTED);
                 }
@@ -390,7 +399,10 @@ fn attach_navigation(id: WebViewId, chrome: bool, webview: &ICoreWebView2, token
         )?;
         if let Ok(webview) = webview.cast::<ICoreWebView2_2>() {
             webview.add_DOMContentLoaded(
-                &DOMContentLoadedEventHandler::create(Box::new(move |_, _| {
+                &DOMContentLoadedEventHandler::create(Box::new(move |sender, _| {
+                    if let Some(sender) = sender {
+                        page_arrived(id, &sender);
+                    }
                     progress(id, PROGRESS_INTERACTIVE);
                     Ok(())
                 })),
@@ -411,9 +423,12 @@ fn attach_ui(id: WebViewId, webview: &ICoreWebView2, token: &mut i64) -> windows
                     if sender.is_some_and(|sender| shields::popup_blocked(id, &sender, &url)) {
                         return Ok(());
                     }
+                    if link_press::opened_behind(id, &args, &url) {
+                        return Ok(());
+                    }
                     let mut gesture = BOOL::default();
                     let _ = args.IsUserInitiated(&mut gesture);
-                    runtime::emit(Event::NewWindowRequested { webview: id, url, user_gesture: gesture.as_bool() });
+                    runtime::emit(Event::NewWindowRequested { webview: id, url, user_gesture: gesture.as_bool(), behind: false });
                 }
                 Ok(())
             })),
@@ -515,6 +530,7 @@ fn attach_channels(setup: &Setup, webview: &ICoreWebView2, token: &mut i64) -> w
     upgrade::attach(id, webview, token)?;
     shields::attach(setup, webview, token)?;
     document_response::attach(id, webview, token)?;
+    link_press::attach(id, webview)?;
     cdp::subscribe(webview, "Runtime.bindingCalled", move |event| {
         if let Some(json) = binding_payload(&event) {
             runtime::emit(Event::AgentMessage { webview: id, json });
@@ -594,6 +610,7 @@ pub(crate) fn forget(id: WebViewId) {
     upgrade::forget_distrusted(id);
     dangerous_sites::closed(id);
     env::forget(id);
+    link_press::forget(id);
     scripting::forget(id);
     shields::forget(id);
     document_response::forget(id);

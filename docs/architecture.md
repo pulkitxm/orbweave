@@ -113,6 +113,9 @@ impl App {
     pub fn set_corner_radius(&mut self, id: WebViewId, radius: f64, corners: Corners);
     pub fn set_window_buttons(&mut self, id: WindowId, offset: Option<f64>);
     pub const LAYERS_CHROME: bool;
+    pub const SHOWS_WAITING_COLOR: bool;
+    pub const KEEPS_HISTORY_WHEN_LEFT_EARLY: bool;
+    pub fn set_waiting_color(&mut self, id: WebViewId, color: [u8; 3]);
     pub fn set_visible(&mut self, id: WebViewId, visible: bool);
     pub fn reparent(&mut self, id: WebViewId, parent: Parent);
     pub fn raise(&mut self, id: WebViewId);
@@ -178,7 +181,7 @@ pub enum Event {
     UrlChanged { webview: WebViewId, url: String },
     ProgressChanged { webview: WebViewId, progress: f64 },
     AudioChanged { webview: WebViewId, playing: bool },
-    NewWindowRequested { webview: WebViewId, url: String, user_gesture: bool },
+    NewWindowRequested { webview: WebViewId, url: String, user_gesture: bool, behind: bool },
     ChromeMessage { webview: WebViewId, json: String },
     AgentMessage { webview: WebViewId, json: String },
     DownloadStarted { webview: WebViewId, id: u32, url: String, suggested_name: String },

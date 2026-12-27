@@ -140,14 +140,14 @@ impl super::App {
         match self.access(id) {
             Access::Live(live) => {
                 if let Some(entry) = self.webviews.get_mut(&id) {
-                    entry.restoring.clear();
+                    entry.opens_address();
                 }
                 upgrades(|upgrades| upgrades.open_untouched(id));
                 navigate_with_headers(&live.webview, url, &block).is_ok()
             }
             Access::Pending => {
                 if let Some(entry) = self.webviews.get_mut(&id) {
-                    entry.restoring.clear();
+                    entry.opens_address();
                     entry.address = None;
                 }
                 let (url, headers) = (url.to_string(), headers.to_vec());

@@ -34,20 +34,32 @@ mod history;
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 mod https_upgrade;
 #[cfg(any(target_os = "windows", test))]
+#[path = "windows/kept_history.rs"]
+mod kept_history;
+#[cfg(any(target_os = "windows", test))]
 mod keyboard;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod keymap;
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 mod launch;
 pub use launch::file_url;
+#[cfg(any(target_os = "windows", test))]
+#[path = "windows/link_plan.rs"]
+mod link_plan;
 #[cfg(any(target_os = "linux", target_os = "windows", test))]
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 mod overlay_layout;
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+#[path = "windows/page_question.rs"]
+mod page_question;
 #[cfg(any(target_os = "windows", test))]
 mod page_rules;
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 mod pdf_text;
 mod pick;
+#[cfg(any(target_os = "windows", test))]
+#[path = "windows/prompt_template.rs"]
+mod prompt_template;
 #[cfg(any(target_os = "windows", test))]
 #[path = "windows/record_plan.rs"]
 mod record_plan;
@@ -57,6 +69,9 @@ mod registration;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod script;
 pub mod slices;
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+#[path = "windows/stall.rs"]
+mod stall;
 #[cfg(any(target_os = "windows", test))]
 #[path = "windows/taskbar_progress.rs"]
 mod taskbar_progress;

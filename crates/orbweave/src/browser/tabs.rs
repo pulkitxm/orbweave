@@ -326,6 +326,9 @@ impl Browser {
             session,
             https_upgrade: self.settings.privacy.https_upgrade,
         });
+        if let Some(color) = browse::lifecycle::color_of(self, tab) {
+            app.set_waiting_color(webview, color);
+        }
         if muted {
             app.set_muted(webview, true);
         }

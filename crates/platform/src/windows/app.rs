@@ -26,11 +26,13 @@ use super::runtime;
 use super::scripting;
 use super::strings::{error_text, hstring, read};
 use super::system;
+use super::waiting;
 use super::webview::{
     self, Job, Live, Setup, Sleep, WebViewEntry, apply_bounds, apply_visibility, create_controller, navigate, suspend_finished, wake,
 };
 use super::window::{self, client_size};
 use crate::history::History;
+use crate::kept_history::KeptHistory;
 use crate::keyboard::Keyboard;
 use crate::script::chrome_receive;
 use crate::slices::browse::BrowseEvent;
@@ -75,6 +77,8 @@ pub struct App {
 
 impl App {
     pub const LAYERS_CHROME: bool = false;
+    pub const SHOWS_WAITING_COLOR: bool = true;
+    pub const KEEPS_HISTORY_WHEN_LEFT_EARLY: bool = true;
 
     pub(crate) fn new() -> Self {
         Self {
@@ -216,6 +220,7 @@ impl App {
         }
         super::color_mode::apply(&live.webview);
         entry.live = Some(live.clone());
+        waiting::paint(entry);
         apply_bounds(entry);
         apply_visibility(entry);
         let address = entry.restoring.pop_front().or_else(|| entry.address.take());
@@ -270,7 +275,12 @@ impl App {
         if let (Some(next), Some(live)) = (entry.restoring.pop_front(), &live) {
             navigate(&live.webview, id, &next);
         }
-        if success {
+        if success
+            && entry.kept.settle()
+            && let Some(live) = live
+        {
+            self.forget_left_page(id, &live.webview);
+        } else if success {
             self.refresh_history(id);
         }
         quiet
@@ -295,6 +305,7 @@ impl App {
                 runtime::schedule(move |app| {
                     if let Some(entry) = app.webviews.get_mut(&id)
                         && entry.visits == visits
+                        && let Some(history) = entry.kept.around(history)
                     {
                         entry.history = Some(history);
                     }
@@ -371,6 +382,7 @@ impl App {
     }
 
     pub(crate) fn apply_theme(&mut self, dark: bool) {
+        self.webviews.values().for_each(waiting::theme_changed);
         for hwnd in self.windows.values().chain(self.hosts.values()) {
             window::apply_theme(*hwnd, dark);
             let _ = unsafe { RedrawWindow(Some(*hwnd), None, None, RDW_ERASE | RDW_INVALIDATE | RDW_ALLCHILDREN) };
@@ -477,7 +489,7 @@ impl App {
                 return;
             }
         };
-        create_controller(&environment, view, store, move |result| {
+        create_controller(&environment, view, store, false, move |result| {
             runtime::schedule(move |app| {
                 let result = result.and_then(|controller| {
                     let webview = unsafe { controller.CoreWebView2() }.map_err(|error| error_text(&error))?;
@@ -652,10 +664,12 @@ impl App {
             world: self.world.clone(),
             environment: environment.clone(),
         };
+        let mut tinted = false;
         if let Some(entry) = self.webviews.get_mut(&id) {
             entry.opening = true;
+            tinted = entry.waiting.starts_tinted();
         }
-        create_controller(&environment, view, options.store, move |result| {
+        create_controller(&environment, view, options.store, tinted, move |result| {
             runtime::schedule(move |app| app.controller_created(setup, view, result));
         });
     }
@@ -699,7 +713,14 @@ impl App {
 
     pub fn set_window_buttons(&mut self, _id: WindowId, _offset: Option<f64>) {}
 
-    pub fn set_corner_radius(&mut self, _id: WebViewId, _radius: f64, _corners: Corners) {}
+    pub fn set_corner_radius(&mut self, id: WebViewId, radius: f64, corners: Corners) {
+        if let Some(entry) = self.webviews.get_mut(&id)
+            && entry.corners.unwrap_or((0.0, corners)) != (radius, corners)
+        {
+            entry.corners = Some((radius, corners));
+            window::round_corners(entry.view, radius, corners);
+        }
+    }
 
     pub fn set_visible(&mut self, id: WebViewId, visible: bool) {
         if let Some(entry) = self.webviews.get_mut(&id) {
@@ -773,7 +794,7 @@ impl App {
         let Some(entry) = self.webviews.get_mut(&id) else {
             return;
         };
-        entry.restoring.clear();
+        entry.opens_address();
         match &entry.live {
             Some(live) => navigate(&live.webview, id, url),
             None => entry.address = Some(url.to_string()),
@@ -799,7 +820,39 @@ impl App {
             entry.restoring.pop_back();
             return;
         }
+        let engine = self.engine_goes(id, |webview, value| unsafe { webview.CanGoBack(value) });
+        if let Some(address) = self.webviews.get_mut(&id).and_then(|entry| entry.kept.go_back(engine)) {
+            return self.open_kept(id, address);
+        }
         self.with_webview(id, |webview| unsafe { webview.GoBack() });
+    }
+
+    fn engine_goes(&self, id: WebViewId, ask: impl FnOnce(&ICoreWebView2, *mut BOOL) -> windows::core::Result<()>) -> bool {
+        let mut value = BOOL::default();
+        self.live(id).is_some_and(|live| ask(&live.webview, &mut value).is_ok() && value.as_bool())
+    }
+
+    fn open_kept(&mut self, id: WebViewId, address: String) {
+        match self.access(id) {
+            Access::Live(live) => navigate(&live.webview, id, &address),
+            Access::Pending => {
+                if let Some(entry) = self.webviews.get_mut(&id) {
+                    entry.address = Some(address);
+                }
+            }
+            Access::Gone(_) => {}
+        }
+    }
+
+    fn forget_left_page(&mut self, id: WebViewId, webview: &ICoreWebView2) {
+        super::cdp::call(webview, "Page.resetNavigationHistory", &serde_json::json!({}), move |_| {
+            runtime::schedule(move |app| {
+                if let Some(entry) = app.webviews.get_mut(&id) {
+                    entry.kept.engine_forgot_the_left_page();
+                }
+                app.refresh_history(id);
+            });
+        });
     }
 
     pub fn leave_failed_page(&mut self, id: WebViewId, url: &str) {
@@ -811,6 +864,10 @@ impl App {
     }
 
     pub fn go_forward(&mut self, id: WebViewId) {
+        let engine = self.engine_goes(id, |webview, value| unsafe { webview.CanGoForward(value) });
+        if let Some(address) = self.webviews.get_mut(&id).and_then(|entry| entry.kept.go_forward(engine)) {
+            return self.open_kept(id, address);
+        }
         self.with_webview(id, |webview| unsafe { webview.GoForward() });
     }
 
@@ -851,13 +908,13 @@ impl App {
         if self.webviews.get(&id).is_some_and(WebViewEntry::goes_back_while_restoring) {
             return true;
         }
-        let mut value = BOOL::default();
-        self.live(id).is_some_and(|live| unsafe { live.webview.CanGoBack(&mut value) }.is_ok() && value.as_bool())
+        let engine = self.engine_goes(id, |webview, value| unsafe { webview.CanGoBack(value) });
+        self.webviews.get(&id).is_some_and(|entry| entry.kept.can_go_back(engine))
     }
 
     pub fn can_go_forward(&self, id: WebViewId) -> bool {
-        let mut value = BOOL::default();
-        self.live(id).is_some_and(|live| unsafe { live.webview.CanGoForward(&mut value) }.is_ok() && value.as_bool())
+        let engine = self.engine_goes(id, |webview, value| unsafe { webview.CanGoForward(value) });
+        self.webviews.get(&id).is_some_and(|entry| entry.kept.can_go_forward(engine))
     }
 
     pub fn eval(&mut self, id: WebViewId, world: World, js: &str, reply: Reply<String>) {
@@ -966,6 +1023,7 @@ impl App {
         };
         let mut plan: std::collections::VecDeque<String> = history.restore_plan().into();
         entry.history = Some(history);
+        entry.kept = KeptHistory::default();
         entry.visits += 1;
         match &entry.live {
             Some(live) => {
@@ -1019,9 +1077,11 @@ impl App {
     }
 
     pub fn native_click(&mut self, id: WebViewId, x: f64, y: f64, button: u8, count: u8) {
-        let (x, y) = self.page_point(id, x, y);
         match self.access(id) {
-            Access::Live(live) => input::click(&live.webview, x, y, button, count),
+            Access::Live(live) => {
+                let (x, y) = self.page_point(id, x, y);
+                input::click(&live.webview, x, y, button, count);
+            }
             Access::Pending => self.queue(id, Box::new(move |app| app.native_click(id, x, y, button, count))),
             Access::Gone(_) => {}
         }
@@ -1047,9 +1107,11 @@ impl App {
     }
 
     pub fn native_scroll(&mut self, id: WebViewId, x: f64, y: f64, dx: f64, dy: f64) {
-        let (x, y) = self.page_point(id, x, y);
         match self.access(id) {
-            Access::Live(live) => input::scroll(&live.webview, x, y, dx, dy),
+            Access::Live(live) => {
+                let (x, y) = self.page_point(id, x, y);
+                input::scroll(&live.webview, x, y, dx, dy);
+            }
             Access::Pending => self.queue(id, Box::new(move |app| app.native_scroll(id, x, y, dx, dy))),
             Access::Gone(_) => {}
         }

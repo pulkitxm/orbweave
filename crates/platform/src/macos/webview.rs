@@ -16,6 +16,7 @@ use super::observer::WebViewObserver;
 use super::scheme::SchemeHandler;
 use super::strings::{ns, parse_url};
 use super::ui_delegate::UiDelegate;
+use super::waiting;
 use crate::Autoplay;
 use crate::chrome_url::{CHROME_SCHEME, chrome_url};
 use crate::script::{AGENT_HANDLER, CHROME_HANDLER};
@@ -181,6 +182,9 @@ pub(crate) fn build(build: Build<'_>) -> (WebViewEntry, bool) {
     let observer = WebViewObserver::attach(mtm, build.id, &view);
     if matches!(options.parent, Parent::Host(_)) || crate::hidden::is_hidden() {
         set_occlusion_detection(&view, false);
+    }
+    if !options.transparent && !options.content.is_interface() && matches!(options.parent, Parent::Window(_)) {
+        waiting::cover(mtm, &view);
     }
     build.parent_view.addSubview(&view);
     let entry = WebViewEntry {

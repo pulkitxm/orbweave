@@ -97,6 +97,8 @@ pub(crate) fn session_directories(store: [u8; 16]) -> (std::path::PathBuf, std::
 
 impl App {
     pub const LAYERS_CHROME: bool = true;
+    pub const SHOWS_WAITING_COLOR: bool = true;
+    pub const KEEPS_HISTORY_WHEN_LEFT_EARLY: bool = true;
 
     pub(crate) fn new(main_loop: Ptr) -> Self {
         Self {

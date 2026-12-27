@@ -198,7 +198,7 @@ pub enum Event {
     UrlChanged { webview: WebViewId, url: String },
     ProgressChanged { webview: WebViewId, progress: f64 },
     AudioChanged { webview: WebViewId, playing: bool },
-    NewWindowRequested { webview: WebViewId, url: String, user_gesture: bool },
+    NewWindowRequested { webview: WebViewId, url: String, user_gesture: bool, behind: bool },
     ChromeMessage { webview: WebViewId, json: String },
     AgentMessage { webview: WebViewId, json: String },
     DownloadStarted { webview: WebViewId, id: u32, url: String, suggested_name: String },
@@ -252,11 +252,12 @@ impl fmt::Debug for Event {
             Event::AudioChanged { webview, playing } => {
                 f.debug_struct("AudioChanged").field("webview", webview).field("playing", playing).finish()
             }
-            Event::NewWindowRequested { webview, url, user_gesture } => f
+            Event::NewWindowRequested { webview, url, user_gesture, behind } => f
                 .debug_struct("NewWindowRequested")
                 .field("webview", webview)
                 .field("url", url)
                 .field("user_gesture", user_gesture)
+                .field("behind", behind)
                 .finish(),
             Event::ChromeMessage { webview, json } => {
                 f.debug_struct("ChromeMessage").field("webview", webview).field("json", json).finish()

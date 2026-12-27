@@ -4,7 +4,7 @@ use orbweave_registry::{CommandSpec, Effects, Example, Field, Permission, Shape}
 use serde_json::{Value, json};
 
 use super::common::{
-    ACT, Access, NAV_TIMEOUT, agent_sees_space, check_access, pick_tab, spec, tab_field, text, timeout, timeout_field, url_matches,
+    ACT, Access, NAV_TIMEOUT, Wake, agent_sees_space, check_access, pick_tab, spec, tab_field, text, timeout, timeout_field, url_matches,
     with_page,
 };
 use super::regex::Regex;
@@ -578,7 +578,7 @@ fn navigate_tab(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         Ok(headers) => headers,
         Err(error) => return responder.send(Err(error)),
     };
-    with_page(ctx, &args, Access::Write, responder, move |browser, app, live, responder| {
+    with_page(ctx, &args, Access::Write, Wake::ToLeave, responder, move |browser, app, live, responder| {
         if browser.built_in_page(&live.tab).is_some() || chrome_page(&url).is_some() {
             if !headers.is_empty() {
                 warnings.push("a built-in page cannot send a referrer or extra headers; the page loaded without them".to_owned());

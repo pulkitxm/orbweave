@@ -20,13 +20,16 @@ use super::runtime;
 use super::scripting;
 use super::strings::{error_text, hstring};
 use super::upgrade;
-use super::window::pixel_size;
+use super::waiting::{self, Waiting};
+use super::window::{pixel_size, round_corners};
 use crate::chrome_url::chrome_url;
 use crate::dangerous_sites;
 use crate::devtools::{agent_shim, binding_params, frame_guard, new_document_script};
 use crate::history::History;
 use crate::https_upgrade;
-use crate::types::{Content, Parent, Rect, Store, UserScript, WebViewId, WebViewOptions};
+use crate::kept_history::KeptHistory;
+use crate::link_plan;
+use crate::types::{Content, Corners, Parent, Rect, Store, UserScript, WebViewId, WebViewOptions};
 use crate::uuid::uuid_string;
 
 pub(crate) type Job = Box<dyn FnOnce(&mut App)>;
@@ -54,6 +57,7 @@ pub(crate) struct WebViewEntry {
     pub agent: bool,
     pub visible: bool,
     pub zoom: f64,
+    pub corners: Option<(f64, Corners)>,
     pub muted: bool,
     pub live: Option<Live>,
     pub opening: bool,
@@ -63,6 +67,8 @@ pub(crate) struct WebViewEntry {
     pub visits: u64,
     pub current_url: Option<String>,
     pub restoring: VecDeque<String>,
+    pub kept: KeptHistory,
+    pub waiting: Waiting,
     pub audible: bool,
     pub downloading: bool,
     pub sleep: Sleep,
@@ -82,6 +88,7 @@ impl WebViewEntry {
             agent: options.agent,
             visible: true,
             zoom: 1.0,
+            corners: None,
             muted: false,
             live: None,
             opening: false,
@@ -91,6 +98,8 @@ impl WebViewEntry {
             visits: 0,
             current_url: None,
             restoring: VecDeque::new(),
+            kept: KeptHistory::default(),
+            waiting: Waiting::new(options),
             audible: false,
             downloading: false,
             sleep: Sleep::Awake,
@@ -102,6 +111,16 @@ impl WebViewEntry {
     pub(crate) fn goes_back_while_restoring(&self) -> bool {
         let needed = if self.live.is_some() { 1 } else { 2 };
         self.restoring.len() >= needed
+    }
+
+    pub(crate) fn opens_address(&mut self) {
+        if !self.restoring.is_empty()
+            && let Some(history) = &self.history
+        {
+            self.kept = KeptHistory::before_leaving(history, self.live.is_some());
+        }
+        self.restoring.clear();
+        self.kept.address_opened();
     }
 
     pub(crate) fn teardown(self) {
@@ -154,6 +173,7 @@ pub(crate) fn create_controller(
     environment: &ICoreWebView2Environment,
     view: HWND,
     store: Store,
+    tinted: bool,
     done: impl FnOnce(Result<ICoreWebView2Controller, String>) + 'static,
 ) {
     let slot = std::rc::Rc::new(std::cell::RefCell::new(Some(Box::new(done) as Box<dyn FnOnce(Result<ICoreWebView2Controller, String>)>)));
@@ -173,6 +193,9 @@ pub(crate) fn create_controller(
     let started = (|| -> windows::core::Result<()> {
         let environment = environment.cast::<ICoreWebView2Environment10>()?;
         let options = unsafe { environment.CreateCoreWebView2ControllerOptions()? };
+        if tinted {
+            waiting::color_before_creation(&options);
+        }
         unsafe {
             options.SetProfileName(&hstring(&name))?;
             options.SetIsInPrivateModeEnabled(private)?;
@@ -238,6 +261,13 @@ fn install_scripts(setup: &Setup, webview: &ICoreWebView2, countdown: &std::rc::
             new_document_script(&frame_guard(https_upgrade::SCRIPT, false), Some(&setup.world)),
             countdown,
         );
+        add_devtools(webview, "Runtime.addBinding", link_plan::binding_params(&setup.world), countdown);
+        add_devtools(
+            webview,
+            "Page.addScriptToEvaluateOnNewDocument",
+            new_document_script(link_plan::SCRIPT, Some(&setup.world)),
+            countdown,
+        );
         add_devtools(webview, "Page.setInterceptFileChooserDialog", serde_json::json!({ "enabled": true }), countdown);
     }
     scripting::attach(setup.id, webview, &setup.world, &setup.user_scripts, countdown);
@@ -273,6 +303,9 @@ fn fail(id: WebViewId, controller: ICoreWebView2Controller, error: &str) {
 }
 
 pub(crate) fn apply_bounds(entry: &WebViewEntry) {
+    if let Some((radius, corners)) = entry.corners {
+        round_corners(entry.view, radius, corners);
+    }
     if let Some(live) = &entry.live {
         unsafe {
             let _ = live.controller.SetBounds(pixel_size(entry.view));

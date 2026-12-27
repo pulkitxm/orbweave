@@ -18,6 +18,7 @@ use super::app::App;
 use super::download;
 use super::runtime;
 use super::strings::{error_message, ns, url_string};
+use super::waiting;
 use crate::certificates::{self, FailedChecks};
 use crate::chrome_url::is_chrome_url;
 use crate::failure::{Failure, failure_html};
@@ -130,11 +131,16 @@ define_class!(
                 self.show_failure(web_view, asked, failure, NOT_ALLOWED);
                 return;
             }
+            let (webview, blank) = (self.ivars().webview, url == BLANK);
+            runtime::schedule(move |app| app.page_arrived(webview, blank));
             runtime::emit(Event::NavigationCommitted { webview: self.ivars().webview, url });
         }
 
         #[unsafe(method(webView:didFinishNavigation:))]
         fn did_finish(&self, web_view: &WKWebView, navigation: Option<&WKNavigation>) {
+            if current_url(web_view) != BLANK {
+                waiting::finished(self.mtm(), web_view);
+            }
             if self.is_failure_page(navigation) {
                 self.failure_page_ends();
                 return;
@@ -167,7 +173,8 @@ define_class!(
         }
 
         #[unsafe(method(webViewWebContentProcessDidTerminate:))]
-        fn process_terminated(&self, _web_view: &WKWebView) {
+        fn process_terminated(&self, web_view: &WKWebView) {
+            waiting::uncover(web_view);
             self.failure_page_ends();
             runtime::emit(Event::WebProcessTerminated { webview: self.ivars().webview });
         }
@@ -343,7 +350,8 @@ impl NavigationDelegate {
                 || unsafe { action.buttonNumber() } == MIDDLE_BUTTON);
         let leaves_chrome = self.ivars().chrome && main_frame && !is_chrome_url(&url) && !url.starts_with("about:");
         if wants_new_tab || leaves_chrome {
-            runtime::emit(Event::NewWindowRequested { webview: self.ivars().webview, url, user_gesture: true });
+            let behind = wants_new_tab && !self.ivars().chrome && !unsafe { action.modifierFlags() }.contains(NSEventModifierFlags::Shift);
+            runtime::emit(Event::NewWindowRequested { webview: self.ivars().webview, url, user_gesture: true, behind });
             return WKNavigationActionPolicy::Cancel;
         }
         WKNavigationActionPolicy::Allow
