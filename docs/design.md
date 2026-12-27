@@ -389,11 +389,20 @@ Every clickable control has a hover fill, a stronger pressed fill and a focus ri
 - In lists (tab rows, command bar results, menus, tree) the whole row highlights instead of a ring.
 - Tab order follows reading order. No positive `tabindex`. Composite widgets use roving focus: one Tab stop, arrows inside, Home and End to the ends. Opening a transient surface moves focus into it. Closing returns focus to what opened it. Focus never moves without a user action and never moves when content replaces a skeleton.
 - What an agent or a page in the background does never takes the keyboard from a person who types in a page or in the address field. An agent cannot open the command bar, its peek is always the small card in the corner, and the sidebar or the downloads it shows leave the keyboard alone.
-- A page gets Escape first. Escape stops loading or closes the peek only when the page did not use it.
+- A page gets Escape first, on every platform. Escape stops loading or closes the peek only when the page did not use it.
+- One press does one thing. A handler that uses a key calls `preventDefault`, or the browser acts on the same press. While an input method composes text, the interface leaves every key alone.
+- The Menu key and Shift+F10 open the menu of what has focus: a page menu opens at the link or field in use, and a page with its own menu gets the event first. Whatever a menu closes over gets focus back.
+- What a pointer can drag, keys can move: Alt+Up and Alt+Down move a tab in the list or a Space in the switcher, menus offer the same, and the new position is announced once.
+- Focus never lands behind a popover. The downloads close when focus goes to a control they cover.
+- A button that asks for a second press takes the question back on Escape and keeps focus.
+- A list that is not a native list tells its length and each item its position.
 - The warning about a dangerous site starts on Go back. Escape goes back too. Open anyway takes a click or Space, never Enter.
 - A site with a bad certificate shows a page of the browser with the address, what is wrong, Go back and Try again. It starts on Go back and offers no way to continue.
 - Escape steps back one level: clear a field with text, then close the topmost layer. Outside click dismisses transient surfaces unless an operation in progress owns them. Dialogs with unsaved input ask before discarding.
 - Platform and browser-standard shortcuts are never repurposed: address, new tab, close tab, reopen, find, reload, back, forward, zoom, tab 1 to 9. Custom shortcuts exist only for the most frequent orbweave commands. Shortcuts appear in menus, tooltips and command bar results in `<kbd>`, with macOS modifiers ordered ⌃ ⌥ ⇧ ⌘.
+- Default shortcuts leave alone what editors on sites use (save, bold, italic, link and the like). On Windows and Linux none uses Ctrl with Alt, which types letters on many keyboards and switches workspaces on many desktops. Every key that works is listed in Settings, Shortcuts and can be changed there.
+- Tab that leaves a page lands on the first control of the interface at once, and Shift+Tab that leaves the interface lands on the last control of the page. No press is lost between the two.
+- On Linux a screen reader may start after the browser. The engine asks which events are wanted only when a page process starts, because its bus filter drops later news of it. orbweave therefore asks for focus, caret and selection events itself from the start. Changes of text and live regions stay off until a reader runs, since they double the work of a busy page: a reader that starts late gets them from pages opened after it, and from the interface after a restart of the browser.
 
 ## Motion
 

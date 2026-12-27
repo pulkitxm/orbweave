@@ -3,6 +3,7 @@
 
   const { POINTERS, pointer, key, press } = root.LayoutFrame;
   const { check, snapshot, shifts, shown } = root.LayoutMeasure;
+  const Pages = root.LayoutPages;
 
   const ICON = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" fill="#4263eb"/></svg>');
 
@@ -339,11 +340,11 @@
     'the buttons name their shortcuts': async (problems) => {
       const ui = await open('agents=1', 1000, 700);
       const nav = (action, shortcut) => ({ id: 'history.nav', args: { action, wait: false }, title: action, shortcut });
-      ui.core.deliver({ type: 'commands', commands: [nav('back', 'Alt+Left'), nav('reload', 'Ctrl+R'), { id: 'palette.open', title: 'New tab', shortcut: 'Ctrl+T' }, { id: 'sidebar.toggle', title: 'Show or hide sidebar', shortcut: 'Ctrl+S' }] });
+      ui.core.deliver({ type: 'commands', commands: [nav('back', 'Alt+Left'), nav('reload', 'Ctrl+R'), { id: 'palette.open', title: 'New tab', shortcut: 'Ctrl+T' }, { id: 'sidebar.toggle', title: 'Show or hide sidebar', shortcut: 'Ctrl+Shift+B' }] });
       await ui.change((state) => (state.platform = 'linux'));
       const tips = ui.all('.sidebar button').map((node) => node.title);
       for (const tip of ['Back (Alt+Left)', 'Reload (Ctrl+R)', 'New tab (Ctrl+T)']) same(problems, 'a button says ' + tip, tips.includes(tip), true);
-      same(problems, 'the sidebar button names its shortcut', tips.some((tip) => tip.endsWith('(Ctrl+S)')), true);
+      same(problems, 'the sidebar button names its shortcut', tips.some((tip) => tip.endsWith('(Ctrl+Shift+B)')), true);
       ui.close();
     },
     'a new tab waits for an address': async (problems) => {
@@ -714,6 +715,153 @@
       same(problems, 'with an agent the keyboard goes to it', await asked('agents=1', {}), 'interface true');
       same(problems, 'without one the page keeps the keyboard', await asked('agents=1', {}, (ui) => ui.change((state) => (state.agents = []))), 'page false');
       same(problems, 'an agent that asks leaves the keyboard alone', await asked('agents=1', { quiet: true }), ' false');
+    },
+    'Escape is used by one thing at a time': async (problems) => {
+      const ui = await open('agents=1', 1000, 700);
+      const row = ui.find('.row-tab');
+      pointer(ui, row, 'pointerdown', { button: 0 });
+      pointer(ui, row, 'pointermove', { clientX: 60, clientY: 400 });
+      await ui.advance();
+      same(problems, 'a tab is dragged', !!ui.chrome.ui.drag, true);
+      same(problems, 'a drag uses Escape', key(ui, 'Escape'), true);
+      same(problems, 'the drag ends', !!ui.chrome.ui.drag, false);
+      ui.core.deliver({ type: 'palette', mode: 'new_tab', query: 'zzzz' });
+      await ui.advance(600);
+      const clear = ui.find('.palette button');
+      same(problems, 'the command bar offers a button', !!clear, true);
+      if (clear) clear.focus();
+      same(problems, 'the command bar uses Escape on its button', key(ui, 'Escape'), true);
+      await ui.advance();
+      same(problems, 'the command bar is closed', shown(ui.find('.palette')), false);
+      ui.close();
+    },
+    'Escape in the choice to delete a Space goes back to the Space': async (problems) => {
+      const ui = await open('agents=1', 1000, 700);
+      const button = ui.find('.space-btn[aria-current]');
+      button.focus();
+      key(ui, 'F10', { shiftKey: true });
+      await ui.advance();
+      key(ui, 'End');
+      ui.view.document.activeElement.click();
+      await ui.advance();
+      same(problems, 'the choice is open', ui.find('.menu').getAttribute('aria-label').startsWith('Delete '), true);
+      key(ui, 'Escape');
+      await ui.advance();
+      same(problems, 'the Space has the keyboard', ui.view.document.activeElement === ui.find('.space-btn[aria-current]'), true);
+      ui.close();
+    },
+    'a Space is moved and renamed with keys': async (problems) => {
+      const ui = await open('agents=1', 1000, 700);
+      const order = () => ui.core.state.spaces.map((space) => space.id).join();
+      const spaces = order().split(',');
+      const button = () => ui.find('.space-btn[data-id="' + spaces[0] + '"]');
+      button().focus();
+      same(problems, 'the first Space cannot go further', key(ui, 'ArrowUp', { altKey: true }), true);
+      await ui.advance();
+      same(problems, 'nothing was sent', sent(ui, 'space.reorder').length, 0);
+      key(ui, 'ArrowDown', { altKey: true });
+      await ui.advance(600);
+      same(problems, 'the order', order(), [spaces[1], spaces[0]].concat(spaces.slice(2)).join());
+      same(problems, 'the moved Space keeps the keyboard', ui.view.document.activeElement === button(), true);
+      same(problems, 'the move is told', ui.all('[role="status"]').map((node) => node.textContent).join(''), 'Personal, 2 of 3');
+      key(ui, 'F10', { shiftKey: true });
+      await ui.advance();
+      const labels = ui.all('.menu [role="menuitem"]').filter((node) => !node.getAttribute('aria-disabled')).map((node) => node.querySelector('.menu-label').textContent);
+      same(problems, 'the menu moves it back', labels.includes('Move earlier'), true);
+      key(ui, 'Escape');
+      await ui.advance();
+      key(ui, 'F2');
+      await ui.advance();
+      same(problems, 'F2 renames the Space', ui.view.document.activeElement.classList.contains('rename'), true);
+      ui.close();
+    },
+    'results and downloads tell their place': async (problems) => {
+      const ui = await open('agents=1', 1000, 700);
+      OPENERS.downloads[1](ui);
+      await ui.advance();
+      const list = ui.find('.download-list');
+      same(problems, 'downloads are a list', list && list.getAttribute('role'), 'list');
+      same(problems, 'each download is an item', ui.all('.download').every((node) => node.getAttribute('role') === 'listitem'), true);
+      ui.core.deliver({ type: 'palette', mode: 'new_tab', query: 'a' });
+      await ui.advance(600);
+      const results = ui.all('.palette [role="option"]');
+      same(problems, 'there are results', results.length > 1, true);
+      same(problems, 'each result knows its place', results.map((node) => node.getAttribute('aria-posinset') + '/' + node.getAttribute('aria-setsize')).join(), results.map((_, at) => at + 1 + '/' + results.length).join());
+      ui.close();
+    },
+    'the keyboard never goes behind the downloads': async (problems) => {
+      const ui = await open('agents=1', 1000, 700);
+      OPENERS.downloads[1](ui);
+      await ui.advance();
+      ui.find('.row-tab').focus();
+      same(problems, 'downloads stay open beside the tabs', shown(ui.find('.downloads')), true);
+      const area = ui.find('.downloads').getBoundingClientRect();
+      const behind = ui.all('.agents button').find((node) => node.getBoundingClientRect().bottom > area.top);
+      same(problems, 'a button is behind the downloads', !!behind, true);
+      if (behind) behind.focus();
+      same(problems, 'downloads close for it', shown(ui.find('.downloads')), false);
+      same(problems, 'it keeps the keyboard', ui.view.document.activeElement === behind, true);
+      ui.close();
+    },
+    'keys of an input method stay with the text': async (problems) => {
+      const ui = await open('agents=1', 1000, 700);
+      for (const [name, pressed] of [['Escape', { isComposing: true }], ['Enter', { keyCode: 229 }], ['ArrowDown', { isComposing: true }]]) {
+        ui.core.deliver({ type: 'palette', mode: 'new_tab', query: 'a' });
+        await ui.advance(600);
+        same(problems, name + ' while composing is left alone', key(ui, name, pressed), false);
+        await ui.advance();
+        same(problems, 'the command bar stays open after ' + name, shown(ui.find('.palette')), true);
+      }
+      ui.close();
+    },
+    'Escape in Settings goes one step back': async (problems) => {
+      const ui = await Pages.open('settings', 100, Pages.filled);
+      const at = () => ui.view.document.activeElement;
+      const field = ui.find('.settings-search');
+      field.focus();
+      same(problems, 'an empty search leaves Escape alone', key(ui, 'Escape'), false);
+      field.value = 'tabs';
+      field.dispatchEvent(new ui.view.Event('input'));
+      same(problems, 'a search uses Escape', key(ui, 'Escape'), true);
+      same(problems, 'the search is empty', field.value, '');
+      await Pages.SETTINGS.boosts(ui);
+      same(problems, 'the form is open', !!at().closest('.entry-form'), true);
+      same(problems, 'the form uses Escape', key(ui, 'Escape'), true);
+      same(problems, 'the button that opened it has the keyboard', at().textContent, 'Add Boost');
+      const remove = ui.all('.btn.danger').find((node) => node.textContent === 'Remove');
+      remove.focus();
+      remove.click();
+      same(problems, 'the button asks again', remove.dataset.confirm, 'true');
+      same(problems, 'the question uses Escape', key(ui, 'Escape'), true);
+      same(problems, 'the question is gone', remove.dataset.confirm, 'false');
+      same(problems, 'the button keeps the keyboard', at() === remove, true);
+      same(problems, 'the next Escape is left alone', key(ui, 'Escape'), false);
+      ui.close();
+    },
+    'Escape in the library goes one step back': async (problems) => {
+      const ui = await Pages.open('library', 100, Pages.spaces);
+      await Pages.LIBRARY.history(ui);
+      const field = ui.find('input.search');
+      field.focus();
+      same(problems, 'an empty search leaves Escape alone', key(ui, 'Escape'), false);
+      field.value = 'word';
+      field.dispatchEvent(new ui.view.Event('input'));
+      same(problems, 'a search uses Escape', key(ui, 'Escape'), true);
+      same(problems, 'the search is empty', field.value, '');
+      ui.close();
+    },
+    'a shortcut comes while the keyboard is on its way to the page': async (problems) => {
+      for (const over of ['the command bar', 'the find bar', 'downloads', 'the sidebar', 'agent activity']) {
+        const ui = await open('agents=1', 1000, 700);
+        ui.core.deliver({ type: 'focus', target: 'page' });
+        key(ui, 'E', { ctrlKey: true, shiftKey: true });
+        if (over === 'agent activity') ui.core.deliver({ type: 'agents' });
+        else OPENERS[over][1](ui);
+        await ui.advance();
+        const asked = ui.core.log.filter((sent) => sent.type === 'focus').map((sent) => sent.target);
+        same(problems, over + ' has the last word on the keyboard', asked.pop(), 'interface');
+        ui.close();
+      }
     },
     'an agent reports a failure': async (problems) => {
       const ui = await open('agents=1', 1000, 700);

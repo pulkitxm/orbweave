@@ -193,7 +193,7 @@
   function historyItems(hits, terms, mode, tab, open) {
     const listed = new Set(open.map((item) => item.url));
     return (hits || [])
-      .filter((hit) => !listed.has(hit.url))
+      .filter((hit) => !listed.has(hit.url) && match((hit.title || '') + ' ' + hit.url, terms))
       .map((hit) => Object.assign({ kind: 'history', id: 'history:' + hit.url, title: hit.title || hit.url, url: hit.url, subtitle: root.OrbFormat.displayUrl(hit.url), icon: 'reset' }, openItem(hit.url, mode, tab)))
       .map((item, index) => Object.assign(item, best(item, terms) || { score: 0, matches: [] }, { order: index }));
   }

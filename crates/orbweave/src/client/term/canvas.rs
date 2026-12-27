@@ -160,7 +160,7 @@ impl Canvas {
             return Ok(None);
         }
         self.digest = Some(digest);
-        let frame = base64::decode(png).ok().and_then(|bytes| Frame::decode_png(&bytes));
+        let frame = Frame::decode_png(&base64::decode(png).map_err(|_| "the screenshot is not base64 text")?);
         let next = match (frame, self.mode) {
             (Some(frame), _) => frame,
             (None, Mode::Sixel) => return Err("the screenshot is not a readable PNG".into()),
@@ -365,6 +365,16 @@ mod tests {
     use super::*;
 
     const WHOLE: Area = Area { col: 0, row: 0, cols: 80, rows: 23, x: 0, y: 0, width: 640, height: 368 };
+
+    #[test]
+    fn a_picture_that_is_not_base64_never_reaches_the_terminal() {
+        let surface = Surface { cols: 80, rows: 23, width: 640, height: 368, measured: true };
+        for mode in [Mode::Kitty, Mode::Iterm, Mode::Sixel] {
+            for picture in ["QUJD\x1b\\\x1b]0;title\x07", "\x07rest", "é", "AAAA\u{9b}2J"] {
+                assert!(Canvas::new(mode, true).draw(picture, &surface).is_err(), "{picture:?}");
+            }
+        }
+    }
 
     #[test]
     fn images_are_chunked_for_kitty_and_inline_for_iterm() {

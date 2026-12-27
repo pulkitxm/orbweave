@@ -13,7 +13,7 @@ use crate::{Ctx, machine};
 
 const FILL_VALUE: &str = "Ada Lovelace Testing";
 
-struct Mcp {
+pub struct Mcp {
     child: Child,
     stdin: ChildStdin,
     lines: Receiver<String>,
@@ -21,11 +21,11 @@ struct Mcp {
 }
 
 impl Mcp {
-    fn start(ctx: &Ctx, session: &Session) -> Result<(Mcp, u64), String> {
+    pub fn start(ctx: &Ctx, session: &Session, agent: &str) -> Result<(Mcp, u64), String> {
         let start = orbweave_sys::clock::monotonic_ns();
         let mut child = ctx
             .setup
-            .client(session, "bench-mcp")
+            .client(session, agent)
             .args(["--no-launch", "mcp", "--profile", "full"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -72,7 +72,7 @@ impl Mcp {
         }
     }
 
-    fn tool(&mut self, name: &str, arguments: Value) -> (u64, Result<Value, String>) {
+    pub fn tool(&mut self, name: &str, arguments: Value) -> (u64, Result<Value, String>) {
         match self.request("tools/call", json!({"name": name, "arguments": arguments})) {
             Ok((spent, result)) if result["isError"] == true => {
                 (spent, Err(result["content"][0]["text"].as_str().unwrap_or("tool error").to_owned()))
@@ -82,7 +82,7 @@ impl Mcp {
         }
     }
 
-    fn stop(mut self) {
+    pub fn stop(mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
@@ -249,7 +249,7 @@ pub fn run(ctx: &Ctx) -> Result<(), String> {
     let mut startup_conditions = Vec::new();
     for i in 0..(warmup + runs.min(10)) {
         let conditions = machine::conditions();
-        let (mut mcp, init) = Mcp::start(ctx, &session)?;
+        let (mut mcp, init) = Mcp::start(ctx, &session, "bench-mcp")?;
         let listed = mcp.request("tools/list", json!({}));
         mcp.stop();
         if i >= warmup {
@@ -264,7 +264,7 @@ pub fn run(ctx: &Ctx) -> Result<(), String> {
         eprintln!("agent: cli round {}/{}", i + 1, warmup + runs);
         cli_round(ctx, &session, i, &mut table, i >= warmup);
     }
-    let (mut mcp, _) = Mcp::start(ctx, &session)?;
+    let (mut mcp, _) = Mcp::start(ctx, &session, "bench-mcp")?;
     for i in 0..(warmup + runs) {
         eprintln!("agent: mcp round {}/{}", i + 1, warmup + runs);
         mcp_round(ctx, &mut mcp, i, &mut table, i >= warmup);

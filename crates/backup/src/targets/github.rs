@@ -1,7 +1,9 @@
-use super::{Destination, MAX_SHARED_DEVICES, RemoteBundle, SYNC_DIR, SharedFiles, check_bundle_name, shared_device, sort_newest_first};
+use super::{
+    Destination, MAX_SHARED_DEVICES, RemoteBundle, SYNC_DIR, SharedFiles, check_bundle_name, expired_of, shared_device, sort_newest_first,
+};
 use crate::bundle::EXTENSION;
 use crate::error::{Error, Result};
-use crate::retention::{DAY_MS, select_expired};
+use crate::retention::DAY_MS;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -125,7 +127,7 @@ impl Runner for SystemRunner {
             Some(path) => Stdio::from(File::create(path)?),
             None => Stdio::piped(),
         };
-        let mut command = Command::new(&self.program);
+        let mut command = orbweave_sys::process::command(&self.program);
         command.args(args).envs(self.env.iter().map(|(name, value)| (name, value)));
         command.stdin(Stdio::null()).stdout(stdout).stderr(Stdio::piped());
         without_window(&mut command);
@@ -367,6 +369,14 @@ impl Release {
         note(&self.notes, "kind: ").filter(|kind| kind.starts_with(RELEASE_KIND))?;
         check_bundle_name(&format!("{}.{EXTENSION}", self.tag)).ok()
     }
+}
+
+fn changed_bundles(releases: &[Release]) -> Vec<String> {
+    let bundles = releases.iter().filter_map(Release::bundle);
+    bundles
+        .filter(|(_, asset, sha256)| asset.digest.as_ref().is_some_and(|digest| digest != sha256))
+        .map(|(bundle, _, _)| bundle.name)
+        .collect()
 }
 
 pub struct GitHub<R: Runner> {
@@ -787,12 +797,17 @@ impl<R: Runner> Destination for GitHub<R> {
         })
     }
 
+    fn damaged(&self, _listed: &[RemoteBundle]) -> Vec<String> {
+        self.keep_trying(|| self.releases()).map(|releases| changed_bundles(&releases)).unwrap_or_default()
+    }
+
     fn prune(&self, keep: usize) -> Result<Vec<String>> {
         let releases = self.keep_trying(|| self.releases())?;
         let own: Vec<&Release> = releases.iter().filter(|release| release.device() == self.device).collect();
         let names: Vec<String> = own.iter().filter_map(|release| Some(release.bundle()?.0.name)).collect();
-        let expired = select_expired(&names, keep);
-        let old = orbweave_sys::now_ms() - DAY_MS;
+        let now = orbweave_sys::now_ms();
+        let expired = expired_of(&names, &changed_bundles(&releases), keep, now);
+        let old = now - DAY_MS;
         for release in own {
             let unwanted = match release.bundle() {
                 Some((bundle, _, _)) => expired.contains(&bundle.name),

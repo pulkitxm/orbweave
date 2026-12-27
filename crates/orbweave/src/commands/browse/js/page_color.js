@@ -7,7 +7,7 @@ const behind = (element) => {
     const color = solid(at);
     if (color) return color;
   }
-  return [document.documentElement, document.body].filter(Boolean).map(solid).find(Boolean) || [255, 255, 255];
+  return [document.documentElement, document.body].filter(Boolean).map(solid).find(Boolean) || null;
 };
 const counts = new Map();
 for (const x of [0.1, 0.5, 0.9]) {

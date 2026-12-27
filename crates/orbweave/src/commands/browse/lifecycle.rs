@@ -19,6 +19,7 @@ use crate::error::{CommandError, ErrorCode};
 pub struct Lifecycle {
     hidden_since: HashMap<String, i64>,
     last_audible: HashMap<String, i64>,
+    last_used: HashMap<String, i64>,
     slept: HashSet<String>,
     sessions: HashMap<String, (String, Vec<u8>)>,
     checking: HashSet<String>,
@@ -60,7 +61,7 @@ pub fn keep_session(browser: &mut Browser, app: &mut App, tab: &str) {
 pub fn sleep_tab(browser: &mut Browser, app: &mut App, tab: &str) {
     keep_session(browser, app, tab);
     if let Some(webview) = browser.tabs.webview(tab) {
-        app.end_page_process(webview);
+        app.end_page_process(webview, false);
     }
     browser.release_webview(app, tab);
 }
@@ -106,9 +107,7 @@ pub fn save_sessions(browser: &mut Browser, app: &mut App) {
             sessions.insert(tab.id.clone(), (browser.tab_url(&tab.id), bytes));
         }
     }
-    if let Err(error) = browser.persist.store().save(HISTORY_FILE, &encode_sessions(&sessions)) {
-        eprintln!("orbweave: saving tab history failed: {error}");
-    }
+    browser.persist.save_later("tab history", move |store| store.save(HISTORY_FILE, &encode_sessions(&sessions)));
 }
 
 pub fn load_sessions(browser: &mut Browser) {
@@ -160,6 +159,10 @@ pub fn hidden(browser: &mut Browser, tab: &str) {
     browser.browse.lifecycle.hidden_since.insert(tab.to_owned(), orbweave_sys::now_ms());
 }
 
+pub fn used(browser: &mut Browser, tab: &str) {
+    browser.browse.lifecycle.last_used.insert(tab.to_owned(), orbweave_sys::now_ms());
+}
+
 pub fn woke(browser: &mut Browser, tab: &str) {
     let lifecycle = &mut browser.browse.lifecycle;
     let was_asleep = lifecycle.slept.remove(tab);
@@ -180,6 +183,7 @@ pub fn forget(browser: &mut Browser, tab: &str) {
     let lifecycle = &mut browser.browse.lifecycle;
     lifecycle.hidden_since.remove(tab);
     lifecycle.last_audible.remove(tab);
+    lifecycle.last_used.remove(tab);
     lifecycle.slept.remove(tab);
     lifecycle.sessions.remove(tab);
     lifecycle.colors.remove(tab);
@@ -222,6 +226,7 @@ pub fn facts(browser: &Browser, tab: &str) -> Option<TabFacts> {
         ephemeral: space.ephemeral,
         audible: live.is_some_and(|live| live.audible),
         last_audible_ms: lifecycle.last_audible.get(tab).copied(),
+        last_used_ms: lifecycle.last_used.get(tab).copied(),
         hidden_since_ms: lifecycle.hidden_since.get(tab).copied().unwrap_or(entry.last_active_ms).max(entry.last_active_ms),
         unsaved: false,
     })

@@ -83,6 +83,22 @@
     else c.input.removeAttribute('aria-invalid');
   }
 
+  function isInvalid(c) {
+    return !!c.input && c.input.getAttribute('aria-invalid') === 'true';
+  }
+
+  function forgive(key) {
+    Format.tell(view.errors.get(key), '');
+    setInvalid(key, false);
+  }
+
+  function typed(spec, input) {
+    input.addEventListener('input', () => {
+      if (isInvalid({ input }) && Model.coerce(spec, input.value).ok) forgive(spec.key);
+    });
+    input.addEventListener('change', () => submit(spec, input.value));
+  }
+
   function chooser(key, name, errorNode, chosen, text) {
     const button = h('button', { class: 'btn', type: 'button' });
     caption(button, text || 'Choose', name);
@@ -122,7 +138,7 @@
       }
       case 'number': {
         const input = h('input', Object.assign({ type: 'number', min: String(spec.min), max: String(spec.max), step: '1' }, aria));
-        input.addEventListener('change', () => submit(spec, input.value));
+        typed(spec, input);
         const node = h('span', { class: 'number' }, [input, spec.unit ? h('span', { class: 'unit', text: spec.unit }) : null]);
         return { node, set: (v) => (input.value = v == null ? '' : String(v)), input };
       }
@@ -137,7 +153,7 @@
       }
       case 'text': {
         const input = h('input', Object.assign({ type: 'text', placeholder: spec.placeholder, spellcheck: 'false' }, aria));
-        input.addEventListener('change', () => submit(spec, input.value));
+        typed(spec, input);
         return { node: input, set: (v) => (input.value = v == null ? '' : String(v)), input };
       }
       case 'folder': {
@@ -791,7 +807,9 @@
     const fields = spec.fields.map((field) => h('label', { class: 'entry' + (field.wide || field.lines ? ' wide' : '') }, [h('span', { text: field.label }), inputs[field.key]]));
     const form = h('form', { class: 'card entry-form', 'aria-label': spec.title, hidden: true, onsubmit }, [heading].concat(fields, [error, h('div', { class: 'entry-actions' }, [cancel, save])]));
     form.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape') close();
+      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return;
+      event.preventDefault();
+      close();
     });
     load(null, {});
     const keep = (ids) => {
@@ -1230,7 +1248,11 @@
     view.query = h('input', { type: 'search', class: 'settings-search', placeholder: 'Search settings', 'aria-label': 'Search settings', spellcheck: 'false', autocomplete: 'off' });
     view.query.addEventListener('input', () => search(view.query.value));
     view.query.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape') clearSearch();
+      if (event.isComposing || !view.query.value) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        return clearSearch();
+      }
       if (!view.query.value.trim() || !['Enter', 'ArrowDown'].includes(event.key)) return;
       event.preventDefault();
       goToResults();
@@ -1339,6 +1361,7 @@
 
   function build() {
     Icons.install(doc);
+    Format.answersEscape(doc);
     view.picker = sectionPicker();
     const nav = h('nav', { class: 'side-nav', 'aria-label': 'Settings sections' });
     const side = h('div', { class: 'side' }, [h('h1', { text: 'Settings' })].concat(searchField(), [view.picker, nav]));
@@ -1390,8 +1413,16 @@
   function render() {
     renderHints();
     view.controls.forEach((c, key) => {
-      if (c.input && doc.activeElement === c.input && c.input.type !== 'checkbox' && c.input.tagName.toLowerCase() !== 'select') return;
-      c.set(Model.get(view.settings, key));
+      const written = c.input && c.input.type !== 'checkbox' && c.input.tagName.toLowerCase() !== 'select';
+      if (written && doc.activeElement === c.input) return;
+      const value = Model.get(view.settings, key);
+      const known = JSON.stringify(value);
+      if (written && isInvalid(c)) {
+        if (known === c.known) return;
+        forgive(key);
+      }
+      c.known = known;
+      c.set(value);
     });
     renderResets();
     renderEngines();

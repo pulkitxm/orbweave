@@ -143,6 +143,30 @@
     });
   });
 
+  test('a number loses its error as soon as it is right again', () => {
+    const key = 'privacy.filter_update_hours';
+    open({ [key]: 24 }, (page) => {
+      const input = page.find(spec(key).label);
+      const told = () => [input.value, page.doc.getElementById('field-privacy-filter_update_hours-error').textContent, input.getAttribute('aria-invalid')];
+      const enter = (value) => {
+        input.value = value;
+        input.fire('input');
+        input.fire('change');
+      };
+      const again = (hours) => page.state({ settings: defaults({ [key]: hours }), platform: 'linux', spaces: [] });
+      enter('0');
+      eq(told(), ['0', 'Between 1 and 720', 'true']);
+      again(24);
+      eq(told(), ['0', 'Between 1 and 720', 'true'], 'news from the browser keeps what was typed next to its error');
+      input.value = '48';
+      input.fire('input');
+      eq(told(), ['48', '', null], 'the error goes while the value is typed');
+      enter('0');
+      again(12);
+      eq(told(), ['12', '', null], 'a new value from elsewhere takes the error away');
+    });
+  });
+
   test('typing a word shows matching settings from every section', () => {
     open(null, (page) => {
       type(page, 'spell');

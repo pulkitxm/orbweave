@@ -1,9 +1,9 @@
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use orbweave_backup::bundle::{Manifest, open_bundle, read_header};
 use orbweave_backup::contents::{BackupInput, CookieRecord, SpaceCookies};
 use orbweave_backup::restore::{Restored, restore};
-use orbweave_backup::retention::select_expired;
 use orbweave_backup::targets::{self, Destination, Env, FolderDestination, GitHub, SystemRunner, Target};
 use orbweave_backup::{BackupOptions, Error as BackupError, run_backup};
 use orbweave_core::history::Visit;
@@ -26,6 +26,7 @@ pub const PRE_RESTORE_DIR: &str = "pre-restore";
 pub const PRE_RESTORE_DAYS: i64 = 30;
 pub const TARGET_KINDS: &[&str] = &["local", "folder", "icloud", "onedrive", "dropbox", "google-drive", "box", "github"];
 const INCLUDES: &[&str] = &["sessions", "history", "site-data"];
+static TURN: Mutex<()> = Mutex::new(());
 
 fn target_flag(name: &'static str) -> Field {
     Field::optional(
@@ -381,6 +382,9 @@ pub fn backup_failure(error: &BackupError) -> Failure {
         BackupError::Crypto(CryptoError::WrongPassword) => {
             "this backup did not open: the password or recovery code is wrong, or the file is damaged; use the recovery code saved on the machine that made it".to_owned()
         }
+        BackupError::Crypto(CryptoError::Unsupported(what)) if what.starts_with("cipher") || what.ends_with("on this OS") => {
+            "this backup was made on another kind of computer and opens only on one like it; choose a backup made on this system".to_owned()
+        }
         BackupError::Format(_) | BackupError::Crypto(CryptoError::Corrupt(_)) => format!("{error}; choose another backup"),
         _ => error.to_string(),
     };
@@ -411,6 +415,68 @@ pub fn keychain_service() -> String {
 
 pub const NO_KEY_YET: &str = "there is no backup key in the keychain yet; run the first sealed backup from your own terminal or settings so you can save its recovery code";
 
+pub fn one_at_a_time<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+    lock.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub trait Keychain {
+    fn get(&self) -> Result<Option<Vec<u8>>, String>;
+    fn set(&self, code: &str) -> Result<(), String>;
+}
+
+struct OsKeychain;
+
+impl Keychain for OsKeychain {
+    fn get(&self) -> Result<Option<Vec<u8>>, String> {
+        orbweave_sys::keychain::get(&keychain_service(), KEYCHAIN_ACCOUNT).map_err(|error| error.to_string())
+    }
+
+    fn set(&self, code: &str) -> Result<(), String> {
+        orbweave_sys::keychain::set(&keychain_service(), KEYCHAIN_ACCOUNT, code.as_bytes()).map_err(|error| error.to_string())
+    }
+}
+
+#[derive(Default)]
+struct NewKey {
+    untold: Option<String>,
+}
+
+static NEW_KEY: Mutex<NewKey> = Mutex::new(NewKey { untold: None });
+
+impl NewKey {
+    fn read_or_make(&mut self, keychain: &dyn Keychain, may_create: bool) -> Result<Key, String> {
+        if let Some(secret) = keychain.get()? {
+            let code = String::from_utf8_lossy(&secret).into_owned();
+            let recovery = self.untold.clone().filter(|untold| *untold == code && may_create);
+            return Ok(Key { password: Some(code), source: "keychain", recovery });
+        }
+        if !may_create {
+            return Err(NO_KEY_YET.to_owned());
+        }
+        let mut bytes = [0u8; 20];
+        orbweave_sys::random::random_bytes(&mut bytes);
+        let code = recovery_code(&bytes);
+        keychain.set(&code)?;
+        self.untold = Some(code.clone());
+        Ok(Key { password: Some(code.clone()), source: "keychain", recovery: Some(code) })
+    }
+}
+
+pub fn untold_code() -> Option<String> {
+    one_at_a_time(&NEW_KEY).untold.clone()
+}
+
+pub fn code_was_told() {
+    one_at_a_time(&NEW_KEY).untold = None;
+}
+
+pub const NEW_CODE: &str =
+    "Your backups are now encrypted with a new recovery code. Save it from Settings, Backups: another computer asks for it.";
+
+pub fn bundle_key() -> Result<Option<String>, String> {
+    Ok(OsKeychain.get()?.map(|secret| String::from_utf8_lossy(&secret).into_owned()))
+}
+
 pub fn writing_key(given: Option<String>, needed: bool, may_create: bool) -> Result<Key, String> {
     if let Some(password) = given {
         return Ok(Key { password: Some(password), source: "password", recovery: None });
@@ -418,47 +484,24 @@ pub fn writing_key(given: Option<String>, needed: bool, may_create: bool) -> Res
     if !needed {
         return Ok(Key { password: None, source: "none", recovery: None });
     }
-    let service = keychain_service();
-    match orbweave_sys::keychain::get(&service, KEYCHAIN_ACCOUNT).map_err(|e| e.to_string())? {
-        Some(secret) => Ok(Key { password: Some(String::from_utf8_lossy(&secret).into_owned()), source: "keychain", recovery: None }),
-        None if !may_create => Err(NO_KEY_YET.to_owned()),
-        None => {
-            let mut bytes = [0u8; 20];
-            orbweave_sys::random::random_bytes(&mut bytes);
-            let code = recovery_code(&bytes);
-            orbweave_sys::keychain::set(&service, KEYCHAIN_ACCOUNT, code.as_bytes()).map_err(|e| e.to_string())?;
-            Ok(Key { password: Some(code.clone()), source: "keychain", recovery: Some(code) })
-        }
-    }
+    one_at_a_time(&NEW_KEY).read_or_make(&OsKeychain, may_create)
 }
 
 fn show_code(ctx: &mut Ctx<'_>, _args: Value, responder: Responder) {
-    background(
-        ctx.browser,
-        "backup-code",
-        || orbweave_sys::keychain::get(&keychain_service(), KEYCHAIN_ACCOUNT).map_err(|error| error.to_string()),
-        move |_browser, _app, found| match found {
-            Ok(Some(secret)) => responder.ok(json!({ "recoveryCode": String::from_utf8_lossy(&secret) })),
-            Ok(None) => responder.fail(
-                CommandError::not_found("there is no recovery code yet; the first encrypted backup makes it").with_hint("backup run"),
-            ),
-            Err(error) => responder.fail(CommandError::new(ErrorCode::NeedsHuman, error)),
-        },
-    );
-}
-
-pub fn forget_unused_key(recovery: Option<String>) {
-    if recovery.is_some() {
-        let _ = orbweave_sys::keychain::delete(&keychain_service(), KEYCHAIN_ACCOUNT);
-    }
+    background(ctx.browser, "backup-code", bundle_key, move |_browser, _app, found| match found {
+        Ok(Some(code)) => responder.ok(json!({ "recoveryCode": code })),
+        Ok(None) => responder
+            .fail(CommandError::not_found("there is no recovery code yet; the first encrypted backup makes it").with_hint("backup run")),
+        Err(error) => responder.fail(CommandError::new(ErrorCode::NeedsHuman, error)),
+    });
 }
 
 pub fn reading_key(given: Option<String>) -> Result<Key, String> {
     if let Some(password) = given {
         return Ok(Key { password: Some(password), source: "password", recovery: None });
     }
-    match orbweave_sys::keychain::get(&keychain_service(), KEYCHAIN_ACCOUNT).map_err(|e| e.to_string())? {
-        Some(secret) => Ok(Key { password: Some(String::from_utf8_lossy(&secret).into_owned()), source: "keychain", recovery: None }),
+    match bundle_key()? {
+        Some(code) => Ok(Key { password: Some(code), source: "keychain", recovery: None }),
         None => Err("this bundle is sealed and the keychain has no backup key; pass --password with the password or recovery code".into()),
     }
 }
@@ -603,7 +646,9 @@ pub fn unchanged(runs: &Value, target: &str, print: &str, destination: &dyn Dest
         return None;
     }
     let name = previous.get("name").and_then(Value::as_str)?;
-    destination.list().ok()?.iter().any(|bundle| bundle.name == name).then(|| name.to_owned())
+    let listed = destination.list().ok()?;
+    let last = listed.iter().find(|bundle| bundle.name == name)?;
+    destination.damaged(std::slice::from_ref(last)).is_empty().then(|| name.to_owned())
 }
 
 fn remember_run(target: &str, print: &str, name: &str) {
@@ -718,7 +763,10 @@ pub fn start_backup(browser: &mut Browser, app: &mut App, request: Request, fini
                     cookies,
                     website_data: Vec::new(),
                 };
+                let whole = request.space.is_none();
                 let target = request.target;
+                let made_for = target.clone();
+                let first_use = !user_targets(&browser.settings.backup).contains(&target);
                 let sealed = input.holds_sessions() || browser.settings.backup.encrypt || target.always_sealed();
                 let keep = browser.settings.backup.keep.max(1) as usize;
                 let password = request.password;
@@ -727,15 +775,17 @@ pub fn start_backup(browser: &mut Browser, app: &mut App, request: Request, fini
                     browser,
                     "backup",
                     move || {
+                        let _turn = one_at_a_time(&TURN);
                         let key = writing_key(password, sealed, may_create)
                             .map_err(|e| Failure::Command(CommandError::new(ErrorCode::NeedsHuman, e).with_hint("ask_human")))?;
-                        let destination = match destination_for(&target) {
-                            Ok(destination) => destination,
-                            Err(failure) => {
-                                forget_unused_key(key.recovery);
-                                return Err(failure);
-                            }
-                        };
+                        if let Target::Folder(path) = &target
+                            && first_use
+                            && path.is_absolute()
+                            && last_runs().get(target.to_string()).is_none()
+                        {
+                            std::fs::create_dir_all(path).map_err(|error| backup_failure(&error.into()))?;
+                        }
+                        let destination = destination_for(&target)?;
                         let cookies: usize = input.cookies.iter().map(|space| space.cookies.len()).sum();
                         let spaces = input.state.as_ref().map_or(0, |state| state.spaces.len());
                         let print = fingerprint(&input, &target, key.password.is_some());
@@ -758,13 +808,7 @@ pub fn start_backup(browser: &mut Browser, app: &mut App, request: Request, fini
                             }));
                         }
                         let options = BackupOptions { password: key.password.clone(), compress: true };
-                        let report = match run_backup(&input, destination.as_ref(), &options, keep) {
-                            Ok(report) => report,
-                            Err(error) => {
-                                forget_unused_key(key.recovery);
-                                return Err(backup_failure(&error));
-                            }
-                        };
+                        let report = run_backup(&input, destination.as_ref(), &options, keep).map_err(|error| backup_failure(&error))?;
                         let mut skipped = skipped;
                         if let Some(reason) = report.prune_problem {
                             skipped.push(json!({ "part": "prune", "reason": reason }));
@@ -784,12 +828,15 @@ pub fn start_backup(browser: &mut Browser, app: &mut App, request: Request, fini
                         });
                         if let Some(code) = key.recovery {
                             answer["recoveryCode"] = json!(code);
+                            code_was_told();
                         }
                         Ok(answer)
                     },
                     move |browser, app, outcome: Result<Value, Failure>| {
                         if let Ok(answer) = &outcome {
-                            browser.settings.backup.last_backup_ms = Some(orbweave_sys::now_ms());
+                            if whole && made_for == Target::from_setting(&browser.settings.backup.target) {
+                                super::schedule::backed_up(browser);
+                            }
                             browser.events.emit("backup.done", json!({ "name": answer["name"], "target": answer["target"] }));
                             browser.changed();
                         }
@@ -877,8 +924,27 @@ pub struct Fetched {
     pub name: String,
 }
 
+fn staging_dir() -> PathBuf {
+    orbweave_sys::paths::data_dir().join("staging")
+}
+
 pub fn scratch_dir(label: &str) -> PathBuf {
-    orbweave_sys::paths::data_dir().join("staging").join(format!("{label}-{:016x}", orbweave_sys::random_u64()))
+    staging_dir().join(format!("{label}-{:016x}", orbweave_sys::random_u64()))
+}
+
+pub fn on_start(browser: &mut Browser) {
+    let left: Vec<PathBuf> = std::fs::read_dir(staging_dir()).into_iter().flatten().flatten().map(|entry| entry.path()).collect();
+    if left.is_empty() {
+        return;
+    }
+    let clear = move || {
+        for path in &left {
+            if let Err(error) = std::fs::remove_dir_all(path) {
+                eprintln!("orbweave: clearing what an interrupted backup or restore left failed: {error}");
+            }
+        }
+    };
+    background(browser, "backup-clear", clear, |_browser, _app, ()| {});
 }
 
 pub fn no_backups(destination: &dyn Destination) -> CommandError {
@@ -976,7 +1042,7 @@ fn prune(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         move || {
             let destination = targets::resolve(&target, &Env::current()).map_err(|e| backup_failure(&e))?;
             let names: Vec<String> = destination.list().map_err(|e| backup_failure(&e))?.into_iter().map(|b| b.name).collect();
-            let removed = if dry_run { select_expired(&names, keep) } else { destination.prune(keep).map_err(|e| backup_failure(&e))? };
+            let removed = if dry_run { destination.expired(keep) } else { destination.prune(keep) }.map_err(|e| backup_failure(&e))?;
             Ok(json!({ "target": target.to_string(), "removed": removed, "kept": names.len() - removed.len(), "dryRun": dry_run }))
         },
         move |_browser, _app, outcome: Result<Value, Failure>| responder.send(outcome),
@@ -1154,7 +1220,16 @@ pub fn merge_settings(current: &Settings, restored: Settings) -> Settings {
     merged.backup.schedules = current.backup.schedules.clone();
     merged.backup.target = current.backup.target.clone();
     merged.backup.last_backup_ms = current.backup.last_backup_ms;
+    let (mine, page) = (&current.page, &mut merged.page);
+    page.vault = keep_saved(&mine.vault, &page.vault, |a, b| a.id == b.id || (&a.origin, &a.username) == (&b.origin, &b.username));
+    page.cards = keep_saved(&mine.cards, &page.cards, |a, b| a.id == b.id);
+    page.passkeys = keep_saved(&mine.passkeys, &page.passkeys, |a, b| a.id == b.id);
     merged
+}
+
+fn keep_saved<T: Clone>(mine: &[T], restored: &[T], same: impl Fn(&T, &T) -> bool) -> Vec<T> {
+    let missing = restored.iter().filter(|entry| !mine.iter().any(|own| same(own, entry)));
+    mine.iter().chain(missing).cloned().collect()
 }
 
 fn release_space_tabs(browser: &mut Browser, app: &mut App, space: &str) {
@@ -1294,8 +1369,10 @@ fn apply_whole(browser: &mut Browser, app: &mut App, restored: &Restored, replac
             browser.release_webview(app, tab);
             browser.agents.forget_tab(tab);
         }
-        if let Some(window) = browser.windows.list.first_mut() {
+        for window in &mut browser.windows.list {
             window.active_tab = None;
+            window.peek = None;
+            window.shown.clear();
         }
         let keep: Vec<Space> = browser.state.spaces.iter().filter(|space| space.ephemeral).cloned().collect();
         state.spaces.extend(keep);
@@ -1495,6 +1572,7 @@ fn restore_bundle(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
                     };
                     let active = browser.state.active().id.clone();
                     super::spaces::switch_to(browser, app, &active);
+                    browser.refill_windows(app);
                     if applied.settings {
                         super::schedule::reschedule(browser);
                     }
@@ -1643,7 +1721,7 @@ pub fn targets_lines(value: &Value) -> String {
 
 #[cfg(test)]
 mod tests {
-    use orbweave_core::BackupTarget;
+    use orbweave_core::{BackupTarget, CardEntry, VaultEntry};
 
     use super::*;
 
@@ -1744,6 +1822,43 @@ mod tests {
         assert!(guard_agent(&human, &policy, &elsewhere, &json!({ "password": "hunter2" })).is_ok());
     }
 
+    #[derive(Default)]
+    struct TestKeychain(std::cell::RefCell<Option<Vec<u8>>>);
+
+    impl Keychain for TestKeychain {
+        fn get(&self) -> Result<Option<Vec<u8>>, String> {
+            Ok(self.0.borrow().clone())
+        }
+
+        fn set(&self, code: &str) -> Result<(), String> {
+            *self.0.borrow_mut() = Some(code.as_bytes().to_vec());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_new_key_stays_after_a_failed_run_and_its_code_is_told_by_the_next() {
+        let keychain = TestKeychain::default();
+        let mut key = NewKey::default();
+        assert_eq!(key.read_or_make(&keychain, false).err().as_deref(), Some(NO_KEY_YET));
+        let first = key.read_or_make(&keychain, true).unwrap();
+        let next = key.read_or_make(&keychain, true).unwrap();
+        assert_eq!((&next.password, &next.recovery), (&first.password, &first.recovery));
+        assert!(next.recovery.is_some());
+        assert!(key.read_or_make(&keychain, false).unwrap().recovery.is_none(), "an agent never sees the code");
+        key.untold = None;
+        let later = key.read_or_make(&keychain, true).unwrap();
+        assert_eq!((later.password, later.recovery), (first.password, None));
+    }
+
+    #[test]
+    fn a_backup_from_another_kind_of_computer_says_so() {
+        for what in ["cipher 1 with kdf 1", "aes-256-gcm-dpapi cannot be opened on this OS"] {
+            let failure = backup_failure(&BackupError::Crypto(CryptoError::Unsupported(what.into())));
+            assert!(failure.line().contains("made on another kind of computer"), "{}", failure.line());
+        }
+    }
+
     #[test]
     fn keys_given_or_not_needed_never_touch_the_keychain() {
         let given = writing_key(Some("pw".into()), true, false).unwrap();
@@ -1807,8 +1922,11 @@ mod tests {
         let destination = FolderDestination::new(dir.clone());
         let runs = json!({ "local": { "fingerprint": "abc", "name": name } });
         assert_eq!(unchanged(&runs, "local", "abc", &destination), None);
-        std::fs::write(dir.join(name), b"bundle").unwrap();
+        std::fs::write(dir.join(name), b"OWBK\x01\x00\x00\x00bundle").unwrap();
         assert_eq!(unchanged(&runs, "local", "abc", &destination).as_deref(), Some(name));
+        std::fs::write(dir.join(name), b"").unwrap();
+        assert_eq!(unchanged(&runs, "local", "abc", &destination), None, "a damaged bundle is written again");
+        std::fs::write(dir.join(name), b"OWBK\x01\x00\x00\x00bundle").unwrap();
         assert_eq!(unchanged(&runs, "local", "abd", &destination), None);
         assert_eq!(unchanged(&runs, "icloud", "abc", &destination), None);
         std::fs::remove_dir_all(dir).unwrap();
@@ -1867,6 +1985,26 @@ mod tests {
         assert_eq!(merged.tabs.sleep_after_minutes, 99);
         assert_eq!(merged.backup.target, BackupTarget::Icloud);
         assert_eq!(merged.backup.targets.len(), 1);
+    }
+
+    #[test]
+    fn a_restore_keeps_the_logins_and_cards_saved_since_and_doubles_none() {
+        let login = |id: &str, username: &str| VaultEntry {
+            id: id.into(),
+            origin: "https://example.com".into(),
+            username: username.into(),
+            ..Default::default()
+        };
+        let card = |id: &str| CardEntry { id: id.into(), ..Default::default() };
+        let (mut current, mut restored) = (Settings::default(), Settings::default());
+        current.page.vault = vec![login("1", "ada"), login("4", "bob")];
+        restored.page.vault = vec![login("1", "ada"), login("2", "bob"), login("3", "cleo")];
+        current.page.cards = vec![card("c1")];
+        restored.page.cards = vec![card("c2")];
+        let merged = merge_settings(&current, restored.clone()).page;
+        assert_eq!(merged.vault.iter().map(|entry| entry.id.as_str()).collect::<Vec<_>>(), ["1", "4", "3"]);
+        assert_eq!(merged.cards.len(), 2);
+        assert_eq!(merge_settings(&Settings::default(), restored.clone()).page.vault, restored.page.vault);
     }
 
     #[test]

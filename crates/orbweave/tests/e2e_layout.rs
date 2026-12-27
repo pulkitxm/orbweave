@@ -48,7 +48,7 @@ fn passes(page: &str, Sample { parts, opened }: Sample) {
     browser.json(&["space", "create", "layout", "--ephemeral"]);
     let open = |part: usize| {
         let url = format!("http://{}/tests/layout/{page}.html?{part}/{parts}", server.local_addr());
-        browser.json(&["tab", "open", &url, "--space", "layout"])["tab"].as_str().expect("a tab id").to_owned()
+        browser.json(&["tab", "open", &url, "--space", "layout", "--wait-until", "commit"])["tab"].as_str().expect("a tab id").to_owned()
     };
     let tabs: Vec<String> = (0..opened).map(open).collect();
     let mut found = 0;

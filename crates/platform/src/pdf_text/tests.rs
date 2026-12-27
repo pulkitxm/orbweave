@@ -237,6 +237,18 @@ fn files_built_to_exhaust_the_reader_are_refused() {
 }
 
 #[test]
+fn a_crowded_dictionary_cannot_hold_up_the_reader() {
+    let mut crowded = Builder::default();
+    let root = crowded.pages(FONT, &["/A Do ".repeat(50_000)]);
+    let names: String = (0..200_000).map(|index| format!("/N{index} {index} ")).collect();
+    crowded.set(4, format!("<< /Type /Page /Resources << /XObject << {names} >> >> /Contents 5 0 R >>").into());
+    let data = crowded.classic(root, "");
+    let start = Instant::now();
+    let _ = super::read(&data, 2 * RUN_LIMIT);
+    assert!(start.elapsed() < RUN_ALLOWED, "{:?}", start.elapsed());
+}
+
+#[test]
 fn text_over_the_output_limit_is_cut_and_not_refused() {
     let line = format!("1 0 0 1 0 -5 cm BT /F1 1 Tf ({}) Tj ET ", "words ".repeat(5000));
     let mut builder = Builder::default();

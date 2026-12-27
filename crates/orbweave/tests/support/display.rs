@@ -18,8 +18,12 @@ pub struct OwnDisplay {
 
 impl OwnDisplay {
     pub fn start() -> OwnDisplay {
+        OwnDisplay::start_with("1920x1080x24")
+    }
+
+    pub fn start_with(size: &str) -> OwnDisplay {
         let mut server = Command::new("Xvfb")
-            .args(["-displayfd", "1", "-screen", "0", "1920x1080x24", "-noreset", "-nolisten", "tcp"])
+            .args(["-displayfd", "1", "-screen", "0", size, "-noreset", "-nolisten", "tcp"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

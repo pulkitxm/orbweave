@@ -25,7 +25,7 @@
 
   const COMMANDS = [
     { id: 'palette.open', title: 'New tab', summary: 'Open the command bar', shortcut: options.platform && options.platform !== 'macos' ? 'Ctrl+T' : 'Cmd+T' },
-    { id: 'sidebar.toggle', title: 'Show or hide sidebar', summary: 'Hide or show the sidebar', shortcut: 'Cmd+S' },
+    { id: 'sidebar.toggle', title: 'Show or hide sidebar', summary: 'Hide or show the sidebar', shortcut: 'Cmd+Shift+B' },
     { id: 'tab.reopen', title: 'Reopen closed tab', summary: 'Bring back the last closed tab', shortcut: 'Cmd+Shift+T' },
     { id: 'tab.copy.url', title: 'Copy link', summary: 'Copy the address of the current tab', shortcut: 'Cmd+Shift+C' },
     { id: 'settings.show', title: 'Settings', summary: 'Show the settings page', shortcut: 'Cmd+,' },
@@ -309,6 +309,11 @@
         const folder = { type: 'folder', id: fresh('f'), name: args.name || 'New folder', collapsed: false, children: [] };
         s.pinned.push(folder);
         return { folder: folder.id, name: folder.name, collapsed: false, tabs: [] };
+      }
+      case 'space.reorder': {
+        const from = state.spaces.findIndex((other) => other.id === args.space);
+        state.spaces.splice(args.index, 0, state.spaces.splice(from, 1)[0]);
+        return { order: state.spaces.map((other) => other.id) };
       }
       case 'space.switch':
         state.active_space = args.space;

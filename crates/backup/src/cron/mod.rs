@@ -143,7 +143,7 @@ fn parse_field(field: Field, text: &str) -> Result<ValueSet> {
         let mut v = start;
         while v <= end {
             set.insert(if field == Field::Weekday && v == 7 { 0 } else { v });
-            v += step;
+            v = v.saturating_add(step);
         }
     }
     Ok(set)

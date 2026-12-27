@@ -10,6 +10,7 @@
 
 .head h2 {
   margin: 0;
+  flex: 1;
 }
 
 .search {

@@ -540,8 +540,7 @@ fn serve(shared: &Arc<Shared>, mcp: &Arc<Server>, stream: IpcStream) -> io::Resu
     } else {
         mcp.serve_stream(Cursor::new(first).chain(reader), writer, caller)
     };
-    let own = format!("#{connection}");
-    if let Some(agent) = lock(&shared.sessions).remove(&principal).map(|session| session.agent_id()).filter(|agent| agent.ends_with(&own)) {
+    if let Some(agent) = hang_up(&shared.sessions, &shared.extra_packs, &principal) {
         shared.proxy.send(Box::new(move |app: &mut App| {
             browser::with(app, move |browser, app| crate::commands::page::tabs::agent_left(browser, app, &agent));
         }));
@@ -549,9 +548,31 @@ fn serve(shared: &Arc<Shared>, mcp: &Arc<Server>, stream: IpcStream) -> io::Resu
     result
 }
 
+fn hang_up(sessions: &Mutex<HashMap<String, Session>>, packs: &Mutex<HashMap<String, Vec<String>>>, principal: &str) -> Option<String> {
+    let session = lock(sessions).remove(principal)?;
+    let agent = session.agent_id();
+    if !agent.ends_with(&format!("#{}", session.connection)) {
+        return None;
+    }
+    lock(packs).remove(&agent);
+    Some(agent)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hanging_up_forgets_what_only_that_connection_can_use() {
+        let named = Session { client: "cli".into(), agent: Some("codex".into()), connection: 1, ..Session::default() };
+        let unnamed = Session { client: "mcp".into(), connection: 2, ..Session::default() };
+        let sessions = Mutex::new(HashMap::from([("c1".to_owned(), named), ("c2".to_owned(), unnamed)]));
+        let packs = Mutex::new(HashMap::from(["codex", "mcp#2"].map(|agent| (agent.to_owned(), vec!["forms".to_owned()]))));
+        assert_eq!(hang_up(&sessions, &packs, "c1"), None);
+        assert_eq!(hang_up(&sessions, &packs, "c2").as_deref(), Some("mcp#2"));
+        assert!(lock(&sessions).is_empty());
+        assert_eq!(lock(&packs).keys().collect::<Vec<_>>(), ["codex"]);
+    }
 
     #[test]
     fn hello_lines_are_recognised_only_as_notifications() {

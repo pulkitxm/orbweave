@@ -268,7 +268,7 @@ pub fn agents_stop() -> Command {
         permission: Permission::Admin,
         effects: Effects { destructive: true, ..Effects::WRITE },
         surfaces: Surfaces::ALL,
-        shortcut: Some("Mod+Ctrl+Alt+K"),
+        shortcut: None,
         examples: &[
             Example { summary: "Turn on the kill switch", args: r#"{"all":true}"#, cli: "agents stop --all" },
             Example { summary: "Stop one agent", args: r#"{"id":"codex"}"#, cli: "agents stop codex" },
@@ -439,6 +439,7 @@ fn take_over(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         wake_resumed(ctx.browser);
         return responder.ok(json!({ "tab": tab, "agent": owner, "taken_over": false }));
     }
+    crate::commands::page::secrecy::note_sign_in(ctx.browser, &tab);
     ctx.browser.agents.takeovers.insert(tab.clone(), owner.clone());
     crate::commands::page::engine::halt(ctx.browser, ctx.app, &tab, &paused());
     let previous = show_to_user(ctx.browser, ctx.app, &tab);

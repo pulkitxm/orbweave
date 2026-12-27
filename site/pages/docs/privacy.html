@@ -8,7 +8,9 @@ status: building
 <p>orbweave does not collect usage data, crash reports or identifiers. The requests it makes for itself are:</p>
 <ul>
 <li>Downloading the filter lists for Shields: two from <code>easylist.to</code>, and one from <code>secure.fanboy.co.nz</code> if you block cookie notices.</li>
-<li>Checking for updates, and downloading one.</li>
+<li>Downloading two lists of dangerous sites from <code>malware-filter.gitlab.io</code>, on Linux and Windows.</li>
+<li>Checking for updates at <code>orbweave.pulkit.page</code>, and downloading one.</li>
+<li>Loading the icons of the sites you open.</li>
 <li>Uploading <a href="/docs/backups/">backups</a> to a place you set up.</li>
 </ul>
 <p>The web engine belongs to your OS and can make requests of its own. On Windows, orbweave turns off SmartScreen, which would send addresses to Microsoft.</p>
@@ -44,9 +46,10 @@ status: building
 <li><strong>HTTPS upgrades.</strong> On macOS, WebKit upgrades the sites it knows support HTTPS. On Linux and Windows, orbweave tries HTTPS first and opens the HTTP address when that fails or takes longer than 4 seconds. It then remembers the site until you quit. Local names, IP addresses and addresses with a port are left alone.</li>
 <li><strong>Links on Windows.</strong> Cleaning covers addresses you open and links you click, not redirects or addresses set by a page's script.</li>
 <li><strong>Dangerous sites.</strong> On macOS, WebKit does the check. On Linux and Windows, orbweave checks each page address on your computer, so the sites you open are not sent anywhere. It uses two public lists and looks for a new version about twice a day: <a href="https://gitlab.com/malware-filter/urlhaus-filter">URLhaus</a> for malware, and a <a href="https://gitlab.com/malware-filter/phishing-filter">phishing list</a> built from OpenPhish, IPThreat and PhishTank. You can open a listed site anyway, in that Space until you quit. An agent cannot, and cannot turn the warnings off.</li>
+<li><strong>Link pings.</strong> Some links tell another address that you clicked them. orbweave does not send these on Linux and Windows. WebKit on macOS gives apps no way to stop them.</li>
 <li><strong>Fingerprinting.</strong> The noise makes it harder to follow you from site to site. It does not make everyone look the same, as Tor Browser does.</li>
 <li><strong>Spell checking</strong> is <code>general.spell_check</code> in Settings, General, on by default. On Windows a change applies when a page next loads.</li>
-<li><strong>Clear history on quit</strong> (<code>privacy.clear_history_on_exit</code>) is off by default. Turn it on to start with an empty history each time.</li>
+<li><strong>Clear history on quit</strong> (<code>privacy.clear_history_on_exit</code>) is off by default. Turn it on to start with an empty history each time. The archive keeps closed tabs.</li>
 </ul>
 
 <h3 id="webrtc">WebRTC address protection</h3>
@@ -83,7 +86,7 @@ status: building
 <p>Right-click a page or a link and choose <strong>Copy clean link</strong>, or run it in the command bar, to copy the address without tracking parameters. It works on every OS, also when <code>privacy.clean_links</code> is off.</p>
 
 <h2>Shields</h2>
-<p>Shields is the name for blocking by filter lists: ads, trackers and, if you turn it on, cookie notices. If a site breaks, click the shield in the address pill to put Shields down for that site. The page reloads. Click it again to put them back up.</p>
+<p>Shields is the name for blocking by filter lists: ads, trackers and, if you turn it on, cookie notices. If a site breaks, click the shield in the address pill to put Shields down for that site. The page reloads. Click it again to put them back up. With Shields down, the site also gets unchanged canvas, WebGL and audio readouts, and its links are not cleaned.</p>
 <p>The lists are downloaded on the first launch, so nothing is blocked until that finishes. After that, orbweave looks for new lists when it starts, if the ones it has are older than 24 hours.</p>
 <table>
 <thead><tr><th>Setting</th><th>Default</th><th>What it holds</th></tr></thead>

@@ -4,7 +4,8 @@ use std::os::fd::{AsRawFd, IntoRawFd};
 
 use super::ffi::{FALSE, Ptr, TRUE, connect};
 use super::ffi_env::{g_memory_monitor_dup_default, g_unix_fd_add_full, webkit_web_view_terminate_web_process};
-use super::runtime;
+use super::ffi_filters::webkit_web_view_is_loading;
+use super::{page_process, runtime};
 use crate::slices::browse::{BrowseEvent, MemoryPressure};
 use crate::types::{Event, WebViewId};
 
@@ -67,8 +68,12 @@ impl super::App {
         }
     }
 
-    pub fn end_page_process(&mut self, id: WebViewId) {
-        if let Some(view) = self.view(id) {
+    pub fn end_page_process(&mut self, id: WebViewId, hung: bool) {
+        let Some(view) = self.view(id) else {
+            return;
+        };
+        let loading = |other: Ptr| unsafe { webkit_web_view_is_loading(other) } != FALSE;
+        if hung || !self.other_views(id).any(|(other, view)| loading(view) || page_process::may_share(id, other)) {
             unsafe { webkit_web_view_terminate_web_process(view) };
         }
     }

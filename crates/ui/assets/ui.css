@@ -204,6 +204,10 @@ textarea {
   opacity: 1;
 }
 
+#app[data-platform="linux"]:has(.menu:not([hidden]), .palette:not([hidden])) .sidebar * {
+  scrollbar-width: none;
+}
+
 .sidebar-body {
   display: flex;
   flex: 1;
@@ -1718,13 +1722,16 @@ button.download-text:hover .title {
 @media (prefers-contrast: more) {
   .row-tab[aria-selected="true"],
   .result[aria-selected="true"],
-  .space-btn[aria-current="true"] {
+  .space-btn[aria-current="true"]:not(:focus-visible) {
     outline: 1px solid var(--border-control);
     outline-offset: -1px;
   }
 }
 
 @media (forced-colors: active) {
+  .result mark {
+    color: CanvasText;
+  }
   .row-tab[aria-selected="true"],
   .result[aria-selected="true"],
   .space-btn[aria-current="true"],

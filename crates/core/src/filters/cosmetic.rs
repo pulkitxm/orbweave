@@ -65,7 +65,7 @@ struct Marker<'a> {
 }
 
 fn find_marker(line: &str) -> Option<Marker<'_>> {
-    for (at, _) in line.match_indices('#') {
+    if let Some(at) = line.find('#') {
         let rest = &line[at + 1..];
         let length = rest.bytes().take_while(|byte| matches!(byte, b'@' | b'?' | b'$' | b'%')).count();
         let closed = length <= 3 && rest.as_bytes().get(length) == Some(&b'#');
@@ -248,8 +248,7 @@ fn bracket(bytes: &[u8], open: usize) -> Option<usize> {
 
 fn argument_end(selector: &str, open: usize) -> Option<usize> {
     let bytes = selector.as_bytes();
-    let start = selector[..open].rfind(':').map_or(0, |at| at + 1);
-    let free_text = matches!(&selector[start..open], "has-text" | "-abp-contains" | "contains");
+    let free_text = [":has-text", ":-abp-contains", ":contains"].iter().any(|name| selector[..open].ends_with(name));
     closing(bytes, open, !free_text)
 }
 

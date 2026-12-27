@@ -90,6 +90,16 @@
     eq(favorites.map((item) => item.subtitle), ['docs.example.com/old']);
   });
 
+  test('pages found for earlier words leave as soon as the words no longer fit', () => {
+    const state = F.state();
+    const history = [{ url: 'https://docs.example.com/old', title: 'Old docs' }, { url: 'https://door.test/', title: 'Doors' }];
+    const pages = (query) => P.build({ state, query, tab: 't_news', history }).flat.filter((item) => item.kind === 'history').map((item) => item.title);
+    eq(pages('do'), ['Doors', 'Old docs']);
+    eq(pages('doc old'), ['Old docs']);
+    eq(pages('https://door'), ['Doors']);
+    eq(pages('dock'), []);
+  });
+
   test('Enter searches unless the words start a known address', () => {
     const state = F.state();
     const first = (query) => P.build({ state, query, tab: 't_news', history: [{ url: 'https://www.github.com/', title: 'GitHub' }] }).flat[0];

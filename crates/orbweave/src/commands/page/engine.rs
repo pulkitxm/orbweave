@@ -243,9 +243,13 @@ fn run_body(browser: &mut Browser, app: &mut App, tab: &str, script: Script, unt
     );
 }
 
+const ENGINE_LOST_THE_PAGE: &str = "Unsupported result type";
+const PAGE_WENT_AWAY: &str = "the page went away during the call";
+
 fn read_reply(world: World, reply: Result<String, String>) -> (Option<(u64, u64)>, Result<Value, EngineError>) {
     let raw = match reply {
         Ok(raw) => raw,
+        Err(error) if error.contains(ENGINE_LOST_THE_PAGE) => return (None, Err(EngineError::bridge(PAGE_WENT_AWAY))),
         Err(error) => return (None, Err(EngineError::bridge(error))),
     };
     let value = orbweave_engine::parse_value(&raw);
@@ -287,7 +291,7 @@ pub fn drop_lost_calls(browser: &mut Browser, app: &mut App, tab: &str, webview:
         Box::new(|browser, app, reply| {
             let lost: Vec<u64> = reply.ok().and_then(|lost| serde_json::from_value(lost).ok()).unwrap_or_default();
             for id in lost {
-                release(browser, app, id, Err(Failure::Internal("the page went away during the call".into())));
+                release(browser, app, id, Err(Failure::Internal(PAGE_WENT_AWAY.into())));
             }
         }),
     );
@@ -359,6 +363,12 @@ pub fn base_for(browser: &mut Browser, tab: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_that_leaves_during_a_call_is_named_as_the_cause() {
+        let (_, reply) = read_reply(World::Agent, Err("Unsupported result type".to_owned()));
+        assert!(matches!(failure(reply.unwrap_err()), Failure::Internal(message) if message == PAGE_WENT_AWAY));
+    }
 
     #[test]
     fn engine_codes_map_onto_the_documented_codes() {

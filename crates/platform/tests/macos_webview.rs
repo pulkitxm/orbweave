@@ -376,8 +376,8 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
             expect_eval(app, page(), World::Page, "return document.visibilityState;", "visible", "visibility in host");
         });
         step("requestAnimationFrame runs in the host", |app| {
-            let js = "return await new Promise((resolve) => { let frames = 0; const tick = () => { frames += 1; if (frames === 10) resolve(true); else requestAnimationFrame(tick); }; requestAnimationFrame(tick); setTimeout(() => resolve(false), 5000); });";
-            expect_eval(app, page(), World::Page, js, "true", "ten frames");
+            let js = "return await new Promise((resolve) => { let quick = 0; let all = 0; let last = performance.now(); const tick = () => { const now = performance.now(); if (now - last < 100) quick += 1; last = now; all += 1; if (quick === 10 || all === 40) resolve(quick === 10); else requestAnimationFrame(tick); }; requestAnimationFrame(tick); });";
+            expect_eval(app, page(), World::Page, js, "true", "ten quick rAF frames among forty");
         });
         step("snapshot PNG matches the view size", |app| {
             app.snapshot(

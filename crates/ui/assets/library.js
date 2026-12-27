@@ -173,10 +173,18 @@
     });
     view.title = h('h2', { id: 'title', tabindex: '-1' });
     view.field = h('input', { type: 'search', class: 'search', 'aria-label': 'Search', spellcheck: 'false' });
-    view.field.addEventListener('input', () => {
+    const seek = () => {
       view.query = view.field.value;
       schedule();
+    };
+    view.field.addEventListener('input', seek);
+    view.field.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || event.isComposing || !view.field.value) return;
+      event.preventDefault();
+      view.field.value = '';
+      seek();
     });
+    Format.answersEscape(doc);
     view.clear = h('button', { class: 'btn danger', type: 'button', onclick: clearAll });
     view.list = h('div', { role: 'region', 'aria-labelledby': 'title' });
     view.status = h('div', { class: 'status', role: 'status', 'aria-live': 'polite' });

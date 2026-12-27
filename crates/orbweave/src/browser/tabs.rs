@@ -1,9 +1,10 @@
 use std::collections::HashMap;
 
 use orbweave_core::{Node, Section, State, Tab, store_key_bytes};
-use orbweave_platform::{App, Content, Event, Parent, Rect, Store, WebViewId, WebViewOptions, World};
+use orbweave_platform::{App, Content, Event, Parent, Rect, Store, WebViewId, WebViewOptions, WindowId, World};
 
 use super::Browser;
+use crate::commands::browse::util::{MAX_TITLE, clipped};
 use crate::commands::{browse, env, page};
 use crate::error::{CommandError, ErrorCode};
 
@@ -397,6 +398,25 @@ impl Browser {
         }
     }
 
+    fn next_for(&self, window: WindowId, gone: &str) -> Option<String> {
+        let space = self.state.active();
+        let elsewhere = |id: &str| self.windows.list.iter().any(|entry| entry.id != window && entry.shown.iter().any(|shown| shown == id));
+        let free = |id: &str| id != gone && space.tab(id).is_some() && !elsewhere(id);
+        let beside = || space.tabs().into_iter().find(|entry| entry.is_user_tab() && free(&entry.id)).map(|entry| entry.id.clone());
+        space.active_tab.clone().filter(|id| free(id)).or_else(beside)
+    }
+
+    pub fn refill_windows(&mut self, app: &mut App) {
+        let empty: Vec<_> = self.windows.list.iter().filter(|window| window.active_tab.is_none()).map(|window| window.id).collect();
+        for window in empty {
+            let next = self.next_for(window, "");
+            if let Some(entry) = self.windows.by_id_mut(window) {
+                entry.active_tab = next;
+            }
+            super::windows::present(self, app, window);
+        }
+    }
+
     fn after_removal(&mut self, app: &mut App, tab: &str) {
         let windows: Vec<_> = self
             .windows
@@ -410,7 +430,7 @@ impl Browser {
             .map(|window| window.id)
             .collect();
         for window in windows {
-            let next = self.state.active().active_tab.clone().filter(|id| id != tab && self.state.find_tab(id).is_some());
+            let next = self.next_for(window, tab);
             if let Some(entry) = self.windows.by_id_mut(window) {
                 if entry.peek.as_deref() == Some(tab) {
                     entry.peek = None;
@@ -575,7 +595,7 @@ pub fn observe(browser: &mut Browser, app: &mut App, event: &Event) {
         }
         Event::TitleChanged { title, .. } if !stopped => {
             if let Some(entry) = browser.state.find_tab_mut(&tab) {
-                entry.title = title.clone();
+                entry.title = clipped(title, MAX_TITLE).to_owned();
             }
         }
         Event::ProgressChanged { progress, .. } => {
@@ -610,7 +630,7 @@ pub fn observe(browser: &mut Browser, app: &mut App, event: &Event) {
                             && !page::stopped::stopped(browser, &tab)
                             && let Some(entry) = browser.state.find_tab_mut(&tab)
                         {
-                            entry.title = title;
+                            entry.title = clipped(&title, MAX_TITLE).to_owned();
                         }
                         if !stands_in(browser, &tab) {
                             browse::loaded(browser, app, &tab);
@@ -716,6 +736,7 @@ mod tests {
             section: Section::Today,
             folder: None,
             closed_ms: 0,
+            index: None,
         });
         tabs.adopt(&mut state);
         assert_eq!(tabs.next_id(), "t10", "a reopened tab keeps its id, so nothing else may take it");

@@ -637,7 +637,6 @@ fn the_mcp_bridge_reconnects_after_the_browser_restarts() {
     let before = mcp.request(2, "tools/call", json!({ "name": "tools_enable", "arguments": { "packs": ["multiagent"] } }));
     assert_eq!(before["result"]["isError"], false, "{before}");
     browser.restart();
-    std::thread::sleep(Duration::from_millis(500));
     let after = mcp.request(3, "tools/call", json!({ "name": "tools_enable", "arguments": { "packs": ["watchers"] } }));
     assert_eq!(after["result"]["isError"], false, "{after}");
     let tools = mcp.request(4, "tools/list", json!({}));

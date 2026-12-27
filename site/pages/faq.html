@@ -67,7 +67,7 @@ description: Answers about orbweave: is it Chromium, extensions, agents and pass
 <p>Yes, on Linux. The image runs WebKitGTK under a virtual display: <code>docker run --rm -it ghcr.io/pulkitxm/orbweave --headless</code>. macOS has no truly headless web view, so orbweave's headless mode there needs a logged-in user session. Windows containers are not supported. See <a href="/docs/agents/headless/">headless mode</a>.</p></details>
 
 <details><summary>How do I stop an agent?</summary>
-<p>Press <kbd>Ctrl+Opt+Cmd+K</kbd> on macOS or <kbd>Ctrl+Alt+Shift+K</kbd> on Windows and Linux in the orbweave window, choose Stop all in the agent activity view, or run <code>orbweave agents stop --all</code>. Every agent call then returns <code>killed_by_user</code> until you turn agents back on. You can also turn agent access off per Space. See <a href="/docs/agents/safety/">agent safety</a>.</p></details>
+<p>Press <kbd>Ctrl+Opt+Cmd+K</kbd> on macOS or <kbd>Ctrl+Shift+F12</kbd> on Windows and Linux in the orbweave window, choose Stop all in the agent activity view, or run <code>orbweave agents stop --all</code>. Every agent call then returns <code>killed_by_user</code> until you turn agents back on. You can also turn agent access off per Space. See <a href="/docs/agents/safety/">agent safety</a>.</p></details>
 
 <h2>Privacy and data</h2>
 

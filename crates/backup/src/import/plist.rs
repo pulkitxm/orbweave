@@ -1,7 +1,10 @@
+use std::cell::Cell;
+
 const MAGIC: &[u8; 8] = b"bplist00";
 const TRAILER_LEN: usize = 32;
 const MAX_DEPTH: usize = 128;
 const MAX_VISITS: usize = 1_000_000;
+const MAX_CONTENT: usize = 256 << 20;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
@@ -44,7 +47,8 @@ struct Reader<'a> {
     data: &'a [u8],
     offsets: Vec<usize>,
     ref_size: usize,
-    visits: std::cell::Cell<usize>,
+    visits: Cell<usize>,
+    room: Cell<usize>,
 }
 
 fn be_uint(bytes: &[u8]) -> u64 {
@@ -72,18 +76,22 @@ impl<'a> Reader<'a> {
 
     fn refs(&self, start: usize, count: usize) -> Result<Vec<usize>, String> {
         let bytes = self.slice(start, count.checked_mul(self.ref_size).ok_or("plist collection is too large")?)?;
+        let visits = self.visits.get().checked_sub(count).ok_or("plist expands to too many objects")?;
+        self.visits.set(visits);
         Ok(bytes.chunks(self.ref_size).map(|c| be_uint(c) as usize).collect())
+    }
+
+    fn content(&self, start: usize, len: usize) -> Result<&'a [u8], String> {
+        let bytes = self.slice(start, len)?;
+        let room = self.room.get().checked_sub(len).ok_or("plist expands to too many bytes")?;
+        self.room.set(room);
+        Ok(bytes)
     }
 
     fn object(&self, index: usize, depth: usize) -> Result<Value, String> {
         if depth > MAX_DEPTH {
             return Err("plist nests too deeply".into());
         }
-        let visits = self.visits.get() + 1;
-        if visits > MAX_VISITS {
-            return Err("plist expands to too many objects".into());
-        }
-        self.visits.set(visits);
         let start = *self.offsets.get(index).ok_or_else(|| format!("plist object {index} does not exist"))?;
         let marker = *self.data.get(start).ok_or("plist offset points past the end")?;
         let (kind, info) = (marker >> 4, marker & 0x0F);
@@ -113,15 +121,15 @@ impl<'a> Reader<'a> {
             0x3 => Value::Date(f64::from_bits(be_uint(self.slice(pos, 8)?))),
             0x4 => {
                 let len = self.length(info, &mut pos)?;
-                Value::Data(self.slice(pos, len)?.to_vec())
+                Value::Data(self.content(pos, len)?.to_vec())
             }
             0x5 => {
                 let len = self.length(info, &mut pos)?;
-                Value::String(self.slice(pos, len)?.iter().map(|b| *b as char).collect())
+                Value::String(self.content(pos, len)?.iter().map(|b| *b as char).collect())
             }
             0x6 => {
                 let len = self.length(info, &mut pos)?;
-                let bytes = self.slice(pos, len.checked_mul(2).ok_or("plist string is too large")?)?;
+                let bytes = self.content(pos, len.checked_mul(2).ok_or("plist string is too large")?)?;
                 let units: Vec<u16> = bytes.chunks(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
                 Value::String(String::from_utf16(&units).map_err(|_| "plist string is not valid UTF-16")?)
             }
@@ -163,7 +171,7 @@ pub fn parse_binary(data: &[u8]) -> Result<Value, String> {
     let table_len = count.checked_mul(offset_size).ok_or("plist offset table is too large")?;
     let table_bytes = table.checked_add(table_len).and_then(|end| data.get(table..end)).ok_or("plist offset table runs past the end")?;
     let offsets = table_bytes.chunks(offset_size).map(|c| be_uint(c) as usize).collect();
-    let reader = Reader { data, offsets, ref_size, visits: std::cell::Cell::new(0) };
+    let reader = Reader { data, offsets, ref_size, visits: Cell::new(MAX_VISITS), room: Cell::new(MAX_CONTENT) };
     reader.object(top, 0)
 }
 

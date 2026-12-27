@@ -10,12 +10,13 @@
   ];
   const KINDS = [
     { id: 'history', label: 'History', types: ['history'], loses: 'forgets the pages you visited' },
+    { id: 'archive', label: 'Closed tabs', types: ['archive'], loses: 'empties the archive of closed tabs' },
     { id: 'cookies', label: 'Cookies and site data', types: ['cookies', 'storage'], loses: 'signs you out of sites' },
     { id: 'cache', label: 'Cache', types: ['cache'], loses: 'makes sites load slower the next time' },
     { id: 'permissions', label: 'Site permissions', types: ['permissions'], loses: 'makes sites ask again for the camera and the like' },
   ];
-  const TYPE_NAMES = { history: 'history', cookies: 'cookies', storage: 'site data', cache: 'cache', permissions: 'site permissions' };
-  const STAYS = 'saved passwords, favorites, downloads and tabs stay';
+  const TYPE_NAMES = { history: 'history', archive: 'closed tabs', cookies: 'cookies', storage: 'site data', cache: 'cache', permissions: 'site permissions' };
+  const STAYS = 'saved passwords, favorites, downloads and open tabs stay';
   const EVERY_SPACE = '*';
   const COMMON = ['camera', 'microphone', 'geolocation', 'notifications'];
   const NAMES = { geolocation: 'Location', device_info: 'Device information' };

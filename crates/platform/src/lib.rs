@@ -30,6 +30,8 @@ mod formats;
 mod gif;
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 mod history;
+#[cfg(test)]
+mod hostile;
 #[cfg(any(target_os = "linux", target_os = "windows", test))]
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 mod https_upgrade;
@@ -112,6 +114,13 @@ pub fn find_video_encoder(args: &[String]) -> bool {
 pub fn find_video_encoder(_args: &[String]) -> bool {
     false
 }
+
+#[cfg(target_os = "linux")]
+pub fn watch_main_loop(report: fn(std::time::Duration)) {
+    linux::watch_main_loop(report);
+}
+#[cfg(not(target_os = "linux"))]
+pub fn watch_main_loop(_report: fn(std::time::Duration)) {}
 
 pub use backend::{App, Proxy, run, set_chrome_resolver};
 pub use certificates::CertificateFault;

@@ -211,10 +211,20 @@ fn is_temporary(name: &str) -> bool {
 }
 
 pub fn clear_unfinished(dir: &std::path::Path) {
+    clear_temporary(dir, |_| true);
+}
+
+pub fn clear_unfinished_of(path: &std::path::Path) {
+    if let Some(dir) = path.parent() {
+        clear_temporary(dir, |left| left.file_stem() == path.file_stem());
+    }
+}
+
+fn clear_temporary(dir: &std::path::Path, wanted: impl Fn(&std::path::Path) -> bool) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
-    for entry in entries.flatten().filter(|entry| entry.file_name().to_str().is_some_and(is_temporary)) {
+    for entry in entries.flatten().filter(|entry| entry.file_name().to_str().is_some_and(is_temporary) && wanted(&entry.path())) {
         let _ = std::fs::remove_file(entry.path());
     }
 }

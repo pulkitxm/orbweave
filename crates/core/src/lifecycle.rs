@@ -1,6 +1,7 @@
 use crate::settings_browse::TabPolicy;
 
 pub const AUDIO_GRACE_MS: i64 = 60_000;
+pub const USED_GRACE_MS: i64 = 10_000;
 pub const TICK_SECONDS: u64 = 30;
 const RELIEF_SHARE: usize = 4;
 
@@ -22,6 +23,7 @@ pub struct TabFacts {
     pub ephemeral: bool,
     pub audible: bool,
     pub last_audible_ms: Option<i64>,
+    pub last_used_ms: Option<i64>,
     pub hidden_since_ms: i64,
     pub unsaved: bool,
 }
@@ -37,6 +39,7 @@ pub enum Blocker {
     Audio,
     Pinned,
     Unsaved,
+    Used,
 }
 
 impl Blocker {
@@ -51,6 +54,7 @@ impl Blocker {
             Blocker::Audio => "the tab is playing audio",
             Blocker::Pinned => "pinned tabs are set to never sleep",
             Blocker::Unsaved => "the page holds input that was not sent",
+            Blocker::Used => "a command just worked in the tab",
         }
     }
 }
@@ -86,6 +90,9 @@ pub fn blocker(policy: &TabPolicy, tab: &TabFacts, now_ms: i64, explicit: bool) 
     }
     if tab.unsaved {
         return Some(Blocker::Unsaved);
+    }
+    if tab.last_used_ms.is_some_and(|at| now_ms - at < USED_GRACE_MS) {
+        return Some(Blocker::Used);
     }
     None
 }
@@ -124,7 +131,7 @@ pub fn to_sleep_after(policy: &TabPolicy, tabs: &[TabFacts], now_ms: i64, timeou
     }
     let eligible = longest_hidden_first(policy, tabs, now_ms);
     let mut chosen: Vec<String> =
-        eligible.iter().filter(|tab| now_ms - tab.hidden_since_ms >= timeout_ms).map(|tab| tab.id.clone()).collect();
+        eligible.iter().filter(|tab| now_ms.saturating_sub(tab.hidden_since_ms) >= timeout_ms).map(|tab| tab.id.clone()).collect();
     let awake = tabs.iter().filter(|tab| tab.awake).count();
     let limit = policy.max_awake_tabs.max(1) as usize;
     let mut remaining = awake.saturating_sub(chosen.len());
@@ -156,6 +163,12 @@ mod tests {
         assert_eq!(to_sleep(&policy, &tabs, now), vec!["t1".to_string()]);
         let off = TabPolicy { sleep_enabled: false, ..policy };
         assert!(to_sleep(&off, &tabs, now).is_empty());
+    }
+
+    #[test]
+    fn a_tab_with_a_damaged_time_sleeps_or_waits() {
+        let tabs = vec![awake("t1", i64::MIN), awake("t2", i64::MAX)];
+        assert_eq!(to_sleep(&TabPolicy::default(), &tabs, 1_798_081_200_000), vec!["t1".to_string()]);
     }
 
     #[test]
@@ -193,6 +206,11 @@ mod tests {
         let pinned = TabFacts { pinned: true, ..awake("t3", 0) };
         assert_eq!(blocker(&TabPolicy { never_sleep_pinned: true, ..policy.clone() }, &pinned, 0, false), Some(Blocker::Pinned));
         assert_eq!(blocker(&policy, &pinned, 0, false), None);
+        let used = TabFacts { last_used_ms: Some(0), ..awake("t5", 0) };
+        assert_eq!(blocker(&policy, &used, 50, false), Some(Blocker::Used));
+        assert_eq!(blocker(&policy, &used, 50, true), None);
+        assert_eq!(blocker(&policy, &used, USED_GRACE_MS, false), None);
+        assert!(relief(&policy, &[used], 50, MemoryPressure::Critical).candidates.is_empty());
         let unsaved = TabFacts { unsaved: true, ..awake("t4", 0) };
         assert_eq!(blocker(&policy, &unsaved, 0, false), Some(Blocker::Unsaved));
         assert_eq!(blocker(&policy, &unsaved, 0, true), None);

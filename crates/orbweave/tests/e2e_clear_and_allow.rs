@@ -263,6 +263,11 @@ fn every_space_is_cleared_only_for_a_person_who_asks_for_it() {
     assert!(visits() > 0, "the visits of a deleted Space");
     session.ok("data.clear", json!({ "types": ["history"], "everySpace": true }));
     assert_eq!(visits(), 0, "visits of a deleted Space stayed");
+    let closed = || session.ok("archive.search", json!({ "query": "" }))["entries"].as_array().map_or(0, Vec::len);
+    let kept = closed();
+    assert!(kept > 0, "closed tabs went although nobody chose them");
+    let emptied = session.ok("data.clear", json!({ "types": ["archive"], "since": "1h", "everySpace": true }));
+    assert_eq!((&emptied["archived"], &emptied["visits"], closed()), (&json!(kept), &json!(0), 0), "{emptied}");
 }
 
 #[test]

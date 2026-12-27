@@ -12,10 +12,10 @@ use orbweave_update::apply::preflight::starts;
 use orbweave_update::apply::{self, Ledger, Transaction};
 use orbweave_update::manifest::Kind;
 use orbweave_update::time::Timestamp;
+use serde_json::Value;
 use support::TempDir;
 
 const WAIT: Duration = Duration::from_secs(60);
-const DRAWN: Duration = Duration::from_secs(5);
 
 struct Updated {
     dir: TempDir,
@@ -90,6 +90,19 @@ impl Updated {
         }
     }
 
+    fn window_is_ready(&self) {
+        let started = Instant::now();
+        loop {
+            let told = self.command().args(["notify", "ready", "--json"]).stdout(Stdio::piped()).output().expect("the cli");
+            let told: Value = serde_json::from_slice(&told.stdout).unwrap_or_default();
+            if told["delivered"].as_u64().is_some_and(|windows| windows > 0) {
+                return;
+            }
+            assert!(started.elapsed() < WAIT, "no window became ready: {told}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
     fn launches(&self) -> Option<u32> {
         apply::read_transaction(&self.ledger).map(|transaction| transaction.launches)
     }
@@ -145,7 +158,7 @@ fn quitting_normally_right_after_an_update_accepts_the_new_version() {
     let updated = Updated::new();
     let mut child = updated.command().spawn().expect("the new build starts");
     updated.running_after(None);
-    std::thread::sleep(DRAWN);
+    updated.window_is_ready();
     let quit = support::person(updated.command().args(["app", "quit"]));
     assert!(quit.ok(), "{} {}", quit.stdout, quit.stderr);
     child.wait().expect("the browser closed");

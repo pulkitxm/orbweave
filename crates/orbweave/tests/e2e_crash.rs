@@ -277,6 +277,9 @@ fn killing_the_browser_at_any_moment_loses_nothing_that_was_written() {
             scope.spawn(|| use_until_it_dies(&data, &pages, &mut dice, &mut visit));
             std::thread::sleep(delay);
             let started = Instant::now();
+            while !mid_write && saves == 0 && saved(&data) == before && started.elapsed() < WAIT {
+                std::thread::sleep(PAUSE);
+            }
             while mid_write && unfinished(&data).is_empty() && started.elapsed() < WAIT {
                 std::hint::spin_loop();
             }
@@ -584,6 +587,63 @@ mod pages {
         release(&pages, page);
     }
 
+    #[cfg(target_os = "linux")]
+    struct Crowd(Vec<Child>);
+
+    #[cfg(target_os = "linux")]
+    impl Crowd {
+        fn beside(page: u32) -> Crowd {
+            let allowed =
+                std::process::Command::new("taskset").args(["-cp", &page.to_string()]).output().expect("the processors of the page");
+            let allowed = String::from_utf8_lossy(&allowed.stdout).into_owned();
+            let first: String =
+                allowed.rsplit(' ').next().expect("a list of processors").chars().take_while(char::is_ascii_digit).collect();
+            tell(page, "taskset", ["-acp", &first]);
+            let spin = || std::process::Command::new("taskset").args(["-c", &first, "sh", "-c", "while :; do :; done"]).spawn();
+            Crowd((0..5).map(|_| spin().expect("a busy program")).collect())
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    impl Drop for Crowd {
+        fn drop(&mut self) {
+            for busy in &mut self.0 {
+                let _ = busy.kill();
+                let _ = busy.wait();
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    const TICKS_A_SECOND: u64 = 100;
+
+    #[cfg(target_os = "linux")]
+    fn ran(process: u32) -> u64 {
+        let stat = std::fs::read_to_string(format!("/proc/{process}/stat")).expect("a running process");
+        let after_name = stat.rsplit(')').next().expect("the fields after the name");
+        after_name.split_whitespace().skip(11).take(2).map(|ticks| ticks.parse::<u64>().expect("ticks")).sum()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_page_that_gets_little_of_the_processor_is_not_called_hung() {
+        const COUNT: &str =
+            "let steps = 0; const end = performance.now() + 1000; while (performance.now() < end) steps += 1; return steps;";
+        let pages = Pages::start();
+        let mut desk = Desk::started();
+        let tab = desk.open(&pages.url("slow"));
+        let page = page_process(&mut desk, &tab);
+        let rested = ran(page);
+        let steps = desk.ok("evaluate", json!({ "tab": tab, "js": COUNT }))["value"].as_u64().expect("the steps it took");
+        let steps_a_second = steps * TICKS_A_SECOND / (ran(page) - rested).max(1);
+        let _crowd = Crowd::beside(page);
+        let work = format!("for (let step = 0; step < {}; step += 1) performance.now(); return 'done';", steps_a_second * 5 / 2);
+        let started = Instant::now();
+        let done = desk.call("evaluate", json!({ "tab": tab, "js": work, "timeout": 60000 }));
+        assert_eq!(done.expect("a page that only waits for the processor")["value"], "done");
+        assert!(started.elapsed() > Duration::from_secs(10), "the page was not slowed down: {:?}", started.elapsed());
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_browser_that_was_asleep_does_not_blame_its_pages() {
@@ -622,6 +682,30 @@ mod pages {
         end(dies_later);
         desk.eventually("the browser to notice a page that died later", |desk| heading(desk, person(), &later).err());
         desk.ok("history.nav", json!({ "tab": tab, "action": "back" }));
+        let title = desk.eventually("the page before", |desk| heading(desk, person(), &tab).ok());
+        assert_eq!(title["value"], json!("before"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_page_found_dead_on_the_way_back_from_a_certificate_page_opens_again() {
+        let pages = Pages::start();
+        let mut desk = Desk::started();
+        let before = pages.url("before");
+        let tab = desk.open(&before);
+        let page = page_process(&mut desk, &tab);
+        let site = SelfSigned::start();
+        desk.call("navigate", json!({ "tab": tab, "url": site.url() })).expect_err("a bad certificate");
+        tell(page, "/bin/kill", ["-s", "STOP"]);
+        let data = desk.data.path().to_path_buf();
+        std::thread::scope(|scope| {
+            scope.spawn(|| call(&data, person(), "history.nav", json!({ "tab": tab, "action": "back" })));
+            desk.eventually("the way back", |desk| {
+                let listed = desk.ok("tabs.list", json!({}));
+                listed["tabs"].as_array()?.iter().any(|entry| entry["tab"] == json!(tab) && entry["url"] == json!(before)).then_some(())
+            });
+            end(page);
+        });
         let title = desk.eventually("the page before", |desk| heading(desk, person(), &tab).ok());
         assert_eq!(title["value"], json!("before"));
     }

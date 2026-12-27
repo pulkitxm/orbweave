@@ -191,6 +191,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn page_text_never_carries_an_escape_code_to_the_terminal() {
+        let words: [&[u8]; 9] =
+            [b"\x1b[2J", b"\x1b]0;x\x07", b"\r", b"\0", b"\x7f", "\u{9b}31m".as_bytes(), "\u{202e}".as_bytes(), b"\xff", b"\n\n"];
+        let mut rng = crate::mutate::Rng::new(63);
+        for _ in 0..crate::mutate::rounds(10_000) {
+            let page = crate::mutate::mutate(&mut rng, "Plain 漢字 words\nand e\u{301} more 😀 lines".as_bytes(), &words);
+            let page: Vec<String> = wrap(&String::from_utf8_lossy(&page), 9).iter().map(|line| fit(line, 9)).collect();
+            assert!(page.iter().all(|line| !line.contains(char::is_control)), "{page:?}");
+            assert!(page.iter().all(|line| line.chars().map(width).sum::<usize>() == 9), "{page:?}");
+        }
+    }
+
+    #[test]
     fn lines_are_measured_in_terminal_cells() {
         assert_eq!(fit("abc", 5), "abc  ");
         assert_eq!(fit("漢字かな", 5), "漢字 ");

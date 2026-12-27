@@ -119,7 +119,7 @@ globalThis.OrbSettingsFields = [
     "icon": "lock",
     "fields": [
       { "key": "privacy.record_history", "group": "History and site data", "type": "toggle", "label": "Record history", "default": true, "words": "save remember browsing history visited pages", "hint": "Remember the pages you visit so you can search them." },
-      { "key": "privacy.clear_history_on_exit", "needs": "privacy.record_history", "group": "History and site data", "type": "toggle", "label": "Clear history on quit", "default": false, "words": "delete browsing data when you close all windows exit", "hint": "Delete every visit in every Space each time orbweave quits." },
+      { "key": "privacy.clear_history_on_exit", "needs": "privacy.record_history", "group": "History and site data", "type": "toggle", "label": "Clear history on quit", "default": false, "words": "delete browsing data when you close all windows exit", "hint": "Delete every visit in every Space each time orbweave quits. The archive keeps closed tabs." },
       {
         "key": "privacy.forget_on_close",
         "group": "History and site data",

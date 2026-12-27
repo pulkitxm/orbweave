@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use orbweave_net::http::{Exchange, Request, Response, Router, Server, ServerConfig};
-use screen::{CONTROL, FOCUSED, Node, SHIFT, Screen, on_page};
+use screen::{CONTROL, Node, SHIFT, SHOWING, Screen, focus_in, on_page};
 use secure::SelfSigned;
 use serde_json::json;
 
@@ -36,6 +36,8 @@ const ASKS: &str = "<textarea autofocus style=\"position:fixed;inset:0;width:100
 const PLACE: &str = "<script>navigator.geolocation.getCurrentPosition(() => {}, () => {})</script>";
 const TAKEN: &str = "<script>addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.preventDefault(); document.title = 'page used it'; } })</script>";
 const FULL: &str = "<script>addEventListener('fullscreenchange', () => { document.title = document.fullscreenElement ? 'entered' : 'left'; }); addEventListener('click', () => document.documentElement.requestFullscreen())</script>";
+const LINKED: &str = "<p style=\"height:300px\">above</p><a href=\"/plain\" autofocus>A link in the page</a>";
+const OWN_MENU: &str = "<script>addEventListener('contextmenu', (event) => { event.preventDefault(); document.title = 'own menu at ' + event.target.localName; })</script>";
 const SLOW: &str = "<img src=\"/never\" alt=\"\">";
 const STOPPED: &str = "document.images[0].complete";
 
@@ -55,6 +57,8 @@ impl Pages {
                     "asks" => ASKS.to_owned(),
                     "place" => PLACE.to_owned(),
                     "taken" => TAKEN.to_owned(),
+                    "linked" => LINKED.to_owned(),
+                    "own-menu" => format!("{LINKED}{OWN_MENU}"),
                     "full" => FULL.to_owned(),
                     "slow" => SLOW.to_owned(),
                     "slow-taken" => format!("{TAKEN}{SLOW}"),
@@ -89,6 +93,15 @@ fn to_command_bar(screen: &Screen) {
     screen.wait("the keyboard in the command bar", || screen.focused().filter(|node| node.role == "list item" || node.role == "combo box"));
 }
 
+fn to_empty_command_bar(screen: &Screen) {
+    to_command_bar(screen);
+    let field = screen.see("combo box", "Command bar");
+    if !screen.text(&field).is_empty() {
+        screen.key(&[], ESCAPE);
+        screen.wait("the command bar to be empty", || screen.text(&field).is_empty().then_some(()));
+    }
+}
+
 fn meanwhile(screen: &Screen, pages: &Pages, mut then: impl FnMut(&str)) {
     let agent = |id: &str, args| screen.agent(id, args);
     let opened = agent("tab.open", json!({ "url": pages.url("plain") })).expect("an agent opens a tab");
@@ -120,7 +133,7 @@ fn nothing_in_the_background_takes_the_keyboard_from_a_page() {
     let pages = Pages::start();
     let Some(screen) = Screen::open() else { return };
     let tab = screen.open_tab(&pages.url("field"));
-    screen.click(800, 400);
+    screen.click_page(&tab, 800, 400);
     let mut typed = String::new();
     let mut type_on = |event: &str| {
         std::thread::sleep(QUIET);
@@ -156,27 +169,36 @@ fn a_click_selects_the_address_until_the_field_has_the_keyboard() {
     let pages = Pages::start();
     let Some(screen) = Screen::open() else { return };
     let address = pages.url("field");
-    screen.open_tab(&address);
+    let tab = screen.open_tab(&address);
     let field = screen.see("entry", "Address");
     let (x, y) = screen.middle(&field);
     let to_page = || {
-        screen.click(800, 400);
+        screen.click_page(&tab, 800, 400);
         screen.wait("the keyboard on the page", || on_page(&screen.tree()).then_some(()));
     };
     let to_field = || screen.wait("the keyboard in the field", || screen.focused().filter(|node| node.at("entry", "Address")));
     let holds = |what: &str, fits: &dyn Fn(&str) -> bool| screen.wait(what, || Some(screen.text(&field)).filter(|text| fits(text)));
-    for round in ["first", "second"] {
+    let marks = |what: &str, fits: &dyn Fn(usize) -> bool| screen.wait(what, || screen.marked(&field).filter(|count| fits(*count)));
+    let click = || screen.click(x, y);
+    let press_a_while = || {
+        screen.press(x, y);
+        holds("the whole address in the field", &|text| text == address);
+        screen.point(x + 1, y);
+        screen.release(x + 1, y);
+    };
+    let rounds: [(&str, &dyn Fn()); 3] = [("first", &click), ("second", &click), ("slow", &press_a_while)];
+    for (round, press) in rounds {
         to_page();
-        screen.click(x, y);
+        press();
         to_field();
-        std::thread::sleep(QUIET);
+        marks("the whole address to be selected", &|count| count == address.len());
         screen.write("ab");
         holds(&format!("the {round} click to select the whole address"), &|text| text == "ab");
         screen.key(&[], ESCAPE);
         holds("the address again", &|text| text == address);
     }
-    screen.click(x, y);
-    std::thread::sleep(QUIET);
+    screen.click(x - 40, y);
+    marks("nothing to be selected", &|count| count == 0);
     screen.write("w");
     let edited = holds("a click in the field to place the caret", &|text| text.len() == address.len() + 1);
     assert_eq!(edited.replacen('w', "", 1), address);
@@ -185,7 +207,7 @@ fn a_click_selects_the_address_until_the_field_has_the_keyboard() {
     to_page();
     screen.drag((x, x - 40), y);
     to_field();
-    std::thread::sleep(QUIET);
+    marks("a part to be selected", &|count| count > 0 && count < address.len());
     screen.write("w");
     let part = holds("a drag to select a part of the address", &|text| text.contains('w'));
     assert!(part.len() > 1 && part.len() < address.len(), "{part}");
@@ -198,9 +220,8 @@ fn what_closes_gives_the_keyboard_back_to_the_page_that_had_it() {
     let first = screen.open_tab(&pages.url("field"));
     let second = screen.open_tab(&pages.url("other"));
     screen.person("split.create", json!({ "tabs": [first, second] }));
-    std::thread::sleep(QUIET);
     for (tab, x) in [(&first, 500), (&second, 1100)] {
-        screen.click(x, 400);
+        screen.click_page(tab, x, 400);
         let mut typed = String::new();
         let mut type_on = || {
             screen.wait("the keyboard on the page", || on_page(&screen.tree()).then_some(()));
@@ -216,19 +237,17 @@ fn what_closes_gives_the_keyboard_back_to_the_page_that_had_it() {
             screen.key(&[], ESCAPE);
             type_on();
         }
-        to_command_bar(&screen);
-        screen.key(&[], ESCAPE);
+        to_empty_command_bar(&screen);
         screen.key(&[], ESCAPE);
         type_on();
         screen.lands(&[CONTROL], FIND, "entry", "Find in page");
         screen.write("ab");
-        std::thread::sleep(QUIET);
         screen.key(&[], RETURN);
         screen.key(&[], ESCAPE);
         screen.key(&[], ESCAPE);
         type_on();
         screen.key(&[CONTROL, SHIFT], SIDEBAR);
-        screen.wait("the sidebar to take the keyboard", || screen.focused());
+        screen.wait("the sidebar to take the keyboard", || screen.focused().filter(|node| node.role == "tree item"));
         screen.key(&[], ESCAPE);
         type_on();
     }
@@ -240,12 +259,12 @@ fn a_dialog_of_the_page_in_use_takes_the_keyboard_and_returns_it() {
     let Some(screen) = Screen::open() else { return };
     for (key, said) in [(RETURN, "said true"), (ESCAPE, "said false")] {
         let tab = screen.open_tab(&pages.url("asks"));
-        screen.click(800, 400);
+        screen.click_page(&tab, 800, 400);
         screen.write("a");
         screen.wait("the dialog to take the keyboard", || screen.focused().filter(|node| node.role == "push button"));
         screen.key(&[], key);
         screen.titled(&tab, said);
-        std::thread::sleep(QUIET);
+        screen.wait("the keyboard on the page", || on_page(&screen.tree()).then_some(()));
         screen.write("b");
         screen.titled(&tab, "has ab");
     }
@@ -255,8 +274,8 @@ fn a_dialog_of_the_page_in_use_takes_the_keyboard_and_returns_it() {
 fn a_copied_link_is_told_and_the_history_opens_ready_to_search() {
     let pages = Pages::start();
     let Some(screen) = Screen::open() else { return };
-    screen.open_tab(&pages.url("field"));
-    screen.click(800, 400);
+    let tab = screen.open_tab(&pages.url("field"));
+    screen.click_page(&tab, 800, 400);
     let notices = screen.wait("the place for notices", || {
         screen.tree().into_iter().skip_while(|node| !node.at("landmark", "Page")).find(|node| node.role == "status bar")
     });
@@ -274,19 +293,17 @@ fn an_address_typed_after_a_split_opens_in_the_new_pane() {
     let pages = Pages::start();
     let Some(screen) = Screen::open() else { return };
     let first = screen.open_tab(&pages.url("field"));
-    screen.click(800, 400);
+    screen.click_page(&first, 800, 400);
+    let listed = || screen.person("tabs.list", json!({ "scope": "all" }))["tabs"].as_array().cloned().unwrap_or_default();
+    let before = listed().len();
     screen.key(&[CONTROL, SHIFT], EQUAL);
-    std::thread::sleep(QUIET);
+    screen.wait("the new pane", || (listed().len() == before + 1).then_some(()));
     to_command_bar(&screen);
     screen.write(&pages.url("other"));
     screen.key(&[], RETURN);
-    let opened = screen.wait("the address to open", || {
-        let tabs = screen.person("tabs.list", json!({ "scope": "all" }));
-        let opened = tabs["tabs"].as_array().into_iter().flatten().filter(|tab| tab["url"] == pages.url("other")).count();
-        (opened > 0).then_some(opened)
-    });
-    assert_eq!(opened, 1, "the address opened more than once");
+    screen.wait("the address in the new pane", || listed().iter().any(|tab| tab["url"] == pages.url("other")).then_some(()));
     assert_eq!(screen.listed(&first)["url"], pages.url("field"));
+    assert_eq!(listed().len(), before + 1, "{:?}", listed());
 }
 
 #[test]
@@ -296,20 +313,16 @@ fn a_click_in_a_pane_makes_it_the_pane_in_use() {
     let first = screen.open_tab(&pages.url("field"));
     let second = screen.open_tab(&pages.url("other"));
     screen.person("split.create", json!({ "tabs": [first, second] }));
-    std::thread::sleep(QUIET);
     for (tab, x, name, typed) in [(&first, 500, "field", "a"), (&second, 1100, "other", "a"), (&first, 500, "field", "aa")] {
-        screen.click(x, 400);
-        std::thread::sleep(QUIET);
+        screen.click_page(tab, x, 400);
         screen.write("a");
         screen.titled(tab, &format!("has {typed}"));
         let field = to_address(&screen);
         screen.wait(&format!("the address of {name}, the pane in use"), || (screen.text(&field) == pages.url(name)).then_some(()));
         screen.key(&[], ESCAPE);
     }
-    screen.click(1100, 400);
-    std::thread::sleep(QUIET);
-    screen.click(500, 400);
-    std::thread::sleep(QUIET);
+    screen.click_page(&second, 1100, 400);
+    screen.click_page(&first, 500, 400);
     screen.key(&[CONTROL], CLOSE);
     screen.wait("the shortcut to close the pane in use", || screen.listed(&first).is_null().then_some(()));
     assert!(!screen.listed(&second).is_null(), "the shortcut closed the other pane");
@@ -320,16 +333,17 @@ fn a_peek_a_person_opens_takes_the_keyboard_and_returns_it() {
     let pages = Pages::start();
     let Some(screen) = Screen::open() else { return };
     let tab = screen.open_tab(&pages.url("field"));
-    screen.click(800, 400);
+    screen.click_page(&tab, 800, 400);
     screen.write("a");
     screen.titled(&tab, "has a");
     let peek = screen.person("peek", json!({ "url": pages.url("other") }))["tab"].as_str().expect("a tab id").to_owned();
     screen.wait("the keyboard on the peek", || screen.focused().filter(|node| node.name.starts_with("Peek, ")));
-    screen.click(700, 400);
+    screen.click_page(&peek, 700, 400);
     screen.write("b");
     screen.titled(&peek, "has b");
     screen.key(&[], ESCAPE);
-    std::thread::sleep(QUIET);
+    screen.wait("the peek to close", || screen.listed(&peek).is_null().then_some(()));
+    screen.wait("the keyboard on the page", || on_page(&screen.tree()).then_some(()));
     screen.write("c");
     screen.titled(&tab, "has ac");
 }
@@ -342,8 +356,7 @@ fn escape_reaches_the_page_before_it_stops_the_load() {
         let opened = screen.person("tab.open", json!({ "url": pages.url(name), "background": false, "waitUntil": "none" }));
         let tab = opened["tab"].as_str().expect("a tab id").to_owned();
         screen.titled(&tab, name);
-        screen.click(800, 400);
-        std::thread::sleep(QUIET);
+        screen.click_page(&tab, 800, 400);
         assert_eq!(screen.evaluate(&tab, STOPPED), false);
         screen.key(&[], ESCAPE);
         tab
@@ -364,9 +377,7 @@ fn escape_reaches_the_page_before_it_closes_the_peek() {
     let peek = |name: &str| {
         let tab = screen.person("peek", json!({ "url": pages.url(name) }))["tab"].as_str().expect("a tab id").to_owned();
         screen.titled(&tab, name);
-        std::thread::sleep(QUIET);
-        screen.click(700, 400);
-        std::thread::sleep(QUIET);
+        screen.click_page(&tab, 700, 400);
         screen.key(&[], ESCAPE);
         tab
     };
@@ -387,7 +398,7 @@ fn escape_that_leaves_full_screen_does_nothing_else() {
     let peek = screen.person("peek", json!({ "url": pages.url("full") }))["tab"].as_str().expect("a tab id").to_owned();
     screen.titled(&peek, "full");
     screen.wait("the keyboard on the peek", || screen.focused().filter(|node| node.name.starts_with("Peek, ")));
-    screen.click(700, 400);
+    screen.click_page(&peek, 700, 400);
     screen.titled(&peek, "entered");
     screen.key(&[], ESCAPE);
     screen.titled(&peek, "left");
@@ -553,7 +564,8 @@ fn a_site_with_a_bad_certificate_cannot_be_reached_with_the_keyboard() {
     assert!(!secure.asked(), "the site was asked for its page");
 }
 
-const MENU: u32 = 76;
+const F10: u32 = 76;
+const MENU: u32 = 135;
 const COMMA: u32 = 59;
 const SOURCE: u32 = 30;
 const REOPEN: u32 = 28;
@@ -564,24 +576,18 @@ fn to_sidebar(screen: &Screen, title: &str) {
     screen.key(&[CONTROL, SHIFT], SIDEBAR);
     screen.wait("the keyboard in the list of tabs", || screen.focused().filter(|node| node.role == "tree item"));
     screen.key(&[], HOME);
-    screen.wait("the keyboard on the first row", || screen.tree().iter().find(|node| node.role == "tree item")?.is(FOCUSED).then_some(()));
-    step_down_to(screen, &format!("the row {title}"), |node| node.at("tree item", title));
-}
-
-fn step_down_to(screen: &Screen, what: &str, wanted: impl Fn(&Node) -> bool) {
-    let first = screen.wait(what, || screen.focused());
-    let mut place = first.clone();
-    while !wanted(&place) {
-        screen.key(&[], DOWN);
-        place = screen.wait(what, || screen.focused().filter(|node| node.path != place.path));
-        assert_ne!(place.path, first.path, "{what} is not in the list");
-    }
+    screen.wait("the first row", || {
+        let tree = screen.tree();
+        let first = tree.iter().find(|node| node.role == "tree item")?;
+        focus_in(&tree).filter(|node| node.path == first.path)
+    });
+    screen.step_to(DOWN, title, |node| node.at("tree item", title));
 }
 
 fn choose(screen: &Screen, item: &str) {
-    screen.key(&[SHIFT], MENU);
+    screen.key(&[SHIFT], F10);
     screen.wait("the menu", || screen.focused().filter(|node| node.role == "menu item"));
-    step_down_to(screen, &format!("the entry {item}"), |node| node.name == item);
+    screen.step_to(DOWN, item, |node| node.name == item);
     screen.key(&[], RETURN);
 }
 
@@ -592,30 +598,26 @@ fn a_page_a_person_opens_from_the_sidebar_takes_the_keyboard() {
     let gone = screen.open_tab(&pages.url("other"));
     let field = screen.open_tab(&pages.url("field"));
     screen.person("tab.close", json!({ "tab": gone }));
-    std::thread::sleep(QUIET);
+    screen.page_ready(&field, 800, 400);
     let opens: [(&str, &[u32], u32); 4] = [
         ("settings", &[CONTROL], COMMA),
         ("the history", &[CONTROL], HISTORY),
         ("the source", &[CONTROL], SOURCE),
         ("a closed tab", &[CONTROL, SHIFT], REOPEN),
     ];
-    let missed: Vec<&str> = opens
-        .iter()
-        .filter(|(_, held, key)| {
-            screen.key(&[CONTROL, SHIFT], SIDEBAR);
-            screen.wait("the keyboard in the sidebar", || screen.focused().filter(|node| node.role == "tree item"));
-            screen.key(held, *key);
-            std::thread::sleep(Duration::from_millis(1500));
-            !on_page(&screen.tree())
-        })
-        .map(|(name, ..)| *name)
-        .collect();
-    assert!(missed.is_empty(), "the keyboard stayed in the sidebar after opening {missed:?}");
-    for (surface, held, key) in
-        [("the command bar", &[CONTROL][..], ADDRESS), ("the find bar", &[CONTROL], FIND), ("the downloads", &[CONTROL], DOWNLOADS)]
-    {
+    for (name, held, key) in opens {
+        screen.key(&[CONTROL, SHIFT], SIDEBAR);
+        screen.wait("the keyboard in the sidebar", || screen.focused().filter(|node| node.role == "tree item"));
         screen.key(held, key);
-        std::thread::sleep(QUIET);
+        screen.wait(&format!("the keyboard to leave the sidebar for {name}"), || on_page(&screen.tree()).then_some(()));
+    }
+    let surfaces: [(&str, &dyn Fn()); 3] = [
+        ("the command bar", &|| to_command_bar(&screen)),
+        ("the find bar", &|| screen.lands(&[CONTROL], FIND, "entry", "Find in page")),
+        ("the downloads", &|| screen.lands(&[CONTROL], DOWNLOADS, "push button", "Show history")),
+    ];
+    for (surface, open) in surfaces {
+        open();
         screen.key(&[CONTROL], COMMA);
         screen.wait(&format!("the keyboard to leave {surface} for the settings"), || on_page(&screen.tree()).then_some(()));
     }
@@ -634,26 +636,21 @@ fn what_closes_gives_the_keyboard_back_to_the_sidebar_that_had_it() {
     let pages = Pages::start();
     let Some(screen) = Screen::open() else { return };
     screen.open_tab(&pages.url("other"));
-    screen.open_tab(&pages.url("field"));
-    std::thread::sleep(QUIET);
+    let shown = screen.open_tab(&pages.url("field"));
+    screen.page_ready(&shown, 800, 400);
     let back = |after: &str| {
         screen.key(&[], ESCAPE);
         screen
             .wait(&format!("the row to have the keyboard after {after}"), || screen.focused().filter(|node| node.at("tree item", "other")));
     };
     to_sidebar(&screen, "other");
-    screen.key(&[SHIFT], MENU);
+    screen.key(&[SHIFT], F10);
     screen.wait("the menu", || screen.focused().filter(|node| node.role == "menu item"));
     back("the menu");
     choose(&screen, "Open in peek");
     screen.wait("the keyboard on the peek", || screen.focused().filter(|node| node.name.starts_with("Peek, ")));
-    std::thread::sleep(QUIET);
     back("the peek");
-    to_command_bar(&screen);
-    std::thread::sleep(QUIET);
-    if !screen.focused().is_some_and(|node| node.at("tree item", "other")) {
-        screen.key(&[], ESCAPE);
-    }
+    to_empty_command_bar(&screen);
     back("the command bar");
     screen.lands(&[CONTROL], FIND, "entry", "Find in page");
     back("the find bar");
@@ -671,7 +668,7 @@ fn the_page_gets_the_keyboard_when_the_place_it_came_from_is_gone() {
     choose(&screen, "Open in peek");
     screen.wait("the keyboard on the peek", || screen.focused().filter(|node| node.name.starts_with("Peek, ")));
     screen.person("tab.close", json!({ "tab": watched }));
-    std::thread::sleep(QUIET);
+    screen.wait("the keyboard on the page", || on_page(&screen.tree()).then_some(()));
     screen.write("a");
     screen.titled(&tab, "has a");
 }
@@ -681,44 +678,100 @@ fn a_menu_gives_the_keyboard_back_to_the_page_or_the_button() {
     let pages = Pages::start();
     let Some(screen) = Screen::open() else { return };
     let tab = screen.open_tab(&pages.url("field"));
-    screen.click(800, 400);
+    screen.click_page(&tab, 800, 400);
     screen.write("a");
     screen.titled(&tab, "has a");
-    screen.key(&[SHIFT], MENU);
-    std::thread::sleep(QUIET);
-    screen.key(&[], ESCAPE);
-    std::thread::sleep(QUIET);
-    screen.write("b");
-    screen.titled(&tab, "has ab");
+    let menu = || screen.tree().iter().any(|node| node.role == "menu" && node.is(SHOWING));
+    let opens: [(&dyn Fn(), &str, &str); 2] =
+        [(&|| screen.right_click(800, 400), "b", "has ab"), (&|| screen.key(&[SHIFT], F10), "c", "has abc")];
+    for (open, letter, title) in opens {
+        open();
+        screen.wait("the menu of the page", || menu().then_some(()));
+        screen.key(&[], ESCAPE);
+        screen.wait("the menu of the page to close", || (!menu()).then_some(()));
+        screen.write(letter);
+        screen.titled(&tab, title);
+    }
     to_address(&screen);
-    let shields = screen.wait("the keyboard on the shields", || {
-        screen.key(&[], TAB);
-        screen.focused().filter(|node| node.name.starts_with("Shields up"))
-    });
+    let shields = screen.step_to(TAB, "the shields", |node| node.name.starts_with("Shields up"));
     screen.key(&[], SPACE);
     screen.wait("the menu", || screen.focused().filter(|node| node.role.contains("menu item")));
     screen.key(&[], ESCAPE);
     screen.wait("the button to have the keyboard", || screen.focused().filter(|node| node.name == shields.name));
     screen.key(&[], ESCAPE);
-    std::thread::sleep(QUIET);
-    screen.write("c");
-    screen.titled(&tab, "has abc");
+    screen.wait("the keyboard on the page", || on_page(&screen.tree()).then_some(()));
+    screen.write("d");
+    screen.titled(&tab, "has abcd");
 }
 
 const LETTER_N: u32 = 57;
+
+fn page_menu_item(screen: &Screen, name: &str) -> Node {
+    screen.wait(&format!("{name:?} in the menu of the page"), || {
+        screen.tree().into_iter().find(|node| node.role.contains("menu item") && node.name == name)
+    })
+}
+
+fn on_the_link(screen: &Screen, url: &str) -> (String, Node) {
+    let tab = screen.open_tab(url);
+    screen.click(800, 700);
+    screen.wait("the keyboard on the page", || on_page(&screen.tree()).then_some(()));
+    let link = screen.wait("the keyboard on the link", || {
+        screen.key(&[], TAB);
+        screen.focused().filter(|node| node.at("link", "A link in the page"))
+    });
+    (tab, link)
+}
+
+#[test]
+fn the_menu_of_a_page_opens_by_key_at_the_link_in_use() {
+    let pages = Pages::start();
+    let Some(screen) = Screen::open() else { return };
+    let (_, link) = on_the_link(&screen, &pages.url("linked"));
+    let (across, down) = screen.middle(&link);
+    let colors = |x: u32, y: u32| (0..6).map(|step| screen.pixel(x as i16, (y + step * 10) as i16)).collect::<Vec<_>>();
+    let empty = (colors(across, down + 20), colors(810, 710));
+    for (held, key) in [(&[][..], MENU), (&[SHIFT][..], F10)] {
+        screen.key(held, key);
+        page_menu_item(&screen, "Open link in new tab");
+        screen.wait("the menu under the link", || (colors(across, down + 20) != empty.0).then_some(()));
+        assert_eq!(colors(810, 710), empty.1, "the menu does not open where the pointer rests");
+        screen.key(&[], ESCAPE);
+        screen.wait("the menu to close and the link to have the keyboard", || {
+            screen.focused().filter(|node| node.name == "A link in the page")
+        });
+    }
+    screen.person("settings.set", json!({ "key": "general.system_context_menu", "value": true }));
+    std::thread::sleep(QUIET);
+    screen.key(&[], MENU);
+    page_menu_item(&screen, "Open link in new tab");
+    screen.key(&[], ESCAPE);
+}
+
+#[test]
+fn a_page_with_its_own_menu_opens_that_one_by_key() {
+    let pages = Pages::start();
+    let Some(screen) = Screen::open() else { return };
+    let (tab, _) = on_the_link(&screen, &pages.url("own-menu"));
+    screen.key(&[SHIFT], F10);
+    screen.titled(&tab, "own menu at a");
+    std::thread::sleep(QUIET);
+    let shown: Vec<String> = screen.tree().into_iter().filter(|node| node.role.contains("menu item")).map(|node| node.name).collect();
+    assert!(shown.is_empty(), "one key opens one menu: {shown:?}");
+}
 
 #[test]
 fn a_new_private_space_opens_a_new_tab_ready_for_an_address() {
     let pages = Pages::start();
     let Some(screen) = Screen::open() else { return };
-    screen.open_tab(&pages.url("field"));
+    let tab = screen.open_tab(&pages.url("field"));
     let before = screen.person("spaces.list", json!({}))["spaces"].as_array().map_or(0, Vec::len);
     let ready = |after: &str| {
         screen.wait(&format!("the keyboard in the field of the new tab after {after}"), || {
             screen.focused().filter(|node| on_page(&screen.tree()) && node.name == "Search or enter address")
         });
     };
-    screen.click(800, 400);
+    screen.click_page(&tab, 800, 400);
     screen.key(&[CONTROL, SHIFT], LETTER_N);
     ready("the shortcut on the page");
     screen.key(&[CONTROL, SHIFT], SIDEBAR);
@@ -727,14 +780,9 @@ fn a_new_private_space_opens_a_new_tab_ready_for_an_address() {
     ready("the shortcut in the sidebar");
     to_command_bar(&screen);
     screen.write("incognito");
-    std::thread::sleep(QUIET);
-    screen.wait("the command", || {
-        let found = screen.focused().filter(|node| node.name.starts_with("New private Space"));
-        if found.is_none() {
-            screen.key(&[], DOWN);
-        }
-        found
-    });
+    let command = |node: &Node| node.name.starts_with("New private Space");
+    screen.wait("the command", || screen.tree().into_iter().find(command));
+    screen.step_to(DOWN, "the command", command);
     screen.key(&[], RETURN);
     screen.wait("the third private Space", || {
         (screen.person("spaces.list", json!({}))["spaces"].as_array().map_or(0, Vec::len) == before + 3).then_some(())
@@ -750,11 +798,28 @@ fn a_new_private_space_opens_a_new_tab_ready_for_an_address() {
 }
 
 #[test]
-fn a_space_without_tabs_keeps_the_keyboard_in_the_address_field() {
+fn a_result_chosen_right_after_typing_stays_chosen() {
     let pages = Pages::start();
     let Some(screen) = Screen::open() else { return };
     screen.open_tab(&pages.url("field"));
-    screen.click(800, 400);
+    screen.open_tab(&pages.url("other"));
+    for _ in 0..4 {
+        to_empty_command_bar(&screen);
+        screen.write("incognito");
+        screen.key(&[], DOWN);
+        screen.wait("the command below the search", || screen.focused().filter(|node| node.name == "New private Space"));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(screen.focused().map(|node| node.name).as_deref(), Some("New private Space"));
+        screen.key(&[], ESCAPE);
+    }
+}
+
+#[test]
+fn a_space_without_tabs_keeps_the_keyboard_in_the_address_field() {
+    let pages = Pages::start();
+    let Some(screen) = Screen::open() else { return };
+    let tab = screen.open_tab(&pages.url("field"));
+    screen.click_page(&tab, 800, 400);
     screen.key(&[CONTROL, SHIFT], LETTER_N);
     screen.wait("the new tab", || screen.focused().filter(|node| node.name == "Search or enter address"));
     screen.key(&[CONTROL], CLOSE);
@@ -832,15 +897,13 @@ fn an_empty_space_opened_from_a_split_shows_neither_pane() {
     let Some(screen) = Screen::open() else { return };
     let panes = [screen.open_tab(&pages.url("field")), screen.open_tab(&pages.url("other"))];
     screen.person("split.create", json!({ "tabs": panes }));
-    for (name, x) in [("Garden", 500), ("Harbor", 1100)] {
+    for (name, pane, x) in [("Garden", &panes[0], 500), ("Harbor", &panes[1], 1100)] {
         screen.person("tab.show", json!({ "tab": panes[0] }));
-        std::thread::sleep(QUIET);
-        screen.click(x, 400);
-        std::thread::sleep(QUIET);
+        screen.click_page(pane, x, 400);
         let space = screen.person("space.create", json!({ "name": name, "switch": true }))["space"].clone();
-        std::thread::sleep(Duration::from_millis(800));
         for pane in &panes {
-            assert_eq!(screen.evaluate(pane, "document.visibilityState"), "hidden", "a pane stays in {name}");
+            let hidden = || (screen.evaluate(pane, "document.visibilityState") == "hidden").then_some(());
+            screen.wait(&format!("a pane to leave {name}"), hidden);
         }
         let opened = screen.person("tab.open", json!({ "url": pages.url("other"), "background": false }))["tab"].clone();
         assert_eq!(screen.listed(opened.as_str().expect("a tab id"))["space"], space);
@@ -854,8 +917,7 @@ fn a_page_of_the_browser_in_a_pane_is_a_page_like_any_other() {
     let page = screen.open_tab(&pages.url("field"));
     let settings = screen.person("settings.show", json!({}))["tab"].as_str().expect("a tab id").to_owned();
     screen.person("split.create", json!({ "tabs": [page, settings] }));
-    screen.click(500, 400);
-    std::thread::sleep(QUIET);
+    screen.click_page(&page, 500, 400);
     let search = screen.see("entry", "Search settings");
     let (x, y) = screen.middle(&search);
     screen.click(x, y);

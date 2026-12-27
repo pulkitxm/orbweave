@@ -102,8 +102,9 @@ pub fn on_start(browser: &mut Browser, app: &mut App) {
     if crate::bench::enabled() {
         return;
     }
+    backup::on_start(browser);
     schedule::on_start(browser, app);
-    sync::on_start(browser);
+    sync::on_start(browser, app);
     update::on_start(browser, app);
     default_browser::on_start(browser);
 }

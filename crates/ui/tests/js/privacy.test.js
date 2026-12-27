@@ -12,7 +12,7 @@
   });
 
   test('one sentence says what is lost and what stays', () => {
-    eq(P.consequence(choice('1h', 'history'), LINUX), 'This forgets the pages you visited; saved passwords, favorites, downloads and tabs stay.');
+    eq(P.consequence(choice('1h', 'history'), LINUX), 'This forgets the pages you visited; saved passwords, favorites, downloads and open tabs stay.');
     ok(P.consequence(choice('', 'history', 'cookies'), LINUX).includes('visited and signs you out of sites; saved passwords'));
     ok(P.consequence(choice('1d', 'cookies'), MAC).includes('sites you used in that time;'));
     ok(!P.consequence(choice('1d', 'cookies'), LINUX).includes('in that time'));
@@ -44,6 +44,7 @@
     eq(done('1h', ['history'], [], 'Home'), 'Cleared history from the last hour in Home');
     eq(done('1h', ['history', 'cookies', 'storage'], ['cookies'], 'Home'), 'Cleared history and site data from the last hour, and all cookies in Home');
     eq(done('7d', ['cookies'], ['cookies'], 'all Spaces'), 'Cleared all cookies in all Spaces');
+    eq(done('1d', ['history', 'archive'], [], 'Home'), 'Cleared history and closed tabs from the last 24 hours in Home');
     eq(done('', ['history', 'cache'], [], 'Home'), 'Cleared history and cache in Home');
   });
 

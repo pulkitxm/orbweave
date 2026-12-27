@@ -69,6 +69,7 @@ pub enum MemoryPressure {
 pub enum BrowseEvent {
     MemoryPressure(MemoryPressure),
     PageFocused(WebViewId),
+    SteppedInto { webview: WebViewId, backwards: bool },
     SaveRequested(SaveRequest),
     SaveChosen { id: u32, path: PathBuf },
 }

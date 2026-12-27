@@ -1,3 +1,4 @@
+use super::folder::read_index;
 use super::{
     Destination, FolderDestination, MAX_SHARED_DEVICES, RemoteBundle, SYNC_DIR, SharedFiles, check_bundle_name, shared_device, shared_name,
 };
@@ -7,17 +8,8 @@ use std::path::{Path, PathBuf};
 
 pub const DEVICES_DIR: &str = "devices";
 pub const BACKUPS_DIR: &str = "backups";
-pub const INDEX_FILE: &str = "index.json";
 pub const DEVICE_FILE: &str = "device.json";
 pub const THIS_DEVICE_FILE: &str = "device.json";
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct IndexEntry {
-    pub name: String,
-    pub created_ms: i64,
-    pub size: u64,
-    pub sha256: String,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Device {
@@ -48,18 +40,20 @@ pub fn this_device() -> Result<Device> {
     this_device_in(&orbweave_sys::paths::data_dir())
 }
 
+fn not_arrived(name: &str) -> Option<&str> {
+    shared_device(name.strip_prefix('.')?.strip_suffix(".icloud")?)
+}
+
+fn conflict_copy(name: &str) -> Option<&str> {
+    let stem = name.strip_suffix(".json")?;
+    let end = stem.find(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'))?;
+    Some(stem[..end].trim_end_matches('-')).filter(|id| valid_device_id(id))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceFolder {
     root: PathBuf,
     device: Device,
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-fn read_index(dir: &Path) -> Vec<IndexEntry> {
-    std::fs::read(dir.join(INDEX_FILE)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
 }
 
 impl DeviceFolder {
@@ -105,32 +99,23 @@ impl DeviceFolder {
         Ok(())
     }
 
-    fn write_index(&self) -> Result<()> {
-        let dir = self.backups_dir(&self.device.id);
-        let known = read_index(&dir);
-        let mut entries = Vec::new();
-        for bundle in self.own().list()? {
-            let size = bundle.size.unwrap_or(0);
-            let cached = known.iter().find(|entry| entry.name == bundle.name && entry.size == size).map(|entry| entry.sha256.clone());
-            let sha256 = match cached {
-                Some(sha256) => sha256,
-                None => hex(&orbweave_sys::hash::sha256_file(&dir.join(&bundle.name))?),
-            };
-            entries.push(IndexEntry { name: bundle.name, created_ms: bundle.created_ms, size, sha256 });
-        }
-        let bytes = serde_json::to_vec_pretty(&entries).map_err(|e| Error::Format(e.to_string()))?;
-        std::fs::create_dir_all(&dir)?;
-        orbweave_sys::paths::write_atomic(&dir.join(INDEX_FILE), &bytes)?;
-        Ok(())
-    }
-
     fn holder(&self, name: &str) -> Option<String> {
         if self.backups_dir(&self.device.id).join(name).is_file() {
             return Some(self.device.id.clone());
         }
-        self.devices().into_iter().find(|id| {
-            read_index(&self.backups_dir(id)).iter().any(|entry| entry.name == name) && self.backups_dir(id).join(name).is_file()
-        })
+        self.devices().into_iter().find(|id| self.known_of(id).iter().any(|bundle| bundle.name == name))
+    }
+
+    fn known_of(&self, id: &str) -> Vec<RemoteBundle> {
+        let dir = self.backups_dir(id);
+        let Some(index) = read_index(&dir) else {
+            return FolderDestination::new(dir).list().unwrap_or_default();
+        };
+        index
+            .into_iter()
+            .filter(|entry| check_bundle_name(&entry.name).is_ok())
+            .map(|entry| RemoteBundle { name: entry.name, created_ms: entry.created_ms, size: Some(entry.size) })
+            .collect()
     }
 }
 
@@ -142,7 +127,6 @@ impl Destination for DeviceFolder {
     fn upload(&self, bundle: &Path) -> Result<String> {
         let name = self.own().upload(bundle)?;
         self.write_device()?;
-        self.write_index()?;
         Ok(name)
     }
 
@@ -153,11 +137,7 @@ impl Destination for DeviceFolder {
     fn list_all(&self) -> Result<Vec<(String, RemoteBundle)>> {
         let mut all: Vec<(String, RemoteBundle)> = self.list()?.into_iter().map(|bundle| (self.device.id.clone(), bundle)).collect();
         for id in self.devices().into_iter().filter(|id| *id != self.device.id) {
-            for entry in read_index(&self.backups_dir(&id)) {
-                if check_bundle_name(&entry.name).is_ok() {
-                    all.push((id.clone(), RemoteBundle { name: entry.name, created_ms: entry.created_ms, size: Some(entry.size) }));
-                }
-            }
+            all.extend(self.known_of(&id).into_iter().map(|bundle| (id.clone(), bundle)));
         }
         all.sort_by(|a, b| b.1.created_ms.cmp(&a.1.created_ms).then_with(|| b.1.name.cmp(&a.1.name)));
         Ok(all)
@@ -170,14 +150,19 @@ impl Destination for DeviceFolder {
     }
 
     fn remove(&self, name: &str) -> Result<()> {
-        self.own().remove(name)?;
-        self.write_index()
+        self.own().remove(name)
+    }
+
+    fn damaged(&self, listed: &[RemoteBundle]) -> Vec<String> {
+        self.own().damaged(listed)
     }
 
     fn write_shared(&self, device: &str, file: &Path) -> Result<()> {
         let dir = self.root.join(SYNC_DIR);
         std::fs::create_dir_all(&dir)?;
-        orbweave_sys::paths::write_atomic(&dir.join(shared_name(device)), &std::fs::read(file)?)?;
+        let path = dir.join(shared_name(device));
+        orbweave_sys::paths::clear_unfinished_of(&path);
+        orbweave_sys::paths::write_atomic(&path, &std::fs::read(file)?)?;
         Ok(())
     }
 
@@ -188,22 +173,29 @@ impl Destination for DeviceFolder {
             Err(error) => return Err(error.into()),
         };
         std::fs::create_dir_all(into_dir)?;
-        let mut names: Vec<String> = entries
+        let names: Vec<String> = entries
             .filter_map(|entry| entry.ok())
             .filter(|entry| entry.path().is_file())
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .filter(|name| shared_device(name).is_some())
             .collect();
-        names.sort();
-        names.truncate(MAX_SHARED_DEVICES);
-        Ok(names
-            .iter()
-            .map(|name| {
-                let copy = into_dir.join(name);
-                let copied = crate::sync::copy_limited(&self.root.join(SYNC_DIR).join(name), &copy).map(|()| copy);
-                (shared_device(name).unwrap_or_default().to_owned(), copied)
-            })
-            .collect())
+        let read = |name: &String| {
+            let copy = into_dir.join(name);
+            crate::sync::copy_limited(&self.root.join(SYNC_DIR).join(name), &copy).map(|()| copy)
+        };
+        let named = |wanted: fn(&str) -> Option<&str>| {
+            let mut found: Vec<(String, &String)> = names.iter().filter_map(|name| Some((wanted(name)?.to_owned(), name))).collect();
+            found.sort();
+            found.truncate(MAX_SHARED_DEVICES);
+            found
+        };
+        let mut files: SharedFiles = named(shared_device).into_iter().map(|(id, name)| (id, read(name))).collect();
+        for (id, _) in named(not_arrived) {
+            if files.iter().all(|(known, _)| *known != id) {
+                files.push((id, Err(Error::Format("the file has not arrived from the cloud drive yet".into()))));
+            }
+        }
+        files.extend(named(conflict_copy).into_iter().filter_map(|(id, name)| Some((id, Ok(read(name).ok()?)))));
+        Ok(files)
     }
 }
 
@@ -232,6 +224,37 @@ mod tests {
     }
 
     #[test]
+    fn conflict_copies_are_read_after_the_real_files_and_late_files_are_named() {
+        let root = temp("copies");
+        let into = root.join("into");
+        let dir = root.join(SYNC_DIR);
+        std::fs::create_dir_all(&dir).unwrap();
+        let copies = [
+            "laptop-0001 2.json",
+            "laptop-0001 (conflicted copy 2026-12-24).json",
+            "laptop-0001 (Ada's conflicted copy).json",
+            "laptop-0001-DESKTOP-7.json",
+            "laptop-0001.sync-conflict-20261224-101010-ABCDEFG.json",
+        ];
+        for name in
+            copies.into_iter().chain(["laptop-0001.json", "Notes 2.json", "note.json", "laptop-0001 2.txt", ".laptop-0001.json.tmp"])
+        {
+            std::fs::write(dir.join(name), name).unwrap();
+        }
+        for name in [".laptop-0001.json.icloud", ".desktop-0001.json.icloud"] {
+            std::fs::write(dir.join(name), "bplist").unwrap();
+        }
+        let machine = DeviceFolder::new(&root, device("tablet-0001"));
+        let found = machine.read_shared(&into).unwrap();
+        let ids: Vec<&str> = found.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(ids[..2], ["laptop-0001", "desktop-0001"]);
+        assert!(ids[2..].iter().all(|id| *id == "laptop-0001") && ids.len() == 2 + copies.len(), "{ids:?}");
+        assert_eq!(std::fs::read_to_string(found[0].1.as_ref().unwrap()).unwrap(), "laptop-0001.json");
+        assert!(found[1].1.as_ref().unwrap_err().to_string().contains("not arrived"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn shared_files_are_kept_per_machine_and_strays_are_ignored() {
         let root = temp("shared");
         let into = root.join("into");
@@ -249,6 +272,8 @@ mod tests {
         std::fs::create_dir(dir.join("folder-0001.json")).unwrap();
         std::fs::write(dir.join("large-0001.json"), vec![0u8; crate::sync::MAX_SHARED_FILE as usize + 1]).unwrap();
         let mut found = laptop.read_shared(&into).unwrap();
+        let copy = found.pop().unwrap();
+        assert_eq!((copy.0.as_str(), std::fs::read_to_string(copy.1.unwrap()).unwrap().as_str()), ("laptop-0001", "x"));
         assert_eq!(found.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["desktop-0001", "laptop-0001", "large-0001"]);
         assert!(found.pop().unwrap().1.is_err());
         assert_eq!(std::fs::read_to_string(found.pop().unwrap().1.unwrap()).unwrap(), "three");
@@ -274,7 +299,7 @@ mod tests {
         }
         assert!(root.join("devices/laptop-0001/backups").join(&names[0]).is_file());
         assert!(root.join("devices/laptop-0001/device.json").is_file());
-        let index = read_index(&laptop.backups_dir("laptop-0001"));
+        let index = read_index(&laptop.backups_dir("laptop-0001")).unwrap();
         assert_eq!(index.len(), 2);
         assert_eq!(index[0].sha256.len(), 64);
         assert_eq!(laptop.list().unwrap().len(), 2);
@@ -285,7 +310,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(fetched).unwrap(), "bundle 2");
         assert_eq!(laptop.prune(1).unwrap(), vec![names[0].clone()]);
         assert_eq!(desktop.list().unwrap().len(), 1, "a machine never prunes another machine's bundles");
-        assert_eq!(read_index(&laptop.backups_dir("laptop-0001")).len(), 1);
+        assert_eq!(read_index(&laptop.backups_dir("laptop-0001")).unwrap().len(), 1);
         std::fs::write(root.join("devices/desktop-0001/backups").join(bundle_file_name(9 * 3_600_000)), "stray").unwrap();
         assert_eq!(laptop.list_all().unwrap().len(), 2, "files missing from an index are ignored");
         assert!(laptop.download("../escape.owbk", &root).is_err());

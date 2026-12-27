@@ -28,12 +28,12 @@ pub fn parse_bundle_time(name: &str) -> Option<i64> {
         return None;
     }
     let dt = DateTime {
-        year: digits(&date[..4])? as i32,
-        month: digits(&date[4..6])?,
-        day: digits(&date[6..])?,
-        hour: digits(&time[..2])?,
-        minute: digits(&time[2..4])?,
-        second: digits(&time[4..])?,
+        year: digits(date.get(..4)?)? as i32,
+        month: digits(date.get(4..6)?)?,
+        day: digits(date.get(6..)?)?,
+        hour: digits(time.get(..2)?)?,
+        minute: digits(time.get(2..4)?)?,
+        second: digits(time.get(4..)?)?,
     };
     if !dt.is_valid() {
         return None;
@@ -76,10 +76,18 @@ fn keep_one_per(dated: &[(i64, &String)], kept: &mut [bool], span: i64, bucket: 
     }
 }
 
-pub fn select_expired(names: &[String], keep: usize) -> Vec<String> {
-    let keep = keep.max(1);
+pub fn from_the_future(created_ms: i64, now_ms: i64) -> bool {
+    created_ms > now_ms.saturating_add(DAY_MS)
+}
+
+pub fn select_expired(names: &[String], keep: usize, now_ms: i64) -> Vec<String> {
     let mut dated: Vec<(i64, &String)> = names.iter().filter_map(|n| parse_bundle_time(n).map(|t| (t, n))).collect();
     dated.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(a.1)));
+    let (ahead, past): (Vec<_>, Vec<_>) = dated.into_iter().partition(|(time, _)| from_the_future(*time, now_ms));
+    [past, ahead].into_iter().flat_map(|group| thin_out(group, keep.max(1))).collect()
+}
+
+fn thin_out(dated: Vec<(i64, &String)>, keep: usize) -> Vec<String> {
     let mut kept = vec![false; dated.len()];
     kept.iter_mut().take(keep).for_each(|slot| *slot = true);
     keep_one_per(&dated, &mut kept, DAILY, day);
@@ -120,10 +128,21 @@ mod tests {
     #[test]
     fn keeps_newest_n() {
         let names: Vec<String> = [5, 1, 4, 2, 3].iter().map(|h| bundle_file_name(h * HOUR_MS)).chain(["readme.md".to_string()]).collect();
-        let expired = select_expired(&names, 3);
+        let expired = select_expired(&names, 3, DAY_MS);
         assert_eq!(expired, vec![bundle_file_name(2 * HOUR_MS), bundle_file_name(HOUR_MS)]);
-        assert!(select_expired(&names, 10).is_empty());
-        assert_eq!(select_expired(&names, 0).len(), 4);
+        assert!(select_expired(&names, 10, DAY_MS).is_empty());
+        assert_eq!(select_expired(&names, 0, DAY_MS).len(), 4);
+    }
+
+    #[test]
+    fn a_clock_set_back_for_a_day_does_not_expire_the_older_months() {
+        let newest = 1_798_118_130_042;
+        let months: Vec<String> = (0..6).map(|month| bundle_file_name(newest - month * 30 * DAY_MS)).collect();
+        let kept_before = select_expired(&months, 1, newest).is_empty();
+        let mut names = months.clone();
+        names.push(bundle_file_name(5 * DAY_MS));
+        let expired = select_expired(&names, 1, 5 * DAY_MS);
+        assert!(kept_before && expired.is_empty(), "{expired:?}");
     }
 
     #[test]
@@ -131,7 +150,7 @@ mod tests {
         let newest = 1_798_118_130_042;
         let mut names: Vec<String> = (0..400).map(|d| bundle_file_name(newest - d * DAY_MS)).collect();
         names.extend((1..5).map(|h| bundle_file_name(newest - h * HOUR_MS)));
-        let expired = select_expired(&names, 3);
+        let expired = select_expired(&names, 3, newest);
         let kept: Vec<&String> = names.iter().filter(|name| !expired.contains(name)).collect();
         let days: Vec<i64> = kept.iter().filter_map(|name| parse_bundle_time(name)).map(|t| (newest - t) / DAY_MS).collect();
         for recent in 0..7 {

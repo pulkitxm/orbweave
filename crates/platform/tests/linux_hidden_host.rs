@@ -13,16 +13,21 @@ mod gtk_log;
 mod scenario {
     use std::cell::{Cell, RefCell};
     use std::collections::{HashMap, VecDeque};
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{Duration, Instant};
 
     use std::path::PathBuf;
     use std::rc::Rc;
 
+    static HELD_US: AtomicU64 = AtomicU64::new(0);
+
     use super::gtk;
     use orbweave_platform::slices::env::{Overlay, RecorderOptions, VideoFormat};
     use orbweave_platform::{
         App, Content, Event, FileType, HostId, Parent, Pick, Rect, Store, WebViewId, WebViewOptions, WindowId, WindowOptions, World,
-        find_video_encoder, run, set_hidden,
+        find_video_encoder, run, set_hidden, watch_main_loop,
     };
 
     const HOST_SIZE: (f64, f64) = (640.0, 400.0);
@@ -126,26 +131,32 @@ mod scenario {
         match event {
             Event::Ready => setup(app),
             Event::LoadFinished { .. } => STATE.with_borrow_mut(|state| state.loads += 1),
+            Event::LoadFailed { url, .. } if url == NO_ADDRESS => {}
             Event::LoadFailed { url, error, .. } => fail(&format!("load failed for {url}: {error}")),
             Event::WebProcessTerminated { .. } => fail("web content process terminated"),
             _ => {}
         }
     }
 
-    fn setup(app: &mut App) {
-        let host = app.create_host(HOST_SIZE.0, HOST_SIZE.1);
-        let page = app.create_webview(WebViewOptions {
+    fn hosted(host: HostId, url: &str) -> WebViewOptions {
+        WebViewOptions {
             parent: Parent::Host(host),
             frame: Rect::new(0.0, 0.0, HOST_SIZE.0, HOST_SIZE.1),
             store: Store::Ephemeral(9),
-            content: Content::Url(PAGE.into()),
+            content: Content::Url(url.into()),
             user_scripts: Vec::new(),
             transparent: false,
             agent: true,
             user_agent: None,
             session: None,
             https_upgrade: false,
-        });
+        }
+    }
+
+    fn setup(app: &mut App) {
+        watch_main_loop(|held| _ = HELD_US.fetch_max(held.as_micros() as u64, Ordering::SeqCst));
+        let host = app.create_host(HOST_SIZE.0, HOST_SIZE.1);
+        let page = app.create_webview(hosted(host, PAGE));
         STATE.with_borrow_mut(|state| {
             state.host = Some(host);
             state.page = Some(page);
@@ -165,6 +176,53 @@ mod scenario {
     }
 
     const FRAME_PROBE: &str = "return await Promise.race([new Promise((r) => requestAnimationFrame(() => r(\"frame\"))), new Promise((r) => setTimeout(() => r(\"no frame\"), 1000))]);";
+    const COMPOSITED_PROBE: &str = "const box = document.body.appendChild(document.createElement(\"canvas\")); const gl = box.getContext(\"webgl\"); box.style.willChange = \"transform\"; const start = performance.now(); for (let n = 0; n < 40; n += 1) { await new Promise((r) => requestAnimationFrame(r)); gl?.clearColor(n / 40, 0, 0, 1); gl?.clear(gl.COLOR_BUFFER_BIT); box.style.transform = `translate3d(${n}px, 0, 0)`; } box.remove(); return performance.now() - start < 4000 ? \"full rate\" : \"held back\";";
+    const SLOW_ANSWER: Duration = Duration::from_millis(1500);
+    const NO_ADDRESS: &str = "";
+    const REDRAW: Duration = Duration::from_millis(5);
+    const LONGEST_HOLD: Duration = Duration::from_millis(200);
+
+    fn redraw_while(app: &mut App, starting: Rc<Cell<bool>>) {
+        gtk::redraw_windows();
+        if starting.get() {
+            later(app, REDRAW, move |app| redraw_while(app, starting));
+        }
+    }
+
+    fn start_slow_page(app: &mut App) {
+        let host = STATE.with_borrow(|state| state.host).unwrap_or_else(|| fail("host missing"));
+        let loads = STATE.with_borrow(|state| state.loads);
+        let starting = Rc::new(Cell::new(true));
+        redraw_while(app, Rc::clone(&starting));
+        let page = app.create_webview(hosted(host, NO_ADDRESS));
+        later(app, POLL, move |app| {
+            HELD_US.store(0, Ordering::SeqCst);
+            app.load_url(page, &slow_address());
+        });
+        let loaded = move || STATE.with_borrow(|state| state.loads) > loads;
+        wait_then(app, "a page from a slow server", loaded, move |app| {
+            starting.set(false);
+            let held = Duration::from_micros(HELD_US.load(Ordering::SeqCst));
+            check(held < LONGEST_HOLD, &format!("the main loop was held for {held:?} by a page nobody sees"));
+            app.destroy_webview(page);
+            next(app);
+        });
+    }
+
+    fn slow_address() -> String {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap_or_else(|error| fail(&format!("slow server: {error}")));
+        let address = listener.local_addr().unwrap_or_else(|error| fail(&format!("slow server address: {error}")));
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let _ = stream.read(&mut [0; 4096]);
+                std::thread::sleep(SLOW_ANSWER);
+                let _ = stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 11\r\nConnection: close\r\n\r\n<p>slow</p>");
+            }
+        });
+        format!("http://{address}/")
+    }
+
     const TIMER_PROBE: &str = "const start = performance.now(); await new Promise((r) => { let n = 0; const tick = () => { n += 1; if (n < 20) setTimeout(tick, 10); else r(); }; tick(); }); return performance.now() - start < 3000 ? \"full rate\" : \"throttled\";";
 
     fn queue_steps() {
@@ -228,6 +286,10 @@ mod scenario {
         step("page timers run at full rate in the docked host", |app| {
             eventually(app, World::Page, TIMER_PROBE, "full rate", "docked timers");
         });
+        step("a composited page draws at full rate in the docked host", |app| {
+            eventually(app, World::Page, COMPOSITED_PROBE, "full rate", "docked composited frames");
+        });
+        step("a page that starts in the docked host does not hold the main loop", start_slow_page);
         step("snapshot of a docked host view", |app| snapshot_check(app, HOST_SIZE));
         step("agent pages cannot take the user's window fullscreen", |app| {
             let before = app.window_size(window());
@@ -717,6 +779,19 @@ mod gtk {
 
     pub fn windows(kind: &str) -> Vec<Ptr> {
         toplevels().into_iter().filter(|window| is(*window, kind) && gtk!(gtk_widget_get_mapped(*window => Ptr) -> c_int) != 0).collect()
+    }
+
+    fn redraw(widget: Ptr) {
+        gtk!(gtk_widget_queue_draw(widget => Ptr) -> ());
+        let mut child = gtk!(gtk_widget_get_first_child(widget => Ptr) -> Ptr);
+        while !child.is_null() {
+            redraw(child);
+            child = gtk!(gtk_widget_get_next_sibling(child => Ptr) -> Ptr);
+        }
+    }
+
+    pub fn redraw_windows() {
+        toplevels().into_iter().for_each(redraw);
     }
 
     pub fn close(window: Ptr) {

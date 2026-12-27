@@ -183,13 +183,13 @@ impl App {
         menu::install(self.mtm, &menus, &self.menu_target);
     }
 
-    pub fn popup_menu(&mut self, webview: WebViewId, menu: Menu) -> bool {
+    pub fn popup_menu(&mut self, webview: WebViewId, menu: Menu, place: Option<(f64, f64)>) -> bool {
         let Some(view) = self.webviews.get(&webview).map(|entry| entry.view.clone()) else {
             return false;
         };
         let target = self.menu_target.clone();
         let mtm = self.mtm;
-        dispatch::after(mtm, std::time::Duration::ZERO, move || menu::popup(mtm, &menu, &target, &view));
+        dispatch::after(mtm, std::time::Duration::ZERO, move || menu::popup(mtm, &menu, &target, &view, place));
         true
     }
 

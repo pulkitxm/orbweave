@@ -137,7 +137,7 @@ fn every_documented_command_line_is_accepted() {
     files(&root.join("site/pages"), "html", &mut pages);
     let mut notes = vec![root.join("README.md")];
     notes.extend(
-        ["app.md", "architecture.md", "benchmarks.md", "chrome-gaps.md", "releasing.md", "updates.md"]
+        ["app.md", "architecture.md", "benchmarks.md", "chrome-gaps.md", "privacy.md", "releasing.md", "updates.md"]
             .map(|name| root.join("docs").join(name)),
     );
     let catalogue = Catalogue::load();

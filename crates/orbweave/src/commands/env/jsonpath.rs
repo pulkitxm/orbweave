@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,19 +66,21 @@ fn parse(path: &str) -> Result<Vec<Step>, String> {
     Ok(steps)
 }
 
-fn descend(value: &Value, name: &str, out: &mut Vec<Value>) {
+fn descend<'a>(value: &'a Value, name: &str, seen: &mut HashSet<*const Value>, out: &mut Vec<&'a Value>) {
     match value {
         Value::Object(map) => {
-            if let Some(found) = map.get(name) {
-                out.push(found.clone());
+            if let Some(found) = map.get(name)
+                && seen.insert(found)
+            {
+                out.push(found);
             }
             for child in map.values() {
-                descend(child, name, out);
+                descend(child, name, seen, out);
             }
         }
         Value::Array(items) => {
             for child in items {
-                descend(child, name, out);
+                descend(child, name, seen, out);
             }
         }
         _ => {}
@@ -84,28 +88,29 @@ fn descend(value: &Value, name: &str, out: &mut Vec<Value>) {
 }
 
 pub fn select(value: &Value, path: &str) -> Result<Vec<Value>, String> {
-    let mut current = vec![value.clone()];
+    let mut current = vec![value];
     for step in parse(path)? {
         let mut next = Vec::new();
-        for item in &current {
+        let mut seen = HashSet::new();
+        for item in current {
             match (&step, item) {
-                (Step::Key(key), Value::Object(map)) => next.extend(map.get(key).cloned()),
+                (Step::Key(key), Value::Object(map)) => next.extend(map.get(key)),
                 (Step::Index(index), Value::Array(items)) => {
                     let len = items.len() as i64;
                     let at = if *index < 0 { len + index } else { *index };
                     if (0..len).contains(&at) {
-                        next.push(items[at as usize].clone());
+                        next.push(&items[at as usize]);
                     }
                 }
-                (Step::Wild, Value::Array(items)) => next.extend(items.iter().cloned()),
-                (Step::Wild, Value::Object(map)) => next.extend(map.values().cloned()),
-                (Step::Descend(name), _) => descend(item, name, &mut next),
+                (Step::Wild, Value::Array(items)) => next.extend(items),
+                (Step::Wild, Value::Object(map)) => next.extend(map.values()),
+                (Step::Descend(name), _) => descend(item, name, &mut seen, &mut next),
                 _ => {}
             }
         }
         current = next;
     }
-    Ok(current)
+    Ok(current.into_iter().cloned().collect())
 }
 
 pub fn prune(value: &Value, path: &str) -> Result<Value, String> {

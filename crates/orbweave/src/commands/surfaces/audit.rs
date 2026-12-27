@@ -29,7 +29,7 @@ const SECRET_TARGETS: &[&str] = &[
 ];
 const URL_SECRET_KEYS: &[&str] = &["auth", "code", "key", "sig", "session", "credential", "jwt"];
 const TARGET_KEYS: &[&str] = &["target", "label", "field", "name", "selector"];
-const VALUE_KEYS: &[&str] = &["value", "text", "values", "keys"];
+const VALUE_KEYS: &[&str] = &["value", "text", "html", "values", "keys"];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Entry {
@@ -324,6 +324,7 @@ mod tests {
         );
         let typed = json!({ "target": "css:input[type=password]", "text": "x" });
         assert_eq!(redact(&typed)["text"], REDACTED);
+        assert_eq!(redact(&json!({ "target": "label:Password", "html": "<b>x</b>" }))["html"], REDACTED);
     }
 
     #[test]

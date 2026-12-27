@@ -108,7 +108,7 @@ pub fn judge_start(transaction: Option<Transaction>, running_build: u64) -> Star
         let came_back = running_build == transaction.from_build && transaction.launches > 0;
         return if came_back { Start::AlreadyRolledBack(transaction) } else { Start::NeverSwapped(transaction) };
     }
-    transaction.launches += 1;
+    transaction.launches = transaction.launches.saturating_add(1);
     if transaction.unhealthy_launches() > MAX_UNHEALTHY_LAUNCHES { Start::RollBack(transaction) } else { Start::Count(transaction) }
 }
 
@@ -450,7 +450,7 @@ pub fn relaunch(installed: &Path, kind: Kind, how: &Relaunch) -> Result<(), Erro
         return macos::relaunch(installed, &args);
     }
     let _ = kind;
-    let mut command = std::process::Command::new(installed);
+    let mut command = orbweave_sys::process::command(installed);
     command.args(args);
     detach(&mut command);
     command.spawn().map(|_| ()).map_err(|e| file_failed("could not relaunch", &e))

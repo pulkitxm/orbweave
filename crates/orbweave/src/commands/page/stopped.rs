@@ -17,8 +17,10 @@ pub const STOPPED_PAGE: &str = "stopped.html";
 
 const LOOK_AFTER: Duration = Duration::from_secs(2);
 const TURN: Duration = Duration::from_secs(1);
-const TURNS_TO_ANSWER: u32 = 8;
-const TURNS_TO_LOAD: u32 = 30;
+const TIME_TO_ANSWER: Duration = Duration::from_secs(8);
+const TIME_TO_LOAD: Duration = Duration::from_secs(30);
+const ASLEEP: Duration = Duration::from_millis(50);
+const STARVED: Duration = Duration::from_millis(250);
 
 pub struct Stopped {
     hung: Option<LiveTab>,
@@ -63,6 +65,9 @@ pub fn ended(browser: &mut Browser, app: &mut App, webview: WebViewId) {
     };
     if stopped(browser, &tab) {
         return browser.release_webview(app, &tab);
+    }
+    if dangerous::found_dead(browser, app, &tab, webview) {
+        return;
     }
     lifecycle::keep_session(browser, app, &tab);
     let waiters = browser.tabs.live_mut(&tab).map(LiveTab::take_waiters).unwrap_or_default();
@@ -109,7 +114,7 @@ fn held_by(browser: &Browser, webview: WebViewId) -> Option<String> {
 pub fn free_held(browser: &mut Browser, app: &mut App, tab: &str) {
     let stopped = browser.page.tabs.get_mut(tab).and_then(|state| state.stopped.as_mut());
     if let Some(held) = stopped.and_then(|stopped| stopped.hung.take()) {
-        app.end_page_process(held.webview);
+        app.end_page_process(held.webview, true);
         app.destroy_webview(held.webview);
     }
 }
@@ -175,11 +180,28 @@ fn check(browser: &mut Browser, app: &mut App, tab: &str) {
     let answered = Rc::new(Cell::new(false));
     ask(app, tab, webview, Some(answered.clone()));
     let loading = browser.tabs.live(tab).is_some_and(|live| live.loading);
-    let turns = if loading { TURNS_TO_LOAD } else { TURNS_TO_ANSWER };
-    wait(browser, tab.to_owned(), webview, answered, turns);
+    let left = if loading { TIME_TO_LOAD } else { TIME_TO_ANSWER };
+    let ran = ran(app, webview);
+    wait(browser, tab.to_owned(), webview, answered, Patience { left, ran });
 }
 
-fn wait(browser: &mut Browser, tab: String, webview: WebViewId, answered: Rc<Cell<bool>>, turns: u32) {
+struct Patience {
+    left: Duration,
+    ran: Option<Duration>,
+}
+
+fn ran(app: &App, webview: WebViewId) -> Option<Duration> {
+    app.page_usage(webview).map(|usage| Duration::from_millis(usage.cpu_ms))
+}
+
+fn had_to_answer(before: Option<Duration>, now: Option<Duration>) -> Duration {
+    match before.zip(now).map(|(before, now)| now.saturating_sub(before)) {
+        Some(ran) if ran > ASLEEP => ran.clamp(STARVED, TURN),
+        _ => TURN,
+    }
+}
+
+fn wait(browser: &mut Browser, tab: String, webview: WebViewId, answered: Rc<Cell<bool>>, patience: Patience) {
     browser.timers.after(
         TURN,
         Box::new(move |browser, app| {
@@ -187,8 +209,10 @@ fn wait(browser: &mut Browser, tab: String, webview: WebViewId, answered: Rc<Cel
                 return;
             }
             let same = browser.tabs.webview(&tab) == Some(webview);
-            if same && turns > 1 {
-                return wait(browser, tab, webview, answered, turns - 1);
+            let ran = ran(app, webview);
+            let left = patience.left.saturating_sub(had_to_answer(patience.ran, ran));
+            if same && !left.is_zero() {
+                return wait(browser, tab, webview, answered, Patience { left, ran });
             }
             let Some(state) = browser.page.tabs.get_mut(&tab) else {
                 return;
@@ -264,4 +288,24 @@ fn returned(browser: &mut Browser, app: &mut App, tab: &str) {
     lifecycle::woke(browser, tab);
     show_again(browser, app, tab);
     browser.changed();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ms(count: u64) -> Duration {
+        Duration::from_millis(count)
+    }
+
+    #[test]
+    fn a_page_answers_for_the_time_it_ran_and_for_the_time_it_slept() {
+        assert_eq!(had_to_answer(Some(ms(4000)), Some(ms(4400))), ms(400), "it shared the processor");
+        assert_eq!(had_to_answer(Some(ms(4000)), Some(ms(4100))), STARVED, "it got next to nothing");
+        assert_eq!(had_to_answer(Some(ms(4000)), Some(ms(4000))), TURN, "it slept");
+        assert_eq!(had_to_answer(Some(ms(4000)), Some(ms(4010))), TURN, "it slept but for a moment");
+        assert_eq!(had_to_answer(Some(ms(4000)), Some(ms(7000))), TURN, "it ran on several processors");
+        assert_eq!(had_to_answer(None, Some(ms(4000))), TURN, "nothing is known");
+        assert_eq!(had_to_answer(Some(ms(4000)), None), TURN, "its process is gone");
+    }
 }

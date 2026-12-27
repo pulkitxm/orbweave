@@ -1,6 +1,9 @@
+use std::cell::Cell;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
+
+use crate::dangerous_sites::MAX_HOST;
 
 const HOST_START: &str = "^[^:]+://+([^:/]+\\.)?";
 const STAR: u8 = 0xFF;
@@ -11,6 +14,8 @@ const CLASS: u8 = 0x80;
 const MAX_CLASSES: usize = 100;
 const MAX_VARIANTS: usize = 16;
 const MAX_PREFIX: usize = 24;
+const MAX_REPEATS: usize = 1000;
+const MAX_STEPS: usize = 1 << 22;
 const LONG_GRAM: usize = 5;
 const SHORT_GRAM: usize = 3;
 const HISTOGRAM_BITS: u32 = 18;
@@ -280,6 +285,9 @@ fn parse_pattern(filter: &str, exact_case: bool, classes: &mut Vec<Class>) -> Re
     if anchor == Anchor::Start && variants.iter().all(|ops| ops.first() == Some(&STAR)) {
         anchor = Anchor::None;
     }
+    if variants.iter().any(|ops| ops.iter().filter(|op| matches!(**op, MANY | MAYBE)).count() > MAX_REPEATS) {
+        return Err(refuse());
+    }
     let patterns = variants.into_iter().map(|mut ops| {
         if anchor == Anchor::None && ops.first() == Some(&STAR) {
             ops.remove(0);
@@ -292,10 +300,27 @@ fn parse_pattern(filter: &str, exact_case: bool, classes: &mut Vec<Class>) -> Re
     Ok(patterns.collect())
 }
 
-fn run(ops: &[u8], classes: &[Class], text: &[u8], start: usize, floating: bool) -> bool {
+struct Steps(Cell<usize>);
+
+impl Steps {
+    fn new() -> Self {
+        Self(Cell::new(MAX_STEPS))
+    }
+
+    fn spend(&self, steps: usize) -> bool {
+        let left = self.0.get().saturating_sub(steps);
+        self.0.set(left);
+        left > 0
+    }
+}
+
+fn run(ops: &[u8], classes: &[Class], text: &[u8], start: usize, floating: bool, steps: &Steps) -> bool {
     let (mut op, mut at) = (0, start);
     let mut retry = floating.then_some((0, start));
     while let Some(&code) = ops.get(op) {
+        if !steps.spend(1) {
+            return false;
+        }
         if code == STAR {
             op += 1;
             retry = Some((op, at));
@@ -305,7 +330,7 @@ fn run(ops: &[u8], classes: &[Class], text: &[u8], start: usize, floating: bool)
             let class = classes[usize::from(ops[op + 1] - CLASS)];
             let most = if code == MAYBE { 1 } else { text.len() };
             let count = text.get(at..).unwrap_or_default().iter().take(most).take_while(|byte| class.holds(**byte)).count();
-            if (0..=count).any(|count| run(&ops[op + 2..], classes, text, at + count, false)) {
+            if steps.spend(count) && (0..=count).any(|count| run(&ops[op + 2..], classes, text, at + count, false, steps)) {
                 return true;
             }
         }
@@ -364,6 +389,7 @@ pub(crate) struct Page {
     url: String,
     lower: String,
     host: String,
+    labels: Vec<usize>,
     domains: Vec<u64>,
 }
 
@@ -375,16 +401,17 @@ impl Page {
         if !host.is_empty() {
             domains.push(domain_key(&host));
             let starts = std::iter::once(0).chain(host.match_indices('.').map(|(dot, _)| dot + 1));
-            domains.extend(starts.map(|start| domain_key(&format!("*{}", &host[start..]))));
+            let names = starts.map(|start| &host[start..]).filter(|name| name.len() <= MAX_HOST);
+            domains.extend(names.map(|name| domain_key(&format!("*{name}"))));
         }
-        Self { lower: url.to_ascii_lowercase(), host, url, domains }
+        Self { lower: url.to_ascii_lowercase(), labels: label_starts(url.as_bytes()), host, url, domains }
     }
 
     #[cfg(any(windows, test))]
     pub(crate) fn framing(&self, frame: &str) -> Self {
         let mut domains = Page::new(frame).domains;
         domains.extend(&self.domains);
-        Self { url: self.url.clone(), lower: self.lower.clone(), host: self.host.clone(), domains }
+        Self { url: self.url.clone(), lower: self.lower.clone(), labels: self.labels.clone(), host: self.host.clone(), domains }
     }
 
     pub(crate) fn host(&self) -> Option<&str> {
@@ -399,6 +426,7 @@ pub(crate) struct Request<'a> {
     third_party: bool,
     page: &'a Page,
     labels: Vec<usize>,
+    steps: Steps,
 }
 
 impl<'a> Request<'a> {
@@ -406,7 +434,8 @@ impl<'a> Request<'a> {
         let url = bare_address(url);
         let host = host_of(url).unwrap_or_default();
         let third_party = registrable(&host) != registrable(&page.host);
-        Self { url, lower: url.to_ascii_lowercase(), kinds, third_party, page, labels: label_starts(url.as_bytes()) }
+        let labels = label_starts(url.as_bytes());
+        Self { url, lower: url.to_ascii_lowercase(), kinds, third_party, page, labels, steps: Steps::new() }
     }
 
     fn text(&self, exact_case: bool) -> &[u8] {
@@ -490,23 +519,23 @@ enum Condition {
 }
 
 impl Condition {
-    fn holds(&self, page: &Page, classes: &[Class]) -> bool {
+    fn holds(&self, page: &Page, classes: &[Class], steps: &Steps) -> bool {
         match self {
             Condition::Domains { hosts, inside } => page.domains.iter().any(|domain| hosts.binary_search(domain).is_ok()) == *inside,
             Condition::Address { patterns, exact_case, inside } => {
                 let text = if *exact_case { page.url.as_bytes() } else { page.lower.as_bytes() };
-                patterns.iter().any(|pattern| matches_somewhere(pattern.anchor, &pattern.ops, classes, text, &label_starts(text)))
+                patterns.iter().any(|pattern| matches_somewhere(pattern.anchor, &pattern.ops, classes, text, &page.labels, steps))
                     == *inside
             }
         }
     }
 }
 
-fn matches_somewhere(anchor: Anchor, ops: &[u8], classes: &[Class], text: &[u8], labels: &[usize]) -> bool {
+fn matches_somewhere(anchor: Anchor, ops: &[u8], classes: &[Class], text: &[u8], labels: &[usize], steps: &Steps) -> bool {
     match anchor {
-        Anchor::None => run(ops, classes, text, 0, true),
-        Anchor::Start => run(ops, classes, text, 0, false),
-        Anchor::Host => labels.iter().any(|label| run(ops, classes, text, *label, false)),
+        Anchor::None => run(ops, classes, text, 0, true, steps),
+        Anchor::Start => run(ops, classes, text, 0, false, steps),
+        Anchor::Host => labels.iter().any(|label| run(ops, classes, text, *label, false, steps)),
     }
 }
 
@@ -864,17 +893,20 @@ impl RuleList {
             && rule.third_party.is_none_or(|third_party| third_party == request.third_party)
             && rule.in_frame.is_none_or(|in_frame| in_frame == (request.kinds == Kinds::FRAME))
             && self.address_matches(rule, request, found)
-            && self.conditions.get(rule.condition as usize).is_none_or(|condition| condition.holds(request.page, &self.classes))
+            && self
+                .conditions
+                .get(rule.condition as usize)
+                .is_none_or(|condition| condition.holds(request.page, &self.classes, &request.steps))
     }
 
     fn address_matches(&self, rule: &Rule, request: &Request<'_>, found: Option<usize>) -> bool {
         let ops = &self.ops[rule.ops as usize..][..usize::from(rule.length)];
         let text = request.text(rule.exact_case);
         match found.filter(|_| rule.offset != SCAN) {
-            Some(at) => at
-                .checked_sub(usize::from(rule.offset))
-                .is_some_and(|start| (rule.anchor != Anchor::Start || start == 0) && run(ops, &self.classes, text, start, false)),
-            None => matches_somewhere(rule.anchor, ops, &self.classes, text, &request.labels),
+            Some(at) => at.checked_sub(usize::from(rule.offset)).is_some_and(|start| {
+                (rule.anchor != Anchor::Start || start == 0) && run(ops, &self.classes, text, start, false, &request.steps)
+            }),
+            None => matches_somewhere(rule.anchor, ops, &self.classes, text, &request.labels, &request.steps),
         }
     }
 
@@ -1421,11 +1453,12 @@ mod tests {
     }
 
     #[test]
-    fn full_size_lists_answer_in_microseconds() {
+    fn full_size_lists_look_at_few_rules_per_request() {
         const RULES: usize = 130_000;
         const PER_LIST: usize = 50_000;
         const REQUESTS: usize = 4_000;
         const BATCH: usize = 100;
+        const LOOKED_AT: usize = 130;
         let mut random = Random(0xF11735);
         let json: Vec<String> = [PER_LIST, PER_LIST, RULES - 2 * PER_LIST]
             .into_iter()
@@ -1455,17 +1488,25 @@ mod tests {
         let started = Instant::now();
         let styled = urls.iter().filter(|(_, page)| !page_css(&lists[3], page).is_empty()).count();
         let style = started.elapsed() / REQUESTS as u32;
+        let looked_at = |(url, page): &(String, String)| {
+            let page = Page::new(page);
+            let request = Request::new(url, Kinds::SCRIPT, &page);
+            let mut rules = 0;
+            lists.iter().for_each(|list| list.network.candidates(&request, |_, _, _| rules += 1));
+            rules
+        };
+        let looked_at = urls.iter().map(looked_at).sum::<usize>() / REQUESTS;
         println!(
-            "{RULES} network and 20100 hiding rules: built in {built:?}, {} KiB, {average:?} per request in the fastest batch, {style:?} per page style, {hits} blocked, {styled} styled",
+            "{RULES} network and 20100 hiding rules: built in {built:?}, {} KiB, {looked_at} rules looked at and {average:?} per request in the fastest batch, {style:?} per page style, {hits} blocked, {styled} styled",
             bytes / 1024
         );
         assert!(hits > 0 && hits < REQUESTS, "{hits} blocked");
-        assert!(average.as_micros() < 250, "{average:?} per request");
+        assert!(looked_at < LOOKED_AT, "{looked_at} of {RULES} rules looked at per request");
         assert!(bytes < 32 * 1024 * 1024, "{bytes} bytes");
     }
 
     #[test]
-    #[ignore = "set ORBWEAVE_RULE_LISTS to a folder written by the filters example"]
+    #[ignore = "set ORBWEAVE_RULE_LISTS to a folder written by the filters example with --windows"]
     fn converted_lists_are_read_and_matched_quickly() {
         let folder = std::env::var("ORBWEAVE_RULE_LISTS").expect("ORBWEAVE_RULE_LISTS");
         let mut files: Vec<_> = std::fs::read_dir(folder).expect("a folder").flatten().map(|entry| entry.path()).collect();

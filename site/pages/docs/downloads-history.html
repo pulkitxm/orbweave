@@ -66,18 +66,18 @@ $ orbweave downloads keep d4 --discard</code></pre>
 <p>The reading list has moved to <a href="/docs/reader/#reading-list">Reader view and reading list</a>.</p>
 
 <h2>Clearing browsing data</h2>
-<p>Press <kbd>Cmd+Shift+Delete</kbd> (<kbd>Ctrl+Shift+Delete</kbd> on Windows and Linux), or choose <strong>Clear browsing data</strong> on the history page, in Settings under Privacy and security, or in the command bar. You choose:</p>
+<p>Press <kbd>Cmd+Shift+Backspace</kbd> (<kbd>Ctrl+Shift+Delete</kbd> on Windows and Linux), or choose <strong>Clear browsing data</strong> on the history page, in Settings under Privacy and security, or in the command bar. You choose:</p>
 <ul>
 <li><strong>Time:</strong> from the last hour to all time.</li>
 <li><strong>Space:</strong> the current one, another one or every Space.</li>
-<li><strong>What:</strong> history, cookies and site data, cache, and site permissions. Only history is chosen at first.</li>
+<li><strong>What:</strong> history, closed tabs in the archive, cookies and site data, cache, and site permissions. Only history is chosen at first.</li>
 </ul>
-<p>The dialog says what you lose, for example that you are signed out. Saved passwords, favorites, downloads and tabs stay. Nothing is cleared until you press <strong>Clear data</strong>.</p>
+<p>The dialog says what you lose, for example that you are signed out. Saved passwords, favorites, downloads and open tabs stay. Nothing is cleared until you press <strong>Clear data</strong>.</p>
 <p>Some data has no time the system can go by reliably. The dialog tells you before you press the button, because then older data goes too:</p>
 <table>
 <thead><tr><th>Data</th><th>macOS</th><th>Windows</th><th>Linux</th></tr></thead>
 <tbody>
-<tr><td>History, cache</td><td class="yes">By time</td><td class="yes">By time</td><td class="yes">By time</td></tr>
+<tr><td>History, closed tabs, cache</td><td class="yes">By time</td><td class="yes">By time</td><td class="yes">By time</td></tr>
 <tr><td>Cookies</td><td class="yes">By time</td><td class="yes">By time</td><td class="no">All of them</td></tr>
 <tr><td>Storage of sites</td><td class="no">All of it</td><td class="yes">By time</td><td class="no">All of it</td></tr>
 <tr><td>Site permissions</td><td class="no">All of them</td><td class="no">All of them</td><td class="no">All of them</td></tr>
@@ -89,6 +89,9 @@ $ orbweave downloads keep d4 --discard</code></pre>
 $ orbweave history clear --space work --since 1h
 $ orbweave history clear --url https://example.com/
 $ orbweave history clear
+
+# the closed tabs of the archive as well
+$ orbweave history clear --archive
 
 # cookies and storage of a whole Space
 $ orbweave data clear --space research --types cookies,storage

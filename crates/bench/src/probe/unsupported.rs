@@ -8,6 +8,10 @@ pub fn usage(_pid: u32) -> Option<Usage> {
     None
 }
 
+pub fn handles(_pid: u32) -> Option<(u64, u64)> {
+    None
+}
+
 pub fn memory(_pid: u32) -> Option<u64> {
     None
 }

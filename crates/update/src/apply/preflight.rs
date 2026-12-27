@@ -1,6 +1,6 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::manifest::Kind;
@@ -29,7 +29,7 @@ pub fn starts(kind: Kind, build: &Path, launch_words: &[String]) -> Result<(), E
 }
 
 fn spawn(program: &Path, flag: &str, words: &[String]) -> io::Result<Child> {
-    let mut command = Command::new(program);
+    let mut command = orbweave_sys::process::command(program);
     command.arg(flag).args(words).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
     #[cfg(windows)]
     {

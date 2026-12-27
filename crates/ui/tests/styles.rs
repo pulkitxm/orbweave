@@ -209,6 +209,14 @@ fn only_transform_and_opacity_move() {
 }
 
 #[test]
+fn high_contrast_keeps_focus_and_matches_visible() {
+    let more = body_after(sheet("ui.css"), "@media (prefers-contrast: more) {");
+    assert!(more.contains(".space-btn[aria-current=\"true\"]:not(:focus-visible)"), "the edge of the current Space hides its focus");
+    let forced = body_after(sheet("ui.css"), "@media (forced-colors: active) {");
+    assert!(body_after(forced, "\n  .result mark {").contains("color: CanvasText"), "letters that match a search have no color");
+}
+
+#[test]
 fn a_hidden_outline_is_always_replaced() {
     let expected = [
         ("tokens.css", ":focus"),

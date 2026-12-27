@@ -153,10 +153,20 @@ pub fn on_event(browser: &mut Browser, app: &mut App, event: &Event) {
     }
 }
 
+const STEP_INTO: &str = include_str!("js/step_into.js");
+
 pub fn on_platform(browser: &mut Browser, app: &mut App, event: BrowseEvent) {
     match event {
         BrowseEvent::MemoryPressure(pressure) => lifecycle::relieve(browser, app, pressure),
         BrowseEvent::PageFocused(webview) => split::page_focused(browser, app, webview),
+        BrowseEvent::SteppedInto { webview, backwards } => {
+            if browser.windows.list.iter().any(|window| window.chrome == webview) {
+                let target = if backwards { "last" } else { "first" };
+                app.post_to_chrome(webview, &serde_json::json!({ "type": "focus", "target": target }).to_string());
+            } else {
+                app.eval(webview, World::Agent, &format!("const backwards = {backwards};\n{STEP_INTO}"), Box::new(|_, _| {}));
+            }
+        }
         BrowseEvent::SaveRequested(request) => downloads::choose_destination(browser, app, request),
         BrowseEvent::SaveChosen { id, path } => downloads::chosen(browser, id, path),
     }
@@ -166,6 +176,7 @@ pub fn loaded(browser: &mut Browser, app: &mut App, tab: &str) {
     history::record(browser, tab);
     zoom::apply_saved(browser, app, tab);
     lifecycle::remember_color(browser, app, tab);
+    find::count_again(browser, app, tab);
     if let Some(webview) = browser.tabs.webview(tab) {
         let id = tab.to_owned();
         app.eval(
@@ -178,7 +189,7 @@ pub fn loaded(browser: &mut Browser, app: &mut App, tab: &str) {
                         && let Some(entry) = browser.state.find_tab_mut(&id)
                     {
                         let icon = icon.trim().to_owned();
-                        let next = (!icon.is_empty() && icon != "null").then_some(icon);
+                        let next = (!icon.is_empty() && icon != "null" && icon.len() <= util::MAX_ICON).then_some(icon);
                         if entry.favicon != next {
                             entry.favicon = next;
                             browser.changed();

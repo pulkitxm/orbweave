@@ -42,7 +42,7 @@ $ orbweave space access Research read_only</code></pre>
 <ol class="steps">
   <li>A Sensitive call returns <code>approval_required</code> with an id and does nothing yet.</li>
   <li>A card in the sidebar says which agent wants what. Choose <strong>Allow once</strong>, <strong>Allow for this task</strong>, <strong>Deny</strong> or <strong>Always deny</strong>.</li>
-  <li>Scripts an agent writes can read everything a site keeps, your sign-in included. So <code>evaluate</code>, <code>js</code> in waits and watchers, and <code>route</code> with a response ask once per site, Space and task. An ephemeral Space without sign-ins asks nothing.</li>
+  <li>Scripts an agent writes can read everything a site keeps, your sign-in included. So <code>evaluate</code>, <code>js</code> in waits and watchers, <code>route</code> with a response and <code>paste</code> with HTML ask once per site, Space and task. An ephemeral Space without sign-ins asks nothing.</li>
   <li>The agent waits with <code>approval_wait</code> and calls again. Without an answer the request is denied after 120 seconds.</li>
 </ol>
 <pre data-lang="sh" data-title="Terminal"><code>$ orbweave upload label:CV --files /home/ada/cv.pdf

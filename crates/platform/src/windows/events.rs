@@ -27,6 +27,7 @@ use webview2_com::{
     WebResourceRequestedEventHandler,
 };
 
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows::core::{BOOL, Interface};
 
 use super::cdp;
@@ -48,7 +49,7 @@ use super::webview::Setup;
 use crate::certificates;
 use crate::chrome_url::is_chrome_url;
 use crate::dangerous_sites;
-use crate::devtools::{FileChooserRequest, binding_payload, file_chooser_request, file_input_params};
+use crate::devtools::{FileChooserRequest, SPARE_ESCAPE, binding_payload, file_chooser_request, file_input_params};
 use crate::formats::origin_of;
 use crate::https_upgrade::{upgrades, webview2_failure_counts};
 use crate::page_question;
@@ -532,10 +533,14 @@ fn attach_channels(setup: &Setup, webview: &ICoreWebView2, token: &mut i64) -> w
     shields::attach(setup, webview, token)?;
     document_response::attach(id, webview, token)?;
     link_press::attach(id, webview)?;
-    cdp::subscribe(webview, "Runtime.bindingCalled", move |event| {
-        if let Some(json) = binding_payload(&event) {
-            runtime::emit(Event::AgentMessage { webview: id, json });
+    cdp::subscribe(webview, "Runtime.bindingCalled", move |event| match binding_payload(&event) {
+        Some(message) if message == SPARE_ESCAPE => {
+            if let Some(action) = menu::find(VK_ESCAPE.0, false, false, false) {
+                runtime::schedule(move |app| app.perform_for_webview(id, action));
+            }
         }
+        Some(json) => runtime::emit(Event::AgentMessage { webview: id, json }),
+        None => {}
     })?;
     let target = webview.clone();
     cdp::subscribe(webview, "Page.fileChooserOpened", move |event| {
@@ -577,7 +582,7 @@ fn attach_controller(id: WebViewId, controller: &ICoreWebView2Controller, token:
                 }
                 let mut key = 0u32;
                 args.VirtualKey(&mut key)?;
-                if let Some(action) = u16::try_from(key).ok().and_then(menu::find_pressed) {
+                if let Some(action) = u16::try_from(key).ok().and_then(menu::find_before_page) {
                     args.SetHandled(true)?;
                     runtime::schedule(move |app| app.perform_for_webview(id, action));
                 }

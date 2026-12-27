@@ -293,7 +293,7 @@ impl Reader<'_> {
             return Some(font.clone());
         }
         let all = self.document.get(resources, b"Font");
-        let source = all.dict()?.get(name);
+        let source = self.document.find(all.dict()?, name);
         let shared = match source {
             Object::Reference(number) => self.fonts.held.get(&FontKey::Shared(*number)).cloned(),
             _ => None,
@@ -319,7 +319,7 @@ impl Reader<'_> {
 
     fn draw(&mut self, resources: &Dict, name: &[u8], state: &State) {
         let all = self.document.get(resources, b"XObject");
-        let Some(source) = all.dict().map(|all| all.get(name)) else { return };
+        let Some(source) = all.dict().map(|all| self.document.find(all, name)) else { return };
         let number = match source {
             Object::Reference(number) => *number,
             _ => return,

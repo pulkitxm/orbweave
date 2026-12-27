@@ -1,11 +1,8 @@
+#[path = "../../engine/tests/shell/mod.rs"]
+mod shell;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-const JSC_CANDIDATES: [&str; 3] = [
-    "/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc",
-    "/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc",
-    "/usr/bin/jsc",
-];
 
 const LOGIC_MODULES: [&str; 16] = [
     "bridge.js",
@@ -26,13 +23,6 @@ const LOGIC_MODULES: [&str; 16] = [
     "library.js",
 ];
 
-fn jsc() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("ORBWEAVE_JSC") {
-        return Some(PathBuf::from(path));
-    }
-    JSC_CANDIDATES.iter().map(PathBuf::from).find(|p| p.is_file())
-}
-
 fn crate_dir() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
 }
@@ -50,8 +40,7 @@ fn test_files() -> Vec<PathBuf> {
 
 #[test]
 fn logic_modules_pass_under_jsc() {
-    let Some(jsc) = jsc() else {
-        eprintln!("skipping: jsc shell not found");
+    let Some(jsc) = shell::javascript_shell("the logic suite of the browser interface") else {
         return;
     };
     let mut args = vec![crate_dir().join("tests/js/harness.js")];

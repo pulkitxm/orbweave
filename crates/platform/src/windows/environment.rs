@@ -18,7 +18,7 @@ use crate::formats::major_version;
 use crate::protections::browser_arguments;
 use crate::types::Event;
 
-pub(crate) const BROWSER_ARGUMENTS: &str = "--disable-features=CalculateNativeWinOcclusion,msSmartScreenProtection,msWebOOUI,msPdfOOUI,HttpsUpgrades,HttpsFirstBalancedMode --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
+pub(crate) const BROWSER_ARGUMENTS: &str = "--disable-features=CalculateNativeWinOcclusion,msSmartScreenProtection,msWebOOUI,msPdfOOUI,HttpsUpgrades,HttpsFirstBalancedMode --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --no-pings";
 
 pub(crate) const MINIMUM_RUNTIME_MAJOR: u32 = 120;
 

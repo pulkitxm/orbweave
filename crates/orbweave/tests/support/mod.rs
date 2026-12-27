@@ -33,6 +33,30 @@ static FREE_SEATS: Mutex<usize> = Mutex::new(SEATS);
 static SEAT_LEFT: Condvar = Condvar::new();
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
+pub struct OwnTime {
+    browser: u32,
+    started: Instant,
+    queued: Duration,
+}
+
+impl OwnTime {
+    pub fn of(browser: u32) -> OwnTime {
+        OwnTime { browser, started: Instant::now(), queued: queued(browser) }
+    }
+
+    pub fn elapsed(&self) -> Duration {
+        self.started.elapsed().saturating_sub(queued(self.browser).saturating_sub(self.queued))
+    }
+}
+
+fn queued(browser: u32) -> Duration {
+    let of = |place: String| {
+        let told = std::fs::read_to_string(format!("/proc/{place}/schedstat")).unwrap_or_default();
+        told.split_whitespace().nth(1).and_then(|waited| waited.parse().ok()).map_or(Duration::ZERO, Duration::from_nanos)
+    };
+    of("thread-self".to_owned()) + of(browser.to_string())
+}
+
 pub const DRAWN_WITHOUT_OPENGL: [(&str, &str); 2] = [("GSK_RENDERER", "cairo"), ("WEBKIT_SKIA_ENABLE_CPU_RENDERING", "1")];
 
 pub struct Seat(usize);

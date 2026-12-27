@@ -28,6 +28,7 @@ use serde_json::{Value, json};
 
 use crate::browser::Browser;
 use crate::command::{Caller, Command};
+use crate::commands::browse::util::{MAX_TITLE, clipped};
 use crate::commands::page::scripts;
 
 pub const AGENT_HANDLER: &str = "agent";
@@ -208,9 +209,10 @@ pub fn captures_inputs(browser: &Browser, tab: &str) -> bool {
         || browser.env.recordings.items.values().any(|recording| recording.tab == tab && !recording.stopping)
 }
 
-fn page_menu(browser: &Browser, tab: &str) -> bool {
-    crate::commands::browse::context::enabled(browser)
-        && browser.state.find_tab(tab).is_some_and(|(_, entry)| entry.owner.is_none() && !entry.background)
+fn page_menu(browser: &Browser, tab: &str) -> js::PageMenu {
+    use crate::commands::browse::context;
+    let person = browser.state.find_tab(tab).is_some_and(|(_, entry)| entry.owner.is_none() && !entry.background);
+    js::PageMenu { pointer: person && context::enabled(browser), key: person && context::KEY_NEEDS_HELP }
 }
 
 fn page_settings(browser: &Browser, tab: &str) -> Value {
@@ -244,6 +246,7 @@ pub fn tab_scripts(browser: &Browser, tab: &str) -> Vec<UserScript> {
     scripts.extend(crate::commands::browse::engines::boost_scripts(&browser.settings));
     scripts.extend(shields::page_scripts(&browser.settings, &util::space_of_tab(browser, tab).unwrap_or_default()));
     scripts.extend(shields::list_scripts(browser));
+    scripts.extend(crate::commands::page::secrecy::hand_scripts(browser, tab));
     scripts.extend(crate::commands::page::vault_prompt::scripts(browser, tab));
     scripts.extend(crate::commands::page::vault_autofill::scripts(browser, tab));
     scripts.extend(crate::commands::page::passkeys::scripts(browser, tab));
@@ -328,6 +331,7 @@ fn on_message(browser: &mut Browser, app: &mut App, webview: WebViewId, json: &s
             record::on_input(browser, app, &tab, &record);
             macros::on_input(browser, &tab, &record);
         }
+        Some("hand") => crate::commands::page::secrecy::note_sign_in(browser, &tab),
         Some("login") => crate::commands::page::vault_prompt::on_record(browser, app, &tab, webview, &record),
         Some("autofill") => crate::commands::page::vault_autofill::on_record(browser, app, &tab, webview, &record),
         Some("passkey") => crate::commands::page::passkeys::on_record(browser, app, &tab, webview, &record),
@@ -338,7 +342,8 @@ fn on_message(browser: &mut Browser, app: &mut App, webview: WebViewId, json: &s
             let owner = util::owner_of_tab(browser, &tab);
             browser.env.netlog.record(&tab, &space, owner.as_deref(), &record);
             if record.get("k").and_then(Value::as_str) == Some("fail") {
-                browser.events.emit("request_failed", json!({ "tab": tab, "error": record.get("error") }));
+                let error = record.get("error").and_then(Value::as_str).map(|error| clipped(error, MAX_TITLE));
+                browser.events.emit("request_failed", json!({ "tab": tab, "error": error }));
             }
         }
         _ => {}

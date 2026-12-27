@@ -1,7 +1,34 @@
+use std::ffi::OsStr;
 use std::io;
+use std::process::Command;
 
 pub fn current_pid() -> u32 {
     std::process::id()
+}
+
+#[cfg(target_os = "linux")]
+pub fn command(program: impl AsRef<OsStr>) -> Command {
+    use std::ffi::{c_long, c_uint};
+    use std::os::unix::process::CommandExt;
+    unsafe extern "C" {
+        fn syscall(number: c_long, ...) -> c_long;
+    }
+    const CLOSE_RANGE: c_long = 436;
+    const CLOSE_ON_EXEC: c_uint = 4;
+    const AFTER_STANDARD_STREAMS: c_uint = 3;
+    let mut command = Command::new(program);
+    unsafe {
+        command.pre_exec(|| {
+            syscall(CLOSE_RANGE, AFTER_STANDARD_STREAMS, c_uint::MAX, CLOSE_ON_EXEC);
+            Ok(())
+        });
+    }
+    command
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn command(program: impl AsRef<OsStr>) -> Command {
+    Command::new(program)
 }
 
 #[cfg(unix)]
@@ -102,6 +129,26 @@ mod tests {
     fn own_process_is_alive_and_zero_is_not() {
         assert!(alive(current_pid()));
         assert!(!alive(0));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_started_program_holds_no_pipe_that_was_open_at_the_time() {
+        unsafe extern "C" {
+            fn pipe(ends: *mut i32) -> i32;
+            fn close(end: i32) -> i32;
+        }
+        let mut ends = [0; 2];
+        assert_eq!(unsafe { pipe(ends.as_mut_ptr()) }, 0);
+        let held = |mut command: Command| {
+            let listed = command.args(["-c", "ls -l /proc/self/fd"]).output().unwrap();
+            let pipe = std::fs::read_link(format!("/proc/self/fd/{}", ends[1])).unwrap();
+            String::from_utf8_lossy(&listed.stdout).contains(&*pipe.to_string_lossy())
+        };
+        assert!(held(Command::new("sh")), "the pipe is one that programs inherit");
+        assert!(!held(command("sh")));
+        assert_eq!(command("/nonexistent/program").spawn().unwrap_err().kind(), io::ErrorKind::NotFound);
+        assert_eq!(ends.map(|end| unsafe { close(end) }), [0, 0]);
     }
 
     #[cfg(any(target_vendor = "apple", windows))]

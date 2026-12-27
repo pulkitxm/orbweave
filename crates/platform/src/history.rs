@@ -82,7 +82,7 @@ impl History {
     }
 
     pub fn restore_plan(&self) -> Vec<String> {
-        let end = self.index + 1;
+        let end = self.index.saturating_add(1).min(self.entries.len());
         let start = end.saturating_sub(RESTORE_LIMIT);
         self.entries[start..end].iter().map(|entry| entry.url.clone()).collect()
     }

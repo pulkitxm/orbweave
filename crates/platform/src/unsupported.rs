@@ -55,7 +55,7 @@ impl App {
         std::process::exit(0)
     }
 
-    pub fn popup_menu(&mut self, _webview: WebViewId, _menu: Menu) -> bool {
+    pub fn popup_menu(&mut self, _webview: WebViewId, _menu: Menu, _place: Option<(f64, f64)>) -> bool {
         false
     }
 

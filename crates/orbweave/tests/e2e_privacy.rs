@@ -166,6 +166,10 @@ impl Recorder {
         format!("{}{path}", self.origin())
     }
 
+    fn forget(&self) {
+        self.visits.lock().unwrap_or_else(PoisonError::into_inner).clear();
+    }
+
     fn next(&self, name: &str) -> Visit {
         eventually(&format!("a request for {name}"), || {
             let mut visits = self.visits.lock().unwrap_or_else(PoisonError::into_inner);
@@ -243,7 +247,8 @@ fn lax_pages_send_only_their_origin_to_other_sites() {
         assert_eq!(follow("image", "", "image"), origin, "an image");
         visit(&session, &parked[0], &address("meta"));
         click(&parked[0], "out");
-        eventually("the other site", || eval(&session, &parked[0], "location.pathname").as_str()?.starts_with("/seen/").then_some(()));
+        let path = || session.call("evaluate", json!({ "tab": parked[0], "js": "location.pathname" })).ok();
+        eventually("the other site", || path()?["value"].as_str()?.starts_with("/seen/").then_some(()));
         assert_eq!(eval(&session, &parked[0], "document.referrer"), json!(origin));
     }
     for kind in ["strict-header", "strict-meta"] {
@@ -258,14 +263,39 @@ fn lax_pages_send_only_their_origin_to_other_sites() {
         assert_eq!(follow(kind, "out", kind), address(kind), "{kind} decides for itself once the setting is off");
     }
     assert_eq!(follow("strict-header", "out", "strict-header"), "");
-    visit(&session, &parked[0], &address("meta"));
-    click(&parked[0], "out");
-    assert_eq!(recorder.next("meta").referrer, address("meta"), "an open tab stops trimming at its next load");
+    for asleep in [true, false] {
+        if asleep {
+            assert_eq!(session.ok("tab.sleep", json!({ "tab": parked[0] }))["state"], json!("asleep"));
+        }
+        visit(&session, &parked[0], &address("meta"));
+        recorder.forget();
+        click(&parked[0], "out");
+        let referrer = recorder.next("meta").referrer;
+        assert_eq!(referrer, address("meta"), "an open tab stops trimming at its next load, asleep before: {asleep}");
+    }
 
     set(&session, "privacy.trim_referrer", true);
     visit(&session, &parked[1], &address("meta"));
+    recorder.forget();
     click(&parked[1], "out");
     assert_eq!(recorder.next("meta").referrer, origin, "an open tab trims again at its next load");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_sleeping_tab_goes_to_a_new_address_without_asking_for_its_old_page() {
+    let recorder = Recorder::start();
+    let session = Session::launch();
+    let tab = session.open(&recorder.url("/seen/old"));
+    session.open(&recorder.url("/plain"));
+    recorder.next("old");
+    session.ok("tab.sleep", json!({ "tab": tab }));
+    session.ok("navigate", json!({ "tab": tab, "url": recorder.url("/seen/new"), "snapshot": false }));
+    assert_eq!(eval(&session, &tab, "location.pathname"), json!("/seen/new"));
+    let asked: Vec<String> = recorder.visits.lock().expect("the visits").iter().map(|visit| visit.path.clone()).collect();
+    assert_eq!(asked, ["new"], "the page the tab leaves is not loaded again");
+    session.ok("history.nav", json!({ "action": "back", "tab": tab }));
+    eventually("the page before", || (eval(&session, &tab, "location.pathname") == json!("/seen/old")).then_some(()));
 }
 
 #[test]

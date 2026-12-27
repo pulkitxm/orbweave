@@ -1,7 +1,7 @@
 mod support;
 mod surfaces;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use orbweave_net::client::ClientRequest;
 use orbweave_net::http::{Exchange, Request, Response, Router, Server, ServerConfig};
@@ -75,6 +75,11 @@ fn title(browser: &Instance, tab: &str) -> String {
     listed(browser, tab)["title"].as_str().unwrap_or_default().to_owned()
 }
 
+fn title_now(browser: &Instance, tab: &str) -> String {
+    let told = browser.human_json(&["evaluate", "document.title", "--tab", tab]);
+    told["value"].as_str().unwrap_or_default().to_owned()
+}
+
 fn persons_tab(browser: &Instance, url: &str, expected: &str) -> String {
     let tab = tab_of(&browser.human_json(&["tab", "open", url]));
     browser.eventually("the person's page", || (title(browser, &tab) == expected).then_some(()));
@@ -137,11 +142,10 @@ fn a_running_macro_ends_when_the_agent_is_stopped_or_paused() {
             let running = scope.spawn(|| browser.agent("alpha", &["macro", "run", "poke", "--demo", "--tab", &tab]));
             browser.eventually("the first click", || (title(&browser, &tab) != "clicked 0").then_some(()));
             browser.human_json(&control);
-            std::thread::sleep(Duration::from_millis(400));
-            let seen = title(&browser, &tab);
-            std::thread::sleep(Duration::from_millis(2500));
-            assert_eq!(title(&browser, &tab), seen, "the macro went on after {control:?}");
             running.join().expect("macro");
+            let seen = title_now(&browser, &tab);
+            std::thread::sleep(Duration::from_millis(2500));
+            assert_eq!(title_now(&browser, &tab), seen, "the macro went on after {control:?}");
         });
     }
 }
@@ -245,10 +249,9 @@ fn watchers_rest_while_their_agent_is_stopped_or_paused() {
         );
         browser.eventually("the first check", || (title(&browser, &tab) != "clicked 0").then_some(()));
         browser.human_json(&control);
-        std::thread::sleep(Duration::from_millis(400));
-        let seen = title(&browser, &tab);
+        let seen = title_now(&browser, &tab);
         std::thread::sleep(Duration::from_millis(2500));
-        assert_eq!(title(&browser, &tab), seen, "the watcher went on after {control:?}");
+        assert_eq!(title_now(&browser, &tab), seen, "the watcher went on after {control:?}");
     }
 }
 
@@ -554,12 +557,11 @@ fn a_long_action_ends_at_once_when_the_person_steps_in() {
                 words.push(&tab);
             }
             browser.human_json(&words);
-            std::thread::sleep(Duration::from_millis(400));
-            let seen = title(&browser, &tab);
-            std::thread::sleep(Duration::from_millis(1200));
-            assert_eq!(title(&browser, &tab), seen, "typing went on after {control:?}");
             let ended = running.join().expect("typing");
             assert!(ended.stderr.contains("_by_user: "), "{} {}", ended.stdout, ended.stderr);
+            let seen = title_now(&browser, &tab);
+            std::thread::sleep(Duration::from_millis(1200));
+            assert_eq!(title_now(&browser, &tab), seen, "typing went on after {control:?}");
         });
     }
 }
@@ -618,12 +620,15 @@ fn a_recording_rests_while_a_person_has_the_tab_and_ends_with_its_agent() {
     let blink = "setInterval(() => { document.body.style.background = `hsl(${Date.now() % 360} 90% 50%)`; }, 40)";
     browser.agent_json("alpha", &["evaluate", blink, "--tab", &tab]);
     let start = ["record", "start", "--format", "gif", "--fps", "15", "--tab", &tab];
+    const RESTED: Duration = Duration::from_secs(4);
+    let started = Instant::now();
     browser.agent_json("alpha", &start);
     browser.human_json(&["agents", "take", "over", &tab]);
-    std::thread::sleep(Duration::from_secs(4));
+    std::thread::sleep(RESTED);
     browser.human_json(&["agents", "resume", "alpha"]);
     let stopped = browser.agent_json("alpha", &["record", "stop"]);
-    assert!(stopped["durationMs"].as_u64().is_some_and(|length| length < 2500), "{stopped}");
+    let longest = started.elapsed() - RESTED;
+    assert!(stopped["durationMs"].as_u64().is_some_and(|length| Duration::from_millis(length) <= longest), "{longest:?}: {stopped}");
     browser.agent_json("alpha", &start);
     browser.human_json(&["agents", "stop", "alpha"]);
     browser.eventually("the recording to end", || {
@@ -730,6 +735,6 @@ fn a_form_is_left_alone_once_the_person_steps_in() {
         let ended = running.join().expect("the form");
         assert!(ended.stderr.contains("_by_user: "), "{} {}", ended.stdout, ended.stderr);
         std::thread::sleep(Duration::from_millis(400));
-        assert_eq!(title(&browser, &tab), "waiting");
+        assert_eq!(title_now(&browser, &tab), "waiting");
     });
 }

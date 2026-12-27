@@ -10,11 +10,11 @@ mod mac;
 mod unsupported;
 
 #[cfg(target_os = "linux")]
-pub use linux::{claimed, cpu_ticks, load_average, memory, processes, running, usage};
+pub use linux::{claimed, cpu_ticks, handles, load_average, memory, processes, running, usage};
 #[cfg(target_os = "macos")]
-pub use mac::{claimed, cpu_ticks, load_average, memory, processes, running, usage};
+pub use mac::{claimed, cpu_ticks, handles, load_average, memory, processes, running, usage};
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-pub use unsupported::{claimed, cpu_ticks, load_average, memory, processes, running, usage};
+pub use unsupported::{claimed, cpu_ticks, handles, load_average, memory, processes, running, usage};
 
 pub const MARK_ENV: &str = "ORBWEAVE_BENCH_MARK";
 pub const MEMORY_MEASURE: &str = if cfg!(target_os = "macos") { "phys_footprint" } else { "PSS" };

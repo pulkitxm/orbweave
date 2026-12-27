@@ -314,7 +314,7 @@ impl Sink for FileSink<'_> {
             (200, _) => 0,
             _ => return Ok(false),
         };
-        self.total = length.map(|n| n + start);
+        self.total = length.map(|n| n.saturating_add(start));
         if let (Some(total), Some(limit)) = (self.total, self.limit)
             && total > limit
         {
@@ -457,6 +457,27 @@ mod tests {
         let dest = std::env::temp_dir().join("ow-never-written");
         assert!(matches!(download(&Request::new("http://a.test/"), &dest, &mut |_, _| {}, &cancel), Err(HttpsError::InsecureUrl(_))));
         assert!(!dest.exists());
+    }
+
+    #[test]
+    fn a_resumed_download_that_claims_an_endless_rest_is_refused() {
+        let dest = std::env::temp_dir().join("ow-never-resumed");
+        let mut sink = FileSink {
+            dest: &dest,
+            range_from: Some(10),
+            limit: Some(100),
+            writer: None,
+            written: 0,
+            total: None,
+            resumed: false,
+            range_mismatch: false,
+            progress: &mut |_, _| {},
+            reported: 0,
+            reported_at: Instant::now(),
+        };
+        let headers = vec![("content-length".into(), u64::MAX.to_string()), ("content-range".into(), "bytes 10-99/100".into())];
+        let head = Head { status: 206, headers, final_url: String::new() };
+        assert!(matches!(sink.head(&head), Err(HttpsError::TooLarge(100))));
     }
 
     #[test]

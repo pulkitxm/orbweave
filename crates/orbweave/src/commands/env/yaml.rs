@@ -125,14 +125,15 @@ impl Parser {
             }
             let rest = line.text[1..].trim_start().to_owned();
             let number = line.number;
-            self.at += 1;
             if rest.is_empty() {
+                self.at += 1;
                 items.push(self.block(indent + 1)?);
             } else if split_key(&rest).is_some() {
                 let child_indent = indent + 2;
-                self.lines.insert(self.at, Line { indent: child_indent, text: rest, number });
+                self.lines[self.at] = Line { indent: child_indent, text: rest, number };
                 items.push(self.mapping(child_indent)?);
             } else {
+                self.at += 1;
                 items.push(scalar(&rest).map_err(|error| format!("line {number}: {error}"))?);
             }
         }

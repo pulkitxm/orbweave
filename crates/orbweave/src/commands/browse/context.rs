@@ -8,6 +8,7 @@ use crate::command::{Caller, Surface};
 pub const CONTEXT_BASE: u32 = 3000;
 const SEARCH_LABEL_MAX: usize = 24;
 pub const LINK_IN_TAB: &str = "context.link.tab";
+pub const KEY_NEEDS_HELP: bool = cfg!(target_os = "linux");
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Target {
@@ -185,6 +186,11 @@ pub fn menu(entries: &[Entry]) -> (Menu, Vec<Binding>) {
     (Menu { title: String::new(), items }, actions)
 }
 
+fn place(record: &Value) -> Option<(f64, f64)> {
+    let share = |key: &str| record.get("place")?.get(key)?.as_f64().map(|share| share.clamp(0.0, 1.0));
+    Some((share("x")?, share("y")?))
+}
+
 pub fn native_menus_supported() -> bool {
     cfg!(any(target_os = "macos", target_os = "windows", target_os = "linux"))
 }
@@ -194,7 +200,10 @@ pub fn enabled(browser: &Browser) -> bool {
 }
 
 pub fn open(browser: &mut Browser, app: &mut App, tab: &str, webview: WebViewId, record: &Value) {
-    if !enabled(browser) || browser.state.find_tab(tab).is_none_or(|(_, entry)| entry.owner.is_some() || entry.background) {
+    let place = place(record);
+    if !(enabled(browser) || KEY_NEEDS_HELP && place.is_some())
+        || browser.state.find_tab(tab).is_none_or(|(_, entry)| entry.owner.is_some() || entry.background)
+    {
         return;
     }
     let mut target = Target::from_record(record);
@@ -207,7 +216,7 @@ pub fn open(browser: &mut Browser, app: &mut App, tab: &str, webview: WebViewId,
     let (menu, actions) = menu(&list);
     let titles: Vec<String> = actions.iter().map(|action| action.title.clone()).collect();
     browser.browse.context = Open { webview: Some(webview), actions };
-    let shown = browser.windows.showing(tab).is_some() && !orbweave_platform::is_hidden() && app.popup_menu(webview, menu);
+    let shown = browser.windows.showing(tab).is_some() && !orbweave_platform::is_hidden() && app.popup_menu(webview, menu, place);
     browser.events.emit("context_menu", json!({ "tab": tab, "items": titles, "shown": shown }));
 }
 

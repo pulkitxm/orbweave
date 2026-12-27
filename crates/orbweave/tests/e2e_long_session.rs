@@ -15,6 +15,7 @@ use orbweave_net::endpoint::RunDir;
 use orbweave_net::http::{Exchange, Request, Response, Router, Server, ServerConfig};
 use screen::{ALT, CONTROL, Screen, on_page};
 use serde_json::{Value, json};
+use support::OwnTime;
 
 const PAGE: [u8; 3] = [32, 48, 64];
 const ONE: u32 = 10;
@@ -51,13 +52,14 @@ struct Pulse {
 impl Pulse {
     fn of(screen: &Screen) -> Pulse {
         let (longest, done) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicBool::new(false)));
+        let browser = screen.process();
         let folder: PathBuf = screen.data_dir().join("run");
         let (most, stop) = (longest.clone(), done.clone());
         let beat = std::thread::spawn(move || {
             let endpoint = RunDir::new(folder).live_endpoint().ok().flatten().expect("the browser is running");
             let mut connection = Connection::open(&endpoint, &json!({ "client": "cli", "human": true })).expect("connect to the browser");
             while !stop.load(Ordering::SeqCst) {
-                let asked = Instant::now();
+                let asked = OwnTime::of(browser);
                 connection.request(RUN, json!({ "id": "spaces.list", "args": {} })).expect("an answer");
                 most.fetch_max(asked.elapsed().as_millis() as u64, Ordering::SeqCst);
                 std::thread::sleep(Duration::from_millis(5));

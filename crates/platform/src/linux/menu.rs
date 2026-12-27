@@ -15,13 +15,16 @@ use super::ffi::{
     gtk_widget_set_sensitive, gtk_widget_unparent, gtk_window_fullscreen, gtk_window_is_fullscreen, gtk_window_minimize,
     gtk_window_unfullscreen,
 };
-use super::runtime;
+use super::{accessible, runtime};
 use crate::types::{Event, Menu, MenuEntry, Modifiers, Shortcut, StandardItem, WebViewId};
 
-const SHIFT_MASK: c_uint = 1;
-const CONTROL_MASK: c_uint = 1 << 2;
-const ALT_MASK: c_uint = 1 << 3;
-const PHASE_CAPTURE: c_int = 1;
+const PAD_ADD: u32 = 0xffab;
+const PAD_SUBTRACT: u32 = 0xffad;
+const PAD_ZERO: u32 = 0xffb0;
+pub(crate) const SHIFT_MASK: c_uint = 1;
+pub(crate) const CONTROL_MASK: c_uint = 1 << 2;
+pub(crate) const ALT_MASK: c_uint = 1 << 3;
+pub(crate) const PHASE_CAPTURE: c_int = 1;
 const PHASE_BUBBLE: c_int = 2;
 const SCOPE_LOCAL: c_int = 0;
 const UNICODE_KEYVAL: u32 = 0x0100_0000;
@@ -117,8 +120,18 @@ fn keyvals(shortcut: &Shortcut) -> Vec<u32> {
     let mut all = vec![key];
     if typed_with_shift(&shortcut.key, shortcut.modifiers) {
         all.extend(shifted_keyvals(key));
+    } else if !shortcut.modifiers.shift {
+        all.extend(pad_keyval(key));
     }
     all
+}
+
+fn pad_keyval(key: u32) -> Option<u32> {
+    match char::from_u32(key)? {
+        '=' => Some(PAD_ADD),
+        '-' => Some(PAD_SUBTRACT),
+        digit => digit.to_digit(10).map(|digit| PAD_ZERO + digit),
+    }
 }
 
 pub(crate) fn modifier_mask(modifiers: Modifiers) -> c_uint {
@@ -332,6 +345,13 @@ impl Builder {
     }
 }
 
+fn place_in(view: Ptr, (across, down): (f64, f64)) -> GdkRectangle {
+    let along = |share: f64, length: c_int| (share.clamp(0.0, 1.0) * f64::from(length.max(0))).round() as c_int;
+    unsafe {
+        GdkRectangle { x: along(across, gtk_widget_get_width(view)), y: along(down, gtk_widget_get_height(view)), width: 1, height: 1 }
+    }
+}
+
 fn pointer_in(view: Ptr) -> GdkRectangle {
     let (mut x, mut y, mut mask) = (0.0, 0.0, 0);
     let (mut left, mut top) = (0.0, 0.0);
@@ -382,7 +402,7 @@ pub(crate) fn dismiss(webview: WebViewId) {
     }
 }
 
-pub(crate) fn popup(webview: WebViewId, view: Ptr, menu: &Menu) -> bool {
+pub(crate) fn popup(webview: WebViewId, view: Ptr, menu: &Menu, place: Option<(f64, f64)>) -> bool {
     if unsafe { gtk_widget_get_mapped(view) } == FALSE {
         return false;
     }
@@ -398,9 +418,10 @@ pub(crate) fn popup(webview: WebViewId, view: Ptr, menu: &Menu) -> bool {
         gtk_popover_set_has_arrow(popover, FALSE);
         gtk_widget_set_halign(popover, ALIGN_START);
         gtk_widget_set_parent(popover, view);
-        gtk_popover_set_pointing_to(popover, &pointer_in(view));
+        gtk_popover_set_pointing_to(popover, &place.map_or_else(|| pointer_in(view), |place| place_in(view, place)));
         g_object_ref(popover)
     };
+    accessible::name_menu_items(popover);
     OPEN.set(Some((webview, popover)));
     connect(popover, c"closed", on_closed as Ptr, popover);
     unsafe { gtk_popover_popup(popover) };
@@ -422,6 +443,14 @@ mod tests {
         assert_eq!(keyval("Plus"), Some(0x2b));
         assert_eq!(keyval("\u{3b1}"), Some(UNICODE_KEYVAL | 0x3b1));
         assert_eq!(keyval("Nope"), None);
+    }
+
+    #[test]
+    fn the_number_pad_types_the_same_shortcuts() {
+        assert_eq!(
+            ["=", "-", "0", "9", "T"].map(|key| pad_keyval(keyval(key).unwrap())),
+            [Some(0xffab), Some(0xffad), Some(0xffb0), Some(0xffb9), None]
+        );
     }
 
     #[test]

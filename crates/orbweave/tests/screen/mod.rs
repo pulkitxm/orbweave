@@ -1,9 +1,13 @@
 #![allow(dead_code)]
 
+pub mod bus;
+
+use std::cell::RefCell;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use orbweave::client::Connection;
@@ -11,7 +15,9 @@ use orbweave::server::RUN;
 use orbweave_net::endpoint::RunDir;
 use serde_json::{Value, json};
 
-use crate::support::{self, TempDir};
+use crate::support::display::OwnDisplay;
+use crate::support::{self, Seat, TempDir};
+use bus::{Arg, Bus, Item};
 
 pub const WAIT: Duration = Duration::from_secs(20);
 pub const LAUNCHERS: [&str; 3] =
@@ -21,6 +27,7 @@ pub const REGISTRY: &str = "org.a11y.atspi.Registry";
 pub const ROOT: &str = "/org/a11y/atspi/accessible/root";
 pub const NOTHING: &str = "/org/a11y/atspi/null";
 pub const DEEPEST: usize = 40;
+const FRAME: &str = "return await new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(() => drawn(true))));";
 
 pub const PRESS: u32 = 0;
 pub const RELEASE: u32 = 1;
@@ -32,6 +39,7 @@ pub const SPOKEN: [&str; 3] = ["paragraph", "status bar", "notification"];
 
 pub const EXPANDED: u32 = 10;
 pub const FOCUSABLE: u32 = 11;
+pub const ACTIVE: u32 = 1;
 pub const FOCUSED: u32 = 12;
 pub const SHOWING: u32 = 25;
 
@@ -86,7 +94,7 @@ pub fn missing() -> Option<&'static str> {
     if !LAUNCHERS.iter().any(|path| Path::new(path).is_file()) {
         return Some("at-spi2-core");
     }
-    ["Xvfb", "dbus-daemon", "gdbus"].into_iter().find(|program| !on_path(program))
+    ["Xvfb", "dbus-daemon"].into_iter().find(|program| !on_path(program))
 }
 
 pub fn first_line(command: &mut Command) -> (Running, String) {
@@ -119,10 +127,12 @@ impl Node {
 pub struct Screen {
     _app: Running,
     _bus: Running,
-    _display: Running,
+    _display: OwnDisplay,
     data: TempDir,
     env: Vec<(&'static str, String)>,
     address: String,
+    bus: RefCell<Bus>,
+    _seat: Seat,
 }
 
 impl Screen {
@@ -135,30 +145,25 @@ impl Screen {
             eprintln!("skipped: the accessibility tree cannot be read here because {name} is not installed");
             return None;
         }
+        let seat = Seat::take();
         let data = TempDir::new("a11y");
         seed(data.path());
-        let (display, number) = first_line(Command::new("Xvfb").args(["-displayfd", "1", "-screen", "0", "1280x800x24"]));
+        let display = OwnDisplay::start_with("1280x800x24");
         let mut env = vec![
-            ("DISPLAY", format!(":{number}")),
+            ("DISPLAY", display.name.clone()),
             ("XDG_RUNTIME_DIR", data.path().display().to_string()),
             ("GDK_BACKEND", "x11".to_owned()),
         ];
         let (bus, address) = first_line(
             Command::new("dbus-daemon").args(["--session", "--nofork", "--print-address"]).envs(env.clone()).env_remove("WAYLAND_DISPLAY"),
         );
+        let asked = Bus::join_patiently(&address).call("org.a11y.Bus", "/org/a11y/bus", "org.a11y.Bus.GetAddress", &[]);
         env.push(("DBUS_SESSION_BUS_ADDRESS", address));
-        let asked = Command::new("gdbus")
-            .args(["call", "--session", "--dest", "org.a11y.Bus", "--object-path", "/org/a11y/bus", "--method", "org.a11y.Bus.GetAddress"])
-            .envs(env.clone())
-            .output()
-            .expect("ask for the accessibility bus");
-        let address = words(&String::from_utf8_lossy(&asked.stdout)).pop();
-        let Some(address) = address else {
-            eprintln!("skipped: the accessibility bus did not start: {}", String::from_utf8_lossy(&asked.stderr).trim());
-            return None;
-        };
+        let address = asked.as_deref().and_then(<[Item]>::first).and_then(Item::text);
+        let address = address.expect("the address of the accessibility bus").to_owned();
+        let accessible = RefCell::new(Bus::join(&address));
         let app = start(data.path(), &env, variables);
-        let screen = Screen { _app: app, _bus: bus, _display: display, data, env, address };
+        let screen = Screen { _app: app, _bus: bus, _display: display, data, env, address, bus: accessible, _seat: seat };
         screen.ready();
         Some(screen)
     }
@@ -194,6 +199,10 @@ impl Screen {
         let mut connection = Connection::open(&endpoint, hello).expect("connect to the browser");
         let reply = connection.request(RUN, json!({ "id": id, "args": args })).unwrap_or_else(|error| panic!("{id} was not sent: {error}"));
         reply.get("ok").cloned().ok_or(reply)
+    }
+
+    pub fn process(&self) -> u32 {
+        self._app.0.id()
     }
 
     pub fn page_processes(&self) -> std::collections::BTreeSet<u32> {
@@ -246,7 +255,11 @@ impl Screen {
                             "  ".repeat(node.depth),
                             node.role,
                             node.name,
-                            if node.is(FOCUSED) { " focused" } else { "" }
+                            if node.is(FOCUSED) {
+                                format!(" focused {:?} {:?}", self.text(node), self.marked(node))
+                            } else {
+                                String::new()
+                            }
                         )
                     })
                     .collect();
@@ -256,28 +269,24 @@ impl Screen {
         }
     }
 
-    pub fn call(&self, bus: &str, path: &str, method: &str, args: &[&str]) -> Option<String> {
-        let output = Command::new("gdbus")
-            .args(["call", "--address", &self.address, "--timeout", "5", "--dest", bus, "--object-path", path, "--method", method, "--"])
-            .args(args)
-            .output()
-            .expect("run gdbus");
-        output.status.success().then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    pub fn call(&self, bus: &str, path: &str, method: &str, args: &[Arg]) -> Option<Vec<Item>> {
+        self.bus.borrow_mut().call(bus, path, method, args)
     }
 
     pub fn node(&self, bus: &str, path: &str, depth: usize) -> Option<Node> {
         let ask = |method: &str| self.call(bus, path, &format!("{ACCESSIBLE}.{method}"), &[]);
-        let role = role(&ask("GetRole")?)?;
-        let name = self.call(bus, path, "org.freedesktop.DBus.Properties.Get", &[ACCESSIBLE, "Name"])?;
-        let name = name.strip_prefix("(<")?.strip_suffix(">,)")?;
-        let name = name.get(1..name.len().checked_sub(1)?)?.replace("\\'", "'").trim().to_owned();
-        Some(Node { bus: bus.to_owned(), path: path.to_owned(), role, name, states: states(&ask("GetState")?), depth })
+        let role = role(ask("GetRole")?.first()?.number()?);
+        let name = self.call(bus, path, "org.freedesktop.DBus.Properties.Get", &[Arg::Text(ACCESSIBLE), Arg::Text("Name")])?;
+        let name = name.first()?.text()?.trim().to_owned();
+        let states = ask("GetState")?.first()?.list().first()?.number()?;
+        Some(Node { bus: bus.to_owned(), path: path.to_owned(), role, name, states: states.unsigned_abs(), depth })
     }
 
     pub fn children(&self, bus: &str, path: &str) -> Vec<(String, String)> {
-        let list = self.call(bus, path, &format!("{ACCESSIBLE}.GetChildren"), &[]).unwrap_or_default();
-        let words = words(&list);
-        words.as_chunks::<2>().0.iter().map(|[bus, path]| (bus.clone(), path.clone())).filter(|(_, path)| path != NOTHING).collect()
+        let answer = self.call(bus, path, &format!("{ACCESSIBLE}.GetChildren"), &[]).unwrap_or_default();
+        let children = answer.first().map(Item::list).unwrap_or_default().iter().map(Item::list);
+        let children = children.filter_map(|child| Some((child.first()?.text()?.to_owned(), child.get(1)?.text()?.to_owned())));
+        children.filter(|(_, path)| path != NOTHING).collect()
     }
 
     pub fn walk(&self, bus: &str, path: &str, depth: usize, into: &mut Vec<Node>) {
@@ -305,32 +314,25 @@ impl Screen {
     }
 
     pub fn says(&self, text: &str) -> bool {
-        self.tree().iter().filter(|node| SPOKEN.contains(&node.role.as_str())).any(|node| {
-            let said = self.call(&node.bus, &node.path, "org.a11y.atspi.Text.GetText", &["0", "-1"]);
-            said.is_some_and(|said| said.contains(text))
-        })
+        self.tree().iter().filter(|node| SPOKEN.contains(&node.role.as_str())).any(|node| self.text(node).contains(text))
     }
 
     pub fn hear(&self, text: &str) {
         self.wait(&format!("{text:?} to be announced"), || self.says(text).then_some(()));
     }
 
+    pub fn reader<const N: usize>(&self, buses: [&str; N]) -> Reader<'_> {
+        let mut bus = Bus::join(&self.address);
+        buses.iter().for_each(|sender| bus.listen_to(sender));
+        Reader { screen: self, bus }
+    }
+
     pub fn data_dir(&self) -> &Path {
         self.data.path()
     }
 
-    pub fn session_bus(&self) -> &str {
-        self.env.iter().find(|(name, _)| *name == "DBUS_SESSION_BUS_ADDRESS").map(|(_, address)| address.as_str()).expect("a session bus")
-    }
-
-    pub fn owned_on_session_bus(&self, name: &str) -> bool {
-        let output = Command::new("gdbus")
-            .args(["call", "--session", "--dest", "org.freedesktop.DBus", "--object-path", "/"])
-            .args(["--method", "org.freedesktop.DBus.NameHasOwner", name])
-            .envs(self.env.clone())
-            .output()
-            .expect("run gdbus");
-        String::from_utf8_lossy(&output.stdout).contains("true")
+    pub fn session_bus(&self) -> Bus {
+        Bus::join(&self.env.iter().find(|(name, _)| *name == "DBUS_SESSION_BUS_ADDRESS").expect("a session bus").1)
     }
 
     pub fn focused(&self) -> Option<Node> {
@@ -339,10 +341,10 @@ impl Screen {
 
     pub fn key(&self, held: &[u32], code: u32) {
         let send = |code: u32, kind: u32| {
-            let args = [code.to_string(), String::new(), kind.to_string()];
+            let args = [Arg::Signed(code.cast_signed()), Arg::Text(""), Arg::Unsigned(kind)];
             let path = "/org/a11y/atspi/registry/deviceeventcontroller";
             let method = "org.a11y.atspi.DeviceEventController.GenerateKeyboardEvent";
-            self.call(REGISTRY, path, method, &args.each_ref().map(String::as_str)).expect("send a key");
+            self.call(REGISTRY, path, method, &args).expect("send a key");
         };
         held.iter().for_each(|code| send(*code, PRESS));
         send(code, PRESS);
@@ -362,59 +364,201 @@ impl Screen {
         self.mouse(x, y, "b1c");
     }
 
+    pub fn click_with(&self, button: u32, (x, y): (u32, u32)) {
+        self.mouse(x, y, &format!("b{button}c"));
+    }
+
+    pub fn press(&self, x: u32, y: u32) {
+        self.mouse(x, y, "b1p");
+    }
+
+    pub fn release(&self, x: u32, y: u32) {
+        self.mouse(x, y, "b1r");
+    }
+
     pub fn drag(&self, (from, to): (u32, u32), y: u32) {
-        self.mouse(from, y, "b1p");
+        self.press(from, y);
         for step in 1..=8 {
-            self.mouse((from * (8 - step) + to * step) / 8, y, "abs");
+            self.point((from * (8 - step) + to * step) / 8, y);
         }
-        self.mouse(to, y, "b1r");
+        self.release(to, y);
+    }
+
+    pub fn point(&self, x: u32, y: u32) {
+        self.mouse(x, y, "abs");
+    }
+
+    pub fn right_click(&self, x: u32, y: u32) {
+        self.mouse(x, y, "b3c");
     }
 
     fn mouse(&self, x: u32, y: u32, action: &str) {
         let path = "/org/a11y/atspi/registry/deviceeventcontroller";
         let method = "org.a11y.atspi.DeviceEventController.GenerateMouseEvent";
-        self.call(REGISTRY, path, method, &[&x.to_string(), &y.to_string(), action]).expect("a mouse event");
+        let args = [Arg::Signed(x.cast_signed()), Arg::Signed(y.cast_signed()), Arg::Text(action)];
+        self.call(REGISTRY, path, method, &args).expect("a mouse event");
     }
 
     pub fn pixel(&self, x: i16, y: i16) -> [u8; 3] {
-        let number = self.env.iter().find(|(name, _)| *name == "DISPLAY").expect("a display").1.trim_start_matches(':');
-        let mut display = UnixStream::connect(format!("/tmp/.X11-unix/X{number}")).expect("the display");
-        let mut read = |request: &[u8], fixed: usize, length: fn(&[u8]) -> usize| {
-            display.write_all(request).expect("ask the display");
-            let mut reply = vec![0; fixed];
-            display.read_exact(&mut reply).expect("an answer of the display");
-            assert_eq!(reply[0], 1, "the display refused: {reply:?}");
-            let mut rest = vec![0; length(&reply) * 4];
-            display.read_exact(&mut rest).expect("the rest of the answer");
-            rest
-        };
-        let setup = read(&[b'l', 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0], 8, |reply| usize::from(u16::from_le_bytes([reply[6], reply[7]])));
-        let vendor = usize::from(u16::from_le_bytes([setup[16], setup[17]])).next_multiple_of(4);
-        let root = 32 + vendor + usize::from(setup[21]) * 8;
-        let mut request = vec![73, 2, 5, 0];
-        request.extend(&setup[root..root + 4]);
-        request.extend([x, y, 1, 1].iter().flat_map(|value| value.to_le_bytes()));
-        request.extend(u32::MAX.to_le_bytes());
-        let color = read(&request, 32, |reply| u32::from_le_bytes([reply[4], reply[5], reply[6], reply[7]]) as usize);
-        [color[2], color[1], color[0]]
+        pixel_on(&self._display.name, x, y)
+    }
+
+    pub fn colors_during(&self, (x, y): (i16, i16), step: impl FnOnce()) -> Vec<[u8; 3]> {
+        let done = AtomicBool::new(false);
+        let display = self._display.name.as_str();
+        std::thread::scope(|scope| {
+            let _stop = Raised(&done);
+            let watch = scope.spawn(|| {
+                let mut seen = vec![pixel_on(display, x, y)];
+                while !done.load(Ordering::SeqCst) {
+                    let color = pixel_on(display, x, y);
+                    if seen.last() != Some(&color) {
+                        seen.push(color);
+                    }
+                }
+                seen
+            });
+            step();
+            done.store(true, Ordering::SeqCst);
+            watch.join().expect("the colors on the screen")
+        })
+    }
+
+    pub fn turn_dark(&self, (x, y): (i16, i16)) {
+        self.person("settings.set", json!({ "key": "appearance.mode", "value": "dark" }));
+        let tabs = self.person("tabs.list", json!({ "scope": "all" }));
+        let start = tabs["tabs"][0]["tab"].as_str().expect("the first tab");
+        self.wait("the start page in dark mode", || {
+            (self.evaluate(start, "matchMedia('(prefers-color-scheme: dark)').matches") == true).then_some(())
+        });
+        self.drawn(start);
+        self.wait("the dark start page on the screen", || self.pixel(x, y).iter().all(|part| *part < 60).then_some(()));
+    }
+
+    pub fn drawn(&self, tab: &str) {
+        let ask = json!({ "tab": tab, "js": FRAME, "world": "page" });
+        let hello = json!({ "client": "cli", "human": true });
+        self.wait(&format!("{tab} to draw a frame"), || self.run(&hello, "evaluate", ask.clone()).ok().filter(|it| it["value"] == true));
+    }
+
+    fn place(&self, node: &Node) -> Option<[u32; 4]> {
+        let extents = self.call(&node.bus, &node.path, "org.a11y.atspi.Component.GetExtents", &[Arg::Unsigned(0)])?;
+        let sides: Option<Vec<u32>> = extents.first()?.list().iter().map(|side| u32::try_from(side.number()?).ok()).collect();
+        sides?.try_into().ok()
     }
 
     pub fn middle(&self, node: &Node) -> (u32, u32) {
-        let extents = self.call(&node.bus, &node.path, "org.a11y.atspi.Component.GetExtents", &["0"]).expect("a place on the screen");
-        let numbers: Vec<u32> = extents.split(|c: char| !c.is_ascii_digit()).filter_map(|part| part.parse().ok()).collect();
-        let [x, y, width, height] = numbers[..] else { panic!("no place: {extents}") };
+        let [x, y, width, height] = self.place(node).expect("a place on the screen");
         (x + width / 2, y + height / 2)
     }
 
+    fn page_is_at(&self, tab: &str, x: u32, y: u32) -> bool {
+        let title = self.listed(tab)["title"].as_str().unwrap_or_default().to_owned();
+        let tree = self.tree();
+        tree.iter()
+            .filter(|node| node.at("document web", &title))
+            .filter_map(|page| self.place(page))
+            .any(|[left, top, width, height]| (left..left + width).contains(&x) && (top..top + height).contains(&y))
+    }
+
+    pub fn page_ready(&self, tab: &str, x: u32, y: u32) {
+        self.wait(&format!("{tab} at {x}, {y}"), || self.page_is_at(tab, x, y).then_some(()));
+        self.drawn(tab);
+    }
+
+    pub fn click_page(&self, tab: &str, x: u32, y: u32) {
+        self.page_ready(tab, x, y);
+        self.click(x, y);
+    }
+
+    pub fn step_to(&self, key: u32, what: &str, wanted: impl Fn(&Node) -> bool) -> Node {
+        let first = self.wait(&format!("the keyboard on the way to {what}"), || self.focused());
+        let mut at = first.clone();
+        while !wanted(&at) {
+            self.key(&[], key);
+            at = self.wait(&format!("the next stop on the way to {what} after {:?}", at.name), || {
+                self.focused().filter(|node| node.path != at.path)
+            });
+            assert_ne!(at.path, first.path, "{what} is not on the way");
+        }
+        at
+    }
+
     pub fn text(&self, node: &Node) -> String {
-        let said = self.call(&node.bus, &node.path, "org.a11y.atspi.Text.GetText", &["0", "-1"]).unwrap_or_default();
-        words(&said).pop().unwrap_or_default()
+        let said = self.call(&node.bus, &node.path, "org.a11y.atspi.Text.GetText", &[Arg::Signed(0), Arg::Signed(-1)]);
+        said.as_deref().and_then(<[Item]>::first).and_then(Item::text).unwrap_or_default().to_owned()
+    }
+
+    pub fn marked(&self, node: &Node) -> Option<usize> {
+        let ask = |method: &str, args: &[Arg]| self.call(&node.bus, &node.path, &format!("org.a11y.atspi.Text.{method}"), args);
+        if ask("GetNSelections", &[])?.first()?.number()? == 0 {
+            return Some(0);
+        }
+        let ends: Vec<i64> = ask("GetSelection", &[Arg::Signed(0)])?.iter().filter_map(Item::number).collect();
+        usize::try_from(ends.last()? - ends.first()?).ok()
     }
 
     pub fn lands(&self, held: &[u32], code: u32, role: &str, name: &str) {
         self.key(held, code);
         self.wait(&format!("the keyboard to reach {role} {name:?}"), || self.focused().filter(|node| node.at(role, name)));
     }
+}
+
+pub struct Reader<'a> {
+    screen: &'a Screen,
+    bus: Bus,
+}
+
+impl Reader<'_> {
+    pub fn focus_after(&mut self, held: &[u32], code: u32, from: &str) -> Node {
+        self.screen.key(held, code);
+        let started = Instant::now();
+        while started.elapsed() < WAIT {
+            let Some(news) = self.bus.next().filter(|news| news.member == "StateChanged") else { continue };
+            let items = news.items.unwrap_or_default();
+            let gained = items.first().and_then(Item::text) == Some("focused") && items.get(1).and_then(Item::number) == Some(1);
+            let place = if gained { self.screen.node(&news.sender, &news.path, 0) } else { None };
+            if let Some(place) = place.filter(|node| node.role != "document web") {
+                return place;
+            }
+        }
+        let held: Vec<Node> = self.screen.tree().into_iter().filter(|node| node.is(FOCUSED)).collect();
+        panic!("a reader did not hear where the keyboard goes from {from}; it is at {held:#?}");
+    }
+}
+
+struct Raised<'a>(&'a AtomicBool);
+
+impl Drop for Raised<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+fn pixel_on(name: &str, x: i16, y: i16) -> [u8; 3] {
+    let mut display = UnixStream::connect(format!("/tmp/.X11-unix/X{}", name.trim_start_matches(':'))).expect("the display");
+    display.write_all(&[b'l', 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0]).expect("greet the display");
+    let setup = answer(&mut display, 8, |reply| usize::from(u16::from_le_bytes([reply[6], reply[7]])));
+    let vendor = usize::from(u16::from_le_bytes([setup[16], setup[17]])).next_multiple_of(4);
+    let root = 32 + vendor + usize::from(setup[21]) * 8;
+    let mut request = vec![73, 2, 5, 0];
+    request.extend(&setup[root..root + 4]);
+    request.extend([x, y, 1, 1].iter().flat_map(|value| value.to_le_bytes()));
+    request.extend(u32::MAX.to_le_bytes());
+    display.write_all(&request).expect("ask the display");
+    let color = answer(&mut display, 32, |reply| u32::from_le_bytes([reply[4], reply[5], reply[6], reply[7]]) as usize);
+    [color[2], color[1], color[0]]
+}
+
+pub fn answer(display: &mut impl Read, fixed: usize, length: fn(&[u8]) -> usize) -> Vec<u8> {
+    let mut reply = vec![0; fixed];
+    while reply[0] != 1 {
+        display.read_exact(&mut reply).expect("an answer of the display");
+        assert_ne!(reply[0], 0, "the display refused: {reply:?}");
+    }
+    let mut rest = vec![0; length(&reply) * 4];
+    display.read_exact(&mut rest).expect("the rest of the answer");
+    rest
 }
 
 fn start(data: &Path, env: &[(&'static str, String)], variables: &[(&str, &str)]) -> Running {
@@ -438,18 +582,7 @@ pub fn on_page(tree: &[Node]) -> bool {
     tree.iter().any(|node| node.at("panel", "Page") && node.is(FOCUSED))
 }
 
-pub fn words(output: &str) -> Vec<String> {
-    output.split('\'').skip(1).step_by(2).map(str::to_owned).collect()
-}
-
-pub fn role(output: &str) -> Option<String> {
-    let number: u32 = output.strip_prefix("(uint32 ")?.strip_suffix(",)")?.parse().ok()?;
-    let known = ROLES.iter().find(|(known, _)| *known == number);
-    Some(known.map_or_else(|| format!("role {number}"), |(_, name)| (*name).to_owned()))
-}
-
-pub fn states(output: &str) -> u64 {
-    let low = output.trim_start_matches(|c: char| !c.is_ascii_digit()).trim_start_matches("32 ");
-    let digits: String = low.chars().take_while(char::is_ascii_digit).collect();
-    digits.parse().unwrap_or(0)
+pub fn role(number: i64) -> String {
+    let known = ROLES.iter().find(|(known, _)| i64::from(*known) == number);
+    known.map_or_else(|| format!("role {number}"), |(_, name)| (*name).to_owned())
 }

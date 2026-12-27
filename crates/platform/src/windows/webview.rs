@@ -24,7 +24,7 @@ use super::waiting::{self, Waiting};
 use super::window::{pixel_size, round_corners};
 use crate::chrome_url::chrome_url;
 use crate::dangerous_sites;
-use crate::devtools::{agent_shim, binding_params, frame_guard, new_document_script};
+use crate::devtools::{agent_shim, binding_params, frame_guard, new_document_script, spare_escape_script};
 use crate::history::History;
 use crate::https_upgrade;
 use crate::kept_history::KeptHistory;
@@ -266,6 +266,12 @@ fn install_scripts(setup: &Setup, webview: &ICoreWebView2, countdown: &std::rc::
             webview,
             "Page.addScriptToEvaluateOnNewDocument",
             new_document_script(link_plan::SCRIPT, Some(&setup.world)),
+            countdown,
+        );
+        add_devtools(
+            webview,
+            "Page.addScriptToEvaluateOnNewDocument",
+            new_document_script(&spare_escape_script(), Some(&setup.world)),
             countdown,
         );
         add_devtools(webview, "Page.setInterceptFileChooserDialog", serde_json::json!({ "enabled": true }), countdown);

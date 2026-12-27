@@ -1,9 +1,14 @@
 use serde_json::{Value, json};
 
+use super::Room;
 use super::pattern::{HOST_END, HOST_START, NOT_ASCII, escaped, is_host};
 
 const ENTITY_ENDINGS: [&str; 5] = ["[a-z]+", "com\\.[a-z][a-z]", "co\\.[a-z][a-z]", "org\\.[a-z][a-z]", "net\\.[a-z][a-z]"];
 const UNKNOWN_SITE: &str = "site the engine cannot name";
+const TOO_MANY: &str = "too many sites in one rule";
+const MAX_PAIRS: usize = 1 << 18;
+const NAME_WEIGHT: usize = 64;
+const PAIR_WEIGHT: usize = 16;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Sites {
@@ -49,6 +54,9 @@ impl Sites {
             names.sort_unstable();
             names.dedup();
         }
+        if sites.inside.len() * sites.outside.len() > MAX_PAIRS {
+            return Err(TOO_MANY);
+        }
         Ok(sites)
     }
 
@@ -56,10 +64,28 @@ impl Sites {
         self.inside.is_empty() && self.outside.is_empty()
     }
 
-    pub(super) fn leave_out(&mut self, names: &[String]) {
-        self.outside.extend(names.iter().cloned());
+    pub(super) fn weight(&self) -> usize {
+        let names = || self.inside.iter().chain(&self.outside);
+        let copies = if names().any(|name| name.ends_with(".*")) { ENTITY_ENDINGS.len() } else { 1 };
+        names().map(|name| (name.len() + NAME_WEIGHT) * copies).sum()
+    }
+
+    pub(super) fn documents_weight(&self) -> usize {
+        if self.inside.is_empty() || self.outside.is_empty() { self.weight() } else { self.weight() * self.inside.len() }
+    }
+
+    pub(super) fn leave_out(&mut self, names: &[String], room: &Room) -> bool {
+        if !room.take(names.len() * self.inside.len().max(1) * PAIR_WEIGHT) {
+            return false;
+        }
+        let near = |out: &&String| {
+            self.inside.is_empty() || self.inside.iter().any(|name| covers(out, name) || covers(name, out) || name.ends_with(".*"))
+        };
+        let near: Vec<String> = names.iter().filter(near).cloned().collect();
+        self.outside.extend(near);
         self.outside.sort_unstable();
         self.outside.dedup();
+        true
     }
 
     pub(super) fn settled(mut self) -> Option<Self> {

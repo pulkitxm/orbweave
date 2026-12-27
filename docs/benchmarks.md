@@ -22,7 +22,9 @@ cargo run --release -p orbweave-bench -- load --runs 1 --pages 2 --browsers orbw
 |---|---|
 | `--runs N` | Repetitions per scenario and browser. |
 | `--cold N` | Cold starts per browser. Drops the file cache of the whole machine before each one, so it needs root or passwordless `sudo`. Off by default. |
-| `--tabs LIST` | Open tabs in the memory suite, such as `1,10,30`. The sleep and crowd suites use the largest. |
+| `--tabs LIST` | Open tabs in the memory suite, such as `1,10,30`. The sleep and crowd suites use the largest. In busy and soak, sleeping tabs next to the open ones. |
+| `--agents LIST` | Agents at work at once in the busy suite, `1,5,10,20` by default. The soak uses the largest. |
+| `--think MS` | Pause of an agent between two commands (busy and soak). |
 | `--pages N` | How many corpus pages the load and idle suites use, up to 10. |
 | `--own-sites` | Open every tab from its own site, `N.localhost` (memory and sleep suites). WebKit keeps ended page processes per site, which tabs on one host hide. |
 | `--browsers LIST` | Only these browsers. |
@@ -142,6 +144,32 @@ orbweave only. A profile with 300 tabs, all but one asleep, and 50000 visits in 
 | `crowd.open_tab_cpu_ns` | CPU time of all processes per opened tab, half a second after each load included. |
 | `crowd.wakeups_per_s` | Wakeups of all processes over ten seconds at rest, counted as in the idle suite. |
 
+### busy
+
+orbweave only. Agents open a tab, take a snapshot, fill and send a form, click, read, go to another page and close the tab, over and over, a third each through the command line, MCP and HTTP. Next to them a person types in one of two tabs and switches between them. The keys are real ones, sent to the display, so this part needs Linux with X11 (Xvfb will do). Without it the agents work alone. The agents and the harness share the processors with the browser, so compare builds on one machine only.
+
+| Metric | Meaning |
+|---|---|
+| `command.<name>_ns` | One kind of command, from the call until its answer, as the agent sees it. |
+| `command.done_per_s`, `command.errors` | Commands of all agents together, and how many failed. |
+| `command.least_to_most_served_ratio` | Commands of the slowest agent for each one of the fastest. 1 is fair. |
+| `person.key_to_paint_ns` | From the key event until the frame that shows the letter. |
+| `person.switch_to_paint_ns` | From `Ctrl+Tab` until the first frame of the other tab. |
+| `person.lost` | Keys and switches that never showed. |
+| `loop.longest_hold_ns` | Longest stretch in which the main loop did not look for new events. |
+| `loop.over_16_ms_per_s`, `loop.held_pct` | Stretches longer than 16 ms per second, and the share of the time in stretches longer than 2 ms. |
+| `busy.start.*`, `busy.peak.*`, `busy.after.*` | Memory, processes, and threads and open files of the main process, before the work, at the highest point and after every agent has left. |
+
+With `--tabs N` the profile also holds N sleeping tabs in a second Space, which shows what grows with the number of tabs.
+
+### rest
+
+orbweave only. CPU time and wakeups of all processes and of the main process with 1, 20 and 100 awake tabs that do nothing, counted as in the idle suite.
+
+### soak
+
+orbweave only, and not part of `all`. The busy work again and again (`--runs` sets how often, 60 by default), with memory, processes, threads and open files after each round. For more than an hour with 20 agents: `soak --agents 20 --duration 25 --settle 10 --runs 105`.
+
 ### agent and size
 
 `agent` times orbweave commands as an agent sends them: one CLI process per command, one MCP session, and five flows at once against one after another. `agent.internal.*` is the time inside the browser alone. `size` is the size of the orbweave binary, plus the app bundles on macOS.
@@ -156,6 +184,6 @@ A process belongs to a browser if it descends from the one the harness started. 
 
 ## Bench mode in the browser
 
-`--bench-log <path>` or `ORBWEAVE_BENCH_LOG=<path>` makes the browser append JSON Lines to a file, each with an event `ev` and a time `t_ns` on the monotonic clock of the system: `process_start`, `main_entered`, `bench_config`, `event_loop_ready`, `window_created`, `chrome_ready`, `tab_created`, `nav_committed`, `nav_finished`, `nav_failed`, `tab_slept`, `tab_woken`, and `command_received` and `command_replied` with a `seq` for each command.
+`--bench-log <path>` or `ORBWEAVE_BENCH_LOG=<path>` makes the browser append JSON Lines to a file, each with an event `ev` and a time `t_ns` on the monotonic clock of the system: `process_start`, `main_entered`, `bench_config`, `event_loop_ready`, `window_created`, `chrome_ready`, `tab_created`, `nav_committed`, `nav_finished`, `nav_failed`, `tab_slept`, `tab_woken`, `loop_held` with `held_ns` when the main loop was busy for more than 2 ms in one piece (Linux), and `command_received` and `command_replied` with a `seq` for each command.
 
 In bench mode the updater and the backup schedules stay off. `ORBWEAVE_BENCH_TAB_SLEEP_AFTER_S=<seconds>` replaces the tab sleep timeout. `--bench-exit-after <event>` or `ORBWEAVE_BENCH_EXIT_AFTER` exits right after that event. The code is in `crates/orbweave/src/bench.rs`.

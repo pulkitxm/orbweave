@@ -1,5 +1,7 @@
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
+
+use orbweave_sys::process::command;
 
 use crate::default_apps::{KINDS, default_app, desktop_entry, is_generated, with_defaults, without_app, without_kde_browser};
 use crate::default_browser::{APP_ID, Chosen, Handler, Status};
@@ -148,7 +150,7 @@ fn change(path: &Path, edit: impl FnOnce(&str) -> String) -> Result<bool, String
 }
 
 fn xdg_settings(args: &[&str]) -> Option<String> {
-    let output = Command::new("xdg-settings").args(args).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    let output = command("xdg-settings").args(args).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
     output.status.success().then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 

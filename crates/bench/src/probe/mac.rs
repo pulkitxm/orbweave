@@ -68,6 +68,10 @@ pub fn usage(pid: u32) -> Option<Usage> {
     Some(Usage { resident: buffer[8], cpu_ns, wakeups: Some(buffer[4].saturating_add(buffer[5])) })
 }
 
+pub fn handles(_pid: u32) -> Option<(u64, u64)> {
+    None
+}
+
 pub fn memory(pid: u32) -> Option<u64> {
     let mut buffer = [0u64; 64];
     (unsafe { proc_pid_rusage(pid as i32, RUSAGE_INFO_V0, buffer.as_mut_ptr().cast()) } == 0).then_some(buffer[9])

@@ -397,11 +397,12 @@ impl App {
         }
     }
 
-    pub fn popup_menu(&mut self, id: WebViewId, menu: Menu) -> bool {
+    pub fn popup_menu(&mut self, id: WebViewId, menu: Menu, place: Option<(f64, f64)>) -> bool {
         let Some(hwnd) = self.window_of(id) else {
             return false;
         };
-        if let Some(action) = menu::popup(hwnd, &menu.items) {
+        let place = place.zip(self.webviews.get(&id).map(|entry| entry.view));
+        if let Some(action) = menu::popup(hwnd, &menu.items, place) {
             self.perform_for_webview(id, action);
         }
         true

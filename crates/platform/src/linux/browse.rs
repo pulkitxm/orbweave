@@ -188,7 +188,7 @@ impl super::App {
 
     pub fn hard_reload(&mut self, id: WebViewId) {
         if let Some(view) = self.view(id) {
-            unsafe { webkit_web_view_reload_bypass_cache(view) };
+            super::asked::reload(view, webkit_web_view_reload_bypass_cache);
         }
     }
 

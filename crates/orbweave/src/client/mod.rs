@@ -2,7 +2,8 @@ pub mod bridge;
 pub mod remote;
 pub mod term;
 
-use std::io::{self, BufRead, BufReader, Write};
+use std::borrow::Cow;
+use std::io::{self, BufRead, BufReader, IsTerminal, Write};
 use std::process::{Child, Command as Process, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
@@ -175,6 +176,18 @@ pub fn render(catalogue: &Catalogue, id: &str, value: &Value, json_output: bool)
     }
 }
 
+fn printable(text: &str, terminal: bool) -> Cow<'_, str> {
+    let hidden = |c: char| c.is_control() && !matches!(c, '\n' | '\t');
+    if !terminal || !text.contains(hidden) {
+        return Cow::Borrowed(text);
+    }
+    Cow::Owned(text.replace("\r\n", "\n").replace(hidden, "\u{fffd}"))
+}
+
+fn complain(text: &str) {
+    eprintln!("{}", printable(text, io::stderr().is_terminal()));
+}
+
 pub const SETUP: &str = "setup";
 pub const FOLLOW_FLAG: &str = "--follow";
 pub const LOCAL_COMMANDS: &[&str] = &["skills.install", "skills.uninstall"];
@@ -278,14 +291,14 @@ fn follow(catalogue: &Catalogue, options: &CliOptions, words: &[String]) -> Exit
         let outcome = match call(&options.client, id, args.clone()) {
             Ok(outcome) => outcome,
             Err(error) => {
-                eprintln!("{}", error.message());
+                complain(&error.message());
                 return ExitCode::from(error.exit_code());
             }
         };
         let value = match outcome {
             Ok(value) => value,
             Err(failure) => {
-                eprintln!("{}", failure.line());
+                complain(&failure.line());
                 return ExitCode::from(failure.exit_code());
             }
         };
@@ -295,7 +308,7 @@ fn follow(catalogue: &Catalogue, options: &CliOptions, words: &[String]) -> Exit
             } else {
                 render(catalogue, "events.read", &json!({ "events": [event], "cursor": "" }), false)
             };
-            if writeln!(stdout, "{line}").and_then(|()| stdout.flush()).is_err() {
+            if writeln!(stdout, "{}", printable(&line, stdout.is_terminal())).and_then(|()| stdout.flush()).is_err() {
                 return ExitCode::SUCCESS;
             }
         }
@@ -347,18 +360,18 @@ pub fn run(options: CliOptions) -> ExitCode {
     }
     match call(&options.client, id, args) {
         Err(error) => {
-            eprintln!("{}", error.message());
+            complain(&error.message());
             ExitCode::from(error.exit_code())
         }
         Ok(Ok(value)) => {
             let text = render(&catalogue, id, &value, options.client.json);
             if !text.is_empty() {
-                println!("{text}");
+                println!("{}", printable(&text, io::stdout().is_terminal()));
             }
             ExitCode::SUCCESS
         }
         Ok(Err(failure)) => {
-            eprintln!("{}", failure.line());
+            complain(&failure.line());
             ExitCode::from(failure.exit_code())
         }
     }
@@ -417,6 +430,21 @@ mod tests {
 
     fn words(text: &str) -> Vec<String> {
         text.split_whitespace().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn page_text_cannot_send_codes_to_the_terminal() {
+        let catalogue = Catalogue::load();
+        let title = "Bank\x1b]0;x\x07\x1b[2J\r\u{9b}31m\u{7f}\u{8}\nnext\tcell";
+        let value = json!({ "tabs": [{ "tab": "t1", "title": title, "url": "https://a.test/" }], "text": title });
+        for id in ["tab.list", "page.text", "events.read"] {
+            for as_json in [false, true] {
+                let shown = printable(&render(&catalogue, id, &value, as_json), true).into_owned();
+                assert!(!shown.contains(|c: char| c.is_control() && !matches!(c, '\n' | '\t')), "{shown:?}");
+            }
+        }
+        assert_eq!(printable("a\r\nb\tc é 漢\n", true), "a\nb\tc é 漢\n");
+        assert_eq!(printable(title, false), title);
     }
 
     #[test]

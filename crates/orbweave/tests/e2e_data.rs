@@ -623,6 +623,54 @@ fn a_scheduled_job_backs_up_while_the_browser_is_closed_and_then_quits() {
     assert!(soon.stderr.starts_with("resource_limit"), "{}", soon.stderr);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_disk_that_stands_still_does_not_hold_up_the_browser() {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    const WITHOUT_WAITING: i32 = if cfg!(target_os = "linux") { 0o4000 } else { 4 };
+
+    let site = Site::start();
+    let app = App::launch();
+    app.human_json(&["tab", "open", &site.url("/?first")]);
+    app.wait_saved("state.json", "/?first");
+    let state = app.dir().join("state.json");
+    std::fs::remove_file(&state).expect("the saved tabs");
+    assert!(Command::new("mkfifo").arg(&state).status().expect("mkfifo").success());
+
+    app.human_json(&["tab", "open", &site.url("/?second"), "--wait-until", "none"]);
+    let started = Instant::now();
+    let held = loop {
+        match std::fs::OpenOptions::new().write(true).custom_flags(WITHOUT_WAITING).open(&state) {
+            Ok(held) => break held,
+            Err(error) => assert!(started.elapsed() < Duration::from_secs(30), "nothing was saved: {error}"),
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let mut asking = quiet(app.dir()).args(["tabs", "list", "--no-launch"]).stdout(Stdio::null()).spawn().expect("the cli starts");
+    let started = Instant::now();
+    let answered = loop {
+        if let Some(status) = asking.try_wait().expect("the cli") {
+            break status.success();
+        }
+        if started.elapsed() > Duration::from_secs(20) {
+            break false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    drop(held);
+    let _ = asking.kill();
+    let _ = asking.wait();
+    assert!(answered, "the browser stood still with the disk");
+
+    let started = Instant::now();
+    while !std::fs::metadata(&state).is_ok_and(|found| found.is_file()) {
+        assert!(started.elapsed() < Duration::from_secs(30), "the tabs were not saved once the disk went on");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    app.wait_saved("state.json", "/?second");
+}
+
 #[test]
 fn an_mcp_call_cut_off_by_the_end_of_the_input_says_so() {
     let site = Site::start();

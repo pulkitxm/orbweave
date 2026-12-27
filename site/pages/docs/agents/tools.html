@@ -550,7 +550,7 @@ description: Every orbweave tool an agent can call, grouped by area, with its pa
 <thead><tr><th>Tool</th><th>What it does</th><th>Params</th><th>CLI</th><th>Class</th><th>Pack</th></tr></thead>
 <tbody>
 <tr><td><code>history_search</code></td><td>Find pages visited before by words in their title or URL, ranked by match, frequency and recency</td><td><code>limit? = 20</code>, <code>offset? = 0</code>, <code>order?: best|recent = best</code>, <code>query?</code>, <code>since?</code>, <code>space?</code></td><td><code>history search [query]</code></td><td>Read</td><td>full</td></tr>
-<tr><td><code>history_clear</code></td><td>Remove visits from history, everything or only a time span, Space or page</td><td><code>since?</code>, <code>space?</code>, <code>url?</code></td><td><code>history clear</code></td><td>Sensitive</td><td>full</td></tr>
+<tr><td><code>history_clear</code></td><td>Remove visits from history, everything or only a time span, Space or page</td><td><code>archive?</code>, <code>since?</code>, <code>space?</code>, <code>url?</code></td><td><code>history clear</code></td><td>Sensitive</td><td>full</td></tr>
 <tr><td><code>reading_list</code></td><td>List pages saved to read later</td><td><code>limit? = 50</code>, <code>offset? = 0</code>, <code>query?</code>, <code>space?</code>, <code>unread? = false</code></td><td><code>reading list [query]</code></td><td>Read</td><td>full</td></tr>
 <tr><td><code>reading_add</code></td><td>Save a page to read later; saving it again moves it to the top as unread</td><td><code>space?</code>, <code>title?</code>, <code>url?</code></td><td><code>reading add [url]</code></td><td>Manage</td><td>full</td></tr>
 <tr><td><code>reading_mark</code></td><td>Mark a page in the reading list as read or unread</td><td><code>item</code>, <code>state?: read|unread = read</code></td><td><code>reading mark &lt;item&gt;</code></td><td>Manage</td><td>full</td></tr>
@@ -610,7 +610,7 @@ description: Every orbweave tool an agent can call, grouped by area, with its pa
 </table>
 <ul>
 <li><code>evaluate</code> runs in an isolated world by default. It sees the DOM but not the page's JavaScript variables. <code>world: page</code> is denied unless the user turned on the <code>page.page_world_eval</code> setting, and asks in every Space.</li>
-<li>Scripts can read what a site keeps, so <code>evaluate</code>, <code>js</code> in <code>wait_for</code>, <code>wait_any</code> and <code>watch_create</code>, and <code>route</code> with a response wait for approval, once per site, Space and task. An ephemeral Space without sign-ins asks nothing.</li>
+<li>Scripts can read what a site keeps, so <code>evaluate</code>, <code>js</code> in <code>wait_for</code>, <code>wait_any</code> and <code>watch_create</code>, <code>route</code> with a response and <code>paste</code> with <code>html</code> wait for approval, once per site, Space and task. An ephemeral Space without sign-ins asks nothing.</li>
 </ul>
 
 <h2 id="meta">Meta tools</h2>

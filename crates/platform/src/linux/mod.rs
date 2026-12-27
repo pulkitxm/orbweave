@@ -1,6 +1,7 @@
 mod accessible;
 mod address;
 mod app;
+mod asked;
 mod browse;
 mod capture;
 mod cookies;
@@ -19,6 +20,7 @@ mod fullscreen;
 mod identity;
 mod input;
 mod layout;
+mod main_loop;
 mod memory_pressure;
 mod menu;
 mod messages;
@@ -27,7 +29,9 @@ mod page;
 mod page_process;
 mod pdf;
 mod pick;
+mod presented;
 mod private;
+mod reader;
 mod record;
 mod registry;
 mod runtime;
@@ -48,6 +52,7 @@ use std::io::Write;
 pub use app::App;
 
 pub use dispatch::Proxy;
+pub(crate) use main_loop::watch as watch_main_loop;
 pub(crate) use pdf::text as pdf_text;
 pub(crate) use record::find_encoder_when_asked;
 pub use scheme::set_chrome_resolver;
@@ -96,6 +101,7 @@ pub fn run(handler: impl FnMut(&mut App, Event) + 'static) -> ! {
         std::process::exit(1);
     }
     identity::after_display();
+    reader::expect_one_later();
     let context = unsafe { webkit_web_context_get_default() };
     scheme::register(context);
     page_process::install(context);

@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
 
+use super::asked;
 use super::browse;
 use super::capture;
 use super::cookies;
@@ -11,16 +12,15 @@ use super::download;
 use super::ffi::{
     AsyncReady, FALSE, GError, Ptr, borrowed, bytes_vec, cstring, g_bytes_new, g_bytes_unref, g_main_loop_quit, g_object_unref,
     gdk_display_get_default, gdk_display_get_default_seat, gdk_seat_get_pointer, gdk_surface_get_device_position, gdk_toplevel_begin_move,
-    gtk_native_get_surface, gtk_widget_get_native, gtk_widget_get_parent, gtk_widget_grab_focus, gtk_widget_insert_before,
-    gtk_widget_queue_allocate, gtk_widget_remove_controller, gtk_widget_set_visible, gtk_window_fullscreen, gtk_window_get_focus,
-    gtk_window_present, gtk_window_set_title, gtk_window_unfullscreen, jsc_value_to_string, owned, take_error,
-    webkit_back_forward_list_get_current_item, webkit_cookie_manager_set_persistent_storage, webkit_find_controller_search_finish,
-    webkit_network_session_get_cookie_manager, webkit_network_session_get_website_data_manager, webkit_network_session_new,
-    webkit_network_session_new_ephemeral, webkit_web_view_call_async_javascript_function,
+    gtk_native_get_surface, gtk_widget_get_native, gtk_widget_get_parent, gtk_widget_insert_before, gtk_widget_queue_allocate,
+    gtk_widget_remove_controller, gtk_widget_set_visible, gtk_window_fullscreen, gtk_window_get_focus, gtk_window_present,
+    gtk_window_set_title, gtk_window_unfullscreen, jsc_value_to_string, owned, take_error, webkit_back_forward_list_get_back_item,
+    webkit_back_forward_list_get_current_item, webkit_back_forward_list_get_forward_item, webkit_cookie_manager_set_persistent_storage,
+    webkit_find_controller_search_finish, webkit_network_session_get_cookie_manager, webkit_network_session_get_website_data_manager,
+    webkit_network_session_new, webkit_network_session_new_ephemeral, webkit_web_view_call_async_javascript_function,
     webkit_web_view_call_async_javascript_function_finish, webkit_web_view_can_go_back, webkit_web_view_can_go_forward,
     webkit_web_view_evaluate_javascript, webkit_web_view_execute_editing_command, webkit_web_view_get_back_forward_list,
-    webkit_web_view_get_session_state, webkit_web_view_get_title, webkit_web_view_get_uri, webkit_web_view_go_back,
-    webkit_web_view_go_forward, webkit_web_view_go_to_back_forward_list_item, webkit_web_view_reload,
+    webkit_web_view_get_session_state, webkit_web_view_get_title, webkit_web_view_get_uri, webkit_web_view_reload,
     webkit_web_view_restore_session_state, webkit_web_view_session_state_new, webkit_web_view_session_state_serialize,
     webkit_web_view_session_state_unref, webkit_web_view_set_is_muted, webkit_web_view_set_zoom_level, webkit_web_view_stop_loading,
 };
@@ -95,6 +95,12 @@ pub(crate) fn session_directories(store: [u8; 16]) -> (std::path::PathBuf, std::
     (root.join("data"), root.join("cache"))
 }
 
+fn hosted_page_changed(parent: Parent) {
+    if matches!(parent, Parent::Host(_)) {
+        runtime::reuse_memory_until_quiet();
+    }
+}
+
 impl App {
     pub const LAYERS_CHROME: bool = true;
     pub const SHOWS_WAITING_COLOR: bool = true;
@@ -157,6 +163,10 @@ impl App {
         }
     }
 
+    pub(crate) fn other_views(&self, id: WebViewId) -> impl Iterator<Item = (WebViewId, Ptr)> + '_ {
+        self.webviews.iter().filter(move |(other, _)| **other != id).map(|(other, entry)| (*other, entry.view))
+    }
+
     pub(crate) fn view(&self, id: WebViewId) -> Option<Ptr> {
         self.webviews.get(&id).map(|entry| entry.view)
     }
@@ -180,9 +190,9 @@ impl App {
         unsafe { g_main_loop_quit(self.main_loop) };
     }
 
-    pub fn popup_menu(&mut self, webview: WebViewId, menu: Menu) -> bool {
+    pub fn popup_menu(&mut self, webview: WebViewId, menu: Menu, place: Option<(f64, f64)>) -> bool {
         match self.webviews.get(&webview) {
-            Some(entry) if matches!(entry.parent, Parent::Window(_)) => menu::popup(webview, entry.view, &menu),
+            Some(entry) if matches!(entry.parent, Parent::Window(_)) => menu::popup(webview, entry.view, &menu, place),
             _ => false,
         }
     }
@@ -321,6 +331,7 @@ impl App {
             load_address(view, &webview::content_address(&options.content));
         }
         self.refresh(options.parent);
+        hosted_page_changed(options.parent);
         if !loaded && let crate::types::Content::Url(url) = &options.content {
             runtime::emit(Event::LoadFailed { webview: id, url: url.clone(), error: "invalid URL".to_string() });
         }
@@ -334,6 +345,7 @@ impl App {
             let parent = entry.parent;
             entry.teardown(id);
             self.refresh(parent);
+            hosted_page_changed(parent);
         }
     }
 
@@ -383,6 +395,8 @@ impl App {
         entry.parent = parent;
         if matches!(parent, Parent::Host(_)) {
             layout::set_corner_radius(entry.view, 0.0, Corners::All);
+        } else {
+            layout::set_painted(entry.view, true);
         }
         registry::set_hosted(id, matches!(parent, Parent::Host(_)));
         unsafe { gtk_widget_queue_allocate(target) };
@@ -401,7 +415,7 @@ impl App {
 
     pub fn focus_webview(&mut self, id: WebViewId) {
         if let Some(view) = self.view(id) {
-            unsafe { gtk_widget_grab_focus(view) };
+            window::focus(view);
         }
     }
 
@@ -426,26 +440,27 @@ impl App {
         if let Some(view) = self.view(id)
             && !registry::hold_until_failure_shows(id, &current_url(view))
         {
-            unsafe { webkit_web_view_reload(view) };
+            asked::reload(view, webkit_web_view_reload);
         }
     }
 
     pub fn stop(&mut self, id: WebViewId) {
         if let Some(view) = self.view(id) {
             registry::take_held_address(id);
+            asked::forget(id);
             unsafe { webkit_web_view_stop_loading(view) };
         }
     }
 
     pub fn go_back(&mut self, id: WebViewId) {
         if let Some(view) = self.view(id) {
-            unsafe { webkit_web_view_go_back(view) };
+            asked::go_to(view, unsafe { webkit_back_forward_list_get_back_item(webkit_web_view_get_back_forward_list(view)) });
         }
     }
 
     pub fn go_forward(&mut self, id: WebViewId) {
         if let Some(view) = self.view(id) {
-            unsafe { webkit_web_view_go_forward(view) };
+            asked::go_to(view, unsafe { webkit_back_forward_list_get_forward_item(webkit_web_view_get_back_forward_list(view)) });
         }
     }
 
@@ -557,9 +572,7 @@ impl App {
             webkit_web_view_restore_session_state(view, session);
             webkit_web_view_session_state_unref(session);
             let item = webkit_back_forward_list_get_current_item(webkit_web_view_get_back_forward_list(view));
-            if !item.is_null() {
-                webkit_web_view_go_to_back_forward_list_item(view, item);
-            }
+            asked::go_to(view, item);
         }
         true
     }

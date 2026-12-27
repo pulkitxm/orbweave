@@ -86,6 +86,7 @@ pub fn runs(command: &str, args: &Value) -> bool {
         }
         "watch.create" => has(args, "js"),
         "route" => has(args, "response"),
+        "paste" => has(args, "html"),
         _ => false,
     }
 }
@@ -122,6 +123,7 @@ mod tests {
         assert!(runs("wait.any", &json!({ "conditions": [{ "text": "a" }, { "js": "1" }] })));
         assert!(runs("watch.create", &json!({ "js": "1" })) && !runs("watch.create", &json!({ "text": "a" })));
         assert!(runs("route", &json!({ "response": { "body": "" } })) && !runs("route", &json!({ "abort": true })));
+        assert!(runs("paste", &json!({ "html": "<b>a</b>" })) && !runs("paste", &json!({ "text": "<b>a</b>" })));
         assert!(!runs("click", &json!({ "js": "1" })));
     }
 }

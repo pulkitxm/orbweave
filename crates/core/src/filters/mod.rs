@@ -5,6 +5,7 @@ mod report;
 mod scriptlet;
 mod sites;
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde_json::{Value, json};
@@ -18,6 +19,24 @@ use sites::Sites;
 pub const MAX_RULES_PER_LIST: usize = 150_000;
 const SELECTORS_PER_RULE: usize = 200;
 const ALL_SCRIPTLETS: &str = "+js";
+const MAX_WEIGHT: usize = 256 << 20;
+const MAX_EXCEPTIONS: usize = MAX_RULES_PER_LIST / 3;
+const MAX_REPEATED: usize = MAX_RULES_PER_LIST / 6;
+const LIST_FULL: &str = "the list asks for too many rules";
+
+struct Room(Cell<usize>);
+
+impl Room {
+    fn new() -> Self {
+        Self(Cell::new(MAX_WEIGHT))
+    }
+
+    fn take(&self, weight: usize) -> bool {
+        let left = self.0.get().checked_sub(weight);
+        self.0.set(left.unwrap_or(self.0.get()));
+        left.is_some()
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PageRules {
@@ -68,13 +87,15 @@ struct Exceptions {
 }
 
 impl Exceptions {
-    fn sites_for(&self, key: &str, sites: &Sites) -> Option<Sites> {
-        if self.everywhere.contains(key) {
+    fn sites_for(&self, key: &str, sites: &Sites, room: &Room) -> Option<Sites> {
+        if self.everywhere.contains(key) || !room.take(sites.weight()) {
             return None;
         }
         let mut sites = sites.clone();
-        if let Some(names) = self.selectors.get(key) {
-            sites.leave_out(names);
+        if let Some(names) = self.selectors.get(key)
+            && !sites.leave_out(names, room)
+        {
+            return None;
         }
         sites.settled()
     }
@@ -101,6 +122,7 @@ fn is_exception(line: &str) -> bool {
 fn read<'a>(lines: impl Iterator<Item = &'a str>, cancelled: &HashSet<String>, by_frame: bool) -> (Parsed, Exceptions) {
     let (mut parsed, mut exceptions) = (Parsed::default(), Exceptions::default());
     parsed.rules.by_frame = by_frame;
+    let room = Room::new();
     for line in lines {
         let fate = match cosmetic::parse(line) {
             Some(Ok(rule)) => {
@@ -108,14 +130,14 @@ fn read<'a>(lines: impl Iterator<Item = &'a str>, cancelled: &HashSet<String>, b
                 Fate::Exact
             }
             Some(Err(reason)) => Fate::Dropped(reason),
-            None => add_network(line, cancelled, &mut parsed.rules),
+            None => add_network(line, cancelled, &mut parsed.rules, &room),
         };
         parsed.report.note(fate);
     }
     (parsed, exceptions)
 }
 
-fn add_network(line: &str, cancelled: &HashSet<String>, rules: &mut Rules) -> Fate {
+fn add_network(line: &str, cancelled: &HashSet<String>, rules: &mut Rules, room: &Room) -> Fate {
     if !cancelled.is_empty() {
         let (rule, cancels) = network::identity(line);
         if cancels || cancelled.contains(&rule) {
@@ -123,7 +145,8 @@ fn add_network(line: &str, cancelled: &HashSet<String>, rules: &mut Rules) -> Fa
         }
     }
     match network::parse(line) {
-        Ok(rule) => rule.add_to(rules),
+        Ok(rule) if room.take(rule.weight()) => rule.add_to(rules),
+        Ok(_) => Fate::Dropped(LIST_FULL),
         Err(reason) => Fate::Dropped(reason),
     }
 }
@@ -164,6 +187,10 @@ fn hiding_rules(groups: &BTreeMap<Sites, Vec<&str>>) -> Vec<Value> {
     out
 }
 
+fn first(rules: &[Value], most: usize) -> &[Value] {
+    &rules[..rules.len().min(most)]
+}
+
 fn chunks(rules: Vec<Value>, tail: &[Value]) -> Vec<Vec<Value>> {
     let room = MAX_RULES_PER_LIST.saturating_sub(tail.len()).max(1);
     rules.chunks(room).map(|chunk| [chunk, tail].concat()).collect()
@@ -182,17 +209,17 @@ fn network_lists(rules: Rules, shared: &Rules) -> Vec<Vec<Value>> {
     let mut out = Vec::new();
     let requests = [uneven, blocks].concat();
     if !requests.is_empty() || !important.is_empty() {
-        let mut tail = shared.exceptions.clone();
-        tail.extend(important.iter().cloned());
+        let mut tail = first(&shared.exceptions, MAX_EXCEPTIONS).to_vec();
+        tail.extend_from_slice(first(&important, MAX_REPEATED));
         tail.extend(page_guard());
-        tail.extend(shared.allowed_pages.iter().cloned());
+        tail.extend_from_slice(first(&shared.allowed_pages, MAX_REPEATED));
         out = chunks(requests, &tail);
         if out.is_empty() {
             out.push(tail);
         }
     }
     if !page_blocks.is_empty() {
-        let tail = [shared.page_exceptions.as_slice(), &shared.allowed_pages].concat();
+        let tail = [first(&shared.page_exceptions, MAX_EXCEPTIONS), first(&shared.allowed_pages, MAX_REPEATED)].concat();
         out.extend(chunks(page_blocks, &tail));
     }
     out
@@ -206,7 +233,7 @@ fn off_pages(lists: &[&[Value]]) -> Vec<Value> {
         .collect()
 }
 
-fn page_rules(parsed: &mut Parsed, exceptions: &Exceptions, shared: &Rules) -> PageRules {
+fn page_rules(parsed: &mut Parsed, exceptions: &Exceptions, shared: &Rules, room: &Room) -> PageRules {
     let mut pages = PageRules {
         neutral: std::mem::take(&mut parsed.rules.neutral),
         parameters: std::mem::take(&mut parsed.rules.parameters),
@@ -217,10 +244,11 @@ fn page_rules(parsed: &mut Parsed, exceptions: &Exceptions, shared: &Rules) -> P
         ..PageRules::default()
     };
     for rule in std::mem::take(&mut parsed.scripted) {
-        let Some(mut sites) = exceptions.sites_for(&rule.key, &rule.sites) else {
+        let Some(mut sites) = exceptions.sites_for(&rule.key, &rule.sites, room) else {
             continue;
         };
         match rule.body {
+            Body::Scripted(entries) if !room.take(sites.weight() * entries.len()) => {}
             Body::Scripted(entries) => {
                 for mut entry in entries {
                     sites.describe(&mut entry);
@@ -231,10 +259,12 @@ fn page_rules(parsed: &mut Parsed, exceptions: &Exceptions, shared: &Rules) -> P
                 if exceptions.everywhere.contains(ALL_SCRIPTLETS) {
                     continue;
                 }
-                if let Some(names) = exceptions.selectors.get(ALL_SCRIPTLETS) {
-                    sites.leave_out(names);
+                if let Some(names) = exceptions.selectors.get(ALL_SCRIPTLETS)
+                    && !sites.leave_out(names, room)
+                {
+                    continue;
                 }
-                let Some(sites) = sites.settled() else {
+                let Some(sites) = sites.settled().filter(|sites| room.take(sites.weight() * calls.len())) else {
                     continue;
                 };
                 for call in calls {
@@ -249,23 +279,28 @@ fn page_rules(parsed: &mut Parsed, exceptions: &Exceptions, shared: &Rules) -> P
     pages
 }
 
-fn cosmetic_lists(parsed: &Parsed, exceptions: &Exceptions, shared: &Rules) -> Vec<Vec<Value>> {
+fn cosmetic_lists(parsed: &Parsed, exceptions: &Exceptions, shared: &Rules, room: &Room) -> Vec<Vec<Value>> {
+    let sites_for = |selector: &str, sites: &Sites| {
+        let sites = exceptions.sites_for(selector, sites, room)?;
+        room.take(sites.documents_weight()).then_some(sites)
+    };
     let mut generic: BTreeMap<Sites, Vec<&str>> = BTreeMap::new();
     for selector in &parsed.generic {
-        if let Some(sites) = exceptions.sites_for(selector, &Sites::default()) {
+        if let Some(sites) = sites_for(selector, &Sites::default()) {
             generic.entry(sites).or_default().push(selector);
         }
     }
     let mut specific: BTreeMap<Sites, Vec<&str>> = BTreeMap::new();
     for (sites, selectors) in &parsed.specific {
         for selector in selectors {
-            if let Some(sites) = exceptions.sites_for(selector, sites) {
+            if let Some(sites) = sites_for(selector, sites) {
                 specific.entry(sites).or_default().push(selector);
             }
         }
     }
     let lists = [(generic, &shared.no_generic_hiding), (specific, &shared.no_specific_hiding)];
-    lists.iter().flat_map(|(groups, off)| chunks(hiding_rules(groups), &[off.as_slice(), &shared.allowed_pages].concat())).collect()
+    let tail = |off: &[Value]| [first(off, MAX_EXCEPTIONS), first(&shared.allowed_pages, MAX_REPEATED)].concat();
+    lists.iter().flat_map(|(groups, off)| chunks(hiding_rules(groups), &tail(off))).collect()
 }
 
 pub struct Converter {
@@ -279,7 +314,7 @@ impl Converter {
         Self::matching(texts, cfg!(not(windows)))
     }
 
-    fn matching(texts: &[&str], by_frame: bool) -> Self {
+    pub fn matching(texts: &[&str], by_frame: bool) -> Self {
         let cancelled = cancelled(texts);
         let lines = texts.iter().flat_map(|text| lines(text)).filter(|line| is_exception(line));
         let (parsed, exceptions) = read(lines, &cancelled, by_frame);
@@ -288,8 +323,9 @@ impl Converter {
 
     pub fn convert(&self, text: &str) -> Conversion {
         let (mut parsed, _) = read(lines(text), &self.cancelled, self.shared.by_frame);
-        let pages = page_rules(&mut parsed, &self.exceptions, &self.shared);
-        let cosmetic = cosmetic_lists(&parsed, &self.exceptions, &self.shared);
+        let room = Room::new();
+        let pages = page_rules(&mut parsed, &self.exceptions, &self.shared, &room);
+        let cosmetic = cosmetic_lists(&parsed, &self.exceptions, &self.shared, &room);
         Conversion { network: network_lists(parsed.rules, &self.shared), cosmetic, pages, report: parsed.report }
     }
 }

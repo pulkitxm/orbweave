@@ -1,5 +1,6 @@
 pub const MOZ_LZ4_MAGIC: &[u8; 8] = b"mozLz40\0";
 pub const MAX_OUTPUT: usize = 256 << 20;
+const MAX_GROWTH: usize = 255;
 
 fn extended_length(src: &[u8], pos: &mut usize, mut len: usize) -> Result<usize, String> {
     if len != 15 {
@@ -16,7 +17,7 @@ fn extended_length(src: &[u8], pos: &mut usize, mut len: usize) -> Result<usize,
 }
 
 pub fn decompress_block(src: &[u8], expected: usize) -> Result<Vec<u8>, String> {
-    if expected > MAX_OUTPUT {
+    if expected > MAX_OUTPUT.min(src.len().saturating_mul(MAX_GROWTH)) {
         return Err(format!("lz4 output of {expected} bytes is too large"));
     }
     let mut out: Vec<u8> = Vec::with_capacity(expected);

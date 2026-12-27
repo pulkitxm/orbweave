@@ -23,11 +23,19 @@ pub type Result<T> = std::result::Result<T, Error>;
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::Io(e) => write!(f, "io: {e}"),
+            Error::Io(e) => match e.kind() {
+                io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => {
+                    f.write_str("there is no space left; free some space where the backups are kept and on this computer, then try again")
+                }
+                io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => {
+                    write!(f, "orbweave may not use this folder: {e}; check its permissions or choose another destination")
+                }
+                _ => write!(f, "a file could not be read or written: {e}"),
+            },
             Error::Format(m) => write!(f, "invalid backup: {m}"),
             Error::Crypto(e) => write!(f, "{e}"),
             Error::PasswordRequired => f.write_str("this backup needs a password"),
-            Error::Unsupported(m) => write!(f, "unsupported: {m}"),
+            Error::Unsupported(m) => write!(f, "this backup cannot be read here: {m}"),
             Error::Target(m) => write!(f, "backup target: {m}"),
             Error::GhMissing => f.write_str("the GitHub CLI (gh) is not installed or not on PATH; install it from https://cli.github.com"),
             Error::GhNotLoggedIn(m) => write!(f, "the GitHub CLI is not logged in; run `gh auth login` ({m})"),

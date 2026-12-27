@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use orbweave_platform::{App, CertificateFault, Parent, WebViewId};
+use orbweave_platform::{App, CertificateFault, Parent, WebViewId, World};
 use serde_json::{Value, json};
 
 use super::util::host_of;
@@ -46,6 +46,7 @@ struct Warning {
 #[derive(Default)]
 pub struct Warnings {
     tabs: HashMap<String, Warning>,
+    returning: HashMap<WebViewId, String>,
 }
 
 impl std::fmt::Debug for Warnings {
@@ -184,6 +185,11 @@ pub fn held_ended(browser: &mut Browser, webview: WebViewId) {
     }
 }
 
+pub fn found_dead(browser: &mut Browser, app: &mut App, tab: &str, webview: WebViewId) -> bool {
+    let returning = browser.env.warnings.returning.remove(&webview);
+    returning.is_some_and(|url| browser.navigate_tab(app, tab, &url))
+}
+
 pub fn go_back(browser: &mut Browser, app: &mut App, tab: &str) {
     let warning = browser.env.warnings.tabs.get(tab);
     let returns = warning.and_then(|warning| Some((warning.held.webview, warning.url.clone(), warning.died, warning.previous.clone()?.0)));
@@ -193,6 +199,15 @@ pub fn go_back(browser: &mut Browser, app: &mut App, tab: &str) {
             browser.navigate_tab(app, tab, &previous);
         } else {
             app.leave_failed_page(webview, &url);
+            browser.env.warnings.returning.insert(webview, previous);
+            let answered = move |app: &mut App, result: Result<String, String>| {
+                crate::browser::with(app, move |browser, _| {
+                    if result.is_ok() {
+                        browser.env.warnings.returning.remove(&webview);
+                    }
+                });
+            };
+            app.eval(webview, World::Agent, "return true;", Box::new(answered));
         }
     } else {
         browser.navigate_tab(app, tab, &page_url("start"));

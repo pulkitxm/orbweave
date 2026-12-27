@@ -182,7 +182,7 @@ fn files_with(dir: &std::path::Path, needle: &str) -> Vec<std::path::PathBuf> {
 #[test]
 fn a_new_login_is_saved_updated_and_then_left_alone() {
     let site = Site::start();
-    let person = Person::start();
+    let mut person = Person::start();
     let tab = person.open(&site.url("/fetch"));
     person.submit(&tab, &["ada@example.com", FIRST]);
     let prompt = person.offer(1, "save_password");
@@ -210,7 +210,7 @@ fn a_new_login_is_saved_updated_and_then_left_alone() {
     assert_eq!(person.logins(), [pair("ada@example.com", SECOND), pair("grace", FIRST)]);
 
     person.call("app.quit", json!({}));
-    std::thread::sleep(Duration::from_secs(1));
+    person.app.wait_for_the_end();
     for secret in [FIRST, SECOND] {
         let leaks = files_with(person.app.data_dir(), secret);
         assert!(leaks.is_empty(), "{leaks:?}");

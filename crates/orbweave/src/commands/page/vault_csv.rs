@@ -18,6 +18,7 @@ use crate::error::{CommandError, ErrorCode};
 
 const MAX_MEGABYTES: u64 = 10;
 const MAX_BYTES: u64 = MAX_MEGABYTES * 1024 * 1024;
+const MAX_HELD: usize = 64 << 20;
 const MANY_ADDRESSES: &str = "login_uri";
 const ADDRESS_HEADERS: &[&str] = &["url", MANY_ADDRESSES];
 const USERNAME_HEADERS: &[&str] = &["username", "login_username"];
@@ -146,6 +147,7 @@ fn parse_logins(text: &str) -> Result<Parsed, CommandError> {
     };
     let (username, totp) = (column(USERNAME_HEADERS), column(TOTP_HEADERS));
     let mut parsed = Parsed { logins: Vec::new(), skipped: 0 };
+    let mut held = 0;
     let mut places: BTreeMap<(String, String), usize> = BTreeMap::new();
     for Record { line, fields } in records {
         if fields.iter().skip(header.len()).any(|extra| !extra.is_empty()) {
@@ -159,6 +161,11 @@ fn parse_logins(text: &str) -> Result<Parsed, CommandError> {
         if origins.is_empty() || secret.is_empty() {
             parsed.skipped += 1;
             continue;
+        }
+        let size = |at: Option<usize>| at.and_then(|at| fields.get(at)).map_or(0, String::len);
+        held += origins.len() * (size(username) + secret.len() + size(totp));
+        if held > MAX_HELD {
+            return Err(problem(format!("the row at line {line} repeats too much text for its many addresses")));
         }
         for origin in origins {
             let login = Login {
@@ -391,6 +398,34 @@ mod tests {
         let path = std::env::temp_dir().join(format!("ow-csv-{}-{name}", std::process::id()));
         let _ = std::fs::remove_file(&path);
         path
+    }
+
+    #[test]
+    fn a_row_with_endless_addresses_and_a_huge_password_is_refused() {
+        let addresses: String = (0..20_000).map(|index| format!("s{index}.test,")).collect();
+        let text = format!("login_uri,username,password\n\"{addresses}\",ada,{}\n", "p".repeat(500_000));
+        assert!(refusal(&text).contains("line 2"));
+        let usual = format!("login_uri,username,password\n\"{addresses}\",ada,secret\n");
+        assert_eq!(logins(&usual).len(), 20_000);
+    }
+
+    #[test]
+    fn damaged_files_are_refused_or_read_without_a_crash() {
+        let source = "\u{feff}name,url,login_uri,username,password,otpauth\r\nExample,https://example.com/login,\"a.test,b.test\",ada,\"p,\"\"1\",\r\n";
+        let words: [&[u8]; 12] =
+            [b"\"", b"\"\"", b",", b"\r", b"\n", b"\0", b"\xff", b"://", b"login_uri", b"password", b"[::1]", b",,,,,,,,,,"];
+        let mut rng = crate::mutate::Rng::new(64);
+        for _ in 0..crate::mutate::rounds(20_000) {
+            let damaged = crate::mutate::mutate(&mut rng, source.as_bytes(), &words);
+            if let Err(error) = parse_logins(&String::from_utf8_lossy(&damaged)) {
+                assert!(!error.message.contains("p,\"1"), "{}", error.message);
+            }
+        }
+        for piece in ["\"", ",", "\n", "\"\",", "a.test,", "\"a\n"] {
+            let start = std::time::Instant::now();
+            let _ = parse_logins(&format!("login_uri,password\n{}", piece.repeat(500_000 / piece.len())));
+            assert!(start.elapsed().as_secs() < 3, "{piece:?} took {:?}", start.elapsed());
+        }
     }
 
     #[test]

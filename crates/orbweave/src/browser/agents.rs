@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::Serialize;
 
@@ -50,10 +50,13 @@ pub struct Lease {
     pub expires_ms: i64,
 }
 
+const DEPARTED_KEPT: usize = 32;
+
 #[derive(Debug, Default)]
 pub struct Agents {
     sessions: HashMap<String, AgentSession>,
     records: BTreeMap<String, AgentRecord>,
+    departed: Vec<String>,
     pub paused_all: bool,
     pub killed: bool,
     pub leases: Vec<Lease>,
@@ -125,9 +128,22 @@ impl Agents {
         session.current_tab = Some(tab.to_owned());
     }
 
-    pub fn leave(&mut self, agent: &str) {
+    pub fn leave(&mut self, agent: &str, tab_owners: &HashSet<&str>) {
         self.sessions.remove(agent);
         self.leases.retain(|lease| lease.agent != agent);
+        if self.records.contains_key(agent) {
+            self.departed.push(agent.to_owned());
+        }
+        let mut surplus = self.departed.len().saturating_sub(DEPARTED_KEPT);
+        let records = &mut self.records;
+        self.departed.retain(|gone| {
+            let forget = surplus > 0 && !tab_owners.contains(gone.as_str());
+            if forget {
+                surplus -= 1;
+                records.remove(gone);
+            }
+            !forget
+        });
     }
 
     pub fn drop_tab(&mut self, agent: &str, tab: &str) {
@@ -298,6 +314,21 @@ mod tests {
         agents.forget_tab("t2");
         assert_eq!(agents.get("codex#1").unwrap().current_tab.as_deref(), Some("t1"));
         assert!(agents.get("claude#1").is_none());
+    }
+
+    #[test]
+    fn agents_that_left_long_ago_are_forgotten_unless_they_own_a_tab() {
+        let mut agents = Agents::default();
+        agents.touch("codex", "cli", "tabs.list", 0);
+        for number in 0..1000 {
+            let id = format!("mcp#{number}");
+            agents.touch(&id, "mcp", "tabs.list", number);
+            agents.leave(&id, &HashSet::from(["mcp#3"]));
+        }
+        let known: Vec<&str> = agents.ids().collect();
+        assert_eq!(known.len(), DEPARTED_KEPT + 1);
+        assert!(["codex", "mcp#3", "mcp#999"].iter().all(|id| known.contains(id)));
+        assert!(!known.contains(&"mcp#4"));
     }
 
     #[test]

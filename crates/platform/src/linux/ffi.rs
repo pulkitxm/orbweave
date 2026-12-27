@@ -190,6 +190,7 @@ api! {
     fn g_type_check_instance_is_a(instance: Ptr, kind: GType) -> c_int;
     fn g_main_context_invoke(context: Ptr, function: SourceFunc, data: Ptr);
     fn g_main_context_iteration(context: Ptr, may_block: c_int) -> c_int;
+    fn g_main_context_set_poll_func(context: Ptr, function: Ptr);
     fn g_main_loop_new(context: Ptr, running: c_int) -> Ptr;
     fn g_main_loop_run(main_loop: Ptr);
     fn g_main_loop_quit(main_loop: Ptr);
@@ -236,6 +237,15 @@ api! {
         callback: Option<AsyncReady>,
         data: Ptr,
     );
+    fn g_dbus_connection_new_for_address(
+        address: *const c_char,
+        flags: c_int,
+        observer: Ptr,
+        cancellable: Ptr,
+        callback: Option<AsyncReady>,
+        data: Ptr,
+    );
+    fn g_dbus_connection_new_for_address_finish(result: Ptr, error: *mut *mut GError) -> Ptr;
     fn g_dbus_connection_call_finish(connection: Ptr, result: Ptr, error: *mut *mut GError) -> Ptr;
     fn g_dbus_connection_signal_subscribe(
         connection: Ptr,
@@ -313,6 +323,7 @@ api! {
     fn gtk_style_context_add_provider_for_display(display: Ptr, provider: Ptr, priority: c_uint);
     fn gtk_widget_insert_after(widget: Ptr, parent: Ptr, previous: Ptr);
     fn gtk_accessible_update_state_value(accessible: Ptr, count: c_int, states: *const c_int, values: *const GValue);
+    fn gtk_accessible_reset_relation(accessible: Ptr, relation: c_int);
     fn gtk_widget_action_set_enabled(widget: Ptr, action: *const c_char, enabled: c_int);
     fn gtk_accessible_role_get_type() -> GType;
     fn gtk_accessible_update_property_value(accessible: Ptr, count: c_int, names: *const c_int, values: *const GValue);
@@ -323,6 +334,9 @@ api! {
     fn gtk_native_get_surface(native: Ptr) -> Ptr;
     fn gtk_settings_get_default() -> Ptr;
     fn gtk_settings_reset_property(settings: Ptr, name: *const c_char);
+    fn gtk_event_controller_key_new() -> Ptr;
+    fn gtk_event_controller_legacy_new() -> Ptr;
+    fn gdk_event_get_event_type(event: Ptr) -> c_int;
     fn gtk_shortcut_controller_new() -> Ptr;
     fn gtk_shortcut_controller_add_shortcut(controller: Ptr, shortcut: Ptr);
     fn gtk_shortcut_controller_set_scope(controller: Ptr, scope: c_int);
@@ -424,8 +438,6 @@ api! {
     fn webkit_web_view_load_alternate_html(view: Ptr, content: *const c_char, content_uri: *const c_char, base_uri: *const c_char);
     fn webkit_web_view_reload(view: Ptr);
     fn webkit_web_view_stop_loading(view: Ptr);
-    fn webkit_web_view_go_back(view: Ptr);
-    fn webkit_web_view_go_forward(view: Ptr);
     fn webkit_web_view_set_zoom_level(view: Ptr, zoom: c_double);
     fn webkit_web_view_set_is_muted(view: Ptr, muted: c_int);
     fn webkit_web_view_get_uri(view: Ptr) -> *const c_char;
@@ -473,6 +485,9 @@ api! {
     fn webkit_web_view_restore_session_state(view: Ptr, state: Ptr);
     fn webkit_web_view_get_back_forward_list(view: Ptr) -> Ptr;
     fn webkit_back_forward_list_get_current_item(list: Ptr) -> Ptr;
+    fn webkit_back_forward_list_get_back_item(list: Ptr) -> Ptr;
+    fn webkit_back_forward_list_get_forward_item(list: Ptr) -> Ptr;
+    fn webkit_back_forward_list_item_get_uri(item: Ptr) -> *const c_char;
     fn webkit_web_view_go_to_back_forward_list_item(view: Ptr, item: Ptr);
     fn webkit_print_operation_new(view: Ptr) -> Ptr;
     fn webkit_print_operation_set_print_settings(operation: Ptr, settings: Ptr);

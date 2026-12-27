@@ -319,7 +319,10 @@ pub fn with_page(
         Box::new(move |browser, app, woke| match woke {
             Err(failure) => responder.send(Err(failure)),
             Ok(woke) => match browser.tabs.webview(&id) {
-                Some(webview) => then(browser, app, Live { tab: id, webview, woke, caller }, responder),
+                Some(webview) => {
+                    crate::commands::browse::lifecycle::used(browser, &id);
+                    then(browser, app, Live { tab: id, webview, woke, caller }, responder);
+                }
                 None => responder.send(Err(Failure::Internal(format!("{id} has no live page")))),
             },
         }),

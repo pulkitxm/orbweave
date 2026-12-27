@@ -6,7 +6,7 @@ mod ffi;
 mod video;
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::ffi::c_int;
 use std::fs::File;
 use std::io::{BufWriter, Read};
@@ -15,8 +15,9 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use super::capture::snapshot_texture;
@@ -88,10 +89,11 @@ struct Shot {
 
 enum Work {
     Frame(Shot, Answer<bool>),
-    Finish(Option<PathBuf>, Answer<RecordingSummary>),
+    Finish(Option<PathBuf>, Arc<AtomicBool>, Answer<RecordingSummary>),
 }
 
 struct Recorder {
+    path: PathBuf,
     work: Sender<Work>,
     shots: u64,
     busy: Option<u64>,
@@ -105,7 +107,7 @@ impl Recorder {
     }
 }
 
-static FOUND: Mutex<Vec<(VideoFormat, usize)>> = Mutex::new(Vec::new());
+static FOUND: Mutex<BTreeSet<usize>> = Mutex::new(BTreeSet::new());
 
 thread_local! {
     static ASKING: RefCell<Vec<(VideoFormat, Pending<VideoFormat>)>> = const { RefCell::new(Vec::new()) };
@@ -175,7 +177,7 @@ impl Studio {
             return Err("no frames were recorded".to_string());
         }
         match self.sink {
-            Sink::Video(encoder) => encoder.finish(FINISH_TIMEOUT)?,
+            Sink::Video(encoder) => encoder.finish(video::PATIENCE)?,
             Sink::Gif(gif) => gif.finish().map_err(|error| format!("the GIF could not be finalized: {error}"))?,
         }
         let last = &self.last;
@@ -203,7 +205,10 @@ fn work_loop(options: &RecorderOptions, work: &Receiver<Work>) {
     while let Ok(item) = work.recv() {
         match item {
             Work::Frame(shot, answer) => answer(studio.as_mut().map_err(|error| error.clone()).and_then(|studio| studio.frame(shot))),
-            Work::Finish(poster, answer) => return answer(studio.and_then(|studio| studio.finish(poster))),
+            Work::Finish(poster, begun, answer) => {
+                begun.store(true, Ordering::Relaxed);
+                return answer(studio.and_then(|studio| studio.finish(poster)));
+            }
         }
     }
 }
@@ -211,13 +216,14 @@ fn work_loop(options: &RecorderOptions, work: &Receiver<Work>) {
 fn start(options: RecorderOptions) -> Result<u32, String> {
     prepare_path(&options.path)?;
     let (work, inbox) = channel();
+    let path = options.path.clone();
     std::thread::Builder::new()
         .name("recorder".to_string())
         .spawn(move || work_loop(&options, &inbox))
         .map_err(|error| format!("the recorder could not start: {error}"))?;
     let id = NEXT.get() + 1;
     NEXT.set(id);
-    RECORDERS.with_borrow_mut(|recorders| recorders.insert(id, Recorder { work, shots: 0, busy: None }));
+    RECORDERS.with_borrow_mut(|recorders| recorders.insert(id, Recorder { path, work, shots: 0, busy: None }));
     Ok(id)
 }
 
@@ -274,22 +280,24 @@ fn finish(id: u32, poster: Option<PathBuf>, reply: Reply<RecordingSummary>) {
         let pending = pending.clone();
         move |result| pending.settle(result)
     });
-    if recorder.work.send(Work::Finish(poster, answer)).is_err() {
-        pending.settle(Err(NOT_RUNNING.to_string()));
+    let begun = Arc::new(AtomicBool::new(false));
+    if recorder.work.send(Work::Finish(poster, Arc::clone(&begun), answer)).is_err() {
+        return pending.settle(Err(NOT_RUNNING.to_string()));
     }
+    after(video::PATIENCE, move || {
+        if !begun.load(Ordering::Relaxed) {
+            pending.settle(Err(video::stalled(&recorder.path)));
+        }
+    });
 }
 
 fn known_codec(format: VideoFormat) -> Option<&'static Codec> {
     let found = FOUND.lock().unwrap_or_else(PoisonError::into_inner);
-    found.iter().filter_map(|(_, index)| video::codec(*index)).find(|codec| codec.format == format)
+    found.iter().filter_map(|index| video::codec(*index)).find(|codec| codec.format == format)
 }
 
 fn known_format(wanted: VideoFormat) -> Option<VideoFormat> {
-    if wanted == VideoFormat::Gif || known_codec(wanted).is_some() {
-        return Some(wanted);
-    }
-    let found = FOUND.lock().unwrap_or_else(PoisonError::into_inner);
-    found.iter().find(|(asked, _)| *asked == wanted).and_then(|(_, index)| video::codec(*index)).map(|codec| codec.format)
+    (wanted == VideoFormat::Gif || known_codec(wanted).is_some()).then_some(wanted)
 }
 
 fn search(wanted: VideoFormat, pending: Pending<VideoFormat>) {
@@ -330,18 +338,18 @@ fn search(wanted: VideoFormat, pending: Pending<VideoFormat>) {
     std::thread::spawn(move || {
         let mut text = String::new();
         let read = output.map(|mut output| output.read_to_string(&mut text));
-        answer(if matches!(read, Some(Ok(_))) { read_search(wanted, &text) } else { Err(NO_ANSWER.to_string()) });
+        answer(if matches!(read, Some(Ok(_))) { read_search(&text) } else { Err(NO_ANSWER.to_string()) });
     });
 }
 
-fn read_search(wanted: VideoFormat, text: &str) -> Result<VideoFormat, String> {
+fn read_search(text: &str) -> Result<VideoFormat, String> {
     let line = text.lines().last().ok_or(NO_ANSWER)?;
     let (word, rest) = line.split_once(' ').ok_or(NO_ANSWER)?;
     match word {
         FOUND_WORD => {
             let index = rest.parse().map_err(|_| NO_ANSWER)?;
             let codec = video::codec(index).ok_or(NO_ANSWER)?;
-            FOUND.lock().unwrap_or_else(PoisonError::into_inner).push((wanted, index));
+            FOUND.lock().unwrap_or_else(PoisonError::into_inner).insert(index);
             Ok(codec.format)
         }
         MISSING_WORD => Err(rest.to_string()),
@@ -434,5 +442,23 @@ impl super::App {
 
     pub fn env_record_finish(&mut self, id: u32, poster: Option<PathBuf>, reply: Reply<RecordingSummary>) {
         finish(id, poster, reply);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn webm_in_place_of_mp4_is_not_the_answer_for_the_next_recording() {
+        let answer = |index: usize| read_search(&format!("a plugin warning\n{FOUND_WORD} {index}\n"));
+        assert_eq!(known_format(VideoFormat::Gif), Some(VideoFormat::Gif));
+        assert_eq!(answer(2), Ok(VideoFormat::Webm));
+        assert_eq!(known_format(VideoFormat::Webm), Some(VideoFormat::Webm));
+        assert_eq!(known_format(VideoFormat::Mp4), None, "an H.264 encoder may have been installed since");
+        assert_eq!(answer(0), Ok(VideoFormat::Mp4));
+        assert_eq!(known_format(VideoFormat::Mp4), Some(VideoFormat::Mp4));
+        assert_eq!(read_search(&format!("{MISSING_WORD} no encoder")), Err("no encoder".to_string()));
+        assert_eq!(read_search(""), Err(NO_ANSWER.to_string()));
     }
 }

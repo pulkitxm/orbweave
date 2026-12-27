@@ -318,7 +318,8 @@ pub fn agent_left(browser: &mut Browser, app: &mut App, agent: &str) {
             closed.push(tab);
         }
     }
-    browser.agents.leave(agent);
+    let tab_owners = browser.state.all_tabs().into_iter().filter_map(|(_, tab)| tab.owner.as_deref()).collect();
+    browser.agents.leave(agent, &tab_owners);
     browser.events.emit("agent.left", json!({ "agent": agent, "closed": closed }));
     browser.changed();
 }

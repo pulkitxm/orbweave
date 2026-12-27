@@ -173,5 +173,15 @@
     node.replaceChildren(...(text ? [line] : []));
   }
 
-  root.OrbFormat = { addressOf, day, time, security, siteKey, splitUrl, hostOf, displayUrl, displayTitle, bytes, middle, timeLeft, count, ago, fraction, downloadCaption, looksLikeUrl, toUrl, initials, tell };
+  function answersEscape(doc) {
+    doc.addEventListener('keydown', (event) => {
+      const asked = event.key === 'Escape' && !event.defaultPrevented && event.target.closest('[data-confirm="true"]');
+      if (!asked) return;
+      event.preventDefault();
+      asked.blur();
+      asked.focus();
+    });
+  }
+
+  root.OrbFormat = { addressOf, day, time, security, siteKey, splitUrl, hostOf, displayUrl, displayTitle, bytes, middle, timeLeft, count, ago, fraction, downloadCaption, looksLikeUrl, toUrl, initials, tell, answersEscape };
 })(globalThis);

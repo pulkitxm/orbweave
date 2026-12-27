@@ -27,6 +27,7 @@
   const HISTORY_DEBOUNCE = 80;
   const PAGE_RADIUS = 10;
   const TYPING_GAP = 700;
+  const INPUT_METHOD_KEY = 229;
   const WIDTH_STEP = 16;
   const SAY_DELAY = 100;
   const COUNT_DELAY = 600;
@@ -507,9 +508,32 @@
     schedule();
   }
 
+  function moveSpace(s, by) {
+    const at = ui.state.spaces.indexOf(ui.state.spaces.find((other) => other.id === s.id));
+    const index = at + by;
+    if (!ui.state.spaces[index]) return;
+    run('space.reorder', { space: s.id, index })
+      .then(() => say(s.name + ', ' + (index + 1) + ' of ' + ui.state.spaces.length))
+      .catch(() => {});
+  }
+
+  function spaceKey(event) {
+    const button = event.target.closest('.space-btn');
+    const s = button && ui.state.spaces.find((other) => other.id === button.dataset.id);
+    if (!s || event.metaKey || event.ctrlKey) return;
+    const moves = event.altKey && { ArrowUp: -1, ArrowDown: 1 }[event.key];
+    if (!moves && (event.key !== 'F2' || event.altKey)) return;
+    event.preventDefault();
+    if (moves) moveSpace(s, moves);
+    else nameSpace(s.id);
+  }
+
   function spaceMenu(s) {
+    const at = ui.state.spaces.findIndex((other) => other.id === s.id);
     return [
-      { label: 'Rename Space\u2026', icon: 'edit', run: () => nameSpace(s.id) },
+      { label: 'Rename Space\u2026', icon: 'edit', shortcut: 'F2', run: () => nameSpace(s.id) },
+      { label: 'Move earlier', icon: 'back', disabled: at === 0, run: () => moveSpace(s, -1) },
+      { label: 'Move later', icon: 'forward', disabled: at === ui.state.spaces.length - 1, run: () => moveSpace(s, 1) },
       null,
       { label: 'Delete Space\u2026', icon: 'trash', danger: true, disabled: ui.state.spaces.length < 2, run: () => confirmDelete(s) },
     ];
@@ -750,14 +774,16 @@
 
   function pressUrl(event) {
     if (event.target !== el.urlInput || event.button) return;
-    ui.urlPressed = ui.away || !ui.urlEditing;
+    ui.urlPressed = (ui.away || !ui.urlEditing) && { x: event.clientX, y: event.clientY };
     if (ui.urlPressed) el.urlInput.setSelectionRange(0, 0);
   }
 
-  function releaseUrl() {
-    if (!ui.urlPressed) return;
+  function releaseUrl(event) {
+    const from = ui.urlPressed;
+    if (!from) return;
     ui.urlPressed = false;
-    if (el.urlInput.selectionStart === el.urlInput.selectionEnd) el.urlInput.select();
+    const still = Math.hypot(event.clientX - from.x, event.clientY - from.y) < DRAG_SLOP;
+    if (still || el.urlInput.selectionStart === el.urlInput.selectionEnd) el.urlInput.select();
   }
 
   function endUrlEdit() {
@@ -1664,10 +1690,17 @@
     return undefined;
   }
 
+  function uncover(event) {
+    if (!ui.downloadsOpen || el.downloads.contains(event.target)) return;
+    const cover = el.downloads.getBoundingClientRect();
+    const node = event.target.getBoundingClientRect();
+    if (node.bottom > cover.top && node.top < cover.bottom) toggleDownloads(false, true);
+  }
+
   function focusDownloads(opener) {
     if (!el.downloads.contains(opener)) ui.downloadsOpener = opener;
     (el.downloads.querySelector('.download button') || el.downloads.querySelector('button')).focus();
-    if (ui.away) takeFocus();
+    takeFocus();
   }
 
   function renderUpdate() {
@@ -1693,7 +1726,7 @@
     if (forced || el.downloads.dataset.key !== key) {
       el.downloads.dataset.key = key;
       el.downloads.dataset.state = list.length ? 'content' : 'empty';
-      refill(el.downloads, [downloadsHead(list.length), list.length ? h('div', { class: 'download-list' }, shown.map(downloadRow)) : downloadsEmpty()]);
+      refill(el.downloads, [downloadsHead(list.length), list.length ? h('div', { class: 'download-list', role: 'list' }, shown.map(downloadRow)) : downloadsEmpty()]);
     }
     const now = Date.now();
     el.downloads.querySelectorAll('.download').forEach((node, at) => updateDownload(node, shown[at], now));
@@ -1721,7 +1754,7 @@
     const opens = { type: 'button', 'aria-label': 'Open ' + d.name + ', ' + Format.downloadCaption(d, Date.now()), 'data-id': d.download + ':open', onclick: () => fire('download.open', { download: d.download }) };
     if (done) actions.push(button('folderopen', 'Show ' + d.name + ' in folder', 'reveal', 'download.reveal'));
     if (d.state === 'failed') actions.push(button('reload', 'Retry ' + d.name, 'retry', 'download.retry'));
-    return h('div', { class: 'download', 'data-state': d.state }, [
+    return h('div', { class: 'download', role: 'listitem', 'data-state': d.state }, [
       h('span', { class: 'download-icon', icon: d.state === 'failed' ? 'warning' : 'file', 'aria-hidden': 'true' }),
       h(done ? 'button' : 'span', Object.assign({ class: 'download-text' }, done ? opens : {}), [
         h('span', { class: 'title', title: done ? 'Open ' + d.name : d.name, dir: 'auto', text: Format.middle(d.name, 34) }),
@@ -1743,7 +1776,7 @@
 
   function renderFind() {
     const tab = activeId();
-    if (ui.find.open && ui.find.tab !== tab) closeFind(true);
+    if (ui.find.open && ui.find.tab !== tab) closeFind(!Tree.findTab(ui.state, ui.find.tab));
     const search = ui.find.tab && ui.state && ui.state.find ? ui.state.find[ui.find.tab] : null;
     setHidden(el.findBar, !ui.find.open);
     if (!ui.find.open) return;
@@ -1753,7 +1786,8 @@
       ui.find.told = '';
       return;
     }
-    setText(el.findCount, search.total ? search.current + ' of ' + search.total : 'No matches');
+    const waiting = search.total + (search.total === 1 ? ' match' : ' matches');
+    setText(el.findCount, search.current ? search.current + ' of ' + search.total : search.total ? waiting : 'No matches');
     setData(el.findCount, 'none', String(!search.total));
     tellFind();
   }
@@ -1781,7 +1815,7 @@
     relayout();
     el.findField.focus();
     el.findField.select();
-    if (ui.away) takeFocus();
+    takeFocus();
     return undefined;
   }
 
@@ -1932,7 +1966,7 @@
     relayout();
     el.paletteField.focus();
     el.paletteField.select();
-    if (ui.away) takeFocus();
+    takeFocus();
   }
 
   function closePalette() {
@@ -2132,7 +2166,7 @@
   function resultNode(item, index) {
     const title = h('span', { class: 'title', dir: 'auto' }, Palette.segments(item.title, item.matches).map((s) => (s.match ? h('mark', { text: s.text }) : doc.createTextNode(s.text))));
     const lead = item.favicon ? faviconNode(item.favicon, item.title) : Icons.icon(doc, item.icon || 'globe');
-    const props = { class: 'result', role: 'option', id: 'result-' + index, 'aria-selected': 'false', 'aria-keyshortcuts': keyNames(item.shortcut) };
+    const props = { class: 'result', role: 'option', id: 'result-' + index, 'aria-selected': 'false', 'aria-posinset': String(index + 1), 'aria-setsize': String(ui.palette.model.flat.length), 'aria-keyshortcuts': keyNames(item.shortcut) };
     const node = h('div', props, [
       lead,
       h('span', { class: 'result-text' }, [title, item.subtitle ? ' ' : null, item.subtitle ? h('span', { class: 'subtitle', dir: 'auto', text: item.subtitle }) : null]),
@@ -2578,6 +2612,15 @@
     return focusPage('tab');
   }
 
+  function stepInto(backwards) {
+    if (canFocus(doc.activeElement)) return;
+    reveal();
+    const stops = Array.from(el.app.querySelectorAll('button, input, summary, [tabindex]')).filter((node) => node.tabIndex >= 0 && canFocus(node));
+    const stop = stops[backwards ? stops.length - 1 : 0];
+    if (stop) stop.focus();
+    ui.away = false;
+  }
+
   function focusSidebar() {
     if (ui.kind === 'quick') return undefined;
     closeOverlays();
@@ -2593,7 +2636,7 @@
     if (prompt) prompt.focus();
     else if (key) focusRow(key);
     else el.urlInput.focus();
-    if (ui.away) takeFocus();
+    takeFocus();
     return undefined;
   }
 
@@ -2609,7 +2652,7 @@
     if (peekHolds()) return afterPeek(focusAgents);
     reveal();
     first.focus();
-    if (ui.away) takeFocus();
+    takeFocus();
     return undefined;
   }
 
@@ -2621,16 +2664,21 @@
     stops[(at + (event.shiftKey ? -1 : 1) + stops.length) % stops.length].focus();
   }
 
+  function leaveToInputMethod(event) {
+    if (event.isComposing || event.keyCode === INPUT_METHOD_KEY) event.stopImmediatePropagation();
+  }
+
   function onKey(event) {
-    if (ui.drag && event.key === 'Escape') return cancelDrag();
+    const back = event.key === 'Escape' && !event.defaultPrevented;
+    if (back) event.preventDefault();
+    if (ui.drag && back) return cancelDrag();
     if (ui.menu) return menuKey(event);
-    if (ui.palette.open && event.key === 'Escape' && !event.defaultPrevented) return closePalette();
+    if (ui.palette.open && back) return closePalette();
     if (ui.palette.open) return keepInside(el.palette, event);
-    if (ui.clear && event.key === 'Escape') return closeClear();
+    if (ui.clear && back) return closeClear();
     if (ui.clear) return keepInside(el.clear, event);
     contextKey(event);
-    if (event.key !== 'Escape' || event.defaultPrevented) return;
-    event.preventDefault();
+    if (!back) return;
     if (ui.downloadsOpen) return toggleDownloads(false);
     if (holdsToast()) {
       dismissToast(ui.toasts[0].id);
@@ -2670,8 +2718,10 @@
     root.addEventListener('pointermove', movePointer);
     root.addEventListener('pointerup', endPointer);
     root.addEventListener('pointercancel', cancelDrag);
+    el.sidebar.addEventListener('focusin', uncover);
     rove(el.favorites);
     rove(el.spaces);
+    el.spaces.addEventListener('keydown', spaceKey);
     el.spaces.addEventListener('keydown', followSpaceKey);
     doc.addEventListener('contextmenu', (event) => event.target.closest('input') || event.preventDefault());
     doc.addEventListener('pointermove', watchEdge);
@@ -2710,12 +2760,7 @@
         findStep(event.shiftKey);
       } else if (event.key === 'Escape') {
         event.preventDefault();
-        if (el.findField.value) {
-          el.findField.value = '';
-          findQuery();
-        } else {
-          closeFind();
-        }
+        closeFind();
       }
     });
     el.backdrop.addEventListener('pointerdown', () => {
@@ -2731,6 +2776,7 @@
       if (ui.menu && !event.target.closest('.menu')) closeMenu();
       if (ui.downloadsOpen && !event.target.closest('.downloads') && !event.target.closest('.sidebar-foot')) toggleDownloads(false, true);
     });
+    root.addEventListener('keydown', leaveToInputMethod, true);
     doc.addEventListener('keydown', onKey);
     root.addEventListener('resize', () => {
       ui.viewport = { width: root.innerWidth, height: root.innerHeight };
@@ -2776,6 +2822,7 @@
     bridge.on('focus', (message) => {
       if (message.target === 'sidebar') focusSidebar();
       else if (message.target === 'page') showPage();
+      else if (message.target === 'first' || message.target === 'last') stepInto(message.target === 'last');
     });
   }
 

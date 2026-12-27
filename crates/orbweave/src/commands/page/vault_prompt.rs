@@ -152,8 +152,8 @@ fn offer_kind(
         return Some("save_password");
     };
     match stored(&entry.id) {
-        Ok(known) if known.as_deref() != Some(login.password.as_str()) => Some("update_password"),
-        _ => None,
+        Ok(known) if known.as_deref() == Some(login.password.as_str()) => None,
+        _ => Some("update_password"),
     }
 }
 
@@ -393,6 +393,8 @@ mod tests {
         assert_eq!(offer_kind(&known, &login("grace", "pw-one"), stored), Some("save_password"));
         assert_eq!(offer_kind(&known, &login("ada", "pw-two"), stored), Some("update_password"));
         assert_eq!(offer_kind(&known, &login("ada", "pw-one"), stored), None);
+        let unreadable = |_: &str| Err(CommandError::new(crate::error::ErrorCode::NeedsHuman, "the keyring did not answer"));
+        assert_eq!(offer_kind(&known, &login("ada", "pw-two"), unreadable), Some("update_password"));
         let never = PageSettings { never_save: vec![SITE.into()], ..settings(&[]) };
         assert_eq!(offer_kind(&never, &login("ada", "pw-one"), stored), None);
         let off = PageSettings { save_passwords: false, ..settings(&[]) };

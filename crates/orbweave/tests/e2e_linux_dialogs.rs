@@ -201,8 +201,6 @@ impl Screen {
 
     fn click(&mut self, at: (i16, i16), button: u8) {
         self.fake(6, 0, at);
-        self.root_is_reached();
-        std::thread::sleep(POLL);
         self.fake(4, button, (0, 0));
         self.fake(5, button, (0, 0));
         self.root_is_reached();
@@ -409,7 +407,6 @@ impl Shown {
         let windows = self.windows();
         let front = windows.iter().find(|window| window.dialog).or_else(|| windows.iter().find(|window| !window.popup)).expect("a window");
         self.screen.focus(front.id);
-        std::thread::sleep(POLL);
         self.screen.press(key);
     }
 

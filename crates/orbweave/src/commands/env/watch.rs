@@ -65,9 +65,7 @@ const FILE: &str = "watchers.json";
 
 fn save(browser: &Browser) {
     let document = json!({ "next": browser.env.watchers.next, "watchers": browser.env.watchers.items });
-    if let Err(error) = browser.persist.store().save(FILE, &document) {
-        eprintln!("orbweave: saving the watchers failed: {error}");
-    }
+    browser.persist.save_later("the watchers", move |store| store.save(FILE, &document));
 }
 
 pub fn on_start(browser: &mut Browser, _app: &mut App) {
@@ -696,7 +694,7 @@ fn read(result: Result<Value, CommandError>) -> Result<(bool, Option<String>), S
         Value::String(text) => Some(text.clone()),
         other => Some(other.to_string()),
     };
-    Ok((present, text.map(|text| text.chars().take(500).collect())))
+    Ok((present, text.map(|text| text.chars().filter(|c| *c != '\0').take(500).collect())))
 }
 
 fn observed(browser: &mut Browser, app: &mut App, id: &str, result: Result<(bool, Option<String>), String>) -> Option<String> {
@@ -808,6 +806,13 @@ mod tests {
         let script = webhook_script("https://hooks.test/x", &json!({ "watcher": "w1" }));
         assert!(script.starts_with("await fetch(\"https://hooks.test/x\""));
         assert!(script.contains("\"{\\\"watcher\\\":\\\"w1\\\"}\""));
+    }
+
+    #[test]
+    fn a_page_cannot_stop_a_watch_command_with_a_zero_byte() {
+        let (_, text) = read(Ok(json!({ "present": true, "value": format!("a\0b{}", "é".repeat(900)) }))).expect("a value");
+        let text = text.expect("some text");
+        assert!(text.starts_with("ab") && text.chars().count() == 500, "{text:?}");
     }
 
     #[test]

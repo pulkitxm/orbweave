@@ -57,6 +57,8 @@ sync/&lt;device-id&gt;.json</code></pre>
 <li><strong>One writer per file.</strong> Each machine writes only its own files, so two machines never write the same file.</li>
 <li><strong>Every machine can read every backup.</strong> <code>orbweave backup list --all-devices</code> also shows the bundles of your other machines. <a href="/docs/restore/">Restore</a> one of them by name.</li>
 <li><strong>Pruning is per machine.</strong> A machine removes only its own bundles.</li>
+<li><strong>A missing drive is not replaced.</strong> When the folder is gone, for example because a drive is not connected, the backup stops and says so. orbweave does not make an empty folder in its place.</li>
+<li><strong>A bundle that is still on its way</strong> from the cloud is named as not arrived yet. Open the folder in the cloud app, wait and try again.</li>
 </ul>
 
 <h2 id="sync">Sync settings between machines</h2>
@@ -72,7 +74,8 @@ sync/&lt;device-id&gt;.json</code></pre>
 </table>
 <p>Only what is on a fixed list is shared. An address that is not http or https, or that carries a user name, a password or a token, stays on its machine.</p>
 <ul>
-<li><strong>The newest change wins, setting by setting.</strong> Changes on two machines to different settings are both kept. A delete counts as a change and is remembered for 90 days. A machine that was away longer can bring back what was deleted meanwhile.</li>
+<li><strong>The newest change wins, setting by setting.</strong> Changes on two machines to different settings are both kept. When both changed the same one, the older value is replaced, and a message and the <strong>Settings sync</strong> row name it.</li>
+<li><strong>What was deleted stays deleted,</strong> also when a machine comes back after months. What that machine changed itself since its last sync is kept. A Space that was deleted on one machine and got a new pinned tab on another afterwards comes back whole.</li>
 <li><strong>The first sync takes over what is already shared.</strong> Where a new machine differs, the shared value wins. What exists only on the new machine is added. Spaces are matched by name.</li>
 <li><strong>Deleting a Space deletes it everywhere,</strong> with its cookies and site data on each machine. Its Today tabs go to the archive. A pinned tab that is removed elsewhere while it is open here moves to Today.</li>
 <li><strong>A Boost from another machine starts turned off,</strong> because it runs script in pages. orbweave tells you, and you turn it on. A Boost that is changed elsewhere is turned off again.</li>
@@ -90,7 +93,15 @@ $ orbweave backup sync --password "the code"
 # last sync, machines and the last error
 $ orbweave backup status</code></pre>
 <p>Encrypted files are read by the same kind of system: a Mac opens files from Macs, and Windows and Linux open each other's. To sync a Mac with a Windows or Linux machine, use a folder or cloud drive with encryption turned off. The file then shows your Space names and pinned addresses to anyone who can read the folder.</p>
-<p>A file that cannot be read, is cut short, or comes from a newer orbweave is skipped, and the row says why. Your settings stay as they are. Turning sync off leaves the file in the destination; delete it there if you do not want it.</p>
+<h3>When something goes wrong</h3>
+<ul>
+<li><strong>A file is late, cut short or from a newer orbweave.</strong> It is skipped, the row says why, and your settings stay as they are. A machine that joins waits until it can read at least one of the others.</li>
+<li><strong>The cloud app made a conflict copy.</strong> A file such as <code>&lt;device-id&gt; (conflicted copy).json</code> is read like the original, and nothing in it is lost.</li>
+<li><strong>A sync fails,</strong> because you are offline, the disk is full or <code>gh</code> is signed out. The row shows the reason. It is tried again after 15 minutes, then less and less often, at least every 6 hours.</li>
+<li><strong>The date of a machine is wrong.</strong> A few hours do no harm. A file dated more than a day ahead is skipped, and a machine whose own date is far behind stops and asks you to correct it.</li>
+<li><strong>The recovery code changed on one machine.</strong> The row asks for the new code. Until then nothing is taken over from that machine.</li>
+</ul>
+<p>Turning sync off leaves the file in the destination; delete it there if you do not want it.</p>
 
 <h2>Security of cloud targets</h2>
 <ul>

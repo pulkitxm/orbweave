@@ -75,6 +75,7 @@ pub(crate) fn register(widget: Ptr, id: WebViewId, chrome: bool, interface: bool
 
 pub(crate) fn unregister(id: WebViewId) {
     super::download::set_directory(id, None);
+    super::asked::forget(id);
     crate::https_upgrade::upgrades(|upgrades| upgrades.forget(id));
     crate::dangerous_sites::closed(id);
     crate::link_cleaning::cleaned_moves(|moves| moves.forget(id));
@@ -97,11 +98,15 @@ pub(crate) fn blank_views() -> Vec<Ptr> {
 }
 
 pub(crate) fn tinted_page(id: WebViewId) -> Option<Ptr> {
+    RECORDS.with_borrow(|records| records.get(&id).filter(|record| record.tinted).map(|record| record.widget as Ptr))
+}
+
+pub(crate) fn stops_being_blank(id: WebViewId) {
     RECORDS.with_borrow_mut(|records| {
-        let record = records.get_mut(&id)?;
-        record.blank = false;
-        record.tinted.then_some(record.widget as Ptr)
-    })
+        if let Some(record) = records.get_mut(&id) {
+            record.blank = false;
+        }
+    });
 }
 
 pub(crate) fn stops_being_tinted(id: WebViewId) -> bool {

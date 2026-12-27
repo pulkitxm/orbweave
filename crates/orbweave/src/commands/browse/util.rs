@@ -34,6 +34,13 @@ pub fn spec(
     }
 }
 
+pub const MAX_TITLE: usize = 1024;
+pub const MAX_ICON: usize = 128 << 10;
+
+pub fn clipped(text: &str, max: usize) -> &str {
+    &text[..text.floor_char_boundary(max)]
+}
+
 pub fn ok_shape() -> Shape {
     Shape::object(vec![Field::required("ok", "True when the command ran", Shape::Bool)])
 }

@@ -342,6 +342,16 @@ impl App {
     }
 }
 
+impl App {
+    pub fn wait_for_the_end(&mut self) {
+        let started = Instant::now();
+        while self.child.as_mut().is_some_and(|child| matches!(child.try_wait(), Ok(None))) {
+            assert!(started.elapsed() < Duration::from_secs(20), "the browser did not end");
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+}
+
 impl Drop for App {
     fn drop(&mut self) {
         if let Some(mut child) = self.child.take() {

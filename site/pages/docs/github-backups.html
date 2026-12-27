@@ -65,7 +65,7 @@ $ orbweave backup restore latest --target github --space Work</code></pre>
 <tr><td>The GitHub CLI is not found</td><td>Install <code>gh</code>, then run the command again.</td></tr>
 <tr><td><code>refusing to use ada/orbweave-backup because it is public</code></td><td>Make the repository private again, or add a target with another repository.</td></tr>
 <tr><td>A <code>gh</code> command failed</td><td>The message says what to do next. Check that your token may write to the repository.</td></tr>
-<tr><td>A scheduled backup did not run</td><td><code>orbweave backup schedule list --json</code> shows the last run and its error. The job also writes to the <code>logs</code> folder in the <a href="/docs/configuration/">data directory</a>.</td></tr>
+<tr><td>A scheduled backup did not run</td><td><code>orbweave backup schedule list --json</code> shows the last run and its error. An open browser tries again every hour. The job also writes to the <code>logs</code> folder in the <a href="/docs/configuration/">data directory</a>.</td></tr>
 </tbody>
 </table>
 

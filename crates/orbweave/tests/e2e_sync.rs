@@ -298,6 +298,128 @@ fn sync_says_what_is_missing_and_agents_cannot_pass_a_code() {
     assert!(machine.shared_file(folder.path()).exists());
 }
 
+#[test]
+fn a_crash_or_damaged_file_on_one_browser_deletes_nothing_on_the_others() {
+    let _seat = Seat::take();
+    let site = Fixture::start();
+    let folder = TempDir::new("sync-crash");
+    let folder = folder.path();
+    let first = Machine::sharing("sync-crash-first", folder);
+    first.human(&["space", "create", "Trips"]);
+    first.human(&["tab", "pin", &first.open(&site.url("/page/one"), "Trips")]);
+    first.sync();
+    let mut second = Machine::sharing("sync-crash-second", folder);
+    wait_for("the settings to be saved", PATIENCE, || second.file("settings.json")["backup"]["sync_settings"] == json!(true));
+    second.sync();
+    second.stop();
+    first.human(&["tab", "pin", &first.open(&site.url("/page/two"), "Trips")]);
+    first.sync();
+    let both = [site.url("/page/one"), site.url("/page/two")];
+    let has_both = |machine: &Machine| {
+        let pins = pins(&machine.space("Trips"));
+        pins.len() == 2 && both.iter().all(|url| pins.contains(url))
+    };
+
+    second.start();
+    second.sync();
+    second.stop();
+    second.start();
+    second.sync();
+    first.sync();
+    wait_for("both pins after a crash", PATIENCE, || has_both(&first) && has_both(&second));
+
+    second.stop();
+    let state = second.data.path().join("state.json");
+    let whole = std::fs::read(&state).unwrap();
+    std::fs::write(&state, &whole[..whole.len() / 2]).unwrap();
+    let theirs = first.shared_file(folder);
+    let copy = theirs.with_file_name(format!("{} (conflicted copy).json", theirs.file_stem().unwrap().to_string_lossy()));
+    std::fs::copy(&theirs, copy).unwrap();
+    second.start();
+    second.sync();
+    first.sync();
+    wait_for("both pins after a damaged file", PATIENCE, || has_both(&first) && has_both(&second));
+    let spaces = |machine: &Machine| machine.file("state.json")["spaces"].as_array().map_or(0, Vec::len);
+    assert_eq!(spaces(&first), spaces(&second), "no Space is doubled");
+}
+
+#[test]
+fn an_interval_backup_runs_by_itself_and_says_why_it_cannot() {
+    let _seat = Seat::take();
+    let folder = TempDir::new("auto-backup");
+    let drive = folder.path().join("drive");
+    let machine = Machine::launch("auto-backup-first");
+    machine.human(&["backup", "target", "add", "folder", &drive.to_string_lossy(), "--id", "drive", "--default"]);
+    machine.set("backup.encrypt", "false");
+    machine.set("backup.include_sessions", "false");
+    std::fs::rename(&drive, folder.path().join("unplugged")).unwrap();
+    machine.set("backup.auto", "true");
+    let status = || machine.human(&["backup", "status"]);
+    wait_for("the failed backup to be told", PATIENCE, || status()["lastError"].is_string());
+    let told = status();
+    assert!(told["lastBackupMs"].is_null() && !drive.exists(), "{told}");
+
+    let stick = folder.path().join("stick");
+    let once = ["backup", "run", "--target", &format!("folder:{}", stick.display())];
+    machine.human(&once);
+    std::fs::rename(&stick, folder.path().join("pulled")).unwrap();
+    assert!(machine.refused(&once).contains("connect the drive it is on") && !stick.exists());
+
+    std::fs::rename(folder.path().join("unplugged"), &drive).unwrap();
+    machine.human(&["backup", "run"]);
+    let status = status();
+    assert!(status["lastBackupMs"].is_i64() && status["lastError"].is_null(), "{status}");
+}
+
+#[test]
+fn an_empty_machine_gets_everything_back_and_no_backup_holds_what_stays_private() {
+    let _seat = Seat::take();
+    let site = Fixture::start();
+    let folder = TempDir::new("whole-backup");
+    let add = ["backup", "target", "add", "folder", &folder.path().to_string_lossy(), "--id", "shared", "--default"];
+    let first = Machine::launch("whole-first");
+    first.human(&add);
+    first.set("backup.encrypt", "false");
+    first.set("backup.include_sessions", "false");
+    first.set("tabs.max_awake_tabs", "4");
+    first.human(&["space", "create", "Trips", "--color", "#2f9e8f"]);
+    first.human(&["folder", "create", "Papers", "--space", "Trips"]);
+    first.human(&["tab", "pin", &first.open(&site.url("/page/pinned"), "Trips")]);
+    first.open(&site.url("/page/today"), "Trips");
+    first.human(&["favorite", "add", "--url", "https://favorite.example.com/"]);
+    first.human(&["space", "create", "KEEPHERE", "--ephemeral"]);
+    first.open(&site.url("/page/KEEPHERE"), "KEEPHERE");
+    let visits = |machine: &Machine| machine.human(&["history", "search", "page"])["entries"].as_array().map_or(0, Vec::len);
+    wait_for("the history", PATIENCE, || visits(&first) == 2);
+    let run = first.human(&["backup", "run"]);
+    let name = run["name"].as_str().unwrap();
+    let device = first.file("device.json")["id"].as_str().unwrap().to_owned();
+    let bundle = folder.path().join("devices").join(&device).join("backups").join(name);
+    let opened = folder.path().join("opened");
+    let restored = orbweave_backup::restore::restore(&bundle, None, &opened).unwrap();
+    let token = first.run_dir().read_token().unwrap().unwrap();
+    let mut read = 0;
+    for entry in std::fs::read_dir(&restored.dir).unwrap().flatten().filter(|entry| entry.path().is_file()) {
+        let bytes = std::fs::read(entry.path()).unwrap();
+        for secret in ["KEEPHERE", token.as_str()] {
+            assert!(!bytes.windows(secret.len()).any(|part| part == secret.as_bytes()), "{secret} is in {:?}", entry.path());
+        }
+        read += 1;
+    }
+    assert!(read >= 3, "the settings, the state and the history were searched");
+
+    let second = Machine::launch("whole-second");
+    second.human(&add);
+    second.human(&["backup", "restore", name, "--password", PASSPHRASE]);
+    wait_for("the restored Space to be saved", PATIENCE, || !second.space("Trips").is_null());
+    let (ours, theirs) = (second.space("Trips"), first.space("Trips"));
+    assert_eq!(pins(&ours), pins(&theirs));
+    assert_eq!((&ours["theme"], ours["today"].as_array().map(Vec::len)), (&theirs["theme"], theirs["today"].as_array().map(Vec::len)));
+    assert_eq!(second.file("state.json")["favorites"][0]["url"], json!("https://favorite.example.com/"));
+    assert_eq!(second.settings()["tabs"]["max_awake_tabs"], json!(4));
+    assert_eq!(visits(&second), 2);
+}
+
 fn github_env(world: &World) -> Vec<(&'static str, OsString)> {
     let cargo = option_env!("CARGO").unwrap_or("cargo");
     let target = Path::new(BINARY).ancestors().nth(2).unwrap();

@@ -300,12 +300,16 @@ fn downloads_allowed() -> bool {
     std::env::var(DOWNLOADS_ENV).map_or(true, |value| value != "off")
 }
 
+fn is_web_page(text: &str) -> bool {
+    text.trim_start_matches('\u{feff}').trim_start().starts_with('<')
+}
+
 fn has_rules(text: &str) -> bool {
-    filters::convert(text).report.converted() > 0
+    !is_web_page(text) && filters::convert(text).report.converted() > 0
 }
 
 fn has_sites(text: &str) -> bool {
-    !DangerousSites::read(text).is_empty()
+    !is_web_page(text) && !DangerousSites::read(text).is_empty()
 }
 
 fn dangerous_url(url: &str) -> String {
@@ -372,15 +376,17 @@ fn guard_scripts(os: &str, privacy: &settings_browse::Privacy) -> Vec<String> {
 
 pub fn page_scripts(settings: &Settings, space: &str) -> Vec<UserScript> {
     let guards = guard_scripts(std::env::consts::OS, &settings.privacy);
+    let unshielded = &settings.privacy.shields_off;
     let mut scripts: Vec<UserScript> =
         guards.into_iter().map(|source| UserScript { source, world: World::Page, all_frames: true }).collect();
     if settings.privacy.fingerprint_protection {
         let config = json!({ "key": space_key(space), "signal": settings.privacy.global_privacy_control });
-        let source = super::js::installer(FARBLE, &config);
+        let source = where_shielded(&super::js::installer(FARBLE, &config), unshielded);
         scripts.push(UserScript { source, world: World::Page, all_frames: true });
     }
     if cfg!(target_os = "linux") && settings.privacy.block_third_party_cookies {
-        scripts.push(UserScript { source: super::js::installer(FRAMED_WORKERS, &json!({})), world: World::Page, all_frames: true });
+        let source = where_shielded(&super::js::installer(FRAMED_WORKERS, &json!({})), unshielded);
+        scripts.push(UserScript { source, world: World::Page, all_frames: true });
     }
     if settings.privacy.global_privacy_control {
         scripts.push(UserScript { source: GLOBAL_PRIVACY_CONTROL.into(), world: World::Page, all_frames: true });
@@ -391,7 +397,8 @@ pub fn page_scripts(settings: &Settings, space: &str) -> Vec<UserScript> {
             "prefixes": orbweave_platform::TRACKING_PREFIXES,
             "redirectors": orbweave_platform::TRACKING_REDIRECTORS,
         });
-        scripts.push(UserScript { source: super::js::installer(LINKS, &config), world: World::Agent, all_frames: true });
+        let source = where_shielded(&super::js::installer(LINKS, &config), unshielded);
+        scripts.push(UserScript { source, world: World::Agent, all_frames: true });
     }
     if cfg!(target_os = "windows") && settings.privacy.trim_referrer {
         let config = json!({ "lax": orbweave_platform::LAX_POLICIES, "policy": orbweave_platform::TRIMMED_POLICY });
@@ -938,6 +945,16 @@ mod tests {
         assert!(valid_name("my-list_2"));
         assert!(!valid_name("../etc"));
         assert!(!valid_name(""));
+    }
+
+    #[test]
+    fn a_web_page_never_replaces_a_list() {
+        let page = "\n<!DOCTYPE html>\n<html>\n<head><title>Back soon</title></head>\n<p>maintenance.example.com</p>\n</html>\n";
+        assert!(!has_rules(page));
+        assert!(!has_sites(page));
+        assert!(has_rules("[Adblock Plus 2.0]\n! Title: list\n||ads.example.com^\n"));
+        assert!(has_rules("||ads.example.com^\n"));
+        assert!(has_sites("||bad.example.com^\n"));
     }
 
     #[test]

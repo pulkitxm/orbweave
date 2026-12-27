@@ -219,6 +219,28 @@ mod tests {
     use super::*;
     use crate::error::ErrorCode;
 
+    #[test]
+    fn damaged_requests_only_ever_name_plain_fields() {
+        let sources = [
+            r#"{"ask":"fill","id":"c1","document":"d","fields":{"username":"e1","password":"e2"}}"#,
+            r#"{"ask":"fill","id":"c1","document":"d","fields":{"code":["e1","e2"]}}"#,
+            r#"{"ask":"list","code":true}"#,
+        ];
+        let words: [&[u8]; 9] = [b"\"", b"e", b"\\u0000", b"null", b"{", b"]", b",", b"\"code\":", b"99999999999999999999"];
+        let mut rng = crate::mutate::Rng::new(65);
+        for round in 0..crate::mutate::rounds(20_000) {
+            let damaged = crate::mutate::mutate(&mut rng, sources[round % sources.len()].as_bytes(), &words);
+            let Ok(record) = serde_json::from_slice::<Value>(&damaged) else { continue };
+            let Some(Ask::Fill { fields, .. }) = parse(&record) else { continue };
+            let refs = match &fields {
+                Fields::Login { username, password } => username.iter().chain(password).collect::<Vec<_>>(),
+                Fields::Code(boxes) => boxes.iter().collect(),
+            };
+            assert!(refs.iter().all(|field| field.strip_prefix('e').is_some_and(|rest| rest.bytes().all(|byte| byte.is_ascii_digit()))));
+            let _ = values(&entry("c2", "https://example.com", "grace", true), &fields, &secret);
+        }
+    }
+
     fn entry(id: &str, origin: &str, username: &str, totp: bool) -> VaultEntry {
         VaultEntry { id: id.into(), origin: origin.into(), username: username.into(), totp, last_used_ms: None }
     }

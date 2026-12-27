@@ -14,19 +14,20 @@ use crate::commands::env::bounce;
 use crate::error::{CommandError, ErrorCode, Failure};
 
 const SITE_TYPES: &[&str] = &["cookies", "storage", "cache", "permissions"];
-const SPACE_TYPES: &[&str] = &["history", "cookies", "storage", "cache", "permissions"];
+const SPACE_TYPES: &[&str] = &["history", "archive", "cookies", "storage", "cache", "permissions"];
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Chosen {
     pub data: Vec<SiteData>,
     pub permissions: bool,
     pub history: bool,
+    pub archive: bool,
 }
 
 impl Chosen {
     pub fn parse(names: &[String], allowed: &[&str]) -> Result<Self, Failure> {
         if names.is_empty() {
-            return Ok(Self { data: SiteData::ALL.to_vec(), permissions: true, history: false });
+            return Ok(Self { data: SiteData::ALL.to_vec(), permissions: true, ..Self::default() });
         }
         if let Some(wrong) = names.iter().find(|name| !allowed.contains(&name.as_str())) {
             return Err(invalid(format!("{wrong:?} is not one of {}", allowed.join(", "))));
@@ -36,13 +37,15 @@ impl Chosen {
             data: SiteData::ALL.into_iter().filter(|kind| has(kind.as_str())).collect(),
             permissions: has("permissions"),
             history: has("history"),
+            archive: has("archive"),
         })
     }
 
     pub fn names(&self) -> Vec<&'static str> {
         let history = self.history.then_some("history");
+        let archive = self.archive.then_some("archive");
         let permissions = self.permissions.then_some("permissions");
-        history.into_iter().chain(self.data.iter().map(|kind| kind.as_str())).chain(permissions).collect()
+        history.into_iter().chain(archive).chain(self.data.iter().map(|kind| kind.as_str())).chain(permissions).collect()
     }
 }
 
@@ -63,7 +66,7 @@ pub fn plan(chosen: &Chosen, timed: bool, limited: impl Fn(SiteData) -> bool) ->
 }
 
 pub fn not_limited_in_time() -> Vec<&'static str> {
-    let all = Chosen { data: SiteData::ALL.to_vec(), permissions: true, history: true };
+    let all = Chosen { data: SiteData::ALL.to_vec(), permissions: true, ..Chosen::default() };
     plan(&all, true, SiteData::limited_in_time).older
 }
 
@@ -75,7 +78,7 @@ fn data_clear() -> Command {
     let spec = Spec {
         id: "data.clear",
         title: "Clear Space data",
-        summary: "Clear history, cookies, storage, cache or site permissions of a whole Space, everything or only a time span",
+        summary: "Clear history, closed tabs, cookies, storage, cache or site permissions of a whole Space, everything or only a time span",
         when_to_use: "Use when the person wants to forget their browsing or be signed out everywhere in a Space; it cannot be undone. Saved passwords, bookmarks, downloads and open tabs stay",
         group: "data",
         cli: &["data", "clear"],
@@ -85,7 +88,7 @@ fn data_clear() -> Command {
             Field::optional("everySpace", "Clear every Space; only a person can do this", Shape::Bool),
             Field::optional(
                 "types",
-                "What to clear: history, cookies, storage, cache, permissions; defaults to all but history",
+                "What to clear: history, archive (closed tabs), cookies, storage, cache, permissions; defaults to all but history and archive",
                 Shape::array(Shape::string()),
             ),
             Field::optional(
@@ -109,6 +112,7 @@ fn data_clear() -> Command {
                 Shape::array(Shape::string()),
             ),
             Field::required("visits", "Number of visits removed from history", Shape::int_min(0)),
+            Field::required("archived", "Number of closed tabs removed from the archive", Shape::int_min(0)),
             Field::required("permissions", "Number of permission decisions forgotten", Shape::int_min(0)),
         ]),
         permission: Permission::Sensitive,
@@ -287,9 +291,11 @@ fn clear_spaces(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
             forgotten = spaces.iter().filter_map(|id| browser.state.space_mut(id).map(|space| space.forget_permissions(None))).sum();
             browser.changed();
         }
+        let only = (!every).then(|| spaces.clone());
+        let archived = if chosen.archive { history::forget_closed(browser, only.as_deref(), since, &[]) } else { 0 };
         let mut visits = 0;
         if chosen.history {
-            match history::forget_visits(browser, app, (!every).then(|| spaces.clone()), since, &[]) {
+            match history::forget_visits(browser, app, only, since, &[]) {
                 Ok(removed) => visits = removed,
                 Err(error) => failed.push(error.message),
             }
@@ -300,6 +306,7 @@ fn clear_spaces(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
             "older": plan.older,
             "sites": sites,
             "visits": visits,
+            "archived": archived,
             "permissions": forgotten,
         });
         browser.events.emit("data.cleared", answer.clone());
@@ -358,6 +365,7 @@ mod tests {
         let everything = parse(&[]).unwrap();
         assert_eq!(everything.names(), ["cookies", "storage", "cache", "permissions"]);
         assert_eq!(parse(&["storage", "history", "cookies", "cookies"]).unwrap().names(), ["history", "cookies", "storage"]);
+        assert_eq!(parse(&["cache", "archive"]).unwrap().names(), ["archive", "cache"]);
         let permissions = parse(&["permissions"]).unwrap();
         assert!(permissions.data.is_empty() && permissions.permissions && !permissions.history);
         assert!(parse(&["passwords"]).is_err());
