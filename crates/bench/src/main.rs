@@ -311,7 +311,11 @@ fn report_dir(options: &Options) -> Result<(), String> {
     for path in paths {
         let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
         let doc: Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-        if options.html { println!("{}", report::html_table(&doc)) } else { println!("{}", report::markdown(&doc)) }
+        if options.html {
+            println!("<h3>{}</h3>\n{}", report::escape(doc["suite"].as_str().unwrap_or("")), report::comparison_html(&doc));
+        } else {
+            println!("{}", report::markdown(&doc));
+        }
     }
     Ok(())
 }

@@ -202,11 +202,48 @@ pub fn escape(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
-pub fn html_table(doc: &Value) -> String {
-    let mut text = format!("<table>\n<thead><tr><th>{}</th></tr></thead>\n<tbody>\n", COLUMNS.join("</th><th>"));
-    for row in rows(list(doc, "results")) {
-        let cells: Vec<String> = row.iter().map(|cell| format!("<td>{}</td>", escape(cell))).collect();
-        text.push_str(&format!("<tr>{}</tr>\n", cells.join("")));
+fn cell(result: &Value) -> String {
+    let unit = result["unit"].as_str().unwrap_or("");
+    let s = &result["summary"];
+    let n = s["n"].as_u64().unwrap_or(0);
+    if n == 0 {
+        return "not measured".into();
+    }
+    let median = format_value(s["median"].as_f64(), unit);
+    if n == 1 {
+        return median;
+    }
+    format!("{median} ({} to {}, n={n})", format_value(s["min"].as_f64(), unit), format_value(s["max"].as_f64(), unit))
+}
+
+pub fn comparison_html(doc: &Value) -> String {
+    let results = list(doc, "results");
+    let mut browsers: Vec<String> = Vec::new();
+    let mut rows: Vec<(String, String)> = Vec::new();
+    for r in results {
+        let browser = r["browser"].as_str().unwrap_or("").to_owned();
+        if !browsers.contains(&browser) {
+            browsers.push(browser);
+        }
+        let key = (r["scenario"].as_str().unwrap_or("").to_owned(), r["metric"].as_str().unwrap_or("").to_owned());
+        if !rows.contains(&key) {
+            rows.push(key);
+        }
+    }
+    let mut text = String::from("<table>\n<thead><tr><th>Scenario</th><th>Metric</th>");
+    for browser in &browsers {
+        text.push_str(&format!("<th>{}</th>", escape(browser)));
+    }
+    text.push_str("</tr></thead>\n<tbody>\n");
+    for (scenario, metric) in &rows {
+        text.push_str(&format!("<tr><td><code>{}</code></td><td><code>{}</code></td>", escape(scenario), escape(metric)));
+        for browser in &browsers {
+            let found = results
+                .iter()
+                .find(|r| r["scenario"] == scenario.as_str() && r["metric"] == metric.as_str() && r["browser"] == browser.as_str());
+            text.push_str(&format!("<td>{}</td>", found.map_or_else(|| "n/a".to_string(), |r| escape(&cell(r)))));
+        }
+        text.push_str("</tr>\n");
     }
     text.push_str("</tbody>\n</table>\n");
     text
@@ -245,6 +282,8 @@ mod tests {
         assert!(md.contains("| warm | t.paint | orbweave | 3 |"), "{md}");
         assert_eq!(doc["not_measured"].as_array().map(Vec::len), Some(1));
         assert!(md.contains("Not measured: cold (chrome): needs root"));
-        assert!(html_table(&doc).contains("<td>orbweave</td>"));
+        let compared = comparison_html(&doc);
+        assert!(compared.contains("<th>orbweave</th>"));
+        assert!(compared.contains("<td>0.000 ms (0.000 ms to 0.000 ms, n=3)</td>"), "{compared}");
     }
 }
