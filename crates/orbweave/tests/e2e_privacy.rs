@@ -45,6 +45,7 @@ const AUTOPLAY_SCRIPT: &str = include_str!("../src/commands/env/js/autoplay.js")
 const SHIELDED_SCRIPT: &str = include_str!("../src/commands/env/js/shielded.js");
 const WEBRTC_SCRIPT: &str = include_str!("../src/commands/env/js/webrtc.js");
 const MEDIA: &str = "for (const kind of ['audible', 'muted']) { const media = document.createElement(kind === 'muted' ? 'video' : 'audio'); media.src = '/tone.wav'; media.muted = kind === 'muted'; document.body.append(media); media.play().then(() => 'played', (error) => error.name).then((result) => { document.documentElement.dataset[kind] = result; }); }";
+const UNCLICKED: &str = "Object.defineProperty(navigator, 'userActivation', { value: { isActive: false } });";
 const PLAYERS: &str = "Array.from(document.querySelectorAll('audio, video'), (media) => ['muted', 'paused', 'readyState', 'networkState', 'currentTime'].map((key) => key + ' ' + media[key]).concat(media.error ? media.error.message : 'no error').join(', ')).join('; ')";
 const FAKE_CALLS: &str = "window.RTCPeerConnection = class RTCPeerConnection { constructor(given) { this.given = given; } setConfiguration(given) { this.given = given; } getConfiguration() { return this.given; } }";
 
@@ -127,7 +128,7 @@ impl Recorder {
             })
             .get("/media", |_req: Request, ex: &mut Exchange<'_>| ex.respond(page(&[], "", &format!("<script>{MEDIA}</script>"))))
             .get("/media-script", |_req: Request, ex: &mut Exchange<'_>| {
-                let body = format!("<script>{AUTOPLAY_SCRIPT}({{}})</script><script>{MEDIA}</script>");
+                let body = format!("<script>{UNCLICKED}{AUTOPLAY_SCRIPT}({{}})</script><script>{MEDIA}</script>");
                 ex.respond(page(&[], "", &body))
             })
             .get("/calls", |_req: Request, ex: &mut Exchange<'_>| {
