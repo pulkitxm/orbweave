@@ -83,7 +83,7 @@ Docker images push to `ghcr.io/pulkitxm/orbweave` with `GITHUB_TOKEN`. `packagin
 | npm (`@pulkitxm/orbweave`) | dependency-free wrapper that downloads the release binary on first run; `latest`, `beta` and `nightly` dist tags |
 | PyPI (`orbweave`) | dependency-free wrapper for `uvx orbweave` and `pipx install orbweave` |
 | crates.io | `cargo publish --workspace` publishes every library crate in dependency order, then `orbweave`; `[package.metadata.binstall]` points `cargo binstall` at the release archives |
-| Ubuntu PPA (`ppa:pulkitxm/orbweave`) | stable only: `packaging/ppa/build-sources.sh` vendors the crates into one orig tarball and writes a source package per series (noble, resolute, stonking, tenacious, each with `cargo-1.97`); Launchpad builds amd64 and arm64 offline. The deb installs `/usr/bin/orbweave`, the desktop file, metainfo and icons, registers the `x-www-browser` and `gnome-www-browser` alternatives and is built with `ORBWEAVE_INSTALL_SOURCE=apt` |
+| Ubuntu PPA (`ppa:pulkitxm/orbweave`) | stable only: `packaging/ppa/build-sources.sh` vendors the crates into one orig tarball and writes a source package per series (noble, resolute, stonking, tenacious, each with `cargo-1.97`); Launchpad builds amd64 and arm64 offline. The deb installs `/usr/bin/orbweave`, the desktop file, metainfo and icons, registers the `x-www-browser` and `gnome-www-browser` alternatives, installs an AppArmor profile that lets the page sandbox run on Ubuntu 24.04 and is built with `ORBWEAVE_INSTALL_SOURCE=apt` |
 | Docker | `packaging/docker/Dockerfile`, built natively per architecture from the Linux binaries and merged into one manifest |
 | Nix | `flake.nix` builds from source: `nix profile install github:pulkitxm/orbweave` |
 | mise, ubi | read GitHub Releases directly, see below |
@@ -137,7 +137,9 @@ On Linux arm64 use `linux-arm64.tar.gz`; on Windows use `windows-x64.zip` or `wi
 | `nix flake check` and `nix build` | `nix.yml` |
 | The snap builds from the Linux tarball on x64 and arm64, installs with strict confinement, opens a page, runs its script and lists its desktop file | `snap` job |
 | A nightly version keeps `Cargo.lock` valid, and `set-version.mjs` edits only version fields | `packaging/test/set-version.test.mjs` and the `test` job |
-| The PPA sources build for every series, and the noble package builds offline from them, installs, runs and removes cleanly | `ppa` job (`packaging/ppa/test-package.sh`) |
+| The PPA sources build for every series, and the noble package builds offline from them, installs, opens a page, removes and purges cleanly | `ppa` job (`packaging/ppa/test-package.sh`) |
+| A clean Ubuntu, Debian, Fedora or Arch container installs, upgrades and removes the browser with `install.sh`, by hand | `packaging/test/clean-install.sh` |
+| Release uploads can be repeated and no channel holds up another | `packaging/test/release-workflow.test.mjs` |
 | The Homebrew cask installs the built app (macOS) and tarball (Linux x64) from a local tap, links `orbweave`, and only the macOS cask is marked `auto_updates` | `packaging/test/brew-cask.test.mjs`, run by the `macos` and `linux` jobs |
 | The `latest`, `full` and `vnc` images: user, fonts, command, health check, the VNC password requirement and web viewer, and the size ceiling | `docker` job |
 

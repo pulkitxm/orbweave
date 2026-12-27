@@ -18,6 +18,8 @@ A tiny, agent-first browser with Spaces, built in Rust on the OS web engine.
 
 More channels and the release files: [install docs](https://orbweave.pulkit.page/docs/install/) and [GitHub Releases](https://github.com/pulkitxm/orbweave/releases).
 
+Coming from Arc? [Move from Arc to orbweave](https://orbweave.pulkit.page/move-from-arc/) has the steps.
+
 ## Features
 
 - **Light:** uses the system web engine, lazy tabs, tab sleeping and auto-archive.
