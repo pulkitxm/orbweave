@@ -74,7 +74,10 @@ pub fn permission_label(kind: &str) -> String {
 
 pub fn origin_of(url: &str) -> String {
     match url.split_once("://") {
-        Some((scheme, rest)) => format!("{scheme}://{}", rest.split(['/', '?', '#']).next().unwrap_or_default()),
+        Some((scheme, rest)) => {
+            let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+            format!("{scheme}://{}", authority.rsplit('@').next().unwrap_or_default())
+        }
         None => url.to_owned(),
     }
 }
@@ -469,5 +472,6 @@ mod tests {
         assert_eq!(permission_label("camera_and_microphone"), "camera and microphone");
         assert_eq!(permission_label("geolocation"), "location");
         assert_eq!(origin_of("https://a.test:8443/x?y"), "https://a.test:8443");
+        assert_eq!(origin_of("https://b.test@a.test/x"), "https://a.test");
     }
 }

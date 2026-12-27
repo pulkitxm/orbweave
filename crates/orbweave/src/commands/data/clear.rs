@@ -289,7 +289,7 @@ fn clear_spaces(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         }
         let mut visits = 0;
         if chosen.history {
-            match history::forget_visits(browser, app, Some(spaces.clone()), since, &[]) {
+            match history::forget_visits(browser, app, (!every).then(|| spaces.clone()), since, &[]) {
                 Ok(removed) => visits = removed,
                 Err(error) => failed.push(error.message),
             }

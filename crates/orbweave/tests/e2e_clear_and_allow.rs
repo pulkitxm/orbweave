@@ -258,6 +258,11 @@ fn every_space_is_cleared_only_for_a_person_who_asks_for_it() {
     let both = session.ok("data.clear", json!({ "types": types, "everySpace": true }));
     assert_eq!(both["spaces"].as_array().map(Vec::len), Some(3), "{both}");
     assert_eq!(signed(&session, &plain, "Personal"), "false,false");
+    let visits = || session.ok("history.search", json!({ "query": "" }))["entries"].as_array().map_or(0, Vec::len);
+    session.ok("space.delete", json!({ "space": work }));
+    assert!(visits() > 0, "the visits of a deleted Space");
+    session.ok("data.clear", json!({ "types": ["history"], "everySpace": true }));
+    assert_eq!(visits(), 0, "visits of a deleted Space stayed");
 }
 
 #[test]

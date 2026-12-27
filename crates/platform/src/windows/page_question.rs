@@ -57,7 +57,8 @@ pub(crate) fn take(page: WebViewId) -> Option<Question> {
 }
 
 pub(crate) fn title(kind: DialogKind, url: &str) -> String {
-    let site = url.split_once("://").map_or("", |(_, rest)| rest.split(['/', '?', '#']).next().unwrap_or_default());
+    let authority = url.split_once("://").map_or("", |(_, rest)| rest.split(['/', '?', '#']).next().unwrap_or_default());
+    let site = authority.rsplit('@').next().unwrap_or_default();
     let site = if site.is_empty() { "This page" } else { site };
     match kind {
         DialogKind::BeforeUnload => format!("{site} asks if you want to leave"),
@@ -102,6 +103,7 @@ mod tests {
     fn the_title_names_the_site() {
         assert_eq!(title(DialogKind::Alert, "https://shop.example.com:8443/cart?x=1"), "shop.example.com:8443 says");
         assert_eq!(title(DialogKind::BeforeUnload, "https://example.com"), "example.com asks if you want to leave");
+        assert_eq!(title(DialogKind::Alert, "https://bank.example.com@other.test/pay"), "other.test says");
         assert_eq!(title(DialogKind::Confirm, "about:blank"), "This page says");
     }
 }

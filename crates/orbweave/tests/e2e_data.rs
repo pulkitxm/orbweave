@@ -348,7 +348,7 @@ fn site_permissions_and_site_data_are_cleared_per_space() {
 }
 
 #[test]
-fn an_agent_reads_kept_answers_and_asks_before_it_changes_one() {
+fn an_agent_reads_kept_answers_and_never_changes_one() {
     let app = App::launch();
     let site = "https://meet.example.com";
     let args = |answer| ["site", "permissions", "set", site, "--permission", "camera", "--answer", answer];
@@ -361,7 +361,7 @@ fn an_agent_reads_kept_answers_and_asks_before_it_changes_one() {
     assert_eq!(elsewhere["permissions"]["camera"], json!("ask"), "{elsewhere}");
 
     for refused in [app.agent(&args("block")), app.agent(&["site", "permissions", "reset", site])] {
-        assert!(refused.stderr.starts_with("approval_required"), "{}", refused.stderr);
+        assert!(refused.stderr.starts_with("denied_by_policy"), "{}", refused.stderr);
     }
     assert_eq!(app.agent_json(&["site", "permissions", site])["permissions"]["camera"], json!("allow"));
     let insecure = app.human(&["site", "permissions", "set", "http://meet.example.com", "--permission", "camera", "--answer", "allow"]);

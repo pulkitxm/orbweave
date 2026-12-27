@@ -108,7 +108,7 @@ fn set() -> Command {
             Field::required("permission", "What was changed", Shape::string()),
             Field::required("answer", "The answer from now on", Shape::string()),
         ]),
-        permission: Permission::Sensitive,
+        permission: Permission::Admin,
         effects: Effects { idempotent: true, ..Effects::WRITE },
         examples: &[Example {
             summary: "Always allow the camera for a site",
@@ -139,7 +139,7 @@ fn reset() -> Command {
             Field::required("space", "Space id", Shape::string()),
             Field::required("removed", "Number of answers forgotten", Shape::int_min(0)),
         ]),
-        permission: Permission::Sensitive,
+        permission: Permission::Admin,
         effects: Effects { idempotent: true, destructive: true, ..Effects::WRITE },
         examples: &[Example {
             summary: "Reset a site in Work",
@@ -292,10 +292,10 @@ mod tests {
     }
 
     #[test]
-    fn a_change_of_an_answer_is_a_sensitive_action_and_reading_is_not() {
+    fn only_a_person_changes_an_answer_and_agents_may_read() {
         let class = |id: &str| commands().into_iter().find(|command| command.spec.id == id).map(|command| command.spec.permission);
-        assert_eq!(class("site.permissions.set"), Some(Permission::Sensitive));
-        assert_eq!(class("site.permissions.reset"), Some(Permission::Sensitive));
+        assert_eq!(class("site.permissions.set"), Some(Permission::Admin));
+        assert_eq!(class("site.permissions.reset"), Some(Permission::Admin));
         assert_eq!(class("site.permissions"), Some(Permission::Read));
         assert_eq!(class("site.permissions.list"), Some(Permission::Read));
     }
