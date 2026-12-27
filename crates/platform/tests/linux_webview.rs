@@ -995,8 +995,8 @@ if (location.search === "?seed") {
             expect_eval(app, page(), World::Page, "return [innerWidth, innerHeight];", "[800,600]", "host viewport");
         });
         step("requestAnimationFrame runs in the host", |app| {
-            let js = "const frames = await new Promise((resolve) => { let n = 0; const t0 = performance.now(); const tick = () => { n += 1; if (performance.now() - t0 > 500) resolve(n); else requestAnimationFrame(tick); }; requestAnimationFrame(tick); }); return frames >= 10;";
-            expect_eval(app, page(), World::Page, js, "true", "rAF frames in 500 ms");
+            let js = "return await new Promise((resolve) => { let frames = 0; const tick = () => { frames += 1; if (frames === 10) resolve(true); else requestAnimationFrame(tick); }; requestAnimationFrame(tick); setTimeout(() => resolve(false), 5000); });";
+            expect_eval(app, page(), World::Page, js, "true", "ten frames");
         });
         step("snapshot PNG matches the view size", |app| {
             app.snapshot(

@@ -280,11 +280,13 @@ fn an_address_typed_after_a_split_opens_in_the_new_pane() {
     to_command_bar(&screen);
     screen.write(&pages.url("other"));
     screen.key(&[], RETURN);
-    std::thread::sleep(QUIET);
+    let opened = screen.wait("the address to open", || {
+        let tabs = screen.person("tabs.list", json!({ "scope": "all" }));
+        let opened = tabs["tabs"].as_array().into_iter().flatten().filter(|tab| tab["url"] == pages.url("other")).count();
+        (opened > 0).then_some(opened)
+    });
+    assert_eq!(opened, 1, "the address opened more than once");
     assert_eq!(screen.listed(&first)["url"], pages.url("field"));
-    let tabs = screen.person("tabs.list", json!({ "scope": "all" }));
-    let opened = tabs["tabs"].as_array().into_iter().flatten().filter(|tab| tab["url"] == pages.url("other")).count();
-    assert_eq!(opened, 1, "{tabs}");
 }
 
 #[test]
