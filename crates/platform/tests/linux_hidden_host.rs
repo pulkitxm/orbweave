@@ -685,9 +685,30 @@ mod gtk {
         None
     }
 
+    fn path_buttons(dialog: Ptr) -> Vec<Ptr> {
+        let mut buttons = Vec::new();
+        if let Some(row) = find(dialog, "GtkPathBar").and_then(|bar| find(bar, "GtkBox")) {
+            let mut button = gtk!(gtk_widget_get_first_child(row => Ptr) -> Ptr);
+            while !button.is_null() {
+                buttons.push(button);
+                button = gtk!(gtk_widget_get_next_sibling(button => Ptr) -> Ptr);
+            }
+        }
+        buttons
+    }
+
     pub fn shows_folder(dialog: Ptr) -> bool {
-        let buttons = find(dialog, "GtkPathBar").and_then(|bar| find(bar, "GtkBox"));
-        buttons.is_some_and(|buttons| !gtk!(gtk_widget_get_first_child(buttons => Ptr) -> Ptr).is_null())
+        !path_buttons(dialog).is_empty()
+    }
+
+    fn shows_folder_of(dialog: Ptr, path: &Path) -> bool {
+        let folder = if path.is_dir() { Some(path) } else { path.parent() };
+        let folder = folder.and_then(Path::file_name).and_then(std::ffi::OsStr::to_str);
+        let current = path_buttons(dialog).into_iter().find(|button| gtk!(gtk_toggle_button_get_active(*button => Ptr) -> c_int) != 0);
+        current.and_then(|button| find(button, "GtkLabel")).is_some_and(|label| {
+            let text = gtk!(gtk_label_get_text(label => Ptr) -> *const c_char);
+            unsafe { CStr::from_ptr(text) }.to_str().ok() == folder
+        })
     }
 
     pub fn toplevel_count() -> usize {
@@ -723,7 +744,7 @@ mod gtk {
             gtk!(g_object_unref(current => Ptr) -> ());
         }
         gtk!(g_object_unref(wanted => Ptr) -> ());
-        selected
+        selected && shows_folder_of(dialog, path)
     }
 
     pub fn print_to_file(dialog: Ptr, path: &Path) {
