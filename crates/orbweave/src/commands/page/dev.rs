@@ -130,7 +130,7 @@ pub fn evaluate() -> Command {
                     Ok(site) => scripts::guard(site.as_deref()) + &source,
                     Err(failure) => return responder.send(Err(failure)),
                 };
-                engine::call_eval(
+                engine::call_asked(
                     browser,
                     app,
                     &tab.clone(),

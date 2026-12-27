@@ -507,6 +507,10 @@ impl App {
         call_function(view, world, &eval_body(js), on_evaluated, Pending::new(reply, EVAL_TIMEOUT).into_raw());
     }
 
+    pub fn eval_as_click(&mut self, id: WebViewId, world: World, js: &str, reply: Reply<String>) {
+        self.eval(id, world, js, reply);
+    }
+
     pub fn post_to_chrome(&mut self, id: WebViewId, json: &str) {
         if self.webviews.get(&id).is_some_and(|entry| entry.chrome) {
             self.run_script(id, World::Page, &chrome_receive(json));

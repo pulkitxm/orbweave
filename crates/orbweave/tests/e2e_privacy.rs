@@ -46,6 +46,7 @@ const SHIELDED_SCRIPT: &str = include_str!("../src/commands/env/js/shielded.js")
 const WEBRTC_SCRIPT: &str = include_str!("../src/commands/env/js/webrtc.js");
 const MEDIA: &str = "for (const kind of ['audible', 'muted']) { const media = document.createElement(kind === 'muted' ? 'video' : 'audio'); media.src = '/tone.wav'; media.muted = kind === 'muted'; document.body.append(media); media.play().then(() => 'played', (error) => error.name).then((result) => { document.documentElement.dataset[kind] = result; }); }";
 const UNCLICKED: &str = "Object.defineProperty(navigator, 'userActivation', { value: { isActive: false } });";
+const WATCH_FOR_CLICKS: &str = "const end = performance.now() + 2000; let felt = 'untouched'; const look = () => { if (navigator.userActivation.isActive) felt = 'clicked'; if (performance.now() < end) setTimeout(look, 5); else fetch('/seen/' + felt); }; look();";
 const PLAYERS: &str = "Array.from(document.querySelectorAll('audio, video'), (media) => ['muted', 'paused', 'readyState', 'networkState', 'currentTime'].map((key) => key + ' ' + media[key]).concat(media.error ? media.error.message : 'no error').join(', ')).join('; ')";
 const FAKE_CALLS: &str = "window.RTCPeerConnection = class RTCPeerConnection { constructor(given) { this.given = given; } setConfiguration(given) { this.given = given; } getConfiguration() { return this.given; } }";
 
@@ -130,6 +131,9 @@ impl Recorder {
             .get("/media-script", |_req: Request, ex: &mut Exchange<'_>| {
                 let body = format!("<script>{UNCLICKED}{AUTOPLAY_SCRIPT}({{}})</script><script>{MEDIA}</script>");
                 ex.respond(page(&[], "", &body))
+            })
+            .get("/untouched", |_req: Request, ex: &mut Exchange<'_>| {
+                ex.respond(page(&[], "", &format!("<p>untouched</p><script>{WATCH_FOR_CLICKS}</script>")))
             })
             .get("/calls", |_req: Request, ex: &mut Exchange<'_>| {
                 let body = format!("<script>{FAKE_CALLS}</script><script>{WEBRTC_SCRIPT}({{\"iceTransportPolicy\":\"relay\"}})</script>");
@@ -515,6 +519,21 @@ fn autoplay_follows_the_setting_and_shields_at_the_next_load() {
         tab = session.open(&recorder.url("/plain"));
     }
     assert_eq!(tried(&session, &mut tab), json!("played,played"));
+}
+
+#[test]
+#[cfg(not(target_os = "linux"))]
+fn a_page_nobody_touched_is_not_told_of_a_click() {
+    let recorder = Recorder::start();
+    let session = Session::launch();
+    session.open(&recorder.url("/plain"));
+    for background in [false, true] {
+        recorder.forget();
+        let opened = session.ok("tab.open", json!({ "url": recorder.url("/untouched"), "background": background }));
+        session.ok("snapshot", json!({ "tab": opened["tab"] }));
+        let told = || recorder.visits.lock().unwrap_or_else(PoisonError::into_inner).last().map(|visit| visit.path.clone());
+        assert_eq!(eventually("what the page felt", told), "untouched", "background {background}");
+    }
 }
 
 #[test]

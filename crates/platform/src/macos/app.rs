@@ -21,6 +21,7 @@ use super::dispatch::{self, Pending, Proxy};
 use super::input;
 use super::menu::{self, MenuTarget};
 use super::observer::supports_audio_state;
+use super::page_script::{Cause, run_script};
 use super::runtime;
 use super::scheme::SchemeHandler;
 use super::session;
@@ -544,13 +545,21 @@ impl App {
     }
 
     pub fn eval(&mut self, id: WebViewId, world: World, js: &str, reply: Reply<String>) {
+        self.run_in_page(id, world, js, Cause::Browser, reply);
+    }
+
+    pub fn eval_as_click(&mut self, id: WebViewId, world: World, js: &str, reply: Reply<String>) {
+        self.run_in_page(id, world, js, Cause::Click, reply);
+    }
+
+    fn run_in_page(&mut self, id: WebViewId, world: World, js: &str, cause: Cause, reply: Reply<String>) {
         let Some(entry) = self.webviews.get(&id) else {
             dispatch::fail_later(reply, "unknown web view");
             return;
         };
         if entry.navigation.awaits_failure_page() {
             let js = js.to_owned();
-            entry.navigation.hold_script(Box::new(move |app| app.eval(id, world, &js, reply)));
+            entry.navigation.hold_script(Box::new(move |app| app.run_in_page(id, world, &js, cause, reply)));
             return;
         }
         let pending = Pending::new(self.mtm, reply, EVAL_TIMEOUT);
@@ -562,15 +571,7 @@ impl App {
             pending.settle(outcome);
         });
         let content_world = self.worlds.world(self.mtm, world);
-        unsafe {
-            entry.view.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(
-                &ns(&eval_body(js)),
-                None,
-                None,
-                &content_world,
-                Some(&block),
-            );
-        }
+        run_script(&entry.view, &eval_body(js), &content_world, cause, &block);
     }
 
     pub fn post_to_chrome(&mut self, id: WebViewId, json: &str) {

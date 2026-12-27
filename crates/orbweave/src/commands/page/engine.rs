@@ -117,12 +117,20 @@ pub fn call_on(browser: &mut Browser, app: &mut App, tab: &str, site: Option<&st
         return done(browser, app, Err(Failure::Command(error)));
     }
     let body = super::scripts::guard(site) + &orbweave_engine::op_body(op, &args);
-    call_eval(browser, app, tab, World::Agent, body, done);
+    start(browser, app, tab, Script { world: World::Agent, body, loads: false, acts: ACTS.contains(&op) }, done);
 }
 
 pub fn call_eval(browser: &mut Browser, app: &mut App, tab: &str, world: World, body: String, done: Then<Value>) {
-    let loads = world == World::Agent && !browser.page.tab(tab).loaded;
-    run_body(browser, app, tab, Script { world, body, loads }, deadline(READY_WAIT), done);
+    start(browser, app, tab, Script { world, body, loads: false, acts: false }, done);
+}
+
+pub fn call_asked(browser: &mut Browser, app: &mut App, tab: &str, world: World, body: String, done: Then<Value>) {
+    start(browser, app, tab, Script { world, body, loads: false, acts: true }, done);
+}
+
+fn start(browser: &mut Browser, app: &mut App, tab: &str, script: Script, done: Then<Value>) {
+    let loads = script.world == World::Agent && !browser.page.tab(tab).loaded;
+    run_body(browser, app, tab, Script { loads, ..script }, deadline(READY_WAIT), done);
 }
 
 fn mark_loaded(browser: &mut Browser, tab: &str, navigations: u64) {
@@ -148,10 +156,14 @@ pub fn load_ahead(browser: &mut Browser, app: &mut App, tab: &str, webview: WebV
     );
 }
 
+const ACTS: &[&str] =
+    &["click", "fill", "type", "press", "select", "check", "uncheck", "submit", "drag", "paste", "upload", "dismiss_overlays"];
+
 struct Script {
     world: World,
     body: String,
     loads: bool,
+    acts: bool,
 }
 
 impl Script {
@@ -184,7 +196,9 @@ fn run_body(browser: &mut Browser, app: &mut App, tab: &str, script: Script, unt
     let tab = tab.to_owned();
     let source = script.source(browser, &tab, id);
     let navigations = browser.page.tab(&tab).navigations;
-    app.eval(
+    let run = if script.acts { App::eval_as_click } else { App::eval };
+    run(
+        app,
         webview,
         script.world,
         &source,

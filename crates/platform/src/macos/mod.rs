@@ -17,6 +17,7 @@ mod navigation;
 mod observer;
 mod page;
 mod page_dialog;
+mod page_script;
 mod pick;
 mod runtime;
 mod scheme;

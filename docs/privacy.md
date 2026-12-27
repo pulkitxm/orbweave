@@ -51,6 +51,7 @@ The macOS and Windows columns come from the code and from what their engines are
 - WebKitGTK shares one HTTP cache between all sites of a Space and has no switch to divide it. `privacy.separate_caches` keeps files of other sites out of it instead, so they are downloaded each time. That is why it is off by default. It does not cover requests of service workers.
 - WebKitGTK can switch cookies of other sites off for a Space, not for one site.
 - WKWebView has no public switch for tracking prevention, link pings or the cache.
+- WebKitGTK counts every script that orbweave or an agent runs in a page as a click of the person. On Linux a page can take that for a real click, for example to start sound. On macOS orbweave runs its own scripts without that, and only an agent's actions and scripts count as a click.
 - WebView2 lets a page read the graphics card and an exact clock. orbweave does not cover these with a script.
 - No engine lets orbweave look up where a subdomain points before a request.
 - A pop-up opens as a tab without an opener. It cannot recognise the person, but a sign-in that reports back through `window.opener` does not finish. A sign-in by redirect or in a frame does.

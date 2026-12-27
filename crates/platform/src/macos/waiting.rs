@@ -13,7 +13,7 @@ use objc2_foundation::{NSArray, NSError, NSObject, NSPoint, NSRect};
 use objc2_web_kit::WKWebView;
 
 use super::dispatch;
-use super::strings::ns;
+use super::page_script::{Cause, run_script};
 use crate::script::eval_body;
 use crate::types::{WebViewId, World};
 
@@ -120,14 +120,6 @@ impl super::App {
             }
         });
         let world = self.content_world(World::Agent);
-        unsafe {
-            view.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(
-                &ns(&eval_body(PAGE_DRAWN)),
-                None,
-                None,
-                &world,
-                Some(&drawn),
-            );
-        }
+        run_script(&view, &eval_body(PAGE_DRAWN), &world, Cause::Browser, &drawn);
     }
 }

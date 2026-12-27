@@ -141,6 +141,10 @@ impl App {
         reply(self, Err(UNSUPPORTED.to_string()));
     }
 
+    pub fn eval_as_click(&mut self, id: WebViewId, world: World, js: &str, reply: Reply<String>) {
+        self.eval(id, world, js, reply);
+    }
+
     pub fn post_to_chrome(&mut self, _id: WebViewId, _json: &str) {}
 
     pub fn snapshot(&mut self, _id: WebViewId, _rect: Option<Rect>, reply: Reply<Image>) {

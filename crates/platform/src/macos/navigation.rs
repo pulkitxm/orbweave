@@ -11,12 +11,13 @@ use objc2_foundation::{
     NSURLErrorCancelled, NSURLRequest, ns_string,
 };
 use objc2_web_kit::{
-    WKDownload, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
+    WKContentWorld, WKDownload, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
     WKNavigationResponsePolicy, WKNavigationType, WKWebView, WKWebpagePreferences,
 };
 
 use super::app::App;
 use super::download;
+use super::page_script::{Cause, run_script};
 use super::runtime;
 use super::strings::{error_message, ns, url_string};
 use super::waiting;
@@ -361,7 +362,8 @@ impl NavigationDelegate {
             let (navigation, shown, url, alive) = (navigation.clone(), shown.clone(), url.clone(), error.is_null());
             runtime::schedule(move |app| app.page_answered(webview, &shown, &navigation, url, alive));
         });
-        unsafe { view.evaluateJavaScript_completionHandler(ns_string!("0"), Some(&answered)) };
+        let world = unsafe { WKContentWorld::pageWorld(self.mtm()) };
+        run_script(view, "return 0;", &world, Cause::Browser, &answered);
         true
     }
 
