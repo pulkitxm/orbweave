@@ -172,5 +172,19 @@
     };
   }
 
-  root.MockState = { state, SITES };
+  function complete(settings) {
+    for (const { key, default: value } of (root.OrbSettingsFields ?? []).flatMap((section) => section.fields)) {
+      const [group, name] = key.split('.');
+      settings[group] ??= {};
+      settings[group][name] ??= value;
+    }
+  }
+
+  function filled(opts) {
+    const made = state(opts);
+    complete(made.settings);
+    return made;
+  }
+
+  root.MockState = { state: filled, SITES };
 })(globalThis);
