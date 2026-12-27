@@ -221,17 +221,15 @@ fn a_tab_whose_site_was_away_keeps_its_address_across_a_restart() {
     for address in [&first, &second] {
         let tab = tab_at(&session, address);
         session.ok("tab.show", json!({ "tab": tab }));
-        eventually("the site", || {
-            let _ = session.call("reload", json!({ "tab": tab }));
-            page_text(&session, &tab).contains("here again").then_some(())
-        });
+        session.ok("history.nav", json!({ "tab": tab, "action": "reload" }));
+        eventually("the site", || page_text(&session, &tab).contains("here again").then_some(()));
         assert_eq!(url_of(&session, &tab), **address);
     }
 }
 
-fn served(_req: Request, ex: &mut Exchange<'_>) {
+fn served(_req: Request, ex: &mut Exchange<'_>) -> std::io::Result<()> {
     ex.close_after_response();
-    ex.respond(Response::new(200).header("Content-Type", "text/html").body(b"<title>back</title><p>here again</p>".to_vec()));
+    ex.respond(Response::new(200).header("Content-Type", "text/html").body(b"<title>back</title><p>here again</p>".to_vec()))
 }
 
 fn save_at_home(session: &Session) {

@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::time::Duration;
 
 use super::{Counted, Ledger, MAX_UNHEALTHY_LAUNCHES, Relaunch, Transaction, bundle, file_failed, preflight};
@@ -191,7 +191,7 @@ impl Browser for Program<'_> {
     fn stop(&mut self, pid: Option<u32>) {
         #[cfg(unix)]
         if let Some(pid) = pid.filter(|pid| *pid > 1) {
-            let _ = Command::new("/bin/kill").args(["-9", &pid.to_string()]).status();
+            let _ = orbweave_sys::process::command("/bin/kill").args(["-9", &pid.to_string()]).status();
         }
         #[cfg(not(unix))]
         let _ = pid;
