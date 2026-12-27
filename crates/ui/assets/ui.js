@@ -11,19 +11,23 @@
   const Format = root.OrbFormat;
   const Icons = root.OrbIcons;
   const Agents = root.OrbAgents;
+  const Privacy = root.OrbPrivacy;
   const bridge = root.orbweave;
 
   const LANE_FITS = 880;
   const FOOT_LANE = 56;
   const TOAST_ROOM = 16;
   const TOAST_MS = 4000;
+  const FILE_TOAST_MS = 10000;
   const READ_MS = 60;
+  const SETTLE_MS = 500;
   const DRAG_SLOP = 4;
   const DRAG_HOLD = 300;
   const FIND_DEBOUNCE = 120;
   const HISTORY_DEBOUNCE = 80;
   const PAGE_RADIUS = 10;
   const TYPING_GAP = 700;
+  const INPUT_METHOD_KEY = 229;
   const WIDTH_STEP = 16;
   const SAY_DELAY = 100;
   const COUNT_DELAY = 600;
@@ -38,7 +42,7 @@
     { id: 'folder.create', title: 'Create folder', summary: 'Keep related tabs together in the sidebar' },
     { id: 'space.set', title: 'Rename Space', summary: 'Give the current Space another name' },
   ];
-  const STAYS_HERE = ['sidebar.focus', 'downloads.show', 'agents.show'];
+  const STAYS_HERE = ['sidebar.focus', 'downloads.show', 'agents.show', 'data.clear.show'];
   const DIALOG_BUTTONS = {
     alert: [{ label: 'OK', allow: true, primary: true }],
     confirm: [
@@ -89,7 +93,10 @@
     toasts: [],
     find: { open: false, tab: null, timer: 0, teller: 0, told: '', opener: null },
     downloadsOpen: false,
+    downloadsUncover: false,
+    undocked: false,
     menu: null,
+    clear: null,
     dismissed: new Set(),
     palette: { open: false, mode: 'new_tab', query: '', model: { groups: [], flat: [] }, selected: 0, history: [], seq: Palette.createSequencer(), timer: 0, counter: 0, shown: '', opener: null },
     rows: [],
@@ -200,7 +207,7 @@
   }
 
   function rest(target) {
-    if (activeId() || peekHolds() || ui.palette.open || !canFocus(el.urlInput)) return focusPage(target);
+    if (activeId() || peekHolds() || isModal() || !canFocus(el.urlInput)) return focusPage(target);
     el.urlInput.focus();
     ui.resting = true;
     return takeFocus();
@@ -247,7 +254,14 @@
 
   function go(command, args) {
     fire(command, args);
+    uncover();
     focusPage();
+  }
+
+  function uncover() {
+    if (!ui.layout || ui.layout.mode !== 'overlay') return;
+    ui.revealed = false;
+    relayout();
   }
 
   function run(command, args) {
@@ -266,7 +280,7 @@
     const parts = String(text).split('+');
     if (!isMac()) return parts.join('+');
     const order = { Ctrl: 0, Opt: 1, Alt: 1, Shift: 2, Cmd: 3 };
-    const glyph = { Ctrl: '\u2303', Opt: '\u2325', Alt: '\u2325', Shift: '\u21e7', Cmd: '\u2318', Up: '\u2191', Down: '\u2193', Left: '\u2190', Right: '\u2192' };
+    const glyph = { Ctrl: '\u2303', Opt: '\u2325', Alt: '\u2325', Shift: '\u21e7', Cmd: '\u2318', Up: '\u2191', Down: '\u2193', Left: '\u2190', Right: '\u2192', Backspace: '\u232b' };
     const keys = parts.filter((p) => !(p in order)).map((p) => glyph[p] || p);
     const mods = parts.filter((p) => p in order).sort((a, b) => order[a] - order[b]);
     return mods.map((m) => glyph[m]).join('') + keys.join('');
@@ -383,9 +397,11 @@
     el.agents = h('div', { class: 'agents', role: 'group', 'aria-label': 'Agents' });
     el.downloadsButton = iconButton('download', 'Show downloads', () => toggleDownloads(), { command: 'downloads.show', props: { 'aria-expanded': 'false' } });
     el.spaces = h('div', { class: 'spaces', role: 'toolbar', 'aria-label': 'Spaces' });
+    el.allSpaces = iconButton('more', 'Show all Spaces', () => listSpaces(), { props: { class: 'icon-btn all-spaces', 'aria-haspopup': 'menu', hidden: true } });
     el.foot = h('div', { class: 'sidebar-foot' }, [
       el.downloadsButton,
       el.spaces,
+      el.allSpaces,
       iconButton('plus', 'Create Space', () => createSpace()),
       iconButton('gear', 'Settings', () => go('settings.show'), { command: 'settings.show' }),
     ]);
@@ -428,7 +444,9 @@
       iconButton('close', 'Close window', () => fire('window.close'), { command: 'window.close' }),
     ]);
     el.quickBar.addEventListener('pointerdown', dragWindow);
-    el.page = h('main', { class: 'page-area', 'aria-label': 'Page' }, [el.lane, el.panes, el.toastBox]);
+    el.start = h('button', { class: 'btn quiet', type: 'button', onclick: () => openPalette('', 'new_tab') });
+    el.startBox = h('div', { class: 'page-start', hidden: true }, [el.start]);
+    el.page = h('main', { class: 'page-area', 'aria-label': 'Page' }, [el.lane, el.panes, el.startBox, el.toastBox]);
     el.backdrop = h('div', { class: 'backdrop', hidden: true });
     el.peek = h('div', { class: 'peek-card', role: 'dialog', tabindex: '-1', 'aria-label': 'Peek', hidden: true });
     el.paletteField = h('input', {
@@ -447,10 +465,11 @@
     el.paletteList = h('div', { class: 'palette-list', id: 'palette-list', role: 'listbox', 'aria-label': 'Results' });
     el.paletteNone = h('div', { class: 'palette-list', hidden: true });
     el.palette = h('div', { class: 'palette float', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Command bar', hidden: true }, [h('div', { class: 'palette-head', icon: 'search' }, [el.paletteField, el.paletteClear]), el.paletteList, el.paletteNone]);
+    el.clear = h('div', { class: 'dialog float', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'clear-title', 'aria-describedby': 'clear-text', tabindex: '-1', hidden: true });
     el.menu = h('div', { class: 'menu float', role: 'menu', hidden: true });
     el.status = h('div', { class: 'visually-hidden', role: 'status', 'aria-live': 'polite' });
     el.ruler = h('div', { hidden: true });
-    el.app.append(el.sidebar, el.page, el.quickBar, el.backdrop, el.peek, el.floating, el.palette, el.menu, el.status, el.ruler);
+    el.app.append(el.sidebar, el.page, el.quickBar, el.backdrop, el.peek, el.floating, el.palette, el.clear, el.menu, el.status, el.ruler);
     doc.body.appendChild(el.app);
     const cards = (box) => ({ box, list: Diff.createKeyedList(box, (item) => (Agents.fromAgent(item.prompt) ? agentCard(item.prompt) : promptCard(item.prompt)), () => {}), opener: null, focused: null });
     ui.sidebarCards = cards(el.prompts);
@@ -489,9 +508,32 @@
     schedule();
   }
 
+  function moveSpace(s, by) {
+    const at = ui.state.spaces.indexOf(ui.state.spaces.find((other) => other.id === s.id));
+    const index = at + by;
+    if (!ui.state.spaces[index]) return;
+    run('space.reorder', { space: s.id, index })
+      .then(() => say(s.name + ', ' + (index + 1) + ' of ' + ui.state.spaces.length))
+      .catch(() => {});
+  }
+
+  function spaceKey(event) {
+    const button = event.target.closest('.space-btn');
+    const s = button && ui.state.spaces.find((other) => other.id === button.dataset.id);
+    if (!s || event.metaKey || event.ctrlKey) return;
+    const moves = event.altKey && { ArrowUp: -1, ArrowDown: 1 }[event.key];
+    if (!moves && (event.key !== 'F2' || event.altKey)) return;
+    event.preventDefault();
+    if (moves) moveSpace(s, moves);
+    else nameSpace(s.id);
+  }
+
   function spaceMenu(s) {
+    const at = ui.state.spaces.findIndex((other) => other.id === s.id);
     return [
-      { label: 'Rename Space\u2026', icon: 'edit', run: () => nameSpace(s.id) },
+      { label: 'Rename Space\u2026', icon: 'edit', shortcut: 'F2', run: () => nameSpace(s.id) },
+      { label: 'Move earlier', icon: 'back', disabled: at === 0, run: () => moveSpace(s, -1) },
+      { label: 'Move later', icon: 'forward', disabled: at === ui.state.spaces.length - 1, run: () => moveSpace(s, 1) },
       null,
       { label: 'Delete Space\u2026', icon: 'trash', danger: true, disabled: ui.state.spaces.length < 2, run: () => confirmDelete(s) },
     ];
@@ -537,9 +579,18 @@
     renderAgentBar();
     renderPeek();
     renderQuick();
+    renderStart();
     if (ui.palette.open) refreshPalette();
     relayout();
     dropHidden();
+  }
+
+  function renderStart() {
+    setHidden(el.startBox, ui.kind === 'quick' || !!activeId());
+    const keys = chord(shortcutFor('palette.open'));
+    if (el.startBox.hidden || el.start.dataset.keys === keys) return;
+    el.start.dataset.keys = keys;
+    fill(el.start, keys ? [h('span', { text: 'Press' }), h('kbd', { text: keys }), h('span', { text: 'to open a tab' })] : [h('span', { text: 'Open a tab' })]);
   }
 
   const applyMotion = Theme.watchMotion(doc, () => appearance().motion);
@@ -598,7 +649,7 @@
     const url = (tab && tab.url) || '';
     const security = Format.security(url, !!tab && tab.failed);
     const insecure = security === 'insecure';
-    const icon = { insecure: 'warning', secure: 'lock', none: builtInIcon(url) || 'globe' }[security];
+    const icon = { insecure: 'warning', secure: 'lock', none: builtInIcon(url) || (url ? 'globe' : 'search') }[security];
     setHidden(el.url, appearance().show_url_bar === false);
     if (el.urlIcon.dataset.icon !== icon) {
       el.urlIcon.dataset.icon = icon;
@@ -657,11 +708,54 @@
           run: () => fire('shields.forget', { site, state: forgets ? 'off' : 'on' }),
         },
         null,
+        ...permissionItems(tab),
+        null,
+        { label: 'Clear cookies of ' + site + '\u2026', icon: 'trash', danger: true, run: () => confirmSiteClear(site) },
         { label: 'Privacy settings', icon: 'gear', run: () => go('settings.show', { section: 'privacy' }) },
       ],
       event && event.currentTarget,
       'Shields',
     );
+  }
+
+  function openBelowShields(items, label) {
+    const rect = el.shields.getBoundingClientRect();
+    openMenu(rect.left, rect.bottom + 4, items, el.shields, label);
+  }
+
+  function permissionItems(tab) {
+    const here = space();
+    const origin = Privacy.secureOrigin(tab.url);
+    if (!origin) return [{ label: 'This site asks each time, it is not secure', icon: 'key', disabled: true, run: () => {} }];
+    if (here.ephemeral) return [{ label: 'A private Space keeps no permissions', icon: 'key', disabled: true, run: () => {} }];
+    const answers = Privacy.answersFor(here, origin);
+    const items = answers.map(({ kind, answer }) => ({
+      label: Privacy.permissionName(kind) + ': ' + Privacy.ANSWERS.find((one) => one.value === answer).label.toLowerCase(),
+      icon: Privacy.permissionIcon(kind),
+      run: () => openPermission(here.id, origin, kind, answer),
+    }));
+    const reset = { label: 'Reset permissions', icon: 'reset', run: () => run('site.permissions.reset', { site: origin, space: here.id }).catch(() => {}) };
+    return items.concat(answers.some(({ answer }) => answer !== 'ask') ? reset : null);
+  }
+
+  function openPermission(spaceId, site, permission, now) {
+    const choice = ({ value, label }) => ({
+      label,
+      radio: true,
+      checked: value === now,
+      run: () => run('site.permissions.set', { site, permission, answer: value, space: spaceId }).catch(() => {}),
+    });
+    const title = Privacy.permissionName(permission) + ' for ' + Format.hostOf(site);
+    openBelowShields([{ label: title, icon: Privacy.permissionIcon(permission), disabled: true, run: () => {} }, null].concat(Privacy.ANSWERS.map(choice)), title);
+  }
+
+  function confirmSiteClear(site) {
+    const spaceId = space().id;
+    const clear = () =>
+      run('site.data.clear', { origin: site, space: spaceId, types: ['cookies', 'storage'] })
+        .then(() => toast('Cleared cookies and site data of ' + site))
+        .catch(() => {});
+    openBelowShields([{ label: 'Keep cookies', icon: 'back', run: () => {} }, null, { label: 'Clear and sign out of ' + site, icon: 'trash', danger: true, run: clear }], 'Clear cookies of ' + site);
   }
 
   function addressOf(tab) {
@@ -680,14 +774,16 @@
 
   function pressUrl(event) {
     if (event.target !== el.urlInput || event.button) return;
-    ui.urlPressed = ui.away || !ui.urlEditing;
+    ui.urlPressed = (ui.away || !ui.urlEditing) && { x: event.clientX, y: event.clientY };
     if (ui.urlPressed) el.urlInput.setSelectionRange(0, 0);
   }
 
-  function releaseUrl() {
-    if (!ui.urlPressed) return;
+  function releaseUrl(event) {
+    const from = ui.urlPressed;
+    if (!from) return;
     ui.urlPressed = false;
-    if (el.urlInput.selectionStart === el.urlInput.selectionEnd) el.urlInput.select();
+    const still = Math.hypot(event.clientX - from.x, event.clientY - from.y) < DRAG_SLOP;
+    if (still || el.urlInput.selectionStart === el.urlInput.selectionEnd) el.urlInput.select();
   }
 
   function endUrlEdit() {
@@ -703,17 +799,19 @@
     if (!target) return;
     if (tab) fire('navigate', { url: target.url, tab });
     else fire('tab.open', { url: target.url, background: false });
+    uncover();
     focusPage();
   }
 
   function renderPrompts() {
     const all = (ui.state && ui.state.prompts) || [];
     const fromAgents = all.filter((p) => Agents.fromAgent(p) && !ui.dismissed.has(p.id));
-    const place = Layout.placePrompts(all.filter((p) => !Agents.fromAgent(p)), windowInfo(), ui.kind === 'quick', activeId());
+    const place = Layout.placePrompts(all.filter((p) => !Agents.fromAgent(p)), windowInfo(), ui.kind === 'quick' || ui.undocked, activeId());
+    const floating = (ui.undocked ? fromAgents : []).concat(place.floating);
     ui.floatingOver = place.over;
-    renderCards(ui.sidebarCards, fromAgents.concat(place.sidebar));
-    renderCards(ui.floatingCards, place.floating);
-    setHidden(el.floating, !place.over);
+    renderCards(ui.sidebarCards, ui.undocked ? [] : fromAgents.concat(place.sidebar));
+    renderCards(ui.floatingCards, floating);
+    setHidden(el.floating, !floating.length);
   }
 
   function renderCards(cards, prompts) {
@@ -750,8 +848,12 @@
     return Math.min(el.floating.offsetHeight, over.height);
   }
 
+  function isModal() {
+    return ui.palette.open || !!ui.clear;
+  }
+
   function isBusy() {
-    return ui.palette.open || !!ui.menu || !!(origin() && origin().closest('input, .menu'));
+    return isModal() || !!ui.menu || !!(origin() && origin().closest('input, .menu'));
   }
 
   function agentName(prompt) {
@@ -826,13 +928,28 @@
     return (prompt.label || 'device').replace(/^allow /i, '').toLowerCase();
   }
 
+  function permissionTitle(prompt, origin) {
+    const page = Format.hostOf((Tree.findTab(ui.state, prompt.tab) || {}).url || '');
+    const lead = {
+      frame: [h('b', { text: origin }), ', inside ' + (page || 'this page') + ','],
+      page_or_frame: [h('b', { text: origin }), ', or a page inside it,'],
+    }[prompt.asker] || [h('b', { text: origin })];
+    return h('p', { class: 'prompt-title' }, lead.concat(' wants to use your ' + permissionName(prompt)));
+  }
+
+  function permissionButtons(prompt) {
+    if (!prompt.keeps) return [{ label: 'Block', allow: false }, { label: 'Allow ' + permissionName(prompt), allow: true }];
+    return [{ label: 'Block', allow: false, remember: true }, { label: 'Allow', allow: true }, { label: 'Allow every time', allow: true, remember: true }];
+  }
+
   function promptCard(prompt) {
     const id = 'prompt-' + prompt.id;
     const origin = Format.hostOf(prompt.origin || '') || 'This page';
     const children = [];
     let field = null;
     if (prompt.kind === 'permission') {
-      children.push(h('p', { class: 'prompt-title' }, [h('b', { text: origin }), ' wants to use your ' + permissionName(prompt)]));
+      children.push(permissionTitle(prompt, origin));
+      if (prompt.keeps) children.push(h('p', { id: id + '-text', class: 'prompt-text', text: 'Allow counts once. The other answers are kept.' }));
     } else if (prompt.kind === 'save_password' || prompt.kind === 'update_password') {
       const lead = prompt.kind === 'save_password' ? 'Save your password for ' : 'Update your password for ';
       children.push(h('p', { class: 'prompt-title' }, [lead, h('b', { text: origin }), '?']));
@@ -849,11 +966,10 @@
     }
     const buttons =
       prompt.kind === 'permission'
-        ? [
-            { label: 'Block', allow: false },
-            { label: 'Allow ' + permissionName(prompt), allow: true },
-          ]
+        ? permissionButtons(prompt)
         : DIALOG_BUTTONS[prompt.kind] || DIALOG_BUTTONS.alert;
+    const shown = Date.now();
+    const meantForPage = (event) => prompt.kind === 'permission' && event.detail > 0 && Date.now() - shown < SETTLE_MS;
     const answer = (allow, remember) => {
       if (prompt.saving) return;
       const args = { prompt: prompt.id, allow };
@@ -868,7 +984,7 @@
       { class: 'prompt-actions' },
       prompt.saving
         ? [h('button', { class: 'btn small', type: 'button', 'aria-disabled': 'true', text: 'Saving\u2026' })]
-        : buttons.map((b) => h('button', { class: 'btn small' + (b.primary && prompt.kind !== 'permission' ? ' primary' : ''), type: 'button', 'data-focus': b.primary && dialog ? '' : null, text: b.label, onclick: () => answer(b.allow, b.remember) })),
+        : buttons.map((b) => h('button', { class: 'btn small' + (b.primary && prompt.kind !== 'permission' ? ' primary' : ''), type: 'button', 'data-focus': b.primary && dialog ? '' : null, text: b.label, onclick: (event) => meantForPage(event) || answer(b.allow, b.remember) })),
     );
     children.push(actions);
     const described = children.slice(1).map((child) => child.getAttribute('id')).filter(Boolean).join(' ');
@@ -1168,7 +1284,7 @@
     ui.editing = null;
     const name = input.value.trim();
     const named = ui.state.spaces.find((s) => s.id === id);
-    if (named && name && name !== named.name) {
+    if (named && !refusesName(id, name) && name && name !== named.name) {
       named.name = name;
       fire('space.set', { space: id, name });
     }
@@ -1178,9 +1294,17 @@
       fire('folder.rename', { folder: id, name });
     }
     renderTree();
+    renderSpaces();
+  }
+
+  function refusesName(id, name) {
+    const other = ui.state.spaces.find((s) => s.id !== id && s.name.toLowerCase() === name.toLowerCase());
+    if (other) toast('There is already a Space named ' + other.name, true);
+    return !!other;
   }
 
   function endSpaceName(input, keep) {
+    if (keep && refusesName(ui.editing, input.value.trim())) return input.select();
     const created = ui.created === ui.editing;
     ui.created = null;
     if (keep) commitRename(input);
@@ -1270,7 +1394,7 @@
         if (nodes.length && nodes[nodes.length - 1].className !== 'menu-sep') nodes.push(h('div', { class: 'menu-sep', role: 'separator' }));
         continue;
       }
-      const lead = item.swatch ? h('span', { class: 'swatch', 'data-color': item.swatch, 'aria-hidden': 'true' }) : item.icon ? Icons.icon(doc, item.icon) : h('span', { class: 'menu-gap' });
+      const lead = item.swatch ? h('span', { class: 'swatch', 'data-color': item.swatch, 'aria-hidden': 'true' }) : item.icon ? Icons.icon(doc, item.icon) : h('span', { class: 'menu-gap', 'aria-hidden': 'true', text: item.glyph || '' });
       const node = h(
         'button',
         {
@@ -1338,7 +1462,7 @@
 
   function contextKey(event) {
     if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
-    const node = doc.activeElement && doc.activeElement.closest('.row, .favorite, .space-btn');
+    const node = doc.activeElement && doc.activeElement.closest('.row, .favorite, .space-btn, .toast');
     if (!node || doc.activeElement.closest('input')) return;
     event.preventDefault();
     const rect = node.getBoundingClientRect();
@@ -1485,13 +1609,39 @@
   }
 
   function crowdSpaces(width) {
-    const count = el.spaces.childElementCount;
-    const crowded = String(count * ui.size.spaceStep > width - ui.size.footTaken);
-    if (el.foot.dataset.crowded === crowded && el.spaces.dataset.shown === el.spaces.dataset.key) return;
-    el.foot.dataset.crowded = crowded;
-    el.spaces.dataset.shown = el.spaces.dataset.key;
-    const current = el.spaces.querySelector('[aria-current]');
-    if (current) current.scrollIntoView({ block: 'nearest' });
+    const row = el.spaces.childElementCount * ui.size.spaceStep;
+    const more = String(row > width - ui.size.rowTaken);
+    const shown = [more, el.spaces.dataset.key].join();
+    setData(el.foot, 'crowded', String(row > width - ui.size.footTaken));
+    if (el.spaces.dataset.shown === shown) return;
+    el.spaces.dataset.shown = shown;
+    setData(el.foot, 'more', more);
+    setHidden(el.allSpaces, more !== 'true');
+    const at = Array.from(el.spaces.children).findIndex((button) => button.hasAttribute('aria-current')) * ui.size.spaceStep;
+    const room = el.spaces.clientWidth - ui.size.spaceStep;
+    if (at < el.spaces.scrollLeft || at > el.spaces.scrollLeft + room) el.spaces.scrollLeft = at - room / 2;
+  }
+
+  function scrollSpaces(event) {
+    if (el.foot.dataset.more !== 'true') return;
+    event.stopPropagation();
+    if (Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+    event.preventDefault();
+    el.spaces.scrollLeft += event.deltaY;
+  }
+
+  function followSpaceKey() {
+    const at = Array.from(el.spaces.children).indexOf(doc.activeElement) * ui.size.spaceStep;
+    const last = el.spaces.clientWidth - 2 * ui.size.spaceStep;
+    if (at >= 0) el.spaces.scrollLeft = Math.min(Math.max(el.spaces.scrollLeft, at - last), at - ui.size.spaceStep);
+  }
+
+  function listSpaces() {
+    const at = el.allSpaces.getBoundingClientRect();
+    const items = ui.state.spaces.map((s) => ({ label: s.name, glyph: spaceGlyph(s), radio: true, checked: s.id === ui.state.active_space, run: () => fire('space.switch', { space: s.id }) }));
+    openMenu(at.left, at.top, items, el.allSpaces, 'Spaces');
+    const current = el.menu.querySelector('[aria-checked="true"]');
+    if (current) current.focus();
   }
 
   function renderSpaces() {
@@ -1524,7 +1674,10 @@
       if (peekHolds()) return afterPeek(() => toggleDownloads(true));
     }
     if (open === ui.downloadsOpen) return open ? focusDownloads(origin()) : undefined;
-    if (open) reveal();
+    if (open) {
+      ui.downloadsUncover = !!ui.layout && ui.layout.mode === 'hidden';
+      reveal();
+    } else if (ui.downloadsUncover && !quiet) uncover();
     const held = el.downloads.contains(doc.activeElement);
     const from = origin();
     ui.downloadsOpen = open;
@@ -1537,10 +1690,17 @@
     return undefined;
   }
 
+  function uncoverFocus(event) {
+    if (!ui.downloadsOpen || el.downloads.contains(event.target)) return;
+    const cover = el.downloads.getBoundingClientRect();
+    const node = event.target.getBoundingClientRect();
+    if (node.bottom > cover.top && node.top < cover.bottom) toggleDownloads(false, true);
+  }
+
   function focusDownloads(opener) {
     if (!el.downloads.contains(opener)) ui.downloadsOpener = opener;
-    (el.downloads.querySelector('.download-actions button') || el.downloads.querySelector('button')).focus();
-    if (ui.away) takeFocus();
+    (el.downloads.querySelector('.download button') || el.downloads.querySelector('button')).focus();
+    takeFocus();
   }
 
   function renderUpdate() {
@@ -1566,7 +1726,7 @@
     if (forced || el.downloads.dataset.key !== key) {
       el.downloads.dataset.key = key;
       el.downloads.dataset.state = list.length ? 'content' : 'empty';
-      refill(el.downloads, [downloadsHead(list.length), list.length ? h('div', { class: 'download-list' }, shown.map(downloadRow)) : downloadsEmpty()]);
+      refill(el.downloads, [downloadsHead(list.length), list.length ? h('div', { class: 'download-list', role: 'list' }, shown.map(downloadRow)) : downloadsEmpty()]);
     }
     const now = Date.now();
     el.downloads.querySelectorAll('.download').forEach((node, at) => updateDownload(node, shown[at], now));
@@ -1590,12 +1750,14 @@
   function downloadRow(d) {
     const button = (icon, label, action, command) => iconButton(icon, label, () => fire(command, { download: d.download }), { props: { class: 'icon-btn small', 'data-id': d.download + ':' + action } });
     const actions = [];
-    if (d.state === 'done') actions.push(button('expand', 'Open ' + d.name, 'open', 'download.open'), button('folderopen', 'Show ' + d.name + ' in folder', 'reveal', 'download.reveal'));
+    const done = d.state === 'done';
+    const opens = { type: 'button', 'aria-label': 'Open ' + d.name + ', ' + Format.downloadCaption(d, Date.now()), 'data-id': d.download + ':open', onclick: () => fire('download.open', { download: d.download }) };
+    if (done) actions.push(button('folderopen', 'Show ' + d.name + ' in folder', 'reveal', 'download.reveal'));
     if (d.state === 'failed') actions.push(button('reload', 'Retry ' + d.name, 'retry', 'download.retry'));
-    return h('div', { class: 'download', 'data-state': d.state }, [
+    return h('div', { class: 'download', role: 'listitem', 'data-state': d.state }, [
       h('span', { class: 'download-icon', icon: d.state === 'failed' ? 'warning' : 'file', 'aria-hidden': 'true' }),
-      h('span', { class: 'download-text' }, [
-        h('span', { class: 'title', title: d.name, dir: 'auto', text: Format.middle(d.name, 34) }),
+      h(done ? 'button' : 'span', Object.assign({ class: 'download-text' }, done ? opens : {}), [
+        h('span', { class: 'title', title: done ? 'Open ' + d.name : d.name, dir: 'auto', text: Format.middle(d.name, 34) }),
         d.state === 'in_progress' ? h('progress', { max: '1', 'aria-label': 'Downloading ' + d.name }) : null,
         h('span', { class: 'caption tabular' }),
       ]),
@@ -1614,7 +1776,7 @@
 
   function renderFind() {
     const tab = activeId();
-    if (ui.find.open && ui.find.tab !== tab) closeFind(true);
+    if (ui.find.open && ui.find.tab !== tab) closeFind(!Tree.findTab(ui.state, ui.find.tab));
     const search = ui.find.tab && ui.state && ui.state.find ? ui.state.find[ui.find.tab] : null;
     setHidden(el.findBar, !ui.find.open);
     if (!ui.find.open) return;
@@ -1624,7 +1786,8 @@
       ui.find.told = '';
       return;
     }
-    setText(el.findCount, search.total ? search.current + ' of ' + search.total : 'No matches');
+    const waiting = search.total + (search.total === 1 ? ' match' : ' matches');
+    setText(el.findCount, search.current ? search.current + ' of ' + search.total : search.total ? waiting : 'No matches');
     setData(el.findCount, 'none', String(!search.total));
     tellFind();
   }
@@ -1652,7 +1815,7 @@
     relayout();
     el.findField.focus();
     el.findField.select();
-    if (ui.away) takeFocus();
+    takeFocus();
     return undefined;
   }
 
@@ -1748,17 +1911,17 @@
       ui.peekOpener = from;
     } else if (!info && wasOpen) {
       const opener = (wasPanel || !ui.away) && ui.peekTab !== activeId() ? ui.peekOpener : null;
-      if (!ui.palette.open && !ui.menu && (held || !origin())) giveBack(opener);
+      if (!isModal() && !ui.menu && (held || !origin())) giveBack(opener);
       ui.peekOpener = null;
       const next = ui.afterPeek;
       ui.afterPeek = null;
       if (next) next();
     }
-    if (panel && !ui.palette.open && !ui.menu && !el.floating.contains(doc.activeElement) && (!wasPanel || doc.activeElement.closest('[inert]'))) {
+    if (panel && !isModal() && !ui.menu && !el.floating.contains(doc.activeElement) && (!wasPanel || doc.activeElement.closest('[inert]'))) {
       el.peek.focus();
       if (!wasPanel) takeFocus();
     }
-    setHidden(el.backdrop, !(panel || ui.palette.open || (ui.layout && ui.layout.mode === 'overlay')));
+    setHidden(el.backdrop, !(panel || isModal() || (ui.layout && ui.layout.mode === 'overlay')));
   }
 
   function holdBackground() {
@@ -1786,7 +1949,7 @@
 
   function openPalette(query, mode, opener) {
     closeMenu();
-    const from = opener === undefined ? origin() : opener;
+    const from = opener === undefined ? hideClear() || origin() : opener;
     const wanted = mode || 'new_tab';
     ui.palette.mode = wanted === 'new_tab' && waits(activeTab()) ? 'current' : wanted;
     ui.palette.opener = ui.palette.open ? ui.palette.opener : from;
@@ -1803,7 +1966,7 @@
     relayout();
     el.paletteField.focus();
     el.paletteField.select();
-    if (ui.away) takeFocus();
+    takeFocus();
   }
 
   function closePalette() {
@@ -1820,6 +1983,112 @@
     renderPeek();
     ui.palette.opener = null;
     return opener;
+  }
+
+  function openClear(whole) {
+    if (ui.clear) return;
+    closeMenu();
+    const opener = ui.palette.open ? hidePalette() : origin();
+    const here = space();
+    ui.clear = { whole, opener, busy: false, choice: Privacy.firstChoice(here ? here.id : Privacy.EVERY_SPACE) };
+    buildClear();
+    el.clear.hidden = false;
+    relayout();
+    el.clear.querySelector('select').focus();
+    if (ui.away) takeFocus();
+  }
+
+  function closeClear() {
+    if (ui.clear) giveBack(hideClear());
+  }
+
+  function hideClear() {
+    if (!ui.clear) return null;
+    const opener = ui.clear.opener;
+    ui.clear = null;
+    el.clear.hidden = true;
+    el.clear.replaceChildren();
+    relayout();
+    renderPeek();
+    return opener;
+  }
+
+  function clearSelect(label, options, value, choose) {
+    const select = h('select', {}, options.map((option) => h('option', { value: option.value, dir: 'auto', text: option.label })));
+    select.value = value;
+    select.addEventListener('change', () => {
+      choose(select.value);
+      renderClear();
+    });
+    return h('label', { class: 'dialog-field' }, [h('span', { text: label }), select]);
+  }
+
+  function clearCheck(kind) {
+    const choice = ui.clear.choice;
+    const input = h('input', { type: 'checkbox' });
+    input.checked = choice.kinds.includes(kind.id);
+    input.addEventListener('change', () => {
+      choice.kinds = choice.kinds.filter((id) => id !== kind.id).concat(input.checked ? kind.id : []);
+      renderClear();
+    });
+    return h('label', { class: 'check' }, [input, h('span', { class: 'check-box', icon: 'check', 'aria-hidden': 'true' }), h('span', { class: 'check-label', text: kind.label })]);
+  }
+
+  function buildClear() {
+    const choice = ui.clear.choice;
+    const spaces = ui.state.spaces.map((s) => ({ value: s.id, label: s.name }));
+    const places = spaces.length > 1 ? spaces.concat({ value: Privacy.EVERY_SPACE, label: 'All Spaces' }) : spaces;
+    el.clearNote = h('p', { class: 'dialog-note', 'aria-live': 'polite' });
+    el.clearError = h('p', { class: 'dialog-error', role: 'alert' });
+    el.clearText = h('p', { id: 'clear-text', class: 'dialog-text', 'aria-live': 'polite' });
+    el.clearButton = h('button', { class: 'btn danger', type: 'button', onclick: clearData });
+    fill(el.clear, [
+      h('div', { class: 'dialog-body' }, [
+        h('h2', { id: 'clear-title', text: 'Clear browsing data' }),
+        clearSelect('Time', Privacy.SPANS, choice.since, (value) => (choice.since = value)),
+        clearSelect('Space', places, choice.space, (value) => (choice.space = value)),
+        h('div', { class: 'checks', role: 'group', 'aria-label': 'What to clear' }, Privacy.KINDS.map(clearCheck)),
+        el.clearText,
+      ]),
+      el.clearNote,
+      el.clearError,
+      h('div', { class: 'dialog-actions' }, [h('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: closeClear }), el.clearButton]),
+    ]);
+    renderClear();
+  }
+
+  function renderClear() {
+    const { choice, whole, busy } = ui.clear;
+    setText(el.clearText, Privacy.consequence(choice, whole));
+    setText(el.clearNote, Privacy.warning(choice, whole));
+    setText(el.clearButton, busy ? 'Clearing\u2026' : 'Clear data');
+    setDisabled(el.clearButton, busy || !choice.kinds.length);
+  }
+
+  function clearData() {
+    const asked = ui.clear;
+    const { choice, whole } = asked;
+    if (asked.busy || !choice.kinds.length) return;
+    const named = ui.state.spaces.find((s) => s.id === choice.space);
+    const place = named ? named.name : 'all Spaces';
+    asked.busy = true;
+    setText(el.clearError, '');
+    renderClear();
+    const settle = (text, failed) => {
+      asked.busy = false;
+      if (ui.clear !== asked) return toast(text, failed);
+      if (!failed) {
+        closeClear();
+        return toast(text);
+      }
+      renderClear();
+      return setText(el.clearError, text);
+    };
+    const { kinds, since } = choice;
+    bridge.invoke('data.clear', Privacy.request(choice, whole)).then(
+      (result) => settle(Privacy.finished(result, { kinds, since }, place), false),
+      (error) => settle((error && error.message) || 'That did not work', true),
+    );
   }
 
   function queryPalette() {
@@ -1897,10 +2166,12 @@
   function resultNode(item, index) {
     const title = h('span', { class: 'title', dir: 'auto' }, Palette.segments(item.title, item.matches).map((s) => (s.match ? h('mark', { text: s.text }) : doc.createTextNode(s.text))));
     const lead = item.favicon ? faviconNode(item.favicon, item.title) : Icons.icon(doc, item.icon || 'globe');
-    const props = { class: 'result', role: 'option', id: 'result-' + index, 'aria-selected': 'false', 'aria-keyshortcuts': keyNames(item.shortcut) };
+    const props = { class: 'result', role: 'option', id: 'result-' + index, 'aria-selected': 'false', 'aria-posinset': String(index + 1), 'aria-setsize': String(ui.palette.model.flat.length), 'aria-keyshortcuts': keyNames(item.shortcut) };
     const node = h('div', props, [
       lead,
       h('span', { class: 'result-text' }, [title, item.subtitle ? ' ' : null, item.subtitle ? h('span', { class: 'subtitle', dir: 'auto', text: item.subtitle }) : null]),
+      item.mark ? ' ' : null,
+      item.mark ? h('span', { class: 'mark', text: item.mark }) : null,
       item.shortcut ? h('kbd', { 'aria-hidden': 'true', text: chord(item.shortcut) }) : null,
     ]);
     node.addEventListener('pointerdown', (event) => event.preventDefault());
@@ -1954,18 +2225,39 @@
     if (item.command === 'space.create' && !item.args.ephemeral) return createSpace();
     if (item.command === 'palette.open') return openPalette('', (item.args && item.args.mode) || 'new_tab', opener);
     fire(item.command, item.command === 'tab.close' ? { tab: activeId() } : item.args);
+    if (GOES_TO_PAGE.includes(item.command)) uncover();
     if (!STAYS_HERE.includes(item.command)) giveBack(GOES_TO_PAGE.includes(item.command) ? null : opener);
     else if (canFocus(opener)) opener.focus();
     else el.paletteField.blur();
   }
 
-  function toast(text, error) {
+  function toast(text, error, file) {
     if (!text) return;
-    const entry = { id: Math.random().toString(36).slice(2), text: String(text), error: !!error };
+    const entry = { id: Math.random().toString(36).slice(2), text: String(text), error: !!error, file: file || null };
+    const held = holdsToast();
     ui.toasts = [entry];
     renderToasts();
     relayout();
-    entry.timer = root.setTimeout(() => dismissToast(entry.id), Math.max(TOAST_MS, entry.text.length * READ_MS));
+    entry.timer = root.setTimeout(() => dismissToast(entry.id), Math.max(file ? FILE_TOAST_MS : TOAST_MS, entry.text.length * READ_MS));
+    if (held) rest();
+  }
+
+  function holdsToast() {
+    return el.toastBox.contains(origin());
+  }
+
+  function useFile(t, command) {
+    fire(command, { download: t.file.download });
+    dismissToast(t.id);
+    rest();
+  }
+
+  function fileMenu(event, t) {
+    event.preventDefault();
+    openMenu(event.clientX, event.clientY, [
+      { label: 'Open', icon: 'file', run: () => useFile(t, 'download.open') },
+      { label: 'Show in folder', icon: 'folderopen', run: () => useFile(t, 'download.reveal') },
+    ], origin(), t.file.name);
   }
 
   function dismissToast(id) {
@@ -1989,9 +2281,18 @@
   }
 
   function toastNode(t) {
-    const node = h('div', { class: 'toast' + (t.error ? ' error' : '') }, [t.error ? Icons.icon(doc, 'warning') : null, h('span', { dir: 'auto', text: t.text })]);
-    node.addEventListener('pointerenter', () => root.clearTimeout(t.timer));
-    node.addEventListener('pointerleave', () => (t.timer = root.setTimeout(() => dismissToast(t.id), TOAST_MS)));
+    const open = t.file && h('button', { class: 'btn small', type: 'button', text: 'Open', 'aria-label': 'Open ' + t.file.name, onclick: () => useFile(t, 'download.open') });
+    const node = h('div', { class: 'toast' + (t.error ? ' error' : '') }, [t.error ? Icons.icon(doc, 'warning') : null, h('span', { dir: 'auto', text: t.text }), open]);
+    const stay = () => root.clearTimeout(t.timer);
+    const leave = () => {
+      stay();
+      if (!node.contains(ui.menu ? ui.menu.opener : origin()) && !node.matches(':hover')) t.timer = root.setTimeout(() => dismissToast(t.id), TOAST_MS);
+    };
+    node.addEventListener('pointerenter', stay);
+    node.addEventListener('pointerleave', leave);
+    node.addEventListener('focusin', stay);
+    node.addEventListener('focusout', () => root.setTimeout(leave));
+    if (t.file) node.addEventListener('contextmenu', (event) => fileMenu(event, t));
     return node;
   }
 
@@ -2001,6 +2302,7 @@
       return parseFloat(root.getComputedStyle(el.ruler).width);
     };
     const target = token('--target');
+    const rowTaken = 2 * (token('--space-2') + token('--space-px2')) + 1;
     ui.scale = Math.max(1, parseFloat(root.getComputedStyle(doc.documentElement).fontSize) / 16 || 1);
     ui.size = {
       lane: token('--lane-row'),
@@ -2008,7 +2310,8 @@
       pipBar: token('--pip-bar-h'),
       sidebar: token('--sidebar-min'),
       spaceStep: target + token('--space-px2'),
-      footTaken: 2 * (token('--space-2') + token('--space-px2')) + 3 * (target + token('--space-1')) + 1,
+      rowTaken,
+      footTaken: rowTaken + 3 * (target + token('--space-1')),
     };
   }
 
@@ -2031,7 +2334,12 @@
     const framed = !quick && appearance().page_frame !== false;
     const look = quick ? Object.assign({}, appearance(), { sidebar_hidden: true }) : appearance();
     const measure = (lane, foot) => Layout.compute({ width: ui.viewport.width, height: ui.viewport.height, appearance: look, revealed: ui.revealed && !quick, sidebarWidth: ui.localWidth, least: ui.size.sidebar, framed, lane, foot });
-    const room = measure(0, 0).content;
+    const { content: room, mode } = measure(0, 0);
+    const undocked = !quick && mode !== 'docked';
+    if (ui.undocked !== undocked) {
+      ui.undocked = undocked;
+      renderPrompts();
+    }
     const rows = ui.find.open && !el.agentBar.hidden && room.width < LANE_FITS * ui.scale ? 2 : 1;
     const bar = (quick ? ui.size.bar : 0) + (ui.find.open || !el.agentBar.hidden ? ui.size.lane * rows : 0);
     setStyle(el.page, '--content-x', room.x + 'px');
@@ -2039,7 +2347,11 @@
     setData(el.lane, 'rows', String(rows));
     const asks = !el.floating.hidden;
     const foot = toastRoom(room.height - bar);
-    const lane = bar + (quick && asks ? placeFloating({ x: 0, y: bar, width: ui.viewport.width, height: room.height - bar - foot }) : 0);
+    const info = peekInfo();
+    const inPeek = !!info && ui.floatingOver === info.tab.id;
+    const above = asks && !inPeek && (quick || undocked);
+    const edge = quick ? { x: 0, y: 0, width: ui.viewport.width } : room;
+    const lane = bar + (above ? placeFloating({ x: edge.x, y: edge.y + bar, width: edge.width, height: room.height - bar - foot }) : 0);
     const radius = framed && ui.state.platform !== 'windows' ? PAGE_RADIUS : 0;
     const layout = measure(lane, foot);
     const slide = Layout.slides(ui.layout, layout) ? slideMs() : 0;
@@ -2064,7 +2376,6 @@
     if (layout.mode === 'hidden') leaveSidebar();
     if (opens && !ui.hovering && doc.activeElement === doc.body && doc.hasFocus()) focusSidebar();
     renderPanes(c);
-    const info = peekInfo();
     let peek = null;
     if (info) {
       const frame = Layout.peekFrame(ui.viewport.width, ui.viewport.height, info.mode, info.mode === 'pip' ? ui.size.pipBar : ui.size.bar);
@@ -2073,19 +2384,19 @@
       setStyle(el.peek, '--peek-w', frame.card.width + 'px');
       setStyle(el.peek, '--peek-h', frame.card.height + 'px');
       peek = frame.web;
-      if (asks && ui.floatingOver === info.tab.id) {
+      if (asks && inPeek) {
         const card = placeFloating(peek);
         peek = Object.assign({}, peek, { y: peek.y + card, height: peek.height - card });
       }
     }
     const shown = windowInfo().shown || [];
-    const overPane = asks && !quick && shown.includes(ui.floatingOver);
-    setStyle(el.floating, '--page-radius', radius + 'px');
-    setData(el.floating, 'over', overPane ? 'pane' : 'window');
+    const overPane = asks && !quick && !above && shown.includes(ui.floatingOver);
+    setStyle(el.floating, '--page-radius', (above && bar ? 0 : radius) + 'px');
+    setData(el.floating, 'over', overPane ? 'pane' : above && undocked ? 'page' : 'window');
     const split = splitOf(activeId());
     if (overPane) placeFloating(Layout.panes(c, split ? split.layout : 'columns', shown.length)[shown.indexOf(ui.floatingOver)]);
-    const overlay = ui.palette.open || !!(ui.menu && ui.menu.overlay) || overPane;
-    setHidden(el.backdrop, !((info && info.mode === 'panel') || ui.palette.open || layout.mode === 'overlay'));
+    const overlay = isModal() || !!(ui.menu && ui.menu.overlay) || overPane;
+    setHidden(el.backdrop, !((info && info.mode === 'panel') || isModal() || layout.mode === 'overlay'));
     const message = Layout.message(layout, overlay, peek, slide, radius, quick ? 0 : Layout.buttons(layout, ui.viewport.width));
     if (!Layout.sameMessage(message, ui.sent)) {
       ui.sent = message;
@@ -2273,7 +2584,7 @@
   }
 
   function leaveHovered() {
-    if (!ui.hovering || ui.menu || ui.drag || ui.downloadsOpen || ui.palette.open || doc.activeElement.closest('input')) return;
+    if (!ui.hovering || ui.menu || ui.drag || ui.downloadsOpen || isModal() || doc.activeElement.closest('input')) return;
     ui.revealed = false;
     relayout();
   }
@@ -2281,6 +2592,7 @@
   function closeOverlays() {
     closeMenu();
     closePalette();
+    closeClear();
   }
 
   function peekHolds() {
@@ -2300,17 +2612,31 @@
     return focusPage('tab');
   }
 
+  function stepInto(backwards) {
+    if (canFocus(doc.activeElement)) return;
+    reveal();
+    const stops = Array.from(el.app.querySelectorAll('button, input, summary, [tabindex]')).filter((node) => node.tabIndex >= 0 && canFocus(node));
+    const stop = stops[backwards ? stops.length - 1 : 0];
+    if (stop) stop.focus();
+    ui.away = false;
+  }
+
   function focusSidebar() {
     if (ui.kind === 'quick') return undefined;
     closeOverlays();
     if (peekHolds()) return afterPeek(focusSidebar);
+    const asked = (!ui.revealed && !el.floating.contains(doc.activeElement) && el.floating.querySelector('[data-focus], .prompt')) || (!el.sidebar.contains(origin()) && !holdsToast() && el.toastBox.querySelector('button'));
+    if (canFocus(asked)) {
+      asked.focus();
+      return ui.away ? takeFocus() : undefined;
+    }
     reveal();
     const key = Tree.tabStop(ui.rows, null);
     const prompt = el.prompts.querySelector('[data-focus], .prompt');
     if (prompt) prompt.focus();
     else if (key) focusRow(key);
     else el.urlInput.focus();
-    if (ui.away) takeFocus();
+    takeFocus();
     return undefined;
   }
 
@@ -2326,27 +2652,38 @@
     if (peekHolds()) return afterPeek(focusAgents);
     reveal();
     first.focus();
-    if (ui.away) takeFocus();
+    takeFocus();
     return undefined;
   }
 
-  function keepInPalette(event) {
+  function keepInside(dialog, event) {
     if (event.key !== 'Tab' || event.defaultPrevented) return;
-    const stops = Array.from(el.palette.querySelectorAll('input, button')).filter((node) => node.offsetParent);
+    const stops = Array.from(dialog.querySelectorAll('input, select, button')).filter((node) => node.offsetParent);
     const at = stops.indexOf(doc.activeElement);
     event.preventDefault();
     stops[(at + (event.shiftKey ? -1 : 1) + stops.length) % stops.length].focus();
   }
 
+  function leaveToInputMethod(event) {
+    if (event.isComposing || event.keyCode === INPUT_METHOD_KEY) event.stopImmediatePropagation();
+  }
+
   function onKey(event) {
-    if (ui.drag && event.key === 'Escape') return cancelDrag();
+    const back = event.key === 'Escape' && !event.defaultPrevented;
+    if (back) event.preventDefault();
+    if (ui.drag && back) return cancelDrag();
     if (ui.menu) return menuKey(event);
-    if (ui.palette.open && event.key === 'Escape' && !event.defaultPrevented) return closePalette();
-    if (ui.palette.open) return keepInPalette(event);
+    if (ui.palette.open && back) return closePalette();
+    if (ui.palette.open) return keepInside(el.palette, event);
+    if (ui.clear && back) return closeClear();
+    if (ui.clear) return keepInside(el.clear, event);
     contextKey(event);
-    if (event.key !== 'Escape' || event.defaultPrevented) return;
-    event.preventDefault();
+    if (!back) return;
     if (ui.downloadsOpen) return toggleDownloads(false);
+    if (holdsToast()) {
+      dismissToast(ui.toasts[0].id);
+      return rest();
+    }
     if (ui.find.open && el.findBar.contains(doc.activeElement)) return closeFind();
     if (peekInfo()) return fire('peek.close');
     if (ui.revealed) {
@@ -2381,13 +2718,17 @@
     root.addEventListener('pointermove', movePointer);
     root.addEventListener('pointerup', endPointer);
     root.addEventListener('pointercancel', cancelDrag);
+    el.sidebar.addEventListener('focusin', uncoverFocus);
     rove(el.favorites);
     rove(el.spaces);
+    el.spaces.addEventListener('keydown', spaceKey);
+    el.spaces.addEventListener('keydown', followSpaceKey);
     doc.addEventListener('contextmenu', (event) => event.target.closest('input') || event.preventDefault());
     doc.addEventListener('pointermove', watchEdge);
     doc.documentElement.addEventListener('pointerleave', leaveEdge);
     el.sidebar.addEventListener('pointerleave', leaveHovered);
     el.sidebar.addEventListener('wheel', onWheel, { passive: true });
+    el.spaces.addEventListener('wheel', scrollSpaces);
     el.resizer.addEventListener('pointerdown', beginResize);
     el.resizer.addEventListener('keydown', resizeKey);
     root.addEventListener('pointerdown', pressUrl, true);
@@ -2419,16 +2760,12 @@
         findStep(event.shiftKey);
       } else if (event.key === 'Escape') {
         event.preventDefault();
-        if (el.findField.value) {
-          el.findField.value = '';
-          findQuery();
-        } else {
-          closeFind();
-        }
+        closeFind();
       }
     });
     el.backdrop.addEventListener('pointerdown', () => {
       if (ui.palette.open) closePalette();
+      else if (ui.clear) closeClear();
       else if (peekInfo()) fire('peek.close');
       else if (ui.revealed) {
         ui.revealed = false;
@@ -2439,6 +2776,7 @@
       if (ui.menu && !event.target.closest('.menu')) closeMenu();
       if (ui.downloadsOpen && !event.target.closest('.downloads') && !event.target.closest('.sidebar-foot')) toggleDownloads(false, true);
     });
+    root.addEventListener('keydown', leaveToInputMethod, true);
     doc.addEventListener('keydown', onKey);
     root.addEventListener('resize', () => {
       ui.viewport = { width: root.innerWidth, height: root.innerHeight };
@@ -2461,7 +2799,7 @@
       const platform = ui.state && ui.state.platform;
       ui.state = message.state;
       if (ui.state.platform !== platform) refreshTips();
-      finished.forEach((download) => (ui.downloadsOpen ? say(download.text) : toast(download.text, download.failed)));
+      finished.forEach((download) => (ui.downloadsOpen ? say(download.text) : toast(download.text, download.failed, download.failed ? null : download)));
       if ((windowInfo().page || page) && windowInfo().page !== page) followPage();
       const after = !!appearance().sidebar_hidden;
       if (appearance().sidebar_width !== width && !el.app.classList.contains('resizing')) ui.localWidth = null;
@@ -2477,13 +2815,14 @@
     });
     bridge.on('toast', (message) => toast(message.text || message.message, !!message.error || message.level === 'error'));
     bridge.on('palette', (message) => openPalette(message.query || '', message.mode || 'new_tab'));
+    bridge.on('clear', (message) => openClear(message.whole || []));
     bridge.on('find', (message) => openFind(message.tab));
     bridge.on('downloads', (message) => toggleDownloads(true, message.quiet));
     bridge.on('agents', (message) => focusAgents(!!message.quiet));
     bridge.on('focus', (message) => {
       if (message.target === 'sidebar') focusSidebar();
       else if (message.target === 'page') showPage();
-      else if (message.target === 'prompt' && ui.layout && ui.layout.mode === 'hidden') reveal();
+      else if (message.target === 'first' || message.target === 'last') stepInto(message.target === 'last');
     });
   }
 

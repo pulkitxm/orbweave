@@ -114,6 +114,11 @@ pub fn memory(pid: u32) -> Option<u64> {
     parse_pss(&read(pid, "smaps_rollup")?)
 }
 
+pub fn handles(pid: u32) -> Option<(u64, u64)> {
+    let entries = |folder: &str| fs::read_dir(format!("/proc/{pid}/{folder}")).ok().map(|entries| entries.count() as u64);
+    entries("task").zip(entries("fd"))
+}
+
 pub fn claimed(pid: u32, _root: u32, mark: &str) -> bool {
     read(pid, "environ").is_some_and(|environ| has_mark(&environ, mark))
 }

@@ -11,7 +11,7 @@ use super::ffi::{
     gtk_settings_reset_property, webkit_web_view_set_background_color,
 };
 use super::{layout, registry, runtime, session_bus};
-use crate::types::{Event, World};
+use crate::types::{Event, WebViewId, World};
 
 const COLOR_SCHEME: &CStr = c"gtk-interface-color-scheme";
 const PREFER_DARK: &CStr = c"gtk-application-prefer-dark-theme";
@@ -232,7 +232,10 @@ pub(crate) fn report() {
 }
 
 fn color_blank(view: Ptr, dark: bool) {
-    let color = if dark { BLANK_DARK } else { BLANK_LIGHT };
+    paint(view, if dark { BLANK_DARK } else { BLANK_LIGHT });
+}
+
+fn paint(view: Ptr, color: [u8; 3]) {
     layout::set_backdrop(view, color);
     let [red, green, blue] = color.map(|part| f32::from(part) / 255.0);
     unsafe { webkit_web_view_set_background_color(view, &GdkRgba { red, green, blue, alpha: 1.0 }) };
@@ -305,6 +308,12 @@ pub(crate) fn choose(dark: Option<bool>) {
 impl super::App {
     pub fn set_color_mode(&mut self, dark: Option<bool>) {
         choose(dark);
+    }
+
+    pub fn set_waiting_color(&mut self, id: WebViewId, color: [u8; 3]) {
+        if let Some(view) = self.view(id) {
+            paint(view, color);
+        }
     }
 }
 

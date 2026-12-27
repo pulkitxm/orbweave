@@ -6,6 +6,15 @@ pub fn between(before: &Value, after: &Value) -> Vec<Value> {
     changes
 }
 
+pub fn at(mut path: Vec<Value>, before: Option<&Value>, after: &Value) -> Vec<Value> {
+    let Some(before) = before else {
+        return vec![json!({ "at": path, "value": after })];
+    };
+    let mut changes = Vec::new();
+    compare(&mut path, before, after, &mut changes);
+    changes
+}
+
 fn compare(path: &mut Vec<Value>, before: &Value, after: &Value, changes: &mut Vec<Value>) {
     match (before, after) {
         (Value::Object(old), Value::Object(new)) => {

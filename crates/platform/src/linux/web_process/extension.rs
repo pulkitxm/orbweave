@@ -12,6 +12,7 @@ const PRIVACY: &CStr = c"orbweave.privacy";
 const SEND_PRIVACY_SIGNAL: u32 = 1;
 const SEPARATE_CACHES: u32 = 2;
 const TRIM_REFERRER: u32 = 4;
+const REFUSE_PLANTED_SIGN_INS: u32 = 8;
 const LONG_AGO: &CStr = c"Thu, 01 Jan 1970 00:00:00 GMT";
 const PIDFD_OPEN: c_long = 434;
 const TRUE: c_int = 1;
@@ -141,12 +142,31 @@ unsafe fn trim_referrer(request: Ptr, headers: Ptr) {
     }
 }
 
+unsafe fn names_a_person(address: *const c_char) -> bool {
+    !address.is_null() && unsafe { (0..origin_length(address)).any(|at| *address.add(at) == b'@' as c_char) }
+}
+
+unsafe fn plants_a_sign_in(page: Ptr, request: Ptr, headers: Ptr) -> bool {
+    unsafe {
+        let address = webkit_uri_request_get_uri(request);
+        names_a_person(address)
+            && !is(soup_message_headers_get_one(headers, c"Sec-Fetch-Dest".as_ptr()), c"document")
+            && !Host::of(webkit_web_page_get_uri(page)).shares_site(&Host::of(address))
+    }
+}
+
 unsafe extern "C" fn on_request(page: Ptr, request: Ptr, _redirected: Ptr, _data: Ptr) -> c_int {
     let protections = PROTECTIONS.load(Ordering::Relaxed);
     unsafe {
         let headers = webkit_uri_request_get_http_headers(request);
         if headers.is_null() {
             return FALSE;
+        }
+        if !soup_message_headers_get_one(headers, c"Ping-To".as_ptr()).is_null() {
+            return TRUE;
+        }
+        if protections & REFUSE_PLANTED_SIGN_INS != 0 && plants_a_sign_in(page, request, headers) {
+            return TRUE;
         }
         if protections & SEND_PRIVACY_SIGNAL != 0 {
             soup_message_headers_replace(headers, c"Sec-GPC".as_ptr(), c"1".as_ptr());

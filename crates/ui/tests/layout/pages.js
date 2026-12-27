@@ -271,5 +271,5 @@
     return { ran, problems };
   }
 
-  root.LayoutPages = { pages };
+  root.LayoutPages = { pages, open, until, spaces, filled, SETTINGS, LIBRARY };
 })(globalThis);

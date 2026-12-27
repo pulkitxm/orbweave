@@ -24,6 +24,7 @@ const PRIVACY: &CStr = c"orbweave.privacy";
 const SEND_PRIVACY_SIGNAL: u32 = 1;
 const SEPARATE_CACHES: u32 = 2;
 const TRIM_REFERRER: u32 = 4;
+const REFUSE_PLANTED_SIGN_INS: u32 = 8;
 const LOAD_COMMITTED: c_int = 2;
 const SC_CLK_TCK: c_int = 2;
 const USER_TICKS: usize = 11;
@@ -76,6 +77,7 @@ fn request_protections(protections: Protections) -> u32 {
     wanted(protections.global_privacy_control, SEND_PRIVACY_SIGNAL)
         | wanted(protections.separate_caches, SEPARATE_CACHES)
         | wanted(protections.trim_referrer, TRIM_REFERRER)
+        | wanted(protections.block_third_party_cookies, REFUSE_PLANTED_SIGN_INS)
 }
 
 unsafe extern "C" fn on_process_starts(context: Ptr, _data: Ptr) {
@@ -120,11 +122,14 @@ fn identify(view: Ptr, id: WebViewId) {
 unsafe extern "C" fn on_identified(view: Ptr, result: Ptr, data: Ptr) {
     let (id, request) = *unsafe { Box::from_raw(data.cast::<(WebViewId, u64)>()) };
     let process = received_process(view, result);
-    PROCESSES.with_borrow_mut(|processes| {
-        if let Some(page) = processes.pages.get_mut(&id).filter(|page| page.request == request) {
-            page.process = process;
-        }
+    let alive = process.is_some();
+    let latest = PROCESSES.with_borrow_mut(|processes| {
+        let page = processes.pages.get_mut(&id).filter(|page| page.request == request);
+        page.map(|page| page.process = process).is_some()
     });
+    if latest {
+        super::asked::page_answers(view, id, alive);
+    }
 }
 
 fn received_process(view: Ptr, result: Ptr) -> Option<OwnedFd> {
@@ -184,6 +189,16 @@ fn measure(process: &OwnedFd) -> Option<PageUsage> {
         cpu_ms: parse_cpu_ms(&read("stat")?, ticks_per_second())?,
     };
     (pid_of(process) == Some(pid)).then_some(usage)
+}
+
+pub(crate) fn may_share(id: WebViewId, other: WebViewId) -> bool {
+    PROCESSES.with_borrow(|processes| {
+        let own = processes.pages.get(&id).and_then(|page| page.process.as_ref());
+        processes.pages.get(&other).is_some_and(|page| match (own, &page.process) {
+            (Some(own), Some(other)) => pid_of(own).is_some_and(|own| pid_of(other) == Some(own)),
+            _ => true,
+        })
+    })
 }
 
 pub(crate) fn usage(id: WebViewId) -> Option<PageUsage> {

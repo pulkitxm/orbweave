@@ -18,6 +18,16 @@ opening.onupgradeneeded = () => opening.result.createObjectStore("items").put("i
 opening.onsuccess = () => { opening.result.close(); document.title = "ready"; };
 </script>"##;
 
+const EDITOR: &str = r##"<!doctype html><title>ready</title><div id=editor contenteditable>Text</div><div id=plain contenteditable></div><input id=line><script>
+localStorage.setItem("token", "local-4711");
+document.getElementById("editor").addEventListener("paste", (event) => {
+  event.preventDefault();
+  const rich = event.clipboardData.getData("text/html");
+  if (rich) event.target.closest("#editor").innerHTML = rich;
+  else event.target.closest("#editor").textContent = event.clipboardData.getData("text/plain");
+});
+</script>"##;
+
 const IDB: &str = r#"const read = (idb) => new Promise((done, fail) => {
   const opening = idb.open("app", 1);
   opening.onerror = () => fail(opening.error);
@@ -85,6 +95,7 @@ impl Site {
         let router = Router::new()
             .get("/", |_req: Request, ex: &mut Exchange<'_>| ex.respond(html(HOME).header("Set-Cookie", "sid=plum; HttpOnly; Path=/")))
             .get("/plain", |_req: Request, ex: &mut Exchange<'_>| ex.respond(html("<title>plain</title><p>plain</p>")))
+            .get("/editor", |_req: Request, ex: &mut Exchange<'_>| ex.respond(html(EDITOR)))
             .get("/part", |_req: Request, ex: &mut Exchange<'_>| ex.respond(html("<p>part</p>")))
             .get("/opener", |_req: Request, ex: &mut Exchange<'_>| {
                 ex.respond(html("<title>ready</title><button id=go onclick=\"localStorage.setItem('token', 'local-plum'); window.open('about:blank')\">Go</button>"))
@@ -274,7 +285,35 @@ fn the_other_commands_that_carry_a_script_ask_the_same_question() {
     browser.eventually("the watcher to stop at the other site", || seen("the script was allowed on"));
     browser.agent_json("alpha", &["click", "css:#load", "--tab", &tab]);
     browser.agent_json("alpha", &["wait", "for", "--text", "part", "--tab", &tab]);
-    assert_eq!(listed(&browser, &tab)["title"], "ready", "the canned answer stays on the site it was allowed on");
+    titled(&browser, &tab, "ready");
+    let told = browser.human_json(&["evaluate", "document.title", "--tab", &tab]);
+    assert_eq!(told["value"], "ready", "the canned answer stays on the site it was allowed on");
+}
+
+#[test]
+fn formatted_text_that_a_page_inserts_asks_like_a_script() {
+    let site = Site::start();
+    let browser = Instance::launch();
+    let here = site.url("");
+    let tab = open(&browser, &site.url("/editor"));
+    let markup = "<b>bold</b><img src=data:, onerror=\"document.title = 'pasted ' + localStorage.getItem('token')\">";
+    let rich = ["paste", "css:#editor", "--html", markup, "--tab", &tab];
+    browser.agent_json("alpha", &["paste", "css:#editor", "--text", markup, "--tab", &tab]);
+    let run = browser.agent("alpha", &rich);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!(listed(&browser, &tab)["title"], "ready", "nothing the agent pasted ran before the answer");
+    assert!(run.stderr.starts_with("approval_required: run scripts on "), "{} {}", run.stdout, run.stderr);
+    answer(&browser, &asked(&browser, &rich, &here), "allow_once");
+    browser.agent_json("alpha", &rich);
+    titled(&browser, &tab, "pasted local-4711");
+
+    let space = scratch(&browser);
+    let other = open_in(&browser, Some(&space), &site.url("/editor"), "ready");
+    browser.agent_json("alpha", &["paste", "css:#plain", "--html", "<b>bold</b> words", "--tab", &other]);
+    let bold = "document.querySelector('#plain b').textContent + document.querySelector('#plain').textContent";
+    assert_eq!(evaluate(&browser, &other, bold)["value"], "boldbold words");
+    browser.agent_json("alpha", &["paste", "css:#line", "--html", "<b>bold</b> words", "--tab", &other]);
+    assert_eq!(evaluate(&browser, &other, "document.querySelector('#line').value")["value"], "bold words");
 }
 
 #[test]

@@ -1,5 +1,11 @@
 .start {
-  padding-top: 16vh;
+  padding-top: calc(2 * var(--space-16));
+}
+
+@media (max-height: 30rem) {
+  .start {
+    padding-top: var(--space-16);
+  }
 }
 
 .start-search {

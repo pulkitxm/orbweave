@@ -175,8 +175,10 @@ unsafe extern "C" {
 unsafe extern "C" {
     pub static AVFileTypeMPEG4: &'static NSString;
     pub static AVMediaTypeVideo: &'static NSString;
+    pub static AVVideoAllowFrameReorderingKey: &'static NSString;
     pub static AVVideoCodecKey: &'static NSString;
     pub static AVVideoCodecTypeH264: &'static NSString;
+    pub static AVVideoCompressionPropertiesKey: &'static NSString;
     pub static AVVideoWidthKey: &'static NSString;
     pub static AVVideoHeightKey: &'static NSString;
 }

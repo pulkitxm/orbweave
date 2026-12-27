@@ -15,6 +15,13 @@ mod scenario {
 
     use orbweave_platform::slices::env::{BarStyle, HighlightBox, Overlay, RecorderOptions, RecordingSummary, Ripple, VideoFormat};
     use orbweave_platform::{App, Content, Event, Parent, Rect, Store, WebViewId, WebViewOptions, run, set_hidden};
+    use windows::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree};
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+    };
+    use windows::Win32::System::Threading::{
+        GetThreadDescription, OpenThread, ResumeThread, SuspendThread, THREAD_QUERY_LIMITED_INFORMATION, THREAD_SUSPEND_RESUME,
+    };
 
     const HOST_SIZE: (f64, f64) = (640.0, 400.0);
     const WATCHDOG: Duration = Duration::from_secs(180);
@@ -185,6 +192,77 @@ mod scenario {
         (duration * 1000).checked_div(scale)
     }
 
+    struct Recorder(HANDLE);
+
+    impl Recorder {
+        fn paused() -> Self {
+            let handle = recorder_thread().unwrap_or_else(|| fail("the recorder thread was not found"));
+            check(unsafe { SuspendThread(handle) } != u32::MAX, "the recorder thread is paused");
+            Self(handle)
+        }
+
+        fn resume(self) {
+            check(unsafe { ResumeThread(self.0) } != u32::MAX, "the recorder thread goes on");
+            let _ = unsafe { CloseHandle(self.0) };
+        }
+    }
+
+    fn recorder_thread() -> Option<HANDLE> {
+        let list = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) }.ok()?;
+        let mut entry = THREADENTRY32 { dwSize: u32::try_from(size_of::<THREADENTRY32>()).ok()?, ..Default::default() };
+        let mut found = None;
+        let mut more = unsafe { Thread32First(list, &mut entry) }.is_ok();
+        while more && found.is_none() {
+            if entry.th32OwnerProcessID == std::process::id() {
+                found = named_recorder(entry.th32ThreadID);
+            }
+            more = unsafe { Thread32Next(list, &mut entry) }.is_ok();
+        }
+        let _ = unsafe { CloseHandle(list) };
+        found
+    }
+
+    fn named_recorder(thread: u32) -> Option<HANDLE> {
+        let handle = unsafe { OpenThread(THREAD_SUSPEND_RESUME | THREAD_QUERY_LIMITED_INFORMATION, false, thread) }.ok()?;
+        let named = unsafe { GetThreadDescription(handle) }.is_ok_and(|name| {
+            let recorder = unsafe { name.to_string() }.is_ok_and(|name| name == "recorder");
+            unsafe { LocalFree(Some(HLOCAL(name.0.cast()))) };
+            recorder
+        });
+        if !named {
+            let _ = unsafe { CloseHandle(handle) };
+        }
+        named.then_some(handle)
+    }
+
+    fn finish_hung(app: &mut App, id: u32, path: PathBuf) {
+        let recorder = Recorder::paused();
+        let started = Instant::now();
+        let finished = move |app: &mut App, result: Result<RecordingSummary, String>| {
+            let waited = started.elapsed();
+            let error = result.err().unwrap_or_else(|| fail("a hung encoder finished"));
+            check(error.starts_with("the video encoder stopped answering"), &error);
+            check(error.contains(&path.display().to_string()), "the message names the file");
+            check(waited < Duration::from_secs(20), &format!("given up after {waited:?}"));
+            check(path.exists(), "the recording is kept");
+            recorder.resume();
+            wait_for_movie(app, path, Instant::now());
+        };
+        app.env_record_finish(id, None, Box::new(finished));
+    }
+
+    fn wait_for_movie(app: &mut App, path: PathBuf, started: Instant) {
+        if std::fs::read(&path).is_ok_and(|file| movie_ms(&file).is_some()) {
+            let _ = std::fs::remove_file(&path);
+            check(true, "an encoder that answers again still completes the file");
+            next(app);
+        } else if started.elapsed() > WAIT_LIMIT {
+            fail("the recording was not completed after the hang");
+        } else {
+            later(app, move |app| wait_for_movie(app, path, started));
+        }
+    }
+
     fn check_format(app: &mut App, wanted: VideoFormat, expected: Result<VideoFormat, &'static str>) {
         app.env_video_format(
             wanted,
@@ -231,6 +309,15 @@ mod scenario {
             );
             let dropped = |_: &mut App, result| check(result == Ok(false), &format!("second frame {result:?}"));
             app.env_record_frame(id, page(), Overlay::default(), 10, false, Box::new(dropped));
+        });
+        step("an encoder that hangs ends the recording soon and keeps its file", |app| {
+            let options = options("hung.mp4", VideoFormat::Mp4);
+            let id = begin(app, &options);
+            let first = move |app: &mut App, result| {
+                check(result == Ok(true), &format!("frame before the hang {result:?}"));
+                later(app, move |app| finish_hung(app, id, options.path));
+            };
+            app.env_record_frame(id, page(), Overlay::default(), 0, false, Box::new(first));
         });
         step("an empty recording leaves no file", |app| {
             let options = options("empty.mp4", VideoFormat::Mp4);

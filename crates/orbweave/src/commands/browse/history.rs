@@ -2,11 +2,12 @@ use std::cell::{Cell, OnceCell};
 use std::path::PathBuf;
 use std::thread::JoinHandle;
 
-use orbweave_core::history::{History, Hit, Query};
+use orbweave_core::history::{History, Hit, Query, Settling};
+use orbweave_platform::App;
 use orbweave_registry::{Field, Permission, Shape};
 use serde_json::{Value, json};
 
-use super::util::{int, readable_spaces, since_ms, spec, strings, text};
+use super::util::{flag, int, readable_spaces, since_ms, spec, strings, text};
 use crate::browser::Browser;
 use crate::command::{Command, Ctx, Responder};
 use crate::error::{CommandError, ErrorCode};
@@ -52,8 +53,8 @@ impl Ledger {
         self.trouble.take()
     }
 
-    pub fn flush(&mut self) -> std::io::Result<()> {
-        self.history.get_mut().map_or(Ok(()), History::flush)
+    pub fn settling(&mut self) -> std::io::Result<Option<Settling>> {
+        self.history.get_mut().map_or(Ok(None), History::settling)
     }
 }
 
@@ -209,10 +210,16 @@ fn clear() -> Command {
             Field::optional("since", "Only visits within this span, such as 1h; leave out to clear everything", Shape::string()),
             Field::optional("url", "Only visits to these URLs", Shape::array(Shape::string())),
             Field::optional("space", "Only this Space; defaults to every Space", Shape::string()),
+            Field::optional("archive", "Also forget the closed tabs of the archive; they stay otherwise", Shape::Bool)
+                .with_default(json!(false)),
         ],
-        output: Shape::object(vec![Field::required("removed", "How many visits were removed", Shape::integer())]),
+        output: Shape::object(vec![
+            Field::required("removed", "How many visits were removed", Shape::integer()),
+            Field::required("archived", "How many archived tabs were removed", Shape::integer()),
+        ]),
         examples: &[
             ex!("Clear the last hour", r#"{"since":"1h"}"#, "history clear --since 1h"),
+            ex!("Clear everything, closed tabs too", r#"{"archive":true}"#, "history clear --archive"),
             ex!("Forget one page", r#"{"url":["https://example.com/"]}"#, "history clear --url https://example.com/"),
         ],
         ..spec(
@@ -225,7 +232,7 @@ fn clear() -> Command {
             Permission::Sensitive,
         )
     };
-    Command::new(spec, run_clear).with_text(|value| format!("removed {} visits", value.get("removed").unwrap_or(&Value::Null)))
+    Command::new(spec, run_clear).with_text(|value| format!("removed {} visits and {} archived tabs", value["removed"], value["archived"]))
 }
 
 fn run_clear(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
@@ -241,7 +248,7 @@ fn run_clear(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         None if ctx.caller.is_agent() => {
             let spaces = super::util::writable_spaces(ctx.browser, ctx.caller);
             if spaces.is_empty() {
-                return responder.ok(json!({ "removed": 0 }));
+                return responder.ok(json!({ "removed": 0, "archived": 0 }));
             }
             spaces
         }
@@ -249,24 +256,44 @@ fn run_clear(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
     };
     let urls = strings(&args, "url");
     let spaces = (!spaces.is_empty()).then_some(spaces);
-    crate::commands::env::bounce::before_history_clears(ctx.browser, spaces.as_deref());
-    let history = ctx.browser.browse.history.get_mut();
+    match forget_visits(ctx.browser, ctx.app, spaces.clone(), since, &urls) {
+        Ok(removed) => {
+            let archive = flag(&args, "archive") == Some(true);
+            let archived = if archive { forget_closed(ctx.browser, spaces.as_deref(), since, &urls) } else { 0 };
+            responder.ok(json!({ "removed": removed, "archived": archived }));
+        }
+        Err(error) => responder.fail(error),
+    }
+}
+
+pub fn forget_closed(browser: &mut Browser, spaces: Option<&[String]>, since: Option<i64>, urls: &[String]) -> usize {
+    let archived = browser.state.forget_closed(spaces, since, urls);
+    browser.persist.clear_copies();
+    browser.changed();
+    archived
+}
+
+pub fn forget_visits(
+    browser: &mut Browser,
+    app: &mut App,
+    spaces: Option<Vec<String>>,
+    since: Option<i64>,
+    urls: &[String],
+) -> Result<usize, CommandError> {
+    crate::commands::env::bounce::before_history_clears(browser, spaces.as_deref());
+    let history = browser.browse.history.get_mut();
     let result = if urls.is_empty() {
         history.clear(spaces.as_deref(), since, None)
     } else {
         urls.iter().try_fold(0, |total, url| history.clear(spaces.as_deref(), since, Some(url)).map(|removed| total + removed))
     };
-    crate::commands::env::bounce::settle(ctx.browser, ctx.app);
-    match result {
-        Ok(removed) => {
-            for space in spaces.unwrap_or_else(|| ctx.browser.state.spaces.iter().map(|space| space.id.clone()).collect()) {
-                super::translate::clear(ctx.browser, &space);
-            }
-            ctx.browser.windows.mark_dirty();
-            responder.ok(json!({ "removed": removed }));
-        }
-        Err(error) => responder.fail(CommandError::new(ErrorCode::NotActionable, format!("cannot rewrite history: {error}"))),
+    crate::commands::env::bounce::settle(browser, app);
+    let removed = result.map_err(|error| CommandError::new(ErrorCode::NotActionable, format!("cannot rewrite history: {error}")))?;
+    for space in spaces.unwrap_or_else(|| browser.state.spaces.iter().map(|space| space.id.clone()).collect()) {
+        super::translate::clear(browser, &space);
     }
+    browser.windows.mark_dirty();
+    Ok(removed)
 }
 
 #[cfg(test)]

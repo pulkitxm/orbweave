@@ -110,24 +110,60 @@
     const settings = (list) => Object.assign(defaults(), { search_engines: list });
     open(null, (page) => {
       page.state({ settings: settings(engines), platform: 'linux', spaces: [] });
-      page.find('Make default: Beta').focus();
+      page.find('Remove Beta').focus();
       page.state({ settings: settings(engines.concat({ keyword: 'c', name: 'Gamma', url: 'https://c.test/%s' })), platform: 'linux', spaces: [] });
-      eq(page.doc.activeElement.getAttribute('aria-label'), 'Make default: Beta');
+      eq(page.doc.activeElement.getAttribute('aria-label'), 'Remove Beta');
       page.state({ settings: settings(engines.slice(0, 1)), platform: 'linux', spaces: [] });
       eq(page.doc.activeElement.getAttribute('aria-label'), 'Search engines');
     });
   });
 
-  test('deleting all history asks twice and forgets the first press when focus leaves', () => {
+  test('clearing browsing data opens the one dialog and clears nothing by itself', () => {
     open(null, (page) => {
-      const button = page.doc.body.all((n) => n.tagName === 'button' && n.textContent === 'Delete all history')[0];
-      button.fire('click');
-      eq([button.textContent, root.OrbSettingsPage.view.said.textContent], ['Delete all history now', 'Press again to delete all history']);
-      button.fire('blur');
-      eq([button.textContent, page.sent('history.clear').length], ['Delete all history', 0]);
-      button.fire('click');
-      button.fire('click');
-      eq(page.sent('history.clear').length, 1);
+      page.press('Clear browsing data\u2026');
+      eq([page.sent('data.clear.show').length, page.sent('data.clear').length, page.sent('history.clear').length], [1, 0, 0]);
+    });
+  });
+
+  test('kept permission answers are listed by site and Space, changed and reset', () => {
+    open(null, (page) => {
+      const spaces = (answers) => [{ id: 's1', name: 'Home', site_permissions: answers }, { id: 's2', name: 'Work', site_permissions: {} }];
+      const site = 'https://meet.test';
+      const label = 'Camera for ' + site + ' in Home';
+      page.state({ settings: defaults(), platform: 'linux', spaces: spaces({ [site]: { camera: true, microphone: false } }) });
+      const select = page.find(label);
+      eq([select.value, page.find('Microphone for ' + site + ' in Home').value], ['allow', 'block']);
+      select.value = 'block';
+      select.fire('change');
+      eq(page.sent('site.permissions.set'), [{ answer: 'block', site, permission: 'camera', space: 's1' }]);
+      page.click('Reset ' + label);
+      eq(page.sent('site.permissions.reset'), [{ site, permission: 'camera', space: 's1' }]);
+      page.state({ settings: defaults(), platform: 'linux', spaces: spaces({}) });
+      eq([page.find(label), page.doc.activeElement.getAttribute('aria-label')], [undefined, 'Site permissions']);
+    });
+  });
+
+  test('a number loses its error as soon as it is right again', () => {
+    const key = 'privacy.filter_update_hours';
+    open({ [key]: 24 }, (page) => {
+      const input = page.find(spec(key).label);
+      const told = () => [input.value, page.doc.getElementById('field-privacy-filter_update_hours-error').textContent, input.getAttribute('aria-invalid')];
+      const enter = (value) => {
+        input.value = value;
+        input.fire('input');
+        input.fire('change');
+      };
+      const again = (hours) => page.state({ settings: defaults({ [key]: hours }), platform: 'linux', spaces: [] });
+      enter('0');
+      eq(told(), ['0', 'Between 1 and 720', 'true']);
+      again(24);
+      eq(told(), ['0', 'Between 1 and 720', 'true'], 'news from the browser keeps what was typed next to its error');
+      input.value = '48';
+      input.fire('input');
+      eq(told(), ['48', '', null], 'the error goes while the value is typed');
+      enter('0');
+      again(12);
+      eq(told(), ['12', '', null], 'a new value from elsewhere takes the error away');
     });
   });
 
@@ -237,7 +273,7 @@
       type(page, 'zoom');
       const rows = page.doc.getElementById('field-general-shortcuts').all((n) => n.className === 'field' && n.getAttribute('data-miss') === null);
       eq(rows.map((row) => row.all((n) => n.className === 'field-label')[0].textContent), ['Zoom in', 'Actual size']);
-      eq(root.OrbSettingsPage.view.matches.textContent, '2 matches in Shortcuts');
+      eq(root.OrbSettingsPage.view.matches.textContent, '3 matches in Shortcuts and Appearance');
     });
   });
 

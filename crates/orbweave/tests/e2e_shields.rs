@@ -291,6 +291,52 @@ fn scriptlets_run_only_on_the_sites_that_ask_for_them() {
     );
 }
 
+fn middle(mut values: Vec<f64>) -> f64 {
+    values.sort_by(f64::total_cmp);
+    values[values.len() / 2]
+}
+
+#[test]
+#[ignore = "set ORBWEAVE_FILTER_LISTS to a folder with easylist.txt and easyprivacy.txt"]
+fn real_lists_cost_each_page_little() {
+    const PAGES: &[(&str, &str)] = &[(
+        "page",
+        "<div id=shop></div><script>
+           for (let id = 0; id < 400; id += 1) { const item = document.createElement('div'); item.className = `item card-${id}`; item.id = `item-${id}`; item.textContent = 'orb ' + id; shop.append(item); }
+           for (let id = 0; id < 60; id += 1) { const script = document.createElement('script'); script.src = `http://localhost:${location.port}/js/part-${id}.js`; document.body.append(script); }
+         </script>",
+    )];
+    const TIME: &str = "const entry = performance.getEntriesByType('navigation')[0]; return entry.loadEventEnd - entry.startTime";
+    let folder = std::path::PathBuf::from(std::env::var("ORBWEAVE_FILTER_LISTS").expect("ORBWEAVE_FILTER_LISTS"));
+    let site = Site::start(PAGES);
+    for lists in [false, true] {
+        let session = Session::launch_seeded(|data| {
+            let filters = data.join("filters");
+            std::fs::create_dir_all(&filters).expect("filters folder");
+            for name in ["easylist.txt", "easyprivacy.txt"].iter().filter(|_| lists) {
+                std::fs::copy(folder.join(name), filters.join(name)).expect("list");
+            }
+        });
+        let started = std::time::Instant::now();
+        if lists {
+            eventually("the filter lists", || (session.ok("shields.status", json!({}))["ready"] == json!(true)).then_some(()));
+        }
+        let ready = started.elapsed();
+        let tab = session.open(&site.url("/page?0"));
+        let loads = (1..=25).map(|turn| {
+            visit(&session, &tab, &site.url(&format!("/page?{turn}")));
+            eval(&session, &tab, TIME).as_f64().expect("a time")
+        });
+        let load = middle(loads.collect());
+        let used = session.ok("perf.metrics", json!({ "tab": tab }));
+        let megabytes = used["memory_bytes"].as_f64().unwrap_or_default() / 1048576.0;
+        println!(
+            "lists {lists}: ready after {ready:?}, page loaded in {load:.0} ms, {megabytes:.0} MB, {} ms of processor time",
+            used["cpu_ms"]
+        );
+    }
+}
+
 #[test]
 fn a_replaced_script_counts_as_loaded_and_listed_parameters_leave_links() {
     const LIST: &str = "/js/needed.js$script,redirect=noop.js\n/js/blocked.js\n||127.0.0.1^$removeparam=ref\n";

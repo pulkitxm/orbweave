@@ -15,6 +15,7 @@ use orbweave_net::endpoint::RunDir;
 use orbweave_net::http::{Exchange, Request, Response, Router, Server, ServerConfig};
 use screen::{ALT, CONTROL, Screen, on_page};
 use serde_json::{Value, json};
+use support::OwnTime;
 
 const PAGE: [u8; 3] = [32, 48, 64];
 const ONE: u32 = 10;
@@ -51,13 +52,14 @@ struct Pulse {
 impl Pulse {
     fn of(screen: &Screen) -> Pulse {
         let (longest, done) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicBool::new(false)));
+        let browser = screen.process();
         let folder: PathBuf = screen.data_dir().join("run");
         let (most, stop) = (longest.clone(), done.clone());
         let beat = std::thread::spawn(move || {
             let endpoint = RunDir::new(folder).live_endpoint().ok().flatten().expect("the browser is running");
             let mut connection = Connection::open(&endpoint, &json!({ "client": "cli", "human": true })).expect("connect to the browser");
             while !stop.load(Ordering::SeqCst) {
-                let asked = Instant::now();
+                let asked = OwnTime::of(browser);
                 connection.request(RUN, json!({ "id": "spaces.list", "args": {} })).expect("an answer");
                 most.fetch_max(asked.elapsed().as_millis() as u64, Ordering::SeqCst);
                 std::thread::sleep(Duration::from_millis(5));
@@ -154,7 +156,7 @@ fn a_long_session_stays_quick_and_comes_back() {
     screen.titled(&sign_in, "welcome");
     keyboard_on_page(&screen, "signing in");
 
-    let closed = std::net::TcpListener::bind("127.0.0.1:0").expect("a port").local_addr().expect("its address");
+    let closed = support::closed_address();
     let address = format!("http://{closed}/");
     pulse.during("a page that fails", || screen.refused("tab.open", json!({ "url": address, "background": false })));
     pulse.during("another try", || screen.key(&[CONTROL], RELOAD));

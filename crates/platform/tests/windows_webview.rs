@@ -11,13 +11,14 @@ mod scenario {
     use std::cell::RefCell;
     use std::collections::{HashMap, VecDeque};
     use std::io::{Read, Write};
-    use std::net::TcpListener;
+    use std::net::{TcpListener, TcpStream};
     use std::path::PathBuf;
+    use std::sync::Mutex;
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
     use orbweave_platform::{
-        App, Content, Cookie, DialogKind, Event, HostId, Key, Modifiers, Parent, Rect, Store, UserScript, WebViewId, WebViewOptions,
-        WindowId, WindowOptions, World, run, set_chrome_resolver,
+        App, Content, Cookie, Corners, DialogKind, Event, HostId, Key, Modifiers, Parent, Rect, Store, UserScript, WebViewId,
+        WebViewOptions, WindowId, WindowOptions, World, run, set_chrome_resolver,
     };
 
     const HOST_SIZE: (f64, f64) = (800.0, 600.0);
@@ -54,6 +55,18 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
 
     const SERVED_PAGE: &str = "<!doctype html><html><head><title>Served</title></head><body>served page</body></html>";
 
+    const FAILURE_PAGE: &str = "return [document.querySelector(\"h1\")?.textContent, document.getElementById(\"happened\")?.textContent, document.activeElement?.id].join(\" \");";
+
+    const FAILURE_WORDS: &str = "This page did not open The site refused the connection. retry";
+
+    const LINK_BODY: &str = "<!doctype html><a href=\"/one\" style=\"position:fixed;left:0;top:0;width:200px;height:100px\">one</a>";
+    const DARK_BODY: &str =
+        "<!doctype html><meta name=\"color-scheme\" content=\"dark\"><body style=\"background:rgb(32,48,64)\">dark</body>";
+    const DARK_COLOR: [u8; 3] = [32, 48, 64];
+    const SLOW_ANSWER: Duration = Duration::from_millis(1500);
+    const LAST_LOOK: Duration = Duration::from_millis(500);
+    static ASKED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
     const CLIPBOARD_TEXT: &str = "orbweave clipboard check \u{e9}";
 
     #[derive(Default)]
@@ -76,6 +89,7 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
         probe: Option<WebViewId>,
         probe_failures: Vec<String>,
         closed_url: String,
+        closed_port: u16,
         crash_expected: bool,
         upload: Option<PathBuf>,
         choosers: Vec<bool>,
@@ -83,6 +97,10 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
         survivor: Option<WebViewId>,
         dialogs: Vec<(DialogKind, String, Option<String>)>,
         new_windows: Vec<(String, bool)>,
+        behind: Vec<(String, bool)>,
+        left: Option<WebViewId>,
+        waiting: Option<WebViewId>,
+        pixels: Vec<[u8; 3]>,
         permissions: Vec<(String, String)>,
         passed: usize,
     }
@@ -286,6 +304,9 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
                 with_state(|state| state.probe_failures.push(format!("{url}: {error}")));
             }
             Event::LoadFailed { url, error, .. } => fail(&format!("load failed for {url}: {error}")),
+            Event::Dialog { webview, .. } if STATE.with_borrow(|state| state.waiting == Some(webview)) => {
+                check(app.show_dialog_in_page(webview), "question over the page");
+            }
             Event::Dialog { kind, message, default, reply, .. } => {
                 with_state(|state| state.dialogs.push((kind, message, default)));
                 reply(match kind {
@@ -294,7 +315,10 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
                     DialogKind::Alert | DialogKind::BeforeUnload => None,
                 });
             }
-            Event::NewWindowRequested { url, user_gesture, .. } => with_state(|state| state.new_windows.push((url, user_gesture))),
+            Event::NewWindowRequested { url, user_gesture, behind, .. } => with_state(|state| {
+                state.behind.push((url.clone(), behind));
+                state.new_windows.push((url, user_gesture));
+            }),
             Event::FileChooser { multiple, reply, .. } => {
                 let upload = with_state(|state| {
                     state.choosers.push(multiple);
@@ -406,8 +430,8 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
             expect_eval(app, page(), World::Page, "return document.visibilityState;", "visible", "visibility in host");
         });
         step("requestAnimationFrame runs in the host", |app| {
-            let js = "return await new Promise((resolve) => { let frames = 0; const tick = () => { frames += 1; if (frames === 10) resolve(true); else requestAnimationFrame(tick); }; requestAnimationFrame(tick); setTimeout(() => resolve(false), 5000); });";
-            expect_eval(app, page(), World::Page, js, "true", "ten frames");
+            let js = "return await new Promise((resolve) => { let quick = 0; let all = 0; let last = performance.now(); const tick = () => { const now = performance.now(); if (now - last < 100) quick += 1; last = now; all += 1; if (quick === 10 || all === 40) resolve(quick === 10); else requestAnimationFrame(tick); }; requestAnimationFrame(tick); });";
+            expect_eval(app, page(), World::Page, js, "true", "ten quick rAF frames among forty");
         });
         step("snapshot PNG matches the view size", |app| {
             app.snapshot(
@@ -659,10 +683,55 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
                 .and_then(|listener| listener.local_addr())
                 .map(|address| address.port())
                 .unwrap_or_else(|error| fail(&format!("closed port: {error}")));
-            let url = format!("http://127.0.0.1:{closed}/");
-            with_state(|state| state.closed_url = url.clone());
+            let url = format!("http://127.0.0.1:{closed}/page");
+            with_state(|state| {
+                state.closed_url = url.clone();
+                state.closed_port = closed;
+            });
             app.load_url(probe, &url);
             wait_until(app, "load failure", |_| STATE.with_borrow(|state| !state.probe_failures.is_empty()));
+        });
+        step("a failed load shows the page of the browser", |app| {
+            eventually(app, id(|state| state.probe), FAILURE_PAGE, FAILURE_WORDS, "failure page");
+        });
+        step("the failed address stays and back is open", |app| {
+            let probe = id(|state| state.probe);
+            let url = STATE.with_borrow(|state| state.closed_url.clone());
+            check(app.url(probe).as_deref() == Some(url.as_str()), &format!("failed address {:?}", app.url(probe)));
+            check(app.can_go_back(probe) && !app.can_go_forward(probe), "back is open and forward is not");
+            let before = loads(probe);
+            app.go_back(probe);
+            wait_until(app, "the page before the failed one", move |app| loads(probe) > before && app.can_go_forward(probe));
+        });
+        step("forward returns to the failed address", |app| {
+            let probe = id(|state| state.probe);
+            let before = STATE.with_borrow(|state| state.probe_failures.len());
+            app.go_forward(probe);
+            wait_until(app, "second load failure", move |_| STATE.with_borrow(|state| state.probe_failures.len() > before));
+        });
+        step("the failure page is back", |app| {
+            eventually(app, id(|state| state.probe), FAILURE_PAGE, FAILURE_WORDS, "failure page after forward");
+        });
+        step("try again loads the wanted address", |app| {
+            let probe = id(|state| state.probe);
+            let before = loads(probe);
+            serve_pages(STATE.with_borrow(|state| state.closed_port));
+            app.eval(
+                probe,
+                World::Page,
+                "document.getElementById(\"retry\").click(); return \"clicked\";",
+                Box::new(move |app, _| {
+                    wait_until(app, "the page after trying again", move |app| {
+                        let url = STATE.with_borrow(|state| state.closed_url.clone());
+                        loads(probe) > before && app.url(probe) == Some(url) && app.title(probe).as_deref() == Some("Served")
+                    });
+                }),
+            );
+        });
+        step("trying again adds nothing to the history", |app| {
+            let probe = id(|state| state.probe);
+            check(app.can_go_back(probe) && !app.can_go_forward(probe), "the page took the place of the failure");
+            next(app);
         });
         step("views and windows can close while a view still opens", |app| close_while_opening(app, EARLY_CLOSES.to_vec()));
         step("probe view goes away", |app| {
@@ -837,6 +906,103 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
             let restored = id(|state| state.restored);
             expect_eval(app, restored, World::Page, "return document.title;", "Page B", "restored document");
         });
+        step("a page with one address behind it is open", |app| open_in_host(app, "/old", None));
+        step("its history can be saved", |app| {
+            let old = id(|state| state.left);
+            wait_until(app, "a saved history", move |app| loads(old) > 0 && app.session_state(old).is_some());
+        });
+        step("a view wakes with the saved history", |app| {
+            let old = id(|state| state.left);
+            let session = app.session_state(old);
+            app.destroy_webview(old);
+            asked_paths();
+            open_in_host(app, "/old", session);
+        });
+        step("a view that is left while it wakes keeps the way back", |app| {
+            let left = id(|state| state.left);
+            let new = served("/new");
+            app.load_url(left, &new);
+            wait_until(app, "the new page", move |app| {
+                loads(left) > 0 && app.url(left).as_deref() == Some(new.as_str()) && app.can_go_back(left)
+            });
+        });
+        step("only the new page was asked for, and back leads to the old one", |app| {
+            let asked = asked_paths();
+            check(asked == ["/new"], &format!("pages asked for {asked:?}"));
+            let left = id(|state| state.left);
+            let old = served("/old");
+            app.go_back(left);
+            wait_until(app, "the old page", move |app| {
+                app.url(left).as_deref() == Some(old.as_str()) && app.can_go_forward(left) && !app.can_go_back(left)
+            });
+        });
+        step("forward leads to the new page again", |app| {
+            let left = id(|state| state.left);
+            let new = served("/new");
+            app.go_forward(left);
+            wait_until(app, "the new page again", move |app| {
+                app.url(left).as_deref() == Some(new.as_str()) && app.can_go_back(left) && !app.can_go_forward(left)
+            });
+        });
+        step("a page with a link is open", |app| {
+            app.destroy_webview(id(|state| state.left));
+            open_in_host(app, "/links", None);
+        });
+        step("the link can be clicked", |app| {
+            let links = id(|state| state.left);
+            wait_until(app, "the page with the link", move |_| loads(links) > 0);
+        });
+        step("a middle click on a link opens behind", |app| {
+            app.native_click(id(|state| state.left), 50.0, 50.0, 1, 1);
+            wait_until(app, "the link behind", |_| opened("/one") == [true]);
+        });
+        step("a page cannot open behind by itself", |app| {
+            app.eval(
+                id(|state| state.left),
+                World::Page,
+                "for (const kind of [\"mousedown\", \"auxclick\"]) document.querySelector(\"a\").dispatchEvent(new MouseEvent(kind, { button: 1, bubbles: true })); window.open(\"/one\"); return \"opened\";",
+                Box::new(|app, result| {
+                    check(result.as_deref() == Ok("opened"), &format!("page click {result:?}"));
+                    wait_until(app, "the window of the page", |_| opened("/one").len() > 1);
+                }),
+            );
+        });
+        step("a waiting page shows the color it was given", |app| {
+            check(opened("/one") == [true, false], &format!("links opened behind {:?}", opened("/one")));
+            app.destroy_webview(id(|state| state.left));
+            keep_on_top();
+            let window = STATE.with_borrow(|state| state.window).unwrap_or_else(|| fail("window missing"));
+            let waiting = app.create_webview(page_options(Parent::Window(window), Content::Url(served("/dark"))));
+            app.set_waiting_color(waiting, DARK_COLOR);
+            app.raise(waiting);
+            with_state(|state| state.waiting = Some(waiting));
+            later(app, POLL * 4, move |app| watch_colors(app, waiting, None));
+        });
+        step("no other color was seen while the page waited", |app| {
+            let pixels = STATE.with_borrow(|state| state.pixels.clone());
+            check(pixels.len() > 10, &format!("{} looks at the page", pixels.len()));
+            let near = |pixel: &[u8; 3]| pixel.iter().zip(DARK_COLOR).all(|(seen, wanted)| seen.abs_diff(wanted) <= 4);
+            let others: Vec<_> = pixels.iter().filter(|pixel| !near(pixel)).collect();
+            check(others.is_empty(), &format!("other colors {others:?}"));
+            next(app);
+        });
+        step("a question of a page is asked over it", |app| {
+            answer_question(None);
+            expect_eval(app, id(|state| state.waiting), World::Page, "return confirm(\"sure?\");", "true", "answer to the page");
+        });
+        step("a page gets the text typed over it", |app| {
+            answer_question(Some("Grace"));
+            expect_eval(app, id(|state| state.waiting), World::Page, "return prompt(\"name?\", \"Ada\");", "Grace", "text for the page");
+        });
+        step("corners are rounded and square again", |app| {
+            let waiting = id(|state| state.waiting);
+            app.set_corner_radius(waiting, 12.0, Corners::All);
+            check(top_view_is_cut(), "rounded corners");
+            app.set_corner_radius(waiting, 0.0, Corners::All);
+            check(!top_view_is_cut(), "square corners");
+            app.destroy_webview(waiting);
+            next(app);
+        });
         step("destroy web views", |app| {
             let restored = id(|state| state.restored);
             app.destroy_webview(restored);
@@ -883,6 +1049,104 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
         });
     }
 
+    fn served(path: &str) -> String {
+        format!("http://127.0.0.1:{}{path}", STATE.with_borrow(|state| state.server_port))
+    }
+
+    fn asked_paths() -> Vec<String> {
+        ASKED.lock().map(|mut asked| std::mem::take(&mut *asked)).unwrap_or_default()
+    }
+
+    fn opened(path: &str) -> Vec<bool> {
+        let url = served(path);
+        STATE.with_borrow(|state| state.behind.iter().filter(|(opened, _)| *opened == url).map(|(_, behind)| *behind).collect())
+    }
+
+    fn open_in_host(app: &mut App, path: &str, session: Option<Vec<u8>>) {
+        let host = STATE.with_borrow(|state| state.host).unwrap_or_else(|| fail("host missing"));
+        let mut options = page_options(Parent::Host(host), Content::Url(served(path)));
+        options.user_scripts.clear();
+        options.session = session;
+        let view = app.create_webview(options);
+        with_state(|state| state.left = Some(view));
+        next(app);
+    }
+
+    fn test_window() -> windows::Win32::Foundation::HWND {
+        use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
+        use windows::core::{PCWSTR, w};
+        unsafe { FindWindowW(PCWSTR::null(), w!("orbweave test")) }.unwrap_or_else(|error| fail(&format!("test window: {error}")))
+    }
+
+    fn answer_question(text: Option<&'static str>) {
+        use windows::Win32::Foundation::{LPARAM, WPARAM};
+        use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, IDOK, PostMessageW, SetDlgItemTextW, WM_COMMAND};
+        use windows::core::{HSTRING, w};
+        const FIELD: i32 = 101;
+        let title = HSTRING::from(format!("127.0.0.1:{} says", STATE.with_borrow(|state| state.server_port)));
+        std::thread::spawn(move || {
+            let started = Instant::now();
+            while started.elapsed() < WAIT_LIMIT {
+                std::thread::sleep(POLL);
+                if let Ok(dialog) = unsafe { FindWindowW(w!("#32770"), &title) } {
+                    std::thread::sleep(POLL);
+                    unsafe {
+                        if let Some(text) = text {
+                            let _ = SetDlgItemTextW(dialog, FIELD, &HSTRING::from(text));
+                        }
+                        let _ = PostMessageW(Some(dialog), WM_COMMAND, WPARAM(IDOK.0 as usize), LPARAM(0));
+                    }
+                    return;
+                }
+            }
+            fail("no question over the page");
+        });
+    }
+
+    fn keep_on_top() {
+        use windows::Win32::UI::WindowsAndMessaging::{HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos};
+        let kept = unsafe { SetWindowPos(test_window(), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+        check(kept.is_ok(), "window above the others");
+    }
+
+    fn top_view_is_cut() -> bool {
+        use windows::Win32::Graphics::Gdi::{COMPLEXREGION, CreateRectRgn, DeleteObject, GetWindowRgn, HGDIOBJ};
+        use windows::Win32::UI::WindowsAndMessaging::GetTopWindow;
+        unsafe {
+            let view = GetTopWindow(Some(test_window())).unwrap_or_else(|error| fail(&format!("top view: {error}")));
+            let region = CreateRectRgn(0, 0, 0, 0);
+            let kind = GetWindowRgn(view, region);
+            let _ = DeleteObject(HGDIOBJ(region.0));
+            kind == COMPLEXREGION
+        }
+    }
+
+    fn shown_color() -> [u8; 3] {
+        use windows::Win32::Foundation::POINT;
+        use windows::Win32::Graphics::Gdi::{ClientToScreen, GetDC, GetPixel, ReleaseDC};
+        let mut point = POINT { x: 300, y: 200 };
+        let color = unsafe {
+            let _ = ClientToScreen(test_window(), &mut point);
+            let screen = GetDC(None);
+            let color = GetPixel(screen, point.x, point.y);
+            ReleaseDC(None, screen);
+            color
+        };
+        let [red, green, blue, _] = color.0.to_le_bytes();
+        [red, green, blue]
+    }
+
+    fn watch_colors(app: &mut App, view: WebViewId, loaded: Option<Instant>) {
+        let color = shown_color();
+        with_state(|state| state.pixels.push(color));
+        let loaded = loaded.or_else(|| (loads(view) > 0).then(Instant::now));
+        if loaded.is_some_and(|loaded| loaded.elapsed() > LAST_LOOK) {
+            next(app);
+        } else {
+            later(app, POLL, move |app| watch_colors(app, view, loaded));
+        }
+    }
+
     fn kill_browser_process(data: &std::path::Path) -> Result<(), String> {
         let script = format!(
             "Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | Where-Object {{ $_.CommandLine -like '*{}*' -and $_.CommandLine -notlike '*--type=*' }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force; $_.ProcessId }}",
@@ -896,39 +1160,57 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
         if killed.is_empty() { Err(format!("no browser process found: {}", String::from_utf8_lossy(&output.stderr))) } else { Ok(()) }
     }
 
-    fn serve_attachment() -> u16 {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap_or_else(|error| fail(&format!("bind: {error}")));
+    fn serve_pages(port: u16) -> u16 {
+        let listener = TcpListener::bind(("127.0.0.1", port)).unwrap_or_else(|error| fail(&format!("bind: {error}")));
         let port = listener.local_addr().map(|address| address.port()).unwrap_or_else(|error| fail(&format!("port: {error}")));
         std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let Ok(mut stream) = stream else {
-                    continue;
-                };
-                let mut request = Vec::new();
-                let mut buffer = [0u8; 1024];
-                while !request.windows(4).any(|window| window == b"\r\n\r\n") {
-                    match stream.read(&mut buffer) {
-                        Ok(0) | Err(_) => break,
-                        Ok(read) => request.extend_from_slice(&buffer[..read]),
-                    }
-                }
-                let response = if request.starts_with(b"GET /page ") {
-                    format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{SERVED_PAGE}",
-                        SERVED_PAGE.len()
-                    )
-                } else if !request.starts_with(b"GET /report.txt ") {
-                    "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
-                } else {
-                    format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=\"orbweave-download-check.txt\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{ATTACHMENT_BODY}",
-                        ATTACHMENT_BODY.len()
-                    )
-                };
-                let _ = stream.write_all(response.as_bytes());
-            }
+            listener.incoming().filter_map(Result::ok).for_each(|stream| drop(std::thread::spawn(|| answer(stream))));
         });
         port
+    }
+
+    fn answer(mut stream: TcpStream) {
+        let mut request = Vec::new();
+        let mut buffer = [0u8; 1024];
+        while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+            match stream.read(&mut buffer) {
+                Ok(0) | Err(_) => break,
+                Ok(read) => request.extend_from_slice(&buffer[..read]),
+            }
+        }
+        let path = String::from_utf8_lossy(&request).split(' ').nth(1).unwrap_or_default().to_string();
+        let served = match path.as_str() {
+            "/old" => Some("old"),
+            "/new" => Some("new"),
+            "/links" => Some(LINK_BODY),
+            "/dark" => Some(DARK_BODY),
+            _ => None,
+        };
+        let response = if let Some(body) = served {
+            if path == "/dark" {
+                std::thread::sleep(SLOW_ANSWER);
+            }
+            if let Ok(mut asked) = ASKED.lock() {
+                asked.push(path);
+            }
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+        } else if request.starts_with(b"GET /page ") {
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{SERVED_PAGE}",
+                SERVED_PAGE.len()
+            )
+        } else if !request.starts_with(b"GET /report.txt ") {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
+        } else {
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=\"orbweave-download-check.txt\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{ATTACHMENT_BODY}",
+                ATTACHMENT_BODY.len()
+            )
+        };
+        let _ = stream.write_all(response.as_bytes());
     }
 
     unsafe extern "system" fn report_fault(info: *mut windows::Win32::System::Diagnostics::Debug::EXCEPTION_POINTERS) -> i32 {
@@ -975,7 +1257,7 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
             eprintln!("FAIL: watchdog expired");
             std::process::exit(2);
         });
-        let port = serve_attachment();
+        let port = serve_pages(0);
         with_state(|state| state.server_port = port);
         set_chrome_resolver(Box::new(|path| match path {
             "index.html" => Some(("text/html".to_string(), CHROME_HTML.as_bytes().to_vec())),

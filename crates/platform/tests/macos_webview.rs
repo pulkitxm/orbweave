@@ -11,13 +11,15 @@ mod scenario {
     use std::cell::RefCell;
     use std::collections::{HashMap, VecDeque};
     use std::io::{Read, Write};
-    use std::net::TcpListener;
+    use std::net::{TcpListener, TcpStream};
     use std::path::PathBuf;
+    use std::sync::Mutex;
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-    use objc2::msg_send;
+    use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
-    use objc2_app_kit::NSApplication;
+    use objc2::{class, msg_send};
+    use objc2_app_kit::{NSAlertFirstButtonReturn, NSApplication, NSBitmapImageRep};
     use objc2_foundation::MainThreadMarker;
     use orbweave_platform::slices::browse::BrowseEvent;
     use orbweave_platform::{
@@ -57,6 +59,13 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
 
     const ATTACHMENT_BODY: &str = "orbweave attachment body";
 
+    const LINK_BODY: &str = "<!doctype html><a href=\"/one\" style=\"position:fixed;left:0;top:0;width:200px;height:100px\">one</a>";
+    const DARK_BODY: &str =
+        "<!doctype html><meta name=\"color-scheme\" content=\"dark\"><body style=\"background:rgb(32,48,64)\">dark</body>";
+    const DARK_COLOR: [u8; 3] = [32, 48, 64];
+    const SLOW_ANSWER: Duration = Duration::from_millis(3000);
+    static ASKED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
     #[derive(Default)]
     struct State {
         window: Option<WindowId>,
@@ -74,6 +83,8 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
         chrome_messages: Vec<String>,
         agent_messages: Vec<String>,
         focused: Vec<WebViewId>,
+        behind: Vec<(String, bool)>,
+        left: Option<WebViewId>,
         token: String,
         session: Vec<u8>,
         passed: usize,
@@ -269,6 +280,8 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
             Event::AgentMessage { json, .. } => with_state(|state| state.agent_messages.push(json)),
             Event::DownloadStarted { id, suggested_name, .. } => with_state(|state| state.downloads_started.push((id, suggested_name))),
             Event::DownloadFinished { id, path, error } => with_state(|state| state.downloads_finished.push((id, path, error))),
+            Event::Dialog { webview, reply, .. } if !app.show_dialog_in_page(webview) => reply(None),
+            Event::NewWindowRequested { url, behind, .. } => with_state(|state| state.behind.push((url, behind))),
             Event::Browse(BrowseEvent::PageFocused(page)) => with_state(|state| state.focused.push(page)),
             Event::WebProcessTerminated { .. } => fail("web content process terminated"),
             _ => {}
@@ -363,8 +376,8 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
             expect_eval(app, page(), World::Page, "return document.visibilityState;", "visible", "visibility in host");
         });
         step("requestAnimationFrame runs in the host", |app| {
-            let js = "return await new Promise((resolve) => { let frames = 0; const tick = () => { frames += 1; if (frames === 10) resolve(true); else requestAnimationFrame(tick); }; requestAnimationFrame(tick); setTimeout(() => resolve(false), 5000); });";
-            expect_eval(app, page(), World::Page, js, "true", "ten frames");
+            let js = "return await new Promise((resolve) => { let quick = 0; let all = 0; let last = performance.now(); const tick = () => { const now = performance.now(); if (now - last < 100) quick += 1; last = now; all += 1; if (quick === 10 || all === 40) resolve(quick === 10); else requestAnimationFrame(tick); }; requestAnimationFrame(tick); });";
+            expect_eval(app, page(), World::Page, js, "true", "ten quick rAF frames among forty");
         });
         step("snapshot PNG matches the view size", |app| {
             app.snapshot(
@@ -415,6 +428,28 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
                             next(app);
                         }),
                     );
+                }),
+            );
+        });
+        step("a search selects its match", |app| {
+            app.find(
+                page(),
+                "find me",
+                false,
+                Box::new(|app, result| {
+                    check(result == Ok(true), "find match again");
+                    eventually(app, page(), "return getSelection().toString();", "find me", "selected match");
+                }),
+            );
+        });
+        step("ending the search leaves nothing selected", |app| {
+            app.eval(
+                page(),
+                World::Page,
+                "document.activeElement?.blur(); return \"left\";",
+                Box::new(|app, _| {
+                    app.end_find(page());
+                    eventually(app, page(), "return getSelection().toString();", "", "selection after the search");
                 }),
             );
         });
@@ -653,7 +688,86 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
                 app.url(fresh).is_some_and(|url| url.contains("Page%20A")) && !app.can_go_back(fresh)
             });
         });
+        step("a page with one address behind it is open", |app| open_in_host(app, "/old", None));
+        step("its history can be saved", |app| {
+            let old = id(|state| state.left);
+            wait_until(app, "a saved history", move |app| loads(old) > 0 && app.session_state(old).is_some());
+        });
+        step("a view wakes with the saved history", |app| {
+            let old = id(|state| state.left);
+            let session = app.session_state(old);
+            app.destroy_webview(old);
+            asked_paths();
+            open_in_host(app, "/old", session);
+        });
+        step("a view that is left while it wakes keeps the way back", |app| {
+            let left = id(|state| state.left);
+            let new = served("/new");
+            app.load_url(left, &new);
+            wait_until(app, "the new page", move |app| {
+                loads(left) > 0 && app.url(left).as_deref() == Some(new.as_str()) && app.can_go_back(left)
+            });
+        });
+        step("only the new page was asked for, and back leads to the old one", |app| {
+            let asked = asked_paths();
+            check(asked == ["/new"], &format!("pages asked for {asked:?}"));
+            let left = id(|state| state.left);
+            let old = served("/old");
+            app.go_back(left);
+            wait_until(app, "the old page", move |app| {
+                app.url(left).as_deref() == Some(old.as_str()) && app.can_go_forward(left) && !app.can_go_back(left)
+            });
+        });
+        step("a page with a link is open", |app| {
+            app.destroy_webview(id(|state| state.left));
+            open_in_host(app, "/links", None);
+        });
+        step("the link can be clicked", |app| {
+            let links = id(|state| state.left);
+            wait_until(app, "the page with the link", move |_| loads(links) > 0);
+        });
+        step("a middle click on a link opens behind", |app| {
+            app.native_click(id(|state| state.left), 50.0, 50.0, 1, 1);
+            wait_until(app, "the link behind", |_| opened("/one") == [true]);
+        });
+        step("a page cannot open behind by itself", |app| {
+            app.eval(
+                id(|state| state.left),
+                World::Page,
+                "window.open(\"/one\"); return \"opened\";",
+                Box::new(|app, result| {
+                    check(result.as_deref() == Ok("opened"), &format!("window of the page {result:?}"));
+                    wait_until(app, "the window of the page", |_| opened("/one").len() > 1);
+                }),
+            );
+        });
+        step("a waiting page shows the color it was given", |app| {
+            check(opened("/one") == [true, false], &format!("links opened behind {:?}", opened("/one")));
+            app.destroy_webview(id(|state| state.left));
+            let window = STATE.with_borrow(|state| state.window).unwrap_or_else(|| fail("window missing"));
+            let waiting = app.create_webview(page_options(Parent::Window(window), Content::Url(served("/dark"))));
+            app.set_waiting_color(waiting, DARK_COLOR);
+            app.raise(waiting);
+            with_state(|state| state.left = Some(waiting));
+            later(app, SLOW_ANSWER / 2, move |app| {
+                check(loads(waiting) == 0, "the page has not arrived");
+                let color = waiting_color().unwrap_or_else(|| fail("nothing covers the waiting page"));
+                let near = color.iter().zip(DARK_COLOR).all(|(seen, wanted)| seen.abs_diff(wanted) < 12);
+                check(near, &format!("waiting color {color:?}"));
+                next(app);
+            });
+        });
+        step("the drawn page is uncovered", |app| {
+            let waiting = id(|state| state.left);
+            wait_until(app, "the page without its cover", move |_| loads(waiting) > 0 && waiting_color().is_none());
+        });
+        step("a question of a page is asked over it", |app| {
+            let asking = id(|state| state.left);
+            answer_sheet(app, Instant::now());
+            expect_eval(app, asking, World::Page, "return confirm(\"sure?\");", "true", "answer to the page");
+        });
         step("destroy web views", |app| {
+            app.destroy_webview(id(|state| state.left));
             let restored = id(|state| state.restored);
             app.destroy_webview(restored);
             app.destroy_webview(id(|state| state.fresh));
@@ -662,30 +776,102 @@ document.getElementById("hit").addEventListener("click", (event) => window.click
         });
     }
 
+    fn served(path: &str) -> String {
+        format!("http://127.0.0.1:{}{path}", STATE.with_borrow(|state| state.server_port))
+    }
+
+    fn asked_paths() -> Vec<String> {
+        ASKED.lock().map(|mut asked| std::mem::take(&mut *asked)).unwrap_or_default()
+    }
+
+    fn opened(path: &str) -> Vec<bool> {
+        let url = served(path);
+        STATE.with_borrow(|state| state.behind.iter().filter(|(opened, _)| *opened == url).map(|(_, behind)| *behind).collect())
+    }
+
+    fn open_in_host(app: &mut App, path: &str, session: Option<Vec<u8>>) {
+        let host = STATE.with_borrow(|state| state.host).unwrap_or_else(|| fail("host missing"));
+        let mut options = page_options(Parent::Host(host), Content::Url(served(path)));
+        options.user_scripts.clear();
+        options.session = session;
+        let view = app.create_webview(options);
+        with_state(|state| state.left = Some(view));
+        next(app);
+    }
+
+    fn answer_sheet(app: &mut App, started: Instant) {
+        let Some(mtm) = MainThreadMarker::new() else { fail("not on the main thread") };
+        let windows = NSApplication::sharedApplication(mtm).windows();
+        let shown = windows.iter().find_map(|window| Some((window.clone(), window.attachedSheet()?)));
+        match shown {
+            Some((window, sheet)) => window.endSheet_returnCode(&sheet, NSAlertFirstButtonReturn),
+            None if started.elapsed() > WAIT_LIMIT => fail("no question over the page"),
+            None => later(app, POLL, move |app| answer_sheet(app, started)),
+        }
+    }
+
+    fn waiting_color() -> Option<[u8; 3]> {
+        let Some(mtm) = MainThreadMarker::new() else { fail("not on the main thread") };
+        let windows = NSApplication::sharedApplication(mtm).windows();
+        let pages = windows.iter().filter_map(|window| window.contentView()).flat_map(|view| view.subviews());
+        let cover = pages.flat_map(|page| page.subviews()).find(|view| view.class().name() == c"OrbweaveWaitingView")?;
+        let bounds = cover.bounds();
+        let bitmap = cover.bitmapImageRepForCachingDisplayInRect(bounds)?;
+        cover.cacheDisplayInRect_toBitmapImageRep(bounds, &bitmap);
+        let standard: Option<Retained<NSBitmapImageRep>> = unsafe {
+            let space: *mut AnyObject = msg_send![class!(NSColorSpace), sRGBColorSpace];
+            msg_send![&*bitmap, bitmapImageRepByConvertingToColorSpace: space, renderingIntent: 0isize]
+        };
+        let mut pixel = [0usize; 5];
+        let _: () = unsafe { msg_send![&*standard?, getPixel: pixel.as_mut_ptr(), atX: 20isize, y: 20isize] };
+        Some([pixel[0], pixel[1], pixel[2]].map(|part| u8::try_from(part).unwrap_or(u8::MAX)))
+    }
+
     fn serve_attachment() -> u16 {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap_or_else(|error| fail(&format!("bind: {error}")));
         let port = listener.local_addr().map(|address| address.port()).unwrap_or_else(|error| fail(&format!("port: {error}")));
         std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let Ok(mut stream) = stream else {
-                    continue;
-                };
-                let mut request = Vec::new();
-                let mut buffer = [0u8; 1024];
-                while !request.windows(4).any(|window| window == b"\r\n\r\n") {
-                    match stream.read(&mut buffer) {
-                        Ok(0) | Err(_) => break,
-                        Ok(read) => request.extend_from_slice(&buffer[..read]),
-                    }
-                }
-                let response = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=\"orbweave-download-check.txt\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{ATTACHMENT_BODY}",
-                    ATTACHMENT_BODY.len()
-                );
-                let _ = stream.write_all(response.as_bytes());
-            }
+            listener.incoming().filter_map(Result::ok).for_each(|stream| drop(std::thread::spawn(|| answer(stream))));
         });
         port
+    }
+
+    fn answer(mut stream: TcpStream) {
+        let mut request = Vec::new();
+        let mut buffer = [0u8; 1024];
+        while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+            match stream.read(&mut buffer) {
+                Ok(0) | Err(_) => break,
+                Ok(read) => request.extend_from_slice(&buffer[..read]),
+            }
+        }
+        let path = String::from_utf8_lossy(&request).split(' ').nth(1).unwrap_or_default().to_string();
+        let served = match path.as_str() {
+            "/old" => Some("old"),
+            "/new" => Some("new"),
+            "/links" => Some(LINK_BODY),
+            "/dark" => Some(DARK_BODY),
+            _ => None,
+        };
+        if let Some(body) = served {
+            if path == "/dark" {
+                std::thread::sleep(SLOW_ANSWER);
+            }
+            if let Ok(mut asked) = ASKED.lock() {
+                asked.push(path);
+            }
+            let page = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(page.as_bytes());
+            return;
+        }
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=\"orbweave-download-check.txt\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{ATTACHMENT_BODY}",
+            ATTACHMENT_BODY.len()
+        );
+        let _ = stream.write_all(response.as_bytes());
     }
 
     pub fn start() {

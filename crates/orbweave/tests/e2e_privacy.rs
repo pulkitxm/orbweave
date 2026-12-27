@@ -45,6 +45,8 @@ const AUTOPLAY_SCRIPT: &str = include_str!("../src/commands/env/js/autoplay.js")
 const SHIELDED_SCRIPT: &str = include_str!("../src/commands/env/js/shielded.js");
 const WEBRTC_SCRIPT: &str = include_str!("../src/commands/env/js/webrtc.js");
 const MEDIA: &str = "for (const kind of ['audible', 'muted']) { const media = document.createElement(kind === 'muted' ? 'video' : 'audio'); media.src = '/tone.wav'; media.muted = kind === 'muted'; document.body.append(media); media.play().then(() => 'played', (error) => error.name).then((result) => { document.documentElement.dataset[kind] = result; }); }";
+const UNCLICKED: &str = "Object.defineProperty(navigator, 'userActivation', { value: { isActive: false } });";
+const WATCH_FOR_CLICKS: &str = "const end = performance.now() + 2000; let felt = 'untouched'; const look = () => { if (navigator.userActivation.isActive) felt = 'clicked'; if (performance.now() < end) setTimeout(look, 5); else fetch('/seen/' + felt); }; look();";
 const PLAYERS: &str = "Array.from(document.querySelectorAll('audio, video'), (media) => ['muted', 'paused', 'readyState', 'networkState', 'currentTime'].map((key) => key + ' ' + media[key]).concat(media.error ? media.error.message : 'no error').join(', ')).join('; ')";
 const FAKE_CALLS: &str = "window.RTCPeerConnection = class RTCPeerConnection { constructor(given) { this.given = given; } setConfiguration(given) { this.given = given; } getConfiguration() { return this.given; } }";
 
@@ -127,8 +129,11 @@ impl Recorder {
             })
             .get("/media", |_req: Request, ex: &mut Exchange<'_>| ex.respond(page(&[], "", &format!("<script>{MEDIA}</script>"))))
             .get("/media-script", |_req: Request, ex: &mut Exchange<'_>| {
-                let body = format!("<script>{AUTOPLAY_SCRIPT}({{}})</script><script>{MEDIA}</script>");
+                let body = format!("<script>{UNCLICKED}{AUTOPLAY_SCRIPT}({{}})</script><script>{MEDIA}</script>");
                 ex.respond(page(&[], "", &body))
+            })
+            .get("/untouched", |_req: Request, ex: &mut Exchange<'_>| {
+                ex.respond(page(&[], "", &format!("<p>untouched</p><script>{WATCH_FOR_CLICKS}</script>")))
             })
             .get("/calls", |_req: Request, ex: &mut Exchange<'_>| {
                 let body = format!("<script>{FAKE_CALLS}</script><script>{WEBRTC_SCRIPT}({{\"iceTransportPolicy\":\"relay\"}})</script>");
@@ -164,6 +169,10 @@ impl Recorder {
 
     fn url(&self, path: &str) -> String {
         format!("{}{path}", self.origin())
+    }
+
+    fn forget(&self) {
+        self.visits.lock().unwrap_or_else(PoisonError::into_inner).clear();
     }
 
     fn next(&self, name: &str) -> Visit {
@@ -243,7 +252,8 @@ fn lax_pages_send_only_their_origin_to_other_sites() {
         assert_eq!(follow("image", "", "image"), origin, "an image");
         visit(&session, &parked[0], &address("meta"));
         click(&parked[0], "out");
-        eventually("the other site", || eval(&session, &parked[0], "location.pathname").as_str()?.starts_with("/seen/").then_some(()));
+        let path = || session.call("evaluate", json!({ "tab": parked[0], "js": "location.pathname" })).ok();
+        eventually("the other site", || path()?["value"].as_str()?.starts_with("/seen/").then_some(()));
         assert_eq!(eval(&session, &parked[0], "document.referrer"), json!(origin));
     }
     for kind in ["strict-header", "strict-meta"] {
@@ -258,14 +268,39 @@ fn lax_pages_send_only_their_origin_to_other_sites() {
         assert_eq!(follow(kind, "out", kind), address(kind), "{kind} decides for itself once the setting is off");
     }
     assert_eq!(follow("strict-header", "out", "strict-header"), "");
-    visit(&session, &parked[0], &address("meta"));
-    click(&parked[0], "out");
-    assert_eq!(recorder.next("meta").referrer, address("meta"), "an open tab stops trimming at its next load");
+    for asleep in [true, false] {
+        if asleep {
+            assert_eq!(session.ok("tab.sleep", json!({ "tab": parked[0] }))["state"], json!("asleep"));
+        }
+        visit(&session, &parked[0], &address("meta"));
+        recorder.forget();
+        click(&parked[0], "out");
+        let referrer = recorder.next("meta").referrer;
+        assert_eq!(referrer, address("meta"), "an open tab stops trimming at its next load, asleep before: {asleep}");
+    }
 
     set(&session, "privacy.trim_referrer", true);
     visit(&session, &parked[1], &address("meta"));
+    recorder.forget();
     click(&parked[1], "out");
     assert_eq!(recorder.next("meta").referrer, origin, "an open tab trims again at its next load");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_sleeping_tab_goes_to_a_new_address_without_asking_for_its_old_page() {
+    let recorder = Recorder::start();
+    let session = Session::launch();
+    let tab = session.open(&recorder.url("/seen/old"));
+    session.open(&recorder.url("/plain"));
+    recorder.next("old");
+    session.ok("tab.sleep", json!({ "tab": tab }));
+    session.ok("navigate", json!({ "tab": tab, "url": recorder.url("/seen/new"), "snapshot": false }));
+    assert_eq!(eval(&session, &tab, "location.pathname"), json!("/seen/new"));
+    let asked: Vec<String> = recorder.visits.lock().expect("the visits").iter().map(|visit| visit.path.clone()).collect();
+    assert_eq!(asked, ["new"], "the page the tab leaves is not loaded again");
+    session.ok("history.nav", json!({ "action": "back", "tab": tab }));
+    eventually("the page before", || (eval(&session, &tab, "location.pathname") == json!("/seen/old")).then_some(()));
 }
 
 #[test]
@@ -484,6 +519,21 @@ fn autoplay_follows_the_setting_and_shields_at_the_next_load() {
         tab = session.open(&recorder.url("/plain"));
     }
     assert_eq!(tried(&session, &mut tab), json!("played,played"));
+}
+
+#[test]
+#[cfg(not(target_os = "linux"))]
+fn a_page_nobody_touched_is_not_told_of_a_click() {
+    let recorder = Recorder::start();
+    let session = Session::launch();
+    session.open(&recorder.url("/plain"));
+    for background in [false, true] {
+        recorder.forget();
+        let opened = session.ok("tab.open", json!({ "url": recorder.url("/untouched"), "background": background }));
+        session.ok("snapshot", json!({ "tab": opened["tab"] }));
+        let told = || recorder.visits.lock().unwrap_or_else(PoisonError::into_inner).last().map(|visit| visit.path.clone());
+        assert_eq!(eventually("what the page felt", told), "untouched", "background {background}");
+    }
 }
 
 #[test]

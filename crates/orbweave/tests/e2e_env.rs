@@ -640,7 +640,6 @@ fn recordings_write_video_gif_and_traces() {
     env.json(&["storage", "get", "local", "--tab", &tab]);
     env.fails(&["network", "get", "r999999"]);
     env.json(&["marker", "Mid"]);
-    std::thread::sleep(Duration::from_millis(500));
     let traced = env.json(&["trace", "stop"]);
     assert!(traced["steps"].as_u64().unwrap_or(0) >= 4, "{traced}");
     assert_eq!(traced["errors"], 1, "{traced}");
@@ -678,7 +677,6 @@ fn macros_recorded_from_actions_replay_with_new_parameters() {
         .unwrap_or_default();
     assert!(matched.contains(&"label:Email"), "{ran}");
     env.page_text_until(&tab, "#out", "signed up a@b.test pro true");
-    std::thread::sleep(Duration::from_millis(500));
     let stopped = env.json(&["macro", "record", "stop"]);
     let yaml = stopped["yaml"].as_str().unwrap_or_default();
     assert!(!yaml.contains("hunter2"), "the password leaked into the macro: {yaml}");

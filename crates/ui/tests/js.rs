@@ -1,13 +1,10 @@
+#[path = "../../engine/tests/shell/mod.rs"]
+mod shell;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const JSC_CANDIDATES: [&str; 3] = [
-    "/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc",
-    "/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc",
-    "/usr/bin/jsc",
-];
-
-const LOGIC_MODULES: [&str; 15] = [
+const LOGIC_MODULES: [&str; 16] = [
     "bridge.js",
     "format.js",
     "theme.js",
@@ -17,6 +14,7 @@ const LOGIC_MODULES: [&str; 15] = [
     "palette.js",
     "gesture.js",
     "agents.js",
+    "privacy.js",
     "settings-fields.js",
     "settings-model.js",
     "start.js",
@@ -24,13 +22,6 @@ const LOGIC_MODULES: [&str; 15] = [
     "import.js",
     "library.js",
 ];
-
-fn jsc() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("ORBWEAVE_JSC") {
-        return Some(PathBuf::from(path));
-    }
-    JSC_CANDIDATES.iter().map(PathBuf::from).find(|p| p.is_file())
-}
 
 fn crate_dir() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -49,8 +40,7 @@ fn test_files() -> Vec<PathBuf> {
 
 #[test]
 fn logic_modules_pass_under_jsc() {
-    let Some(jsc) = jsc() else {
-        eprintln!("skipping: jsc shell not found");
+    let Some(jsc) = shell::javascript_shell("the logic suite of the browser interface") else {
         return;
     };
     let mut args = vec![crate_dir().join("tests/js/harness.js")];
@@ -66,6 +56,26 @@ fn logic_modules_pass_under_jsc() {
     assert!(output.status.success(), "jsc failed\n{stdout}\n{stderr}");
     assert!(summary.ends_with(" 0 failed"), "{stdout}");
     assert!(!summary.starts_with("js tests: 0 passed"), "{stdout}");
+}
+
+#[test]
+fn no_function_of_a_file_replaces_another() {
+    for entry in std::fs::read_dir(crate_dir().join("assets")).expect("assets exist") {
+        let path = entry.expect("dir entry").path();
+        if path.extension().is_none_or(|extension| extension != "js") {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).expect("a script");
+        let named = |line: &str| {
+            let line = line.strip_prefix("  ")?;
+            let rest = line.strip_prefix("async ").unwrap_or(line).strip_prefix("function ")?;
+            rest.split_once('(').map(|(name, _)| name.to_owned())
+        };
+        let mut names = std::collections::HashSet::new();
+        for name in source.lines().filter_map(named) {
+            assert!(names.insert(name.clone()), "{} has two functions called {name}", path.display());
+        }
+    }
 }
 
 #[test]

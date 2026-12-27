@@ -6,9 +6,10 @@ pub mod task_scheduler;
 use crate::cron::{Field, Schedule};
 use crate::error::{Error, Result};
 use crate::targets::Target;
+use orbweave_sys::process::command;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 pub const LABEL_PREFIX: &str = "page.pulkit.orbweave.backup";
 pub const UNIT_PREFIX: &str = "orbweave-backup";
@@ -163,7 +164,7 @@ pub fn day_filters(schedule: &Schedule) -> Vec<DayFilter> {
 }
 
 fn command_exists(program: &str, args: &[&str]) -> bool {
-    Command::new(program).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+    command(program).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
 }
 
 pub fn default_backend() -> Backend {
@@ -199,7 +200,7 @@ pub fn plan_uninstall(name: &str, backend: Backend, env: &SchedulerEnv, existing
 
 fn run_step(step: &Step) -> Result<()> {
     let (program, args) = step.argv.split_first().ok_or_else(|| Error::Schedule("empty command".into()))?;
-    let mut command = Command::new(program);
+    let mut command = command(program);
     command.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
     command.stdin(if step.stdin.is_some() { Stdio::piped() } else { Stdio::null() });
     let mut child = command.spawn().map_err(|e| Error::Schedule(format!("could not start {program}: {e}")))?;
@@ -233,7 +234,7 @@ fn read_crontab(backend: Backend) -> String {
     if backend != Backend::Crontab {
         return String::new();
     }
-    Command::new("crontab")
+    command("crontab")
         .arg("-l")
         .stdin(Stdio::null())
         .stderr(Stdio::null())

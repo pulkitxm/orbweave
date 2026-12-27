@@ -5,7 +5,7 @@ use objc2::rc::Retained;
 use objc2::runtime::Sel;
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem, NSView};
-use objc2_foundation::{NSObject, NSObjectProtocol, NSProcessInfo};
+use objc2_foundation::{NSObject, NSObjectProtocol, NSPoint, NSProcessInfo};
 
 use super::runtime;
 use super::strings::ns;
@@ -167,7 +167,13 @@ pub(crate) fn install(mtm: MainThreadMarker, menus: &[Menu], target: &MenuTarget
     app.setMainMenu(Some(&main));
 }
 
-pub(crate) fn popup(mtm: MainThreadMarker, menu: &Menu, target: &MenuTarget, view: &NSView) {
+fn place_in(view: &NSView, (across, down): (f64, f64)) -> NSPoint {
+    let size = view.bounds().size;
+    let down = if view.isFlipped() { down } else { 1.0 - down };
+    view.convertPoint_toView(NSPoint::new(across.clamp(0.0, 1.0) * size.width, down.clamp(0.0, 1.0) * size.height), None)
+}
+
+pub(crate) fn popup(mtm: MainThreadMarker, menu: &Menu, target: &MenuTarget, view: &NSView, place: Option<(f64, f64)>) {
     let Some(window) = view.window() else {
         return;
     };
@@ -184,7 +190,7 @@ pub(crate) fn popup(mtm: MainThreadMarker, menu: &Menu, target: &MenuTarget, vie
     }
     let Some(event) = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
         NSEventType::RightMouseDown,
-        window.mouseLocationOutsideOfEventStream(),
+        place.map_or_else(|| window.mouseLocationOutsideOfEventStream(), |place| place_in(view, place)),
         NSEventModifierFlags::empty(),
         NSProcessInfo::processInfo().systemUptime(),
         window.windowNumber(),

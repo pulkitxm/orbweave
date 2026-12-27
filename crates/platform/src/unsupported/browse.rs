@@ -7,7 +7,7 @@ use crate::types::{Reply, WebViewId, WindowId};
 impl super::App {
     pub fn watch_memory_pressure(&mut self) {}
 
-    pub fn end_page_process(&mut self, _id: WebViewId) {}
+    pub fn end_page_process(&mut self, _id: WebViewId, _hung: bool) {}
 
     pub fn open_path(&mut self, _path: &Path) -> bool {
         false

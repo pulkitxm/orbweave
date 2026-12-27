@@ -4,8 +4,13 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use super::util::{iso_time, matches_text};
+use crate::commands::browse::util::clipped;
 
 pub const LIMIT: usize = 3000;
+const MAX_TEXT: usize = 64 << 10;
+const MAX_BODY: usize = 4 << 20;
+const MAX_HELD: usize = 64 << 20;
+const HEADER_COST: usize = size_of::<(String, String)>();
 const REDACTED: &str = "[redacted]";
 const SECRET_HEADERS: &[&str] =
     &["authorization", "proxy-authorization", "cookie", "set-cookie", "x-api-key", "x-auth-token", "x-csrf-token"];
@@ -43,12 +48,24 @@ impl Entry {
     pub fn done(&self) -> bool {
         self.status.is_some() || self.error.is_some()
     }
+
+    fn weight(&self) -> usize {
+        let texts = [&self.mime, &self.request_body, &self.response_body, &self.error];
+        let headers = self.request_headers.iter().chain(&self.response_headers);
+        self.kind.len()
+            + self.method.len()
+            + self.url.len()
+            + texts.into_iter().flatten().map(String::len).sum::<usize>()
+            + headers.map(|(name, value)| HEADER_COST + name.len() + value.len()).sum::<usize>()
+            + self.shape.as_ref().map_or(0, json_len)
+    }
 }
 
 #[derive(Debug, Default)]
 pub struct NetLog {
     entries: VecDeque<Entry>,
     next: u64,
+    held: usize,
     shim: HashMap<(String, String, u64), u64>,
 }
 
@@ -72,7 +89,7 @@ pub fn seq_of(id: &str) -> Option<u64> {
 pub fn parse_status(text: &str) -> Option<(u16, u16)> {
     let text = text.trim();
     if let Some(class) = text.strip_suffix("xx").or_else(|| text.strip_suffix("XX")) {
-        let class: u16 = class.parse().ok()?;
+        let class = class.parse::<u16>().ok().filter(|class| *class <= 9)?;
         return Some((class * 100, class * 100 + 99));
     }
     if let Some((low, high)) = text.split_once('-') {
@@ -89,17 +106,38 @@ fn header_pairs(value: Option<&Value>) -> Vec<(String, String)> {
     let Some(Value::Array(items)) = value else {
         return Vec::new();
     };
+    let mut room = MAX_TEXT;
     items
         .iter()
         .filter_map(|pair| {
             let pair = pair.as_array()?;
-            Some((pair.first()?.as_str()?.to_owned(), pair.get(1)?.as_str()?.to_owned()))
+            Some((pair.first()?.as_str()?, pair.get(1)?.as_str()?))
+        })
+        .map_while(|(name, value)| {
+            room = room.checked_sub(HEADER_COST + name.len() + value.len())?;
+            Some((name.to_owned(), value.to_owned()))
         })
         .collect()
 }
 
 fn text_of(record: &Value, key: &str) -> Option<String> {
-    record.get(key).and_then(Value::as_str).map(str::to_owned)
+    record.get(key).and_then(Value::as_str).map(|text| clipped(text, MAX_TEXT).to_owned())
+}
+
+fn body_of(record: &Value) -> Option<(String, bool)> {
+    let whole = record.get("body").and_then(Value::as_str)?;
+    let body = clipped(whole, MAX_BODY);
+    Some((body.to_owned(), body.len() < whole.len()))
+}
+
+fn json_len(value: &Value) -> usize {
+    let inside = match value {
+        Value::Object(map) => map.iter().map(|(key, value)| key.len() + json_len(value)).sum(),
+        Value::Array(items) => items.iter().map(json_len).sum(),
+        Value::String(text) => text.len(),
+        _ => 0,
+    };
+    size_of::<Value>() + inside
 }
 
 fn number_of(record: &Value, key: &str) -> Option<i64> {
@@ -124,13 +162,18 @@ impl NetLog {
         self.next += 1;
         entry.seq = self.next;
         entry.id = format!("r{}", self.next);
+        self.held += entry.weight();
         self.entries.push_back(entry);
-        while self.entries.len() > LIMIT {
-            if let Some(old) = self.entries.pop_front() {
-                self.shim.retain(|_, seq| *seq != old.seq);
-            }
-        }
+        self.make_room();
         self.next
+    }
+
+    fn make_room(&mut self) {
+        while self.entries.len() > LIMIT || self.held > MAX_HELD {
+            let Some(old) = self.entries.pop_front() else { return };
+            self.held = self.held.saturating_sub(old.weight());
+            self.shim.retain(|_, seq| *seq != old.seq);
+        }
     }
 
     fn find_mut(&mut self, seq: u64) -> Option<&mut Entry> {
@@ -163,7 +206,7 @@ impl NetLog {
                     url: text_of(record, "url").unwrap_or_default(),
                     started_ms: number_of(record, "t").unwrap_or_else(orbweave_sys::now_ms),
                     request_headers: header_pairs(record.get("headers")),
-                    request_body: text_of(record, "body"),
+                    request_body: body_of(record).map(|(body, _)| body),
                     ..Entry::default()
                 };
                 let seq = self.push(entry);
@@ -176,14 +219,15 @@ impl NetLog {
                 let Some(entry) = self.find_mut(seq) else {
                     return;
                 };
-                let at = number_of(record, "t").unwrap_or(entry.started_ms);
+                let before = entry.weight();
+                let took = number_of(record, "t").map_or(0, |at| at.saturating_sub(entry.started_ms).max(0));
                 match kind {
                     "res" => {
                         entry.status = record.get("status").and_then(Value::as_u64).and_then(|status| u16::try_from(status).ok());
                         entry.mime = text_of(record, "mime");
                         entry.response_headers = header_pairs(record.get("headers"));
                         entry.size = record.get("size").and_then(Value::as_u64);
-                        entry.duration_ms = Some((at - entry.started_ms).max(0));
+                        entry.duration_ms = Some(took);
                         entry.mocked |= record.get("mocked").and_then(Value::as_bool).unwrap_or(false);
                         if entry.mocked {
                             entry.source = "route".into();
@@ -191,25 +235,28 @@ impl NetLog {
                     }
                     "fail" => {
                         entry.error = Some(text_of(record, "error").unwrap_or_else(|| "failed".into()));
-                        entry.duration_ms = Some((at - entry.started_ms).max(0));
+                        entry.duration_ms = Some(took);
                         entry.mocked |= record.get("mocked").and_then(Value::as_bool).unwrap_or(false);
                     }
                     "body" => {
-                        if let Some(shape) = record.get("shape").filter(|shape| !shape.is_null()) {
+                        if let Some(shape) = record.get("shape").filter(|shape| !shape.is_null() && json_len(shape) <= MAX_BODY) {
                             entry.shape = Some(shape.clone());
                         }
-                        if let Some(body) = text_of(record, "body") {
+                        if let Some((body, cut)) = body_of(record) {
                             entry.response_body = Some(body);
-                            entry.truncated = record.get("truncated").and_then(Value::as_bool).unwrap_or(false);
+                            entry.truncated = cut || record.get("truncated").and_then(Value::as_bool).unwrap_or(false);
                         }
                         if entry.size.is_none() {
                             entry.size = record.get("size").and_then(Value::as_u64);
                         }
                     }
                     _ => {
-                        entry.duration_ms = Some((at - entry.started_ms).max(0));
+                        entry.duration_ms = Some(took);
                     }
                 }
+                let after = entry.weight();
+                self.held = (self.held + after).saturating_sub(before);
+                self.make_room();
             }
             "timing" => {
                 let entry = Entry {

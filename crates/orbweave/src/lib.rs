@@ -6,6 +6,12 @@ pub mod command;
 pub mod commands;
 pub mod dispatch;
 pub mod error;
+#[cfg(test)]
+mod hostile;
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../net/tests/common/mutate.rs"]
+mod mutate;
 pub mod role;
 pub mod server;
 

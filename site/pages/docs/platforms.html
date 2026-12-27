@@ -102,6 +102,7 @@ description: orbweave on macOS 26+, Windows 11 and Linux with GTK 4 and WebKitGT
 <ul>
 <li><strong>Linux background tabs.</strong> Agent tabs run at full speed on an invisible stage inside an open browser window. With no window open they keep working, but WebKit slows them down. A headless start does not have this limit.</li>
 <li><strong>Linux trusted input.</strong> GTK 4 cannot create trusted input events. Agent clicks are DOM events, which most sites accept and a few refuse.</li>
+<li><strong>Linux screen readers.</strong> A screen reader that starts after orbweave follows focus and the text cursor at once. To hear text that changes by itself, open the page again in a new tab. For messages of the browser itself, restart orbweave.</li>
 <li><strong>Network log.</strong> On every OS it sees the page itself and what it loads with <code>fetch</code> and XHR, not images, styles or scripts.</li>
 <li><strong>Engine differences.</strong> macOS and Linux render with WebKit and Windows with Chromium, so a site can behave differently.</li>
 <li><strong>Shortcuts</strong> work only while orbweave has focus. There are none for the whole system.</li>

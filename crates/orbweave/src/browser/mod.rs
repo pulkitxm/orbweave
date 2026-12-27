@@ -205,7 +205,7 @@ impl Browser {
         self.quitting = true;
         if self.page.vault_queue.busy() {
             browse::lifecycle::save_sessions(self, app);
-            persist::flush(self);
+            persist::save(self);
             return browse::window::toast(self, app, "Saving your passwords and cards before orbweave closes");
         }
         self.leave(app);
@@ -215,7 +215,7 @@ impl Browser {
         surfaces::on_quit(self, app);
         browse::on_quit(self);
         browse::lifecycle::save_sessions(self, app);
-        persist::flush(self);
+        persist::finish(self);
         data::update::on_quit(self);
         app.quit();
     }
@@ -227,7 +227,7 @@ impl Browser {
 
     fn bench_observe(&self, event: &Event) {
         let (ev, webview) = match event {
-            Event::Ready => return crate::bench::mark("event_loop_ready"),
+            Event::Ready => return crate::bench::loop_ready(),
             Event::NavigationCommitted { webview, .. } => ("nav_committed", *webview),
             Event::LoadFinished { webview, .. } => ("nav_finished", *webview),
             Event::LoadFailed { webview, .. } => ("nav_failed", *webview),

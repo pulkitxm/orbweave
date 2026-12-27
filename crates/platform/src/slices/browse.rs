@@ -34,15 +34,12 @@ impl crate::App {
     pub fn leave_failed_page(&mut self, _webview: WebViewId, _url: &str) {}
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 impl crate::App {
     pub fn show_dialog_in_page(&mut self, _page: WebViewId) -> bool {
         false
     }
-}
 
-#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-impl crate::App {
     pub fn has_keyboard(&self, _webview: WebViewId) -> bool {
         false
     }
@@ -72,6 +69,7 @@ pub enum MemoryPressure {
 pub enum BrowseEvent {
     MemoryPressure(MemoryPressure),
     PageFocused(WebViewId),
+    SteppedInto { webview: WebViewId, backwards: bool },
     SaveRequested(SaveRequest),
     SaveChosen { id: u32, path: PathBuf },
 }

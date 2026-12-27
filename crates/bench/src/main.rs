@@ -1,4 +1,5 @@
 mod browsers;
+mod keys;
 mod machine;
 mod probe;
 mod report;
@@ -28,11 +29,12 @@ pub const CORPUS: [&str; 10] = [
     "article-3.html",
 ];
 
-const SUITES: [&str; 9] = ["size", "startup", "tabs", "load", "idle", "memory", "sleep", "crowd", "agent"];
+const SUITES: [&str; 11] = ["size", "startup", "tabs", "load", "idle", "memory", "sleep", "crowd", "agent", "busy", "rest"];
+const SOAK: &str = "soak";
 
 pub const BLANK: &str = "blank-ntp.html";
 
-const USAGE: &str = "usage: bench <preflight|size|startup|tabs|load|idle|memory|sleep|crowd|agent|all|report> [options]
+const USAGE: &str = "usage: bench <preflight|size|startup|tabs|load|idle|memory|sleep|crowd|agent|busy|rest|soak|all|report> [options]
 
 suites:
   preflight           print the machine and whether it is quiet enough to measure
@@ -45,7 +47,10 @@ suites:
   sleep               orbweave memory before and after its tabs go to sleep
   crowd               orbweave start, tab opening and rest with 300 tabs in the profile
   agent               orbweave command latency over the CLI and MCP
-  all                 every suite above
+  busy                agents at work next to a person who types and switches tabs
+  rest                CPU use and wakeups with 1, 20 and 100 awake tabs
+  soak                the busy work in a loop, with what is left after each cycle (not in all)
+  all                 every suite above but soak
   report DIR [--html] print the results in a directory again as tables
 
 options:
@@ -55,9 +60,11 @@ options:
   --opens N           tabs opened per run (tabs, crowd, default 5)
   --pages N           corpus pages to use (load, idle, default 10)
   --duration S        idle sampling window in seconds (default 60)
+  --agents LIST       agents at work at once (busy, soak uses the largest, default 1,5,10,20)
+  --think MS          pause of an agent between two commands (busy, soak, default 250)
   --settle S          seconds to wait after pages load (default 15 idle, 10 memory)
   --window S          memory sampling window in seconds (default 10)
-  --tabs LIST         tab counts, such as 1,10,30 (memory), 20 (sleep) or 300 (crowd)
+  --tabs LIST         tab counts, such as 1,10,30 (memory), 20 (sleep) or 300 (crowd, sleeping tabs in busy and soak)
   --own-sites         open every tab from its own site, N.localhost (memory, sleep)
   --sleep-after S     bench tab sleep timer in seconds (sleep, default 30)
   --browsers LIST     orbweave,chromium,chrome,firefox,brave,epiphany,orbweave-open (default: all)
@@ -78,6 +85,8 @@ pub struct Options {
     pub settle_s: Option<u64>,
     pub window_s: u64,
     pub tabs: Option<Vec<usize>>,
+    pub agents: Vec<usize>,
+    pub think_ms: usize,
     pub sleep_after_s: u64,
     pub own_sites: bool,
     pub browsers: Option<Vec<Browser>>,
@@ -88,6 +97,10 @@ pub struct Options {
     pub strict: bool,
     pub html: bool,
     pub rest: Vec<String>,
+}
+
+fn counts(list: &str, what: &str) -> Result<Vec<usize>, String> {
+    list.split(',').map(|n| n.trim().parse::<usize>().map_err(|_| format!("bad {what} count {n}"))).collect()
 }
 
 pub fn parse(args: &[String]) -> Result<Options, String> {
@@ -102,6 +115,8 @@ pub fn parse(args: &[String]) -> Result<Options, String> {
         settle_s: None,
         window_s: 10,
         tabs: None,
+        agents: vec![1, 5, 10, 20],
+        think_ms: 250,
         sleep_after_s: 30,
         own_sites: false,
         browsers: None,
@@ -127,14 +142,9 @@ pub fn parse(args: &[String]) -> Result<Options, String> {
             "--settle" => options.settle_s = Some(number(value("--settle")?, "--settle")?),
             "--window" => options.window_s = number(value("--window")?, "--window")?,
             "--sleep-after" => options.sleep_after_s = number(value("--sleep-after")?, "--sleep-after")?,
-            "--tabs" => {
-                let list = value("--tabs")?;
-                let tabs = list
-                    .split(',')
-                    .map(|t| t.trim().parse::<usize>().map_err(|_| format!("bad tab count {t}")))
-                    .collect::<Result<Vec<_>, _>>()?;
-                options.tabs = Some(tabs);
-            }
+            "--tabs" => options.tabs = Some(counts(&value("--tabs")?, "tab")?),
+            "--agents" => options.agents = counts(&value("--agents")?, "agent")?,
+            "--think" => options.think_ms = number(value("--think")?, "--think")? as usize,
             "--browsers" => {
                 let list = value("--browsers")?;
                 let browsers = list
@@ -313,7 +323,7 @@ fn run(options: Options) -> Result<(), String> {
     if !cfg!(any(target_os = "macos", target_os = "linux")) {
         return Err("the harness measures macOS and Linux".into());
     }
-    if !SUITES.contains(&options.suite.as_str()) && !["all", "preflight"].contains(&options.suite.as_str()) {
+    if !SUITES.contains(&options.suite.as_str()) && !["all", "preflight", SOAK].contains(&options.suite.as_str()) {
         return Err(format!("unknown suite {}\n{USAGE}", options.suite));
     }
     let root = workspace_root();
@@ -423,6 +433,9 @@ fn measure(options: Options, root: PathBuf, app: PathBuf, work: PathBuf, preflig
             "memory" => suites::memory::run(&ctx),
             "sleep" => suites::sleep::run(&ctx),
             "crowd" => suites::crowd::run(&ctx),
+            "busy" => suites::busy::run(&ctx),
+            "rest" => suites::busy::rest(&ctx),
+            SOAK => suites::busy::soak(&ctx),
             _ => suites::agent::run(&ctx),
         };
         failures.extend(outcome.err());
@@ -474,6 +487,9 @@ mod tests {
         assert_eq!(options.browsers, Some(vec![Browser::Orbweave, Browser::Chrome]));
         assert!(options.strict);
         assert!(!options.own_sites);
+        let busy = parse(&words("busy --agents 1,20 --think 0")).unwrap();
+        assert_eq!((busy.agents, busy.think_ms), (vec![1, 20], 0));
+        assert!(parse(&words("busy --agents many")).is_err());
         assert!(parse(&words("sleep --own-sites")).unwrap().own_sites);
         assert_eq!(options.duration_s, 5);
         assert!(parse(&words("memory --runs many")).is_err());

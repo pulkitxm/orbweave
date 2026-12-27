@@ -18,7 +18,7 @@ status: building
 <tr><td>Search</td><td>Your text, with your search engine</td></tr>
 </tbody>
 </table>
-<p>Each group shows up to six results. With nothing typed, the bar shows your most recent tabs. Archived tabs and the reading list are in the library instead, <kbd>Cmd+Shift+L</kbd> (<kbd>Ctrl+Shift+L</kbd>).</p>
+<p>Each group shows up to six results. With nothing typed, the bar shows the most recent tabs of this Space, so <kbd>Enter</kbd> on an empty field never leaves the Space. Archived tabs and the reading list are in the library instead, <kbd>Cmd+Shift+L</kbd> (<kbd>Ctrl+Shift+L</kbd>).</p>
 
 <h2>Three ways to open it</h2>
 <table>
@@ -35,6 +35,16 @@ status: building
 
 <h2>Search engines and keywords</h2>
 <p>Type an engine's keyword, a space, and your words: <code>gh tokio</code> searches GitHub, <code>w spider silk</code> searches Wikipedia. Text without a keyword goes to your default engine. The list and how to change it are in <a href="/docs/search-engines/">Search engines</a>.</p>
+
+<h2 id="first-result">What Enter does first</h2>
+<p><kbd>Enter</kbd> takes the first row, so the first row follows one rule:</p>
+<ol>
+<li><strong>An open tab</strong> comes first, marked Already open, when the text has three or more characters and the title or the address of the tab begins with it. <kbd>Enter</kbd> goes to that tab, in whatever Space it is. Capitals, repeated spaces, <code>https://</code>, <code>http://</code> and <code>www.</code> make no difference. Of several such tabs the last one used wins. The current tab and empty new tabs are never offered.</li>
+<li>A text that is a whole address gives way only to a tab that shows exactly that page, so <code>example.com</code> still opens the front page while <code>example.com/today</code> is open.</li>
+<li>A favorite, then a page from the history, comes first when one word of three or more characters begins the name of its site.</li>
+<li>Everything else starts with Go to for an address and Search for the rest. That includes a shorter text, a word from the middle of a title and an engine keyword followed by words.</li>
+</ol>
+<p>When a tab, favorite or page comes first, Search or Go to is the next row, so <kbd>Down</kbd> and <kbd>Enter</kbd> searches.</p>
 
 <h2 id="fuzzy-ranking">How results are ranked</h2>
 <p>Every word you type must appear somewhere in the title or the address, in any order. A match at the start counts most, then the start of a word, then anywhere else. A match in the title beats one in the address. There is no spelling correction.</p>

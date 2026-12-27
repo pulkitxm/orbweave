@@ -13,10 +13,19 @@ cleanup() {
   for process in $browser $fixture; do
     kill "$process" 2> /dev/null || true
   done
-  rm -rf "$work"
+  rm -rf "$work" 2> /dev/null || true
   exit "$status"
 }
 trap cleanup EXIT
+
+python=""
+for candidate in python3 python; do
+  if "$candidate" -I -c "import http.server" > /dev/null 2>&1; then
+    python=$candidate
+    break
+  fi
+done
+[ -n "$python" ] || { echo "opens-a-page: needs Python 3 to serve the page" >&2; exit 1; }
 
 mkdir "$work/site"
 cat > "$work/site/index.html" << 'HTML'
@@ -26,7 +35,7 @@ cat > "$work/site/index.html" << 'HTML'
 <script>setTimeout(() => { document.getElementById("late").textContent = "scripts ran"; }, 200);</script>
 </body></html>
 HTML
-python3 -I -m http.server "$port" --bind 127.0.0.1 --directory "$work/site" > "$work/fixture.log" 2>&1 &
+"$python" -I -m http.server "$port" --bind 127.0.0.1 --directory "$work/site" > "$work/fixture.log" 2>&1 &
 fixture=$!
 
 "$@" serve --headless > "$work/browser.log" 2>&1 &

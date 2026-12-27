@@ -1,14 +1,15 @@
 mod browse;
 mod support;
 
+use std::io::Write;
 use std::time::Duration;
 
 use browse::{Pages, Session, downloaded, eventually, ids, user_tabs};
 use orbweave::catalogue::{Catalogue, Slice};
 use orbweave_core::{AgentAccess, ArchivedTab, Section, State, Tab};
+use orbweave_net::http::{Exchange, Request, Response, Router, Server, ServerConfig};
 use serde_json::{Value, json};
 
-const OWN_FAILURE_PAGE: bool = cfg!(not(windows));
 const REDIRECT_LANDS_AT: &str = if cfg!(windows) { "/page/landed?id=1&utm_source=x" } else { "/page/landed?id=1" };
 const COMPILED_LISTS_ARE_FILES: bool = cfg!(not(windows));
 const REFUSED: &str = if cfg!(target_os = "macos") {
@@ -124,7 +125,7 @@ fn an_address_opened_right_after_a_failure_is_waited_for() {
     let pages = Pages::start();
     let session = Session::launch();
     let tab = session.open(&pages.url("/page/start"));
-    let closed = std::net::TcpListener::bind("127.0.0.1:0").expect("a port").local_addr().expect("its address");
+    let closed = support::closed_address();
     for round in 0..8 {
         let bad = if round % 2 == 0 { "http://127.0.0.1:1/".to_owned() } else { format!("http://{closed}/") };
         session.fails("navigate", json!({ "tab": tab, "url": bad, "snapshot": false }));
@@ -144,15 +145,92 @@ fn a_page_that_cannot_open_is_a_failed_load_and_says_why() {
     let tab = session.open(&pages.url("/page/before"));
     let error = session.fails("navigate", json!({ "tab": tab, "url": refused }));
     assert_eq!(error["code"], "navigation_failed", "{error}");
-    let shows = |text: &str| !OWN_FAILURE_PAGE || page_text(&session, &tab).contains(text);
-    eventually("the reason to show in the page", || shows("This page did not open").then_some(()));
-    let closed = std::net::TcpListener::bind("127.0.0.1:0").expect("a port").local_addr().expect("its address");
+    let shows = |text: &str| page_text(&session, &tab).contains(text);
+    eventually("the reason to show in the page", || {
+        (shows("This page did not open") && shows("The port in this address is blocked")).then_some(())
+    });
+    let closed = support::closed_address();
     let error = session.fails("navigate", json!({ "tab": tab, "url": format!("http://{closed}/gone") }));
     assert!(error["message"].as_str().is_some_and(|message| message.contains(REFUSED)), "{error}");
     eventually("the failed address and the reason to show", || (shows(&closed.to_string()) && shows(REFUSED)).then_some(()));
+    assert!(shows("The site refused the connection."));
     assert_eq!(url_of(&session, &tab), format!("http://{closed}/gone"));
     session.ok("navigate", json!({ "tab": tab, "url": pages.url("/page/after") }));
     assert!(url_of(&session, &tab).ends_with("/page/after"));
+}
+
+const SPARE_CONNECTIONS_CLOSED: std::time::Duration = std::time::Duration::from_secs(2);
+
+#[test]
+fn trying_again_on_a_failure_page_opens_the_site_once_it_is_back() {
+    let session = Session::launch();
+    let closed = support::closed_address();
+    for address in [format!("http://{closed}/back?a=1&b=2"), format!("http://{closed}/back#part")] {
+        session.fails("tab.open", json!({ "url": address }));
+        let tab =
+            user_tabs(&session).iter().find(|tab| tab["url"] == address).expect("the tab")["tab"].as_str().expect("its id").to_owned();
+        let press = || {
+            let js = "const retry = document.getElementById('retry'); if (retry) retry.click(); return !!retry;";
+            session.call("evaluate", json!({ "tab": tab, "js": js, "world": "page" })).ok().filter(|pressed| pressed["value"] == true)
+        };
+        eventually("a button to try again", press);
+        eventually("the site to be asked again and fail", || {
+            page_text(&session, &tab).contains("The site refused the connection.").then_some(())
+        });
+        let back = Router::new().get("/back", served);
+        let site = Server::bind(closed.to_string(), ServerConfig::default(), back).expect("the site starts");
+        eventually("a button to try again", press);
+        eventually("the site", || page_text(&session, &tab).contains("here again").then_some(()));
+        assert_eq!(url_of(&session, &tab), address);
+        session.ok("tab.close", json!({ "tabs": [tab] }));
+        drop(site);
+        std::thread::sleep(SPARE_CONNECTIONS_CLOSED);
+    }
+}
+
+#[test]
+fn a_tab_whose_site_was_away_keeps_its_address_across_a_restart() {
+    let pages = Pages::start();
+    let mut session = Session::launch();
+    let away = support::closed_address();
+    let (first, second) = (format!("http://{away}/first"), format!("http://{away}/second"));
+    session.fails("tab.open", json!({ "url": first, "background": false }));
+    let visited = session.open(&pages.url("/page/before"));
+    session.fails("navigate", json!({ "tab": visited, "url": second }));
+    let tab_at = |session: &Session, address: &str| {
+        let tabs = user_tabs(session);
+        let tab = tabs.iter().find(|tab| tab["url"] == address).unwrap_or_else(|| panic!("no tab at {address}: {tabs:?}"));
+        tab["tab"].as_str().expect("its id").to_owned()
+    };
+    for _ in 0..2 {
+        session.relaunch();
+        for address in [&first, &second] {
+            let tab = tab_at(&session, address);
+            session.ok("tab.show", json!({ "tab": tab }));
+            eventually("the tab to wake and say what happened", || {
+                let tabs = user_tabs(&session);
+                let shown = tabs.iter().find(|entry| entry["tab"] == tab.as_str()).expect("the tab stays");
+                assert_eq!(shown["url"], json!(address));
+                let said = session.call("evaluate", json!({ "tab": tab, "js": "document.body.innerText" })).ok()?;
+                let said = said["value"].as_str()?;
+                (said.contains(address.as_str()) && said.contains("The site refused the connection.")).then_some(())
+            });
+        }
+    }
+    let back = Router::new().get("/first", served).get("/second", served);
+    let _site = Server::bind(away.to_string(), ServerConfig::default(), back).expect("the site starts");
+    for address in [&first, &second] {
+        let tab = tab_at(&session, address);
+        session.ok("tab.show", json!({ "tab": tab }));
+        session.ok("history.nav", json!({ "tab": tab, "action": "reload" }));
+        eventually("the site", || page_text(&session, &tab).contains("here again").then_some(()));
+        assert_eq!(url_of(&session, &tab), **address);
+    }
+}
+
+fn served(_req: Request, ex: &mut Exchange<'_>) -> std::io::Result<()> {
+    ex.close_after_response();
+    ex.respond(Response::new(200).header("Content-Type", "text/html").body(b"<title>back</title><p>here again</p>".to_vec()))
 }
 
 fn save_at_home(session: &Session) {
@@ -208,15 +286,52 @@ fn a_remembered_answer_is_listed_and_can_be_taken_back() {
     let tab = session.open(&pages.url("/page/map"));
     let ask = || session.ok("evaluate", json!({ "tab": tab, "js": "navigator.geolocation.getCurrentPosition(() => {}, () => {}); 1" }));
     let answer = |remember: bool| session.call("permission.respond", json!({ "allow": false, "remember": remember })).ok();
-    let decision = || session.ok("site.permissions", json!({ "site": "127.0.0.1" }))["permissions"]["geolocation"].clone();
+    let site = pages.url("/page/map");
+    let decision = || session.ok("site.permissions", json!({ "site": site }))["permissions"]["geolocation"].clone();
     ask();
     eventually("the location prompt", || answer(true));
     assert_eq!(decision(), json!("block"));
-    assert_eq!(session.ok("site.permissions.reset", json!({ "site": "127.0.0.1" }))["removed"], json!(1));
+    assert_eq!(session.ok("site.permissions.reset", json!({ "site": site }))["removed"], json!(1));
     assert_eq!(decision(), json!("ask"));
     session.ok("navigate", json!({ "tab": tab, "url": pages.url("/page/map2"), "snapshot": false }));
     ask();
     eventually("the site to ask again", || answer(false));
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_question_leaves_with_the_page_that_asked() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let tab = session.open(&pages.url("/page/map"));
+    session.ok("evaluate", json!({ "tab": tab, "js": "navigator.geolocation.getCurrentPosition(() => {}, () => {}); 1" }));
+    eventually("the location prompt", || {
+        let read = session.ok("events.read", json!({ "types": ["prompt_opened"] }));
+        read["events"].as_array().is_some_and(|events| !events.is_empty()).then_some(())
+    });
+    session.ok("navigate", json!({ "tab": tab, "url": pages.url("/page/other"), "snapshot": false }));
+    let error = session.fails("permission.respond", json!({ "allow": true }));
+    assert!(error["message"].as_str().is_some_and(|message| message.contains("prompt")), "{error}");
+}
+
+#[test]
+fn a_page_asked_for_while_the_old_one_moves_away_by_itself_arrives() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let wanted = pages.url("/page/wanted");
+    let other = std::net::TcpListener::bind("127.0.0.1:0").expect("another server");
+    let elsewhere = format!("http://localhost:{}/", other.local_addr().expect("its address").port());
+    let tab = session.open(&wanted);
+    for round in 0..12 {
+        session.ok("evaluate", json!({ "tab": tab, "js": format!("setTimeout(() => location.href = '{elsewhere}'); 0"), "world": "page" }));
+        let (mut asked, _) = other.accept().expect("the page asks for the other address");
+        let answer = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 4\r\nConnection: close\r\n\r\nelse";
+        asked.write_all(answer.as_bytes()).expect("the answer");
+        std::thread::sleep(Duration::from_millis(round));
+        let address = format!("{wanted}?{round}");
+        let arrived = session.ok("navigate", json!({ "tab": tab, "url": address, "snapshot": false }));
+        assert_eq!(arrived["url"], json!(address));
+    }
 }
 
 #[test]
@@ -289,9 +404,20 @@ fn navigation_history_find_zoom_source_and_pdf() {
     let print = session.fails("tab.print", json!({ "tab": fresh }));
     assert!(print.to_string().contains("hidden") || print.to_string().contains("window"), "{print}");
 
+    let closed = session.open(&pages.url("/page/closed"));
+    session.ok("tab.close", json!({ "tab": closed }));
+    let archived = || ids(&session.ok("archive.search", json!({ "query": "closed" })), "entries", "url");
     let removed = session.ok("history.clear", json!({}));
     assert!(removed["removed"].as_u64().unwrap_or(0) >= 1, "{removed}");
     assert!(ids(&session.ok("history.search", json!({ "query": "landed" })), "entries", "url").is_empty());
+    assert_eq!((removed["archived"].as_u64(), archived().len()), (Some(0), 1), "closed tabs stay unless they are named");
+    let removed = session.ok("history.clear", json!({ "archive": true }));
+    assert!(removed["archived"].as_u64() >= Some(1), "{removed}");
+    assert!(archived().is_empty());
+    eventually("no address to stay on disk", || {
+        let kept = |name: &str| std::fs::read_to_string(session.data_file(name)).unwrap_or_default().contains("/page/closed");
+        (!kept("state.json") && !kept("state.previous.json")).then_some(())
+    });
 
     session.ok("app.quit", json!({}));
     assert!(session.exited(Duration::from_secs(20)), "app.quit did not end the process");
@@ -477,6 +603,25 @@ fn a_sleeping_tab_ends_its_page_process() {
     assert_ne!(process(&sleepy), asleep, "a new page process");
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn a_sleeping_tab_leaves_the_tabs_alone_that_share_its_page_process() {
+    let pages = Pages::start();
+    let session = Session::launch();
+    let process =
+        |tab: &str| eventually("the process of the page", || session.call("perf.metrics", json!({ "tab": tab })).ok()?["process"].as_u64());
+    let moved = session.open(&pages.url("/page/moved"));
+    session.ok("navigate", json!({ "tab": moved, "url": pages.url("/page/elsewhere").replace("127.0.0.1", "localhost") }));
+    let sleepy = session.open(&pages.url("/page/sleepy"));
+    let shown = session.open(&pages.url("/page/shown"));
+    assert_eq!(process(&sleepy), process(&shown), "the engine gives both tabs the process that the first page left");
+    session.ok("evaluate", json!({ "tab": shown, "js": "document.body.dataset.kept = 'yes'; 0" }));
+    assert_eq!(session.ok("tab.sleep", json!({ "tab": sleepy }))["state"], json!("asleep"));
+    std::thread::sleep(Duration::from_secs(1));
+    let kept = session.ok("evaluate", json!({ "tab": shown, "js": "document.body.dataset.kept" }));
+    assert_eq!(kept["value"], json!("yes"), "the shown page went on running");
+}
+
 #[test]
 fn a_page_holds_input_only_after_a_field_changed() {
     let pages = Pages::start();
@@ -605,9 +750,9 @@ fn a_dialog_in_a_users_tab_answers_page_tools_at_once() {
     let pages = Pages::start();
     let session = Session::launch();
     let tab = session.open(&pages.url("/confirm"));
-    let started = std::time::Instant::now();
+    let asked = support::OwnTime::of(session.process());
     let clicked = session.ok("click", json!({ "tab": tab, "target": "text:Ask" }));
-    assert!(started.elapsed() < Duration::from_secs(10), "the click waited for the dialog: {clicked}");
+    assert!(asked.elapsed() < Duration::from_secs(10), "the click waited for the dialog: {clicked}");
     let events = clicked["events"].as_array().cloned().unwrap_or_default();
     assert!(events.iter().any(|line| line.as_str().is_some_and(|line| line.starts_with("dialog confirm"))), "{clicked}");
     let blocked = session.fails("evaluate", json!({ "tab": tab, "js": "document.title" }));
@@ -1052,7 +1197,6 @@ fn right_clicks_build_the_orbweave_menu_instead_of_following_links() {
     assert_eq!(url, json!(pages.url("/menu")), "a right click never follows the link");
 
     session.ok("settings.set", json!({ "key": "general.system_context_menu", "value": true }));
-    std::thread::sleep(Duration::from_millis(300));
     session.ok("snapshot", json!({ "tab": tab }));
     right_click();
     std::thread::sleep(Duration::from_millis(800));
@@ -1359,11 +1503,12 @@ fn text_that_changes_during_the_translation_is_followed_without_a_loop() {
     shows(&session, &tab, "clock", "UHR FERTIG");
     shows(&session, &tab, "z30", "ZEILE NUMMER 30");
     let fights = |session: &Session| in_page(session, &tab, "return window.fights;").as_u64().unwrap_or(0);
-    std::thread::sleep(Duration::from_secs(5));
-    let before = fights(&session);
-    assert!((1..=12).contains(&before), "the page and the translation argued {before} times");
-    std::thread::sleep(Duration::from_secs(3));
-    assert!(fights(&session) <= before + 1, "the argument goes on");
+    let argued = eventually("the argument to end", || {
+        let before = fights(&session);
+        std::thread::sleep(Duration::from_secs(3));
+        (before > 0 && fights(&session) == before).then_some(before)
+    });
+    assert!(argued <= 12, "the page and the translation argued {argued} times");
     session.ok("tab.translate", json!({ "tab": tab }));
     for (id, text) in [("edited", "mittendrin"), ("part", "das andere wort"), ("added", "neu dazu"), ("clock", "uhr fertig")] {
         assert_eq!(text_of(&session, &tab, id), text, "{id} is back");

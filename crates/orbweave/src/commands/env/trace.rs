@@ -98,7 +98,7 @@ fn redact(args: &Value) -> Value {
             Value::Object(
                 map.iter()
                     .map(|(key, value)| {
-                        let carries_value = matches!(key.as_str(), "value" | "text" | "values");
+                        let carries_value = matches!(key.as_str(), "value" | "text" | "html" | "values");
                         if secretish(key) || (hinted && carries_value) {
                             (key.clone(), json!(REDACTED))
                         } else {

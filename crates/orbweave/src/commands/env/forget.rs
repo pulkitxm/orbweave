@@ -71,9 +71,8 @@ fn path(browser: &Browser) -> PathBuf {
 fn save(browser: &Browser) {
     let lasting = |space: &str| browser.state.space(space).is_some_and(|space| !space.ephemeral);
     let held: Vec<_> = browser.env.forget.held.iter().filter(|(space, _)| lasting(space)).collect();
-    if let Err(error) = orbweave_sys::paths::write_atomic(&path(browser), json!(held).to_string().as_bytes()) {
-        eprintln!("orbweave: saving the sites to forget failed: {error}");
-    }
+    let (path, held) = (path(browser), json!(held).to_string());
+    browser.persist.save_later("the sites to forget", move |_| orbweave_sys::paths::write_atomic(&path, held.as_bytes()));
 }
 
 fn hold(browser: &mut Browser, pairs: Held) {

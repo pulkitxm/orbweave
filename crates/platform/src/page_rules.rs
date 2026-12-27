@@ -70,11 +70,12 @@ pub fn check_size(width: u32, height: u32) -> Result<(), String> {
 }
 
 pub fn check_pixels(image: &Rgba) -> Result<(), String> {
+    check_size(image.width, image.height)?;
     let expected = image.width as usize * image.height as usize * 4;
     if image.pixels.len() != expected {
         return Err(format!("the pixel buffer holds {} bytes, expected {expected}", image.pixels.len()));
     }
-    check_size(image.width, image.height)
+    Ok(())
 }
 
 pub fn scaled_size(width: u32, height: u32, target: Option<u32>) -> (u32, u32) {
@@ -89,8 +90,8 @@ pub fn scaled_size(width: u32, height: u32, target: Option<u32>) -> (u32, u32) {
 
 pub fn archive_bytes(response: &str) -> Result<Vec<u8>, String> {
     let mut value: Value = serde_json::from_str(response).map_err(|error| format!("bad devtools response: {error}"))?;
-    match value["data"].take() {
-        Value::String(data) if !data.is_empty() => Ok(data.into_bytes()),
+    match value.get_mut("data").map(Value::take) {
+        Some(Value::String(data)) if !data.is_empty() => Ok(data.into_bytes()),
         _ => Err("the web archive is empty".to_string()),
     }
 }

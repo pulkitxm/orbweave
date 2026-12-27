@@ -39,7 +39,7 @@ impl Manifest {
     }
 
     pub fn total_size(&self) -> u64 {
-        self.entries.iter().map(|e| e.size).sum()
+        self.entries.iter().fold(0, |total, entry| total.saturating_add(entry.size))
     }
 
     pub fn holds_sessions(&self) -> bool {
@@ -62,7 +62,7 @@ pub fn validate_name(name: &str) -> Result<(), String> {
         return Err(format!("entry name {name:?} has a forbidden character"));
     }
     for part in name.split('/') {
-        if part.is_empty() || part == "." || part == ".." {
+        if part.trim_matches(['.', ' ']).is_empty() {
             return Err(format!("entry name {name:?} has an unsafe path component"));
         }
     }

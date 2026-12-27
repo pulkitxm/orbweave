@@ -114,7 +114,7 @@
     const owned = (d) => !!(((after.tabs || {})[d.tab] || (before.tabs || {})[d.tab] || {}).owner);
     return changedDownloads(before, after)
       .filter((d) => (d.state === 'done' || d.state === 'failed') && !owned(d))
-      .map((d) => ({ failed: d.state === 'failed', text: d.name + (d.state === 'done' ? ' downloaded' : ' did not download' + (d.error ? ': ' + d.error : '')) }));
+      .map((d) => ({ download: d.download, name: d.name, failed: d.state === 'failed', text: d.name + (d.state === 'done' ? ' downloaded' : ' did not download' + (d.error ? ': ' + d.error : '')) }));
   }
 
   function listed(state) {

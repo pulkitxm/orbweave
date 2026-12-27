@@ -23,8 +23,8 @@ use super::ffi_page::{
     webkit_authentication_request_get_security_origin, webkit_authentication_request_is_for_proxy, webkit_authentication_request_is_retry,
     webkit_credential_free, webkit_credential_new, webkit_print_operation_set_page_setup, webkit_security_origin_get_protocol,
     webkit_security_origin_unref, webkit_settings_set_print_backgrounds, webkit_uri_request_get_http_headers, webkit_uri_request_new,
-    webkit_web_inspector_show, webkit_web_view_get_inspector, webkit_web_view_get_settings, webkit_web_view_load_request,
-    webkit_web_view_save, webkit_web_view_save_finish,
+    webkit_web_inspector_show, webkit_web_view_get_inspector, webkit_web_view_get_settings, webkit_web_view_save,
+    webkit_web_view_save_finish,
 };
 use super::filters;
 use super::navigation::error_text;
@@ -389,7 +389,7 @@ impl super::App {
                     soup_message_headers_replace(fields, name.as_ptr(), value.as_ptr());
                 }
             }
-            webkit_web_view_load_request(view, request);
+            super::asked::load_request(view, request);
             g_object_unref(request);
         }
         true

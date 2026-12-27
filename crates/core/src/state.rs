@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 
 use crate::ids::{new_id, now_ms};
-use crate::space_policy::site_key;
 use serde::{Deserialize, Serialize};
 
 fn is_false(value: &bool) -> bool {
@@ -227,37 +226,10 @@ impl Space {
         }
     }
 
-    pub fn site_permission(&self, origin: &str, kind: &str) -> Option<bool> {
-        self.site_permissions.get(origin).and_then(|kinds| kinds.get(kind)).copied()
-    }
-
-    pub fn remember_permission(&mut self, origin: &str, kind: &str, allow: bool) {
-        self.site_permissions.entry(origin.to_owned()).or_default().insert(kind.to_owned(), allow);
-    }
-
     fn tab_after(&self, tab_id: &str) -> Option<String> {
         let ordered: Vec<&str> = self.tabs().iter().filter(|t| t.is_user_tab()).map(|t| t.id.as_str()).collect();
         let position = ordered.iter().position(|id| *id == tab_id).unwrap_or(0);
         ordered.iter().skip(position + 1).chain(ordered.iter().take(position).rev()).find(|id| **id != tab_id).map(|id| (*id).to_owned())
-    }
-
-    pub fn permissions_of(&self, site: &str) -> BTreeMap<String, bool> {
-        let mut found = BTreeMap::new();
-        for (origin, kinds) in &self.site_permissions {
-            if site_key(origin) == site_key(site) {
-                for (kind, allow) in kinds {
-                    found.entry(kind.clone()).and_modify(|all: &mut bool| *all &= allow).or_insert(*allow);
-                }
-            }
-        }
-        found
-    }
-
-    pub fn forget_permissions(&mut self, site: Option<&str>) -> usize {
-        let count = |kinds: &BTreeMap<String, BTreeMap<String, bool>>| kinds.values().map(BTreeMap::len).sum::<usize>();
-        let before = count(&self.site_permissions);
-        self.site_permissions.retain(|origin, _| site.is_some_and(|site| site_key(origin) != site_key(site)));
-        before - count(&self.site_permissions)
     }
 
     pub fn split_of(&self, tab: &str) -> Option<&Split> {
@@ -477,6 +449,8 @@ pub struct ClosedTab {
     pub section: Section,
     pub folder: Option<String>,
     pub closed_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub index: Option<usize>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -529,6 +503,7 @@ pub struct TabLocation {
 pub const STATE_VERSION: u32 = 1;
 const CLOSED_LIMIT: usize = 50;
 const ARCHIVE_LIMIT: usize = 2000;
+const MAX_SHORT_ID: u64 = 1 << 53;
 
 impl State {
     pub fn space(&self, id: &str) -> Option<&Space> {
@@ -625,11 +600,16 @@ impl State {
         let space = self.space_mut(&loc.space_id)?;
         let was_active = space.active_tab.as_deref() == Some(tab_id);
         let next = space.tab_after(tab_id);
+        let siblings = match &loc.folder {
+            Some(folder) => &space.folder(folder)?.children,
+            None => space.section(loc.section),
+        };
+        let index = siblings.iter().position(|node| node.id() == tab_id);
         let Node::Tab(tab) = space.take(tab_id)? else { return None };
         if was_active {
             space.active_tab = next;
         }
-        let closed = ClosedTab { tab, space_id: loc.space_id, section: loc.section, folder: loc.folder, closed_ms: now_ms() };
+        let closed = ClosedTab { tab, space_id: loc.space_id, section: loc.section, folder: loc.folder, closed_ms: now_ms(), index };
         self.forget_in_splits(tab_id);
         if remember && closed.tab.is_user_tab() {
             self.closed.push(closed.clone());
@@ -642,11 +622,14 @@ impl State {
 
     pub fn reopen_closed(&mut self) -> Option<String> {
         let closed = self.closed.pop()?;
-        let space_id = if self.space(&closed.space_id).is_some() { closed.space_id } else { self.active_space.clone() };
-        let folder = closed.folder.filter(|f| self.space(&space_id).and_then(|s| s.folder(f)).is_some());
+        let closed_space = closed.space_id;
+        let space_id = if self.space(&closed_space).is_some() { closed_space.clone() } else { self.active_space.clone() };
+        let folder = closed.folder.clone().filter(|f| self.space(&space_id).and_then(|s| s.folder(f)).is_some());
+        let same_place = space_id == closed_space && folder == closed.folder;
         let mut tab = closed.tab;
         tab.last_active_ms = now_ms();
-        let id = self.open_tab(&space_id, tab, closed.section, folder.as_deref(), None)?;
+        let index = closed.index.filter(|_| same_place);
+        let id = self.open_tab(&space_id, tab, closed.section, folder.as_deref(), index)?;
         let space = self.space_mut(&space_id)?;
         space.active_tab = Some(id.clone());
         Some(id)
@@ -703,7 +686,7 @@ impl State {
     pub fn next_short_id(&self, prefix: &str) -> String {
         let mut highest = 0u64;
         let mut consider = |id: &str| {
-            if let Some(n) = id.strip_prefix(prefix).and_then(|rest| rest.parse::<u64>().ok()) {
+            if let Some(n) = id.strip_prefix(prefix).and_then(|rest| rest.parse::<u64>().ok()).filter(|n| *n < MAX_SHORT_ID) {
                 highest = highest.max(n);
             }
         };
@@ -760,7 +743,7 @@ impl State {
             stale.extend(
                 tabs.into_iter()
                     .filter(|t| t.is_user_tab() && !t.keep_awake && Some(&t.id) != active.as_ref() && !keep.contains(&t.id))
-                    .filter(|t| space.split_of(&t.id).is_none() && now - t.last_active_ms > max_age_ms)
+                    .filter(|t| space.split_of(&t.id).is_none() && now.saturating_sub(t.last_active_ms) > max_age_ms)
                     .map(|t| t.id.clone()),
             );
         }
@@ -822,6 +805,18 @@ impl State {
             .collect();
         found.sort_by_key(|entry| std::cmp::Reverse(entry.archived_ms));
         found
+    }
+
+    pub fn forget_closed(&mut self, spaces: Option<&[String]>, since_ms: Option<i64>, urls: &[String]) -> usize {
+        let matches = |space: &str, at_ms: i64, url: &str| {
+            spaces.is_none_or(|spaces| spaces.iter().any(|id| id == space))
+                && since_ms.is_none_or(|since| at_ms >= since)
+                && (urls.is_empty() || urls.iter().any(|wanted| wanted == url))
+        };
+        let before = self.archive.len();
+        self.archive.retain(|entry| !matches(&entry.space_id, entry.archived_ms, &entry.url));
+        self.closed.retain(|entry| !matches(&entry.space_id, entry.closed_ms, &entry.tab.url));
+        before - self.archive.len()
     }
 
     pub fn add_favorite(&mut self, url: &str, title: &str, favicon: Option<String>) -> String {
@@ -921,7 +916,7 @@ impl State {
     }
 
     pub fn prune_archive(&mut self, keep_ms: i64, now: i64) {
-        self.archive.retain(|a| now - a.archived_ms <= keep_ms);
+        self.archive.retain(|a| now.saturating_sub(a.archived_ms) <= keep_ms);
     }
 
     pub fn touch(&mut self, tab_id: &str) {
@@ -1076,6 +1071,22 @@ mod tests {
     }
 
     #[test]
+    fn a_reopened_tab_returns_to_its_place() {
+        let (mut s, space, ids) = state_with_tabs(4);
+        s.set_pinned(&ids[0], true);
+        s.set_pinned(&ids[1], true);
+        let order = |s: &State| {
+            let space = s.space(&space).unwrap();
+            space.pinned.iter().chain(&space.today).map(|node| node.id().to_owned()).collect::<Vec<_>>()
+        };
+        let before = order(&s);
+        let first = [before[0].clone(), before[3].clone(), before[2].clone()];
+        first.iter().for_each(|id| assert!(s.close_tab(id).is_some()));
+        first.iter().for_each(|_| assert!(s.reopen_closed().is_some()));
+        assert_eq!(order(&s), before);
+    }
+
+    #[test]
     fn pin_and_unpin_track_home_url() {
         let (mut s, space, ids) = state_with_tabs(1);
         assert!(s.set_pinned(&ids[0], true));
@@ -1143,6 +1154,25 @@ mod tests {
     }
 
     #[test]
+    fn closed_tabs_are_forgotten_by_space_time_and_address() {
+        let (mut s, space, ids) = state_with_tabs(3);
+        for (id, at) in ids.iter().zip([10, 20, 30]) {
+            s.archive_with(id, at, true).unwrap();
+        }
+        for closed in &mut s.closed {
+            closed.closed_ms = 20;
+        }
+        let elsewhere = vec!["other".to_owned()];
+        assert_eq!(s.forget_closed(Some(&elsewhere), None, &[]), 0);
+        assert_eq!(s.forget_closed(None, None, &["https://nowhere.test/".to_owned()]), 0);
+        assert_eq!((s.archive.len(), s.closed.len()), (3, 3));
+        assert_eq!(s.forget_closed(Some(&[space]), Some(25), &[]), 1);
+        assert_eq!((s.archive.len(), s.closed.len()), (2, 3));
+        assert_eq!(s.forget_closed(None, None, &[]), 2);
+        assert_eq!((s.archive.len(), s.closed.len()), (0, 0));
+    }
+
+    #[test]
     fn background_tabs_do_not_steal_focus() {
         let (mut s, space, ids) = state_with_tabs(2);
         s.activate(&ids[0]);
@@ -1201,22 +1231,6 @@ mod tests {
         assert_eq!(restored.site_permission("https://meet.test", "camera"), Some(true));
         assert_eq!(restored.site_permission("https://meet.test", "microphone"), Some(false));
         assert_eq!(restored.site_permission("https://other.test", "camera"), None);
-    }
-
-    #[test]
-    fn site_permissions_are_listed_and_forgotten_by_host() {
-        let mut s = State::default();
-        let id = s.spaces[0].id.clone();
-        let space = s.space_mut(&id).unwrap();
-        space.remember_permission("https://meet.test", "camera", true);
-        space.remember_permission("http://meet.test:8080", "camera", false);
-        space.remember_permission("https://meet.test", "geolocation", true);
-        space.remember_permission("https://other.test", "camera", true);
-        assert_eq!(space.permissions_of("Meet.test"), BTreeMap::from([("camera".into(), false), ("geolocation".into(), true)]));
-        assert_eq!(space.forget_permissions(Some("https://meet.test/room")), 3);
-        assert!(space.permissions_of("meet.test").is_empty());
-        assert_eq!(space.forget_permissions(None), 1);
-        assert_eq!(space.site_permission("https://other.test", "camera"), None);
     }
 
     #[test]

@@ -30,6 +30,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_NET_RETRY: 10
+  APT_OPTIONS: -o Acquire::Retries=5
   PUKBOT_URL: https://github.com/pulkitxm/pukbot/releases/download/v0.3.37/pukbot-linux-x86_64
   PUKBOT_SHA256: a16ec77ffd424cd2a3f81c72c5546dca410d84d52e4f7fad67edcf7ffa2983af
 
@@ -82,6 +83,7 @@ jobs:
               echo "tag $tag does not match the workspace version $workspace in Cargo.toml" >&2
               exit 1
             fi
+            node packaging/scripts/render.mjs changes "$version"
             publish=true
           else
             version="$workspace"
@@ -131,7 +133,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           shellcheck -s sh site/static/install.sh packaging/scripts/*.sh packaging/ppa/*.sh packaging/docker/vnc.sh
-          sudo apt-get update && sudo apt-get install -y desktop-file-utils appstream
+          sudo apt-get $APT_OPTIONS update && sudo apt-get $APT_OPTIONS install -y desktop-file-utils appstream
           desktop-file-validate packaging/linux/page.pulkit.orbweave.desktop
           sed -e 's/@VERSION@/0.1.0/' -e 's/@DATE@/2026-12-24/' packaging/linux/page.pulkit.orbweave.metainfo.xml > "$RUNNER_TEMP/page.pulkit.orbweave.metainfo.xml"
           appstreamcli validate --no-net --explain "$RUNNER_TEMP/page.pulkit.orbweave.metainfo.xml"
@@ -168,6 +170,17 @@ jobs:
           lipo -archs universal/orbweave
       - name: bundle
         run: sh packaging/scripts/bundle-macos.sh "$VERSION" "$ORBWEAVE_BUILD" universal/orbweave dist
+      - name: open a page with the built program
+        timeout-minutes: 5
+        run: |
+          sh packaging/test/opens-a-page.sh "$PWD/dist/Orbweave.app/Contents/MacOS/orbweave"
+      - name: run the Intel half of the program
+        run: |
+          if arch -x86_64 /usr/bin/true 2> /dev/null; then
+            arch -x86_64 dist/Orbweave.app/Contents/MacOS/orbweave --version
+          else
+            echo "::warning::this runner cannot run Intel programs, so the Intel half of the Mac program was not started"
+          fi
       - name: check the bundle
         run: |
           app=dist/Orbweave.app
@@ -188,9 +201,8 @@ jobs:
         env:
           ORBWEAVE_ASSETS: dist
           ORBWEAVE_ASSETS_VERSION: ${{ needs.meta.outputs.version }}
-          ORBWEAVE_BREW_CASK: "1"
         run: |
-          node --test packaging/test/release-assets.test.mjs packaging/test/brew-cask.test.mjs
+          node --test packaging/test/release-assets.test.mjs
           rm -f dist/SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
@@ -242,6 +254,13 @@ jobs:
       - name: bundle
         shell: pwsh
         run: ./packaging/scripts/bundle-windows.ps1 -Version $env:VERSION -Channel $env:ORBWEAVE_CHANNEL -Arch ${{ matrix.arch }} -Binary target/${{ matrix.triple }}/release/orbweave.exe -OutDir dist
+      - name: open a page with the built program
+        if: matrix.arch == 'x64'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          tr -d '\r' < packaging/test/opens-a-page.sh > "$RUNNER_TEMP/opens-a-page.sh"
+          sh "$RUNNER_TEMP/opens-a-page.sh" "$PWD/target/${{ matrix.triple }}/release/orbweave.exe"
       - name: check the MSI
         if: matrix.arch == 'x64'
         shell: pwsh
@@ -292,6 +311,12 @@ jobs:
         with:
           name: assets-windows-arm64
           path: dist
+      - name: open a page with the built program
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          tr -d '\r' < packaging/test/opens-a-page.sh > "$RUNNER_TEMP/opens-a-page.sh"
+          sh "$RUNNER_TEMP/opens-a-page.sh" "$PWD/dist/orbweave-$VERSION-windows-arm64.exe"
       - name: install the MSI
         shell: pwsh
         run: |
@@ -336,27 +361,24 @@ jobs:
         if: needs.meta.outputs.nightly == 'true'
         run: node packaging/scripts/set-version.mjs "$VERSION"
       - name: packages
-        run: sudo apt-get update && sudo apt-get install -y build-essential pkg-config libglib2.0-dev libgtk-4-dev libwebkitgtk-6.0-dev
+        run: sudo apt-get $APT_OPTIONS update && sudo apt-get $APT_OPTIONS install -y build-essential pkg-config libglib2.0-dev libgtk-4-dev libwebkitgtk-6.0-dev
       - name: build
         run: cargo build --release --locked --package orbweave
       - name: bundle
         run: |
           sh packaging/scripts/bundle-linux.sh "$VERSION" "linux-${{ matrix.arch }}" target/release/orbweave dist
           tar -tzf "dist/orbweave-$VERSION-linux-${{ matrix.arch }}.tar.gz"
+      - name: open a page with the built program
+        run: |
+          sudo apt-get $APT_OPTIONS install -y xvfb dbus-x11 bubblewrap xdg-dbus-proxy libgl1-mesa-dri
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          dbus-run-session -- xvfb-run -a sh packaging/test/opens-a-page.sh "$PWD/target/release/orbweave"
       - name: install from the built assets
         env:
           ORBWEAVE_ASSETS: dist
           ORBWEAVE_ASSETS_VERSION: ${{ needs.meta.outputs.version }}
-          ARCH: ${{ matrix.arch }}
         run: |
           node --test packaging/test/release-assets.test.mjs
-          if [ "$ARCH" = x64 ]; then
-            if [ ! -x /home/linuxbrew/.linuxbrew/bin/brew ]; then
-              NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-            fi
-            eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
-            ORBWEAVE_BREW_CASK=1 node --test packaging/test/brew-cask.test.mjs
-          fi
           rm -f dist/SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
@@ -364,6 +386,42 @@ jobs:
           path: dist/orbweave-*
           if-no-files-found: error
           overwrite: true
+
+  homebrew-check:
+    needs: [meta, macos, linux]
+    name: homebrew cask (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-26
+            assets: assets-macos
+          - os: ubuntu-24.04
+            assets: assets-linux-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.assets }}
+          path: dist
+      - name: install the cask from the built assets
+        env:
+          ORBWEAVE_ASSETS: dist
+          ORBWEAVE_ASSETS_VERSION: ${{ needs.meta.outputs.version }}
+          ORBWEAVE_BREW_CASK: "1"
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            if [ ! -x /home/linuxbrew/.linuxbrew/bin/brew ]; then
+              curl -fsSL --retry 5 -o "$RUNNER_TEMP/install-homebrew.sh" https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh
+              NONINTERACTIVE=1 /bin/bash "$RUNNER_TEMP/install-homebrew.sh"
+            fi
+            eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          fi
+          node --test packaging/test/brew-cask.test.mjs
 
   docker:
     needs: [meta, linux]
@@ -428,7 +486,8 @@ jobs:
           fi
           docker rm -f vnc
           docker run --rm --entrypoint sh orbweave:latest -c "dpkg-query -Wf '\${Installed-Size}\t\${Package}\n' | sort -rn | head -25"
-          size=$(docker save orbweave:latest | gzip -6 | wc -c)
+          docker save --output latest.tar orbweave:latest
+          size=$(gzip -6 -c latest.tar | wc -c)
           echo "orbweave:latest is $((size / 1048576)) MiB compressed ($ARCH)" | tee -a "$GITHUB_STEP_SUMMARY"
           test "$size" -le $((250 * 1048576))
       - uses: docker/login-action@v3
@@ -475,7 +534,7 @@ jobs:
         with:
           node-version: 24
       - name: tools
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends dpkg-dev debhelper
+        run: sudo apt-get $APT_OPTIONS update && sudo apt-get $APT_OPTIONS install -y --no-install-recommends dpkg-dev debhelper
       - name: build the source packages for every series
         run: sh packaging/ppa/build-sources.sh "$VERSION" "$RUNNER_TEMP/ppa"
       - name: build, install and remove the noble package offline
@@ -522,6 +581,16 @@ jobs:
             rm -rf dist
             gh release download "$TAG" --dir dist --pattern "orbweave-*"
             rm "dist/orbweave-$VERSION-channels.tar.gz"
+          fi
+      - name: check that the files were built by this run
+        env:
+          BUILD: ${{ needs.meta.outputs.build }}
+        run: |
+          built=$(unzip -p "dist/orbweave-$VERSION-macos-universal.app.zip" Orbweave.app/Contents/Info.plist |
+            sed -n '/<key>CFBundleVersion</{n;s/[^0-9]//g;p;}')
+          if [ "$built" != "$BUILD" ]; then
+            echo "::error::the files of $TAG are build $built and this run is build $BUILD, so an update to them would be offered for ever; run the first run of the tag again or release a new version"
+            exit 1
           fi
       - name: checksums and channel files
         run: |
@@ -581,14 +650,14 @@ jobs:
 
   ppa-upload:
     needs: [meta, release, ppa]
-    if: needs.meta.outputs.publish == 'true' && needs.meta.outputs.channel == 'stable'
+    if: ${{ !cancelled() && needs.release.result == 'success' && needs.ppa.result == 'success' && needs.meta.outputs.publish == 'true' && needs.meta.outputs.channel == 'stable' }}
     runs-on: ubuntu-24.04
     env:
       LAUNCHPAD_SIGNING_KEY: ${{ secrets.LAUNCHPAD_SIGNING_KEY }}
     steps:
       - name: skip without a signing key
         if: env.LAUNCHPAD_SIGNING_KEY == ''
-        run: echo "LAUNCHPAD_SIGNING_KEY is not set; the PPA sources are attached to the workflow run but not uploaded" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: echo "::warning::LAUNCHPAD_SIGNING_KEY is not set; the PPA sources are attached to the workflow run but not uploaded"
       - uses: actions/download-artifact@v4
         if: env.LAUNCHPAD_SIGNING_KEY != ''
         with:
@@ -597,18 +666,18 @@ jobs:
       - name: sign and upload to ppa:pulkitxm/orbweave
         if: env.LAUNCHPAD_SIGNING_KEY != ''
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends devscripts dput
+          sudo apt-get $APT_OPTIONS update
+          sudo apt-get $APT_OPTIONS install -y --no-install-recommends devscripts dput
           export GNUPGHOME="$RUNNER_TEMP/launchpad-gpg"
           install -d -m 700 "$GNUPGHOME"
           printf '%s\n' "$LAUNCHPAD_SIGNING_KEY" | gpg --batch --import
           fingerprint=$(gpg --batch --with-colons --list-secret-keys | awk -F: '/^fpr/ { print $10; exit }')
+          test -n "$fingerprint"
           failed=0
           for changes in ppa/*_source.changes; do
-            debsign --no-re-sign -k"$fingerprint" "$changes"
             uploaded=false
             for attempt in 1 2 3; do
-              if dput --unchecked --force ppa:pulkitxm/orbweave "$changes"; then
+              if debsign --no-re-sign -k"$fingerprint" "$changes" && dput --unchecked --force ppa:pulkitxm/orbweave "$changes"; then
                 uploaded=true
                 break
               fi
@@ -625,7 +694,7 @@ jobs:
 
   update-manifest:
     needs: [meta, release]
-    if: needs.meta.outputs.publish == 'true'
+    if: ${{ !cancelled() && needs.release.result == 'success' && needs.meta.outputs.publish == 'true' }}
     permissions:
       contents: write
       actions: write
@@ -639,7 +708,7 @@ jobs:
 
   docker-manifest:
     needs: [meta, docker, release]
-    if: needs.meta.outputs.publish == 'true'
+    if: ${{ !cancelled() && needs.release.result == 'success' && needs.docker.result == 'success' && needs.meta.outputs.publish == 'true' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -680,8 +749,8 @@ jobs:
           done
 
   homebrew:
-    needs: [meta, release]
-    if: needs.meta.outputs.publish == 'true' && needs.meta.outputs.channel == 'stable'
+    needs: [meta, release, homebrew-check]
+    if: ${{ !cancelled() && needs.release.result == 'success' && needs.homebrew-check.result == 'success' && needs.meta.outputs.publish == 'true' && needs.meta.outputs.channel == 'stable' }}
     runs-on: ubuntu-24.04
     env:
       TAP_GITHUB_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
@@ -725,7 +794,7 @@ jobs:
 
   scoop:
     needs: [meta, release]
-    if: needs.meta.outputs.publish == 'true' && needs.meta.outputs.channel == 'stable'
+    if: ${{ !cancelled() && needs.release.result == 'success' && needs.meta.outputs.publish == 'true' && needs.meta.outputs.channel == 'stable' }}
     runs-on: ubuntu-24.04
     env:
       TAP_GITHUB_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
@@ -769,11 +838,14 @@ jobs:
 
   winget:
     needs: [meta, release]
-    if: needs.meta.outputs.publish != 'true' || needs.meta.outputs.channel == 'stable'
+    if: ${{ !cancelled() && needs.release.result == 'success' && (needs.meta.outputs.publish != 'true' || needs.meta.outputs.channel == 'stable') }}
     runs-on: windows-2025
     env:
       WINGET_GITHUB_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
     steps:
+      - name: warn without a token
+        if: needs.meta.outputs.publish == 'true' && env.WINGET_GITHUB_TOKEN == ''
+        run: echo "::warning::WINGET_GITHUB_TOKEN is not set; the winget manifests are checked but not submitted"
       - uses: actions/download-artifact@v4
         with:
           name: release
@@ -786,7 +858,7 @@ jobs:
             Write-Host $report
             if ($LASTEXITCODE -ne 0) { throw "winget validate failed or gave a warning, and the winget repository refuses both" }
           } else {
-            Write-Host "winget is not on this runner, skipping validation"
+            Write-Host "::warning::winget is not on this runner, so the winget manifests were not checked"
           }
       - name: submit to winget-pkgs
         if: needs.meta.outputs.publish == 'true' && env.WINGET_GITHUB_TOKEN != ''
@@ -809,12 +881,15 @@ jobs:
 
   chocolatey:
     needs: [meta, release]
-    if: needs.meta.outputs.publish != 'true' || needs.meta.outputs.channel == 'stable'
+    if: ${{ !cancelled() && needs.release.result == 'success' && (needs.meta.outputs.publish != 'true' || needs.meta.outputs.channel == 'stable') }}
     runs-on: windows-2025
     env:
       CHOCOLATEY_API_KEY: ${{ secrets.CHOCOLATEY_API_KEY }}
       PUBLISH: ${{ needs.meta.outputs.publish }}
     steps:
+      - name: warn without a key
+        if: needs.meta.outputs.publish == 'true' && env.CHOCOLATEY_API_KEY == ''
+        run: echo "::warning::CHOCOLATEY_API_KEY is not set; the package is built and installed but not pushed"
       - uses: actions/download-artifact@v4
         with:
           name: release
@@ -848,13 +923,16 @@ jobs:
 
   aur:
     needs: [meta, release]
-    if: needs.meta.outputs.publish != 'true' || needs.meta.outputs.channel == 'stable'
+    if: ${{ !cancelled() && needs.release.result == 'success' && (needs.meta.outputs.publish != 'true' || needs.meta.outputs.channel == 'stable') }}
     runs-on: ubuntu-24.04
     container: archlinux:base-devel
     env:
       AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
       PUBLISH: ${{ needs.meta.outputs.publish }}
     steps:
+      - name: warn without a key
+        if: needs.meta.outputs.publish == 'true' && env.AUR_SSH_PRIVATE_KEY == ''
+        run: echo "::warning::AUR_SSH_PRIVATE_KEY is not set; the PKGBUILD is checked but not pushed"
       - uses: actions/download-artifact@v4
         with:
           name: release
@@ -924,8 +1002,8 @@ jobs:
         env:
           SNAP_FILE: ${{ steps.snap.outputs.snap }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y xvfb
+          sudo apt-get $APT_OPTIONS update
+          sudo apt-get $APT_OPTIONS install -y xvfb
           Xvfb :77 -screen 0 1280x800x24 -ac &
           for attempt in $(seq 1 100); do [ -S /tmp/.X11-unix/X77 ] && break; sleep 0.1; done
           sudo snap install core24 gnome-46-2404 gtk-common-themes
@@ -951,7 +1029,7 @@ jobs:
 
   snap-publish:
     needs: [meta, release, snap]
-    if: needs.meta.outputs.publish == 'true'
+    if: ${{ !cancelled() && needs.release.result == 'success' && needs.snap.result == 'success' && needs.meta.outputs.publish == 'true' }}
     runs-on: ubuntu-24.04
     env:
       SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
@@ -959,7 +1037,7 @@ jobs:
     steps:
       - name: skip without store credentials
         if: env.SNAPCRAFT_STORE_CREDENTIALS == ''
-        run: echo "SNAPCRAFT_STORE_CREDENTIALS is not set; the snaps are attached to the workflow run but not uploaded" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: echo "::warning::SNAPCRAFT_STORE_CREDENTIALS is not set; the snaps are attached to the workflow run but not uploaded"
       - uses: actions/download-artifact@v4
         if: env.SNAPCRAFT_STORE_CREDENTIALS != ''
         with:
@@ -987,7 +1065,7 @@ jobs:
 
   npm:
     needs: [meta, release]
-    if: needs.meta.outputs.publish == 'true'
+    if: ${{ !cancelled() && needs.release.result == 'success' && needs.meta.outputs.publish == 'true' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -1020,10 +1098,11 @@ jobs:
           npm publish --access public --provenance --tag "$tag"
       - name: skipped
         if: env.NPM_TOKEN == ''
-        run: echo "NPM_TOKEN is not set, npm publish skipped" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: echo "::warning::NPM_TOKEN is not set, npm publish skipped"
 
   pypi:
     needs: [meta, release]
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
     runs-on: ubuntu-24.04
     env:
       PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
@@ -1046,12 +1125,12 @@ jobs:
         working-directory: packages/pypi
         run: uv publish --check-url https://pypi.org/simple/ --token "$PYPI_API_TOKEN"
       - name: skipped
-        if: needs.meta.outputs.publish != 'true' || env.PYPI_API_TOKEN == ''
-        run: echo "PYPI_API_TOKEN is not set, PyPI publish skipped" | tee -a "$GITHUB_STEP_SUMMARY"
+        if: needs.meta.outputs.publish == 'true' && env.PYPI_API_TOKEN == ''
+        run: echo "::warning::PYPI_API_TOKEN is not set, PyPI publish skipped"
 
   crates:
     needs: [meta, release]
-    if: needs.meta.outputs.publish == 'true' && needs.meta.outputs.channel != 'nightly'
+    if: ${{ !cancelled() && needs.release.result == 'success' && needs.meta.outputs.publish == 'true' && needs.meta.outputs.channel != 'nightly' }}
     runs-on: ubuntu-24.04
     env:
       CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
@@ -1060,21 +1139,28 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.101.0
       - name: packages
         if: env.CARGO_REGISTRY_TOKEN != ''
-        run: sudo apt-get update && sudo apt-get install -y build-essential pkg-config libglib2.0-dev libgtk-4-dev libwebkitgtk-6.0-dev
+        run: sudo apt-get $APT_OPTIONS update && sudo apt-get $APT_OPTIONS install -y build-essential pkg-config libglib2.0-dev libgtk-4-dev libwebkitgtk-6.0-dev
       - name: publish the workspace in dependency order
         if: env.CARGO_REGISTRY_TOKEN != ''
         run: |
           published=""
           pending=0
-          for package in $(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.publish != []) | "\(.name)@\(.version)"'); do
+          cargo metadata --no-deps --format-version 1 > metadata.json
+          packages=$(jq -r '.packages[] | select(.publish != []) | "\(.name)@\(.version)"' metadata.json)
+          rm metadata.json
+          test -n "$packages"
+          for package in $packages; do
             name="${package%@*}"
             version="${package#*@}"
-            if curl -sf -A orbweave-release "https://crates.io/api/v1/crates/$name/$version" > /dev/null; then
-              published="$published --exclude $name"
-              echo "$name $version is already on crates.io" | tee -a "$GITHUB_STEP_SUMMARY"
-            else
-              pending=$((pending + 1))
-            fi
+            status=$(curl -s --retry 5 -A orbweave-release -o /dev/null -w '%{http_code}' "https://crates.io/api/v1/crates/$name/$version")
+            case "$status" in
+              200)
+                published="$published --exclude $name"
+                echo "$name $version is already on crates.io" | tee -a "$GITHUB_STEP_SUMMARY"
+                ;;
+              404) pending=$((pending + 1)) ;;
+              *) echo "::error::crates.io answered $status for $name $version"; exit 1 ;;
+            esac
           done
           if [ "$pending" -eq 0 ]; then
             echo "every crate is already on crates.io" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -1083,4 +1169,20 @@ jobs:
           fi
       - name: skipped
         if: env.CARGO_REGISTRY_TOKEN == ''
-        run: echo "CARGO_REGISTRY_TOKEN is not set, crates.io publish skipped" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: echo "::warning::CARGO_REGISTRY_TOKEN is not set, crates.io publish skipped"
+
+  channels:
+    needs: [meta, release, update-manifest, docker-manifest, crates, homebrew, scoop, winget, chocolatey, aur, snap-publish, npm, pypi, ppa-upload]
+    if: ${{ !cancelled() && needs.release.result == 'success' && needs.meta.outputs.publish == 'true' }}
+    name: which channels have the version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@1.101.0
+      - name: packages
+        run: sudo apt-get $APT_OPTIONS update && sudo apt-get $APT_OPTIONS install -y pkg-config libglib2.0-dev
+      - name: compare every channel with the release
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+          RELEASE_JOBS: ${{ toJSON(needs) }}
+        run: cargo xtask channels "$VERSION"

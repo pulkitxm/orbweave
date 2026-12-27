@@ -27,5 +27,5 @@ impl super::App {
         let _ = std::thread::Builder::new().name("memory-pressure".into()).spawn(move || wait_for_low_memory(&proxy));
     }
 
-    pub fn end_page_process(&mut self, _id: WebViewId) {}
+    pub fn end_page_process(&mut self, _id: WebViewId, _hung: bool) {}
 }

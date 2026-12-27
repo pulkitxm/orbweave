@@ -1,16 +1,17 @@
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::manifest::Kind;
 use crate::state::ErrorInfo;
 
 pub const PREFLIGHT_LIMIT: Duration = Duration::from_secs(20);
+pub const TRY_FLAG: &str = "--update-try";
 const POLL: Duration = Duration::from_millis(10);
 const BUSY_RETRIES: u32 = 50;
 
-pub type Preflight = fn(Kind, &Path) -> Result<(), ErrorInfo>;
+pub type Preflight = fn(Kind, &Path, &[String]) -> Result<(), ErrorInfo>;
 
 pub fn program(kind: Kind, build: &Path) -> Option<PathBuf> {
     match kind {
@@ -20,16 +21,15 @@ pub fn program(kind: Kind, build: &Path) -> Option<PathBuf> {
     }
 }
 
-pub fn starts(kind: Kind, build: &Path) -> Result<(), ErrorInfo> {
-    match program(kind, build) {
-        Some(program) => runs(&program, PREFLIGHT_LIMIT),
-        None => Ok(()),
-    }
+pub fn starts(kind: Kind, build: &Path, launch_words: &[String]) -> Result<(), ErrorInfo> {
+    let Some(program) = program(kind, build) else { return Ok(()) };
+    runs(&program, "--version", &[], PREFLIGHT_LIMIT)?;
+    runs(&program, TRY_FLAG, launch_words, PREFLIGHT_LIMIT)
 }
 
-fn spawn(program: &Path) -> io::Result<Child> {
-    let mut command = Command::new(program);
-    command.arg("--version").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+fn spawn(program: &Path, flag: &str, words: &[String]) -> io::Result<Child> {
+    let mut command = orbweave_sys::process::command(program);
+    command.arg(flag).args(words).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -63,11 +63,11 @@ fn wait(child: &mut Child, limit: Duration) -> io::Result<Option<ExitStatus>> {
     }
 }
 
-pub fn runs(program: &Path, limit: Duration) -> Result<(), ErrorInfo> {
-    let mut child = spawn(program).map_err(|e| ErrorInfo::new("wont_start", format!("could not run the new build: {e}")))?;
+pub fn runs(program: &Path, flag: &str, words: &[String], limit: Duration) -> Result<(), ErrorInfo> {
+    let mut child = spawn(program, flag, words).map_err(|e| ErrorInfo::new("wont_start", format!("could not run the new build: {e}")))?;
     match wait(&mut child, limit) {
         Ok(Some(status)) if status.success() => Ok(()),
-        Ok(Some(status)) => Err(ErrorInfo::new("wont_start", format!("the new build answered --version with {status}"))),
+        Ok(Some(status)) => Err(ErrorInfo::new("wont_start", format!("the new build answered {flag} with {status}"))),
         Ok(None) => Err(ErrorInfo::new("apply_failed", format!("the new build did not answer within {} seconds", limit.as_secs()))),
         Err(e) => Err(ErrorInfo::new("apply_failed", format!("could not watch the new build: {e}"))),
     }
@@ -87,14 +87,14 @@ mod tests {
 
     #[test]
     fn only_a_build_that_answers_is_accepted() {
-        let good = script("good", "[ \"$1\" = --version ]");
+        let good = script("good", "case \"$1\" in --version | --update-try) ;; *) exit 2 ;; esac");
         let bad = script("bad", "echo missing library >&2; exit 127");
         let slow = script("slow", "exec sleep 30");
-        assert_eq!(starts(Kind::Bin, &good), Ok(()));
-        assert_eq!(starts(Kind::Bin, &bad).unwrap_err().code, "wont_start");
-        assert_eq!(starts(Kind::Bin, &good.with_extension("gone")).unwrap_err().code, "wont_start");
+        assert_eq!(starts(Kind::Bin, &good, &[]), Ok(()));
+        assert_eq!(starts(Kind::Bin, &bad, &[]).unwrap_err().code, "wont_start");
+        assert_eq!(starts(Kind::Bin, &good.with_extension("gone"), &[]).unwrap_err().code, "wont_start");
         let started = Instant::now();
-        assert_eq!(runs(&slow, Duration::from_millis(200)).unwrap_err().code, "apply_failed");
+        assert_eq!(runs(&slow, "--version", &[], Duration::from_millis(200)).unwrap_err().code, "apply_failed");
         assert!(started.elapsed() < Duration::from_secs(10));
         for path in [good, bad, slow] {
             std::fs::remove_file(path).unwrap();
@@ -102,10 +102,22 @@ mod tests {
     }
 
     #[test]
+    fn a_build_that_refuses_the_launch_words_is_not_accepted() {
+        let build = script("words", "case \"$*\" in --version) ;; '--update-try --hidden') ;; *) exit 2 ;; esac");
+        assert_eq!(starts(Kind::Bin, &build, &["--hidden".into()]), Ok(()));
+        for words in [vec![], vec!["--gone".to_string()]] {
+            let error = starts(Kind::Bin, &build, &words).unwrap_err();
+            assert_eq!(error.code, "wont_start");
+            assert!(error.detail.is_some_and(|detail| detail.contains(TRY_FLAG)));
+        }
+        std::fs::remove_file(build).unwrap();
+    }
+
+    #[test]
     fn a_file_for_another_kind_of_computer_is_refused() {
         let path = script("elf", "");
         std::fs::write(&path, b"\x7fELF not really").unwrap();
-        assert_eq!(starts(Kind::Bin, &path).unwrap_err().code, "wont_start");
+        assert_eq!(starts(Kind::Bin, &path, &[]).unwrap_err().code, "wont_start");
         std::fs::remove_file(path).unwrap();
     }
 

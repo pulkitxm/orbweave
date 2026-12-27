@@ -127,10 +127,15 @@ pub fn specs() -> Vec<CommandSpec> {
             positionals: &[],
             params: vec![
                 Field::optional("force", "Apply even while other agent tasks are running", Shape::Bool).with_default(json!(false)),
-                Field::optional("relaunch", "Start the new build after the swap", Shape::Bool).with_default(json!(true)),
+                Field::optional(
+                    "relaunch",
+                    "Install and start the new build now; without it orbweave closes and the next start installs it",
+                    Shape::Bool,
+                )
+                .with_default(json!(true)),
             ],
             output: Shape::object(vec![
-                Field::required("applying", "Whether the swap happened and the process is about to exit", Shape::Bool),
+                Field::required("applying", "Whether the update is under way and the process is about to exit", Shape::Bool),
                 Field::required("to_version", "Version being applied", Shape::string()),
                 Field::required("relaunched", "Whether the new build was started", Shape::Bool),
             ]),
@@ -141,7 +146,7 @@ pub fn specs() -> Vec<CommandSpec> {
             examples: &[
                 Example { summary: "Relaunch into the ready build", args: "{}", cli: "update apply" },
                 Example {
-                    summary: "Swap now without relaunching",
+                    summary: "Close now and install at the next start",
                     args: r#"{"force":true,"relaunch":false}"#,
                     cli: "update apply --force --no-relaunch",
                 },

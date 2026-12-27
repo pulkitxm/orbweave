@@ -1,3 +1,4 @@
+mod channels;
 mod site;
 
 use std::path::{Path, PathBuf};
@@ -20,12 +21,16 @@ fn main() -> ExitCode {
                 _ => vec!["usage: cargo xtask size <budget> <file>".into()],
             }
         }
+        "channels" => match std::env::args().nth(2) {
+            Some(version) => channels::run(&root, &version),
+            None => vec!["usage: cargo xtask channels <version>".into()],
+        },
         "site" => {
             let out = std::env::args().nth(2).map_or_else(|| root.join("dist/site"), PathBuf::from);
             site::build(&root, &out)
         }
         _ => {
-            eprintln!("usage: cargo xtask <policy|deps|comments|dashes|size <budget> <file>|site [out]>");
+            eprintln!("usage: cargo xtask <policy|deps|comments|dashes|size <budget> <file>|channels <version>|site [out]>");
             return ExitCode::from(2);
         }
     };

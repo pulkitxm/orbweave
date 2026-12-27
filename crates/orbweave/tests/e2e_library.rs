@@ -103,7 +103,7 @@ fn the_library_scrolls_through_every_saved_and_archived_entry() {
         in_page(
             &session,
             &tab,
-            "const field = document.querySelector('input'); field.value = 'number4321'; field.dispatchEvent(new Event('input')); return 1;",
+            "const field = document.querySelector('input[type=search]'); field.value = 'number4321'; field.dispatchEvent(new Event('input')); return 1;",
         );
         shows(
             &session,

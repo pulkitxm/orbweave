@@ -18,11 +18,13 @@ use super::{class, file_url};
 use crate::macos::dispatch::{self, Pending, fail_later};
 use crate::macos::strings::{error_message, ns};
 use crate::slices::env::{Overlay, RecorderOptions, RecordingSummary, VideoFormat};
+use crate::stall::{Stall, file_length, stalled};
 use crate::types::Reply;
 
 const FRAME_TIMEOUT: Duration = Duration::from_secs(10);
 const FINISH_TIMEOUT: Duration = Duration::from_secs(120);
 const FINISH_POLL: Duration = Duration::from_millis(40);
+const FRAGMENT_MS: u64 = 1000;
 const HASH_STRIDE: usize = 61;
 const WRITER_FAILED: isize = 3;
 const LOCK_READ_ONLY: u64 = 1;
@@ -132,8 +134,12 @@ fn make_writer(path: &Path, width: usize, height: usize) -> Result<Writer, Strin
     };
     let writer = writer.ok_or("the video writer could not be created")?;
     let (w, h) = (number(width), number(height));
-    let keys = unsafe { [AVVideoCodecKey, AVVideoWidthKey, AVVideoHeightKey] };
-    let settings = NSDictionary::from_slices(&keys, &[unsafe { AVVideoCodecTypeH264 } as &AnyObject, &*w as &AnyObject, &*h as &AnyObject]);
+    let in_order = NSDictionary::from_slices(&[unsafe { AVVideoAllowFrameReorderingKey }], &[&*NSNumber::new_bool(false) as &AnyObject]);
+    let keys = unsafe { [AVVideoCodecKey, AVVideoWidthKey, AVVideoHeightKey, AVVideoCompressionPropertiesKey] };
+    let settings = NSDictionary::from_slices(
+        &keys,
+        &[unsafe { AVVideoCodecTypeH264 } as &AnyObject, &*w as &AnyObject, &*h as &AnyObject, &*in_order as &AnyObject],
+    );
     let input: Retained<AnyObject> =
         unsafe { msg_send![input_class, assetWriterInputWithMediaType: AVMediaTypeVideo, outputSettings: &*settings] };
     unsafe {
@@ -153,6 +159,7 @@ fn make_writer(path: &Path, width: usize, height: usize) -> Result<Writer, Strin
     unsafe {
         let _: () = msg_send![&*writer, addInput: &*input];
     }
+    unsafe { send_time(&writer, sel!(setMovieFragmentInterval:), CMTime::millis(FRAGMENT_MS)) };
     let started: bool = unsafe { msg_send![&*writer, startWriting] };
     if !started {
         return Err(writer_error(&writer).unwrap_or_else(|| "the video writer did not start".to_string()));
@@ -460,25 +467,42 @@ fn summary(recorder: &Recorder, poster: Option<PathBuf>) -> RecordingSummary {
     RecordingSummary { frames: recorder.frames, bytes, poster }
 }
 
-fn await_writer(mtm: MainThreadMarker, recorder: Recorder, poster: Option<PathBuf>, pending: Pending<RecordingSummary>, waited: Duration) {
+enum Closing {
+    Writing,
+    Done,
+    Failed(String),
+    Stalled,
+}
+
+fn closing(recorder: &Recorder, stall: &mut Stall<u64>) -> Closing {
     let Some(writer) = recorder.writer.as_ref() else {
-        pending.settle(Err("the video writer is gone".to_string()));
-        return;
+        return Closing::Failed("the video writer is gone".to_string());
     };
     let status: isize = unsafe { msg_send![&*writer.writer, status] };
-    if status == WRITER_COMPLETED {
-        pending.settle(Ok(summary(&recorder, poster)));
-        return;
+    match status {
+        WRITER_COMPLETED => Closing::Done,
+        WRITER_FAILED => Closing::Failed(writer_error(&writer.writer).unwrap_or_else(|| "the video could not be finished".to_string())),
+        _ if stall.stopped(file_length(&recorder.path), FINISH_POLL) => Closing::Stalled,
+        _ => Closing::Writing,
     }
-    if status == WRITER_FAILED {
-        pending.settle(Err(writer_error(&writer.writer).unwrap_or_else(|| "the video could not be finished".to_string())));
-        return;
+}
+
+fn await_writer(
+    mtm: MainThreadMarker,
+    recorder: Recorder,
+    poster: Option<PathBuf>,
+    pending: Pending<RecordingSummary>,
+    mut stall: Stall<u64>,
+) {
+    match closing(&recorder, &mut stall) {
+        Closing::Writing => dispatch::after(mtm, FINISH_POLL, move || await_writer(mtm, recorder, poster, pending, stall)),
+        Closing::Done => pending.settle(Ok(summary(&recorder, poster))),
+        Closing::Failed(error) => pending.settle(Err(error)),
+        Closing::Stalled => {
+            pending.settle(Err(stalled(&recorder.path)));
+            std::mem::forget(recorder);
+        }
     }
-    if waited >= FINISH_TIMEOUT {
-        pending.settle(Err("the video took too long to finish".to_string()));
-        return;
-    }
-    dispatch::after(mtm, FINISH_POLL, move || await_writer(mtm, recorder, poster, pending, waited + FINISH_POLL));
 }
 
 fn close(recorder: &Recorder, writer: &Writer) {
@@ -518,7 +542,7 @@ pub(crate) fn finish(mtm: MainThreadMarker, id: u32, poster: Option<PathBuf>, re
                 return;
             }
             close(&recorder, writer);
-            await_writer(mtm, recorder, poster, pending, Duration::ZERO);
+            await_writer(mtm, recorder, poster, pending, Stall::new());
         }
     }
 }
@@ -529,7 +553,7 @@ mod tests {
 
     fn movie_ms(path: &Path) -> u64 {
         let file = std::fs::read(path).expect("video file");
-        let header = file.windows(4).position(|name| name == b"mvhd").expect("movie header") + 4;
+        let header = file.windows(4).rposition(|name| name == b"mvhd").expect("movie header") + 4;
         assert_eq!(file[header], 0, "the movie header is version 0");
         let number = |at: usize| u64::from(u32::from_be_bytes(file[header + at..header + at + 4].try_into().expect("four bytes")));
         number(16) * 1000 / number(12)
@@ -546,15 +570,13 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_slow_last_frame_does_not_stretch_the_video() {
-        let path = std::env::temp_dir().join(format!("orbweave-slow-frames-{}.mp4", std::process::id()));
-        let options = RecorderOptions { path: path.clone(), format: VideoFormat::Mp4, width: 64, height: 64, fps: 10 };
+    fn recorded(path: &Path, moments: &[u64]) -> Recorder {
+        let options = RecorderOptions { path: path.to_owned(), format: VideoFormat::Mp4, width: 64, height: 64, fps: 10 };
         let id = start(options).expect("recorder");
         let page = page();
-        for pts in [0, 600, 1200] {
+        for pts in moments {
             let captured = (0..200).any(|_| {
-                let done = matches!(capture(id, page.0, &Overlay::default(), pts, false), Ok(Captured::Appended));
+                let done = matches!(capture(id, page.0, &Overlay::default(), *pts, false), Ok(Captured::Appended));
                 if !done {
                     std::thread::sleep(Duration::from_millis(10));
                 }
@@ -562,7 +584,29 @@ mod tests {
             });
             assert!(captured, "the frame at {pts} ms was not taken");
         }
-        let recorder = RECORDERS.with_borrow_mut(|recorders| recorders.remove(&id)).expect("recorder");
+        RECORDERS.with_borrow_mut(|recorders| recorders.remove(&id)).expect("recorder")
+    }
+
+    #[test]
+    fn a_writer_that_never_ends_is_given_up_and_its_file_stays() {
+        let path = std::env::temp_dir().join(format!("orbweave-hung-writer-{}.mp4", std::process::id()));
+        let recorder = recorded(&path, &[0, 600, 1200, 1800, 2400, 3000]);
+        let mut stall = Stall::new();
+        let given_up = (0..2000).any(|_| {
+            std::thread::sleep(Duration::from_millis(1));
+            matches!(closing(&recorder, &mut stall), Closing::Stalled)
+        });
+        assert!(given_up, "a writer that is still writing was waited for");
+        std::mem::forget(recorder);
+        let kept = path.exists();
+        let _ = std::fs::remove_file(&path);
+        assert!(kept, "the recording was not kept");
+    }
+
+    #[test]
+    fn a_slow_last_frame_does_not_stretch_the_video() {
+        let path = std::env::temp_dir().join(format!("orbweave-slow-frames-{}.mp4", std::process::id()));
+        let recorder = recorded(&path, &[0, 600, 1200]);
         let writer = recorder.writer.as_ref().expect("writer");
         close(&recorder, writer);
         let completed = (0..500).any(|_| {

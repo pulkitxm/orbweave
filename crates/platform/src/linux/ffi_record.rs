@@ -133,6 +133,7 @@ library!(gst, c"libgstapp-1.0.so.0", {
 #[cfg(test)]
 library!(gst_probe, c"libgstapp-1.0.so.0", {
     fn gst_element_query_duration(element: Ptr, format: c_int, duration: *mut i64) -> c_int;
+    fn gst_util_set_object_arg(object: Ptr, name: *const c_char, value: *const c_char);
 });
 
 pub(crate) const FORMAT_ARGB32: c_int = 0;

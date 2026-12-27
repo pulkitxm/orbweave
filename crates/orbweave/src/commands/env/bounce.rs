@@ -60,10 +60,30 @@ impl Kept {
 pub struct Bounces {
     loading: HashMap<String, BTreeSet<String>>,
     passed: Passed,
+    cleared: BTreeMap<String, BTreeSet<String>>,
     stayed: BTreeSet<(String, String)>,
     kept: Kept,
     checked: BTreeSet<String>,
     scheduled: bool,
+}
+
+impl Bounces {
+    fn clears(&mut self, space: &str, sites: &[String]) {
+        self.cleared.entry(space.to_owned()).or_default().extend(sites.iter().cloned());
+    }
+
+    fn visited(&mut self, space: &str, site: &str) {
+        if let Some(cleared) = self.cleared.get_mut(space) {
+            cleared.retain(|other| !share_data(other, site));
+        }
+    }
+
+    fn settle(&mut self, space: &str, mut on_disk: BTreeSet<String>) {
+        if let Some(cleared) = self.cleared.get(space) {
+            on_disk.retain(|site| !cleared.iter().any(|other| share_data(other, site)));
+        }
+        self.kept.settle(space, on_disk, &self.passed);
+    }
 }
 
 fn keep_ms() -> i64 {
@@ -102,16 +122,14 @@ fn save_kept(browser: &mut Browser) {
     let state = &browser.state;
     let kept = &mut browser.env.bounces.kept;
     kept.only(|space| state.space(space).is_some_and(|space| !space.ephemeral));
-    if let Err(error) = orbweave_sys::paths::write_atomic(&browser.persist.dir().join(KEPT_FILE), json!(kept).to_string().as_bytes()) {
-        eprintln!("orbweave: saving the sites with kept data failed: {error}");
-    }
+    let (path, kept) = (browser.persist.dir().join(KEPT_FILE), json!(kept).to_string());
+    browser.persist.save_later("the sites with kept data", move |_| orbweave_sys::paths::write_atomic(&path, kept.as_bytes()));
 }
 
 fn save(browser: &Browser) {
     let passed: BTreeMap<_, _> = browser.env.bounces.passed.iter().filter(|(space, _)| lasting(browser, space)).collect();
-    if let Err(error) = orbweave_sys::paths::write_atomic(&path(browser), json!(passed).to_string().as_bytes()) {
-        eprintln!("orbweave: saving the sites passed through failed: {error}");
-    }
+    let (path, passed) = (path(browser), json!(passed).to_string());
+    browser.persist.save_later("the sites passed through", move |_| orbweave_sys::paths::write_atomic(&path, passed.as_bytes()));
 }
 
 fn person_knows(browser: &Browser, space: &str, site: &str) -> bool {
@@ -169,8 +187,7 @@ fn compare_with_disk(browser: &Browser, app: &mut App, space: &str) {
         Box::new(move |app, found| {
             crate::browser::with(app, move |browser, _| match found {
                 Ok(sites) => {
-                    let bounces = &mut browser.env.bounces;
-                    bounces.kept.settle(&space, sites.into_iter().collect(), &bounces.passed);
+                    browser.env.bounces.settle(&space, sites.into_iter().collect());
                     save_kept(browser);
                 }
                 Err(error) => eprintln!("orbweave: reading the sites with kept data failed: {error}"),
@@ -183,6 +200,7 @@ pub fn before_data_clears(browser: &mut Browser, space: &str, sites: &[String], 
     if kinds.contains(&SiteData::Cookies) && kinds.contains(&SiteData::Storage) {
         browser.env.bounces.kept.forget(space, sites);
         save_kept(browser);
+        browser.persist.settle();
     }
 }
 
@@ -218,6 +236,7 @@ pub fn on_arrival(browser: &mut Browser, app: &mut App, tab: &str, url: &str) {
                 save(browser);
             }
         }
+        browser.env.bounces.visited(&space, &site);
         browser.env.bounces.stayed.insert((space.clone(), site));
     }
     if browser.env.bounces.checked.insert(space.clone()) {
@@ -265,6 +284,7 @@ fn sweep(browser: &mut Browser, app: &mut App) {
         let Some(store) = browser.space_store(&space).filter(|_| !sites.is_empty()) else {
             continue;
         };
+        browser.env.bounces.clears(&space, &sites);
         let types: Vec<&str> = SiteData::ALL.iter().map(|kind| kind.as_str()).collect();
         let cleared = json!({ "space": space, "types": types, "sites": sites, "permissions": 0 });
         app.clear_site_data(
@@ -333,6 +353,21 @@ mod tests {
         let passed = passed_through(&way, "https://news.test/page");
         assert_eq!(passed.into_iter().collect::<Vec<_>>(), ["bounce.test", "shop.test"]);
         assert!(passed_through(&way, "about:blank").is_empty());
+    }
+
+    #[test]
+    fn a_site_being_cleared_is_not_kept_by_a_late_look_at_the_disk() {
+        let passed = Passed::from([("a".to_owned(), BTreeMap::from([("bounce.test".to_owned(), 10)]))]);
+        let mut bounces = Bounces { passed, kept: kept(&["a"], &[]), ..Bounces::default() };
+        for (space, sites) in due(&mut bounces.passed, 20) {
+            bounces.clears(&space, &sites);
+        }
+        bounces.settle("a", names(&["login.test", "bounce.test"]));
+        assert_eq!(bounces.kept, kept(&[], &[("a", &["login.test"])]));
+        bounces.visited("a", "bounce.test");
+        bounces.kept.unsure = names(&["a"]);
+        bounces.settle("a", names(&["login.test", "bounce.test"]));
+        assert_eq!(bounces.kept, kept(&[], &[("a", &["login.test", "bounce.test"])]), "a visit makes it a site like any other");
     }
 
     #[test]

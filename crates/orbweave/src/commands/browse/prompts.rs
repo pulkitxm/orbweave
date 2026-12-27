@@ -2,12 +2,12 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use orbweave_platform::{App, DialogKind, Pick, WebViewId, WindowId};
+use orbweave_platform::{App, DialogKind, Pick, WebViewId};
 use orbweave_registry::{Field, Permission, Shape};
 use serde_json::{Value, json};
 
+use super::site_ask::{Asker, Reply};
 use super::util::{flag, spec, text};
-use super::window::post;
 use crate::browser::Browser;
 use crate::browser::windows::WindowKind;
 use crate::command::{Command, Ctx, Responder};
@@ -17,8 +17,14 @@ use crate::error::CommandError;
 
 const SHOW_SAVING: Duration = Duration::from_millis(200);
 
+#[derive(Debug, Clone, Copy)]
+pub struct Question {
+    pub asker: Asker,
+    pub keeps: bool,
+}
+
 pub enum Answer {
-    Permission(Box<dyn FnOnce(bool)>),
+    Permission(Question, Reply),
     Dialog(Box<dyn FnOnce(Option<String>)>),
     Login(Login),
 }
@@ -68,7 +74,10 @@ pub fn permission_label(kind: &str) -> String {
 
 pub fn origin_of(url: &str) -> String {
     match url.split_once("://") {
-        Some((scheme, rest)) => format!("{scheme}://{}", rest.split(['/', '?', '#']).next().unwrap_or_default()),
+        Some((scheme, rest)) => {
+            let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+            format!("{scheme}://{}", authority.rsplit('@').next().unwrap_or_default())
+        }
         None => url.to_owned(),
     }
 }
@@ -82,7 +91,13 @@ pub fn json(prompts: &Prompts) -> Vec<Value> {
                 Answer::Login(login) => Some(login.username.as_str()),
                 _ => None,
             };
+            let question = match &prompt.answer {
+                Answer::Permission(question, _) => Some(*question),
+                _ => None,
+            };
             json!({
+                "asker": question.map(|question| question.asker.as_str()),
+                "keeps": question.is_some_and(|question| question.keeps),
                 "id": prompt.id,
                 "tab": prompt.tab,
                 "kind": prompt.kind,
@@ -107,52 +122,27 @@ fn push(browser: &mut Browser, prompt: Prompt) {
     browser.windows.mark_dirty();
 }
 
-pub fn permission(browser: &mut Browser, app: &mut App, webview: WebViewId, origin: &str, kind: &str, reply: Box<dyn FnOnce(bool)>) {
-    let Some(tab) = tab_of(browser, webview) else {
-        return reply(false);
-    };
-    let remembered = browser.state.find_tab(&tab).and_then(|(space, _)| space.site_permission(origin, kind));
-    if let Some(decision) = remembered {
-        return reply(decision);
-    }
-    if browser.settings.appearance.sidebar_hidden
-        && let Place::Sidebar(window) = place_of(browser, &tab)
-    {
-        reveal_card(browser, app, window);
-    }
+pub fn ask_for_site(browser: &mut Browser, tab: &str, origin: String, kind: String, question: Question, reply: Reply) {
     let id = browser.browse.prompts.next_id();
     push(
         browser,
         Prompt {
             id,
-            tab,
+            tab: tab.to_owned(),
             kind: "permission".into(),
-            origin: origin.to_owned(),
-            message: kind.to_owned(),
+            origin,
+            message: kind,
             default: None,
-            answer: Answer::Permission(reply),
+            answer: Answer::Permission(question, reply),
         },
     );
 }
 
-enum Place {
-    Sidebar(WindowId),
-    OverPage,
-    Later,
-}
-
-fn place_of(browser: &Browser, tab: &str) -> Place {
-    match browser.windows.showing(tab) {
-        None => Place::Later,
-        Some(window) if window.kind == WindowKind::Main && window.active_tab.as_deref() == Some(tab) && window.peek.is_none() => {
-            Place::Sidebar(window.id)
-        }
-        Some(_) => Place::OverPage,
-    }
-}
-
-fn reveal_card(browser: &Browser, app: &mut App, window: WindowId) {
-    post(browser, app, Some(window), &json!({ "type": "focus", "target": "prompt" }));
+fn is_beside(browser: &Browser, tab: &str) -> bool {
+    browser
+        .windows
+        .showing(tab)
+        .is_some_and(|window| window.kind != WindowKind::Main || window.active_tab.as_deref() != Some(tab) || window.peek.is_some())
 }
 
 pub fn dialog(
@@ -167,10 +157,8 @@ pub fn dialog(
     let Some(tab) = tab_of(browser, webview) else {
         return reply(None);
     };
-    match place_of(browser, &tab) {
-        Place::OverPage if app.show_dialog_in_page(webview) => return,
-        Place::Sidebar(window) => reveal_card(browser, app, window),
-        Place::OverPage | Place::Later => {}
+    if is_beside(browser, &tab) && app.show_dialog_in_page(webview) {
+        return;
     }
     let origin = origin_of(&browser.tab_url(&tab));
     let id = browser.browse.prompts.next_id();
@@ -288,10 +276,20 @@ pub fn file_chooser(browser: &mut Browser, app: &mut App, webview: WebViewId, mu
 }
 
 pub fn forget_tab(browser: &mut Browser, tab: &str) {
-    let (gone, kept): (Vec<Prompt>, Vec<Prompt>) =
-        std::mem::take(&mut browser.browse.prompts.open).into_iter().partition(|prompt| prompt.tab == tab);
-    browser.browse.prompts.open = kept;
     browser.browse.prompts.logins.forget_tab(tab);
+    withdraw(browser, |prompt| prompt.tab == tab);
+}
+
+pub fn forget_page(browser: &mut Browser, tab: &str) {
+    withdraw(browser, |prompt| prompt.tab == tab && matches!(prompt.answer, Answer::Permission(..)));
+}
+
+fn withdraw(browser: &mut Browser, gone: impl Fn(&Prompt) -> bool) {
+    let (gone, kept): (Vec<Prompt>, Vec<Prompt>) = std::mem::take(&mut browser.browse.prompts.open).into_iter().partition(gone);
+    browser.browse.prompts.open = kept;
+    if !gone.is_empty() {
+        browser.windows.mark_dirty();
+    }
     for prompt in gone {
         settle(prompt, false, None);
     }
@@ -299,7 +297,7 @@ pub fn forget_tab(browser: &mut Browser, tab: &str) {
 
 fn settle(prompt: Prompt, allow: bool, text: Option<String>) {
     match prompt.answer {
-        Answer::Permission(reply) => reply(allow),
+        Answer::Permission(_, reply) => reply(allow),
         Answer::Dialog(reply) => {
             let answer = match prompt.kind.as_str() {
                 "prompt" if allow => Some(text.or(prompt.default).unwrap_or_default()),
@@ -330,7 +328,7 @@ fn respond() -> Command {
             Field::optional("text", "Answer for a prompt() dialog", Shape::string()),
             Field::optional(
                 "remember",
-                "Remember a permission answer for this site in this Space; with allow false on a password offer, never offer for this site",
+                "Keep a permission answer for this exact site in this Space, so it is not asked again; has no effect in a private Space, on a site without https or for a page inside another page. With allow false on a password offer, never offer for this site",
                 Shape::Bool,
             ),
         ],
@@ -340,7 +338,8 @@ fn respond() -> Command {
             Field::required("allow", "The answer", Shape::Bool),
         ]),
         examples: &[
-            ex!("Allow the camera", r#"{"prompt":"p3","allow":true}"#, "permission respond p3 --allow"),
+            ex!("Allow the camera once", r#"{"prompt":"p3","allow":true}"#, "permission respond p3 --allow"),
+            ex!("Allow every time", r#"{"prompt":"p3","allow":true,"remember":true}"#, "permission respond p3 --allow --remember"),
             ex!("Block and remember", r#"{"allow":false,"remember":true}"#, "permission respond --no-allow --remember"),
             ex!("Answer a prompt dialog", r#"{"prompt":"p4","allow":true,"text":"Ada"}"#, "permission respond p4 --allow --text Ada"),
         ],
@@ -380,7 +379,7 @@ fn run_respond(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         vault_prompt::never_save(ctx.browser, ctx.app, &login.origin);
     }
     let (id, kind) = (prompt.id.clone(), prompt.kind.clone());
-    if kind == "permission" && remember {
+    if remember && matches!(&prompt.answer, Answer::Permission(question, _) if question.keeps) {
         let space = super::util::space_of(ctx.browser, &prompt.tab).unwrap_or_default();
         if let Some(record) = ctx.browser.state.space_mut(&space) {
             record.remember_permission(&prompt.origin, &prompt.message, allow);
@@ -437,7 +436,7 @@ mod tests {
             origin: "https://a.test".into(),
             message: "camera".into(),
             default: None,
-            answer: Answer::Permission(Box::new(|_| {})),
+            answer: Answer::Permission(Question { asker: Asker::PageOrFrame, keeps: false }, Box::new(|_| {})),
         });
         let listed = json(&prompts);
         assert_eq!(listed.len(), 2);
@@ -445,6 +444,8 @@ mod tests {
         assert_eq!(listed[0]["label"], "");
         assert_eq!(listed[1]["kind"], "permission");
         assert_eq!(listed[1]["label"], "camera");
+        assert_eq!((&listed[1]["asker"], &listed[1]["keeps"]), (&json!("page_or_frame"), &json!(false)));
+        assert_eq!(listed[0]["asker"], Value::Null);
     }
 
     #[test]
@@ -471,5 +472,6 @@ mod tests {
         assert_eq!(permission_label("camera_and_microphone"), "camera and microphone");
         assert_eq!(permission_label("geolocation"), "location");
         assert_eq!(origin_of("https://a.test:8443/x?y"), "https://a.test:8443");
+        assert_eq!(origin_of("https://b.test@a.test/x"), "https://a.test");
     }
 }

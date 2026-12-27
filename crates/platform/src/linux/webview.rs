@@ -248,6 +248,7 @@ pub(crate) fn build(build: Build<'_>) -> (WebViewEntry, bool) {
     let find = unsafe { webkit_web_view_get_find_controller(view) };
     capture::connect_find(find, data);
     layout::set_frame(view, options.frame);
+    layout::set_painted(view, !hosted);
     unsafe { gtk_widget_set_parent(view, build.container) };
     accessible::hide_key_translator(view);
     accessible::publish(view);

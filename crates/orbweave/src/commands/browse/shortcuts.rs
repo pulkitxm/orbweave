@@ -55,7 +55,7 @@ pub fn defaults() -> Vec<Binding> {
     let mut all = vec![
         bind("palette.open", "palette.open", none(), "New tab", "tabs", "File", (Some("Cmd+T"), Some("Ctrl+T"))),
         bind("window.new", "window.new", none(), "New window", "tabs", "File", (Some("Cmd+N"), Some("Ctrl+N"))),
-        bind("window.quick", "window.quick", none(), "New quick window", "tabs", "File", (Some("Cmd+Opt+N"), Some("Ctrl+Alt+N"))),
+        bind("window.quick", "window.quick", none(), "New quick window", "tabs", "File", (Some("Cmd+Opt+N"), Some("Ctrl+Shift+Y"))),
         bind(
             "space.create",
             "space.create",
@@ -90,9 +90,17 @@ pub fn defaults() -> Vec<Binding> {
             "Copy link as Markdown",
             "tabs",
             "Edit",
-            (Some("Cmd+Shift+Opt+C"), Some("Ctrl+Shift+Alt+C")),
+            (Some("Cmd+Shift+Opt+C"), Some("Ctrl+Shift+X")),
         ),
-        bind("sidebar.toggle", "sidebar.toggle", none(), "Show or hide sidebar", "window", "View", (Some("Cmd+S"), Some("Ctrl+S"))),
+        bind(
+            "sidebar.toggle",
+            "sidebar.toggle",
+            none(),
+            "Show or hide sidebar",
+            "window",
+            "View",
+            (Some("Cmd+Shift+B"), Some("Ctrl+Shift+B")),
+        ),
         bind("sidebar.focus", "sidebar.focus", none(), "Focus sidebar", "window", "View", (Some("Cmd+Shift+E"), Some("Ctrl+Shift+E"))),
         bind("zoom.in", "zoom.in", none(), "Zoom in", "find", "View", (Some("Cmd+="), Some("Ctrl+="))),
         bind("zoom.out", "zoom.out", none(), "Zoom out", "find", "View", (Some("Cmd+-"), Some("Ctrl+-"))),
@@ -116,8 +124,8 @@ pub fn defaults() -> Vec<Binding> {
             (Some("Cmd+Shift+R"), Some("Ctrl+Shift+R")),
         ),
         bind("tab.stop", "tab.stop", none(), "Stop loading", "navigation", "View", (Some("Cmd+."), Some("Esc"))),
-        bind("tab.reader", "tab.reader", none(), "Reader view", "find", "View", (Some("Cmd+Opt+R"), Some("Ctrl+Alt+R"))),
-        bind("tab.translate", "tab.translate", none(), "Translate page", "find", "View", (Some("Cmd+Opt+L"), Some("Ctrl+Alt+L"))),
+        bind("tab.reader", "tab.reader", none(), "Reader view", "find", "View", (Some("Cmd+Opt+R"), Some("F9"))),
+        bind("tab.translate", "tab.translate", none(), "Translate page", "find", "View", (Some("Cmd+Opt+L"), Some("Shift+F9"))),
         bind("tab.view.source", "tab.view.source", none(), "View source", "devtools", "View", (Some("Cmd+Opt+U"), Some("Ctrl+U"))),
         bind("devtools.open", "devtools.open", none(), "Developer tools", "devtools", "View", (Some("Cmd+Opt+I"), Some("Ctrl+Shift+I"))),
         bind("devtools.console", "devtools.console", none(), "Console", "devtools", "View", (Some("Cmd+Opt+J"), Some("Ctrl+Shift+J"))),
@@ -145,6 +153,15 @@ pub fn defaults() -> Vec<Binding> {
         bind("library.show", "library.show", none(), "Show library", "window", "History", (Some("Cmd+Shift+L"), Some("Ctrl+Shift+L"))),
         bind("reading.add", "reading.add", none(), "Add to reading list", "window", "History", (Some("Cmd+Shift+D"), Some("Ctrl+Shift+D"))),
         bind("reading.show", "reading.show", none(), "Show reading list", "window", "History", (None, None)),
+        bind(
+            "data.clear.show",
+            "data.clear.show",
+            none(),
+            "Clear browsing data",
+            "window",
+            "History",
+            (Some("Cmd+Shift+Backspace"), Some("Ctrl+Shift+Delete")),
+        ),
         bind("tab.pin", "tab.pin", none(), "Pin or unpin tab", "tabs", "Tabs", (Some("Cmd+D"), Some("Ctrl+D"))),
         bind("tab.duplicate", "tab.duplicate", none(), "Duplicate tab", "tabs", "Tabs", (None, None)),
         bind("mute", "mute", none(), "Mute or unmute tab", "tabs", "Tabs", (Some("Cmd+Shift+M"), Some("Ctrl+Shift+M"))),
@@ -158,7 +175,7 @@ pub fn defaults() -> Vec<Binding> {
             "Move tab up",
             "window",
             "Tabs",
-            (Some("Cmd+Opt+Shift+Up"), Some("Ctrl+Alt+Shift+Up")),
+            (Some("Cmd+Opt+Shift+Up"), Some("Ctrl+Shift+PageUp")),
         ),
         bind(
             "tab.move.down",
@@ -167,7 +184,7 @@ pub fn defaults() -> Vec<Binding> {
             "Move tab down",
             "window",
             "Tabs",
-            (Some("Cmd+Opt+Shift+Down"), Some("Ctrl+Alt+Shift+Down")),
+            (Some("Cmd+Opt+Shift+Down"), Some("Ctrl+Shift+PageDown")),
         ),
         bind(
             "tab.move",
@@ -193,7 +210,7 @@ pub fn defaults() -> Vec<Binding> {
         ));
     }
     all.extend([
-        bind("space.next", "space.next", json!({}), "Next Space", "spaces", "Spaces", (Some("Cmd+Opt+Right"), Some("Ctrl+Alt+Right"))),
+        bind("space.next", "space.next", json!({}), "Next Space", "spaces", "Spaces", (Some("Cmd+Opt+Right"), Some("Alt+PageDown"))),
         bind(
             "space.previous",
             "space.previous",
@@ -201,7 +218,7 @@ pub fn defaults() -> Vec<Binding> {
             "Previous Space",
             "spaces",
             "Spaces",
-            (Some("Cmd+Opt+Left"), Some("Ctrl+Alt+Left")),
+            (Some("Cmd+Opt+Left"), Some("Alt+PageUp")),
         ),
     ]);
     for index in 1..=9 {
@@ -280,15 +297,22 @@ pub fn defaults() -> Vec<Binding> {
             "Stop all agents",
             "agents",
             "Agents",
-            (Some("Ctrl+Opt+Cmd+K"), Some("Ctrl+Alt+Shift+K")),
+            (Some("Ctrl+Opt+Cmd+K"), Some("Ctrl+Shift+F12")),
         ),
         bind("settings.show", "settings.show", json!({}), "Settings", "window", "App", (Some("Cmd+,"), Some("Ctrl+,"))),
     ]);
+    if on_linux() {
+        all.push(bind("app.quit", "app.quit", json!({}), "Quit orbweave", "window", "App", (None, Some("Ctrl+Q"))));
+    }
     all
 }
 
 pub fn on_mac() -> bool {
     cfg!(target_os = "macos")
+}
+
+fn on_linux() -> bool {
+    cfg!(target_os = "linux")
 }
 
 pub fn default_chord(binding: &Binding) -> Option<&str> {
@@ -392,6 +416,27 @@ pub fn install_menus(browser: &mut Browser, app: &mut App) {
     crate::browser::windows::post_all(browser, app, &commands);
 }
 
+fn standard_app_items() -> Vec<MenuEntry> {
+    if on_linux() {
+        return Vec::new();
+    }
+    vec![
+        MenuEntry::Separator,
+        MenuEntry::Standard(StandardItem::Hide),
+        MenuEntry::Standard(StandardItem::HideOthers),
+        MenuEntry::Standard(StandardItem::ShowAll),
+        MenuEntry::Separator,
+        MenuEntry::Standard(StandardItem::Quit),
+    ]
+}
+
+fn standard_window_items() -> Vec<MenuEntry> {
+    if on_linux() {
+        return Vec::new();
+    }
+    vec![MenuEntry::Standard(StandardItem::Minimize), MenuEntry::Standard(StandardItem::Zoom)]
+}
+
 pub fn build_menus(browser: &mut Browser, app: &mut App) {
     let bindings: Vec<Binding> = effective(browser).into_iter().filter(|binding| runnable(browser, binding)).collect();
     let peek_open = browser.windows.list.iter().any(|window| window.peek.is_some());
@@ -404,16 +449,8 @@ pub fn build_menus(browser: &mut Browser, app: &mut App) {
     let section = |menu: &str| -> Vec<MenuEntry> {
         bindings.iter().enumerate().filter(|(_, binding)| binding.menu == menu).map(|(index, binding)| item(index, binding)).collect()
     };
-    let mut app_menu = vec![];
-    app_menu.extend(section("App"));
-    app_menu.extend([
-        MenuEntry::Separator,
-        MenuEntry::Standard(StandardItem::Hide),
-        MenuEntry::Standard(StandardItem::HideOthers),
-        MenuEntry::Standard(StandardItem::ShowAll),
-        MenuEntry::Separator,
-        MenuEntry::Standard(StandardItem::Quit),
-    ]);
+    let mut app_menu = section("App");
+    app_menu.extend(standard_app_items());
     let mut edit = vec![
         MenuEntry::Standard(StandardItem::Undo),
         MenuEntry::Standard(StandardItem::Redo),
@@ -426,7 +463,7 @@ pub fn build_menus(browser: &mut Browser, app: &mut App) {
         MenuEntry::Separator,
     ];
     edit.extend(section("Edit"));
-    let mut window = vec![MenuEntry::Standard(StandardItem::Minimize), MenuEntry::Standard(StandardItem::Zoom)];
+    let mut window = standard_window_items();
     window.push(MenuEntry::Separator);
     window.extend(section("Window"));
     let menus = vec![
@@ -775,6 +812,38 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn default_keys_leave_out_what_sites_layouts_and_desktops_need() {
+        let sites = ["S", "B", "I", "K", "M", "A", "C", "V", "X", "Z"];
+        for binding in defaults() {
+            for (chord, primary) in [(&binding.mac, "Cmd"), (&binding.other, "Ctrl")] {
+                let taken = |key: &&str| chord.as_deref().is_some_and(|chord| same_chord(chord, &format!("{primary}+{key}")));
+                assert!(!sites.iter().any(taken), "{} takes {chord:?} from sites", binding.key);
+            }
+            let Some(chord) = &binding.other else { continue };
+            let keys = parse_chord(chord).unwrap();
+            assert!(
+                !(keys.modifiers.control && keys.modifiers.alt),
+                "{}: {chord} is AltGr, which types letters, or switches workspaces",
+                binding.key
+            );
+        }
+    }
+
+    #[test]
+    fn every_key_that_works_is_in_the_overview() {
+        let quits = defaults().into_iter().find(|binding| binding.key == "app.quit").and_then(|binding| binding.other);
+        assert_eq!(quits.as_deref(), cfg!(target_os = "linux").then_some("Ctrl+Q"));
+        let page = include_str!("../../../../../site/pages/docs/shortcuts.html");
+        for binding in defaults() {
+            for chord in [&binding.mac, &binding.other].into_iter().flatten() {
+                let ranged = ["tab.goto.", "space.switch."].iter().any(|range| binding.key.starts_with(range));
+                assert!(ranged || page.contains(&format!("<kbd>{chord}</kbd>")), "{}: {chord} is not in the docs", binding.key);
+            }
+        }
+        assert!(!(cfg!(target_os = "linux") && standard_window_items().contains(&MenuEntry::Standard(StandardItem::Minimize))));
     }
 
     #[test]

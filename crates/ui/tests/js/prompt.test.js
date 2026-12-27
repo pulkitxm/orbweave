@@ -86,6 +86,34 @@
     eq(['alert', 'permission', 'save_password'].map((kind) => card(kind).attributes['data-id']), ['p7', 'p7', 'p7']);
   });
 
+  test('a site is allowed once, allowed every time or blocked, and Escape keeps nothing', () => {
+    const node = promptCard({ id: 'p8', kind: 'permission', origin: 'https://example.com', message: 'camera', label: 'camera', asker: 'page', keeps: true });
+    eq(tagged(node, 'button').map((b) => b.textContent), ['Block', 'Allow', 'Allow every time']);
+    eq(press(node, 'Allow'), [['permission.respond', { prompt: 'p8', allow: true }]]);
+    eq(press(node, 'Allow every time'), [['permission.respond', { prompt: 'p8', allow: true, remember: true }]]);
+    eq(press(node, 'Block'), [['permission.respond', { prompt: 'p8', allow: false, remember: true }]]);
+    eq(answers(() => node.fire('keydown', { key: 'Escape' })), [['permission.respond', { prompt: 'p8', allow: false }]]);
+    eq(node.attributes['aria-describedby'], 'prompt-p8-text');
+  });
+
+  test('a click that was meant for the page does not answer a question that just appeared', () => {
+    const { now } = Date;
+    let time = 1000;
+    Date.now = () => time;
+    const node = promptCard({ id: 'p8', kind: 'permission', origin: 'https://example.com', message: 'camera', label: 'camera', asker: 'page', keeps: true });
+    const click = () => answers(() => tagged(node, 'button')[2].fire('click', { detail: 1 }));
+    eq(click(), []);
+    time += 500;
+    eq(click(), [['permission.respond', { prompt: 'p8', allow: true, remember: true }]]);
+    Date.now = now;
+  });
+
+  test('a page inside the page is named and its answer is not kept', () => {
+    const title = (asker) => tagged(promptCard({ id: 'p8', kind: 'permission', origin: 'https://other.test', label: 'location', asker, keeps: false }), 'p').map((p) => p.textContent);
+    eq(title('frame'), ['other.test, inside this page, wants to use your location']);
+    eq(title('page_or_frame'), ['other.test, or a page inside it, wants to use your location']);
+  });
+
   test('other cards keep their answers', () => {
     const node = promptCard({ id: 'p8', kind: 'permission', origin: 'https://example.com', message: 'camera', label: 'camera' });
     eq(tagged(node, 'p').map((p) => p.textContent), ['example.com wants to use your camera']);

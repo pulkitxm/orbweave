@@ -532,7 +532,7 @@ if (location.search === "?seed") {
     }
 
     fn pick(app: &mut App, title: &'static str) {
-        check(app.popup_menu(page(), context_menu()), &format!("menu opens for {title}"));
+        check(app.popup_menu(page(), context_menu(), None), &format!("menu opens for {title}"));
         wait_then(
             app,
             "menu item",
@@ -546,7 +546,7 @@ if (location.search === "?seed") {
 
     fn pick_in_open_submenu(app: &mut App) {
         let find = |title: &'static str| gtk::menu_items().into_iter().find(move |item| item.title == title && item.mapped());
-        check(app.popup_menu(page(), context_menu()), "menu opens before its submenu");
+        check(app.popup_menu(page(), context_menu(), None), "menu opens before its submenu");
         wait_then(
             app,
             "the submenu entry",
@@ -600,7 +600,7 @@ if (location.search === "?seed") {
             next(app);
         });
         step("the context menu shows literal titles and disabled items", |app| {
-            check(app.popup_menu(page(), context_menu()), "menu opens over a page in a window");
+            check(app.popup_menu(page(), context_menu(), None), "menu opens over a page in a window");
             wait_then(
                 app,
                 "menu items",
@@ -627,7 +627,7 @@ if (location.search === "?seed") {
         step("hiding the page closes its menu", |app| {
             app.set_visible(page(), false);
             check(gtk::menu_items().is_empty(), "no menu after hiding");
-            check(!app.popup_menu(page(), context_menu()), "a hidden page opens no menu");
+            check(!app.popup_menu(page(), context_menu(), None), "a hidden page opens no menu");
             app.set_visible(page(), true);
             next(app);
         });
@@ -995,8 +995,8 @@ if (location.search === "?seed") {
             expect_eval(app, page(), World::Page, "return [innerWidth, innerHeight];", "[800,600]", "host viewport");
         });
         step("requestAnimationFrame runs in the host", |app| {
-            let js = "return await new Promise((resolve) => { let frames = 0; const tick = () => { frames += 1; if (frames === 10) resolve(true); else requestAnimationFrame(tick); }; requestAnimationFrame(tick); setTimeout(() => resolve(false), 5000); });";
-            expect_eval(app, page(), World::Page, js, "true", "ten frames");
+            let js = "return await new Promise((resolve) => { let quick = 0; let all = 0; let last = performance.now(); const tick = () => { const now = performance.now(); if (now - last < 100) quick += 1; last = now; all += 1; if (quick === 10 || all === 40) resolve(quick === 10); else requestAnimationFrame(tick); }; requestAnimationFrame(tick); });";
+            expect_eval(app, page(), World::Page, js, "true", "ten quick rAF frames among forty");
         });
         step("snapshot PNG matches the view size", |app| {
             app.snapshot(
@@ -1201,11 +1201,11 @@ if (location.search === "?seed") {
         queue_corner_steps();
         queue_menu_steps();
         step("reparent back into the host keeps JS state", |app| {
-            check(app.popup_menu(page(), context_menu()), "menu open before the move");
+            check(app.popup_menu(page(), context_menu(), None), "menu open before the move");
             app.set_frame(page(), Rect::new(0.0, 0.0, HOST_SIZE.0, HOST_SIZE.1));
             app.reparent(page(), Parent::Host(host()));
             check(gtk::menu_items().is_empty(), "moving the page closes its menu");
-            check(!app.popup_menu(page(), context_menu()), "background pages open no menu");
+            check(!app.popup_menu(page(), context_menu(), None), "background pages open no menu");
             check(page_corners() == SQUARE, "a parked page has square corners");
             app.set_corner_radius(page(), 10.0, Corners::All);
             check(page_corners() == SQUARE, "a parked page takes no radius");

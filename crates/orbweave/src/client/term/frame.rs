@@ -1,3 +1,6 @@
+#[cfg(unix)]
+use std::io::Read;
+
 use orbweave_sys::compress::{self, Algorithm};
 
 const SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
@@ -338,10 +341,7 @@ fn decode_samples(_png: &[u8], data: &[u8], size: (usize, usize), format: (usize
     let (channels, sample) = format;
     let pixel = channels * sample;
     let stride = width * pixel;
-    let mut raw = inflate(data)?;
-    if raw.len() != (stride + 1) * height {
-        return None;
-    }
+    let mut raw = inflate(data, (stride + 1) * height)?;
     let mut samples = vec![0; stride * height];
     let mut above = vec![0; stride];
     for (line, out) in raw.chunks_exact_mut(stride + 1).zip(samples.chunks_exact_mut(stride)) {
@@ -399,10 +399,12 @@ fn paeth(left: u8, up: u8, corner: u8) -> u8 {
 }
 
 #[cfg(unix)]
-fn inflate(zlib: &[u8]) -> Option<Vec<u8>> {
+fn inflate(zlib: &[u8], size: usize) -> Option<Vec<u8>> {
     let mut packed = compress::header(Algorithm::Deflate).to_vec();
     packed.extend_from_slice(zlib.get(2..zlib.len().checked_sub(4)?)?);
-    compress::decompress(&packed).ok()
+    let mut raw = Vec::new();
+    compress::Decoder::new(packed.as_slice()).ok()?.take(size as u64 + 1).read_to_end(&mut raw).ok()?;
+    (raw.len() == size).then_some(raw)
 }
 
 fn deflate(raw: &[u8]) -> Option<Vec<u8>> {
@@ -473,6 +475,29 @@ mod tests {
             next.rgb[start..start + width * 3].fill(0);
         }
         next
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_picture_unpacks_no_more_than_its_size() {
+        let Some(packed) = deflate(&vec![0; 32 << 20]) else { return };
+        assert_eq!(inflate(&packed, 1000).map(|raw| raw.len()), None);
+        assert_eq!(inflate(&packed, 32 << 20).map(|raw| raw.len()), Some(32 << 20));
+    }
+
+    #[test]
+    fn damaged_pictures_are_refused_without_a_crash() {
+        let frame = painted(&blank(24, 20), 3, 4, 9, 5);
+        let Some(png) = frame.encode_png(&frame.whole(3, 2)) else { return };
+        let words: [&[u8]; 10] =
+            [b"IHDR", b"IDAT", b"IEND", b"iCCP", b"\xff\xff\xff\xff", b"\0\0\0\0", b"\0\0\0\x0d", b"\x08\x06", b"\x10\x02", SIGNATURE];
+        let mut rng = crate::mutate::Rng::new(62);
+        for _ in 0..crate::mutate::rounds(5000) {
+            if let Some(read) = Frame::decode_png(&crate::mutate::mutate(&mut rng, &png, &words)) {
+                assert_eq!(read.rgb.len(), read.width * read.height * 3);
+                let _ = (read.change(&frame, 3, 2), read.scroll_to(&frame, 2), read.scaled(&read.whole(3, 2), 5, 4));
+            }
+        }
     }
 
     #[test]

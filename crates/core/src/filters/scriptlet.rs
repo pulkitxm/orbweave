@@ -51,11 +51,14 @@ fn arguments(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut current = String::new();
     let mut quote = None;
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
+    let last_close = ['"', '\''].map(|quote| last_close(text, quote));
+    let mut chars = text.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
         match c {
-            '\\' if chars.peek().is_some_and(|next| *next == ',' || Some(*next) == quote) => current.extend(chars.next()),
-            '"' | '\'' if quote.is_none() && current.trim().is_empty() && closes(chars.clone(), c) => {
+            '\\' if chars.peek().is_some_and(|(_, next)| *next == ',' || Some(*next) == quote) => {
+                current.extend(chars.next().map(|(_, next)| next));
+            }
+            '"' | '\'' if quote.is_none() && current.trim().is_empty() && last_close[usize::from(c == '\'')] > Some(at) => {
                 quote = Some(c);
                 current.clear();
             }
@@ -68,17 +71,15 @@ fn arguments(text: &str) -> Vec<String> {
     out
 }
 
-fn closes(rest: impl Iterator<Item = char>, quote: char) -> bool {
-    let mut closed = false;
-    for c in rest {
-        match c {
-            c if c == quote => closed = true,
-            ',' if closed => return true,
-            c if closed && !c.is_whitespace() => closed = false,
-            _ => {}
+fn last_close(text: &str, quote: char) -> Option<usize> {
+    let mut ends = true;
+    for (at, c) in text.char_indices().rev() {
+        if c == quote && ends {
+            return Some(at);
         }
+        ends = c == ',' || (ends && c.is_whitespace());
     }
-    closed
+    None
 }
 
 pub(super) fn key(call: &str) -> String {

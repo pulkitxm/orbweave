@@ -16,6 +16,8 @@ mod messages;
 mod navigation;
 mod observer;
 mod page;
+mod page_dialog;
+mod page_script;
 mod pick;
 mod runtime;
 mod scheme;
@@ -30,6 +32,7 @@ mod translation;
 mod ui_delegate;
 mod usage;
 mod views;
+mod waiting;
 mod webview;
 mod window;
 

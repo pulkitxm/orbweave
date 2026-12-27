@@ -6,6 +6,8 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use crate::link_cleaning::after_web_scheme;
 use crate::types::{Store, WebViewId};
 
+pub(crate) const MAX_HOST: usize = 253;
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DangerousSites {
     hosts: Vec<u64>,
@@ -120,7 +122,8 @@ impl DangerousSites {
         if ip_address(host).is_some() {
             return listed(host);
         }
-        let parents = host.match_indices('.').map(|(at, _)| &host[at + 1..]).filter(|parent| parent.contains('.'));
+        let parents = host.match_indices('.').map(|(at, _)| &host[at + 1..]);
+        let parents = parents.filter(|parent| parent.len() <= MAX_HOST && parent.contains('.'));
         std::iter::once(host).chain(parents).any(listed)
     }
 

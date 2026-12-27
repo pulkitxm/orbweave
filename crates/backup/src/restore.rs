@@ -1,10 +1,13 @@
-use crate::bundle::{EntryKind, Manifest, open_bundle};
+use crate::bundle::{EntryKind, FROM_NEWER, Manifest, made_by_newer, open_bundle};
 use crate::contents::{COOKIES_DIR, CookieRecord, HISTORY_ENTRY, SETTINGS_ENTRY, STATE_ENTRY, SpaceCookies, WEBSITE_DATA_DIR};
 use crate::error::{Error, Result};
+use orbweave_core::state::STATE_VERSION;
 use orbweave_core::{Settings, State};
 use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+
+const MAX_RECORDS: u64 = 256 << 20;
 
 #[derive(Debug, Clone)]
 pub struct Restored {
@@ -45,7 +48,10 @@ pub fn restore(bundle: &Path, password: Option<&str>, staging: &Path) -> Result<
     std::fs::create_dir_all(parent)?;
     let work = parent.join(format!(".restore-{}", orbweave_sys::random_u64()));
     std::fs::create_dir_all(&work)?;
-    let outcome = extract(reader, &work).and_then(|manifest| load(manifest, &work));
+    let outcome = extract(reader, &work).and_then(|manifest| {
+        let newer = made_by_newer(&manifest.app_version);
+        load(manifest, &work).map_err(|error| if newer { Error::Unsupported(FROM_NEWER.into()) } else { error })
+    });
     match outcome {
         Ok(mut restored) => {
             if staging.exists() {
@@ -66,6 +72,9 @@ pub fn restore(bundle: &Path, password: Option<&str>, staging: &Path) -> Result<
 
 fn extract(reader: crate::bundle::BundleReader, work: &Path) -> Result<Manifest> {
     reader.read_entries(|info, source| {
+        if info.kind != EntryKind::WebsiteData && info.size > MAX_RECORDS {
+            return Err(Error::Format(format!("entry {} is too large", info.name)));
+        }
         let path = entry_path(work, &info.name);
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
@@ -98,6 +107,9 @@ fn load(manifest: Manifest, work: &Path) -> Result<Restored> {
             EntryKind::Settings if entry.name == SETTINGS_ENTRY => restored.settings = Some(read_json(work, &entry.name)?),
             EntryKind::State if entry.name == STATE_ENTRY => {
                 let mut state: State = read_json(work, &entry.name)?;
+                if state.version > STATE_VERSION {
+                    return Err(Error::Unsupported(FROM_NEWER.into()));
+                }
                 state.sanitize();
                 restored.state = Some(state);
             }

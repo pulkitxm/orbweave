@@ -158,14 +158,14 @@ fn a_filled_number_never_reaches_a_recording_or_the_network_log() {
     person(&app, "network.capture", json!({ "tab": tab, "bodies": true }));
     choose(&app, &tab, "card", &id, CARD, DOCUMENT);
     eventually("the card to be filled", || number_filled(&app, &tab).then_some(()));
-    eval(
-        &app,
-        &tab,
-        "const card = document.querySelector('[name=number]').value; \
+    let sent = "const card = document.querySelector('[name=number]').value; \
          await fetch('/done?card=' + encodeURIComponent(card), { method: 'POST', body: JSON.stringify({ card }) }).catch(() => null); \
-         console.log(card); return true;",
-    );
-    std::thread::sleep(SETTLE);
+         console.log(card); return true;";
+    person(&app, "evaluate", json!({ "tab": tab, "js": sent, "world": "page" }));
+    eventually("the request in the network log", || {
+        let listed = person(&app, "network.log", json!({ "tab": tab })).to_string();
+        listed.contains("/done").then_some(())
+    });
     let recorded = person(&app, "macro.record.stop", json!({})).to_string();
     assert!(!recorded.contains(NUMBER) && !recorded.contains(TYPED), "{recorded}");
     for command in ["network.log", "console.read"] {

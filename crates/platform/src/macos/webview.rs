@@ -16,6 +16,7 @@ use super::observer::WebViewObserver;
 use super::scheme::SchemeHandler;
 use super::strings::{ns, parse_url};
 use super::ui_delegate::UiDelegate;
+use super::waiting;
 use crate::Autoplay;
 use crate::chrome_url::{CHROME_SCHEME, chrome_url};
 use crate::script::{AGENT_HANDLER, CHROME_HANDLER};
@@ -182,6 +183,9 @@ pub(crate) fn build(build: Build<'_>) -> (WebViewEntry, bool) {
     if matches!(options.parent, Parent::Host(_)) || crate::hidden::is_hidden() {
         set_occlusion_detection(&view, false);
     }
+    if !options.transparent && !options.content.is_interface() && matches!(options.parent, Parent::Window(_)) {
+        waiting::cover(mtm, &view);
+    }
     build.parent_view.addSubview(&view);
     let entry = WebViewEntry {
         view,
@@ -196,24 +200,24 @@ pub(crate) fn build(build: Build<'_>) -> (WebViewEntry, bool) {
         motion: Default::default(),
         slide_target: None,
     };
-    let loaded = options.session.is_some() || load_content(&entry.view, &options.content);
+    let loaded = options.session.is_some() || load_content(&entry, &options.content);
     (entry, loaded)
 }
 
-pub(crate) fn load_content(view: &WKWebView, content: &Content) -> bool {
+pub(crate) fn load_content(entry: &WebViewEntry, content: &Content) -> bool {
     let address = match content {
         Content::Url(url) => url.clone(),
         Content::Chrome { path } => chrome_url(path),
     };
-    load_address(view, &address)
+    load_address(entry, &address)
 }
 
-pub(crate) fn load_address(view: &WKWebView, address: &str) -> bool {
+pub(crate) fn load_address(entry: &WebViewEntry, address: &str) -> bool {
     let Some(url) = parse_url(address) else {
         return false;
     };
     let request = NSURLRequest::requestWithURL(&url);
-    unsafe { view.loadRequest(&request) };
+    entry.navigation.open(&entry.view, &request);
     true
 }
 

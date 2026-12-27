@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use orbweave_platform::World;
+use orbweave_platform::{App, World};
 use orbweave_registry::{Field, Permission, Shape};
 use serde_json::{Value, json};
 
@@ -52,6 +52,33 @@ impl Finds {
     pub fn shown(&self) -> impl Iterator<Item = (&str, &Search)> {
         self.by_key.iter().filter(|((owner, _), _)| owner.is_empty()).map(|((_, tab), search)| (tab.as_str(), search))
     }
+}
+
+pub fn count_again(browser: &mut Browser, app: &mut App, tab: &str) {
+    let text = browser.browse.find.shown().find(|(shown, _)| *shown == tab).map(|(_, search)| search.text.clone());
+    let (Some(text), Some(webview)) = (text, browser.tabs.webview(tab)) else {
+        return;
+    };
+    app.end_find(webview);
+    let tab = tab.to_owned();
+    let script = count_script(&text, 0);
+    let counted = move |app: &mut App, result: Result<String, String>| {
+        crate::browser::with(app, move |browser, _app| {
+            let person = Caller::Human(crate::command::Surface::Menu);
+            if let Some(search) = browser.browse.find.get_mut(&person, &tab).filter(|search| search.text == text) {
+                let (_, total) = read_count(result);
+                *search = Search { text, current: 0, total };
+                browser.windows.mark_dirty();
+            }
+        });
+    };
+    app.eval(webview, World::Agent, &script, Box::new(counted));
+}
+
+fn read_count(result: Result<String, String>) -> (Vec<Value>, usize) {
+    let parsed = result.ok().and_then(|raw| serde_json::from_str::<Value>(&raw).ok()).unwrap_or_else(|| json!({ "count": 0 }));
+    let total = parsed.get("count").and_then(Value::as_u64).unwrap_or(0) as usize;
+    (parsed.get("snippets").and_then(Value::as_array).cloned().unwrap_or_default(), total)
 }
 
 pub fn json(browser: &Browser) -> Value {
@@ -168,9 +195,7 @@ fn run_find(ctx: &mut Ctx<'_>, args: Value, responder: Responder) {
         World::Agent,
         &count_script(&text, snippets),
         Box::new(move |app, result| {
-            let parsed = result.ok().and_then(|raw| serde_json::from_str::<Value>(&raw).ok()).unwrap_or_else(|| json!({ "count": 0 }));
-            let total = parsed.get("count").and_then(Value::as_u64).unwrap_or(0) as usize;
-            let found: Vec<Value> = parsed.get("snippets").and_then(Value::as_array).cloned().unwrap_or_default();
+            let (found, total) = read_count(result);
             let current = usize::from(total > 0);
             crate::browser::with(app, move |browser, app| {
                 browser.browse.find.insert(&caller, &tab, Search { text: text.clone(), current, total });

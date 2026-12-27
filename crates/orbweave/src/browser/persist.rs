@@ -1,11 +1,15 @@
 use std::hash::{DefaultHasher, Hasher};
 use std::path::PathBuf;
+use std::sync::mpsc::{Sender, channel};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use orbweave_core::history::Settling;
 use orbweave_core::store::{Loaded, SETTINGS_FILE, STATE_FILE, Source, Store};
 use orbweave_core::{Node, Settings, State};
 
 use super::Browser;
+use crate::commands::browse::downloads::Download;
 use crate::commands::browse::{downloads, lifecycle};
 
 pub const SAVE_DELAY: Duration = Duration::from_millis(800);
@@ -18,12 +22,81 @@ pub struct Persist {
     troubles: Vec<String>,
     failing: bool,
     dirty: bool,
+    went_back: bool,
     clearing: bool,
     scheduled: bool,
     sessions_scheduled: bool,
+    saving: Option<bool>,
+    saved: Arc<Mutex<Saved>>,
+    disk: Disk,
+}
+
+#[derive(Default)]
+struct Saved {
     state: Option<u64>,
     settings: Option<u64>,
     downloads: Option<u64>,
+}
+
+type Write = Box<dyn FnOnce() + Send>;
+
+struct Disk(Sender<Write>);
+
+impl Disk {
+    fn start() -> Self {
+        let (queue, waiting) = channel::<Write>();
+        let started = std::thread::Builder::new().name("disk".into()).spawn(move || waiting.into_iter().for_each(|write| write()));
+        if let Err(error) = started {
+            eprintln!("orbweave: cannot start the thread that saves: {error}");
+        }
+        Self(queue)
+    }
+
+    fn queue(&self, write: impl FnOnce() + Send + 'static) {
+        if let Err(refused) = self.0.send(Box::new(write)) {
+            (refused.0)();
+        }
+    }
+
+    fn settle(&self) {
+        let (done, settled) = channel();
+        self.queue(move || _ = done.send(()));
+        let _ = settled.recv();
+    }
+}
+
+type Failed = Option<(&'static str, std::io::Error)>;
+
+struct Snapshot {
+    store: Store,
+    saved: Arc<Mutex<Saved>>,
+    state: State,
+    settings: Settings,
+    downloads: Vec<Download>,
+    history: std::io::Result<Option<Settling>>,
+    clearing: bool,
+}
+
+impl Snapshot {
+    fn write(self) -> Failed {
+        let store = &self.store;
+        let mut saved = self.saved.lock().unwrap_or_else(PoisonError::into_inner);
+        let written = [
+            ("your tabs", save_changed(&mut saved.state, &self.state, |state| store.save_state(state))),
+            ("your settings", save_changed(&mut saved.settings, &self.settings, |settings| store.save_settings(settings))),
+            (
+                "your downloads list",
+                save_changed(&mut saved.downloads, &self.downloads, |list| store.save(downloads::DOWNLOADS_FILE, list)),
+            ),
+            ("your history", self.history.and_then(|settling| settling.map_or(Ok(()), Settling::run))),
+            ("your cleared lists", if self.clearing { renew_copies(store) } else { Ok(()) }),
+        ];
+        written.into_iter().find_map(|(what, result)| result.err().map(|error| (what, error)))
+    }
+}
+
+fn renew_copies(store: &Store) -> std::io::Result<()> {
+    [STATE_FILE, downloads::DOWNLOADS_FILE, lifecycle::HISTORY_FILE].into_iter().try_for_each(|name| store.renew_copy(name))
 }
 
 struct Digest(DefaultHasher);
@@ -39,7 +112,7 @@ impl std::io::Write for Digest {
     }
 }
 
-fn digest(value: &impl serde::Serialize) -> Option<u64> {
+pub fn digest(value: &impl serde::Serialize) -> Option<u64> {
     let mut digest = Digest(DefaultHasher::new());
     serde_json::to_writer(&mut digest, value).ok()?;
     Some(digest.0.finish())
@@ -67,13 +140,27 @@ impl Persist {
             troubles: Vec::new(),
             failing: false,
             dirty: false,
+            went_back: false,
             clearing: false,
             scheduled: false,
             sessions_scheduled: false,
-            state: None,
-            settings: None,
-            downloads: None,
+            saving: None,
+            saved: Arc::default(),
+            disk: Disk::start(),
         }
+    }
+
+    pub fn save_later(&self, what: &'static str, save: impl FnOnce(&Store) -> std::io::Result<()> + Send + 'static) {
+        let store = self.store.clone();
+        self.disk.queue(move || {
+            if let Err(error) = save(&store) {
+                eprintln!("orbweave: saving {what} failed: {error}");
+            }
+        });
+    }
+
+    pub fn settle(&self) {
+        self.disk.settle();
     }
 
     pub fn dir(&self) -> &std::path::Path {
@@ -93,7 +180,8 @@ impl Persist {
         if newer && let Err(error) = self.store.copy_aside(SETTINGS_FILE, "newer") {
             eprintln!("orbweave: keeping a copy of the newer settings failed: {error}");
         }
-        self.dirty = state.trouble("").or(settings.trouble("")).is_some();
+        self.went_back = state.trouble("").or(settings.trouble("")).is_some();
+        self.dirty = self.went_back;
         for trouble in [state.trouble("tabs and Spaces"), settings.trouble("settings")].into_iter().flatten() {
             self.report(trouble);
         }
@@ -109,6 +197,14 @@ impl Persist {
         (!self.troubles.is_empty()).then(|| std::mem::take(&mut self.troubles).join(" "))
     }
 
+    pub fn went_back(&self) -> bool {
+        self.went_back
+    }
+
+    pub fn unsaved(&self) -> bool {
+        self.dirty || self.saving.is_some()
+    }
+
     pub fn mark_dirty(&mut self) {
         self.dirty = true;
     }
@@ -116,16 +212,6 @@ impl Persist {
     pub fn clear_copies(&mut self) {
         self.clearing = true;
         self.dirty = true;
-    }
-
-    fn renew_copies(&mut self) -> std::io::Result<()> {
-        if self.clearing {
-            for name in [STATE_FILE, downloads::DOWNLOADS_FILE, lifecycle::HISTORY_FILE] {
-                self.store.renew_copy(name)?;
-            }
-            self.clearing = false;
-        }
-        Ok(())
     }
 }
 
@@ -173,7 +259,7 @@ pub fn persistable(state: &State) -> State {
 }
 
 pub fn schedule(browser: &mut Browser) {
-    if !browser.persist.dirty || browser.persist.scheduled {
+    if !browser.persist.dirty || browser.persist.scheduled || browser.persist.saving.is_some() {
         return;
     }
     browser.persist.scheduled = true;
@@ -182,7 +268,7 @@ pub fn schedule(browser: &mut Browser) {
         delay,
         Box::new(|browser, _app| {
             browser.persist.scheduled = false;
-            flush(browser);
+            save(browser);
         }),
     );
     schedule_sessions(browser);
@@ -202,25 +288,59 @@ fn schedule_sessions(browser: &mut Browser) {
     );
 }
 
-pub fn flush(browser: &mut Browser) {
-    if !browser.persist.dirty {
+fn snapshot(browser: &mut Browser) -> Snapshot {
+    super::windows::remember(browser);
+    let persist = &mut browser.persist;
+    persist.dirty = false;
+    Snapshot {
+        store: persist.store.clone(),
+        saved: persist.saved.clone(),
+        state: persistable(&browser.state),
+        settings: browser.settings.clone(),
+        downloads: browser.browse.downloads.saved(),
+        history: browser.browse.history.settling(),
+        clearing: std::mem::take(&mut persist.clearing),
+    }
+}
+
+pub fn save(browser: &mut Browser) {
+    if !browser.persist.dirty || browser.persist.saving.is_some() {
         return;
     }
-    super::windows::remember(browser);
-    let state = persistable(&browser.state);
-    let downloads = browser.browse.downloads.saved();
+    let snapshot = snapshot(browser);
+    let clearing = snapshot.clearing;
+    let proxy = browser.proxy();
+    browser.persist.saving = Some(clearing);
+    browser.persist.disk.queue(move || {
+        let failed = snapshot.write();
+        proxy.send(Box::new(move |app| {
+            super::with(app, move |browser, _app| {
+                browser.persist.saving = None;
+                conclude(browser, failed, clearing);
+            });
+        }));
+    });
+}
+
+pub fn finish(browser: &mut Browser) {
+    if let Some(clearing) = browser.persist.saving.take() {
+        browser.persist.dirty = true;
+        browser.persist.clearing |= clearing;
+    }
+    if browser.persist.dirty {
+        let snapshot = snapshot(browser);
+        browser.persist.disk.settle();
+        let clearing = snapshot.clearing;
+        let failed = snapshot.write();
+        conclude(browser, failed, clearing);
+    }
+    browser.persist.disk.settle();
+}
+
+fn conclude(browser: &mut Browser, failed: Failed, clearing: bool) {
     let persist = &mut browser.persist;
-    let store = &persist.store;
-    let saved = [
-        ("your tabs", save_changed(&mut persist.state, &state, |state| store.save_state(state))),
-        ("your settings", save_changed(&mut persist.settings, &browser.settings, |settings| store.save_settings(settings))),
-        ("your downloads list", save_changed(&mut persist.downloads, &downloads, |list| store.save(downloads::DOWNLOADS_FILE, list))),
-        ("your history", browser.browse.history.flush()),
-    ];
-    let cleared = ("your cleared lists", browser.persist.renew_copies());
-    let failed = saved.into_iter().chain([cleared]).find_map(|(what, result)| result.err().map(|error| (what, error)));
-    let persist = &mut browser.persist;
-    persist.dirty = failed.is_some();
+    persist.dirty |= failed.is_some();
+    persist.clearing |= clearing && failed.is_some();
     let first = failed.is_some() && !persist.failing;
     persist.failing = failed.is_some();
     if let Some((what, error)) = failed.filter(|_| first) {

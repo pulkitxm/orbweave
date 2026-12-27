@@ -53,7 +53,7 @@ impl super::App {
         }
     }
 
-    pub fn end_page_process(&mut self, id: WebViewId) {
+    pub fn end_page_process(&mut self, id: WebViewId, _hung: bool) {
         let Some(view) = self.web_view(id).filter(|view| view.respondsToSelector(sel!(_killWebContentProcessAndResetState))) else {
             return;
         };

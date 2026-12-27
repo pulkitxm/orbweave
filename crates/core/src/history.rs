@@ -1,5 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
@@ -9,7 +11,8 @@ pub const HISTORY_FILE: &str = "history.jsonl";
 pub const VISIT_LIMIT: usize = 100_000;
 const DAY_MS: f64 = 86_400_000.0;
 const COPY_EVERY_MS: i64 = 86_400_000;
-const SAME_LOAD_MS: i64 = 2_000;
+const SAME_LOAD_MS: u64 = 2_000;
+const MAX_WORDS: usize = 32;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Visit {
@@ -43,13 +46,53 @@ pub struct History {
     path: Option<PathBuf>,
     visits: Vec<Visit>,
     unwritten: Vec<String>,
-    unsynced: bool,
-    copied_ms: i64,
+    disk: Arc<OnDisk>,
+}
+
+#[derive(Debug, Default)]
+struct OnDisk {
+    unsynced: AtomicBool,
+    copied_ms: Mutex<i64>,
+}
+
+impl OnDisk {
+    fn copied_ms(&self) -> MutexGuard<'_, i64> {
+        self.copied_ms.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[derive(Debug)]
+pub struct Settling {
+    path: PathBuf,
+    disk: Arc<OnDisk>,
+    now_ms: i64,
+}
+
+impl Settling {
+    pub fn run(self) -> std::io::Result<()> {
+        if self.disk.unsynced.swap(false, Ordering::SeqCst) {
+            let synced = std::fs::OpenOptions::new().append(true).open(&self.path).and_then(|file| file.sync_data());
+            if synced.is_err() {
+                self.disk.unsynced.store(true, Ordering::SeqCst);
+            }
+            synced?;
+        }
+        let _ = copy(&self.path, &mut self.disk.copied_ms(), self.now_ms);
+        Ok(())
+    }
+}
+
+fn copy(path: &Path, copied_ms: &mut i64, now_ms: i64) -> std::io::Result<()> {
+    if now_ms - *copied_ms >= COPY_EVERY_MS {
+        orbweave_sys::paths::write_atomic(&previous_path(path), &std::fs::read(path)?)?;
+        *copied_ms = now_ms;
+    }
+    Ok(())
 }
 
 fn push(visits: &mut Vec<Visit>, visit: Visit) -> bool {
     match visits.last_mut() {
-        Some(last) if last.url == visit.url && last.space == visit.space && (visit.at_ms - last.at_ms).abs() < SAME_LOAD_MS => {
+        Some(last) if last.url == visit.url && last.space == visit.space && visit.at_ms.abs_diff(last.at_ms) < SAME_LOAD_MS => {
             last.title = visit.title;
             false
         }
@@ -120,16 +163,19 @@ fn word_score(word: &str, title: &str, url: &str) -> Option<f64> {
     best
 }
 
-pub fn match_score(query: &str, title: &str, url: &str) -> Option<f64> {
+fn words_of(query: &str) -> Vec<String> {
+    query.split_whitespace().take(MAX_WORDS).map(str::to_lowercase).collect()
+}
+
+fn words_score(words: &[String], title: &str, url: &str) -> Option<f64> {
     let title = title.to_lowercase();
     let url = url.to_lowercase();
-    let mut total = 0.0;
-    let mut any = false;
-    for word in query.split_whitespace() {
-        any = true;
-        total += word_score(&word.to_lowercase(), &title, &url)?;
-    }
-    any.then_some(total)
+    let total = words.iter().map(|word| word_score(word, &title, &url)).sum::<Option<f64>>()?;
+    (!words.is_empty()).then_some(total)
+}
+
+pub fn match_score(query: &str, title: &str, url: &str) -> Option<f64> {
+    words_score(&words_of(query), title, url)
 }
 
 impl History {
@@ -162,11 +208,12 @@ impl History {
         if full {
             visits.drain(..visits.len() - VISIT_LIMIT);
         }
-        let mut history = Self { copied_ms: copied.map_or(0, |_| modified_ms(&previous)), path: Some(path), visits, ..Self::default() };
+        let disk = OnDisk { copied_ms: Mutex::new(copied.map_or(0, |_| modified_ms(&previous))), ..OnDisk::default() };
+        let mut history = Self { disk: Arc::new(disk), path: Some(path), visits, ..Self::default() };
         let written = match told {
             Some(_) => history.write_all().and_then(|()| history.rewrite()),
             None if full => history.rewrite(),
-            None => history.copy(orbweave_sys::now_ms()),
+            None => history.flush(),
         };
         if let Err(error) = written {
             eprintln!("orbweave: writing history failed: {error}");
@@ -192,7 +239,6 @@ impl History {
         }
         let line = serde_json::to_string(&visit).map_err(std::io::Error::other)?;
         let same_title = self.visits.last().is_some_and(|last| last.title == visit.title);
-        let at_ms = visit.at_ms;
         let added = push(&mut self.visits, visit);
         if self.visits.len() > VISIT_LIMIT {
             self.visits.drain(..self.visits.len() - VISIT_LIMIT);
@@ -200,7 +246,6 @@ impl History {
         if self.path.is_some() && (added || !same_title) {
             self.unwritten.push(line);
             self.write_lines()?;
-            let _ = self.copy(at_ms);
         }
         Ok(added)
     }
@@ -211,29 +256,22 @@ impl History {
         };
         orbweave_sys::paths::append_line(path, &self.unwritten.join("\n"))?;
         self.unwritten.clear();
-        self.unsynced = true;
+        self.disk.unsynced.store(true, Ordering::SeqCst);
         Ok(())
+    }
+
+    pub fn settling(&mut self) -> std::io::Result<Option<Settling>> {
+        self.write_lines()?;
+        let path = self.path.clone().filter(|_| !self.visits.is_empty());
+        Ok(path.map(|path| Settling { path, disk: self.disk.clone(), now_ms: orbweave_sys::now_ms() }))
     }
 
     pub fn flush(&mut self) -> std::io::Result<()> {
-        self.write_lines()?;
-        if let Some(path) = self.path.as_deref().filter(|_| self.unsynced) {
-            std::fs::OpenOptions::new().append(true).open(path)?.sync_data()?;
-            self.unsynced = false;
-        }
-        Ok(())
-    }
-
-    fn copy(&mut self, now_ms: i64) -> std::io::Result<()> {
-        let Some(path) = self.path.as_deref().filter(|_| !self.visits.is_empty() && now_ms - self.copied_ms >= COPY_EVERY_MS) else {
-            return Ok(());
-        };
-        orbweave_sys::paths::write_atomic(&previous_path(path), &std::fs::read(path)?)?;
-        self.copied_ms = now_ms;
-        Ok(())
+        self.settling()?.map_or(Ok(()), Settling::run)
     }
 
     pub fn search(&self, query: &Query<'_>, now_ms: i64) -> Vec<Hit> {
+        let words = words_of(query.text);
         let mut grouped: HashMap<(&str, &str), Hit> = HashMap::new();
         for visit in &self.visits {
             if query.spaces.is_some_and(|spaces| !spaces.contains(&visit.space)) {
@@ -261,8 +299,8 @@ impl History {
         let mut hits: Vec<Hit> = grouped
             .into_values()
             .filter_map(|mut hit| {
-                let matched = if query.text.trim().is_empty() { 0.0 } else { match_score(query.text, &hit.title, &hit.url)? };
-                let age_days = ((now_ms - hit.last_ms).max(0) as f64) / DAY_MS;
+                let matched = if words.is_empty() { 0.0 } else { words_score(&words, &hit.title, &hit.url)? };
+                let age_days = (now_ms.saturating_sub(hit.last_ms).max(0) as f64) / DAY_MS;
                 hit.score = matched + 1.5 * f64::from(hit.visits).ln_1p() + 2.0 * (-age_days / 14.0).exp();
                 Some(hit)
             })
@@ -316,6 +354,7 @@ impl History {
             return Ok(());
         };
         let body = body(&self.visits)?;
+        let mut copied_ms = self.disk.copied_ms();
         let previous = previous_path(path);
         match std::fs::remove_file(&previous) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
@@ -323,9 +362,11 @@ impl History {
         }
         orbweave_sys::paths::write_atomic(path, &body)?;
         self.unwritten.clear();
-        self.unsynced = false;
-        self.copied_ms = 0;
-        let _ = self.copy(orbweave_sys::now_ms());
+        self.disk.unsynced.store(false, Ordering::SeqCst);
+        *copied_ms = 0;
+        if !self.visits.is_empty() {
+            let _ = copy(path, &mut copied_ms, orbweave_sys::now_ms());
+        }
         Ok(())
     }
 }

@@ -5,8 +5,13 @@ status: building
 <p>A site has to ask before it can use your camera, microphone or location. orbweave shows the question in the sidebar. The page waits until you answer.</p>
 
 <h2>The prompt</h2>
-<p>A card in the sidebar names the site and what it wants, with two buttons: <strong>Block</strong> and <strong>Allow</strong>. <kbd>Esc</kbd> blocks. Closing the tab blocks too.</p>
-<p>An answer in the sidebar counts once. The next time the site asks, you see the card again.</p>
+<p>A card in the sidebar names the site and what it wants, with three buttons:</p>
+<ul>
+<li><strong>Allow</strong> counts once. The next time the site asks, you see the card again.</li>
+<li><strong>Allow every time</strong> is kept. The site is not asked about again.</li>
+<li><strong>Block</strong> is kept too.</li>
+</ul>
+<p><kbd>Esc</kbd> and closing the tab block this one request and keep nothing.</p>
 <p>Alerts, confirmations and other dialogs from your own tabs appear in the same place, and so do offers to save a password.</p>
 
 <h2>What a site can ask for</h2>
@@ -24,20 +29,39 @@ status: building
 </table>
 <p>Your OS can ask as well, for example the first time orbweave itself uses the camera on macOS.</p>
 
-<h2>Remember an answer</h2>
-<p>From a terminal you can answer the waiting prompt and store the answer for that site in that Space:</p>
+<h2>What is kept</h2>
+<ul>
+<li><strong>One exact site.</strong> An answer belongs to one scheme, host and port, so <code>https://example.com</code> and <code>https://www.example.com</code> are separate.</li>
+<li><strong>One Space.</strong> Other Spaces ask on their own. Private Spaces keep nothing.</li>
+<li><strong>Secure sites only.</strong> That is <code>https</code>, and <code>http</code> on your own computer.</li>
+<li><strong>Not for a page inside a page.</strong> When a page of another site inside the open page asks, you are always asked, and the answer counts once. WebKitGTK does not say which of the two is asking, so on Linux you are also asked when the open page holds another site that may use the same permission.</li>
+<li><strong>Not for some requests.</strong> Screen sharing, storage access for embedded sites and file system access ask each time.</li>
+<li><strong>Not for agents.</strong> Tabs of agents, and your own tabs while an agent works in them, never use a kept answer.</li>
+</ul>
+<p>Kept answers stay on this computer and in your own <a href="/docs/backups/">backups</a>. They are never synced.</p>
+
+<h2>Answer from a terminal</h2>
+<p>You can answer the waiting prompt and keep the answer for that site in that Space:</p>
 <pre data-lang="sh" data-title="Terminal"><code># allow the waiting request, and do not ask again
 $ orbweave permission respond --allow --remember
 p1 allowed
 
 # block it for good
 $ orbweave permission respond --no-allow --remember</code></pre>
-<p>A stored answer covers one kind of request from one exact origin, so <code>https://example.com</code> and <code>https://www.example.com</code> are separate. It does not carry over to other Spaces.</p>
 
-<h2 id="stored-decisions-and-reset">List and reset</h2>
-<pre data-lang="sh" data-title="Terminal"><code>$ orbweave site permissions meet.example.com --space work
-$ orbweave site permissions reset meet.example.com --space work</code></pre>
-<p>The list shows <code>allow</code> or <code>block</code> for each answer stored with <code>--remember</code>, and <code>ask</code> for the rest. It covers every address of the host. After a reset, the site asks again on its next page load.</p>
+<h2 id="stored-decisions-and-reset">See, change and reset</h2>
+<ul>
+<li><strong>For the open site:</strong> click the shield in the address pill. It lists camera, microphone, location, notifications and whatever else you answered. Click one to change it. <strong>Reset permissions</strong> makes the site ask again.</li>
+<li><strong>For every site:</strong> Settings, Privacy and security, <strong>Site permissions</strong> lists every kept answer with its site and Space.</li>
+</ul>
+<pre data-lang="sh" data-title="Terminal"><code># every kept answer, then one site
+$ orbweave site permissions list
+$ orbweave site permissions https://meet.example.com --space work
+
+# change one, or make the site ask again
+$ orbweave site permissions set https://meet.example.com --permission camera --answer block
+$ orbweave site permissions reset https://meet.example.com --space work</code></pre>
+<p>A site without a kept answer shows <code>ask</code>. A change counts from the next time the site asks. An address without a scheme means <code>https</code>.</p>
 
 <h2>Agent tabs</h2>
 <p>Tabs that belong to an agent never show you a prompt. Requests are refused unless a permission was set for the site first:</p>
@@ -56,6 +80,8 @@ $ orbweave site permissions reset meet.example.com --space work</code></pre>
 <tr><td>Answer a prompt</td><td><code>orbweave permission respond --allow</code></td><td>People only</td></tr>
 <tr><td>Set a permission for agent tabs</td><td><code>orbweave permission set https://example.com --permission camera --state denied</code></td><td><code>permission_set</code></td></tr>
 <tr><td>List a site's permissions</td><td><code>orbweave site permissions example.com</code></td><td><code>site_permissions</code></td></tr>
+<tr><td>List every kept answer</td><td><code>orbweave site permissions list</code></td><td><code>site_permissions_list</code></td></tr>
+<tr><td>Change one</td><td><code>orbweave site permissions set example.com --permission camera --answer allow</code></td><td>People only</td></tr>
 <tr><td>Reset them</td><td><code>orbweave site permissions reset example.com</code></td><td>People only</td></tr>
 </tbody>
 </table>

@@ -3,6 +3,8 @@ pub(super) const HOST_END: &str = "[/:]";
 const SEPARATOR: &str = "[^a-zA-Z0-9_.%-]";
 const MAX_VARIANTS: usize = 32;
 const MAX_ATOMS: usize = 200;
+const MAX_CLASS: usize = 512;
+const MAX_HOST: usize = 253;
 const MAX_LOOSE_RUN: usize = 12;
 const SCHEME: [&str; 4] = ["h", "t", "t", "p"];
 
@@ -28,7 +30,7 @@ pub(super) fn is_regex(pattern: &str) -> bool {
 }
 
 pub(super) fn is_host(host: &str) -> bool {
-    !host.is_empty()
+    (1..=MAX_HOST).contains(&host.len())
         && !host.starts_with(['.', '-'])
         && !host.ends_with('.')
         && host.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
@@ -174,9 +176,14 @@ fn write(variant: &[Atom]) -> Result<String, &'static str> {
     Ok(out)
 }
 
-fn joined(left: &[Variant], right: &[Variant]) -> Result<Vec<Variant>, &'static str> {
-    if left.len() * right.len() > MAX_VARIANTS {
+fn joined(mut left: Vec<Variant>, right: &[Variant]) -> Result<Vec<Variant>, &'static str> {
+    let longest = |variants: &[Variant]| variants.iter().map(Vec::len).max().unwrap_or(0);
+    if left.len() * right.len() > MAX_VARIANTS || longest(&left) + longest(right) > MAX_ATOMS {
         return Err(UNSUPPORTED_REGEX);
+    }
+    if let [end] = right {
+        left.iter_mut().for_each(|start| start.extend_from_slice(end));
+        return Ok(left);
     }
     Ok(left.iter().flat_map(|start| right.iter().map(move |end| [start.as_slice(), end.as_slice()].concat())).collect())
 }
@@ -249,10 +256,7 @@ impl Reader<'_> {
                 byte => vec![vec![Atom { text: escaped(&(byte as char).to_string()), repeat: Repeat::Once }]],
             };
             let piece = self.repeated(piece)?;
-            variants = joined(&variants, &piece)?;
-            if variants.iter().any(|variant| variant.len() > MAX_ATOMS) {
-                return Err(UNSUPPORTED_REGEX);
-            }
+            variants = joined(variants, &piece)?;
         }
         Ok(variants)
     }
@@ -293,6 +297,9 @@ impl Reader<'_> {
                     }
                 }
                 byte => text.push(byte as char),
+            }
+            if text.len() > MAX_CLASS {
+                return Err(UNSUPPORTED_REGEX);
             }
         }
         text.push(']');
@@ -343,7 +350,7 @@ impl Reader<'_> {
                 all.extend(repeated.iter().cloned());
             }
             if count < most {
-                repeated = joined(&repeated, &piece)?;
+                repeated = joined(repeated, &piece)?;
             }
             if all.len() > MAX_VARIANTS {
                 return Err(UNSUPPORTED_REGEX);

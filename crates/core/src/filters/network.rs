@@ -18,6 +18,7 @@ const PAGE: u16 = 1 << 10;
 const POPUP: u16 = 1 << 11;
 const REQUESTS: u16 = SCRIPT | IMAGE | STYLE | FONT | MEDIA | FETCH | PING | WEBSOCKET | OTHER;
 const USUAL: u16 = REQUESTS | FRAME;
+const TRIGGER_WEIGHT: usize = 200;
 
 const ENGINE_TYPES: [(u16, &str); 10] = [
     (SCRIPT, "script"),
@@ -180,7 +181,11 @@ fn known(option: &str) -> bool {
 pub(super) fn split(rule: &str) -> (&str, &str) {
     let ends = rule.rmatch_indices('$').map(|(at, _)| at);
     ends.into_iter()
-        .find(|at| known(rule[at + 1..].split(',').next().unwrap_or_default()))
+        .find(|at| {
+            let option = &rule[at + 1..];
+            let end = option.find([',', '=', '$']).unwrap_or(option.len());
+            !option[end..].starts_with('$') && known(&option[..end])
+        })
         .map_or((rule, ""), |at| (&rule[..at], &rule[at + 1..]))
 }
 
@@ -385,6 +390,13 @@ impl Rule {
             }
         }
         out
+    }
+
+    pub(super) fn weight(&self) -> usize {
+        let kinds = if matches!(self.types, 0 | USUAL) { 1 } else { 4 };
+        let sides = if self.sites.is_empty() { 1 } else { 4 };
+        let sites = self.sites.weight();
+        kinds * sides * self.filters.iter().map(|filter| filter.len() + TRIGGER_WEIGHT + sites).sum::<usize>()
     }
 
     fn page_conditions(&self) -> Vec<Condition> {

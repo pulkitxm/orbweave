@@ -72,12 +72,12 @@ Every command, from every surface, goes through `dispatch::dispatch(app, browser
 
 ### Agent scripts and the storage of a site
 
-Agents send their own JavaScript with `evaluate`, with `js` in `wait.for`, `wait.any` and `watch.create`, with `init.script`, and as markup in a canned `route` response. Steps of `run`, `parallel` and `macro.run` call the same commands. Extraction takes locators, not code, and boosts are for the person only (`boost.*` is Admin, `boosts` is a reserved setting).
+Agents send their own JavaScript with `evaluate`, with `js` in `wait.for`, `wait.any` and `watch.create`, with `init.script`, and as markup in a canned `route` response or in `html` of `paste`, which a page may insert as it is. Steps of `run`, `parallel` and `macro.run` call the same commands. Extraction takes locators, not code, and boosts are for the person only (`boost.*` is Admin, `boosts` is a reserved setting).
 
 A script world hides variables, not storage. `WKContentWorld` on macOS, the isolated world on Windows and the script world on Linux all share the document with the page, so a script in any of them can read `localStorage`, `sessionStorage` and IndexedDB, open a frame or a worker of the same site, send a request with the person's cookies, or add a script element that the page then runs itself. Taking storage out of the agent world would leave the last way open, so there is no complete wall on any of the three engines, and the rule is the same on all of them:
 
 - In a Space that keeps sign-ins, an agent's script waits for the person's approval, once per site, Space and task. The question names the site and says that scripts can read what it keeps. **Allow for this task** covers every script command on that site in that Space until the agent is stopped; **Allow once** covers one call.
-- A Space keeps sign-ins unless it is temporary (`ephemeral`). A temporary Space counts too once it was forked or loaded from a saved session, a saved login or card was filled there, or a tab of it was handed to the person (`keeps_sign_ins` in `commands/env/storage.rs`). A person who signs in to a temporary Space without a handoff shares that sign-in with its agents.
+- A Space keeps sign-ins unless it is temporary (`ephemeral`). A temporary Space counts too once it was forked or loaded from a saved session, a saved login or card was filled there, a tab of it was handed to the person or taken over, or real keys or a paste went into a field for a name, an email address, a password or a code there (`keeps_sign_ins` in `commands/env/storage.rs`, `page/js/hand.js`). Native input of an agent looks like the person's and counts too. A sign-in without typing, such as a scanned code, counts only after a handoff or a takeover.
 - The site is the origin the page itself reports, not the address in the tab, so a blank window counts as the site whose storage it can reach. The script carries the site it was allowed on and does nothing on another one. A wait that follows the page to another site asks again; a watcher or a canned response stays on its site.
 - `evaluate` with `world: page` asks in every Space, after the `page.page_world_eval` grant. `init.script` is Sensitive, and its question says that it runs on every site.
 - The approval follows the Space's confirm setting: `never` asks nothing, `always` asks in temporary Spaces too. A remote token without the `full` scope runs no scripts where they would need approval.
@@ -145,6 +145,19 @@ The MCP core profile lists 20 tools; `full` lists every command; packs add group
 
 - `browser.changed()` marks the chrome and the store dirty. The save runs 800 ms later on a timer, and once more on quit. Background tabs and ephemeral Spaces are never written.
 - `browser.events.emit(kind, data)` appends to a ring of the last 1000 events with cursors `c1`, `c2`, ... and sends to subscribers. The `events.*` commands and the HTTP event stream read from it.
+
+### The command bar
+
+`crates/ui/assets/palette.js` builds the list from the text, the state and the history hits. Return takes the first row, so the first row follows one rule:
+
+1. **An open tab** comes first, marked Already open, when the text has three or more characters and the title or the address of the tab begins with it. Return goes to that tab, in whatever Space it is. Capitals, repeated spaces, `https://`, `http://` and `www.` make no difference. Of several such tabs the last one used wins. The current tab and empty new tabs are never offered.
+2. A text that is a whole address gives way only to a tab that shows exactly that page, so `example.com` still opens the front page while `example.com/today` is open.
+3. A favorite, then a page from the history, comes first when one word of three or more characters begins the name of its site.
+4. Everything else starts with Go to for an address and Search for the rest. That includes a shorter text, a word from the middle of a title and an engine keyword followed by words.
+
+When a tab, favorite or page comes first, Search or Go to is the next row, so Down and Return searches.
+
+An empty field lists the recent tabs of the active Space only, so Return never leaves the Space. A Space without tabs lists nothing.
 
 ## Slices and file ownership
 
@@ -248,11 +261,11 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | Slice | Commands |
 |---|---|
 | browse | 92 |
-| data | 49 |
+| data | 52 |
 | surfaces | 30 |
 | page | 85 |
 | env | 45 |
-| total | 301 |
+| total | 304 |
 
 ### browse (92 commands)
 
@@ -351,7 +364,7 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `zoom.out` | Manage | `orbweave zoom out` | `zoom_out` | full | shortcuts |
 | `zoom.reset` | Manage | `orbweave zoom reset` | `zoom_reset` | full | shortcuts |
 
-### data (49 commands)
+### data (52 commands)
 
 | Registry id | Permission | CLI | MCP tool | Profile | Source |
 |---|---|---|---|---|---|
@@ -370,6 +383,7 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `backup.targets` | Read | `orbweave backup targets` | `backup_targets` | full | backups |
 | `backup.verify` | Read | `orbweave backup verify` | `backup_verify` | full | backups |
 | `data.clear` | Sensitive | `orbweave data clear` | `data_clear` | full | downloads-history |
+| `data.clear.show` | Manage | `orbweave data clear show` | `data_clear_show` | full | downloads-history |
 | `default.browser.remove` | Admin | `orbweave default browser remove` | `default_browser_remove` | full | install |
 | `default.browser.set` | Admin | `orbweave default browser set` | `default_browser_set` | full | install |
 | `default.browser.status` | Read | `orbweave default browser status` | `default_browser_status` | full | install |
@@ -387,7 +401,9 @@ Every command the browser will have, with its owner. Profile is `core` for the 2
 | `settings.set` | Sensitive | `orbweave settings set` | `settings_set` | full | tab-lifecycle |
 | `site.data.clear` | Sensitive | `orbweave site data clear` | `site_data_clear` | storage | tools L P2 |
 | `site.permissions` | Read | `orbweave site permissions` | `site_permissions` | full | privacy |
+| `site.permissions.list` | Read | `orbweave site permissions list` | `site_permissions_list` | full | privacy |
 | `site.permissions.reset` | Admin | `orbweave site permissions reset` | `site_permissions_reset` | full | privacy |
+| `site.permissions.set` | Admin | `orbweave site permissions set` | `site_permissions_set` | full | privacy |
 | `space.access` | Admin | `orbweave space access` | `space_access` | full | spaces |
 | `space.create` | Manage | `orbweave space create` | `space_create` | full | tools B P1 |
 | `space.delete` | Manage | `orbweave space delete` | `space_delete` | full | tools B P2 |

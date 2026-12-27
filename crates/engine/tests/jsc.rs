@@ -1,7 +1,7 @@
+mod shell;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-const JSC: &str = "/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc";
 
 fn crate_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -40,13 +40,12 @@ fn bundle() -> String {
 
 #[test]
 fn agent_runtime_passes_the_javascript_suite() {
-    if !Path::new(JSC).exists() {
-        eprintln!("skipping: {JSC} is not available on this machine");
+    let Some(jsc) = shell::javascript_shell("the page runtime suite") else {
         return;
-    }
+    };
     let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("orbweave-engine-agent-suite.js");
     std::fs::write(&path, bundle()).unwrap();
-    let output = Command::new(JSC).arg(&path).output().expect("run jsc");
+    let output = Command::new(jsc).arg(&path).output().expect("run jsc");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     let summary = stdout.lines().rev().find(|line| line.starts_with("RESULT ")).unwrap_or("");

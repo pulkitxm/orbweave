@@ -46,6 +46,10 @@
   color: var(--text-secondary);
 }
 
+[data-searching] .section-hint {
+  display: none;
+}
+
 .field {
   display: flex;
   align-items: center;
@@ -130,6 +134,32 @@
   font-weight: 400;
 }
 
+.field-control .reset[hidden] {
+  display: inline-flex !important;
+  visibility: hidden;
+}
+
+[data-changed] {
+  position: relative;
+}
+
+[data-changed]::before {
+  content: "";
+  position: absolute;
+  inset-block: var(--space-2);
+  inset-inline-start: 0;
+  width: 3px;
+  border-radius: var(--radius-xs);
+  background: var(--accent);
+}
+
+.search-state {
+  display: flex;
+  align-items: center;
+  min-height: var(--space-8);
+  margin-bottom: var(--space-2);
+}
+
 .entry-place + h3 {
   margin-top: var(--space-6);
 }
@@ -158,7 +188,7 @@
 }
 
 .settings-search {
-  margin-bottom: var(--space-1);
+  margin-bottom: var(--space-2);
 }
 
 input[type="password"] {
@@ -198,6 +228,15 @@ input[type="password"] {
   max-width: 100%;
   align-items: center;
   gap: var(--space-2);
+}
+
+.stacked {
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.stacked > .target:not(:has(> :not([hidden]))) {
+  display: none;
 }
 
 .value {
@@ -299,7 +338,19 @@ input[type="password"] {
     flex-basis: 9rem;
   }
   .field-control {
-    justify-content: flex-start;
+    margin-inline-start: auto;
     max-width: 100%;
+  }
+}
+
+@container (max-width: 20rem) {
+  .field-text {
+    flex-basis: 100%;
+  }
+  .field-control {
+    flex-wrap: wrap-reverse;
+  }
+  .field-control .reset[hidden] {
+    display: none !important;
   }
 }

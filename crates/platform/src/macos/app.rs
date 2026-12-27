@@ -21,6 +21,7 @@ use super::dispatch::{self, Pending, Proxy};
 use super::input;
 use super::menu::{self, MenuTarget};
 use super::observer::supports_audio_state;
+use super::page_script::{Cause, run_script};
 use super::runtime;
 use super::scheme::SchemeHandler;
 use super::session;
@@ -41,6 +42,10 @@ const EVAL_TIMEOUT: Duration = Duration::from_secs(30);
 const AUDIO_POLL_INTERVAL: Duration = Duration::from_secs(1);
 const PAGE_AUDIO_MUTED: usize = 1;
 const PAGE_UNMUTED: usize = 0;
+const LEAVE_MATCH: &str = r#"
+const active = document.activeElement;
+if (!(active && (active.isContentEditable || active.matches("input, textarea")))) getSelection()?.removeAllRanges();
+"#;
 
 pub struct App {
     mtm: MainThreadMarker,
@@ -76,6 +81,8 @@ fn holds_keyboard(window: &NSWindow, view: &NSView) -> bool {
 
 impl App {
     pub const LAYERS_CHROME: bool = true;
+    pub const SHOWS_WAITING_COLOR: bool = true;
+    pub const KEEPS_HISTORY_WHEN_LEFT_EARLY: bool = true;
 
     pub(crate) fn new(mtm: MainThreadMarker) -> Self {
         Self {
@@ -177,13 +184,13 @@ impl App {
         menu::install(self.mtm, &menus, &self.menu_target);
     }
 
-    pub fn popup_menu(&mut self, webview: WebViewId, menu: Menu) -> bool {
+    pub fn popup_menu(&mut self, webview: WebViewId, menu: Menu, place: Option<(f64, f64)>) -> bool {
         let Some(view) = self.webviews.get(&webview).map(|entry| entry.view.clone()) else {
             return false;
         };
         let target = self.menu_target.clone();
         let mtm = self.mtm;
-        dispatch::after(mtm, std::time::Duration::ZERO, move || menu::popup(mtm, &menu, &target, &view));
+        dispatch::after(mtm, std::time::Duration::ZERO, move || menu::popup(mtm, &menu, &target, &view, place));
         true
     }
 
@@ -293,7 +300,7 @@ impl App {
         if let Some(state) = &options.session
             && !session::restore(&entry.view, state)
         {
-            webview::load_content(&entry.view, &options.content);
+            webview::load_content(&entry, &options.content);
         }
         let needs_polling = !entry.chrome && !supports_audio_state(&entry.view);
         self.webviews.insert(id, entry);
@@ -467,7 +474,7 @@ impl App {
             return;
         };
         cleaned_moves(|moves| moves.forget(id));
-        if !load_address(&entry.view, url) {
+        if !load_address(entry, url) {
             runtime::emit(Event::LoadFailed { webview: id, url: url.to_string(), error: "invalid URL".to_string() });
         }
     }
@@ -480,6 +487,7 @@ impl App {
 
     pub fn stop(&mut self, id: WebViewId) {
         if let Some(entry) = self.webviews.get(&id) {
+            entry.navigation.forget_asked();
             unsafe { entry.view.stopLoading() };
         }
     }
@@ -537,13 +545,21 @@ impl App {
     }
 
     pub fn eval(&mut self, id: WebViewId, world: World, js: &str, reply: Reply<String>) {
+        self.run_in_page(id, world, js, Cause::Browser, reply);
+    }
+
+    pub fn eval_as_click(&mut self, id: WebViewId, world: World, js: &str, reply: Reply<String>) {
+        self.run_in_page(id, world, js, Cause::Click, reply);
+    }
+
+    fn run_in_page(&mut self, id: WebViewId, world: World, js: &str, cause: Cause, reply: Reply<String>) {
         let Some(entry) = self.webviews.get(&id) else {
             dispatch::fail_later(reply, "unknown web view");
             return;
         };
         if entry.navigation.awaits_failure_page() {
             let js = js.to_owned();
-            entry.navigation.hold_script(Box::new(move |app| app.eval(id, world, &js, reply)));
+            entry.navigation.hold_script(Box::new(move |app| app.run_in_page(id, world, &js, cause, reply)));
             return;
         }
         let pending = Pending::new(self.mtm, reply, EVAL_TIMEOUT);
@@ -555,15 +571,7 @@ impl App {
             pending.settle(outcome);
         });
         let content_world = self.worlds.world(self.mtm, world);
-        unsafe {
-            entry.view.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(
-                &ns(&eval_body(js)),
-                None,
-                None,
-                &content_world,
-                Some(&block),
-            );
-        }
+        run_script(&entry.view, &eval_body(js), &content_world, cause, &block);
     }
 
     pub fn post_to_chrome(&mut self, id: WebViewId, json: &str) {
@@ -595,7 +603,9 @@ impl App {
         }
     }
 
-    pub fn end_find(&mut self, _id: WebViewId) {}
+    pub fn end_find(&mut self, id: WebViewId) {
+        self.eval(id, World::Agent, LEAVE_MATCH, Box::new(|_, _| {}));
+    }
 
     pub fn session_state(&self, id: WebViewId) -> Option<Vec<u8>> {
         session::save(&self.webviews.get(&id)?.view)

@@ -9,7 +9,7 @@ pub use folder::FolderDestination;
 pub use github::{CommandOutput, GitHub, Runner, SystemRunner};
 
 use crate::error::{Error, Result};
-use crate::retention::{parse_bundle_time, select_expired};
+use crate::retention::{from_the_future, parse_bundle_time, select_expired};
 use orbweave_core::BackupTarget;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -138,9 +138,19 @@ pub trait Destination {
         Err(not_shared())
     }
 
+    fn damaged(&self, _listed: &[RemoteBundle]) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn expired(&self, keep: usize) -> Result<Vec<String>> {
+        let listed = self.list()?;
+        let damaged = self.damaged(&listed);
+        let names: Vec<String> = listed.into_iter().map(|bundle| bundle.name).collect();
+        Ok(expired_of(&names, &damaged, keep, orbweave_sys::now_ms()))
+    }
+
     fn prune(&self, keep: usize) -> Result<Vec<String>> {
-        let names: Vec<String> = self.list()?.into_iter().map(|b| b.name).collect();
-        let expired = select_expired(&names, keep);
+        let expired = self.expired(keep)?;
         for name in &expired {
             self.remove(name)?;
         }
@@ -152,8 +162,18 @@ pub trait Destination {
     }
 
     fn latest(&self) -> Result<Option<RemoteBundle>> {
-        Ok(self.list()?.into_iter().next())
+        let now = orbweave_sys::now_ms();
+        let listed = self.list()?;
+        let real = listed.iter().find(|bundle| !from_the_future(bundle.created_ms, now)).cloned();
+        Ok(real.or_else(|| listed.into_iter().next()))
     }
+}
+
+fn expired_of(names: &[String], damaged: &[String], keep: usize, now_ms: i64) -> Vec<String> {
+    let whole: Vec<String> = names.iter().filter(|name| !damaged.contains(name)).cloned().collect();
+    let mut expired = select_expired(&whole, keep, now_ms);
+    expired.extend(select_expired(names, keep, now_ms).into_iter().filter(|name| damaged.contains(name)));
+    expired
 }
 
 pub fn sort_newest_first(bundles: &mut [RemoteBundle]) {
@@ -166,6 +186,12 @@ pub fn resolve(target: &Target, env: &Env) -> Result<Box<dyn Destination>> {
         Target::Folder(path) => {
             if !path.is_absolute() {
                 return Err(Error::Target(format!("folder target {} must be an absolute path", path.display())));
+            }
+            if !path.is_dir() {
+                return Err(Error::Target(format!(
+                    "the folder {} is not there; connect the drive it is on, or choose another destination",
+                    path.display()
+                )));
             }
             Ok(Box::new(DeviceFolder::new(path.clone(), devices::this_device()?)))
         }

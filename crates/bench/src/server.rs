@@ -47,9 +47,14 @@ struct State {
     beacons: Vec<Beacon>,
     requests: Vec<PageRequest>,
     chains: HashMap<String, Vec<String>>,
+    ignored: Vec<String>,
 }
 
 impl State {
+    fn ignores(&self, run: Option<String>) -> bool {
+        run.is_some_and(|run| self.ignored.contains(&run))
+    }
+
     fn next(&self, beacon: &Beacon) -> Option<Value> {
         let chain = self.chains.get(&beacon.run()?)?;
         let index = beacon.index()?;
@@ -172,8 +177,10 @@ fn answer(stream: &mut TcpStream, root: &Path, state: &Shared) {
             let (lock, ready) = &**state;
             if let Ok(mut state) = lock.lock() {
                 next = (beacon.kind() == "load").then(|| state.next(&beacon)).flatten();
-                state.beacons.push(beacon);
-                ready.notify_all();
+                if !state.ignores(beacon.run()) {
+                    state.beacons.push(beacon);
+                    ready.notify_all();
+                }
             }
         }
         match next {
@@ -184,6 +191,7 @@ fn answer(stream: &mut TcpStream, root: &Path, state: &Shared) {
     }
     if request.path.ends_with(".html")
         && let Ok(mut state) = state.0.lock()
+        && !state.ignores(query_param(&request.query, "run"))
     {
         state.requests.push(PageRequest { t_ns: orbweave_sys::clock::monotonic_ns(), query: request.query.clone() });
     }
@@ -219,6 +227,28 @@ impl Server {
     pub fn chain(&self, run: &str, urls: Vec<String>) {
         if let Ok(mut state) = self.state.0.lock() {
             state.chains.insert(run.to_owned(), urls);
+        }
+    }
+
+    pub fn ignore(&self, run: &str) {
+        if let Ok(mut state) = self.state.0.lock() {
+            state.ignored.push(run.to_owned());
+        }
+    }
+
+    pub fn take(&self, run: &str, kind: &str, timeout: Duration) -> Option<Beacon> {
+        let deadline = Instant::now() + timeout;
+        let (lock, ready) = &*self.state;
+        let mut state = lock.lock().ok()?;
+        loop {
+            if let Some(at) = state.beacons.iter().position(|b| b.kind() == kind && b.run().as_deref() == Some(run)) {
+                return Some(state.beacons.remove(at));
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return None;
+            }
+            state = ready.wait_timeout(state, left).ok()?.0;
         }
     }
 
@@ -348,6 +378,18 @@ mod tests {
         assert!(server.wait_page("t1", 0, "load", long, || true).is_some());
         assert_eq!(server.wait_pages("t1", "load", 2, Duration::from_millis(10), || true).len(), 1);
         assert!(server.wait_pages("t2", "load", 1, long, || false).is_empty());
+    }
+
+    #[test]
+    fn taken_beacons_are_gone_and_ignored_runs_leave_nothing() {
+        let server = Server::start(PathBuf::from("/nonexistent")).unwrap();
+        server.ignore("quiet");
+        post(&server, r#"{"kind":"typed","query":"?run=quiet&i=0"}"#);
+        post(&server, r#"{"kind":"typed","query":"?run=p1&i=0"}"#);
+        let short = Duration::from_millis(10);
+        assert!(server.take("p1", "typed", short).is_some());
+        assert!(server.take("p1", "typed", short).is_none());
+        assert!(server.take("quiet", "typed", short).is_none());
     }
 
     #[test]

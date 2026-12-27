@@ -69,7 +69,7 @@
 
   function key(ui, pressed, extra) {
     const node = ui.view.document.activeElement || ui.view.document.body;
-    node.dispatchEvent(new ui.view.KeyboardEvent('keydown', Object.assign({ key: pressed, bubbles: true, cancelable: true }, extra)));
+    return !node.dispatchEvent(new ui.view.KeyboardEvent('keydown', Object.assign({ key: pressed, bubbles: true, cancelable: true }, extra)));
   }
 
   function press(ui, node) {

@@ -1,9 +1,10 @@
 use std::cell::RefCell;
 
-use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
+use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_ESCAPE, VK_MENU, VK_SHIFT};
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, GetSystemMenu, HMENU, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, SW_MINIMIZE, ShowWindow,
+    AppendMenuW, CreatePopupMenu, GetSystemMenu, GetWindowRect, HMENU, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, SW_MINIMIZE,
+    ShowWindow,
 };
 use windows::core::PCWSTR;
 
@@ -188,16 +189,25 @@ pub(crate) fn build(entries: &[MenuEntry]) -> Option<HMENU> {
     Some(menu)
 }
 
-pub(crate) fn popup(hwnd: HWND, entries: &[MenuEntry]) -> Option<Action> {
-    use windows::Win32::Foundation::POINT;
+fn place_in(view: HWND, (across, down): (f64, f64)) -> Option<POINT> {
+    let mut frame = RECT::default();
+    unsafe { GetWindowRect(view, &mut frame) }.ok()?;
+    let along = |share: f64, start: i32, end: i32| start + (share.clamp(0.0, 1.0) * f64::from(end - start)).round() as i32;
+    Some(POINT { x: along(across, frame.left, frame.right), y: along(down, frame.top, frame.bottom) })
+}
+
+pub(crate) fn popup(hwnd: HWND, entries: &[MenuEntry], place: Option<((f64, f64), HWND)>) -> Option<Action> {
     use windows::Win32::UI::WindowsAndMessaging::{
         DestroyMenu, GetCursorPos, SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
     };
     let menu = build(entries)?;
-    let mut cursor = POINT::default();
-    let _ = unsafe { GetCursorPos(&mut cursor) };
+    let point = place.and_then(|(place, view)| place_in(view, place)).unwrap_or_else(|| {
+        let mut cursor = POINT::default();
+        let _ = unsafe { GetCursorPos(&mut cursor) };
+        cursor
+    });
     let _ = unsafe { SetForegroundWindow(hwnd) };
-    let chosen = unsafe { TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, cursor.x, cursor.y, Some(0), hwnd, None) };
+    let chosen = unsafe { TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y, Some(0), hwnd, None) };
     let _ = unsafe { DestroyMenu(menu) };
     usize::try_from(chosen.0).ok().filter(|code| *code != 0).and_then(decode)
 }
@@ -238,6 +248,15 @@ fn pressed(key: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY) -> boo
 
 pub(crate) fn find_pressed(virtual_key: u16) -> Option<Action> {
     find(virtual_key, pressed(VK_CONTROL), pressed(VK_SHIFT), pressed(VK_MENU))
+}
+
+fn yields_to_page(virtual_key: u16, modified: bool) -> bool {
+    virtual_key == VK_ESCAPE.0 && !modified
+}
+
+pub(crate) fn find_before_page(virtual_key: u16) -> Option<Action> {
+    let modified = [VK_CONTROL, VK_SHIFT, VK_MENU].into_iter().any(pressed);
+    find_pressed(virtual_key).filter(|_| !yields_to_page(virtual_key, modified))
 }
 
 pub(crate) fn perform(hwnd: HWND, action: Action) {
@@ -286,6 +305,13 @@ mod tests {
         assert_eq!(command_id(5000), None);
         assert_eq!(decode(standard_id(StandardItem::Quit)), Some(Action::Standard(StandardItem::Quit)));
         assert_eq!(decode(0xF060), None);
+    }
+
+    #[test]
+    fn a_page_gets_a_plain_escape_first() {
+        assert!(yields_to_page(VK_ESCAPE.0, false));
+        assert!(!yields_to_page(VK_ESCAPE.0, true));
+        assert!(!yields_to_page(FULLSCREEN_KEY, false));
     }
 
     #[test]

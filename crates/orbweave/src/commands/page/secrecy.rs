@@ -1,17 +1,21 @@
 use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};
 
-use serde_json::Value;
+use orbweave_platform::{UserScript, World};
+use serde_json::{Value, json};
 
 use crate::browser::Browser;
 use crate::command::{Caller, Responder};
+use crate::commands::env::storage::keeps_sign_ins;
 use crate::commands::env::util::origin_of;
+use crate::commands::env::{AGENT_HANDLER, js};
 use crate::error::{CommandError, ErrorCode};
 
 use super::engine::{redact_failure, redact_text};
 use super::{TabState, script_applies};
 
 pub const SHORTEST_KEPT: usize = 8;
+const HAND: &str = include_str!("js/hand.js");
 
 static KEPT: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
 
@@ -101,6 +105,14 @@ pub fn note_sign_in(browser: &mut Browser, tab: &str) {
     if let Some(space) = browser.state.find_tab(tab).map(|(space, _)| space.id.clone()) {
         browser.env.signed_in.insert(space);
     }
+}
+
+pub fn hand_scripts(browser: &Browser, tab: &str) -> Vec<UserScript> {
+    if browser.state.find_tab(tab).is_none_or(|(space, _)| keeps_sign_ins(browser, &space.id)) {
+        return Vec::new();
+    }
+    let source = js::installer(HAND, &json!({ "handler": AGENT_HANDLER }));
+    vec![UserScript { source, world: World::Agent, all_frames: true }]
 }
 
 pub fn hold_secret(browser: &mut Browser, tab: &str) -> Result<(), CommandError> {

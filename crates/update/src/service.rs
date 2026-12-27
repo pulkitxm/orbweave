@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::process::Child;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -11,8 +12,9 @@ use serde_json::Value;
 
 use crate::Running;
 use crate::apply::preflight::Preflight;
+use crate::apply::watch::Watch;
 use crate::apply::windows::Finish;
-use crate::apply::{self, EarlyGuard, LOCK_WAIT, Ledger, Relaunch, Transaction};
+use crate::apply::{self, LOCK_WAIT, Ledger, Relaunch, Transaction};
 use crate::download::{self, Fetched, Job, Transport};
 use crate::manifest::{self, Channel, Key, Target};
 use crate::policy::{self, CheckKind, Decision, Local};
@@ -55,6 +57,8 @@ impl Network for SystemNetwork {
     }
 }
 
+pub type HandOver = fn(&Transaction, &Watch) -> Result<Option<Child>, ErrorInfo>;
+
 pub struct Config {
     pub store: Store,
     pub base_url: String,
@@ -63,6 +67,7 @@ pub struct Config {
     pub install: Install,
     pub os_version: Option<String>,
     pub starts: Preflight,
+    pub hand_over: HandOver,
     pub relaunch_args: Vec<String>,
 }
 
@@ -119,6 +124,7 @@ pub struct Core {
     pub machine: Machine,
     next_check_ms: Option<i64>,
     on_disk: Option<Stamp>,
+    pub watcher: Option<Child>,
 }
 
 type Stamp = (u64, std::time::SystemTime);
@@ -168,7 +174,8 @@ impl Core {
             persisted.staged = None;
         }
         let machine = Machine::new(persisted.staged.clone());
-        let mut core = Core { config, transport, clock, random, network, persisted, machine, next_check_ms: None, on_disk: None };
+        let mut core =
+            Core { config, transport, clock, random, network, persisted, machine, next_check_ms: None, on_disk: None, watcher: None };
         core.on_disk = core.config.install.installed_path.as_deref().and_then(|installed| stamp(core.kind(), installed));
         core.schedule_first();
         let _ = core.save();
@@ -443,6 +450,7 @@ impl Core {
             ready_since: self.now(),
             sha256: artifact.sha256.clone(),
             signer: artifact.signer.clone(),
+            at_start: false,
         };
         self.persisted.staged = Some(staged.clone());
         let _ = self.machine.apply(Event::Staged(staged));
@@ -450,7 +458,7 @@ impl Core {
     }
 
     fn try_out(&mut self, kind: manifest::Kind, staging: &Path, build: u64) -> Result<(), ErrorInfo> {
-        (self.config.starts)(kind, staging).inspect_err(|error| {
+        (self.config.starts)(kind, staging, &self.config.relaunch_args).inspect_err(|error| {
             let _ = apply::remove_path(staging);
             if error.code == "wont_start" {
                 self.persisted.block(build);
@@ -480,26 +488,47 @@ impl Core {
     }
 
     pub fn apply(&mut self, force: bool, busy: bool, relaunch: bool) -> Result<Applied, ErrorInfo> {
-        if !self.config.install.self_update {
-            return Err(ErrorInfo::new("managed", self.config.install.command.clone().unwrap_or_default()));
-        }
-        if !self.machine.can_apply() {
-            return Err(ErrorInfo::said("apply_failed", "No update is ready to install."));
-        }
+        let staged = self.ready_build()?;
         if busy && !force {
             return Err(ErrorInfo::said("busy", "agent tasks are running; pass force to apply anyway"));
         }
-        let staged = self.machine.staged.clone().ok_or_else(|| ErrorInfo::said("apply_failed", "No update is ready to install."))?;
+        if relaunch {
+            return self.install(staged, Some(orbweave_sys::process::current_pid()), false);
+        }
+        if let Some(waiting) = self.persisted.staged.as_mut() {
+            waiting.at_start = true;
+        }
+        self.save().map_err(|e| ErrorInfo::from_io("apply_failed", "could not note the update for the next start", &e))?;
+        let _ = self.machine.apply(Event::ApplyStarted);
+        Ok(Applied { applying: true, to_version: staged.version, relaunched: false })
+    }
+
+    pub fn apply_at_start(&mut self, attached: bool) -> Result<Option<Applied>, ErrorInfo> {
+        let automatic = self.persisted.settings.automatic;
+        match self.ready_build().ok().filter(|staged| automatic || staged.at_start) {
+            Some(staged) => self.install(staged, None, attached).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    fn ready_build(&self) -> Result<Staged, ErrorInfo> {
+        if !self.config.install.self_update {
+            return Err(ErrorInfo::new("managed", self.config.install.command.clone().unwrap_or_default()));
+        }
+        let ready = self.machine.staged.clone().filter(|_| self.machine.can_apply());
+        ready.ok_or_else(|| ErrorInfo::said("apply_failed", "No update is ready to install."))
+    }
+
+    fn install(&mut self, staged: Staged, after_pid: Option<u32>, attached: bool) -> Result<Applied, ErrorInfo> {
         let installed = self.config.install.installed_path.clone().ok_or_else(unknown_place)?;
         let ledger = Ledger::new(&installed);
         let _lock = match ledger.lock(LOCK_WAIT) {
             Ok(lock) => lock,
             Err(e) => return Err(self.failed_apply(ErrorInfo::new("apply_failed", e.to_string()))),
         };
-        let how =
-            Relaunch { after_pid: Some(orbweave_sys::process::current_pid()), rolled_back: false, args: self.config.relaunch_args.clone() };
+        let watch = Watch { installed: installed.clone(), after_pid, attached, words: self.config.relaunch_args.clone() };
         if stamp(staged.kind, &installed) != self.on_disk {
-            return self.start_what_is_on_disk(&staged, &installed, relaunch, &how);
+            return self.start_what_is_on_disk(&staged, &ledger, &watch);
         }
         if let Err(error) = apply::reverify(&staged) {
             return Err(self.drop_staged(&staged, error));
@@ -535,7 +564,6 @@ impl Core {
                         msi: staged.path.clone(),
                         sha256: staged.sha256.clone(),
                         installed: installed.clone(),
-                        relaunch,
                         args: self.config.relaunch_args.clone(),
                     };
                     apply::windows::spawn_msi_helper(&self.config.store, &finish, &previous)
@@ -547,32 +575,34 @@ impl Core {
             let _ = apply::remove_path(&ledger.transaction_path());
             return Err(self.failed_apply(error));
         }
-        if relaunch
-            && !msi
-            && let Err(error) = apply::relaunch(&installed, staged.kind, &how)
-        {
-            let undone = apply::roll_back(&ledger, transaction);
-            self.persisted.block(staged.build);
-            let error = if let EarlyGuard::RollbackFailed(worse) = undone { worse } else { error };
-            return Err(self.drop_staged(&staged, error));
+        if !msi {
+            match (self.config.hand_over)(&transaction, &watch) {
+                Ok(watcher) => self.watcher = watcher,
+                Err(error) => {
+                    let undone = apply::roll_back(&ledger, transaction);
+                    self.persisted.block(staged.build);
+                    return Err(self.drop_staged(&staged, undone.err().unwrap_or(error)));
+                }
+            }
         }
         self.persisted.staged = None;
         let _ = self.save();
-        Ok(Applied { applying: true, to_version: staged.version, relaunched: relaunch })
+        Ok(Applied { applying: true, to_version: staged.version, relaunched: true })
     }
 
-    fn start_what_is_on_disk(&mut self, staged: &Staged, installed: &Path, relaunch: bool, how: &Relaunch) -> Result<Applied, ErrorInfo> {
-        if relaunch && let Err(error) = apply::relaunch(installed, staged.kind, how) {
-            return Err(self.failed_apply(error));
-        }
+    fn start_what_is_on_disk(&mut self, staged: &Staged, ledger: &Ledger, watch: &Watch) -> Result<Applied, ErrorInfo> {
+        let started = match apply::read_transaction(ledger).filter(|transaction| !transaction.healthy) {
+            Some(unproven) => (self.config.hand_over)(&unproven, watch).map(|watcher| self.watcher = watcher),
+            None => {
+                let how = Relaunch { after_pid: watch.after_pid, rolled_back: false, args: watch.words.clone() };
+                apply::relaunch(&ledger.installed, staged.kind, &how)
+            }
+        };
+        started.map_err(|error| self.failed_apply(error))?;
         let _ = self.machine.apply(Event::ApplyStarted);
         self.persisted.staged = None;
         let _ = self.save();
-        Ok(Applied { applying: true, to_version: staged.version.clone(), relaunched: relaunch })
-    }
-
-    pub fn apply_on_quit(&mut self) -> bool {
-        self.persisted.settings.automatic && self.machine.can_apply() && self.apply(true, true, false).is_ok()
+        Ok(Applied { applying: true, to_version: staged.version.clone(), relaunched: true })
     }
 
     pub fn note_rolled_back(&mut self) {
@@ -605,7 +635,7 @@ impl Core {
         let (installed, layout, blocked) = (transaction.installed_path.clone(), transaction.layout, transaction.to_build);
         let to_version = transaction.from_version.clone();
         transaction.asked = true;
-        if let EarlyGuard::RollbackFailed(error) = apply::roll_back(&ledger, transaction) {
+        if let Err(error) = apply::roll_back(&ledger, transaction) {
             let _ = apply::remove_path(&ledger.transaction_path());
             return Err(error);
         }
@@ -681,7 +711,6 @@ pub enum Call {
     Download { wait: bool },
     Apply { force: bool, relaunch: bool, caller: Option<String> },
     Rollback { relaunch: bool },
-    Quit,
     SettingsGet,
     SettingsSet { channel: Option<Channel>, automatic: Option<bool> },
 }
@@ -784,7 +813,6 @@ impl Worker {
                 self.emit();
                 result.map_err(|e| e.to_string()).and_then(|applied| json(&applied))
             }
-            Call::Quit => Ok(Value::Bool(self.core.apply_on_quit())),
             Call::Rollback { relaunch } => {
                 let result = self.core.rollback(relaunch);
                 self.emit();
@@ -869,13 +897,6 @@ impl Updater {
         let (reply, answer) = channel();
         self.sender.send(Message::Call(call, reply)).map_err(|_| "the updater has stopped".to_string())?;
         answer.recv().map_err(|_| "the updater has stopped".to_string())?
-    }
-
-    pub fn quit(&self, wait: Duration) {
-        let (reply, answer) = channel();
-        if self.sender.send(Message::Call(Call::Quit, reply)).is_ok() {
-            let _ = answer.recv_timeout(wait);
-        }
     }
 
     pub fn shutdown(mut self) {

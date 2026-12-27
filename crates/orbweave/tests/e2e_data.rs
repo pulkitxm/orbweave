@@ -348,6 +348,29 @@ fn site_permissions_and_site_data_are_cleared_per_space() {
 }
 
 #[test]
+fn an_agent_reads_kept_answers_and_never_changes_one() {
+    let app = App::launch();
+    let site = "https://meet.example.com";
+    let args = |answer| ["site", "permissions", "set", site, "--permission", "camera", "--answer", answer];
+    let set = app.human_json(&args("allow"));
+    assert_eq!((&set["site"], &set["answer"]), (&json!(site), &json!("allow")), "{set}");
+
+    let listed = app.agent_json(&["site", "permissions", "list"]);
+    assert_eq!(listed["answers"][0]["permission"], json!("camera"), "{listed}");
+    let elsewhere = app.agent_json(&["site", "permissions", "https://meet.example.com:8443"]);
+    assert_eq!(elsewhere["permissions"]["camera"], json!("ask"), "{elsewhere}");
+
+    for refused in [app.agent(&args("block")), app.agent(&["site", "permissions", "reset", site])] {
+        assert!(refused.stderr.starts_with("denied_by_policy"), "{}", refused.stderr);
+    }
+    assert_eq!(app.agent_json(&["site", "permissions", site])["permissions"]["camera"], json!("allow"));
+    let insecure = app.human(&["site", "permissions", "set", "http://meet.example.com", "--permission", "camera", "--answer", "allow"]);
+    assert!(!insecure.0, "{}", insecure.1);
+
+    assert!(app.agent(&["data", "clear", "show"]).stderr.starts_with("denied_by_policy"));
+}
+
+#[test]
 fn imports_read_exported_bookmarks_into_a_new_space() {
     let app = App::launch();
     let file = app.dir().join("Bookmarks");
@@ -598,6 +621,54 @@ fn a_scheduled_job_backs_up_while_the_browser_is_closed_and_then_quits() {
     assert_eq!(listed["schedules"][0]["lastBackup"], json!(name), "{listed}");
     let soon = again.agent(&["backup", "run", "--schedule", &id]);
     assert!(soon.stderr.starts_with("resource_limit"), "{}", soon.stderr);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_disk_that_stands_still_does_not_hold_up_the_browser() {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    const WITHOUT_WAITING: i32 = if cfg!(target_os = "linux") { 0o4000 } else { 4 };
+
+    let site = Site::start();
+    let app = App::launch();
+    app.human_json(&["tab", "open", &site.url("/?first")]);
+    app.wait_saved("state.json", "/?first");
+    let state = app.dir().join("state.json");
+    std::fs::remove_file(&state).expect("the saved tabs");
+    assert!(Command::new("mkfifo").arg(&state).status().expect("mkfifo").success());
+
+    app.human_json(&["tab", "open", &site.url("/?second"), "--wait-until", "none"]);
+    let started = Instant::now();
+    let held = loop {
+        match std::fs::OpenOptions::new().write(true).custom_flags(WITHOUT_WAITING).open(&state) {
+            Ok(held) => break held,
+            Err(error) => assert!(started.elapsed() < Duration::from_secs(30), "nothing was saved: {error}"),
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let mut asking = quiet(app.dir()).args(["tabs", "list", "--no-launch"]).stdout(Stdio::null()).spawn().expect("the cli starts");
+    let started = Instant::now();
+    let answered = loop {
+        if let Some(status) = asking.try_wait().expect("the cli") {
+            break status.success();
+        }
+        if started.elapsed() > Duration::from_secs(20) {
+            break false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    drop(held);
+    let _ = asking.kill();
+    let _ = asking.wait();
+    assert!(answered, "the browser stood still with the disk");
+
+    let started = Instant::now();
+    while !std::fs::metadata(&state).is_ok_and(|found| found.is_file()) {
+        assert!(started.elapsed() < Duration::from_secs(30), "the tabs were not saved once the disk went on");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    app.wait_saved("state.json", "/?second");
 }
 
 #[test]

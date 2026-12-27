@@ -5,8 +5,8 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
-    CreateSolidBrush, DeleteObject, FillRect, GetMonitorInfoW, HBRUSH, HDC, HGDIOBJ, MONITOR_DEFAULTTONEAREST, MONITORINFO,
-    MonitorFromWindow,
+    CreateRoundRectRgn, CreateSolidBrush, DeleteObject, FillRect, GetMonitorInfoW, HBRUSH, HDC, HGDIOBJ, InvalidateRect,
+    MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, SetWindowRgn,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
@@ -28,7 +28,7 @@ use super::menu;
 use super::runtime;
 use super::strings::wide;
 use super::taskbar;
-use crate::types::{Event, Rect, WindowId, WindowOptions};
+use crate::types::{Corners, Event, Rect, WindowId, WindowOptions};
 
 pub(crate) const HOST_ORIGIN: i32 = -30000;
 const DEFAULT_SIZE: (f64, f64) = (1280.0, 800.0);
@@ -36,6 +36,7 @@ const BASE_DPI: f64 = 96.0;
 const APP_ICON: PCWSTR = PCWSTR(std::ptr::without_provenance(1));
 const DARK_BACKGROUND: u32 = 0x0013_1111;
 const LIGHT_BACKGROUND: u32 = 0x00FF_FFFF;
+const BACKDROP_CHOSEN: u32 = 1 << 24;
 
 thread_local! {
     static CHOSEN: Cell<Option<bool>> = const { Cell::new(None) };
@@ -113,6 +114,19 @@ pub(crate) fn place(hwnd: HWND, frame: Rect) {
             SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
         )
     };
+}
+
+pub(crate) fn round_corners(view: HWND, radius: f64, corners: Corners) {
+    let size = pixel_size(view);
+    let round = to_pixels(radius, scale_of(view)) * 2;
+    let top = match corners {
+        Corners::All => 0,
+        Corners::Bottom => -round,
+    };
+    unsafe {
+        let region = (round > 0).then(|| CreateRoundRectRgn(0, top, size.right + 1, size.bottom + 1, round, round));
+        SetWindowRgn(view, region, true);
+    }
 }
 
 pub(crate) fn pixel_size(hwnd: HWND) -> RECT {
@@ -268,8 +282,29 @@ pub(crate) fn report_theme() {
     }
 }
 
-fn paint_background(hwnd: HWND, hdc: HDC) {
-    let color = if DARK.get().unwrap_or_else(is_dark) { DARK_BACKGROUND } else { LIGHT_BACKGROUND };
+fn theme_background() -> u32 {
+    if DARK.get().unwrap_or_else(is_dark) { DARK_BACKGROUND } else { LIGHT_BACKGROUND }
+}
+
+pub(crate) fn backdrop(view: HWND) -> Option<[u8; 3]> {
+    let kept = u32::try_from(unsafe { GetWindowLongPtrW(view, GWLP_USERDATA) }).ok()?;
+    let [_, blue, green, red] = kept.checked_sub(BACKDROP_CHOSEN)?.to_be_bytes();
+    Some([red, green, blue])
+}
+
+pub(crate) fn set_backdrop(view: HWND, color: Option<[u8; 3]>) {
+    let kept = color.map_or(0, |[red, green, blue]| BACKDROP_CHOSEN + u32::from_be_bytes([0, blue, green, red]));
+    unsafe {
+        SetWindowLongPtrW(view, GWLP_USERDATA, kept as isize);
+        let _ = InvalidateRect(Some(view), None, true);
+    }
+}
+
+fn view_background(view: HWND) -> u32 {
+    backdrop(view).map_or_else(theme_background, |[red, green, blue]| u32::from_be_bytes([0, blue, green, red]))
+}
+
+fn paint_background(hwnd: HWND, hdc: HDC, color: u32) {
     let mut rect = RECT::default();
     let _ = unsafe { GetClientRect(hwnd, &mut rect) };
     let brush = unsafe { CreateSolidBrush(COLORREF(color)) };
@@ -418,7 +453,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
             LRESULT(0)
         }
         WM_ERASEBKGND => {
-            paint_background(hwnd, HDC(wparam.0 as *mut _));
+            paint_background(hwnd, HDC(wparam.0 as *mut _), theme_background());
             LRESULT(1)
         }
         WM_SETTINGCHANGE => {
@@ -444,7 +479,7 @@ unsafe extern "system" fn host_proc(hwnd: HWND, message: u32, wparam: WPARAM, lp
     match message {
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_ERASEBKGND => {
-            paint_background(hwnd, HDC(wparam.0 as *mut _));
+            paint_background(hwnd, HDC(wparam.0 as *mut _), theme_background());
             LRESULT(1)
         }
         _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
@@ -454,7 +489,7 @@ unsafe extern "system" fn host_proc(hwnd: HWND, message: u32, wparam: WPARAM, lp
 unsafe extern "system" fn view_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match message {
         WM_ERASEBKGND => {
-            paint_background(hwnd, HDC(wparam.0 as *mut _));
+            paint_background(hwnd, HDC(wparam.0 as *mut _), view_background(hwnd));
             LRESULT(1)
         }
         _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },

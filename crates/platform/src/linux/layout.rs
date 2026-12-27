@@ -7,7 +7,7 @@ use super::ffi::{
     GdkRectangle, Ptr, cstring, gdk_display_get_default, gtk_box_new, gtk_css_provider_load_from_data, gtk_css_provider_new,
     gtk_custom_layout_new, gtk_style_context_add_provider_for_display, gtk_widget_add_css_class, gtk_widget_allocate,
     gtk_widget_get_first_child, gtk_widget_get_next_sibling, gtk_widget_get_parent, gtk_widget_measure, gtk_widget_queue_allocate,
-    gtk_widget_remove_css_class, gtk_widget_set_layout_manager, gtk_widget_set_overflow, gtk_widget_size_allocate,
+    gtk_widget_remove_css_class, gtk_widget_set_layout_manager, gtk_widget_set_opacity, gtk_widget_set_overflow, gtk_widget_size_allocate,
 };
 use super::runtime;
 use crate::types::{Corners, Event, Rect, WindowId};
@@ -15,7 +15,7 @@ use crate::types::{Corners, Event, Rect, WindowId};
 const HORIZONTAL: c_int = 0;
 const VERTICAL: c_int = 1;
 const OVERFLOW_VISIBLE: c_int = 0;
-const OVERFLOW_HIDDEN: c_int = 1;
+pub(crate) const OVERFLOW_HIDDEN: c_int = 1;
 const STYLE_PRIORITY_APPLICATION: c_uint = 600;
 
 type Watched = HashMap<usize, (WindowId, (c_int, c_int))>;
@@ -89,6 +89,10 @@ pub(crate) fn set_frame(widget: Ptr, frame: Rect) {
     if !parent.is_null() {
         unsafe { gtk_widget_queue_allocate(parent) };
     }
+}
+
+pub(crate) fn set_painted(widget: Ptr, painted: bool) {
+    unsafe { gtk_widget_set_opacity(widget, f64::from(u8::from(painted))) };
 }
 
 pub(crate) fn forget(widget: Ptr) {

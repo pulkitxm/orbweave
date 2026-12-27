@@ -14,11 +14,11 @@ status: building
 <tr><td>Backup targets and schedules</td><td class="no">Kept as they are</td><td class="no">Kept as they are</td></tr>
 <tr><td>Spaces, favorites, pinned tabs, folders, tabs</td><td class="yes">All Spaces replaced</td><td class="yes">That Space only</td></tr>
 <tr><td>Cookies, if in the bundle</td><td class="yes">Every Space</td><td class="yes">That Space</td></tr>
-<tr><td>History</td><td class="no">Not restored yet</td><td class="no">Not restored yet</td></tr>
+<tr><td>History, if in the bundle</td><td class="yes">Missing visits added</td><td class="yes">Missing visits of that Space added</td></tr>
 <tr><td>Website data (localStorage, IndexedDB)</td><td class="no">Never in a bundle</td><td class="no">Never in a bundle</td></tr>
 </tbody>
 </table>
-<div class="callout warn"><p>A whole restore also replaces the list of saved logins and cards with the one from the bundle. A login you saved after that backup disappears from the list. Export your passwords first with <code>orbweave vault export ~/passwords.csv</code>.</p></div>
+<p>Logins, cards and passkeys saved on this machine stay in the list. The ones named in the bundle are added, but their passwords and numbers are never in a backup.</p>
 
 <h2>Restore from any target</h2>
 <pre data-lang="sh" data-title="Terminal"><code># see what is available, then try it without changing anything
@@ -39,13 +39,13 @@ $ orbweave backup restore latest --space Work --as-new
 # a bundle file you copied by hand
 $ orbweave backup restore ~/Downloads/orbweave-20261225T223926.156Z.owbk</code></pre>
 <p>A bundle sealed with a password, or with the key of another machine, needs <code>--password</code> with that password or recovery code. A wrong one changes nothing:</p>
-<pre data-title="error"><code>needs_human: wrong password or damaged data; try backup_targets</code></pre>
+<pre data-title="error"><code>needs_human: this backup did not open: the password or recovery code is wrong, or the file is damaged; use the recovery code saved on the machine that made it; try backup_targets</code></pre>
 <p><strong>For agents:</strong> the MCP tool is <code>backup_restore</code>. It needs your approval, and an agent can restore the whole browser only when every Space gives agents full access.</p>
 
 <h2 id="staging-and-validation">What happens during a restore</h2>
 <ol class="steps">
 <li><strong>Read.</strong> The bundle is opened and decrypted with the keychain key, your password or the recovery code.</li>
-<li><strong>Verify.</strong> The SHA-256 of every entry must match the manifest. A damaged or changed bundle stops here.</li>
+<li><strong>Verify.</strong> The SHA-256 of every entry must match the manifest. A damaged or changed bundle stops here, and so does one made by a newer orbweave that this one cannot read: update first.</li>
 <li><strong>Pre-restore backup.</strong> The current state is saved to <code>backups/pre-restore</code> in the data directory and kept for 30 days.</li>
 <li><strong>Apply.</strong> Spaces and settings are replaced, the web views of the affected tabs close, cookies are written through the web engine, and visits missing from your history are added.</li>
 </ol>

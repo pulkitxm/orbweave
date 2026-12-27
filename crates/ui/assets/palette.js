@@ -14,8 +14,8 @@
   ];
   const PER_GROUP = 6;
   const RECENT = 8;
-  const SITES = ['tab', 'favorite', 'history'];
-  const SITE_LETTERS = 2;
+  const SITES = ['favorite', 'history'];
+  const LEAST_LETTERS = 3;
   const COMMAND_WORDS = {
     'app.quit': 'exit close browser',
     'devtools.console': 'developer javascript errors',
@@ -24,7 +24,8 @@
     'favorite.add': 'bookmark star essentials',
     'find.in.page': 'search text words',
     'folder.create': 'new group bookmarks',
-    'history.show': 'visited recent pages clear delete browsing data',
+    'data.clear.show': 'delete erase history cookies cache sign out privacy',
+    'history.show': 'visited recent pages',
     'library.show': 'history downloads bookmarks archive closed tabs',
     'mute': 'unmute sound audio quiet silence',
     'peek': 'preview glance',
@@ -114,7 +115,7 @@
       const keyword = text.slice(0, space).toLowerCase();
       const rest = text.slice(space + 1).trim();
       const engine = engines(state).find((e) => e.keyword.toLowerCase() === keyword);
-      if (engine && rest) return { kind: 'search', url: searchUrl(engine, rest), title: rest, engine };
+      if (engine && rest) return { kind: 'search', url: searchUrl(engine, rest), title: rest, engine, keyword };
     }
     const engine = defaultEngine(state);
     const target = searchUrl(engine, text);
@@ -152,10 +153,11 @@
       const item = {
         kind: 'tab',
         id: 'tab:' + node.id,
+        space: space.id,
         title,
         url,
         waits: !!url && !host,
-        subtitle: [host, multi ? space.name : ''].filter(Boolean).join(' \u00b7 '),
+        subtitle: [url.startsWith('orbweave:') ? '' : host, multi ? space.name : ''].filter(Boolean).join(' \u00b7 '),
         favicon: live.favicon || node.favicon || null,
         icon: 'tabs',
         recent: node.last_active_ms || 0,
@@ -191,7 +193,7 @@
   function historyItems(hits, terms, mode, tab, open) {
     const listed = new Set(open.map((item) => item.url));
     return (hits || [])
-      .filter((hit) => !listed.has(hit.url))
+      .filter((hit) => !listed.has(hit.url) && match((hit.title || '') + ' ' + hit.url, terms))
       .map((hit) => Object.assign({ kind: 'history', id: 'history:' + hit.url, title: hit.title || hit.url, url: hit.url, subtitle: root.OrbFormat.displayUrl(hit.url), icon: 'reset' }, openItem(hit.url, mode, tab)))
       .map((item, index) => Object.assign(item, best(item, terms) || { score: 0, matches: [] }, { order: index }));
   }
@@ -216,11 +218,18 @@
       .filter((item) => item.score >= 0 && (terms.length || mode === 'move'));
   }
 
+  function startsWord(text, term) {
+    let at = text.indexOf(term);
+    while (at > 0 && /[\p{L}\p{N}]/u.test(text[at - 1])) at = text.indexOf(term, at + 1);
+    return at >= 0;
+  }
+
   function withWords(item, words, terms) {
+    const text = (item.title + ' ' + item.subtitle + ' ' + words).toLowerCase();
+    if (!terms.every((term) => startsWord(text, term))) return Object.assign(item, { score: -1, matches: [] });
     const title = match(item.title, terms);
     if (title) return Object.assign(item, { score: title.score + 5, matches: title.matches });
-    const known = match(item.title + ' ' + item.subtitle + ' ' + words, terms);
-    return Object.assign(item, { score: known ? 0 : -1, matches: [] });
+    return Object.assign(item, { score: 0, matches: [] });
   }
 
   function commandItems(commands, terms) {
@@ -282,11 +291,38 @@
     return out;
   }
 
+  function plainAddress(text) {
+    return text
+      .toLowerCase()
+      .replace(/^https?:\/\//, '')
+      .replace(/^(www\.)+/, '')
+      .replace(/\/$/, '');
+  }
+
+  function openTab(state, query, current) {
+    const text = words(query).join(' ');
+    const typed = plainAddress(text);
+    const target = resolve(state, query);
+    if (text.length < LEAST_LETTERS || !target || target.keyword) return null;
+    const starts = (item) => {
+      const address = plainAddress(item.url);
+      if (target.kind !== 'url') return words(item.title).join(' ').startsWith(text) || (!!typed && address.startsWith(typed));
+      return address === typed || (!!typed && !/[/?#]/.test(typed) && address.split(/[/?#]/)[0] !== typed && address.startsWith(typed));
+    };
+    const found = knownTabs(state)
+      .map(({ item }) => item)
+      .filter((item) => item.args.tab !== current && !item.waits && starts(item))
+      .sort((a, b) => b.recent - a.recent)[0];
+    if (!found) return null;
+    const title = match(found.title, [text]);
+    return Object.assign({}, found, { kind: 'top', mark: 'Already open', score: 0, matches: title && title.matches[0] === 0 ? title.matches : [] });
+  }
+
   function topResult(items, terms) {
-    if (terms.length !== 1 || terms[0].length < SITE_LETTERS || items.some((item) => item.kind === 'go')) return null;
+    if (terms.length !== 1 || terms[0].length < LEAST_LETTERS || items.some((item) => item.kind === 'go')) return null;
     const typed = items.filter((item) => SITES.includes(item.kind) && root.OrbFormat.siteKey(item.url).startsWith(terms[0]));
     typed.sort((a, b) => SITES.indexOf(a.kind) - SITES.indexOf(b.kind) || b.score - a.score);
-    return typed[0] || null;
+    return typed[0] ? Object.assign({}, typed[0], { kind: 'top' }) : null;
   }
 
   function build(input) {
@@ -295,13 +331,14 @@
     const mode = input.mode || 'new_tab';
     const tab = input.tab || null;
     const terms = words(query);
+    const typedTab = mode === 'move' ? null : openTab(state, query, tab);
     let items;
     if (mode === 'move') {
       items = spaceItems(state, terms, mode, tab);
     } else if (!terms.length) {
-      items = tabItems(state, terms, tab).sort((a, b) => b.recent - a.recent).slice(0, RECENT);
+      items = tabItems(state, terms, tab).filter((item) => item.space === state.active_space).sort((a, b) => b.recent - a.recent).slice(0, RECENT);
     } else {
-      const open = tabItems(state, terms, tab);
+      const open = tabItems(state, terms, tab).concat(typedTab || []);
       items = goItems(state, query, mode, tab)
         .concat(open)
         .concat(favoriteItems(state, terms, mode, tab, open))
@@ -317,8 +354,8 @@
       seen.add(key);
       return true;
     });
-    const top = topResult(unique, terms);
-    const groups = group(unique.map((item) => (item === top ? Object.assign({}, item, { kind: 'top' }) : item)));
+    const top = typedTab || topResult(unique, terms);
+    const groups = group(top ? [top].concat(unique.filter((item) => item.id !== top.id)) : unique);
     const flat = [];
     groups.forEach((g) => g.items.forEach((item) => flat.push(item)));
     return { groups, flat };

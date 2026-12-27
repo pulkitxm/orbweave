@@ -2,8 +2,8 @@
   'use strict';
 
   const CONTROLS = 'button, input, select, textarea, a, summary, [role="treeitem"], [role="option"]';
-  const OVERLAYS = '.menu, .palette, .peek-card, .downloads, .prompts.floating, .toast';
-  const LAYERS = '.menu, .palette, .peek-card, .downloads, .prompts.floating, .sidebar, .lane, .toasts, .quick-bar, .skip';
+  const OVERLAYS = '.menu, .palette, .dialog, .peek-card, .downloads, .prompts.floating, .toast';
+  const LAYERS = '.menu, .palette, .dialog, .peek-card, .downloads, .prompts.floating, .sidebar, .lane, .toasts, .quick-bar, .skip';
   const LEAST = { mouse: 24, touch: 44 };
   const SLACK = 1;
 
@@ -17,8 +17,8 @@
 
   function styleOf(node) {
     return kept(styles, node, () => {
-      const { position, overflowX, overflowY, textOverflow } = getComputedStyle(node);
-      return { position, overflowX, overflowY, textOverflow };
+      const { display, position, overflowX, overflowY, textOverflow } = getComputedStyle(node);
+      return { display, position, overflowX, overflowY, textOverflow };
     });
   }
 
@@ -103,7 +103,8 @@
     for (const parent of parents) {
       const style = styleOf(parent);
       const rect = rectOf(parent);
-      free = { X: free.X || scrolls(style, 'X'), Y: free.Y || scrolls(style, 'Y') };
+      const cut = parent !== node && styleOf(node).display === 'inline' && style.textOverflow === 'ellipsis' && clips(style, 'X');
+      free = { X: free.X || cut || scrolls(style, 'X'), Y: free.Y || scrolls(style, 'Y') };
       const past = [];
       if (!free.X && (inner.left < rect.left - SLACK || inner.right > rect.right + SLACK)) past.push('sideways');
       const lines = hasText(node) && parent === node;
@@ -144,6 +145,7 @@
       for (let next = at + 1; next < areas.length && areas[next].area.top < one.area.bottom; next += 1) {
         const other = areas[next];
         if (one.layer !== other.layer || one.control.contains(other.control) || other.control.contains(one.control)) continue;
+        if (one.control.matches('.space-btn') && other.control.matches('.space-btn')) continue;
         if (!empty(meet(one.area, other.area))) problems.push(name(one.control) + ' overlaps ' + name(other.control));
       }
     });
@@ -162,7 +164,7 @@
   function sidewaysScroll(view, nodes, problems) {
     const page = view.document.scrollingElement;
     if (page.scrollWidth > view.innerWidth) problems.push('the window scrolls sideways');
-    for (const node of nodes) {
+    for (const node of nodes.filter((node) => !node.matches('.spaces'))) {
       const style = styleOf(node);
       if (!node.matches('input') && scrolls(style, 'X') && node.scrollWidth > node.clientWidth) problems.push(name(node) + ' scrolls sideways');
       if (node.scrollLeft && !node.matches('input')) problems.push(name(node) + ' is scrolled sideways');

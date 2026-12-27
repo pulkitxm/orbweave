@@ -13,7 +13,10 @@ pub enum Json {
 struct Parser<'a> {
     bytes: &'a [u8],
     at: usize,
+    depth: usize,
 }
+
+const MAX_DEPTH: usize = 128;
 
 impl Parser<'_> {
     fn skip(&mut self) {
@@ -59,6 +62,16 @@ impl Parser<'_> {
     }
 
     fn value(&mut self) -> Result<Json, String> {
+        if self.depth == MAX_DEPTH {
+            return Err(format!("nested too deeply at byte {}", self.at));
+        }
+        self.depth += 1;
+        let value = self.read();
+        self.depth -= 1;
+        value
+    }
+
+    fn read(&mut self) -> Result<Json, String> {
         match self.peek() {
             Some(b'{') => {
                 self.at += 1;
@@ -124,7 +137,7 @@ impl Parser<'_> {
 }
 
 pub fn parse(text: &str) -> Result<Json, String> {
-    let mut parser = Parser { bytes: text.as_bytes(), at: 0 };
+    let mut parser = Parser { bytes: text.as_bytes(), at: 0, depth: 0 };
     let value = parser.value()?;
     parser.skip();
     if parser.at != parser.bytes.len() {

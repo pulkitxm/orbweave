@@ -37,6 +37,11 @@ pub fn run(handler: impl FnMut(&mut App, Event) + 'static) -> ! {
 }
 
 impl App {
+    pub const SHOWS_WAITING_COLOR: bool = false;
+    pub const KEEPS_HISTORY_WHEN_LEFT_EARLY: bool = false;
+
+    pub fn set_waiting_color(&mut self, _id: WebViewId, _color: [u8; 3]) {}
+
     fn allocate(&mut self) -> u32 {
         self.next_id += 1;
         self.next_id
@@ -50,7 +55,7 @@ impl App {
         std::process::exit(0)
     }
 
-    pub fn popup_menu(&mut self, _webview: WebViewId, _menu: Menu) -> bool {
+    pub fn popup_menu(&mut self, _webview: WebViewId, _menu: Menu, _place: Option<(f64, f64)>) -> bool {
         false
     }
 
@@ -134,6 +139,10 @@ impl App {
 
     pub fn eval(&mut self, _id: WebViewId, _world: World, _js: &str, reply: Reply<String>) {
         reply(self, Err(UNSUPPORTED.to_string()));
+    }
+
+    pub fn eval_as_click(&mut self, id: WebViewId, world: World, js: &str, reply: Reply<String>) {
+        self.eval(id, world, js, reply);
     }
 
     pub fn post_to_chrome(&mut self, _id: WebViewId, _json: &str) {}

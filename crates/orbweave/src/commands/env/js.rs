@@ -15,21 +15,27 @@ pub fn page_script(channel: &str, settings: &Value) -> String {
     installer(PAGE, &json!({ "channel": channel, "settings": settings }))
 }
 
-pub fn agent_script(channel: &str, handler: &str, inputs: bool, menu: bool) -> String {
-    let script = installer(AGENT, &json!({ "channel": channel, "handler": handler, "menu": menu }));
+#[derive(Clone, Copy)]
+pub struct PageMenu {
+    pub pointer: bool,
+    pub key: bool,
+}
+
+pub fn agent_script(channel: &str, handler: &str, inputs: bool, menu: PageMenu) -> String {
+    let script = installer(AGENT, &json!({ "channel": channel, "handler": handler, "menu": menu.pointer, "menuKey": menu.key }));
     if inputs { script + &format!("(() => {{ {} }})();\n", configure(channel, true, menu, &Value::Null)) } else { script }
 }
 
-fn configure(channel: &str, inputs: bool, menu: bool, settings: &Value) -> String {
+fn configure(channel: &str, inputs: bool, menu: PageMenu, settings: &Value) -> String {
     format!(
         "const apply = window[{}]; if (typeof apply === \"function\") apply({{ ...{}, capture: {} }});",
         js_literal(&json!(format!("{channel}:agent"))),
-        js_literal(&json!({ "inputs": inputs, "menu": menu, "settings": settings })),
+        js_literal(&json!({ "inputs": inputs, "menu": menu.pointer, "menuKey": menu.key, "settings": settings })),
         if inputs { CAPTURE.trim_end() } else { "null" }
     )
 }
 
-pub fn live_script(channel: &str, inputs: bool, menu: bool, settings: &Value) -> String {
+pub fn live_script(channel: &str, inputs: bool, menu: PageMenu, settings: &Value) -> String {
     format!("{} return true;", configure(channel, inputs, menu, settings))
 }
 
@@ -57,17 +63,18 @@ mod tests {
     fn the_agent_world_forwards_only_network_records_from_the_page() {
         assert!(AGENT.contains("if (!FORWARDED[record.k]) return;"));
         assert!(!AGENT.contains("input: true"));
-        let quiet = agent_script("ow-env-1", "agent", false, true);
-        assert!(quiet.contains("\"menu\":true") && !quiet.contains(CAPTURE.trim_end()));
-        assert!(agent_script("ow-env-1", "agent", true, true).contains(CAPTURE.trim_end()));
+        let menu = PageMenu { pointer: true, key: false };
+        let quiet = agent_script("ow-env-1", "agent", false, menu);
+        assert!(quiet.contains("\"menu\":true,\"menuKey\":false") && !quiet.contains(CAPTURE.trim_end()));
+        assert!(agent_script("ow-env-1", "agent", true, menu).contains(CAPTURE.trim_end()));
     }
 
     #[test]
     fn live_scripts_call_the_agent_world_hook() {
-        let script = live_script("ow-env-1", true, false, &json!({ "bodies": true }));
+        let script = live_script("ow-env-1", true, PageMenu { pointer: false, key: true }, &json!({ "bodies": true }));
         assert!(script.contains("window[\"ow-env-1:agent\"]"));
-        assert!(script.contains("...{\"inputs\":true,\"menu\":false,\"settings\":{\"bodies\":true}}"));
+        assert!(script.contains("...{\"inputs\":true,\"menu\":false,\"menuKey\":true,\"settings\":{\"bodies\":true}}"));
         assert!(script.contains(CAPTURE.trim_end()));
-        assert!(live_script("ow-env-1", false, false, &json!({})).contains("capture: null"));
+        assert!(live_script("ow-env-1", false, PageMenu { pointer: false, key: false }, &json!({})).contains("capture: null"));
     }
 }

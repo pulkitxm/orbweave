@@ -33,6 +33,36 @@ static FREE_SEATS: Mutex<usize> = Mutex::new(SEATS);
 static SEAT_LEFT: Condvar = Condvar::new();
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
+pub fn closed_address() -> std::net::SocketAddr {
+    std::iter::repeat_with(|| 20_000 + (orbweave_sys::random_u64() % 10_000) as u16)
+        .find_map(|port| std::net::TcpListener::bind(("127.0.0.1", port)).ok()?.local_addr().ok())
+        .expect("a port nothing uses")
+}
+
+pub struct OwnTime {
+    browser: u32,
+    started: Instant,
+    queued: Duration,
+}
+
+impl OwnTime {
+    pub fn of(browser: u32) -> OwnTime {
+        OwnTime { browser, started: Instant::now(), queued: queued(browser) }
+    }
+
+    pub fn elapsed(&self) -> Duration {
+        self.started.elapsed().saturating_sub(queued(self.browser).saturating_sub(self.queued))
+    }
+}
+
+fn queued(browser: u32) -> Duration {
+    let of = |place: String| {
+        let told = std::fs::read_to_string(format!("/proc/{place}/schedstat")).unwrap_or_default();
+        told.split_whitespace().nth(1).and_then(|waited| waited.parse().ok()).map_or(Duration::ZERO, Duration::from_nanos)
+    };
+    of("thread-self".to_owned()) + of(browser.to_string())
+}
+
 pub const DRAWN_WITHOUT_OPENGL: [(&str, &str); 2] = [("GSK_RENDERER", "cairo"), ("WEBKIT_SKIA_ENABLE_CPU_RENDERING", "1")];
 
 pub struct Seat(usize);
@@ -169,6 +199,7 @@ pub fn command(data_dir: &Path) -> Command {
         .env("ORBWEAVE_DATA_DIR", data_dir)
         .env("ORBWEAVE_HIDDEN", "1")
         .env("ORBWEAVE_FILTER_DOWNLOADS", "off")
+        .env("ORBWEAVE_KEYCHAIN_SERVICE", "orbweave.backup.e2e-never-created")
         .env("ORBWEAVE_WATCH_PID", std::process::id().to_string());
     if cfg!(target_os = "linux") {
         command.envs(DRAWN_WITHOUT_OPENGL);

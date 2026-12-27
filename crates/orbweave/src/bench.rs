@@ -2,6 +2,7 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
@@ -13,6 +14,8 @@ pub const EXIT_AFTER_ENV: &str = "ORBWEAVE_BENCH_EXIT_AFTER";
 pub const SLEEP_AFTER_ENV: &str = "ORBWEAVE_BENCH_TAB_SLEEP_AFTER_S";
 pub const LOG_FLAG: &str = "--bench-log";
 pub const EXIT_AFTER_FLAG: &str = "--bench-exit-after";
+
+const HELD_FROM: Duration = Duration::from_millis(2);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Config {
@@ -96,6 +99,17 @@ pub fn tab_sleep_after_s() -> Option<u64> {
 pub fn mark(ev: &str) {
     if BENCH.get().is_some() {
         record(ev, Value::Null);
+    }
+}
+
+pub fn loop_ready() {
+    mark("event_loop_ready");
+    orbweave_platform::watch_main_loop(loop_held);
+}
+
+fn loop_held(held: Duration) {
+    if held >= HELD_FROM {
+        mark_with("loop_held", || json!({ "held_ns": u64::try_from(held.as_nanos()).unwrap_or(u64::MAX) }));
     }
 }
 

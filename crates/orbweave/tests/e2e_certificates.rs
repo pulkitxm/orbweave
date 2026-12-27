@@ -14,7 +14,6 @@ const OTHER_SITE: &str = "The certificate is for another site, not for this addr
 const EXPIRED: &str = "The certificate of this site has expired";
 const NOT_YET_VALID: &str = "so the clock of this computer is probably wrong";
 const FAULTS_ARE_TOLD_APART: bool = cfg!(not(windows));
-const OWN_FAILURE_PAGE: bool = cfg!(not(windows));
 
 fn listed(session: &Session, tab: &str) -> Value {
     user_tabs(session).into_iter().find(|listed| listed["tab"] == json!(tab)).expect("the tab")
@@ -77,7 +76,7 @@ fn trying_again_asks_the_site_again() {
     press(&session, &tab, "retry");
     eventually("the site to be gone", || {
         let shown = text(&session, &tab);
-        let gone = if OWN_FAILURE_PAGE { shown.contains("Reload to try again") } else { !shown.contains(UNTRUSTED) };
+        let gone = shown.contains("The site refused the connection.");
         gone.then_some(())
     });
     assert_eq!(listed(&session, &tab)["url"], address);

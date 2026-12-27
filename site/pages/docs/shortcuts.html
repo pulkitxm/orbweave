@@ -19,10 +19,10 @@ description: Every default orbweave keyboard shortcut for macOS, Windows and Lin
 <tr><td>Go back to pinned page</td><td>None</td><td>None</td><td><code>tab.reset</code></td></tr>
 <tr><td>Duplicate tab</td><td>None</td><td>None</td><td><code>tab.duplicate</code></td></tr>
 <tr><td>Mute or unmute tab</td><td><kbd>Cmd+Shift+M</kbd></td><td><kbd>Ctrl+Shift+M</kbd></td><td><code>mute</code></td></tr>
-<tr><td>Move tab up</td><td><kbd>Cmd+Opt+Shift+Up</kbd></td><td><kbd>Ctrl+Alt+Shift+Up</kbd></td><td><code>tab.move</code></td></tr>
-<tr><td>Move tab down</td><td><kbd>Cmd+Opt+Shift+Down</kbd></td><td><kbd>Ctrl+Alt+Shift+Down</kbd></td><td><code>tab.move</code></td></tr>
+<tr><td>Move tab up</td><td><kbd>Cmd+Opt+Shift+Up</kbd></td><td><kbd>Ctrl+Shift+PageUp</kbd></td><td><code>tab.move</code></td></tr>
+<tr><td>Move tab down</td><td><kbd>Cmd+Opt+Shift+Down</kbd></td><td><kbd>Ctrl+Shift+PageDown</kbd></td><td><code>tab.move</code></td></tr>
 <tr><td>Copy link</td><td><kbd>Cmd+Shift+C</kbd></td><td><kbd>Ctrl+Shift+C</kbd></td><td><code>tab.copy.url</code></td></tr>
-<tr><td>Copy link as Markdown</td><td><kbd>Cmd+Shift+Opt+C</kbd></td><td><kbd>Ctrl+Shift+Alt+C</kbd></td><td><code>tab.copy.markdown</code></td></tr>
+<tr><td>Copy link as Markdown</td><td><kbd>Cmd+Shift+Opt+C</kbd></td><td><kbd>Ctrl+Shift+X</kbd></td><td><code>tab.copy.markdown</code></td></tr>
 <tr><td>Clear Today</td><td><kbd>Cmd+Shift+K</kbd></td><td><kbd>Ctrl+Shift+K</kbd></td><td><code>today.clear</code></td></tr>
 <tr><td>Sleep other tabs</td><td>None</td><td>None</td><td><code>tabs.sleep.others</code></td></tr>
 </tbody>
@@ -33,8 +33,8 @@ description: Every default orbweave keyboard shortcut for macOS, Windows and Lin
 <thead><tr><th>Action</th><th>macOS</th><th>Windows and Linux</th><th>Command</th></tr></thead>
 <tbody>
 <tr><td>Go to Space 1 to 9</td><td><kbd>Ctrl+1</kbd> to <kbd>Ctrl+9</kbd></td><td><kbd>Alt+1</kbd> to <kbd>Alt+9</kbd></td><td><code>space.switch</code></td></tr>
-<tr><td>Next Space</td><td><kbd>Cmd+Opt+Right</kbd></td><td><kbd>Ctrl+Alt+Right</kbd></td><td><code>space.next</code></td></tr>
-<tr><td>Previous Space</td><td><kbd>Cmd+Opt+Left</kbd></td><td><kbd>Ctrl+Alt+Left</kbd></td><td><code>space.previous</code></td></tr>
+<tr><td>Next Space</td><td><kbd>Cmd+Opt+Right</kbd></td><td><kbd>Alt+PageDown</kbd></td><td><code>space.next</code></td></tr>
+<tr><td>Previous Space</td><td><kbd>Cmd+Opt+Left</kbd></td><td><kbd>Alt+PageUp</kbd></td><td><code>space.previous</code></td></tr>
 <tr><td>Move tab to another Space</td><td><kbd>Cmd+Shift+O</kbd></td><td><kbd>Ctrl+Shift+O</kbd></td><td><code>palette.open</code></td></tr>
 <tr><td>New private Space</td><td><kbd>Cmd+Shift+N</kbd></td><td><kbd>Ctrl+Shift+N</kbd></td><td><code>space.create</code></td></tr>
 </tbody>
@@ -51,6 +51,7 @@ description: Every default orbweave keyboard shortcut for macOS, Windows and Lin
 <tr><td>Reload without cache</td><td><kbd>Cmd+Shift+R</kbd></td><td><kbd>Ctrl+Shift+R</kbd></td><td><code>history.nav</code></td></tr>
 <tr><td>Stop loading</td><td><kbd>Cmd+.</kbd></td><td><kbd>Esc</kbd></td><td><code>tab.stop</code></td></tr>
 <tr><td>Show history</td><td><kbd>Cmd+Y</kbd></td><td><kbd>Ctrl+H</kbd></td><td><code>history.show</code></td></tr>
+<tr><td>Clear browsing data</td><td><kbd>Cmd+Shift+Backspace</kbd></td><td><kbd>Ctrl+Shift+Delete</kbd></td><td><code>data.clear.show</code></td></tr>
 <tr><td>Show downloads</td><td><kbd>Cmd+Shift+J</kbd></td><td><kbd>Ctrl+J</kbd></td><td><code>downloads.show</code></td></tr>
 <tr><td>Show library (history, downloads, reading list, archive)</td><td><kbd>Cmd+Shift+L</kbd></td><td><kbd>Ctrl+Shift+L</kbd></td><td><code>library.show</code></td></tr>
 <tr><td>Add to reading list</td><td><kbd>Cmd+Shift+D</kbd></td><td><kbd>Ctrl+Shift+D</kbd></td><td><code>reading.add</code></td></tr>
@@ -93,8 +94,8 @@ description: Every default orbweave keyboard shortcut for macOS, Windows and Lin
 <tr><td>Zoom in</td><td><kbd>Cmd+=</kbd></td><td><kbd>Ctrl+=</kbd></td><td><code>zoom.in</code></td></tr>
 <tr><td>Zoom out</td><td><kbd>Cmd+-</kbd></td><td><kbd>Ctrl+-</kbd></td><td><code>zoom.out</code></td></tr>
 <tr><td>Actual size</td><td><kbd>Cmd+0</kbd></td><td><kbd>Ctrl+0</kbd></td><td><code>zoom.reset</code></td></tr>
-<tr><td>Reader view</td><td><kbd>Cmd+Opt+R</kbd></td><td><kbd>Ctrl+Alt+R</kbd></td><td><code>tab.reader</code></td></tr>
-<tr><td>Translate page</td><td><kbd>Cmd+Opt+L</kbd></td><td><kbd>Ctrl+Alt+L</kbd></td><td><code>tab.translate</code></td></tr>
+<tr><td>Reader view</td><td><kbd>Cmd+Opt+R</kbd></td><td><kbd>F9</kbd></td><td><code>tab.reader</code></td></tr>
+<tr><td>Translate page</td><td><kbd>Cmd+Opt+L</kbd></td><td><kbd>Shift+F9</kbd></td><td><code>tab.translate</code></td></tr>
 </tbody>
 </table>
 <p>Zoom is remembered per site in each Space, from 25 to 500 percent.</p>
@@ -103,13 +104,14 @@ description: Every default orbweave keyboard shortcut for macOS, Windows and Lin
 <table>
 <thead><tr><th>Action</th><th>macOS</th><th>Windows and Linux</th><th>Command</th></tr></thead>
 <tbody>
-<tr><td>Show or hide sidebar</td><td><kbd>Cmd+S</kbd></td><td><kbd>Ctrl+S</kbd></td><td><code>sidebar.toggle</code></td></tr>
+<tr><td>Show or hide sidebar</td><td><kbd>Cmd+Shift+B</kbd></td><td><kbd>Ctrl+Shift+B</kbd></td><td><code>sidebar.toggle</code></td></tr>
 <tr><td>Focus sidebar</td><td><kbd>Cmd+Shift+E</kbd></td><td><kbd>Ctrl+Shift+E</kbd></td><td><code>sidebar.focus</code></td></tr>
 <tr><td>New window</td><td><kbd>Cmd+N</kbd></td><td><kbd>Ctrl+N</kbd></td><td><code>window.new</code></td></tr>
-<tr><td>New quick window</td><td><kbd>Cmd+Opt+N</kbd></td><td><kbd>Ctrl+Alt+N</kbd></td><td><code>window.quick</code></td></tr>
+<tr><td>New quick window</td><td><kbd>Cmd+Opt+N</kbd></td><td><kbd>Ctrl+Shift+Y</kbd></td><td><code>window.quick</code></td></tr>
 <tr><td>Close window</td><td><kbd>Cmd+Shift+W</kbd></td><td><kbd>Ctrl+Shift+W</kbd></td><td><code>window.close</code></td></tr>
 <tr><td>Full screen</td><td><kbd>Cmd+Ctrl+F</kbd></td><td><kbd>F11</kbd></td><td><code>window.fullscreen</code></td></tr>
 <tr><td>Settings</td><td><kbd>Cmd+,</kbd></td><td><kbd>Ctrl+,</kbd></td><td><code>settings.show</code></td></tr>
+<tr><td>Quit</td><td><kbd>Cmd+Q</kbd></td><td><kbd>Ctrl+Q</kbd> on Linux</td><td><code>app.quit</code></td></tr>
 </tbody>
 </table>
 <p>Keys that work inside the sidebar are on the <a href="/docs/sidebar/#keyboard-use">Sidebar</a> page.</p>
@@ -131,7 +133,7 @@ description: Every default orbweave keyboard shortcut for macOS, Windows and Lin
 <tr><td>Show agent activity</td><td><kbd>Cmd+Shift+A</kbd></td><td><kbd>Ctrl+Shift+A</kbd></td><td><code>agents.show</code></td></tr>
 <tr><td>Take over agent tab</td><td><kbd>Cmd+Shift+Return</kbd></td><td><kbd>Ctrl+Shift+Enter</kbd></td><td><code>agents.take.over</code></td></tr>
 <tr><td>Pause or resume agents</td><td><kbd>Cmd+Shift+P</kbd></td><td><kbd>Ctrl+Shift+P</kbd></td><td><code>agents.pause</code></td></tr>
-<tr><td>Stop all agents</td><td><kbd>Ctrl+Opt+Cmd+K</kbd></td><td><kbd>Ctrl+Alt+Shift+K</kbd></td><td><code>agents.stop</code></td></tr>
+<tr><td>Stop all agents</td><td><kbd>Ctrl+Opt+Cmd+K</kbd></td><td><kbd>Ctrl+Shift+F12</kbd></td><td><code>agents.stop</code></td></tr>
 </tbody>
 </table>
 

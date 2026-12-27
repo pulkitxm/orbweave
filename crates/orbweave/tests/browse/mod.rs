@@ -217,6 +217,11 @@ impl Session {
         self.run_dir().live_endpoint().ok().flatten()
     }
 
+    #[allow(dead_code)]
+    pub fn process(&self) -> u32 {
+        self.endpoint().expect("the browser is running").pid
+    }
+
     pub fn data_file(&self, name: &str) -> PathBuf {
         self.data.path().join(name)
     }

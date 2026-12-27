@@ -3,7 +3,7 @@ mod support;
 
 use browse::{Pages, Session, downloaded, eventually, user_tabs};
 use serde_json::{Value, json};
-use support::TempDir;
+use support::{OwnTime, TempDir};
 
 fn set(session: &Session, key: &str, value: Value) {
     session.ok("settings.set", json!({ "key": key, "value": value }));
@@ -52,7 +52,7 @@ fn the_http_server_follows_the_agent_settings() {
     assert!(std::net::TcpStream::connect(first.trim_start_matches("http://")).is_err(), "{first} still answers");
     set(&session, "agents.enabled", json!(true));
     let again = url().expect("the HTTP server runs again");
-    let port = std::net::TcpListener::bind("127.0.0.1:0").and_then(|listener| listener.local_addr()).expect("a free port").port();
+    let port = support::closed_address().port();
     set(&session, "agents.port", json!(port));
     assert_ne!(url(), Some(again));
     assert_eq!(url(), Some(format!("http://127.0.0.1:{port}")));
@@ -72,7 +72,7 @@ fn a_tab_moves_between_sites_and_built_in_pages_at_once() {
     let pages = Pages::start();
     let session = Session::launch();
     let tab = session.open(&pages.url("/page/first"));
-    let started = std::time::Instant::now();
+    let moves = OwnTime::of(session.process());
     for (url, title) in [("orbweave://settings", "Settings"), ("orbweave://library", "Library")] {
         let page = session.ok("navigate", json!({ "tab": tab, "url": url }));
         assert_eq!(page["title"], json!(title), "{page}");
@@ -80,7 +80,8 @@ fn a_tab_moves_between_sites_and_built_in_pages_at_once() {
     }
     let back = session.ok("navigate", json!({ "tab": tab, "url": pages.url("/page/second") }));
     assert!(back["snapshot"].is_string(), "{back}");
-    assert!(started.elapsed() < std::time::Duration::from_secs(9), "three moves took {:?}", started.elapsed());
+    let taken = moves.elapsed();
+    assert!(taken < std::time::Duration::from_secs(9), "three moves took {taken:?}");
 }
 
 #[test]
@@ -268,10 +269,11 @@ fn a_changed_setting_is_put_back_from_the_page() {
         reply.map(|value| value["value"].clone()).unwrap_or_default()
     };
     let button = "document.querySelector('[aria-label=\"Reset Sleep after\"]')";
-    eventually("the way back", || (look(&format!("{button}?.checkVisibility()")) == json!(true)).then_some(()));
-    assert_eq!(look("document.querySelector('[aria-label=\"Reset Most awake tabs\"]').checkVisibility()"), json!(false));
+    let seen = "checkVisibility({ visibilityProperty: true })";
+    eventually("the way back", || (look(&format!("{button}?.{seen}")) == json!(true)).then_some(()));
+    assert_eq!(look(&format!("document.querySelector('[aria-label=\"Reset Maximum awake tabs\"]').{seen}")), json!(false));
     look(&format!("{button}.focus(); {button}.click(); return 1;"));
-    let after = format!("[{button}.checkVisibility(), document.activeElement.value, document.activeElement.ariaLabel]");
+    let after = format!("[{button}.{seen},document.activeElement.value, document.activeElement.ariaLabel]");
     eventually("the default to be back", || (look(&after) == json!([false, "15", "Sleep after"])).then_some(()));
     assert_eq!(session.ok("settings.get", json!({ "key": "tabs.sleep_after_minutes" }))["value"], json!(15));
 }

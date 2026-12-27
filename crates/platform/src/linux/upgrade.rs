@@ -2,19 +2,18 @@ use std::ffi::{CStr, c_int};
 
 use serde_json::json;
 
+use super::asked;
 use super::dispatch;
 use super::ffi::{
     AsyncReady, FALSE, GError, Ptr, borrowed, cstring, g_error_free, g_object_ref, g_object_unref, jsc_value_to_string, owned,
     soup_message_headers_get_one, webkit_navigation_action_get_navigation_type, webkit_navigation_action_get_request,
-    webkit_navigation_action_is_user_gesture, webkit_policy_decision_ignore, webkit_web_view_evaluate_javascript, webkit_web_view_load_uri,
+    webkit_navigation_action_is_user_gesture, webkit_policy_decision_ignore, webkit_web_view_evaluate_javascript,
 };
 use super::ffi_filters::{
     webkit_navigation_action_is_redirect, webkit_uri_request_get_http_method, webkit_web_view_evaluate_javascript_finish,
     webkit_web_view_is_loading,
 };
-use super::ffi_page::{
-    soup_message_headers_replace, webkit_uri_request_get_http_headers, webkit_uri_request_new, webkit_web_view_load_request,
-};
+use super::ffi_page::{soup_message_headers_replace, webkit_uri_request_get_http_headers, webkit_uri_request_new};
 use super::filters::allow_navigation;
 use super::navigation::current_url;
 use super::registry;
@@ -57,15 +56,14 @@ fn run(view: Ptr, source: &str, done: Option<AsyncReady>, data: Ptr) {
 }
 
 fn load(view: Ptr, load: &Load) {
-    let address = cstring(&load.address);
     match (&load.entry, &load.referrer) {
         (Entry::Replace, _) => run(view, &format!("location.replace({})", json!(load.address)), None, std::ptr::null_mut()),
-        (Entry::New, None) => unsafe { webkit_web_view_load_uri(view, address.as_ptr()) },
+        (Entry::New, None) => asked::load(view, &load.address),
         (Entry::New, Some(referrer)) => unsafe {
-            let referrer = cstring(referrer);
+            let (address, referrer) = (cstring(&load.address), cstring(referrer));
             let request = webkit_uri_request_new(address.as_ptr());
             soup_message_headers_replace(webkit_uri_request_get_http_headers(request), c"Referer".as_ptr(), referrer.as_ptr());
-            webkit_web_view_load_request(view, request);
+            asked::load_request(view, request);
             g_object_unref(request);
         },
     }

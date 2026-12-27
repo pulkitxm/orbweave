@@ -10,4 +10,8 @@ impl super::App {
     pub fn clear_site_data(&mut self, _store: Store, _sites: Vec<String>, _kinds: Vec<SiteData>, reply: Reply<Vec<String>>) {
         reply(self, Err(UNSUPPORTED.to_string()));
     }
+
+    pub fn clear_recent_site_data(&mut self, _store: Store, _kinds: Vec<SiteData>, _since_ms: i64, reply: Reply<()>) {
+        reply(self, Err(UNSUPPORTED.to_string()));
+    }
 }

@@ -49,7 +49,7 @@ pub fn lost_error(id: &str, reason: &str) -> String {
 
 pub fn replayed_initialize(line: &str) -> Option<String> {
     let mut message: Value = serde_json::from_str(line).ok()?;
-    message["id"] = Value::String(REPLAY_ID.into());
+    message.as_object_mut()?.insert("id".into(), Value::String(REPLAY_ID.into()));
     Some(message.to_string())
 }
 

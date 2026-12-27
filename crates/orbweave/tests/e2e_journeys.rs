@@ -307,7 +307,7 @@ fn slow_and_failing_pages_say_what_happened() {
     agent.act("click", "Build report");
     has(&agent.says("wait_for", json!({ "text": "Report ready" })), "fired text");
     has(&agent.act("click", "Slow page"), "h1 \"Worth the wait\"");
-    let port = std::net::TcpListener::bind("127.0.0.1:0").and_then(|probe| probe.local_addr()).expect("a free port").port();
+    let port = support::closed_address().port();
     let refused = agent.fails("navigate", json!({ "url": format!("http://127.0.0.1:{port}/") }));
     has(&refused, "navigation_failed");
     let threw = agent.says("evaluate", json!({ "js": "nothing.here" }));
@@ -325,7 +325,7 @@ fn slow_and_failing_pages_say_what_happened() {
 fn a_script_right_after_a_refused_page_is_answered() {
     let app = App::launch();
     let mut agent = Agent::join(&app, "hasty", &[]);
-    let port = std::net::TcpListener::bind("127.0.0.1:0").and_then(|probe| probe.local_addr()).expect("a free port").port();
+    let port = support::closed_address().port();
     agent.ok("tab_open", json!({ "url": "about:blank" }));
     for round in 0..40 {
         agent.fails("navigate", json!({ "url": format!("http://127.0.0.1:{port}/{round}") }));

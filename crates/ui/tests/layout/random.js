@@ -243,7 +243,9 @@
       same('the sidebar', ui.find('#app').dataset.sidebar, 'docked');
     } else if (ui.find('#app').dataset.sidebar === 'docked') problems.push('the sidebar is docked in a window that has no room for it');
     const asked = state.prompts.filter((p) => !p.tab || p.tab === state.window.active_tab).length;
-    same('the sidebar prompts', ui.all('.sidebar .prompt').length, asked);
+    const docked = ui.find('#app').dataset.sidebar === 'docked';
+    same('the sidebar prompts', ui.all('.sidebar .prompt').length, docked ? asked : 0);
+    if (!docked && asked) same('a prompt over the page', shown(ui.find('.prompts.floating')), true);
   }
 
   function focusHolds(ui, problems) {

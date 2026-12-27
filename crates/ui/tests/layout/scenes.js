@@ -52,7 +52,25 @@
     },
     palette: async (ui) => ui.chrome.openPalette('o', 'new_tab'),
     noresults: async (ui) => ui.chrome.openPalette(LONG_WORD, 'move'),
+    clear: async (ui) => {
+      ui.core.deliver({ type: 'clear', whole: ['cookies', 'storage', 'permissions'] });
+      await ui.advance();
+      ui.all('.check input:not(:checked)').forEach((input) => input.click());
+    },
+    sites: async (ui) => {
+      await ui.change((state) => {
+        const origin = new URL(ui.core.find(state.window.active_tab).node.url).origin;
+        ui.core.active().site_permissions = { [origin]: { camera: true, notifications: false, 'local-fonts': true } };
+      });
+      press(ui, ui.find('.url-shields'));
+    },
     toast: async (ui) => ui.core.deliver({ type: 'toast', text: LONG_WORD + ' ' + 'could not be saved because the disk is full. '.repeat(4), error: true }),
+    downloaded: async (ui) => {
+      const file = { download: 'd_new', name: LONG_WORD + '.zip', state: 'in_progress', received: 1, total: 2 };
+      await ui.change((state) => state.downloads.unshift(file));
+      await ui.change((state) => (state.downloads[0] = Object.assign({}, file, { state: 'done' })));
+    },
+    empty: async (ui) => ui.change((state) => Object.assign(state.spaces.find((space) => space.id === state.active_space), { pinned: [], today: [], active_tab: null })),
     peek: async (ui) => ui.change((state) => Object.assign(state.window, { peek: state.window.active_tab, peek_mode: 'panel' })),
     pip: async (ui) => ui.change((state) => Object.assign(state.window, { peek: state.window.active_tab, peek_mode: 'pip' })),
     split: async (ui) => {
@@ -77,7 +95,7 @@
   async function clear(ui, saved) {
     const { chrome, core } = ui;
     if (chrome.ui.find.open) press(ui, ui.find('.find-bar [aria-label="Close find"]'));
-    if (chrome.ui.palette.open || chrome.ui.menu) pointer(ui, ui.find('.backdrop'), 'pointerdown');
+    if (chrome.ui.palette.open || chrome.ui.clear || chrome.ui.menu) pointer(ui, ui.find('.backdrop'), 'pointerdown');
     if (chrome.ui.downloadsOpen) pointer(ui, ui.find('.page-area'), 'pointerdown');
     if (ui.view.document.activeElement) ui.view.document.activeElement.blur();
     Object.assign(core.state, JSON.parse(saved));

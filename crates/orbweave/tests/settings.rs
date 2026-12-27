@@ -243,7 +243,7 @@ fn reference_page() -> String {
         "title: Settings\n\
          description: Every orbweave setting with its default, the values it takes, where it works, and how to change it by hand, from the command line or through an agent.\n\
          ---\n\
-         <p>Every setting has a control in the settings page and a name you can use on the command line. Open the page with <code>orbweave settings show</code>, or type part of a setting's name in the command bar to go straight to it. The search field at the top of the page finds settings in every section.</p>\n\
+         <p>Every setting has a control in the settings page and a name you can use on the command line. Open the page with <code>orbweave settings show</code>, or type part of a setting's name in the command bar to go straight to it. The search field at the top of the page finds settings in every section, best match first, and knows the words other browsers use. A setting you changed has a mark and a Reset button.</p>\n\
          <pre data-lang=\"sh\" data-title=\"Terminal\"><code>$ orbweave settings get tabs\n\
          $ orbweave settings set tabs.sleep_after_minutes 30\n\
          $ orbweave settings reset tabs.sleep_after_minutes\n\
@@ -260,8 +260,9 @@ fn reference_page() -> String {
             continue;
         }
         page.push_str(&format!(
-            "\n<h2>{}</h2>\n<table>\n<thead><tr><th>Setting</th><th>Key</th><th>Default</th><th>Values</th></tr></thead>\n<tbody>\n",
-            escape(part(&section, "title"))
+            "\n<h2>{}</h2>\n{}<table>\n<thead><tr><th>Setting</th><th>Key</th><th>Default</th><th>Values</th></tr></thead>\n<tbody>\n",
+            escape(part(&section, "title")),
+            section["hint"].as_str().map(|hint| format!("<p>{}</p>\n", escape(hint))).unwrap_or_default()
         ));
         for field in fields {
             let key = part(field, "key");

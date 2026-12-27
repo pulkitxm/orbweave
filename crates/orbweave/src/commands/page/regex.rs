@@ -223,7 +223,11 @@ fn emit(node: &Node, program: &mut Vec<Op>) -> Result<(), String> {
         Node::Group(branches) => emit_branches(branches, program)?,
         Node::Repeat(inner, min, max) => {
             for _ in 0..*min {
+                let before = program.len();
                 emit(inner, program)?;
+                if program.len() == before {
+                    break;
+                }
             }
             match max {
                 None => {

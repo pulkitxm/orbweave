@@ -82,6 +82,7 @@
         icon: '✦',
         theme: { color: '#7c6cf2', accent: '#f26c9c' },
         active_tab: docs.id,
+        site_permissions: { 'https://docs.example.com': { camera: true, notifications: false }, 'https://maps.example.com': { geolocation: true } },
         pinned: [
           docs,
           code,
@@ -127,7 +128,7 @@
       agents,
       prompts: opts.prompts
         ? [
-            { id: 'p1', tab: docs.id, kind: 'permission', origin: 'https://docs.example.com', message: 'camera', label: 'Camera' },
+            { id: 'p1', tab: docs.id, kind: 'permission', origin: 'https://docs.example.com', message: 'camera', label: 'Camera', asker: 'page', keeps: true },
             { id: 'p2', tab: docs.id, kind: 'confirm', origin: 'https://docs.example.com', message: 'Discard the draft you started?' },
             { id: 'p3', agent: 'a_trip', kind: 'approval', summary: 'submit the form on ' + (opts.awkward ? LONG : 'flights.example.com'), detail: 'click @e4 ' + LONG },
             { id: 'p4', agent: 'a_trip', kind: 'question', summary: 'Which fare should I take?', options: ['The cheapest fare that still includes one checked bag', opts.awkward ? LONG : 'Flexible'] },
@@ -171,5 +172,19 @@
     };
   }
 
-  root.MockState = { state, SITES };
+  function complete(settings) {
+    for (const { key, default: value } of (root.OrbSettingsFields ?? []).flatMap((section) => section.fields)) {
+      const [group, name] = key.split('.');
+      settings[group] ??= {};
+      settings[group][name] ??= value;
+    }
+  }
+
+  function filled(opts) {
+    const made = state(opts);
+    complete(made.settings);
+    return made;
+  }
+
+  root.MockState = { state: filled, SITES };
 })(globalThis);

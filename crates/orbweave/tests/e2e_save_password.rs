@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 const FIRST: &str = "synthetic-first-pw";
 const SECOND: &str = "synthetic-second-pw";
+const UNANSWERED: &str = "synthetic-unanswered-pw";
 const WAIT: Duration = Duration::from_secs(30);
 const QUIET: Duration = Duration::from_secs(3);
 
@@ -41,7 +42,11 @@ impl Site {
         }
         let router = Router::new()
             .post("/session", |req: Request, ex: &mut Exchange<'_>| {
-                if req.body_text().is_some_and(|body| body.contains(FIRST)) {
+                let sent = req.body_text().unwrap_or_default();
+                if sent.contains(UNANSWERED) {
+                    std::thread::sleep(QUIET);
+                }
+                if sent.contains(FIRST) {
                     show(ex, "<h1>Welcome</h1>")
                 } else {
                     show(ex, &format!("<p role=\"alert\">Wrong password</p>{LOGIN}"))
@@ -182,7 +187,7 @@ fn files_with(dir: &std::path::Path, needle: &str) -> Vec<std::path::PathBuf> {
 #[test]
 fn a_new_login_is_saved_updated_and_then_left_alone() {
     let site = Site::start();
-    let person = Person::start();
+    let mut person = Person::start();
     let tab = person.open(&site.url("/fetch"));
     person.submit(&tab, &["ada@example.com", FIRST]);
     let prompt = person.offer(1, "save_password");
@@ -210,7 +215,7 @@ fn a_new_login_is_saved_updated_and_then_left_alone() {
     assert_eq!(person.logins(), [pair("ada@example.com", SECOND), pair("grace", FIRST)]);
 
     person.call("app.quit", json!({}));
-    std::thread::sleep(Duration::from_secs(1));
+    person.app.wait_for_the_end();
     for secret in [FIRST, SECOND] {
         let leaks = files_with(person.app.data_dir(), secret);
         assert!(leaks.is_empty(), "{leaks:?}");
@@ -224,6 +229,8 @@ fn refused_untrusted_declined_and_unwanted_sign_ins_save_nothing() {
     let tab = person.open(&site.url("/login"));
     person.submit(&tab, &["ada", "wrong"]);
     person.stays_quiet(0);
+    person.go(&tab, &site.url("/login"));
+    person.submit(&tab, &["ada", UNANSWERED]);
     person.go(&tab, &site.url("/scripted"));
     person.submit(&tab, &["ada@example.com", FIRST]);
     person.stays_quiet(0);

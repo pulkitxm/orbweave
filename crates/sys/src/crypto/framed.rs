@@ -13,7 +13,7 @@ pub const NONCE_PREFIX_LEN: usize = 7;
 pub const TAG_LEN: usize = 16;
 pub const HEADER_LEN: usize = 4 + 4 + 4 + 4 + SALT_LEN + NONCE_PREFIX_LEN;
 const MIN_ITERATIONS: u32 = 1;
-const MAX_ITERATIONS: u32 = 10_000_000;
+const MAX_ITERATIONS: u32 = 2_000_000;
 const MAX_CHUNK: u32 = 64 << 20;
 
 pub trait Cipher: Sized {

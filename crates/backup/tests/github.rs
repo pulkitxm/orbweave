@@ -247,13 +247,21 @@ fn changes_made_on_two_machines_at_once_both_arrive_on_both() {
         let others: Vec<_> = files
             .into_iter()
             .filter(|(id, _)| id != device)
-            .map(|(id, file)| Document::decode(&sync::read(&file.unwrap(), Some(PASSPHRASE), true).unwrap(), &id, now).unwrap().entries)
+            .map(|(id, file)| {
+                Document::decode(&sync::read(&file.unwrap(), Some(PASSPHRASE), true).unwrap(), &id, now).unwrap().into_shared()
+            })
             .collect();
         replica.absorb(settings, state, &others, now, device);
         *settings = rebuild_settings(settings, &replica.spaces, &replica.entries).unwrap().0;
         replica.observe(settings, state, now, device);
-        let document =
-            Document { format: FORMAT, device: device.into(), os: "linux".into(), written_ms: now, entries: replica.entries.clone() };
+        let document = Document {
+            format: FORMAT,
+            device: device.into(),
+            os: "linux".into(),
+            written_ms: now,
+            entries: replica.entries.clone(),
+            heard: replica.heard.clone(),
+        };
         let file = dir.join(shared_name(device));
         sync::write(&file, document.encode().unwrap(), Some(PASSPHRASE.into())).unwrap();
         start.wait();

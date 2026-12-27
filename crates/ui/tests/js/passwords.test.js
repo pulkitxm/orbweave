@@ -68,7 +68,7 @@
       save.checked = false;
       save.fire('change');
       eq(page.sent('settings.set'), [{ key: 'page.save_passwords', value: false }]);
-      ok(page.section().textContent.includes('No saved logins yet'));
+      ok(page.section().textContent.includes('No saved passwords yet'));
     });
   });
 
@@ -126,7 +126,7 @@
       ok(page.doc.activeElement === focused);
       page.settings({ vault: [entry('c2', 'https://a.test', 'grace')] });
       eq([page.leaks(), page.timers.size], [false, 0]);
-      eq(page.doc.activeElement.attributes['aria-label'], 'Saved logins');
+      eq(page.doc.activeElement.attributes['aria-label'], 'Saved passwords');
     });
   });
 
@@ -168,7 +168,7 @@
       eq(page.leaks(), false);
       search.value = 'nowhere';
       search.fire('input');
-      ok(page.section().textContent.includes('No logins match'));
+      ok(page.section().textContent.includes('No passwords match'));
     });
   });
 

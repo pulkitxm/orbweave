@@ -1,9 +1,14 @@
-use orbweave_core::{Node, SavedWindow, Section, SplitLayout};
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
+
+use orbweave_core::{Node, SavedWindow, Section, Space, SplitLayout};
 use orbweave_platform::{App, Content, Corners, Parent, Rect, Store, WebViewId, WebViewOptions, WindowId, WindowOptions};
+use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use super::Browser;
 use super::patch;
+use super::persist;
 use super::tabs::{OpenTab, page_url};
 use crate::command::{Caller, Responder, Surface};
 use crate::commands::browse;
@@ -19,6 +24,7 @@ const FRAME: f64 = 8.0;
 const PEEK_RADIUS: f64 = 15.0;
 const MAX_RADIUS: f64 = 32.0;
 pub const SIDEBAR_WIDTH: f64 = 240.0;
+const UPDATE_INTERVAL: Duration = Duration::from_millis(16);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowKind {
@@ -61,23 +67,119 @@ pub struct Windows {
     pub pages: Vec<WebViewId>,
     restored: bool,
     dirty: bool,
+    pace: Pace,
     sent: Sent,
 }
 
 #[derive(Debug, Default)]
+struct Pace {
+    last: Option<Instant>,
+    waiting: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Turn {
+    Now,
+    In(Duration),
+    Waiting,
+}
+
+impl Pace {
+    fn turn(&mut self, now: Instant) -> Turn {
+        if self.waiting {
+            return Turn::Waiting;
+        }
+        match self.last.and_then(|last| (last + UPDATE_INTERVAL).checked_duration_since(now)).filter(|left| !left.is_zero()) {
+            Some(left) => {
+                self.waiting = true;
+                Turn::In(left)
+            }
+            None => {
+                self.last = Some(now);
+                Turn::Now
+            }
+        }
+    }
+}
+
+#[derive(Debug, Default)]
 struct Sent {
-    state: Value,
+    state: Map<String, Value>,
+    tabs: Map<String, Value>,
+    digests: HashMap<String, u64>,
+    tab_digests: HashMap<String, u64>,
     views: Vec<(WebViewId, Value)>,
 }
 
+#[derive(Serialize)]
+struct TabLook<'a> {
+    id: &'a str,
+    title: &'a str,
+    url: &'a str,
+    favicon: Option<&'a str>,
+    loading: bool,
+    failed: bool,
+    progress: f64,
+    audible: bool,
+    muted: bool,
+    sleeping: bool,
+    state: &'static str,
+    owner: Option<&'a str>,
+    background: bool,
+    transient: bool,
+    keep_awake: bool,
+    zoom: f64,
+    can_go_back: bool,
+    can_go_forward: bool,
+}
+
+fn update_part(
+    parts: &mut Map<String, Value>,
+    digests: &mut HashMap<String, u64>,
+    path: Vec<Value>,
+    key: &str,
+    value: &impl Serialize,
+) -> Vec<Value> {
+    let digest = persist::digest(value);
+    if digest.is_some() && digests.get(key).copied() == digest {
+        return Vec::new();
+    }
+    match digest {
+        Some(digest) => digests.insert(key.to_owned(), digest),
+        None => digests.remove(key),
+    };
+    let value = serde_json::to_value(value).unwrap_or(Value::Null);
+    let changes = patch::at(path, parts.get(key), &value);
+    parts.insert(key.to_owned(), value);
+    changes
+}
+
 impl Sent {
-    fn messages(&mut self, state: Value, views: Vec<(WebViewId, Value)>) -> Vec<(WebViewId, String)> {
-        let shared = patch::between(&self.state, &state);
+    fn update(&mut self, key: &'static str, value: &impl Serialize) -> Vec<Value> {
+        update_part(&mut self.state, &mut self.digests, vec![json!(key)], key, value)
+    }
+
+    fn update_tabs(&mut self, looks: &[TabLook<'_>]) -> Vec<Value> {
+        let open: HashSet<&str> = looks.iter().map(|look| look.id).collect();
+        let closed: Vec<String> = self.tabs.keys().filter(|id| !open.contains(id.as_str())).cloned().collect();
+        let mut changes = Vec::new();
+        for id in closed {
+            self.tabs.remove(&id);
+            self.tab_digests.remove(&id);
+            changes.push(json!({ "at": ["tabs", id] }));
+        }
+        for look in looks {
+            changes.extend(update_part(&mut self.tabs, &mut self.tab_digests, vec![json!("tabs"), json!(look.id)], look.id, look));
+        }
+        changes
+    }
+
+    fn messages(&mut self, shared: &[Value], views: Vec<(WebViewId, Value)>) -> Vec<(WebViewId, String)> {
         let mut messages = Vec::new();
         for (view, own) in &views {
             let message = match self.views.iter().find(|(known, _)| known == view) {
                 Some((_, before)) => {
-                    let mut changes = shared.clone();
+                    let mut changes = shared.to_vec();
                     changes.extend(patch::between(before, own));
                     if changes.is_empty() {
                         continue;
@@ -85,16 +187,15 @@ impl Sent {
                     json!({ "type": "patch", "changes": changes })
                 }
                 None => {
-                    let mut whole = state.clone();
-                    if let (Some(whole), Some(own)) = (whole.as_object_mut(), own.as_object()) {
-                        whole.extend(own.clone());
-                    }
+                    let mut whole = self.state.clone();
+                    whole.insert("tabs".into(), Value::Object(self.tabs.clone()));
+                    whole.extend(own.as_object().cloned().unwrap_or_default());
                     json!({ "type": "state", "state": whole })
                 }
             };
             messages.push((*view, message.to_string()));
         }
-        *self = Self { state, views };
+        self.views = views;
         messages
     }
 
@@ -114,6 +215,10 @@ impl Windows {
 
     pub fn current(&self) -> Option<&ChromeWindow> {
         self.focused.and_then(|id| self.by_id(id)).or_else(|| self.main()).or_else(|| self.list.first())
+    }
+
+    pub fn current_main(&self) -> Option<&ChromeWindow> {
+        self.current().filter(|window| window.kind == WindowKind::Main).or_else(|| self.main())
     }
 
     pub fn by_id(&self, id: WindowId) -> Option<&ChromeWindow> {
@@ -317,8 +422,7 @@ pub fn show_tab(browser: &mut Browser, app: &mut App, tab: &str) {
         .list
         .iter()
         .find(|window| window.shown.iter().any(|shown| shown == tab))
-        .or_else(|| browser.windows.current().filter(|window| window.kind == WindowKind::Main))
-        .or_else(|| browser.windows.main())
+        .or_else(|| browser.windows.current_main())
         .map(|window| window.id);
     if let Some(window) = target {
         show_in(browser, app, window, tab);
@@ -359,6 +463,7 @@ pub fn present(browser: &mut Browser, app: &mut App, window: WindowId) {
             && peek.as_deref() != Some(old.as_str())
             && let Some(webview) = browser.tabs.webview(old)
         {
+            browse::lifecycle::remember_color(browser, app, old);
             app.set_visible(webview, false);
             browse::lifecycle::hidden(browser, old);
         }
@@ -614,36 +719,32 @@ fn invoke(browser: &mut Browser, app: &mut App, chrome: WebViewId, window: Windo
     dispatch(app, browser, Caller::Human(Surface::Chrome(window)), &command, args, responder);
 }
 
-fn tab_entries(browser: &Browser) -> Value {
-    let mut tabs = Map::new();
+fn tab_looks(browser: &Browser) -> Vec<TabLook<'_>> {
+    let mut looks = Vec::new();
     for (space, tab) in browser.state.all_tabs() {
         let live = browser.tabs.live(&tab.id);
-        let zoom = browse::zoom::effective(browser, &space.id, &tab.url);
-        tabs.insert(
-            tab.id.clone(),
-            json!({
-                "id": tab.id,
-                "title": tab.title,
-                "url": tab.url,
-                "favicon": tab.favicon,
-                "loading": live.is_some_and(|l| l.loading),
-                "failed": live.is_some_and(|l| l.failed) || super::tabs::stands_in(browser, &tab.id),
-                "progress": live.map_or(0.0, |l| l.progress),
-                "audible": live.is_some_and(|l| l.audible),
-                "muted": tab.muted,
-                "sleeping": live.is_none(),
-                "state": browse::lifecycle::state_name(browser, &tab.id),
-                "owner": tab.owner,
-                "background": tab.background,
-                "transient": tab.transient,
-                "keep_awake": tab.keep_awake,
-                "zoom": zoom,
-                "can_go_back": live.is_some_and(|l| l.can_go_back),
-                "can_go_forward": live.is_some_and(|l| l.can_go_forward),
-            }),
-        );
+        looks.push(TabLook {
+            id: &tab.id,
+            title: &tab.title,
+            url: &tab.url,
+            favicon: tab.favicon.as_deref(),
+            loading: live.is_some_and(|l| l.loading),
+            failed: live.is_some_and(|l| l.failed) || super::tabs::stands_in(browser, &tab.id),
+            progress: live.map_or(0.0, |l| l.progress),
+            audible: live.is_some_and(|l| l.audible),
+            muted: tab.muted,
+            sleeping: live.is_none(),
+            state: browse::lifecycle::state_name(browser, &tab.id),
+            owner: tab.owner.as_deref(),
+            background: tab.background,
+            transient: tab.transient,
+            keep_awake: tab.keep_awake,
+            zoom: browse::zoom::effective(browser, &space.id, &tab.url),
+            can_go_back: live.is_some_and(|l| l.can_go_back),
+            can_go_forward: live.is_some_and(|l| l.can_go_forward),
+        });
     }
-    Value::Object(tabs)
+    looks
 }
 
 fn visible_nodes(nodes: &[Node]) -> Vec<Node> {
@@ -661,35 +762,32 @@ fn visible_nodes(nodes: &[Node]) -> Vec<Node> {
         .collect()
 }
 
-pub fn state_json(browser: &Browser) -> Value {
-    let spaces: Vec<Value> = browser
-        .state
-        .spaces
-        .iter()
-        .map(|space| {
-            let mut space = space.clone();
-            space.pinned = visible_nodes(&space.pinned);
-            space.today = visible_nodes(&space.today);
-            serde_json::to_value(space).unwrap_or(Value::Null)
-        })
-        .collect();
-    json!({
-        "platform": std::env::consts::OS,
-        "dark": browser.dark,
-        "active_space": browser.state.active_space,
-        "spaces": spaces,
-        "favorites": browser.state.favorites,
-        "tabs": tab_entries(browser),
-        "settings": browser.settings,
-        "agents": crate::commands::surfaces::chrome_agents(browser),
-        "prompts": crate::commands::surfaces::chrome_prompts(browser),
-        "downloads": browse::downloads::json(browser),
-        "find": browse::find::json(browser),
-        "reopens": browser.state.closed.last().map(|closed| &closed.tab.id),
-        "archive": browse::lifecycle::archive_json(browser, 50),
-        "update": crate::commands::data::update::chrome_state(browser),
-        "sync": crate::commands::data::sync::status(browser),
-    })
+fn update_state(browser: &Browser, sent: &mut Sent) -> Vec<Value> {
+    let visible = |space: &Space| Space {
+        pinned: visible_nodes(&space.pinned),
+        today: visible_nodes(&space.today),
+        site_permissions: space.kept_answers(),
+        ..space.clone()
+    };
+    let spaces: Vec<Space> = browser.state.spaces.iter().map(visible).collect();
+    [
+        sent.update("platform", &std::env::consts::OS),
+        sent.update("dark", &browser.dark),
+        sent.update("active_space", &browser.state.active_space),
+        sent.update("spaces", &spaces),
+        sent.update("favorites", &browser.state.favorites),
+        sent.update_tabs(&tab_looks(browser)),
+        sent.update("settings", &browser.settings),
+        sent.update("agents", &crate::commands::surfaces::chrome_agents(browser)),
+        sent.update("prompts", &crate::commands::surfaces::chrome_prompts(browser)),
+        sent.update("downloads", &browse::downloads::json(browser)),
+        sent.update("find", &browse::find::json(browser)),
+        sent.update("reopens", &browser.state.closed.last().map(|closed| &closed.tab.id)),
+        sent.update("archive", &browse::lifecycle::archive_json(browser, 50)),
+        sent.update("update", &crate::commands::data::update::chrome_state(browser)),
+        sent.update("sync", &crate::commands::data::sync::status(browser)),
+    ]
+    .concat()
 }
 
 fn window_json(browser: &Browser, window: &ChromeWindow) -> Value {
@@ -731,12 +829,25 @@ pub fn flush(browser: &mut Browser, app: &mut App) {
     if !browser.windows.dirty {
         return;
     }
+    match browser.windows.pace.turn(Instant::now()) {
+        Turn::Now => {}
+        Turn::Waiting => return,
+        Turn::In(left) => {
+            let update = |browser: &mut Browser, _: &mut App| {
+                browser.windows.pace.waiting = false;
+                browser.idle.settle();
+            };
+            browser.timers.after(left, Box::new(update));
+            return;
+        }
+    }
     browser.windows.dirty = false;
     let pages = shown_pages(browser);
     if pages.is_empty() && !browser.windows.list.iter().any(|window| window.ready) {
         return;
     }
-    let state = state_json(browser);
+    let mut sent = std::mem::take(&mut browser.windows.sent);
+    let shared = update_state(browser, &mut sent);
     let mut views: Vec<(WebViewId, Value)> = browser
         .windows
         .list
@@ -745,14 +856,17 @@ pub fn flush(browser: &mut Browser, app: &mut App) {
         .map(|window| (window.chrome, json!({ "window": window_json(browser, window) })))
         .collect();
     views.extend(pages.into_iter().map(|page| (page, json!({ "window": null, "page_tab": browser.tabs.tab_of(page) }))));
-    for (view, message) in browser.windows.sent.messages(state, views) {
+    for (view, message) in sent.messages(&shared, views) {
         app.post_to_chrome(view, &message);
     }
+    browser.windows.sent = sent;
     tell_troubles(browser, app);
 }
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use orbweave_core::{State, Tab};
 
     use super::*;
@@ -776,17 +890,92 @@ mod tests {
             let kind = |text: &str| serde_json::from_str::<Value>(text).unwrap()["type"].as_str().unwrap().to_owned();
             messages.into_iter().map(|(view, text)| (view.0, kind(&text))).collect()
         };
+        let send = |sent: &mut Sent, dark: bool, views| {
+            let shared = sent.update("dark", &dark);
+            types(sent.messages(&shared, views))
+        };
         let mut sent = Sent::default();
-        assert_eq!(types(sent.messages(json!({ "dark": false }), vec![own(chrome)])), [(1, "state".to_owned())]);
-        assert!(sent.messages(json!({ "dark": false }), vec![own(chrome)]).is_empty());
-        assert_eq!(
-            types(sent.messages(json!({ "dark": true }), vec![own(chrome), own(page)])),
-            [(1, "patch".to_owned()), (2, "state".to_owned())]
-        );
-        sent.messages(json!({ "dark": false }), vec![own(chrome)]);
-        assert_eq!(types(sent.messages(json!({ "dark": false }), vec![own(chrome), own(page)])), [(2, "state".to_owned())]);
+        assert_eq!(send(&mut sent, false, vec![own(chrome)]), [(1, "state".to_owned())]);
+        assert!(send(&mut sent, false, vec![own(chrome)]).is_empty());
+        assert_eq!(send(&mut sent, true, vec![own(chrome), own(page)]), [(1, "patch".to_owned()), (2, "state".to_owned())]);
+        send(&mut sent, false, vec![own(chrome)]);
+        assert_eq!(send(&mut sent, false, vec![own(chrome), own(page)]), [(2, "state".to_owned())]);
         sent.forget(chrome);
-        assert_eq!(types(sent.messages(json!({ "dark": false }), vec![own(chrome)])), [(1, "state".to_owned())]);
+        assert_eq!(send(&mut sent, false, vec![own(chrome)]), [(1, "state".to_owned())]);
+    }
+
+    struct Counted<'a>(&'a Cell<usize>, &'a str);
+
+    impl Serialize for Counted<'_> {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            self.0.set(self.0.get() + 1);
+            serializer.serialize_str(self.1)
+        }
+    }
+
+    #[test]
+    fn an_unchanged_part_is_neither_rebuilt_nor_compared() {
+        let (written, mut sent) = (Cell::new(0), Sent::default());
+        assert_eq!(sent.update("find", &Counted(&written, "a")), [json!({ "at": ["find"], "value": "a" })]);
+        written.set(0);
+        assert!(sent.update("find", &Counted(&written, "a")).is_empty());
+        assert_eq!(written.get(), 1, "only the digest is made");
+        assert_eq!(sent.update("find", &Counted(&written, "b")), [json!({ "at": ["find"], "value": "b" })]);
+    }
+
+    fn look<'a>(id: &'a str, title: &'a str) -> TabLook<'a> {
+        TabLook {
+            id,
+            title,
+            url: "https://a.test/",
+            favicon: None,
+            loading: false,
+            failed: false,
+            progress: 0.0,
+            audible: false,
+            muted: false,
+            sleeping: true,
+            state: "lazy",
+            owner: None,
+            background: false,
+            transient: false,
+            keep_awake: false,
+            zoom: 1.0,
+            can_go_back: false,
+            can_go_forward: false,
+        }
+    }
+
+    #[test]
+    fn only_tabs_that_changed_opened_or_closed_are_told() {
+        let mut sent = Sent::default();
+        assert_eq!(sent.update_tabs(&[look("t1", "One"), look("t2", "Two")]).len(), 2);
+        assert!(sent.update_tabs(&[look("t1", "One"), look("t2", "Two")]).is_empty());
+        let added = look("t3", "Three");
+        assert_eq!(
+            sent.update_tabs(&[look("t2", "Second"), look("t3", "Three")]),
+            [
+                json!({ "at": ["tabs", "t1"] }),
+                json!({ "at": ["tabs", "t2", "title"], "value": "Second" }),
+                json!({ "at": ["tabs", "t3"], "value": added }),
+            ]
+        );
+        let whole = sent.messages(&[], vec![(WebViewId(1), json!({}))]);
+        let whole: Value = serde_json::from_str(&whole[0].1).unwrap();
+        assert_eq!(whole["state"]["tabs"], json!({ "t2": look("t2", "Second"), "t3": look("t3", "Three") }));
+    }
+
+    #[test]
+    fn many_changes_in_one_frame_become_one_update() {
+        let mut pace = Pace::default();
+        let start = Instant::now();
+        let after = |ms: u64| start + Duration::from_millis(ms);
+        assert_eq!(pace.turn(start), Turn::Now);
+        assert_eq!(pace.turn(after(5)), Turn::In(Duration::from_millis(11)));
+        assert_eq!(pace.turn(after(6)), Turn::Waiting);
+        pace.waiting = false;
+        assert_eq!(pace.turn(after(16)), Turn::Now);
+        assert_eq!(pace.turn(after(500)), Turn::Now);
     }
 
     #[test]

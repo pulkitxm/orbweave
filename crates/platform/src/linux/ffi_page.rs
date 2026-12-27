@@ -57,6 +57,29 @@ api! {
     fn gtk_window_get_toplevels() -> Ptr;
     fn g_input_stream_read(stream: Ptr, buffer: *mut u8, count: usize, cancellable: Ptr, error: *mut *mut GError) -> isize;
 
+    fn gtk_widget_add_tick_callback(widget: Ptr, tick: unsafe extern "C" fn(Ptr, Ptr, Ptr) -> c_int, data: Ptr, free: unsafe extern "C" fn(Ptr)) -> c_uint;
+    fn gtk_widget_paintable_new(widget: Ptr) -> Ptr;
+    fn gdk_paintable_snapshot(paintable: Ptr, snapshot: Ptr, width: c_double, height: c_double);
+    fn gtk_snapshot_new() -> Ptr;
+    fn gtk_snapshot_free_to_node(snapshot: Ptr) -> Ptr;
+    fn gsk_render_node_get_node_type(node: Ptr) -> c_int;
+    fn gsk_render_node_get_bounds(node: Ptr, bounds: *mut f32);
+    fn gsk_render_node_draw(node: Ptr, context: Ptr);
+    fn cairo_image_surface_create_for_data(data: *mut u8, format: c_int, width: c_int, height: c_int, stride: c_int) -> Ptr;
+    fn cairo_surface_flush(surface: Ptr);
+    fn cairo_surface_destroy(surface: Ptr);
+    fn cairo_create(surface: Ptr) -> Ptr;
+    fn cairo_destroy(context: Ptr);
+    fn cairo_translate(context: Ptr, x: c_double, y: c_double);
+    fn gsk_render_node_unref(node: Ptr);
+    fn gsk_container_node_get_n_children(node: Ptr) -> c_uint;
+    fn gsk_container_node_get_child(node: Ptr, index: c_uint) -> Ptr;
+    fn gsk_transform_node_get_child(node: Ptr) -> Ptr;
+    fn gsk_opacity_node_get_child(node: Ptr) -> Ptr;
+    fn gsk_clip_node_get_child(node: Ptr) -> Ptr;
+    fn gsk_rounded_clip_node_get_child(node: Ptr) -> Ptr;
+    fn gsk_debug_node_get_child(node: Ptr) -> Ptr;
+
     fn gdk_pixbuf_new_from_stream(stream: Ptr, cancellable: Ptr, error: *mut *mut GError) -> Ptr;
     fn gdk_pixbuf_new_from_bytes(
         bytes: Ptr,

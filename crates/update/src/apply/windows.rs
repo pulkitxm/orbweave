@@ -2,40 +2,22 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use orbweave_sys::fsx::once_free;
+
 use super::preflight::Preflight;
-use super::{EarlyGuard, Ledger, apply_failed, exists, file_failed};
+use super::{Ledger, apply_failed, exists, file_failed};
+use crate::disk;
 use crate::manifest::Kind;
 use crate::state::{ErrorInfo, Store};
 
 pub const EXIT_WAIT: Duration = Duration::from_secs(120);
-const RETRIES: u32 = 20;
-const RETRY_DELAY: Duration = Duration::from_millis(100);
 
 pub fn failed_path(installed: &Path) -> PathBuf {
     installed.with_file_name("orbweave.failed.exe")
 }
 
-fn in_use(error: &io::Error) -> bool {
-    const SHARING_VIOLATION: i32 = 32;
-    const LOCK_VIOLATION: i32 = 33;
-    error.kind() == io::ErrorKind::PermissionDenied || matches!(error.raw_os_error(), Some(SHARING_VIOLATION | LOCK_VIOLATION))
-}
-
-fn retry<T>(mut step: impl FnMut() -> io::Result<T>) -> io::Result<T> {
-    let mut attempt = 0;
-    loop {
-        match step() {
-            Err(e) if in_use(&e) && attempt < RETRIES && cfg!(windows) => {
-                attempt += 1;
-                std::thread::sleep(RETRY_DELAY);
-            }
-            other => return other,
-        }
-    }
-}
-
 fn put_back(copy: &Path, installed: &Path) -> io::Result<()> {
-    retry(|| std::fs::rename(copy, installed)).or_else(|_| super::copy_synced(copy, installed))
+    once_free(|| std::fs::rename(copy, installed)).or_else(|_| disk::copy(copy, installed))
 }
 
 pub fn swap_exe(staging: &Path, installed: &Path, previous: &Path) -> Result<(), ErrorInfo> {
@@ -43,8 +25,8 @@ pub fn swap_exe(staging: &Path, installed: &Path, previous: &Path) -> Result<(),
     if !exists(staging) {
         return Err(apply_failed("could not move the new build into place", "the staged build is gone"));
     }
-    retry(|| std::fs::rename(installed, previous)).map_err(|e| file_failed("could not move the running build aside", &e))?;
-    if let Err(e) = retry(|| orbweave_sys::fsx::replace(staging, installed)) {
+    once_free(|| std::fs::rename(installed, previous)).map_err(|e| file_failed("could not move the running build aside", &e))?;
+    if let Err(e) = orbweave_sys::fsx::replace(staging, installed) {
         put_back(previous, installed).map_err(|e| file_failed("could not put the running build back", &e))?;
         return Err(file_failed("could not move the new build into place", &e));
     }
@@ -55,7 +37,7 @@ pub fn restore_exe(installed: &Path, previous: &Path) -> Result<(), ErrorInfo> {
     let failed = failed_path(installed);
     super::remove_path(&failed).map_err(|e| file_failed("could not clear the failed build slot", &e))?;
     if exists(installed) {
-        retry(|| std::fs::rename(installed, &failed)).map_err(|e| file_failed("could not move the failed build aside", &e))?;
+        once_free(|| std::fs::rename(installed, &failed)).map_err(|e| file_failed("could not move the failed build aside", &e))?;
     }
     if let Err(e) = put_back(previous, installed) {
         let _ = put_back(&failed, installed);
@@ -75,7 +57,6 @@ pub struct Finish {
     pub msi: PathBuf,
     pub sha256: String,
     pub installed: PathBuf,
-    pub relaunch: bool,
     pub args: Vec<String>,
 }
 
@@ -86,9 +67,6 @@ impl Finish {
         words.extend(["--msi".into(), self.msi.to_string_lossy().into_owned()]);
         words.extend(["--sha256".into(), self.sha256.clone()]);
         words.extend(["--installed".into(), self.installed.to_string_lossy().into_owned()]);
-        if self.relaunch {
-            words.push("--relaunch".into());
-        }
         words.push("--".into());
         words.extend(self.args.iter().cloned());
         words
@@ -100,7 +78,7 @@ impl Finish {
     }
 
     fn parse_flags(words: &[String]) -> Result<Finish, String> {
-        let (mut wait_pid, mut msi, mut sha256, mut installed, mut relaunch) = (None, None, None, None, false);
+        let (mut wait_pid, mut msi, mut sha256, mut installed) = (None, None, None, None);
         let mut words = words.iter();
         while let Some(word) = words.next() {
             let mut value = || words.next().cloned().ok_or_else(|| format!("{word} expects a value"));
@@ -109,14 +87,13 @@ impl Finish {
                 "--msi" => msi = Some(PathBuf::from(value()?)),
                 "--sha256" => sha256 = Some(value()?),
                 "--installed" => installed = Some(PathBuf::from(value()?)),
-                "--relaunch" => relaunch = true,
                 "--" => break,
                 other => return Err(format!("unknown update finish flag {other}")),
             }
         }
         match (wait_pid, msi, sha256, installed) {
             (Some(wait_pid), Some(msi), Some(sha256), Some(installed)) => {
-                Ok(Finish { wait_pid, msi, sha256, installed, relaunch, args: words.cloned().collect() })
+                Ok(Finish { wait_pid, msi, sha256, installed, args: words.cloned().collect() })
             }
             _ => Err("update finish expects --wait-pid, --msi, --sha256 and --installed".into()),
         }
@@ -138,12 +115,18 @@ pub fn run_msiexec(msi: &Path) -> io::Result<Option<i32>> {
 }
 
 pub fn spawn_msi_helper(store: &Store, finish: &Finish, previous: &Path) -> Result<(), ErrorInfo> {
-    super::copy_synced(&finish.installed, previous).map_err(|e| file_failed("could not keep the previous build", &e))?;
+    disk::copy(&finish.installed, previous).map_err(|e| file_failed("could not keep the previous build", &e))?;
+    start_msi_helper(store, finish).inspect_err(|_| {
+        let _ = super::remove_path(previous);
+    })
+}
+
+fn start_msi_helper(store: &Store, finish: &Finish) -> Result<(), ErrorInfo> {
     let helper = helper_path(store);
     if let Some(dir) = helper.parent() {
         std::fs::create_dir_all(dir).map_err(|e| file_failed("could not create the helper folder", &e))?;
     }
-    std::fs::copy(&finish.installed, &helper).map_err(|e| file_failed("could not copy the update helper", &e))?;
+    disk::copy(&finish.installed, &helper).map_err(|e| file_failed("could not copy the update helper", &e))?;
     let mut command = std::process::Command::new(&helper);
     command.args(finish.words());
     super::detach(&mut command);
@@ -185,14 +168,8 @@ pub fn msi_result(code: Option<i32>) -> MsiResult {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Finished {
-    pub start: bool,
-    pub rolled_back: bool,
-}
-
 pub fn start_after_failure(finish: &Finish) -> bool {
-    finish.relaunch && exists(&finish.installed) && !orbweave_sys::process::alive(finish.wait_pid)
+    exists(&finish.installed) && !orbweave_sys::process::alive(finish.wait_pid)
 }
 
 pub fn finish_msi(
@@ -200,10 +177,9 @@ pub fn finish_msi(
     wait: Duration,
     install: &dyn Fn(&Path) -> io::Result<Option<i32>>,
     starts: Preflight,
-) -> Result<Finished, ErrorInfo> {
+) -> Result<bool, ErrorInfo> {
     let ledger = Ledger::new(&finish.installed);
     let _lock = ledger.lock(super::LOCK_WAIT).map_err(|e| apply_failed("msi", e))?;
-    let _ = super::remove_path(&ledger.relaunch_path());
     let transaction = super::read_transaction(&ledger).ok_or_else(|| apply_failed("msi", "no update was started"))?;
     if !wait_for_exit(finish.wait_pid, wait) {
         super::drop_transaction(&ledger, &transaction);
@@ -217,8 +193,8 @@ pub fn finish_msi(
     let mut rolled_back = false;
     match result {
         MsiResult::Installed => {
-            if starts(Kind::Exe, &finish.installed).is_err_and(|e| e.code == "wont_start") {
-                rolled_back = matches!(super::roll_back(&ledger, transaction), EarlyGuard::RolledBack { .. });
+            if starts(Kind::Exe, &finish.installed, &finish.args).is_err_and(|e| e.code == "wont_start") {
+                rolled_back = super::roll_back(&ledger, transaction).is_ok();
             }
         }
         MsiResult::TryLater => super::drop_transaction(&ledger, &transaction),
@@ -227,7 +203,5 @@ pub fn finish_msi(
         }
     }
     let _ = super::remove_path(&finish.msi);
-    let asked = exists(&ledger.relaunch_path());
-    let _ = super::remove_path(&ledger.relaunch_path());
-    Ok(Finished { start: finish.relaunch || asked, rolled_back })
+    Ok(rolled_back)
 }

@@ -3,14 +3,13 @@
 mod screen;
 mod support;
 
-use std::io::{Read, Write};
-use std::os::linux::net::SocketAddrExt;
-use std::os::unix::net::{SocketAddr, UnixStream};
 use std::time::{Duration, Instant};
 
 use orbweave_net::http::{Exchange, Request, Response, Router, Server, ServerConfig};
 use screen::Screen;
+use screen::bus::{Arg, Item};
 use serde_json::json;
+use support::OwnTime;
 
 const PASSWORD: &str = "synthetic-first-pw";
 const KEYRING: &str = "org.freedesktop.secrets";
@@ -27,65 +26,11 @@ fn site() -> Server {
     Server::bind("127.0.0.1:0", ServerConfig::default(), router).expect("the sign-in page")
 }
 
-fn pad(bytes: &mut Vec<u8>, to: usize) {
-    bytes.resize(bytes.len().next_multiple_of(to), 0);
-}
-
-fn put_text(bytes: &mut Vec<u8>, text: &str) {
-    pad(bytes, 4);
-    bytes.extend((text.len() as u32).to_le_bytes());
-    bytes.extend(text.as_bytes());
-    bytes.push(0);
-}
-
-fn bus_call(serial: u32, member: &str, signature: &str, body: &[u8]) -> Vec<u8> {
-    let mut fields = Vec::new();
-    let bus = "org.freedesktop.DBus";
-    for (code, kind, value) in [(1u8, b'o', "/org/freedesktop/DBus"), (2, b's', bus), (3, b's', member), (6, b's', bus)] {
-        pad(&mut fields, 8);
-        fields.extend([code, 1, kind, 0]);
-        put_text(&mut fields, value);
-    }
-    if !signature.is_empty() {
-        pad(&mut fields, 8);
-        fields.extend([8, 1, b'g', 0, signature.len() as u8]);
-        fields.extend(signature.as_bytes());
-        fields.push(0);
-    }
-    let mut message = vec![b'l', 1, 0, 1];
-    for number in [body.len() as u32, serial, fields.len() as u32] {
-        message.extend(number.to_le_bytes());
-    }
-    message.extend(fields);
-    pad(&mut message, 8);
-    message.extend(body);
-    message
-}
-
-fn connect(address: &str) -> UnixStream {
-    let (kind, rest) = address.strip_prefix("unix:").and_then(|address| address.split_once('=')).expect("a unix bus");
-    let place = rest.split(',').next().expect("a place");
-    match kind {
-        "abstract" => UnixStream::connect_addr(&SocketAddr::from_abstract_name(place).expect("a name")),
-        _ => UnixStream::connect(place),
-    }
-    .expect("the session bus")
-}
-
 fn silent_keyring(screen: &Screen) {
-    let mut bus = connect(screen.session_bus());
-    bus.write_all(b"\0AUTH EXTERNAL\r\nDATA\r\nBEGIN\r\n").expect("sign in to the bus");
-    let mut name = Vec::new();
-    put_text(&mut name, KEYRING);
-    pad(&mut name, 4);
-    name.extend(0u32.to_le_bytes());
-    bus.write_all(&bus_call(1, "Hello", "", &[])).expect("say hello");
-    bus.write_all(&bus_call(2, "RequestName", "su", &name)).expect("take the name");
-    std::thread::spawn(move || {
-        let mut ignored = [0u8; 4096];
-        while bus.read(&mut ignored).is_ok_and(|count| count > 0) {}
-    });
-    screen.wait("the silent keyring to own its name", || screen.owned_on_session_bus(KEYRING).then_some(()));
+    let mut bus = screen.session_bus();
+    let owner = Some(vec![Item::Number(1)]);
+    assert_eq!(bus.ask_daemon("RequestName", &[Arg::Text(KEYRING), Arg::Unsigned(0)]), owner, "the silent keyring has no name");
+    bus.ignore_everything();
 }
 
 fn offered(screen: &Screen, server: &Server) -> String {
@@ -114,9 +59,10 @@ fn saved(screen: &Screen) -> usize {
 fn answers_for(screen: &Screen, time: Duration) {
     let started = Instant::now();
     while started.elapsed() < time {
-        let asked = Instant::now();
+        let asked = OwnTime::of(screen.process());
         screen.person("tabs.list", json!({}));
-        assert!(asked.elapsed() < SOON, "the window was frozen for {:?}", asked.elapsed());
+        let frozen = asked.elapsed();
+        assert!(frozen < SOON, "the window was frozen for {frozen:?}");
         std::thread::sleep(Duration::from_millis(50));
     }
 }
@@ -154,6 +100,23 @@ fn without_a_keyring_the_person_is_told_and_can_try_again() {
     hears_within(&screen, "The password was not saved: this system has no keyring service running", PATIENCE);
     screen.see("push button", "Save");
     assert_eq!(saved(&screen), 0);
+    nothing_written(&screen);
+}
+
+#[test]
+fn a_known_login_is_offered_when_its_old_password_cannot_be_read() {
+    let server = site();
+    let entry = json!({ "id": "c1", "origin": format!("http://{}", server.local_addr()), "username": "ada@example.com" });
+    let settings = json!({ "page": { "vault": [entry] } }).to_string();
+    let Some(screen) = Screen::open_with(&[], |data| std::fs::write(data.join("settings.json"), settings).expect("seed the login")) else {
+        return;
+    };
+    let tab = screen.open_tab(&format!("http://{}/", server.local_addr()));
+    screen.titled(&tab, "page");
+    screen.person("evaluate", json!({ "tab": tab, "js": SUBMIT }));
+    let (x, y) = screen.middle(&screen.see("push button", "Update"));
+    screen.click(x, y);
+    hears_within(&screen, "The password was not saved: this system has no keyring service running", PATIENCE);
     nothing_written(&screen);
 }
 

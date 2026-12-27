@@ -519,9 +519,10 @@ pub fn switch_to(browser: &mut Browser, app: &mut App, id: &str) {
     match shown {
         Some(tab) => windows::show_tab(browser, app, &tab),
         None => {
-            if let Some(window) = browser.windows.list.first_mut() {
-                window.active_tab = None;
-                let window = window.id;
+            if let Some(window) = browser.windows.current_main().map(|window| window.id) {
+                if let Some(entry) = browser.windows.by_id_mut(window) {
+                    entry.active_tab = None;
+                }
                 windows::present(browser, app, window);
             }
         }

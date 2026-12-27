@@ -16,7 +16,17 @@ use support::TempDir;
 const SHOP: &str = "https://shop.test";
 const NEWS: &str = "https://news.test";
 const TRACKER: &str = "https://tracker.test";
-const HOSTS: &[&str] = &["shop.test", "news.test", "tracker.test", "www.shop.test", "metrics.shop.test", "login.test", "ads.tracker.test"];
+const HOSTS: &[&str] = &[
+    "shop.test",
+    "news.test",
+    "tracker.test",
+    "www.shop.test",
+    "metrics.shop.test",
+    "login.test",
+    "ads.tracker.test",
+    "example.com",
+    "accounts.example.com",
+];
 const PYTHON: &str = if cfg!(windows) { "python" } else { "python3" };
 const NAME_ACROSS_SITES: Outcome = if cfg!(windows) { Open } else { Blocked };
 const THE_CACHE_FOLLOWS_THE_SETTING: bool = cfg!(target_os = "linux");
@@ -74,17 +84,23 @@ parent.postMessage({ up: true }, '*');
 </script>";
 
 const FRAMES: &str = "<script>
-window.inFrame = (src, run, sandbox) => new Promise((done) => {
+window.inFrame = (src, run, sandbox) => new Promise((done, fail) => {
   const frame = document.createElement('iframe');
   const id = Math.random();
+  let loaded = false;
   if (sandbox) frame.setAttribute('sandbox', sandbox);
   addEventListener('message', (event) => {
     if (event.source !== frame.contentWindow) return;
-    if (event.data.up) frame.contentWindow.postMessage({ run, id }, '*');
+    if (event.data.up) {
+      loaded = true;
+      frame.contentWindow.postMessage({ run, id }, '*');
+    }
     if (event.data.ran === id) done(event.data.value ?? null);
   });
   frame.src = src;
   document.body.append(frame);
+  setTimeout(() => { if (!loaded) frame.src = src; }, 10000);
+  setTimeout(() => fail(new Error(loaded ? 'the frame never answered' : 'the frame never loaded')), 25000);
 });
 </script>";
 
@@ -287,6 +303,11 @@ fn answer(seen: &Seen) -> (u16, Vec<(&'static str, String)>, String) {
             denied
         }
         "style.css" => (200, vec![("Content-Type", "text/css".into())], "body { background: url(/bg.png) }".into()),
+        "icon.svg" => (
+            200,
+            vec![("Content-Type", "image/svg+xml".into()), ("Cache-Control", "public, max-age=86400".into())],
+            "<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16'><rect width='16' height='16' fill='#993366'/></svg>".into(),
+        ),
         "tile.svg" => (
             200,
             vec![("Content-Type", "image/svg+xml".into())],
@@ -674,6 +695,14 @@ fn bounced(session: &Session, tab: &str, through: &str, to: &str) -> Value {
 }
 
 #[cfg(target_os = "linux")]
+fn forgotten(session: &Session, tab: &str, tracked: &Value) -> Value {
+    eventually("a site only passed through to be cleared", || {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        Some(bounced(session, tab, "tracker.test", NEWS)).filter(|later| later != tracked)
+    })
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn a_site_only_passed_through_forgets_the_person_within_the_hour() {
     let web = Web::start();
@@ -683,10 +712,7 @@ fn a_site_only_passed_through_forgets_the_person_within_the_hour() {
     let first = bounced(&session, &tab, "tracker.test", SHOP);
     let soon = bounced(&session, &tab, "tracker.test", NEWS);
     verdict("bounce tracking before the hour is over", Open, crosses(&first, &soon), &(&first, &soon));
-    let later = eventually("the bounce site to be cleared", || {
-        std::thread::sleep(std::time::Duration::from_millis(500));
-        Some(bounced(&session, &tab, "tracker.test", NEWS)).filter(|later| *later != first)
-    });
+    let later = forgotten(&session, &tab, &first);
     verdict("bounce tracking after it", Blocked, crosses(&first, &later), &(&first, &later));
     assert_eq!(bounced(&session, &tab, "login.test", NEWS), known, "a site the person opened keeps its sign-in");
 }
@@ -744,7 +770,7 @@ fn clearing_the_history_and_restarting_keeps_a_sign_in_by_redirect() {
         let space = session.ok("spaces.list", json!({}))["spaces"][0]["space"].clone();
         assert_eq!(kept["sites"], json!({ space.as_str().expect("a Space"): ["login.test"] }));
         stays_signed_in(&session, &tab, &known);
-        assert_ne!(bounced(&session, &tab, "tracker.test", NEWS), tracked, "a site only passed through is still forgotten");
+        forgotten(&session, &tab, &tracked);
 
         session.ok("site.data.clear", json!({ "origin": "login.test" }));
         assert_eq!(kept_sites(&session)["sites"], json!({}), "a cleared site leaves the list");
@@ -854,6 +880,251 @@ fn a_page_learns_only_common_facts_about_the_machine() {
     verdict("time zone", Open, if zone.is_string() { Open } else { Reduced }, &zone);
     let fonts = read(FONTS);
     println!("installed fonts: open, {fonts} of 5 told apart");
+}
+
+#[test]
+fn a_site_with_protection_switched_off_runs_unchanged() {
+    let web = Web::start();
+    let session = web.launch();
+    let run = format!("{DRAW}{PRINT}");
+    let decorated = format!("{TRACKER}/page?fbclid=person7&item=1");
+    let link = encoded(&format!("<a id=out target=_self href='{decorated}'>out</a>"));
+    let page = |site: &str| format!("{site}/page?body={link}");
+    let register = "return await navigator.serviceWorker.register('/service.js').then(() => 'started', (error) => error.name)";
+    let click = "const link = document.getElementById('out'); link.addEventListener('click', (event) => event.preventDefault()); link.click(); return link.href";
+    for site in ["shop.test", "login.test"] {
+        session.ok("shields.site", json!({ "site": site, "state": "down" }));
+    }
+    let [shop, login, news] = [SHOP, "https://login.test", NEWS].map(|site| page_at(&session, &page(site)));
+    let [first, second, kept] = [&shop, &login, &news].map(|tab| print_of(&eval(&session, tab, &run)));
+    assert_eq!(first, second, "without protection every site reads the same values");
+    assert_ne!(first["canvas"], kept["canvas"], "other sites stay protected");
+    if cfg!(any(target_os = "linux", target_os = "windows")) {
+        assert_eq!(eval(&session, &shop, click), json!(decorated), "links stay as the site wrote them");
+        assert_eq!(eval(&session, &news, click), json!(format!("{TRACKER}/page?item=1")), "links on other sites are cleaned");
+    }
+    let frame = format!("{TRACKER}/frame");
+    assert_eq!(in_frame(&session, &shop, &frame, register), json!("started"), "a frame may start its worker");
+    session.ok("shields.site", json!({ "site": "shop.test", "state": "up" }));
+    visit(&session, &shop, &page(SHOP));
+    assert_ne!(print_of(&eval(&session, &shop, &run))["canvas"], second["canvas"], "protection is back");
+}
+
+#[test]
+fn a_payment_through_a_bank_and_back_works() {
+    let web = Web::start();
+    let session = web.launch();
+    let bank = "https://login.test";
+    let form = encoded(&format!("<form id=pay method=post action='{bank}/bounce?to={SHOP}/page'><input name=card value=4242></form>"));
+    let tab = page_at(&session, &format!("{SHOP}/page?body={form}"));
+    let framed =
+        "document.cookie = 'step=1; Secure; SameSite=None'; const sent = await fetch('/headers', { method: 'POST', body: 'card=4242' });
+        const heard = await sent.json(); sessionStorage.paid = 'yes'; return [sent.status, heard.origin, sessionStorage.paid].join()";
+    assert_eq!(in_frame(&session, &tab, &format!("{bank}/frame"), framed), json!("200,https://login.test,yes"), "the frame of the bank");
+    eval(&session, &tab, "sessionStorage.basket = 'orb'; setTimeout(() => document.getElementById('pay').submit(), 0)");
+    let back = eventually("the way back from the bank", || {
+        let found = eval(
+            &session,
+            &tab,
+            "return document.readyState === 'complete' && location.search.startsWith('?seen=') && sessionStorage.basket",
+        );
+        found.as_str().map(str::to_owned)
+    });
+    assert_eq!(back, "orb", "the shop still knows the basket");
+    let asked = web.seen("login.test/bounce");
+    assert_eq!(asked[0].headers.get("origin").map(String::as_str), Some(SHOP), "the bank learns which shop sent the person: {asked:?}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_fresh_start_asks_only_for_its_lists() {
+    let asked: Arc<Mutex<std::collections::BTreeSet<String>>> = Arc::default();
+    let kept = Arc::clone(&asked);
+    let port = listen(move |mut client| {
+        if let Some((_, target, _)) = head(&mut client) {
+            kept.lock().unwrap_or_else(PoisonError::into_inner).insert(target);
+        }
+    });
+    let proxy = format!("http://127.0.0.1:{port}");
+    let everything = [("https_proxy", proxy.as_str()), ("http_proxy", &proxy), ("no_proxy", ""), ("ORBWEAVE_FILTER_DOWNLOADS", "on")];
+    let session = Session::launch_with(&everything, |_| {});
+    let expected = ["easylist.to:443", "malware-filter.gitlab.io:443"].map(str::to_owned);
+    let asked = || asked.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    eventually("the filter lists to be asked for", || (asked().len() >= expected.len()).then_some(()));
+    session.open("about:blank");
+    std::thread::sleep(std::time::Duration::from_secs(5));
+    assert_eq!(asked(), std::collections::BTreeSet::from(expected));
+}
+
+fn encoded(html: &str) -> String {
+    html.bytes().map(|byte| if byte.is_ascii_alphanumeric() { char::from(byte).to_string() } else { format!("%{byte:02X}") }).collect()
+}
+
+#[cfg(target_os = "linux")]
+fn newest_tab(session: &Session, before: &[Value]) -> String {
+    eventually("the new tab", || {
+        let tab = browse::user_tabs(session).into_iter().find(|tab| before.iter().all(|old| old["tab"] != tab["tab"]))?;
+        tab["tab"].as_str().map(str::to_owned)
+    })
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_shared_cache_is_open_until_a_person_separates_it() {
+    let web = Web::start();
+    let session = web.launch();
+    let shop = page_at(&session, &format!("{SHOP}/page"));
+    let news = page_at(&session, &format!("{NEWS}/page"));
+    for (vector, path) in [("HTTP cache with default settings", "cached"), ("ETag with default settings", "tagged")] {
+        let [first, second] = [&shop, &news].map(|tab| fetched(&session, tab, &format!("{TRACKER}/{path}")));
+        verdict(vector, Open, crosses(&first, &second), &(&first, &second));
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_forced_https_address_marks_nobody_on_another_site() {
+    let web = Web::start();
+    let session = web.launch();
+    let shop = page_at(&session, &format!("{SHOP}/page"));
+    assert_eq!(fetched(&session, &shop, "https://ads.tracker.test/pin"), json!("pinned"));
+    let plain = page_at(&session, "http://plain.test/page");
+    let marked = fetched(&session, &plain, "http://ads.tracker.test/scheme");
+    let clean = fetched(&session, &plain, "http://metrics.shop.test/scheme");
+    assert_eq!(clean, json!("http"), "a plain request stays plain");
+    verdict("HSTS", Blocked, if marked == clean { Blocked } else { Open }, &(&marked, &clean));
+    let own = page_at(&session, "https://ads.tracker.test/page");
+    assert_eq!(fetched(&session, &own, "https://ads.tracker.test/pin"), json!("pinned"));
+    let pinned = fetched(&session, &plain, "http://ads.tracker.test/scheme");
+    verdict("HSTS set during a visit to the tracker", Blocked, if pinned == clean { Blocked } else { Open }, &(&pinned, &clean));
+    session.ok("settings.set", json!({ "key": "privacy.https_upgrade", "value": false }));
+    for (host, scheme) in [("metrics.shop.test", "http"), ("ads.tracker.test", "https")] {
+        session.ok("navigate", json!({ "tab": own, "url": format!("http://{host}/scheme") }));
+        let expected = json!(format!("{scheme}://{host}/scheme {scheme}"));
+        eventually("the pinned site itself", || {
+            (eval(&session, &own, "location.href + ' ' + document.body.innerText") == expected).then_some(())
+        });
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn pings_and_beacons_name_only_the_site() {
+    let web = Web::start();
+    let session = web.launch();
+    let own = page_at(&session, &format!("{TRACKER}/page"));
+    fetched(&session, &own, &format!("{TRACKER}/identify"));
+    let body = encoded("<a id=out href='#there' ping='https://tracker.test/ping'>out</a>");
+    let address = format!("{SHOP}/page?order=person7&body={body}");
+    let tab = page_at(&session, &address);
+    session.ok("click", json!({ "tab": tab, "target": "css:#out" }));
+    eval(&session, &tab, "navigator.sendBeacon('https://tracker.test/beacon', 'left')");
+    eval(&session, &tab, "fetch('https://tracker.test/lasting', { keepalive: true, mode: 'no-cors', credentials: 'include' }); return 0");
+    assert_eq!(eval(&session, &tab, "location.hash"), json!("#there"), "the link still works");
+    for (vector, path) in [("beacon", "test/beacon"), ("request that outlives its page", "test/lasting")] {
+        let seen = eventually(vector, || web.seen(path).first().cloned());
+        assert!(!seen.headers.contains_key("cookie"), "{vector}: {seen:?}");
+        let told = seen.headers.values().any(|value| value.contains("person7"));
+        verdict(vector, Reduced, if told { Open } else { Reduced }, &seen);
+    }
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    let pings = web.seen("test/ping");
+    verdict("link ping", Blocked, if pings.is_empty() { Blocked } else { Open }, &pings);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_tab_opened_by_a_page_carries_nothing_along() {
+    let web = Web::start();
+    let session = web.launch();
+    let script = format!(
+        "sessionStorage.id = 'person7'; document.getElementById('open').onclick = () => {{ window.open('{TRACKER}/page', 'person7'); }};
+         document.getElementById('own').onclick = () => {{ window.open('{SHOP}/page?own', 'person7'); }};"
+    );
+    let body = encoded(&format!(
+        "<button id=open>open</button><button id=own>own</button><a id=named target=person7 rel=opener href='{TRACKER}/page?named'>named</a><script>{script}</script>"
+    ));
+    let tab = page_at(&session, &format!("{SHOP}/page?order=person7&body={body}"));
+    for (vector, button) in
+        [("pop-up of another site", "css:#open"), ("pop-up of the same site", "css:#own"), ("named link of another site", "css:#named")]
+    {
+        let before = browse::user_tabs(&session);
+        session.ok("click", json!({ "tab": tab, "target": button }));
+        let opened = newest_tab(&session, &before);
+        let carried = eventually("the opened page", || {
+            let found = eval(
+                &session,
+                &opened,
+                "return document.readyState === 'complete' && location.protocol === 'https:' && JSON.stringify([window.name, !!window.opener, sessionStorage.id ?? '', document.referrer])",
+            );
+            found.as_str().map(str::to_owned)
+        });
+        let clean = !carried.contains("person7") && !carried.contains("true");
+        verdict(vector, Blocked, if clean { Blocked } else { Open }, &carried);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_site_icon_tells_only_whether_it_was_shown_before() {
+    let web = Web::start();
+    let session = web.launch();
+    let icon = format!("{TRACKER}/icon.svg");
+    let link = encoded(&format!("<link rel=icon href='{icon}'>"));
+    page_at(&session, &format!("{SHOP}/page?body={link}"));
+    eventually("the icon of the first site", || web.seen(&icon).first().cloned());
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    let first = web.seen(&icon).len();
+    page_at(&session, &format!("{NEWS}/page?body={link}"));
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    let asked = web.seen(&icon);
+    let marked = asked.iter().any(|seen| ["cookie", "if-none-match", "referer"].iter().any(|name| seen.headers.contains_key(*name)));
+    assert!(!marked, "{asked:?}");
+    verdict("favicon cache between sites", Open, if asked.len() > first { Blocked } else { Open }, &asked);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_password_in_an_address_does_not_follow_a_person() {
+    const LOAD: &str =
+        "const image = new Image(); await new Promise((done) => { image.onload = image.onerror = done; image.src = address; }); return 0";
+    let web = Web::start();
+    let session = web.launch();
+    let load = |tab: &str, address: &str| eval(&session, tab, &LOAD.replace("address", &json!(address).to_string()));
+    let shop = page_at(&session, &format!("{SHOP}/page"));
+    load(&shop, "https://person7:x@tracker.test/challenge?planted");
+    let news = page_at(&session, &format!("{NEWS}/page"));
+    load(&news, &format!("{TRACKER}/challenge?read"));
+    let sent = web.seen("challenge?read");
+    assert!(!sent.is_empty(), "the second request arrived");
+    let known = sent.iter().any(|seen| seen.headers.contains_key("authorization"));
+    verdict("HTTP sign-in planted by an address", Blocked, if known { Open } else { Blocked }, &(web.seen("challenge?planted"), sent));
+
+    let plant = "const ask = new XMLHttpRequest(); ask.open('GET', '/challenge?framed', true, 'person7', 'x'); await new Promise((done) => { ask.onloadend = done; ask.send(); }); return ask.status";
+    let planted = in_frame(&session, &shop, &format!("{TRACKER}/frame"), plant);
+    let read = in_frame(&session, &news, &format!("{TRACKER}/frame"), "return (await fetch('/challenge?again')).status");
+    let sent = web.seen("challenge?again");
+    let known = sent.iter().any(|seen| seen.headers.contains_key("authorization"));
+    verdict("HTTP sign-in planted by a frame", Blocked, if known { Open } else { Blocked }, &(planted, read, sent));
+
+    let own = page_at(&session, "https://example.com/page");
+    load(&own, "https://person7:x@accounts.example.com/challenge?own");
+    let own = web.seen("challenge?own");
+    assert!(own.iter().any(|seen| seen.headers.contains_key("authorization")), "a site may still sign in to itself: {own:?}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_page_cannot_read_the_addresses_of_the_machine() {
+    const ASK: &str = "if (!window.RTCPeerConnection) return 'none'; const line = new RTCPeerConnection({ iceServers: [] }); line.createDataChannel('x'); const found = [];
+        line.onicecandidate = (event) => { if (event.candidate) found.push(event.candidate.candidate); }; await line.setLocalDescription(await line.createOffer());
+        await new Promise((done) => setTimeout(done, 2000)); return found.join('\\n') || 'none'";
+    let web = Web::start();
+    let session = web.launch();
+    let tab = page_at(&session, &format!("{SHOP}/page"));
+    let found = eval(&session, &tab, ASK);
+    let hidden = found.as_str().is_some_and(|text| text == "none" || text.lines().all(|line| line.contains(".local ")));
+    verdict("WebRTC addresses", Blocked, if hidden { Blocked } else { Open }, &found);
 }
 
 #[test]

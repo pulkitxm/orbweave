@@ -16,6 +16,7 @@ pub const MAGIC: [u8; 4] = *b"OWBK";
 pub const VERSION: u8 = 1;
 pub const HEADER_LEN: usize = 8;
 pub const EXTENSION: &str = "owbk";
+pub const FROM_NEWER: &str = "it was made by a newer orbweave; update this one, then try again";
 const FLAG_COMPRESSED: u8 = 1;
 const FLAG_SEALED: u8 = 2;
 const END_MARKER: [u8; 4] = *b"OWBE";
@@ -46,11 +47,11 @@ impl BundleHeader {
             return Err(Error::Format("not an orbweave backup bundle".into()));
         }
         if bytes[4] != VERSION {
-            return Err(Error::Unsupported(format!("bundle version {} (this build reads {VERSION})", bytes[4])));
+            return Err(Error::Unsupported(FROM_NEWER.into()));
         }
         let flags = bytes[5];
         if flags & !(FLAG_COMPRESSED | FLAG_SEALED) != 0 {
-            return Err(Error::Unsupported(format!("bundle flags {flags:#04x}")));
+            return Err(Error::Unsupported(FROM_NEWER.into()));
         }
         Ok(BundleHeader { version: bytes[4], compressed: flags & FLAG_COMPRESSED != 0, sealed: flags & FLAG_SEALED != 0 })
     }
@@ -215,7 +216,7 @@ pub fn write_bundle(path: &Path, entries: &[PlannedEntry], options: &WriteOption
     }
     let partial = partial_path(path);
     let result = write_to(&partial, &manifest, entries, options);
-    match result.and_then(|()| Ok(std::fs::rename(&partial, path)?)) {
+    match result.and_then(|()| Ok(orbweave_sys::fsx::replace(&partial, path)?)) {
         Ok(()) => Ok(manifest),
         Err(e) => {
             let _ = std::fs::remove_file(&partial);
@@ -297,10 +298,16 @@ pub fn open_bundle(path: &Path, password: Option<&str>) -> Result<BundleReader> 
     }
     let mut json = vec![0u8; len as usize];
     source.read_exact(&mut json).map_err(|e| truncated_or(e, "manifest"))?;
-    let manifest: Manifest = serde_json::from_slice(&json)?;
-    if manifest.format != MANIFEST_FORMAT {
-        return Err(Error::Unsupported(format!("manifest format {}", manifest.format)));
+    let raw: serde_json::Value = serde_json::from_slice(&json)?;
+    if raw["format"].as_u64().is_some_and(|format| format > u64::from(MANIFEST_FORMAT)) {
+        return Err(Error::Unsupported(FROM_NEWER.into()));
     }
+    let newer = made_by_newer(raw["app_version"].as_str().unwrap_or_default());
+    let manifest: Manifest = match serde_json::from_value(raw) {
+        Ok(manifest) => manifest,
+        Err(_) if newer => return Err(Error::Unsupported(FROM_NEWER.into())),
+        Err(error) => return Err(error.into()),
+    };
     let mut seen = HashSet::new();
     for entry in &manifest.entries {
         validate_name(&entry.name).map_err(Error::Format)?;
@@ -309,6 +316,11 @@ pub fn open_bundle(path: &Path, password: Option<&str>) -> Result<BundleReader> 
         }
     }
     Ok(BundleReader { header, manifest, source })
+}
+
+pub fn made_by_newer(app_version: &str) -> bool {
+    let parts = |version: &str| version.split('.').map(|part| part.parse::<u64>().ok()).collect::<Option<Vec<u64>>>();
+    parts(app_version).zip(parts(env!("CARGO_PKG_VERSION"))).is_some_and(|(theirs, ours)| theirs > ours)
 }
 
 fn truncated_or(e: io::Error, what: &str) -> Error {

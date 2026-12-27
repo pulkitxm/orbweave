@@ -105,6 +105,21 @@ fn clear_profile(webview: &ICoreWebView2, kinds: &[SiteData], names: Vec<String>
     }
 }
 
+fn clear_profile_since(webview: &ICoreWebView2, kinds: &[SiteData], since_ms: i64, pending: Pending<()>) {
+    let settle = pending.clone();
+    let handler = ClearBrowsingDataCompletedHandler::create(Box::new(move |result| {
+        settle.settle(result.map_err(|error| error_text(&error)));
+        Ok(())
+    }));
+    let (start, end) = (since_ms as f64 / 1000.0, orbweave_sys::now_ms() as f64 / 1000.0 + 1.0);
+    let started = profile(webview)
+        .and_then(|profile| profile.cast::<ICoreWebView2Profile2>())
+        .and_then(|profile| unsafe { profile.ClearBrowsingDataInTimeRange(profile_kinds(kinds), start, end, &handler) });
+    if let Err(error) = started {
+        pending.settle(Err(error_text(&error)));
+    }
+}
+
 fn clear_origins(
     webview: &ICoreWebView2,
     sites: Vec<String>,
@@ -242,5 +257,19 @@ impl super::App {
             }
             space.clear(sites, kinds, pending);
         });
+    }
+
+    pub fn clear_recent_site_data(&mut self, store: Store, kinds: Vec<SiteData>, since_ms: i64, reply: Reply<()>) {
+        if kinds.is_empty() {
+            return fail_later(reply, "no kinds of site data were chosen");
+        }
+        let pending = Pending::new(reply, DATA_TIMEOUT);
+        self.with_store(
+            store,
+            Box::new(move |_app, webview| match webview {
+                Ok(webview) => clear_profile_since(&webview, &kinds, since_ms, pending),
+                Err(error) => pending.settle(Err(error)),
+            }),
+        );
     }
 }

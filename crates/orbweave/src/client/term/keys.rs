@@ -26,6 +26,7 @@ pub enum Input {
 #[derive(Default)]
 pub struct Decoder {
     waiting: Vec<u8>,
+    searched: usize,
 }
 
 enum Token {
@@ -33,8 +34,8 @@ enum Token {
     Read(usize, Option<Input>),
 }
 
-fn find(bytes: &[u8], needle: &[u8]) -> Option<usize> {
-    bytes.windows(needle.len()).position(|window| window == needle)
+fn find(bytes: &[u8], needle: &[u8], searched: usize) -> Option<usize> {
+    bytes[searched..].windows(needle.len()).position(|window| window == needle).map(|at| searched + at)
 }
 
 fn sgr_mouse(body: &str, pressed: bool) -> Option<Input> {
@@ -83,10 +84,10 @@ fn pasted(bytes: &[u8]) -> Input {
     Input::Paste(String::from_utf8_lossy(bytes).replace("\r\n", "\n").replace('\r', "\n"))
 }
 
-fn escape(bytes: &[u8]) -> Token {
+fn escape(bytes: &[u8], searched: usize) -> Token {
     match bytes.get(1) {
         None => Token::Partial,
-        Some(b'[') if bytes.starts_with(PASTE_START) => match find(bytes, PASTE_END) {
+        Some(b'[') if bytes.starts_with(PASTE_START) => match find(bytes, PASTE_END, searched) {
             Some(end) => Token::Read(end + PASTE_END.len(), Some(pasted(&bytes[PASTE_START.len()..end]))),
             None => Token::Partial,
         },
@@ -102,16 +103,18 @@ fn escape(bytes: &[u8]) -> Token {
             Token::Read(end + 1, input)
         }
         Some(b'O') => bytes.get(2).map_or(Token::Partial, |&last| Token::Read(3, csi_key("", last))),
-        Some(b'_' | b'P' | b']') => find(bytes, STRING_END).map_or(Token::Partial, |end| Token::Read(end + STRING_END.len(), None)),
+        Some(b'_' | b'P' | b']') => {
+            find(bytes, STRING_END, searched).map_or(Token::Partial, |end| Token::Read(end + STRING_END.len(), None))
+        }
         Some(b'b') => Token::Read(2, Some(Input::Back)),
         Some(b'f') => Token::Read(2, Some(Input::Forward)),
         Some(_) => Token::Read(1, Some(Input::Key("Escape"))),
     }
 }
 
-fn token(bytes: &[u8]) -> Token {
+fn token(bytes: &[u8], searched: usize) -> Token {
     let input = match bytes[0] {
-        0x1b => return escape(bytes),
+        0x1b => return escape(bytes, searched),
         0x11 | 0x03 => Some(Input::Quit),
         0x0c => Some(Input::Address),
         0x12 => Some(Input::Reload),
@@ -149,7 +152,10 @@ impl Decoder {
         let mut inputs = Vec::new();
         let mut start = 0;
         while start < self.waiting.len() {
-            let Token::Read(length, input) = token(&self.waiting[start..]) else { break };
+            let Token::Read(length, input) = token(&self.waiting[start..], std::mem::take(&mut self.searched)) else {
+                self.searched = (self.waiting.len() - start).saturating_sub(PASTE_END.len());
+                break;
+            };
             start += length;
             if let Some(input) = input {
                 push(&mut inputs, input);
@@ -168,7 +174,7 @@ impl Decoder {
     }
 
     pub fn give_up(&mut self) -> Vec<Input> {
-        let waiting = std::mem::take(&mut self.waiting);
+        let Decoder { waiting, .. } = std::mem::take(self);
         if let Some(paste) = waiting.strip_prefix(PASTE_START) {
             return vec![pasted(paste)];
         }
@@ -194,6 +200,65 @@ mod tests {
         let mut inputs = decoder.feed(bytes);
         inputs.extend(decoder.give_up());
         inputs
+    }
+
+    #[test]
+    fn a_large_paste_in_small_pieces_is_read_in_a_moment() {
+        let start = std::time::Instant::now();
+        let words = "words ".repeat(400_000);
+        for (opening, ending) in [("\x1b[200~", "\x1b[201~"), ("\x1b]0;", "\x1b\\")] {
+            let mut decoder = Decoder::default();
+            let whole = format!("{opening}{words}{ending}x");
+            let inputs: Vec<Input> = whole.as_bytes().chunks(4096).flat_map(|piece| decoder.feed(piece)).collect();
+            let text = Input::Text("x".into());
+            assert!(inputs == [text.clone()] || inputs == [Input::Paste(words.clone()), text]);
+        }
+        assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
+    }
+
+    #[test]
+    fn the_end_of_a_paste_is_found_wherever_the_pieces_are_cut() {
+        let whole = b"\x1b[200~a\x1b[201b\x1b[201~\x1bPx\x1b\\\x1b[200~\x1b[201~z";
+        let expected = vec![Input::Paste("a\x1b[201b".into()), Input::Paste(String::new()), Input::Text("z".into())];
+        for cut in 0..=whole.len() {
+            for second in cut..=whole.len() {
+                let mut decoder = Decoder::default();
+                let pieces = [&whole[..cut], &whole[cut..second], &whole[second..]];
+                let inputs: Vec<Input> = pieces.into_iter().flat_map(|piece| decoder.feed(piece)).collect();
+                assert_eq!(inputs, expected, "cut at {cut} and {second}");
+            }
+        }
+    }
+
+    #[test]
+    fn damaged_terminal_input_is_read_without_a_crash() {
+        let words: [&[u8]; 14] = [
+            b"\x1b",
+            b"\x1b[",
+            PASTE_START,
+            PASTE_END,
+            b"\x1b]",
+            b"\x1bP",
+            b"\x1b\\",
+            b"<65535;65536;1M",
+            b"<0;0;0M",
+            b"\xf0\x9f",
+            b"\xff",
+            b"\0",
+            b"\r\n",
+            b";;;;",
+        ];
+        let mut rng = crate::mutate::Rng::new(61);
+        for _ in 0..crate::mutate::rounds(20_000) {
+            let damaged = crate::mutate::mutate(&mut rng, b"hi\x1b[<0;10;5M\x1b[200~a\r\nb\x1b[201~\xc3\xa9\x1b[1;3D\x1bOB", &words);
+            let mut decoder = Decoder::default();
+            let cut = rng.below(damaged.len() + 1);
+            for piece in [&damaged[..cut], &damaged[cut..]] {
+                decoder.feed(piece);
+            }
+            decoder.give_up();
+            let _ = super::super::probe::parse(&damaged);
+        }
     }
 
     #[test]

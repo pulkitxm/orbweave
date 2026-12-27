@@ -1,4 +1,5 @@
 pub mod agent;
+pub mod busy;
 pub mod crowd;
 pub mod idle;
 pub mod load;

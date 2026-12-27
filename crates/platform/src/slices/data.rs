@@ -23,6 +23,14 @@ impl SiteData {
     pub fn parse(text: &str) -> Option<Self> {
         SiteData::ALL.into_iter().find(|kind| kind.as_str() == text)
     }
+
+    pub const fn limited_in_time(self) -> bool {
+        match self {
+            SiteData::Cookies => cfg!(not(target_os = "linux")),
+            SiteData::Storage => cfg!(windows),
+            SiteData::Cache => true,
+        }
+    }
 }
 
 #[cfg(not(target_os = "linux"))]

@@ -5,18 +5,23 @@ use orbweave_core::filters;
 
 fn main() {
     let mut out = None;
+    let mut windows = cfg!(windows);
     let mut inputs = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
-        if arg == "--out" { out = args.next() } else { inputs.push(arg) }
+        match arg.as_str() {
+            "--out" => out = args.next(),
+            "--windows" => windows = true,
+            _ => inputs.push(arg),
+        }
     }
     if inputs.is_empty() {
-        eprintln!("usage: filters [--out <folder>] <list.txt>...");
+        eprintln!("usage: filters [--windows] [--out <folder>] <list.txt>...");
         std::process::exit(2);
     }
     let texts: Vec<String> = inputs.iter().map(|input| std::fs::read_to_string(input).expect("read the list")).collect();
     let started = Instant::now();
-    let converter = filters::Converter::new(&texts.iter().map(String::as_str).collect::<Vec<_>>());
+    let converter = filters::Converter::matching(&texts.iter().map(String::as_str).collect::<Vec<_>>(), !windows);
     println!("exceptions of {} lists read in {:?}", texts.len(), started.elapsed());
     for (input, text) in inputs.iter().zip(&texts) {
         let started = Instant::now();

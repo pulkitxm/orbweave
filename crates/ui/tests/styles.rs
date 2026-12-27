@@ -177,6 +177,20 @@ fn text_on_plain_surfaces_is_readable() {
 }
 
 #[test]
+fn the_page_of_a_failed_load_has_the_colors_of_the_built_in_pages() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../platform/src/failure.css");
+    let css = std::fs::read_to_string(path).expect("the style of the failure page");
+    for (dark, start) in [(false, ":root {"), (true, "@media (prefers-color-scheme: dark) {")] {
+        let shared = look(dark);
+        let own = tokens(body_after(&css, start));
+        assert!(own.len() > 4, "{start}");
+        for (name, value) in own {
+            assert_eq!(Some(&value), shared.get(&name), "{name} in {start}");
+        }
+    }
+}
+
+#[test]
 fn only_transform_and_opacity_move() {
     for name in SHEETS {
         let css = sheet(name);
@@ -192,6 +206,14 @@ fn only_transform_and_opacity_move() {
             }
         }
     }
+}
+
+#[test]
+fn high_contrast_keeps_focus_and_matches_visible() {
+    let more = body_after(sheet("ui.css"), "@media (prefers-contrast: more) {");
+    assert!(more.contains(".space-btn[aria-current=\"true\"]:not(:focus-visible)"), "the edge of the current Space hides its focus");
+    let forced = body_after(sheet("ui.css"), "@media (forced-colors: active) {");
+    assert!(body_after(forced, "\n  .result mark {").contains("color: CanvasText"), "letters that match a search have no color");
 }
 
 #[test]

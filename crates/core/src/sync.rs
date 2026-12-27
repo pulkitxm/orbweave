@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::Bound;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -100,6 +101,12 @@ pub struct Stamp {
     pub device: String,
 }
 
+impl Stamp {
+    pub fn time(&self) -> Clock {
+        Clock { wall: self.wall, count: self.count }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Default)]
 #[serde(default)]
 pub struct Clock {
@@ -112,7 +119,7 @@ impl Clock {
         if now_ms > self.wall {
             *self = Clock { wall: now_ms, count: 0 };
         } else if self.count == u32::MAX {
-            *self = Clock { wall: self.wall + 1, count: 0 };
+            *self = Clock { wall: self.wall.saturating_add(1), count: 0 };
         } else {
             self.count += 1;
         }
@@ -120,7 +127,7 @@ impl Clock {
     }
 
     pub fn observe(&mut self, stamp: &Stamp) {
-        *self = (*self).max(Clock { wall: stamp.wall, count: stamp.count });
+        *self = (*self).max(stamp.time());
     }
 }
 
@@ -153,7 +160,8 @@ pub fn merge(into: &mut Entries, other: &Entries) {
 }
 
 pub fn prune(entries: &mut Entries, defaults: &Snapshot, now_ms: i64) {
-    entries.retain(|key, entry| entry.value.is_some() || entry.stamp.wall >= now_ms - KEEP_DELETED_MS || defaults.values.contains_key(key));
+    let oldest = now_ms - KEEP_DELETED_MS - 2 * MAX_AHEAD_MS;
+    entries.retain(|key, entry| entry.value.is_some() || entry.stamp.wall >= oldest || defaults.values.contains_key(key));
 }
 
 pub fn restamp_ahead(entries: &mut Entries, clock: &mut Clock, now_ms: i64, device: &str) {
@@ -176,7 +184,11 @@ pub struct Document {
     pub os: String,
     pub written_ms: i64,
     pub entries: Entries,
+    #[serde(default)]
+    pub heard: Heard,
 }
+
+pub const CLOCK_AHEAD: &str = "its clock is ahead of this machine; check the date on both";
 
 #[derive(Deserialize)]
 struct Header {
@@ -209,9 +221,13 @@ impl Document {
         }
         let limit = now_ms + MAX_AHEAD_MS;
         if document.written_ms > limit || document.entries.values().any(|entry| entry.stamp.wall > limit) {
-            return Err("its clock is ahead of this machine; check the date on both".into());
+            return Err(CLOCK_AHEAD.into());
         }
         Ok(document)
+    }
+
+    pub fn into_shared(self) -> Shared {
+        Shared { device: self.device, entries: self.entries, heard: self.heard }
     }
 }
 
@@ -484,6 +500,7 @@ impl Snapshot {
 fn shared_space(space: &Space, ids: &SpaceIds, entries: &Entries) -> bool {
     let id = sync_id(ids, &space.id);
     !space.ephemeral
+        && alias_of(entries, id).is_none()
         && valid(&format!("space/{id}/name"), &json!(space.name))
         && (live(entries, &format!("space/{id}/name")).is_some() || !untouched(space))
 }
@@ -501,9 +518,14 @@ fn theme_value(theme: &Theme) -> Value {
     value
 }
 
+fn shared_folder_name(name: &str) -> String {
+    let short: String = name.chars().filter(|c| !c.is_control()).take(MAX_NAME).collect();
+    if short.trim().is_empty() { "Folder".into() } else { short }
+}
+
 fn folder_value(folder: &Folder, parent: Option<&str>) -> Value {
     let mut value = Map::new();
-    value.insert("name".into(), json!(folder.name));
+    value.insert("name".into(), json!(shared_folder_name(&folder.name)));
     if let Some(color) = &folder.color {
         value.insert("color".into(), json!(color));
     }
@@ -555,7 +577,7 @@ fn layout(space: &Space) -> Vec<(String, Item<'_>)> {
                     }
                 }
                 Node::Folder(folder) if folder.owner.is_none() && depth < MAX_DEPTH => {
-                    let id = numbered(seen, folder_id(parent, &folder.name));
+                    let id = numbered(seen, folder_id(parent, &shared_folder_name(&folder.name)));
                     out.push((id.clone(), Item::Folder(folder, parent.map(str::to_owned))));
                     walk(&folder.children, Some(&id), depth + 1, seen, out);
                 }
@@ -629,6 +651,33 @@ fn alias_of(entries: &Entries, id: &str) -> Option<String> {
     (at != id).then_some(at)
 }
 
+fn alias_ends(entries: &Entries) -> BTreeMap<&str, &str> {
+    let nexts = below(entries, "space/").filter_map(|(key, entry)| {
+        let id = key.strip_prefix("space/")?.strip_suffix("/same")?;
+        entry.value.as_ref()?.as_str().filter(|next| *next < id).map(|next| (id, next))
+    });
+    let nexts: BTreeMap<&str, &str> = nexts.collect();
+    let mut ends = BTreeMap::new();
+    for (id, next) in nexts {
+        let end = ends.get(next).copied().unwrap_or(next);
+        ends.insert(id, end);
+    }
+    ends
+}
+
+fn follow_aliases(entries: &mut Entries, ends: &BTreeMap<&str, &str>) {
+    let moved = |key: &String| {
+        let (id, rest) = key.strip_prefix("space/")?.split_once('/')?;
+        ends.get(id).filter(|_| rest != "same").map(|target| (key.clone(), format!("space/{target}/{rest}")))
+    };
+    let moves: Vec<(String, String)> = entries.keys().filter_map(moved).collect();
+    for (from, to) in moves {
+        if let Some(entry) = entries.remove(&from) {
+            merge(entries, &[(to, entry)].into());
+        }
+    }
+}
+
 fn local_space(state: &State, ids: &SpaceIds, id: &str) -> Option<String> {
     state.spaces.iter().find(|space| !space.ephemeral && sync_id(ids, &space.id) == id).map(|space| space.id.clone())
 }
@@ -637,8 +686,7 @@ pub fn match_spaces(state: &State, ids: &mut SpaceIds, ours: &mut Entries, their
     let mut all = ours.clone();
     merge(&mut all, theirs);
     for space in state.spaces.iter().filter(|space| !space.ephemeral) {
-        if let Some(target) = alias_of(&all, sync_id(ids, &space.id)) {
-            let target = if local_space(state, ids, &target).is_some() { crate::ids::new_id("s") } else { target };
+        if let Some(target) = alias_of(&all, sync_id(ids, &space.id)).filter(|target| local_space(state, ids, target).is_none()) {
             ids.insert(space.id.clone(), target);
         }
     }
@@ -677,10 +725,13 @@ fn positions<'a>(entries: &'a Entries, order_key: &str) -> HashMap<&'a str, usiz
         .unwrap_or_default()
 }
 
+fn below<'a, T>(map: &'a BTreeMap<String, T>, prefix: &'a str) -> impl Iterator<Item = (&'a String, &'a T)> {
+    map.range::<str, _>((Bound::Included(prefix), Bound::Unbounded)).take_while(move |(key, _)| key.starts_with(prefix))
+}
+
 fn ordered(entries: &Entries, order_key: &str, prefix: &str) -> Vec<(String, Value)> {
     let order = positions(entries, order_key);
-    let mut found: Vec<(String, Value)> = entries
-        .iter()
+    let mut found: Vec<(String, Value)> = below(entries, prefix)
         .filter_map(|(key, entry)| Some((key.strip_prefix(prefix)?.to_owned(), entry.value.clone()?)))
         .filter(|(id, _)| !id.contains('/'))
         .collect();
@@ -694,15 +745,13 @@ fn text(value: &Value, name: &str) -> String {
 
 fn rebuild_favorites(state: &mut State, entries: &Entries) {
     let mut old = std::mem::take(&mut state.favorites);
+    let used: BTreeSet<String> = old.iter().map(|favorite| favorite.id.clone()).collect();
+    let mut fresh = (1..).map(|n| format!("b{n}")).filter(|id| !used.contains(id));
     for (_, value) in ordered(entries, "order/favorites", "favorite/") {
         let url = text(&value, "url");
         let favorite = match old.iter().position(|favorite| favorite.url == url) {
             Some(at) => old.remove(at),
-            None => {
-                let used = |id: &str| state.favorites.iter().chain(&old).any(|favorite| favorite.id == id);
-                let id = (1..).map(|n| format!("b{n}")).find(|id| !used(id)).unwrap_or_default();
-                Favorite { id, url, title: text(&value, "title"), favicon: None }
-            }
+            None => Favorite { id: fresh.next().unwrap_or_default(), url, title: text(&value, "title"), favicon: None },
         };
         state.favorites.push(favorite);
     }
@@ -726,7 +775,7 @@ fn take_apart(nodes: Vec<Node>, parent: Option<&str>, depth: usize, seen: &mut H
                 None => parts.private.push((parent.map(str::to_owned), Node::Tab(tab))),
             },
             Node::Folder(mut folder) if folder.owner.is_none() && depth < MAX_DEPTH => {
-                let id = numbered(seen, folder_id(parent, &folder.name));
+                let id = numbered(seen, folder_id(parent, &shared_folder_name(&folder.name)));
                 let children = std::mem::take(&mut folder.children);
                 parts.folders.insert(id.clone(), folder);
                 take_apart(children, Some(&id), depth + 1, seen, parts);
@@ -781,7 +830,10 @@ fn rebuild_pins(
                 color: None,
                 children: Vec::new(),
             });
-            folder.name = text(&value, "name");
+            let name = text(&value, "name");
+            if folder.name.is_empty() || shared_folder_name(&folder.name) != name {
+                folder.name = name;
+            }
             folder.color = value["color"].as_str().map(str::to_owned);
             Node::Folder(folder)
         } else {
@@ -811,9 +863,10 @@ fn rebuild_pins(
 }
 
 fn differs(entries: &Entries, now: &Snapshot, prefix: &str) -> bool {
-    let wanted = |key: &str| key.starts_with(prefix) && !is_alias(key);
-    entries.iter().any(|(key, entry)| wanted(key) && !now.withheld.contains(key) && !same(key, entry.value.as_ref(), now.values.get(key)))
-        || now.values.keys().any(|key| wanted(key) && !entries.contains_key(key))
+    let changed = |(key, entry): (&String, &Entry)| {
+        !is_alias(key) && !now.withheld.contains(key) && !same(key, entry.value.as_ref(), now.values.get(key))
+    };
+    below(entries, prefix).any(changed) || below(&now.values, prefix).any(|(key, _)| !is_alias(key) && !entries.contains_key(key))
 }
 
 pub fn rebuild_state(
@@ -859,8 +912,9 @@ pub fn rebuild_state(
         }
     }
     for space in state.spaces.iter().filter(|space| !space.ephemeral) {
-        let gone = entries.get(&format!("space/{}/name", sync_id(ids, &space.id))).is_some_and(|entry| entry.value.is_none());
-        if gone {
+        let id = sync_id(ids, &space.id);
+        let gone = entries.get(&format!("space/{id}/name")).is_some_and(|entry| entry.value.is_none());
+        if gone || alias_of(entries, id).is_some() {
             rebuilt.removed_spaces.push(space.id.clone());
         }
     }
@@ -888,7 +942,11 @@ fn is_boost_changed(old: Option<&Boost>, value: &Value) -> bool {
 }
 
 fn rebuild_engines(settings: &mut Settings, ids: &SpaceIds, entries: &Entries) {
-    let local = |shared: &str| ids.iter().find(|(_, id)| *id == shared).map_or_else(|| shared.to_owned(), |(local, _)| local.clone());
+    let ends = alias_ends(entries);
+    let local = |shared: &str| {
+        let shared = ends.get(shared).copied().unwrap_or(shared);
+        ids.iter().find(|(_, id)| *id == shared).map_or(shared, |(local, _)| local).to_owned()
+    };
     for (key, entry) in entries {
         let Some(keyword) = key.strip_prefix("engine/") else { continue };
         let at = settings.search_engines.iter().position(|engine| engine.keyword == keyword);
@@ -916,26 +974,32 @@ fn rebuild_engines(settings: &mut Settings, ids: &SpaceIds, entries: &Entries) {
 
 fn rebuild_boosts(settings: &mut Settings, entries: &Entries) -> Vec<String> {
     let mut arrived = Vec::new();
-    for (key, entry) in entries.iter().filter(|(key, _)| key.starts_with("boost/")) {
-        let at = settings.boosts.iter().position(|boost| boost_key(&boost.name) == *key);
+    let mut keys: Vec<String> = settings.boosts.iter().map(|boost| boost_key(&boost.name)).collect();
+    let used: BTreeSet<String> = settings.boosts.iter().map(|boost| boost.id.clone()).collect();
+    let mut fresh = (1..).map(|n| format!("x{n}")).filter(|id| !used.contains(id));
+    for (key, entry) in below(entries, "boost/") {
+        let at = keys.iter().position(|known| known == key);
         match (&entry.value, at) {
             (Some(value), at) => {
                 let old = at.map(|at| &settings.boosts[at]);
                 if !is_boost_changed(old, value) {
                     continue;
                 }
-                let unused = |id: &String| !settings.boosts.iter().any(|boost| boost.id == *id);
-                let id = old.map(|old| old.id.clone()).or_else(|| (1..).map(|n| format!("x{n}")).find(unused)).unwrap_or_default();
+                let id = old.map(|old| old.id.clone()).or_else(|| fresh.next()).unwrap_or_default();
                 let field = |name| text(value, name);
                 let boost = Boost { id, name: field("name"), domain: field("domain"), css: field("css"), js: field("js"), enabled: false };
                 arrived.push(boost.name.clone());
                 match at {
                     Some(at) => settings.boosts[at] = boost,
-                    None => settings.boosts.push(boost),
+                    None => {
+                        settings.boosts.push(boost);
+                        keys.push(key.clone());
+                    }
                 }
             }
             (None, Some(at)) => {
                 settings.boosts.remove(at);
+                keys.remove(at);
             }
             (None, None) => {}
         }
@@ -973,6 +1037,52 @@ pub fn rebuild_settings(settings: &Settings, ids: &SpaceIds, entries: &Entries) 
     Ok((rebuilt, arrived))
 }
 
+fn bring_back_spaces(entries: &mut Entries, sources: &[Entries], stamp: &Stamp) {
+    let mut deleted: BTreeSet<(String, Stamp)> = BTreeSet::new();
+    for source in sources {
+        let gone = source.iter().filter(|(_, entry)| entry.value.is_none());
+        deleted.extend(gone.filter_map(|(key, entry)| {
+            let id = key.strip_prefix("space/")?.strip_suffix("/name")?;
+            Some((format!("space/{id}/"), entry.stamp.clone()))
+        }));
+    }
+    for (space, at) in deleted {
+        let later =
+            |(key, entry): (&String, &Entry)| entry.value.is_some() && entry.stamp > at && !is_alias(key) && !key.ends_with("/order");
+        if live(entries, &format!("{space}same")).is_some() || !below(entries, &space).any(later) {
+            continue;
+        }
+        let gone: Vec<String> = below(entries, &space)
+            .filter(|(key, entry)| !is_alias(key) && entry.value.is_none() && entry.stamp == at)
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in gone {
+            let last =
+                sources.iter().filter_map(|source| source.get(&key)).filter(|entry| entry.value.is_some()).max_by_key(|entry| entry.rank());
+            if let Some(last) = last {
+                entries.insert(key, Entry { stamp: stamp.clone(), value: last.value.clone() });
+            }
+        }
+    }
+}
+
+fn label_of(key: &str, value_of: &dyn Fn(&str) -> Option<Value>) -> Option<String> {
+    let field = |key: &str, name: &str| value_of(key).map(|value| text(&value, name)).filter(|text| !text.is_empty());
+    let space = |id: &str| value_of(&format!("space/{id}/name")).and_then(|name| name.as_str().map(str::to_owned));
+    let parts: Vec<&str> = key.split('/').collect();
+    match parts.as_slice() {
+        ["setting", name] => Some(name.rsplit('.').next().unwrap_or_default().replace('_', " ")),
+        ["shortcut", command] => Some(format!("shortcut {command}")),
+        ["engine", keyword] => Some(format!("search engine {keyword}")),
+        ["boost", _] => Some(format!("Boost {}", field(key, "name")?)),
+        ["space", id, "name"] => Some(format!("name of the Space {}", space(id)?)),
+        ["space", id, "icon" | "theme" | "archive"] => Some(format!("look of the Space {}", space(id)?)),
+        ["space", _, "folder", _] => Some(format!("folder {}", field(key, "name")?)),
+        ["space", _, "pin", _] => Some(format!("pinned tab {}", field(key, "title").or_else(|| field(key, "url"))?)),
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Replica {
@@ -981,15 +1091,97 @@ pub struct Replica {
     pub spaces: SpaceIds,
     pub seen: BTreeSet<String>,
     pub entries: Entries,
+    pub heard: Heard,
+    #[serde(skip)]
+    away: Entries,
+}
+
+pub type Heard = BTreeMap<String, Clock>;
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Shared {
+    pub device: String,
+    pub entries: Entries,
+    pub heard: Heard,
 }
 
 impl Replica {
     pub fn leave(&mut self) {
         self.joined = false;
         self.entries.clear();
+        self.heard.clear();
+        self.away.clear();
     }
 
-    fn lost(&self, state: &State) -> bool {
+    pub fn leave_all_but_own_since(&mut self, last_ms: i64, device: &str) {
+        let (own, before) = std::mem::take(&mut self.entries)
+            .into_iter()
+            .partition(|(_, entry)| entry.value.is_none() || (entry.stamp.device == device && entry.stamp.wall > last_ms));
+        self.leave();
+        self.entries = own;
+        self.away = before;
+    }
+
+    fn deleted_while_away(&mut self, others: &[&Shared]) -> (Entries, Entries) {
+        let away = std::mem::take(&mut self.away);
+        let gone = |(key, entry): &(&String, &Entry)| {
+            let by = &entry.stamp.device;
+            let knew = |file: &Shared| file.device == *by || file.heard.get(by).is_some_and(|heard| *heard >= entry.stamp.time());
+            entry.value.is_some()
+                && (key.starts_with("space/") || key.starts_with("favorite/"))
+                && !is_alias(key)
+                && !others.iter().any(|file| file.entries.contains_key(*key))
+                && others.iter().any(|file| knew(file))
+        };
+        let last = away.values().map(|entry| entry.stamp.clone()).max().unwrap_or_default();
+        let stamp = Stamp { count: last.count.saturating_add(1), ..last };
+        let deleted = away.iter().filter(gone).map(|(key, _)| (key.clone(), Entry { stamp: stamp.clone(), value: None })).collect();
+        (away, deleted)
+    }
+
+    pub fn clashes(&self, settings: &Settings, state: &State, files: &[Shared], device: &str) -> Vec<String> {
+        let mut theirs = Entries::new();
+        for file in files {
+            merge(&mut theirs, &file.entries);
+        }
+        let defaults = Snapshot::defaults();
+        let here = Snapshot::of(settings, state, &self.spaces, &self.entries);
+        let unheard = |stamp: &Stamp, own: &Stamp| {
+            stamp.time() > self.heard.get(&stamp.device).copied().unwrap_or_default()
+                && files
+                    .iter()
+                    .find(|file| file.device == stamp.device)
+                    .is_some_and(|file| file.heard.get(device).copied().unwrap_or_default() < own.time())
+        };
+        let clash = |key: &str, entry: &Entry| {
+            if entry.stamp.device == device {
+                return false;
+            }
+            match self.entries.get(key) {
+                Some(own) => {
+                    own.stamp.device == device && !same(key, own.value.as_ref(), entry.value.as_ref()) && unheard(&entry.stamp, &own.stamp)
+                }
+                None if self.joined => false,
+                None => here.values.get(key).is_some_and(|value| {
+                    !same(key, Some(value), defaults.values.get(key)) && !same(key, Some(value), entry.value.as_ref())
+                }),
+            }
+        };
+        let names = |key: &str| {
+            let live = |entries: &Entries| live(entries, key).cloned();
+            live(&self.entries).or_else(|| here.values.get(key).cloned()).or_else(|| live(&theirs))
+        };
+        let written = files.iter().filter(|file| file.device != device).flat_map(|file| &file.entries);
+        let found = written.filter(|(key, entry)| clash(key, entry)).filter_map(|(key, _)| label_of(key, &names));
+        let found: BTreeSet<String> = found.collect();
+        found.into_iter().collect()
+    }
+
+    pub fn deleted(&self, space: &str) -> bool {
+        self.entries.get(&format!("space/{}/name", sync_id(&self.spaces, space))).is_some_and(|entry| entry.value.is_none())
+    }
+
+    pub fn lost(&self, state: &State) -> bool {
         !self.seen.is_empty() && !state.spaces.iter().any(|space| self.seen.contains(&space.id))
     }
 
@@ -1002,37 +1194,60 @@ impl Replica {
         if !self.joined {
             return false;
         }
-        restamp_ahead(&mut self.entries, &mut self.clock, now_ms, device);
-        let defaults = Snapshot::defaults();
-        let changes = changes(&self.entries, &Snapshot::of(settings, state, &self.spaces, &self.entries), &defaults);
+        let changes = changes(&self.entries, &Snapshot::of(settings, state, &self.spaces, &self.entries), &Snapshot::defaults());
         let changed = !changes.is_empty();
         if changed {
             let stamp = self.clock.tick(now_ms, device);
             record(&mut self.entries, changes, &stamp);
         }
-        let before = self.entries.len();
-        prune(&mut self.entries, &defaults, now_ms);
-        changed || self.entries.len() != before
+        changed
     }
 
-    pub fn absorb(&mut self, settings: &Settings, state: &State, others: &[Entries], now_ms: i64, device: &str) {
+    pub fn absorb(&mut self, settings: &Settings, state: &State, others: &[Shared], now_ms: i64, device: &str) {
         self.observe(settings, state, now_ms, device);
+        restamp_ahead(&mut self.entries, &mut self.clock, now_ms, device);
+        let defaults = Snapshot::defaults();
+        let returning = !self.away.is_empty();
+        let others: Vec<&Shared> = others.iter().filter(|other| !(returning && other.device == device)).collect();
+        let (away, deleted) = self.deleted_while_away(&others);
+        let mut sources: Vec<Entries> = others.iter().map(|other| other.entries.clone()).collect();
         let mut theirs = Entries::new();
-        for other in others {
-            merge(&mut theirs, other);
+        for source in &mut sources {
+            prune(source, &defaults, now_ms);
+            merge(&mut theirs, source);
+        }
+        if !returning {
+            prune(&mut self.entries, &defaults, now_ms);
+        }
+        merge(&mut theirs, &deleted);
+        for (by, time) in others.iter().flat_map(|other| &other.heard) {
+            let heard = self.heard.entry(by.clone()).or_default();
+            *heard = (*heard).max(*time);
         }
         for entry in theirs.values() {
             self.clock.observe(&entry.stamp);
+            let heard = self.heard.entry(entry.stamp.device.clone()).or_default();
+            *heard = (*heard).max(entry.stamp.time());
         }
         let stamp = self.clock.tick(now_ms, device);
         let known = self.spaces.clone();
         match_spaces(state, &mut self.spaces, &mut self.entries, &theirs, &stamp);
-        merge(&mut self.entries, &theirs);
+        let mut aliases: Entries =
+            self.entries.iter().filter(|(key, _)| is_alias(key)).map(|(key, entry)| (key.clone(), entry.clone())).collect();
+        merge(&mut aliases, &theirs.into_iter().filter(|(key, _)| is_alias(key)).collect());
+        let ends = alias_ends(&aliases);
+        sources.extend([std::mem::take(&mut self.entries), deleted]);
+        for source in &mut sources {
+            follow_aliases(source, &ends);
+            merge(&mut self.entries, source);
+        }
+        sources.push(away);
+        bring_back_spaces(&mut self.entries, &sources, &stamp);
         let joining = !std::mem::replace(&mut self.joined, true);
         let matched: Vec<String> =
             self.spaces.iter().filter(|(local, id)| known.get(*local) != Some(id)).map(|(_, id)| format!("space/{id}/")).collect();
         let snapshot = Snapshot::of(settings, state, &self.spaces, &self.entries);
-        let mut added = changes(&self.entries, &snapshot, &Snapshot::defaults());
+        let mut added = changes(&self.entries, &snapshot, &defaults);
         added.retain(|(key, value)| {
             value.is_some() && !self.entries.contains_key(key) && (joining || matched.iter().any(|space| key.starts_with(space)))
         });
@@ -1056,7 +1271,7 @@ mod tests {
         tabs: u64,
     }
 
-    type Folder = BTreeMap<String, Entries>;
+    type Folder = BTreeMap<String, Shared>;
 
     impl Machine {
         fn new(id: &str) -> Self {
@@ -1089,9 +1304,13 @@ mod tests {
             out
         }
 
+        fn observe(&mut self, now: i64) {
+            self.replica.observe(&self.settings, &self.state, now, &self.id);
+        }
+
         fn sync(&mut self, folder: &mut Folder, now: i64) -> Vec<String> {
-            let others: Vec<Entries> =
-                folder.iter().filter(|(id, _)| !self.replica.joined || **id != self.id).map(|(_, entries)| entries.clone()).collect();
+            let others: Vec<Shared> =
+                folder.iter().filter(|(id, _)| !self.replica.joined || **id != self.id).map(|(_, file)| file.clone()).collect();
             self.replica.absorb(&self.settings, &self.state, &others, now, &self.id);
             let (settings, arrived) = rebuild_settings(&self.settings, &self.replica.spaces, &self.replica.entries).unwrap();
             self.settings = settings;
@@ -1105,7 +1324,7 @@ mod tests {
                 self.state.remove_space(&id);
             }
             self.replica.observe(&self.settings, &self.state, now, &self.id);
-            folder.insert(self.id.clone(), self.replica.entries.clone());
+            folder.insert(self.id.clone(), file_of(self));
             arrived
         }
     }
@@ -1194,10 +1413,11 @@ mod tests {
     }
 
     #[test]
-    fn deletes_are_kept_for_ninety_days() {
+    fn deletes_outlive_every_file_that_is_still_read_by_the_most_two_clocks_may_differ() {
+        let oldest = NOW - KEEP_DELETED_MS - 2 * MAX_AHEAD_MS;
         let mut entries: Entries = [
-            ("favorite/old".to_owned(), entry(NOW - KEEP_DELETED_MS - 1, 0, "a", None)),
-            ("favorite/new".to_owned(), entry(NOW - KEEP_DELETED_MS, 0, "a", None)),
+            ("favorite/old".to_owned(), entry(oldest - 1, 0, "a", None)),
+            ("favorite/new".to_owned(), entry(oldest, 0, "a", None)),
             ("favorite/live".to_owned(), entry(1, 0, "a", Some(json!({})))),
             ("engine/pp".to_owned(), entry(1, 0, "a", None)),
         ]
@@ -1460,6 +1680,282 @@ mod tests {
     }
 
     #[test]
+    fn work_done_in_a_space_after_it_was_deleted_elsewhere_brings_the_whole_space_back() {
+        for rename in [false, true] {
+            let mut machines = ["machine-a", "machine-b", "machine-c"].map(Machine::new);
+            let mut folder = Folder::new();
+            let [a, b, c] = &mut machines;
+            a.state.add_space("Trips", "t");
+            a.pin("Trips", "https://one.test/", None);
+            a.pin("Trips", "https://two.test/", None);
+            settle(&mut [a, b, c], &mut folder, NOW);
+            let trips = a.space("Trips").unwrap().id.clone();
+            a.state.remove_space(&trips);
+            a.sync(&mut folder, NOW + 10);
+            c.sync(&mut folder, NOW + 11);
+            assert!(c.space("Trips").is_none());
+            if rename {
+                b.state.spaces.iter_mut().find(|space| space.name == "Trips").unwrap().name = "Journeys".into();
+            } else {
+                b.pin("Trips", "https://three.test/", None);
+            }
+            settle(&mut [b, a, c], &mut folder, NOW + 20);
+            let (name, count) = if rename { ("Journeys", 2) } else { ("Trips", 3) };
+            for machine in [a, b, c] {
+                assert_eq!(machine.pins(name).len(), count, "{} {:?}", machine.id, machine.pins(name));
+                assert_eq!(machine.state.spaces.iter().filter(|space| space.name == name).count(), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn a_space_deleted_after_the_last_edit_stays_deleted_on_three_machines() {
+        let mut machines = ["machine-a", "machine-b", "machine-c"].map(Machine::new);
+        let mut folder = Folder::new();
+        let [a, b, c] = &mut machines;
+        a.state.add_space("Trips", "t");
+        a.pin("Trips", "https://one.test/", None);
+        settle(&mut [a, b, c], &mut folder, NOW);
+        b.pin("Trips", "https://two.test/", None);
+        b.observe(NOW + 10);
+        let trips = a.space("Trips").unwrap().id.clone();
+        a.state.remove_space(&trips);
+        a.sync(&mut folder, NOW + 20);
+        settle(&mut [c, b, a], &mut folder, NOW + 30);
+        assert!([a, b, c].iter().all(|machine| machine.space("Trips").is_none()));
+    }
+
+    #[test]
+    fn a_clock_that_fell_back_for_a_while_does_not_age_the_changes_made_here() {
+        let (mut a, mut b, mut folder) = (Machine::new("machine-a"), Machine::new("machine-b"), Folder::new());
+        settle(&mut [&mut a, &mut b], &mut folder, NOW);
+        b.settings.tabs.max_awake_tabs = 5;
+        b.sync(&mut folder, NOW + 10);
+        a.settings.tabs.max_awake_tabs = 9;
+        a.observe(NOW + 20);
+        a.settings.appearance.show_url_bar = false;
+        a.observe(1_000);
+        settle(&mut [&mut a, &mut b], &mut folder, NOW + 30);
+        for machine in [&a, &b] {
+            assert_eq!((machine.settings.tabs.max_awake_tabs, machine.settings.appearance.show_url_bar), (9, false));
+        }
+    }
+
+    #[test]
+    fn folders_with_names_too_long_to_share_keep_their_name_and_tabs_here() {
+        let (mut a, mut b, mut folder) = (Machine::new("machine-a"), Machine::new("machine-b"), Folder::new());
+        let long = "Papers and notes ".repeat(9);
+        let work = a.space("Work").unwrap().id.clone();
+        let papers = a.state.create_folder(&work, &long, Section::Pinned, None).unwrap();
+        a.pin("Work", "https://one.test/", Some(&papers));
+        settle(&mut [&mut a, &mut b], &mut folder, NOW);
+        b.pin("Work", "https://two.test/", None);
+        settle(&mut [&mut b, &mut a], &mut folder, NOW + 10);
+        assert_eq!(a.pins("Work"), [format!("{long}/https://one.test/"), "https://two.test/".into()]);
+        let short: String = long.chars().take(MAX_NAME).collect();
+        assert_eq!(b.pins("Work")[0], format!("{short}/https://one.test/"));
+    }
+
+    #[test]
+    fn a_tab_removed_from_a_space_that_was_joined_with_another_meanwhile_stays_removed() {
+        for _ in 0..8 {
+            let mut machines = ["machine-a", "machine-b", "machine-c"].map(Machine::new);
+            let mut folder = Folder::new();
+            let [a, b, c] = &mut machines;
+            settle(&mut [a, b, c], &mut folder, NOW);
+            a.pin("Work", "https://one.test/", None);
+            settle(&mut [a, c], &mut folder, NOW + 10);
+            b.pin("Work", "https://two.test/", None);
+            b.sync(&mut folder, NOW + 20);
+            a.sync(&mut folder, NOW + 30);
+            let one = c.space("Work").unwrap().pinned[0].id().to_owned();
+            c.state.remove_tab(&one, false);
+            c.observe(NOW + 25);
+            settle(&mut [c, b, a], &mut folder, NOW + 40);
+            for machine in [a, b, c] {
+                assert_eq!(machine.pins("Work"), ["https://two.test/"], "{}", machine.id);
+            }
+        }
+    }
+
+    #[test]
+    fn three_machines_at_random_agree_lose_nothing_and_double_nothing() {
+        for seed in 1..40u64 {
+            let mut at = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+            let mut next = |below: usize| {
+                at ^= at << 13;
+                at ^= at >> 7;
+                at ^= at << 17;
+                (at % below as u64) as usize
+            };
+            let mut machines = ["machine-a", "machine-b", "machine-c"].map(Machine::new);
+            let skew = [0, 5 * 3_600_000, -7 * 3_600_000];
+            let mut folder = Folder::new();
+            let (mut added, mut removed, mut lost_spaces) = (BTreeMap::new(), BTreeSet::new(), BTreeSet::new());
+            for step in 0..60i64 {
+                let which = next(3);
+                let now = NOW + step * 60_000 + skew[which];
+                let machine = &mut machines[which];
+                let spaces: Vec<(String, String)> =
+                    machine.state.spaces.iter().map(|space| (space.id.clone(), space.name.clone())).collect();
+                let (id, name) = spaces[next(spaces.len())].clone();
+                match next(8) {
+                    0..3 => {
+                        let url = format!("https://p{step}.test/");
+                        machine.pin(&name, &url, None);
+                        added.insert(url, name);
+                    }
+                    3 => {
+                        let pinned = machine.space(&name).unwrap().pinned.iter().find_map(|node| match node {
+                            Node::Tab(tab) => Some((tab.id.clone(), tab.pinned_url.clone().unwrap())),
+                            Node::Folder(_) => None,
+                        });
+                        if let Some((tab, url)) = pinned {
+                            machine.state.remove_tab(&tab, false);
+                            removed.insert(url);
+                        }
+                    }
+                    4 => {
+                        machine.state.add_space(&format!("Space {step}"), "x");
+                    }
+                    5 if spaces.len() > 2 && next(3) == 0 => {
+                        machine.state.remove_space(&id);
+                        lost_spaces.insert(name);
+                    }
+                    _ => {
+                        machine.sync(&mut folder, now);
+                    }
+                }
+                machines[which].observe(now);
+            }
+            let [a, b, c] = &mut machines;
+            settle(&mut [a, b, c], &mut folder, NOW + DAY_MS);
+            let layout = |machine: &Machine| -> BTreeMap<String, BTreeSet<String>> {
+                let spaces = machine.state.spaces.iter();
+                let named: Vec<&String> = spaces.clone().map(|space| &space.name).collect();
+                assert_eq!(named.iter().collect::<BTreeSet<_>>().len(), named.len(), "seed {seed}: doubled Spaces {named:?}");
+                spaces
+                    .map(|space| {
+                        let pins = machine.pins(&space.name);
+                        let unique: BTreeSet<String> = pins.iter().cloned().collect();
+                        assert_eq!(unique.len(), pins.len(), "seed {seed}: doubled tabs {pins:?}");
+                        (space.name.clone(), unique)
+                    })
+                    .filter(|(name, pins)| !(pins.is_empty() && ["Personal", "Work"].contains(&name.as_str())))
+                    .collect()
+            };
+            let end = layout(a);
+            assert_eq!((layout(b), layout(c)), (end.clone(), end.clone()), "seed {seed}");
+            for (url, space) in added.iter().filter(|(_, space)| !lost_spaces.contains(*space)) {
+                let here = end.get(space).is_some_and(|pins| pins.contains(url));
+                assert_eq!(here, !removed.contains(url), "seed {seed}: {url} in {space}");
+            }
+        }
+    }
+
+    fn file_of(machine: &Machine) -> Shared {
+        Shared { device: machine.id.clone(), entries: machine.replica.entries.clone(), heard: machine.replica.heard.clone() }
+    }
+
+    fn told(machine: &Machine, files: &[Shared]) -> Vec<String> {
+        machine.replica.clashes(&machine.settings, &machine.state, files, &machine.id)
+    }
+
+    #[test]
+    fn both_machines_are_told_when_one_change_replaced_another_made_apart() {
+        let (mut a, mut b, mut folder) = (Machine::new("machine-a"), Machine::new("machine-b"), Folder::new());
+        settle(&mut [&mut a, &mut b], &mut folder, NOW);
+        a.settings.tabs.max_awake_tabs = 5;
+        a.observe(NOW + 10);
+        b.settings.tabs.max_awake_tabs = 9;
+        b.settings.tabs.lazy_restore = !b.settings.tabs.lazy_restore;
+        b.observe(NOW + 20);
+        let files = [file_of(&a), file_of(&b)];
+        for machine in [&a, &b] {
+            assert_eq!(told(machine, &files), ["max awake tabs"], "{}", machine.id);
+        }
+        settle(&mut [&mut a, &mut b], &mut folder, NOW + 30);
+        assert_eq!((a.settings.tabs.max_awake_tabs, b.settings.tabs.max_awake_tabs), (9, 9));
+        let files = [file_of(&a), file_of(&b)];
+        assert!(told(&a, &files).is_empty() && told(&b, &files).is_empty(), "it is said once");
+        a.settings.tabs.max_awake_tabs = 6;
+        a.observe(NOW + 40);
+        let files = [file_of(&a), file_of(&b)];
+        assert!(told(&a, &files).is_empty() && told(&b, &files).is_empty(), "a change made after seeing the other is no clash");
+    }
+
+    #[test]
+    fn joining_names_what_the_shared_values_replace() {
+        let (mut a, mut b, mut folder) = (Machine::new("machine-a"), Machine::new("machine-b"), Folder::new());
+        let boost = |css: &str| Boost {
+            id: "x1".into(),
+            name: "Quiet".into(),
+            domain: "example.com".into(),
+            css: css.into(),
+            js: String::new(),
+            enabled: true,
+        };
+        a.settings.boosts.push(boost("a{}"));
+        a.settings.tabs.max_awake_tabs = 4;
+        a.sync(&mut folder, NOW);
+        b.settings.boosts.push(boost("b{}"));
+        assert_eq!(told(&b, &[file_of(&a)]), ["Boost Quiet"]);
+    }
+
+    #[test]
+    fn changes_made_while_sync_failed_for_months_are_not_replaced_by_older_ones() {
+        let (mut a, mut b, mut folder) = (Machine::new("machine-a"), Machine::new("machine-b"), Folder::new());
+        a.pin("Work", "https://one.test/", None);
+        let two = a.pin("Work", "https://two.test/", None);
+        settle(&mut [&mut a, &mut b], &mut folder, NOW);
+        a.settings.tabs.max_awake_tabs = 9;
+        a.state.remove_tab(&two, false);
+        a.observe(NOW + 80 * DAY_MS);
+        a.replica.leave_all_but_own_since(NOW + 10, "machine-a");
+        settle(&mut [&mut a, &mut b], &mut folder, NOW + 100 * DAY_MS);
+        assert_eq!((a.settings.tabs.max_awake_tabs, b.settings.tabs.max_awake_tabs), (9, 9));
+        assert_eq!((a.pins("Work"), b.pins("Work")), (vec!["https://one.test/".to_owned()], vec!["https://one.test/".to_owned()]));
+    }
+
+    #[test]
+    fn what_was_deleted_while_a_machine_was_off_for_months_does_not_come_back() {
+        for edited in [false, true] {
+            let mut machines = ["machine-a", "machine-b", "machine-c"].map(Machine::new);
+            let mut folder = Folder::new();
+            let [a, b, c] = &mut machines;
+            a.state.add_favorite("https://fav.test/", "Fav", None);
+            a.state.add_space("Trips", "t");
+            b.state.add_space("Ideas", "i");
+            settle(&mut [a, b, c], &mut folder, NOW);
+            b.pin("Trips", "https://trip.test/", None);
+            let two = a.pin("Work", "https://two.test/", None);
+            a.pin("Work", "https://one.test/", None);
+            settle(&mut [a, b, c], &mut folder, NOW + 10);
+            let trips = a.space("Trips").unwrap().id.clone();
+            a.state.remove_space(&trips);
+            a.state.remove_tab(&two, false);
+            a.state.favorites.clear();
+            a.sync(&mut folder, NOW + DAY_MS);
+            folder.retain(|id, _| id == "machine-a");
+            a.sync(&mut folder, NOW + 120 * DAY_MS);
+            if edited {
+                b.pin("Trips", "https://new.test/", None);
+                b.pin("Ideas", "https://idea.test/", None);
+                b.observe(NOW + 100 * DAY_MS);
+            }
+            b.replica.leave_all_but_own_since(NOW + 12, "machine-b");
+            settle(&mut [b, a], &mut folder, NOW + 121 * DAY_MS);
+            for machine in [&*a, &*b] {
+                assert_eq!(machine.pins("Work"), ["https://one.test/"], "{}", machine.id);
+                assert!(machine.state.favorites.is_empty() && machine.space("Ideas").is_some());
+                let trips = machine.space("Trips").map(|_| machine.pins("Trips"));
+                let whole = vec!["https://trip.test/".to_owned(), "https://new.test/".to_owned()];
+                assert_eq!(trips, edited.then_some(whole), "{}", machine.id);
+            }
+        }
+    }
+
+    #[test]
     fn untouched_starting_spaces_are_not_shared() {
         let mut machine = Machine::new("machine-a");
         machine.sync(&mut Folder::new(), NOW);
@@ -1495,7 +1991,14 @@ mod tests {
 
     #[test]
     fn documents_are_checked_before_they_are_used() {
-        let mut document = Document { format: FORMAT, device: "machine-a".into(), os: "linux".into(), written_ms: NOW, entries: sample(3) };
+        let mut document = Document {
+            format: FORMAT,
+            device: "machine-a".into(),
+            os: "linux".into(),
+            written_ms: NOW,
+            entries: sample(3),
+            heard: Heard::new(),
+        };
         let bytes = document.encode().unwrap();
         assert_eq!(Document::decode(&bytes, "machine-a", NOW).unwrap(), document);
         let refused = |bytes: &[u8], device: &str| Document::decode(bytes, device, NOW).unwrap_err();

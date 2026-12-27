@@ -253,7 +253,13 @@ pub struct Live {
     pub caller: Caller,
 }
 
-pub fn wake(browser: &mut Browser, app: &mut App, tab: &str, then: Then<bool>) {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wake {
+    Loaded,
+    ToLeave,
+}
+
+pub fn wake(browser: &mut Browser, app: &mut App, tab: &str, until: Wake, then: Then<bool>) {
     if browser.tabs.webview(tab).is_some() {
         return then(browser, app, Ok(false));
     }
@@ -265,6 +271,9 @@ pub fn wake(browser: &mut Browser, app: &mut App, tab: &str, then: Then<bool>) {
         return then(browser, app, Err(Failure::Internal(format!("{tab} could not be woken"))));
     }
     browser.events.emit("tab.woke", json!({ "tab": tab }));
+    if until == Wake::ToLeave && App::KEEPS_HISTORY_WHEN_LEFT_EARLY {
+        return then(browser, app, Ok(true));
+    }
     let wait = engine::hold(browser, tab, Box::new(move |browser, app, result| then(browser, app, result.map(|_| true))));
     browser.when_loaded(app, tab, Box::new(move |browser, app, _| engine::release(browser, app, wait, Ok(Value::Null))));
 }
@@ -276,9 +285,11 @@ pub fn with_live(
     responder: Responder,
     then: impl FnOnce(&mut Browser, &mut App, Live, Responder) + 'static,
 ) {
-    with_page(ctx, args, access, responder, move |browser, app, live, responder| match agent_refusal(browser, &live.caller, &live.tab) {
-        Some(refusal) => responder.fail(refusal),
-        None => then(browser, app, live, responder),
+    with_page(ctx, args, access, Wake::Loaded, responder, move |browser, app, live, responder| {
+        match agent_refusal(browser, &live.caller, &live.tab) {
+            Some(refusal) => responder.fail(refusal),
+            None => then(browser, app, live, responder),
+        }
     });
 }
 
@@ -286,6 +297,7 @@ pub fn with_page(
     ctx: &mut Ctx<'_>,
     args: &Value,
     access: Access,
+    until: Wake,
     responder: Responder,
     then: impl FnOnce(&mut Browser, &mut App, Live, Responder) + 'static,
 ) {
@@ -303,10 +315,14 @@ pub fn with_page(
         ctx.browser,
         ctx.app,
         &tab,
+        until,
         Box::new(move |browser, app, woke| match woke {
             Err(failure) => responder.send(Err(failure)),
             Ok(woke) => match browser.tabs.webview(&id) {
-                Some(webview) => then(browser, app, Live { tab: id, webview, woke, caller }, responder),
+                Some(webview) => {
+                    crate::commands::browse::lifecycle::used(browser, &id);
+                    then(browser, app, Live { tab: id, webview, woke, caller }, responder);
+                }
                 None => responder.send(Err(Failure::Internal(format!("{id} has no live page")))),
             },
         }),

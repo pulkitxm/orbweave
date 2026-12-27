@@ -112,8 +112,8 @@
     const after = (change, tab) => Object.assign({}, before, { tabs: { t_agent: { id: 't_agent', owner: 'a_1' } }, downloads: [Object.assign({}, before.downloads[0], change, tab ? { tab } : {})] });
     const told = (next, from) => A.finishedDownloads(from || before, next);
     eq(told(after({ received: 9 })), []);
-    eq(told(after({ state: 'done' })), [{ failed: false, text: 'a.pdf downloaded' }]);
-    eq(told(after({ state: 'failed', error: 'no space' })), [{ failed: true, text: 'a.pdf did not download: no space' }]);
+    eq(told(after({ state: 'done' })), [{ download: 'd1', name: 'a.pdf', failed: false, text: 'a.pdf downloaded' }]);
+    eq(told(after({ state: 'failed', error: 'no space' })), [{ download: 'd1', name: 'a.pdf', failed: true, text: 'a.pdf did not download: no space' }]);
     eq(told(after({ state: 'done' }), after({ state: 'done' })), []);
     eq(told(after({ state: 'done' }, 't_agent')), []);
     eq(A.finishedDownloads(null, after({ state: 'done' })), []);
@@ -153,7 +153,7 @@
   test('the command bar searches 2000 tabs and never offers the current one', () => {
     const state = Fixtures.state();
     state.spaces[0].today = Array.from({ length: 2000 }, (_, i) => ({ type: 'tab', id: 'n' + i, title: 'Note ' + i, url: 'https://notes.test/' + i }));
-    const titles = (query, tab) => globalThis.OrbPalette.build({ state, query, tab }).flat.filter((item) => item.kind === 'tab').map((item) => item.title);
+    const titles = (query, tab) => globalThis.OrbPalette.build({ state, query, tab }).flat.filter((item) => item.command === 'tab.show').map((item) => item.title);
     eq(titles('note 1999', 'n1'), ['Note 1999']);
     eq(titles('note 1999', 'n1999'), []);
     eq(titles('notes.test 1998', 'n1'), ['Note 1998']);

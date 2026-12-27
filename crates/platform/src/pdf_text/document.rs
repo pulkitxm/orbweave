@@ -402,7 +402,11 @@ impl<'a> Document<'a> {
     }
 
     pub(super) fn get<'o>(&self, dict: &'o Dict, key: &[u8]) -> Cow<'o, Object> {
-        self.resolve(dict.get(key))
+        self.resolve(self.find(dict, key))
+    }
+
+    pub(super) fn find<'o>(&self, dict: &'o Dict, key: &[u8]) -> &'o Object {
+        if self.budget.spend(dict.0.len()) { dict.get(key) } else { &Object::Null }
     }
 
     pub(super) fn decoded(&self, stream: &Stream) -> Option<Vec<u8>> {

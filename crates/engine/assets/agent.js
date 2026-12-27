@@ -3910,17 +3910,18 @@
       } catch (error) {
         handled = false;
       }
-      if (!handled && plain != null) {
+      if (!handled && (plain != null || rich != null)) {
         if (input.isTextField(el)) {
+          const words = plain != null ? plain : new DOMParser().parseFromString(rich, "text/html").body.textContent;
           const start = el.selectionStart == null ? String(el.value).length : el.selectionStart;
           const end = el.selectionEnd == null ? start : el.selectionEnd;
-          const next = String(el.value).slice(0, start) + plain + String(el.value).slice(end);
+          const next = String(el.value).slice(0, start) + words + String(el.value).slice(end);
           input.setNative(el, "value", next);
-          attempt(() => el.setSelectionRange(start + plain.length, start + plain.length));
-          el.dispatchEvent(input.inputEvent(el, "input", "insertFromPaste", plain));
+          attempt(() => el.setSelectionRange(start + words.length, start + words.length));
+          el.dispatchEvent(input.inputEvent(el, "input", "insertFromPaste", words));
           el.dispatchEvent(input.plainEvent(el, "change"));
         } else if (dom.isEditable(el)) {
-          attempt(() => el.ownerDocument.execCommand("insertText", false, plain));
+          attempt(() => el.ownerDocument.execCommand(rich != null ? "insertHTML" : "insertText", false, rich != null ? rich : plain));
         }
       }
       return { ref: refs.refFor(el), handled_by_page: handled, value: el.value == null ? clip(norm(el.textContent), 200) : el.localName === "input" && el.type === "password" ? "***" : String(el.value) };

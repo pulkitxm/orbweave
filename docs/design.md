@@ -284,7 +284,7 @@ Every clickable control has a hover fill, a stronger pressed fill and a focus ri
 
 - Opens instantly from its registry shortcut in chrome, and from `/` or `Cmd/Ctrl+K` on the site, centered, `top: 16vh`, `width: min(640px, 100vw - 32px)`, `--radius-xl`, float material, `--shadow-lg`.
 - Field 48px at `--type-md`. The placeholder names the scope: Search or enter address; Search docs.
-- `role="combobox"` with a `listbox`, `aria-activedescendant`, Up, Down, Enter and Escape. Recent items show before typing. Results refine on every keystroke with no animation, grouped under short section labels, most relevant first.
+- `role="combobox"` with a `listbox`, `aria-activedescendant`, Up, Down, Enter and Escape. Recent items show before typing. Results refine on every keystroke with no animation, grouped under short section labels, most relevant first. An open tab that comes first says Already open at its end, and Search or Go to is always the next row.
 - Result rows 36px, `--radius-md` (concentric with the 8px inset), selected row uses `--control-hover`. Shortcuts trail. A clear button appears only when there is text. At most two trailing icons sit in the field.
 - No results: `No results for "query"` plus one action, Clear search. The docs index is a static JSON file prefetched on idle; the field is real and focusable before it arrives.
 - One surface is open at a time. Opening the command bar, find, downloads or the sidebar closes an open menu or command bar.
@@ -295,10 +295,10 @@ Every clickable control has a hover fill, a stronger pressed fill and a focus ri
 - Two levels at most: Space, then folders of tabs. Section labels `--type-sm`, weight 600, `--text-secondary`. No dividers between rows. The Space tint applies to the sidebar background only.
 - **Hidden sidebar.** A mouse that rests 150 ms on the window edge shows the sidebar over the page, and it hides when the mouse leaves. The page keeps the keyboard.
 - **A new Space is named where its name stands.** The heading turns into a text field, and Enter goes on to the command bar. The context menu of a Space icon renames and deletes it.
-- **Spaces switcher.** A row of Space icons at the sidebar foot, 28px targets, the current Space on a selected fill with `aria-current="true"`. Each icon has the Space name as its accessible name and tooltip. Spaces are also reachable from the command bar and by shortcut. Space shortcuts never take `Cmd/Ctrl+1` to `9`, which keep their tab meaning. Swiping between Spaces tracks the pointer 1:1. When the Spaces do not fit beside the foot buttons they move to rows of their own above them. A Space without an icon shows the first letters of its first two words. Icons and letters are always whole characters.
+- **Spaces switcher.** A row of Space icons at the sidebar foot, 28px targets, the current Space on a selected fill with `aria-current="true"`. Each icon has the Space name as its accessible name and tooltip. Spaces are also reachable from the command bar and by shortcut. Space shortcuts never take `Cmd/Ctrl+1` to `9`, which keep their tab meaning. Swiping between Spaces tracks the pointer 1:1. When the Spaces do not fit beside the foot buttons they move to one line of their own above them, never to a second one. When that line is full it scrolls sideways, with a finger, the wheel or the arrow keys. The current Space holds on to the edge it would leave, so it is always in view, and Show all Spaces at the end of the line opens a menu with every icon and name. A Space without an icon shows the first letters of its first two words. Icons and letters are always whole characters.
 - The address and the foot stay in place. Everything between them scrolls. Tabs fade out over 12px above New tab instead of ending in a cut line.
 - **Two edges.** Every first icon (sidebar button, address, tab, New tab, agent, downloads) shares one center line, and so does every last icon. `--lead`, `--edge` and `--edge-sm` place them. Counts and text buttons end where those icons end.
-- An empty Space says so once. New tab below it is the way to start, and Clear is hidden while there is nothing to clear.
+- An empty Space says so once. New tab below it is the way to start, the page area names the shortcut in one line that is a button too, and Clear is hidden while there is nothing to clear.
 
 ### Tab rows and folders
 
@@ -339,7 +339,7 @@ Every clickable control has a hover fill, a stronger pressed fill and a focus ri
 
 - Bottom center of the page area, `max-width: 360px`, `--surface-raised`, `--radius-lg`, `--shadow-lg`. One line of status and at most one action.
 - `role="status"` for success and info, `role="alert"` for errors. Text wraps and never truncates.
-- A download that ends says so in one toast, unless the downloads list is open or an agent asked for the file.
+- A download that ends says so in one toast, unless the downloads list is open or an agent asked for the file. Its action is Open, its context menu adds Show in folder, and Focus sidebar goes to Open first. It leaves after 10 s, because the downloads list keeps both actions.
 - Toasts without an action leave after 4 s, paused on hover and focus. Toasts with an action (Undo) stay until dismissed or replaced by the next action. The same undo is always available from the command bar and its shortcut. Stacked notices order error, warning, success, info.
 
 ### Permission and agent approval prompts
@@ -348,6 +348,7 @@ Every clickable control has a hover fill, a stronger pressed fill and a focus ri
 - **Agent approval prompts** state who is asking, the exact action and the target in plain words: `Fill 3 fields on example.com and submit`. A disclosure shows the raw command in mono. Buttons: Allow once, Allow on this site, Deny. Deny holds initial focus. A prompt never approves on a timer; if the request expires it changes to an expired state with no buttons that act.
 - **Page dialogs** (alert, confirm, prompt, leaving a page) take the keyboard, because the page waits for them, and give it back once answered.
 - A prompt from a page that is not the active tab appears with its page: under the header of a peek or a quick window, where the page moves down to make room, or over the top of a split pane.
+- While the sidebar is hidden, as in a small window, every prompt stands above the page, which moves down to make room. The shortcut that moves the keyboard to the sidebar goes to the prompt first.
 - In the sidebar the answers are 32px tall and fill each line of the card. Over a page they keep their own width at the trailing edge. When an agent offers several answers, none of them is primary.
 - All use `--surface-raised`, `--radius-lg`, `--w-form` at most, and `role="alertdialog"` with a name and description.
 
@@ -366,10 +367,14 @@ Every clickable control has a hover fill, a stronger pressed fill and a focus ri
 ### Settings page
 
 - One section at a time. A side list with an icon per section and a search field leads; under 720px it becomes a select. Inside a section, related rows sit in one card under a short group label, with the label and one-line description at the start and the control at the end.
+- Search shows the best match first, across sections. A match in the label counts most, then the hidden search words, then the section, then the description. The search words hold the names other browsers use. When no setting has every word, the closest ones show and the count says so. Enter moves to the first result.
+- `crates/ui/tests/js/settings-search.test.js` holds 40 things people look for. Each finds its setting first or second. A renamed or new setting keeps that true.
+- A setting that is not at its default has an accent bar at the start of its row and a Reset button before its control. The room for Reset is always there, so nothing moves when it shows. Show changed settings, under the search, lists all of them.
+- One place for each setting. A thing that has no setting but that people look for, such as text size, gets a row that says how it works.
 - A setting that depends on another is inert until that one is on. A form to add an entry stays closed until asked for.
 - Library uses the same layout.
 - Changes apply immediately. No Save button. A change that cannot apply shows an inline error under its row.
-- Destructive actions sit at the end of their section in the Danger role and confirm with a specific verb (`Delete all history`). Every setting is also a registry command, so it is reachable from the command bar and agents.
+- Destructive actions sit at the end of their section in the Danger role and confirm with a specific verb (`Clear data`). The clear browsing data dialog says in one sentence what goes and what stays, and what cannot be limited in time, before the button is pressed. Every setting is also a registry command, so it is reachable from the command bar and agents.
 
 ### Site header, docs layout and home page
 
@@ -384,11 +389,20 @@ Every clickable control has a hover fill, a stronger pressed fill and a focus ri
 - In lists (tab rows, command bar results, menus, tree) the whole row highlights instead of a ring.
 - Tab order follows reading order. No positive `tabindex`. Composite widgets use roving focus: one Tab stop, arrows inside, Home and End to the ends. Opening a transient surface moves focus into it. Closing returns focus to what opened it. Focus never moves without a user action and never moves when content replaces a skeleton.
 - What an agent or a page in the background does never takes the keyboard from a person who types in a page or in the address field. An agent cannot open the command bar, its peek is always the small card in the corner, and the sidebar or the downloads it shows leave the keyboard alone.
-- A page gets Escape first. Escape stops loading or closes the peek only when the page did not use it.
+- A page gets Escape first, on every platform. Escape stops loading or closes the peek only when the page did not use it.
+- One press does one thing. A handler that uses a key calls `preventDefault`, or the browser acts on the same press. While an input method composes text, the interface leaves every key alone.
+- The Menu key and Shift+F10 open the menu of what has focus: a page menu opens at the link or field in use, and a page with its own menu gets the event first. Whatever a menu closes over gets focus back.
+- What a pointer can drag, keys can move: Alt+Up and Alt+Down move a tab in the list or a Space in the switcher, menus offer the same, and the new position is announced once.
+- Focus never lands behind a popover. The downloads close when focus goes to a control they cover.
+- A button that asks for a second press takes the question back on Escape and keeps focus.
+- A list that is not a native list tells its length and each item its position.
 - The warning about a dangerous site starts on Go back. Escape goes back too. Open anyway takes a click or Space, never Enter.
 - A site with a bad certificate shows a page of the browser with the address, what is wrong, Go back and Try again. It starts on Go back and offers no way to continue.
 - Escape steps back one level: clear a field with text, then close the topmost layer. Outside click dismisses transient surfaces unless an operation in progress owns them. Dialogs with unsaved input ask before discarding.
 - Platform and browser-standard shortcuts are never repurposed: address, new tab, close tab, reopen, find, reload, back, forward, zoom, tab 1 to 9. Custom shortcuts exist only for the most frequent orbweave commands. Shortcuts appear in menus, tooltips and command bar results in `<kbd>`, with macOS modifiers ordered ⌃ ⌥ ⇧ ⌘.
+- Default shortcuts leave alone what editors on sites use (save, bold, italic, link and the like). On Windows and Linux none uses Ctrl with Alt, which types letters on many keyboards and switches workspaces on many desktops. Every key that works is listed in Settings, Shortcuts and can be changed there.
+- Tab that leaves a page lands on the first control of the interface at once, and Shift+Tab that leaves the interface lands on the last control of the page. No press is lost between the two.
+- On Linux a screen reader may start after the browser. The engine asks which events are wanted only when a page process starts, because its bus filter drops later news of it. orbweave therefore asks for focus, caret and selection events itself from the start. Changes of text and live regions stay off until a reader runs, since they double the work of a busy page: a reader that starts late gets them from pages opened after it, and from the interface after a restart of the browser.
 
 ## Motion
 
@@ -474,7 +488,8 @@ Every data region (tab list, history, downloads, command bar results, search pal
 ### Errors
 
 - Next to the problem, replacing only the data region. Header, toolbar and sidebar stay.
-- A warning that takes the whole page (dangerous site, certificate, stopped page) starts with a 48px tinted icon tile above its title.
+- A warning that takes the whole page (dangerous site, certificate, stopped page, page that did not open) starts with a 48px tinted icon tile above its title.
+- A page that did not open shows the address, one sentence with the cause (no internet, no such name, refused, too slow, blocked port, no secure connection), what to try, and Try again, which has the focus. The words and the code of the engine come last, in one small line.
 - Say what happened, say how to fix it, never blame. Offer Retry that works in place.
 - Fields: `aria-invalid="true"`, `aria-describedby` to the message, `--danger` with an icon. A failed form submit moves focus to the summary.
 - A failed refresh keeps the content and shows a small inline notice with Retry. Success messages state what changed: `Bookmarks imported`, not `Successfully imported`.

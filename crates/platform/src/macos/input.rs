@@ -13,6 +13,8 @@ use super::window::primary_screen_height;
 use crate::keymap::{char_key, key_stroke};
 use crate::types::{Key, Modifiers};
 
+const MIDDLE: i64 = 2;
+
 thread_local! {
     static BORROWS: Cell<bool> = const { Cell::new(false) };
 }
@@ -64,6 +66,12 @@ fn mouse_event(target: &Target, kind: NSEventType, clicks: isize, pressure: f32)
     )
 }
 
+fn middle(event: &NSEvent) -> Option<Retained<NSEvent>> {
+    let event = event.CGEvent()?;
+    CGEvent::set_integer_value_field(Some(&event), CGEventField::MouseEventButtonNumber, MIDDLE);
+    NSEvent::eventWithCGEvent(&event)
+}
+
 pub(crate) fn click(view: &WKWebView, x: f64, y: f64, button: u8, count: u8) {
     let Some(target) = target(view, x, y) else {
         return;
@@ -90,8 +98,10 @@ pub(crate) fn click(view: &WKWebView, x: f64, y: f64, button: u8, count: u8) {
                 view.rightMouseUp(&up);
             }
             _ => {
-                view.otherMouseDown(&down);
-                view.otherMouseUp(&up);
+                if let (Some(down), Some(up)) = (middle(&down), middle(&up)) {
+                    view.otherMouseDown(&down);
+                    view.otherMouseUp(&up);
+                }
             }
         }
     }

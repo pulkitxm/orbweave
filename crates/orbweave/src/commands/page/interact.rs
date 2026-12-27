@@ -6,8 +6,9 @@ use super::common::{
     ACT, ACTION_TIMEOUT, Access, action_params, display_ref, envelope_shape, optional_target, read_file, spec, target, text, timeout,
     whole, with_live,
 };
-use super::engine;
 use super::envelope::{Action, envelope_text, finish};
+use super::scripts::Script;
+use super::{engine, scripts, secrecy};
 use crate::browser::Browser;
 use crate::command::{Caller, Command, Ctx, Responder};
 use crate::commands::env::util::guard_file;
@@ -110,35 +111,51 @@ pub fn run_action(
 ) {
     let label = text(&args, "target").unwrap_or_default().to_owned();
     let want_native = text(&args, "input") == Some("native") && matches!(native, Native::Click { .. });
+    let carries_script = scripts::runs(name, &args);
     with_live(ctx, &args.clone(), Access::Write, responder, move |browser, app, live, responder| {
-        let action = match Action::new(browser, live.clone(), name, label, &args) {
-            Ok(action) => action.native(want_native),
-            Err(failure) => return responder.send(Err(failure)),
+        let (caller, tab, asked) = (live.caller.clone(), live.tab.clone(), args.clone());
+        let act = move |browser: &mut Browser, app: &mut App, allowed: Result<Option<String>, Failure>| {
+            let started = allowed.and_then(|site| Ok((site, Action::new(browser, live.clone(), name, label, &args)?)));
+            let (site, action) = match started {
+                Ok((site, action)) => (site, action.native(want_native)),
+                Err(failure) => return responder.send(Err(failure)),
+            };
+            let mut engine_args = engine_args;
+            if want_native {
+                engine_args["native"] = json!(true);
+            }
+            let webview = live.webview;
+            if matches!(native, Native::Click { .. }) {
+                app.mark_clicked(webview);
+            }
+            engine::call_on(
+                browser,
+                app,
+                &live.tab,
+                site.as_deref(),
+                op,
+                engine_args,
+                Box::new(move |browser, app, result| {
+                    let result = result.map(|value| {
+                        if let (true, Native::Click { button, count }, Some((x, y))) = (want_native, native, point_of(&value)) {
+                            app.native_click(webview, x, y, button, count);
+                        }
+                        shape(value)
+                    });
+                    finish(browser, app, action, result, responder);
+                }),
+            );
         };
-        let mut engine_args = engine_args;
-        if want_native {
-            engine_args["native"] = json!(true);
+        if !carries_script {
+            return act(browser, app, Ok(None));
         }
-        let webview = live.webview;
-        if matches!(native, Native::Click { .. }) {
-            app.mark_clicked(webview);
-        }
-        engine::call(
-            browser,
-            app,
-            &live.tab,
-            op,
-            engine_args,
-            Box::new(move |browser, app, result| {
-                let result = result.map(|value| {
-                    if let (true, Native::Click { button, count }, Some((x, y))) = (want_native, native, point_of(&value)) {
-                        app.native_click(webview, x, y, button, count);
-                    }
-                    shape(value)
-                });
-                finish(browser, app, action, result, responder);
-            }),
-        );
+        let script = Script { command: name, args: &asked, as_page: false };
+        let (by, on) = (caller.clone(), tab.clone());
+        let marked = move |browser: &mut Browser, app: &mut App, allowed: Result<Option<String>, Failure>| {
+            let allowed = allowed.and_then(|site| secrecy::run_script(browser, &by, &on).map(|()| site).map_err(Failure::Command));
+            act(browser, app, allowed);
+        };
+        scripts::allow(browser, app, &caller, &tab, script, Box::new(marked));
     });
 }
 

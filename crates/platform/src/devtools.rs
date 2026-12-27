@@ -4,6 +4,7 @@ use crate::script::eval_body;
 use crate::vkeys::KeyPress;
 
 pub const AGENT_BINDING: &str = "__orbweaveAgentPost";
+pub const SPARE_ESCAPE: &str = "spare escape";
 
 pub fn evaluate_params(js: &str, context: Option<i64>) -> Value {
     let expression = format!("(async () => {{\n{}\n}})()", eval_body(js));
@@ -84,6 +85,12 @@ pub fn binding_payload(event: &str) -> Option<String> {
         return None;
     }
     value["payload"].as_str().map(str::to_string)
+}
+
+pub fn spare_escape_script() -> String {
+    include_str!("spare_escape.js")
+        .replace("BINDING", &json!(AGENT_BINDING).to_string())
+        .replace("MESSAGE", &json!(SPARE_ESCAPE).to_string())
 }
 
 pub fn frame_guard(source: &str, all_frames: bool) -> String {
@@ -234,6 +241,13 @@ mod tests {
         let event = format!(r#"{{"name":"{AGENT_BINDING}","payload":"{{\"a\":1}}","executionContextId":3}}"#);
         assert_eq!(binding_payload(&event).as_deref(), Some("{\"a\":1}"));
         assert_eq!(binding_payload(r#"{"name":"other","payload":"x"}"#), None);
+    }
+
+    #[test]
+    fn an_escape_the_page_left_over_is_reported_through_the_binding() {
+        let script = spare_escape_script();
+        assert!(script.contains(r#"globalThis["__orbweaveAgentPost"]("spare escape")"#), "{script}");
+        assert!(serde_json::from_str::<Value>(SPARE_ESCAPE).is_err(), "no record of a page reads as the key");
     }
 
     #[test]
