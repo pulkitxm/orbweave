@@ -511,6 +511,19 @@ const FakeDom = (() => {
     return { parse };
   })();
 
+  class MutationObserver {
+    constructor(callback) {
+      this.callback = callback;
+    }
+    observe(node) {
+      this.node = node;
+      (node.observers ||= new Set()).add(this.callback);
+    }
+    disconnect() {
+      this.node.observers.delete(this.callback);
+    }
+  }
+
   const visualViewport = new EventTarget();
 
   class Window extends EventTarget {
@@ -816,6 +829,7 @@ const FakeDom = (() => {
 
   function installRuntime() {
     globalThis.visualViewport = visualViewport;
+    globalThis.MutationObserver = MutationObserver;
     if (typeof globalThis.URL !== "function") globalThis.URL = URLShim;
     if (typeof globalThis.console !== "object") globalThis.console = { log: print, info: print, warn: print, error: print, debug: print, trace: print, assert: () => undefined };
     if (typeof globalThis.clearTimeout !== "function") {

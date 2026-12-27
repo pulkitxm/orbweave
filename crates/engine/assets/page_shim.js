@@ -219,6 +219,7 @@
     apply(listen, win, ["beforeunload", onLeave, true]);
   }
   watch();
+  new MutationObserver(watch).observe(win.document, { __proto__: null, childList: true });
 
   const originalFetch = win.fetch;
   if (typeof originalFetch === "function") {

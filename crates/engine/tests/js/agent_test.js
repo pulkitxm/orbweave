@@ -864,6 +864,14 @@ test("a page that rewrites itself has one page shim", async () => {
   equal(connect("late-3").filter((record) => record.k === "console").map((record) => record.text), ["first", "second"]);
 });
 
+test("the page shim hears of errors after a rewrite that dropped its listeners", async () => {
+  const view = shimmed("rewritten");
+  view.listeners.clear();
+  for (const changed of view.document.observers) changed();
+  view.dispatchEvent(new view.CustomEvent("error"));
+  equal(connect("rewritten").filter((record) => record.k === "console").map((record) => record.level), ["pageerror"]);
+});
+
 test("the page shim is not fooled by page changes to shared prototypes", async () => {
   const view = shimmed("late-4");
   view.console.log("kept");
