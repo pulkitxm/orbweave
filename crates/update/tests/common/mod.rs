@@ -1,11 +1,13 @@
 #![allow(dead_code)]
 
 use std::collections::HashMap;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use orbweave_sys::https::{Downloaded, HttpsError, Request, Response};
+use orbweave_update::disk;
 use orbweave_update::download::Transport;
 use orbweave_update::manifest::Key;
 use orbweave_update::schedule::Random;
@@ -61,7 +63,7 @@ impl Served {
 pub struct FakeTransport {
     pub routes: Mutex<HashMap<String, Served>>,
     pub requests: Mutex<Vec<Request>>,
-    failure: Mutex<Option<(usize, HttpsError)>>,
+    cut: Mutex<Option<usize>>,
 }
 
 impl FakeTransport {
@@ -70,11 +72,7 @@ impl FakeTransport {
     }
 
     pub fn cut_after(&self, bytes: usize) {
-        *self.failure.lock().unwrap() = Some((bytes, HttpsError::Network("connection lost".into())));
-    }
-
-    pub fn fill_disk_after(&self, bytes: usize) {
-        *self.failure.lock().unwrap() = Some((bytes, HttpsError::Io(std::io::ErrorKind::StorageFull.into())));
+        *self.cut.lock().unwrap() = Some(bytes);
     }
 
     pub fn last_request(&self) -> Option<Request> {
@@ -117,9 +115,10 @@ impl Transport for FakeTransport {
         {
             return Err(HttpsError::TooLarge(limit));
         }
-        if let Some((bytes, error)) = self.failure.lock().unwrap().take() {
-            std::fs::write(dest, &served.body[..bytes]).map_err(HttpsError::Io)?;
-            return Err(error);
+        let write = |bytes: &[u8]| disk::create(dest).and_then(|mut file| file.write_all(bytes)).map_err(HttpsError::Io);
+        if let Some(bytes) = self.cut.lock().unwrap().take() {
+            write(&served.body[..bytes])?;
+            return Err(HttpsError::Network("connection lost".into()));
         }
         let (status, bytes, resumed) = match request.range_from {
             Some(from) if from > 0 && (from as usize) < served.body.len() => {
@@ -130,7 +129,7 @@ impl Transport for FakeTransport {
             _ => (served.status, served.body.clone(), false),
         };
         if status == 200 || status == 206 {
-            std::fs::write(dest, &bytes).map_err(HttpsError::Io)?;
+            write(&bytes)?;
             progress(bytes.len() as u64, Some(bytes.len() as u64));
         }
         Ok(Downloaded { status, headers: served.headers, final_url: request.url.clone(), length: bytes.len() as u64, resumed })

@@ -8,6 +8,8 @@ use common::{FakeNetwork, FakeTransport, FixedRandom, Served, SharedClock, artif
 use orbweave_update::Running;
 use orbweave_update::apply::preflight::Preflight;
 use orbweave_update::apply::{self, EarlyGuard, Ledger};
+#[cfg(debug_assertions)]
+use orbweave_update::disk::leave_room;
 use orbweave_update::manifest::{Channel, Kind, Target};
 use orbweave_update::policy::CheckKind;
 use orbweave_update::service::{Call, Config, Core, Host, Status, Updater};
@@ -37,7 +39,7 @@ impl World {
             installed,
             transport: Arc::new(FakeTransport::default()),
             clock: Arc::new(Mutex::new(Timestamp::parse("2026-12-24T12:00:00Z").unwrap().ms())),
-            starts: |_, _| Ok(()),
+            starts: |_, _, _| Ok(()),
         };
         world.manifest(Channel::Stable, "valid.json", "\"s1\"");
         world.transport.serve(ARTIFACT, Served::ok(artifact_bytes(42, "linux-x64", "bin")));
@@ -494,7 +496,7 @@ fn ready(world: &World) -> Core {
     core
 }
 
-fn refuses(_: Kind, _: &Path) -> Result<(), ErrorInfo> {
+fn refuses(_: Kind, _: &Path, _: &[String]) -> Result<(), ErrorInfo> {
     Err(ErrorInfo::new("wont_start", "missing library"))
 }
 
@@ -550,6 +552,81 @@ fn quitting_installs_a_ready_build_only_when_updates_are_automatic() {
     assert!(core.apply_on_quit());
     assert_eq!(read(&world.installed), artifact_bytes(42, "linux-x64", "bin"));
     assert!(!core.apply_on_quit());
+}
+
+#[cfg(debug_assertions)]
+fn beside_the_browser(world: &World) -> Vec<String> {
+    let entries = std::fs::read_dir(world.installed.parent().unwrap()).unwrap();
+    let mut names: Vec<String> = entries.map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
+    names.sort();
+    names
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_disk_that_fills_up_while_staging_keeps_the_browser_and_the_download() {
+    let world = World::new("full-staging");
+    let mut core = world.core();
+    core.check(CheckKind::Manual);
+    for room in 0.. {
+        let job = core.begin_download().unwrap();
+        let path = job.run(&*world.transport, &mut |_, _| {}, &AtomicBool::new(false)).unwrap();
+        leave_room(Some(room));
+        let status = core.finish_download(Ok(path.clone()));
+        leave_room(None);
+        assert_eq!(read(&world.installed), b"build 41");
+        if status.state == Phase::Ready {
+            assert_eq!(room, artifact_bytes(42, "linux-x64", "bin").len());
+            break;
+        }
+        assert_eq!(status.error.unwrap().code, "disk_full", "room for {room} bytes");
+        assert_eq!(beside_the_browser(&world), [".orbweave.lock", "orbweave"]);
+        assert!(path.exists());
+    }
+    assert_eq!(world.transport.count(), 2);
+    assert!(core.apply(false, false, false).unwrap().applying);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_disk_that_fills_up_during_the_swap_leaves_a_whole_browser_and_the_update_ready() {
+    let world = World::new("full-swap");
+    let mut core = ready(&world);
+    let mut failures = 0;
+    for room in (0..).step_by(3) {
+        leave_room(Some(room));
+        let applied = core.apply(false, false, false);
+        leave_room(None);
+        let Err(error) = applied else { break };
+        failures += 1;
+        assert_eq!(error.code, "disk_full", "room for {room} bytes");
+        assert_eq!(read(&world.installed), b"build 41");
+        assert_eq!(beside_the_browser(&world), [".orbweave.lock", ".orbweave.new", "orbweave"], "room for {room} bytes");
+    }
+    assert!(failures > 100, "{failures}");
+    assert_eq!(read(&world.installed), artifact_bytes(42, "linux-x64", "bin"));
+    assert_eq!(read(&world.installed.with_file_name(".orbweave.previous")), b"build 41");
+    assert_eq!(apply::early_guard(&world.ledger(), 42), EarlyGuard::Watch);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn going_back_to_the_old_version_needs_no_free_space() {
+    let world = World::new("full-rollback");
+    let mut core = ready(&world);
+    core.apply(false, false, false).unwrap();
+    for _ in 0..2 {
+        assert_eq!(apply::early_guard(&world.ledger(), 42), EarlyGuard::Watch);
+    }
+    leave_room(Some(0));
+    assert!(matches!(apply::early_guard(&world.ledger(), 42), EarlyGuard::RolledBack { blocked: 42, .. }));
+    assert_eq!(read(&world.installed), b"build 41");
+    assert_eq!(apply::early_guard(&world.ledger(), 41), EarlyGuard::Continue);
+    assert_eq!(apply::failed_builds(&world.ledger(), 41), [42]);
+    leave_room(None);
+    assert_eq!(apply::early_guard(&world.ledger(), 41), EarlyGuard::Continue);
+    assert_eq!(apply::failed_builds(&world.ledger(), 41), [42]);
+    assert!(apply::read_transaction(&world.ledger()).is_none());
 }
 
 #[test]

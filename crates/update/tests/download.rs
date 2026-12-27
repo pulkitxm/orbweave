@@ -165,16 +165,28 @@ fn a_damaged_partial_file_is_fetched_again_from_the_start() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+#[cfg(debug_assertions)]
 #[test]
-fn a_full_disk_says_so_and_gives_the_space_back() {
+fn a_disk_that_fills_up_at_any_byte_says_so_and_gives_the_space_back() {
+    use orbweave_update::disk::leave_room;
     let dir = temp_dir("dl-full");
     let body = b"the new build".to_vec();
     let transport = FakeTransport::default();
     transport.serve(URL, Served::ok(body.clone()));
-    transport.fill_disk_after(4);
-    let error = job(&dir, artifact(&body)).run(&transport, &mut |_, _| {}, &AtomicBool::new(false)).unwrap_err();
-    assert_eq!(error.code, "disk_full");
-    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+    for already_there in [0, 6] {
+        for room in 0..body.len() {
+            if already_there > 0 {
+                std::fs::write(part_path(&dir, 42, &artifact(&body)), &body[..already_there]).unwrap();
+            }
+            leave_room(Some(room));
+            let error = job(&dir, artifact(&body)).run(&transport, &mut |_, _| {}, &AtomicBool::new(false)).unwrap_err();
+            assert_eq!(error.code, "disk_full", "room for {room} bytes");
+            assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "room for {room} bytes");
+        }
+    }
+    leave_room(Some(body.len()));
+    let path = job(&dir, artifact(&body)).run(&transport, &mut |_, _| {}, &AtomicBool::new(false)).unwrap();
+    assert_eq!(std::fs::read(path).unwrap(), body);
     std::fs::remove_dir_all(dir).unwrap();
 }
 

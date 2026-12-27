@@ -351,7 +351,7 @@ Check-only installs follow section 5 for checks; `update.download` and `update.a
 
 - `orbweave_sys::https` only. URLs must be `https://`; redirects must stay `https://`, at most 10. The initial URL must pass the prefix rule of section 3.2.
 - Download to `<data_dir>/update/download/<build>.<kind>.part`. Resume with `Range: bytes=N-`; accept only `206` with a matching `Content-Range`, otherwise restart from zero. A resumed file that fails verification is deleted and downloaded once more from zero, since the first part may be the damaged one. Partial files of other builds are deleted.
-- A full disk is `disk_full`, and the partial file is deleted to give the space back.
+- A full disk is `disk_full`, and the partial file is deleted to give the space back. The same holds for staging and for the swap: every copy is written beside its place and renamed only when it is whole, so running out of space at any byte leaves the installed build, and a rollback needs no free space.
 - Abort when more than `size` bytes arrive. Progress events every 256 KiB or 250 ms.
 
 ### 8.3 Verify (state `verifying`), in this order
@@ -364,7 +364,7 @@ Check-only installs follow section 5 for checks; `update.download` and `update.a
    - Windows: `WinVerifyTrust` with `WINTRUST_ACTION_GENERIC_VERIFY_V2`, `WTD_UI_NONE`, `WTD_REVOKE_WHOLECHAIN`, `WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT`, then the leaf subject CN (`WTHelperProvDataFromStateData`, `WTHelperGetProvSignerFromChain`, `CertGetNameStringW`) equals both the running exe's signer and `signer`. A running exe without a signature accepts only an artifact without `signer`.
    - Linux: no OS code signature; the signed manifest plus SHA-256 is the chain.
    - On macOS and Windows, when the running code's own signature cannot be read (an OS error, as opposed to "unsigned"), the check fails closed with `code_signature`; it never falls back to treating the running code as unsigned.
-5. Run the staged build once with `--version` (20 s limit). A build that cannot be run or exits with an error is `wont_start`: it is removed and added to `blocked_builds`, and the running copy is never touched. An MSI cannot be tried here; the helper does it after the install.
+5. Run the staged build twice, 20 s limit each: with `--version`, and with `--update-watch <launch words>` and a few bytes on its stdin, which it answers with success. The second run shows that the build can watch its own first start (section 8.5) and still accepts the words this browser was started with, so every later build has to keep `--update-watch`. A build that cannot be run or exits with an error is `wont_start`: it is removed and added to `blocked_builds`, and the running copy is never touched. An MSI cannot be tried here; the helper does it after the install.
 6. Write `staged` to `state.json`, including the artifact `sha256` and `signer`. State becomes `ready`, `ready_since = now`. If the staging slot of an older `ready` build was cleared by a failed attempt, that `ready` build is dropped.
 
 Any failure here is an `error` with the matching code; staging is removed; the next background check retries. A `ready` build that is still on disk stays `ready`.
@@ -375,14 +375,14 @@ Preconditions: state `ready`; no agent task running other than the caller's (els
 
 Everything below runs under the lock beside the install. If another browser already put this build on disk, only the relaunch is left to do.
 
-0. Re-verify the staged build, because it may have sat on disk for days: `app_zip` repeats the step 4 code signature check on the staged bundle; `exe`, `msi` and `bin` hash the staged file against the stored `sha256`. Failure is `code_signature` or `hash_mismatch`, removes the staging slot and clears `staged`; nothing is swapped and the previous copy is kept. Then the `--version` run of section 8.3 is repeated, because the computer may have changed since.
+0. Re-verify the staged build, because it may have sat on disk for days: `app_zip` repeats the step 4 code signature check on the staged bundle; `exe`, `msi` and `bin` hash the staged file against the stored `sha256`. Failure is `code_signature` or `hash_mismatch`, removes the staging slot and clears `staged`; nothing is swapped and the previous copy is kept. Then the two runs of section 8.3 are repeated, because the computer may have changed since.
 1. Write `.<name>.transaction.json` and flush it: `{from_build, from_version, to_build, to_version, layout, installed_path, staging_path, previous_path, started_at, launches: 0, healthy: false, asked: false}`.
 2. Swap, per layout:
    - `app_zip`: every file of the bundle was flushed when it was staged; `renamex_np(staging, installed, RENAME_SWAP)`, then rename the staging path (now the old bundle) to `<dir>/.Orbweave.app.previous`. The running process keeps its mapped files. If the process dies between the two, the next start finishes the rename.
    - `exe`: `MoveFileExW(installed, <dir>\orbweave.previous.exe, 0)`, then `MoveFileExW(staging, installed, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`. Never `MOVEFILE_DELAY_UNTIL_REBOOT`. Each move is retried for 2 s while another program (a virus scanner) holds the file, and if the second move fails the first is undone. Windows cannot replace a running exe in one step, so a power cut exactly between the two moves leaves no `orbweave.exe`; `orbweave.previous.exe` beside it is the complete old build.
    - `bin`: `link(installed, <dir>/.orbweave.previous)`, `fsync`, `chmod 0755` on staging, `rename(staging, installed)`, `fsync` the directory.
    - `msi`: copy the installed exe to `<install dir>\orbweave.previous.exe` and to `<data_dir>\update\helper\orbweave.exe`, then spawn the helper detached as `orbweave update finish --wait-pid <pid> --msi <staged.msi> --sha256 <hex> --installed <exe> [--relaunch] -- <launch words>`. This is an internal call, not a command. The helper takes the lock, waits up to 120 s for the pid to exit, checks the hash again, runs `%SystemRoot%\System32\msiexec.exe /i <msi> /qn /norestart` by full path (never a search-path lookup) and then:
-     - `0` or `3010`: installed. The new exe is run with `--version`; if that fails the previous exe is put back and the build is blocked.
+     - `0` or `3010`: installed. The new exe is run as in section 8.3, step 5; if that fails the previous exe is put back and the build is blocked.
      - `1618` (another install is running), a changed file, or no exit code: nothing is blocked, a later check tries again.
      - any other code: the build is blocked.
      - In every case, if the installed exe is gone the previous exe is put back, and the browser is started again when it was asked for, also when the helper itself fails. Opening the browser during the install prints a line and exits; the helper opens it when it is done.
@@ -479,7 +479,8 @@ Depends on `orbweave-sys`, `orbweave-registry`, `serde`, `serde_json`. No platfo
 | `download.rs` | resumable download and verification steps 1 and 2 |
 | `apply/mod.rs`, `apply/macos.rs`, `apply/windows.rs`, `apply/linux.rs` | staging, code signature step, swap, relaunch, `Ledger` (the files beside the install), `judge_start`, `judge_exit`, rollback |
 | `apply/bundle.rs` | the bundle swap, its repair and its flush; plain functions that also run in the Linux tests |
-| `apply/preflight.rs` | the `--version` run of a staged build |
+| `disk.rs` | the writes of the updater; in debug builds `leave_room` makes them fail after a number of bytes, for the tests of a full disk |
+| `apply/preflight.rs` | the two runs of a staged build before it is trusted |
 | `service.rs` | `Updater`: one worker thread, a command channel, the timer; `trait Host { fn agents_busy(&self, caller: Option<&str>) -> bool; fn emit(&self, status: &Status); }` |
 | `commands.rs` | the `CommandSpec` list of section 10 and handlers `fn handle(&Updater, id, args) -> Result<Value, String>`; the `orbweave` crate registers them |
 
@@ -524,7 +525,7 @@ site/worker/test/*.test.mjs   node --test
 Publishing:
 
 - Manifests live on the branch `update-manifests` as `manifest/stable.json`, `manifest/beta.json`, `manifest/nightly.json`. Its history is the public log of every manifest ever served.
-- `.github/workflows/update-manifest.yml` (`workflow_dispatch` with `channel`, `mode` = `publish`, `resign` or `rollout`, `percent`; plus a weekly `schedule` running `resign` for every channel) runs in environment `update-signing`: builds or edits the payload, sets `issued_at = now` and `expires_at = now + 14 days`, signs, runs `verify-manifest.mjs`, commits and pushes to `update-manifests`. That push is the whole publish: no site deploy, no Cloudflare credentials. The release workflow calls `publish` after uploading assets and before publishing the release.
+- `.github/workflows/update-manifest.yml` (`workflow_dispatch` with `channel`, `mode` = `publish`, `resign` or `rollout`, `percent`; plus a weekly `schedule` running `resign` for every channel) runs in environment `update-signing`: builds or edits the payload, sets `issued_at = now` and `expires_at = now + 14 days`, signs, runs `verify-manifest.mjs`, commits and pushes to `update-manifests`. That push is the whole publish: no site deploy, no Cloudflare credentials. The release workflow calls `publish` after the release is out, because the job downloads the published files to hash them.
 - The Worker reads the branch through `raw.githubusercontent.com` (section 4.3). `site.yml` deploys only the site and the Worker code and never handles manifests, so a site deploy can neither drop nor roll back a manifest.
 - Halting a release: `mode=rollout percent=0`. A bad build is replaced by shipping a fixed build with a higher `build`; clients never move back to an older build through the manifest (only through section 8.5).
 - Caching: up to 5 minutes at the GitHub CDN, 5 at the Cloudflare edge (`cf.cacheTtl`) and `max-age=300` at clients, so a halt reaches every client within about 15 minutes of the push. The check endpoint `max-age=60`. The Cache API is not used.

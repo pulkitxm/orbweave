@@ -479,7 +479,7 @@ impl Store {
 
     pub fn save(&self, state: &Persisted) -> io::Result<()> {
         let bytes = serde_json::to_vec_pretty(state).map_err(io::Error::other)?;
-        orbweave_sys::paths::write_atomic(&self.state_path(), &bytes)
+        crate::disk::save(&self.state_path(), &bytes)
     }
 
     pub fn load_envelope(&self, channel: Channel) -> Option<Vec<u8>> {
@@ -487,7 +487,7 @@ impl Store {
     }
 
     pub fn save_envelope(&self, channel: Channel, bytes: &[u8]) -> io::Result<()> {
-        orbweave_sys::paths::write_atomic(&self.envelope_path(channel), bytes)
+        crate::disk::save(&self.envelope_path(channel), bytes)
     }
 }
 

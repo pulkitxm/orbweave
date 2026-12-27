@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use super::preflight::Preflight;
 use super::{EarlyGuard, Ledger, apply_failed, exists, file_failed};
+use crate::disk;
 use crate::manifest::Kind;
 use crate::state::{ErrorInfo, Store};
 
@@ -35,7 +36,7 @@ fn retry<T>(mut step: impl FnMut() -> io::Result<T>) -> io::Result<T> {
 }
 
 fn put_back(copy: &Path, installed: &Path) -> io::Result<()> {
-    retry(|| std::fs::rename(copy, installed)).or_else(|_| super::copy_synced(copy, installed))
+    retry(|| std::fs::rename(copy, installed)).or_else(|_| disk::copy(copy, installed))
 }
 
 pub fn swap_exe(staging: &Path, installed: &Path, previous: &Path) -> Result<(), ErrorInfo> {
@@ -138,12 +139,18 @@ pub fn run_msiexec(msi: &Path) -> io::Result<Option<i32>> {
 }
 
 pub fn spawn_msi_helper(store: &Store, finish: &Finish, previous: &Path) -> Result<(), ErrorInfo> {
-    super::copy_synced(&finish.installed, previous).map_err(|e| file_failed("could not keep the previous build", &e))?;
+    disk::copy(&finish.installed, previous).map_err(|e| file_failed("could not keep the previous build", &e))?;
+    start_msi_helper(store, finish).inspect_err(|_| {
+        let _ = super::remove_path(previous);
+    })
+}
+
+fn start_msi_helper(store: &Store, finish: &Finish) -> Result<(), ErrorInfo> {
     let helper = helper_path(store);
     if let Some(dir) = helper.parent() {
         std::fs::create_dir_all(dir).map_err(|e| file_failed("could not create the helper folder", &e))?;
     }
-    std::fs::copy(&finish.installed, &helper).map_err(|e| file_failed("could not copy the update helper", &e))?;
+    disk::copy(&finish.installed, &helper).map_err(|e| file_failed("could not copy the update helper", &e))?;
     let mut command = std::process::Command::new(&helper);
     command.args(finish.words());
     super::detach(&mut command);
@@ -217,7 +224,7 @@ pub fn finish_msi(
     let mut rolled_back = false;
     match result {
         MsiResult::Installed => {
-            if starts(Kind::Exe, &finish.installed).is_err_and(|e| e.code == "wont_start") {
+            if starts(Kind::Exe, &finish.installed, &finish.args).is_err_and(|e| e.code == "wont_start") {
                 rolled_back = matches!(super::roll_back(&ledger, transaction), EarlyGuard::RolledBack { .. });
             }
         }

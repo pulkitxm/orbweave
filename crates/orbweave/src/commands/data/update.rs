@@ -7,8 +7,9 @@ use std::time::Duration;
 
 use orbweave_net::endpoint::RunDir;
 use orbweave_platform::{App, Proxy};
+use orbweave_update::apply::preflight::{self, WATCH_FLAG};
 use orbweave_update::apply::windows::{self, Finish};
-use orbweave_update::apply::{self, AfterExit, EarlyGuard, Ledger, Relaunch, preflight};
+use orbweave_update::apply::{self, AfterExit, EarlyGuard, Ledger, Relaunch};
 use orbweave_update::commands::{self as update_commands, APPLY, CHECK, DOWNLOAD, EVENT, ROLLBACK, SETTINGS_GET, SETTINGS_SET, STATUS};
 use orbweave_update::download::SystemTransport;
 use orbweave_update::schedule::OsRandom;
@@ -24,13 +25,12 @@ use super::jobs::background;
 use crate::browser::{self, Browser};
 use crate::command::{Command, Ctx, Responder};
 use crate::error::{CommandError, ErrorCode, Failure};
-use crate::role::{self, LaunchOptions, ProcessEnvironment};
+use crate::role::{self, LaunchOptions, ProcessEnvironment, Role};
 
 pub const HEALTHY_AFTER: Duration = Duration::from_secs(30);
 pub const QUIT_AFTER_APPLY: Duration = Duration::from_millis(400);
 pub const AFTER_UPDATE_FLAG: &str = "--after-update";
 pub const ROLLED_BACK_FLAG: &str = "--update-rolled-back";
-pub const WATCH_FLAG: &str = "--update-watch";
 const WAIT_FOR_PREVIOUS: Duration = Duration::from_secs(30);
 const QUIT_WAIT: Duration = Duration::from_secs(5);
 const LOCK_SETTLES: Duration = Duration::from_secs(2);
@@ -138,9 +138,16 @@ fn finish_msi(finish: Finish) -> Result<(), String> {
 
 fn watch(args: &[String]) -> ExitCode {
     let Some(ledger) = ledger() else { return ExitCode::from(1) };
-    if let Err(message) = role::parse(args, &ProcessEnvironment).and_then(role::prepare) {
-        eprintln!("orbweave: {message}");
-        return ExitCode::from(2);
+    match role::parse(args, &ProcessEnvironment).and_then(role::prepare) {
+        Ok(Role::Browser(_)) => {}
+        Ok(_) => {
+            eprintln!("orbweave: these words do not open the browser");
+            return ExitCode::from(2);
+        }
+        Err(message) => {
+            eprintln!("orbweave: {message}");
+            return ExitCode::from(2);
+        }
     }
     let mut last_words = Vec::new();
     let _ = std::io::stdin().read_to_end(&mut last_words);

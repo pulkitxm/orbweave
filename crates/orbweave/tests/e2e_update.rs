@@ -8,6 +8,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use orbweave_net::endpoint::RunDir;
+use orbweave_update::apply::preflight::starts;
 use orbweave_update::apply::{self, Ledger, Transaction};
 use orbweave_update::manifest::Kind;
 use orbweave_update::time::Timestamp;
@@ -128,6 +129,15 @@ fn a_new_version_that_crashes_at_start_gives_way_to_the_old_one_by_itself() {
     assert_eq!(wait_for(&updated.marker()).trim(), "--update-rolled-back --hidden");
     assert_eq!(updated.launches(), None);
     assert_eq!(apply::failed_builds(&updated.ledger, 1), [0]);
+}
+
+#[test]
+fn this_build_passes_the_try_out_of_the_version_before_it() {
+    let words = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>();
+    let build = Path::new(support::BINARY);
+    assert_eq!(starts(Kind::Bin, build, &[]), Ok(()));
+    assert_eq!(starts(Kind::Bin, build, &words(&["--hidden", "--headless"])), Ok(()));
+    assert_eq!(starts(Kind::Bin, build, &words(&["--no-such-flag"])).unwrap_err().code, "wont_start");
 }
 
 #[test]

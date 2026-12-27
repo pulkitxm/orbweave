@@ -142,6 +142,9 @@ test("uninstall leaves the home folder as it was, upgrades included", { skip: !l
   const before = readdirSync(home, { recursive: true }).sort();
   assert.equal((await install("sh", env)).code, 0);
   assert.equal((await install("sh", env, ["--version", "1.3.0-beta.1"])).code, 0);
+  for (const left of ["new", "previous", "copying", "transaction.json", "history.json", "lock"]) {
+    writeFileSync(join(home, ".local", "share", "orbweave", "bin", `.orbweave.${left}`), "");
+  }
   const result = await install("sh", env, ["--uninstall"]);
   assert.equal(result.code, 0, result.stderr);
   assert.match(result.stdout, /Removed orbweave/);

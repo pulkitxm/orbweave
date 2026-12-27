@@ -1,5 +1,6 @@
 pub mod apply;
 pub mod commands;
+pub mod disk;
 pub mod download;
 pub mod keys;
 pub mod manifest;

@@ -7,6 +7,7 @@ use std::time::Duration;
 use common::temp_dir;
 use orbweave_update::apply::windows::{self, Finish, Finished, MsiResult};
 use orbweave_update::apply::{self, AfterExit, EarlyGuard, Exit, Ledger, Relaunch, Start, Transaction};
+use orbweave_update::disk;
 use orbweave_update::manifest::Kind;
 use orbweave_update::state::{ErrorInfo, Store};
 use orbweave_update::time::Timestamp;
@@ -273,7 +274,7 @@ fn a_relaunch_names_who_to_wait_for_and_repeats_the_launch_words() {
 fn msi() -> (Install, Finish) {
     let install = Install::new(Kind::Msi);
     install.write();
-    apply::copy_synced(&install.ledger.installed, &install.transaction.previous_path).unwrap();
+    disk::copy(&install.ledger.installed, &install.transaction.previous_path).unwrap();
     let msi = install.transaction.staging_path.clone();
     let finish = Finish {
         wait_pid: 0,
@@ -286,11 +287,11 @@ fn msi() -> (Install, Finish) {
     (install, finish)
 }
 
-fn starts(_: Kind, _: &Path) -> Result<(), ErrorInfo> {
+fn starts(_: Kind, _: &Path, _: &[String]) -> Result<(), ErrorInfo> {
     Ok(())
 }
 
-fn never_starts(_: Kind, _: &Path) -> Result<(), ErrorInfo> {
+fn never_starts(_: Kind, _: &Path, _: &[String]) -> Result<(), ErrorInfo> {
     Err(ErrorInfo::new("wont_start", "missing runtime"))
 }
 
@@ -304,6 +305,27 @@ fn the_helper_command_line_survives_the_trip() {
     assert_eq!(Finish::parse(&words("update status")), None);
     assert!(Finish::parse(&words("update finish --wait-pid 7")).unwrap().is_err());
     assert!(Finish::parse(&words("update finish --nope")).unwrap().is_err());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_disk_that_fills_up_before_an_msi_leaves_no_broken_copy_to_go_back_to() {
+    let (install, finish) = msi();
+    let previous = install.transaction.previous_path.clone();
+    let store = Store::new(install.dir.join("state"));
+    let both_copies = 2 * std::fs::metadata(&finish.installed).unwrap().len() as usize;
+    for room in 0..both_copies {
+        install.put(&previous, 40);
+        disk::leave_room(Some(room));
+        let error = windows::spawn_msi_helper(&store, &finish, &previous).unwrap_err();
+        disk::leave_room(None);
+        assert_eq!(error.code, "disk_full", "room for {room} bytes");
+        let kept = if room < both_copies / 2 { Some(40) } else { None };
+        assert_eq!(install.build_at(&previous), kept, "room for {room} bytes");
+        assert!(!previous.with_extension("copying").exists());
+        assert!(!windows::helper_path(&store).exists());
+        assert_eq!(install.on_disk(), Some(OLD));
+    }
 }
 
 #[test]

@@ -450,7 +450,7 @@ impl Core {
     }
 
     fn try_out(&mut self, kind: manifest::Kind, staging: &Path, build: u64) -> Result<(), ErrorInfo> {
-        (self.config.starts)(kind, staging).inspect_err(|error| {
+        (self.config.starts)(kind, staging, &self.config.relaunch_args).inspect_err(|error| {
             let _ = apply::remove_path(staging);
             if error.code == "wont_start" {
                 self.persisted.block(build);

@@ -1,7 +1,8 @@
 use std::io;
 use std::path::Path;
 
-use super::{copy_synced, file_failed, remove_path};
+use super::{file_failed, remove_path};
+use crate::disk;
 use crate::state::ErrorInfo;
 
 pub fn make_executable(path: &Path) -> io::Result<()> {
@@ -18,7 +19,7 @@ pub fn make_executable(path: &Path) -> io::Result<()> {
 }
 
 pub fn swap_bin(staging: &Path, installed: &Path, previous: &Path) -> Result<(), ErrorInfo> {
-    let kept = std::fs::hard_link(installed, previous).or_else(|_| copy_synced(installed, previous));
+    let kept = disk::link(installed, previous).or_else(|_| disk::copy(installed, previous));
     let swapped = kept
         .map_err(|e| file_failed("could not keep the previous build", &e))
         .and_then(|()| make_executable(staging).map_err(|e| file_failed("could not mark the new build executable", &e)))

@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::disk;
 use crate::manifest::{Artifact, Kind};
 use crate::state::{ErrorInfo, Lock, LockError, Staged, Store};
 use crate::time::Timestamp;
@@ -248,21 +249,12 @@ pub fn reverify(staged: &Staged) -> Result<(), ErrorInfo> {
 }
 
 pub fn move_or_copy(from: &Path, to: &Path) -> Result<(), ErrorInfo> {
-    if std::fs::rename(from, to).is_ok() {
+    if disk::rename(from, to).is_ok() {
         return Ok(());
     }
-    let temp = to.with_extension("copying");
-    if let Err(e) = copy_synced(from, &temp).and_then(|()| std::fs::rename(&temp, to)) {
-        let _ = std::fs::remove_file(&temp);
-        return Err(file_failed("could not copy the download into place", &e));
-    }
+    disk::copy(from, to).map_err(|e| file_failed("could not copy the download into place", &e))?;
     let _ = std::fs::remove_file(from);
     Ok(())
-}
-
-pub fn copy_synced(from: &Path, to: &Path) -> io::Result<()> {
-    std::fs::copy(from, to)?;
-    std::fs::OpenOptions::new().write(true).open(to)?.sync_all()
 }
 
 pub fn swap(kind: Kind, staging: &Path, installed: &Path, previous: &Path) -> Result<(), ErrorInfo> {
@@ -300,7 +292,7 @@ pub fn read_transaction(ledger: &Ledger) -> Option<Transaction> {
 pub fn write_transaction(ledger: &Ledger, transaction: &Transaction) -> io::Result<()> {
     let bytes = serde_json::to_vec_pretty(transaction).map_err(io::Error::other)?;
     let path = ledger.transaction_path();
-    orbweave_sys::paths::write_atomic(&path, &bytes)?;
+    disk::save(&path, &bytes)?;
     path.parent().map_or(Ok(()), orbweave_sys::fsx::sync_dir)
 }
 
@@ -316,7 +308,7 @@ fn write_history(ledger: &Ledger, transaction: Transaction) -> io::Result<()> {
         history.drain(..extra);
     }
     let bytes = serde_json::to_vec_pretty(&history).map_err(io::Error::other)?;
-    orbweave_sys::paths::write_atomic(&ledger.history_path(), &bytes)
+    disk::save(&ledger.history_path(), &bytes)
 }
 
 fn close(ledger: &Ledger) -> io::Result<()> {
